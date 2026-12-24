@@ -53,6 +53,12 @@ type identityLifecyclePreviewResponse struct {
 	// validity); ProfileRefusal is the profile's own reason.
 	ProfileRefused bool   `json:"profile_refused,omitempty"`
 	ProfileRefusal string `json:"profile_refusal,omitempty"`
+	// RequestedTTLSeconds and EffectiveTTLSeconds are the lifetime the issuance
+	// asks for and the one the certificate gets; LifetimeReason says why the second
+	// is shorter, when it is.
+	RequestedTTLSeconds int64  `json:"requested_ttl_seconds,omitempty"`
+	EffectiveTTLSeconds int64  `json:"effective_ttl_seconds,omitempty"`
+	LifetimeReason      string `json:"lifetime_reason,omitempty"`
 	// KeyPlan says, before a renewal runs, who will create the next key.
 	KeyPlan *renewalKeyPlan `json:"key_plan,omitempty"`
 	// ServedCertificateID is the certificate that the endpoint of an identity about to be
@@ -174,11 +180,13 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		return identityLifecyclePreviewResponse{}, a.transitionError(ctx, tenantID, id, orchestrator.State(identity.Status), to)
 	}
 	var profileRefusal error
+	var lifetime orchestrator.ProfileApprovalRequirement
 	if to == orchestrator.StateIssued && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
 		requirement, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, id)
 		if err == nil && requirement.ProfileName == "" && a.gate.Profile != "" {
 			requirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
 		}
+		lifetime = requirement
 		if err == nil {
 			err = a.validateIdentityProfileLifetime(ctx, tenantID, identity, requirement, req.SubjectCSRPEM)
 		}
@@ -280,10 +288,11 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			"Append one tenant-scoped " + eventType + " event.",
 			"Project the identity from " + identity.Status + " to " + req.To + ".",
 		},
-		ExecutionEffects:  []string{},
-		VerificationSteps: transitionReadback(id, req.To, eventType, sideEffect),
-		Warnings:          []string{},
-		Guidance:          "This preview performed no write and contacted no external system. Execution rechecks the lifecycle version, policy, quota, approval, and idempotency boundaries.",
+		ExecutionEffects:    []string{},
+		VerificationSteps:   transitionReadback(id, req.To, eventType, sideEffect),
+		Warnings:            []string{},
+		Guidance:            "This preview performed no write and contacted no external system. Execution rechecks the lifecycle version, policy, quota, approval, and idempotency boundaries.",
+		RequestedTTLSeconds: lifetime.RequestedTTLSeconds, EffectiveTTLSeconds: lifetime.EffectiveTTLSeconds, LifetimeReason: lifetime.LifetimeReason,
 	}
 	// Never describe an accepted command as a fulfilled signature. The
 	// state machine still uses the raw edge for event and effect selection.

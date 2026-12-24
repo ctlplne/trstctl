@@ -189,13 +189,16 @@ type ProfileApprovalRequirement struct {
 	ProfileSpecDigest   string
 	RequestedTTLSeconds int64
 	EffectiveTTLSeconds int64
-	RequiresApproval    bool
+	// LifetimeReason says why EffectiveTTLSeconds is shorter than
+	// RequestedTTLSeconds; it is empty when it is not, and no part of an approval.
+	LifetimeReason   string
+	RequiresApproval bool
 }
 
 // DefaultIdentityIssuanceTTL is the validity the identity lifecycle command asks
 // the signer to use when the API has no caller-selected TTL field. Both the
 // requested and effective values are pinned into any approval authority.
-const DefaultIdentityIssuanceTTL = 30 * 24 * time.Hour
+const DefaultIdentityIssuanceTTL = profile.DefaultLifetime
 
 // IssuanceBinding turns the resolved requirement into the immutable command
 // shape that is covered by approval evidence and carried to the dispatcher.
@@ -733,26 +736,30 @@ func (o *Orchestrator) ProfileApprovalRequirementByName(ctx context.Context, ten
 	if err := json.Unmarshal(rec.Spec, &resolved); err != nil {
 		return ProfileApprovalRequirement{}, fmt.Errorf("orchestrator: decode profile issuance policy: %w", err)
 	}
-	ttl, err := IdentityIssuanceTTL(profileName, time.Duration(resolved.MaxValidity))
+	lifetime, err := IdentityIssuanceLifetime(profileName, time.Duration(resolved.DefaultValidity), time.Duration(resolved.MaxValidity))
 	if err != nil {
 		return ProfileApprovalRequirement{}, err
 	}
-	requirement.EffectiveTTLSeconds = int64(ttl / time.Second)
+	requirement.RequestedTTLSeconds = int64(lifetime.Requested / time.Second)
+	requirement.EffectiveTTLSeconds = int64(lifetime.Effective / time.Second)
+	requirement.LifetimeReason = lifetime.Reason
 	return requirement, nil
 }
 
-// IdentityIssuanceTTL caps the implicit identity request at the exact rule's
-// limit. The approval binding records whole seconds, so preview must round
+// IdentityIssuanceLifetime is the validity the implicit identity request asks
+// for: the profile's default_validity, or 30 days, cut to the exact rule's
+// maximum. The approval binding records whole seconds, so preview must round
 // down the same way. Explicit protocol TTL requests still undergo validation
 // as supplied by their callers.
-func IdentityIssuanceTTL(profileName string, maxValidity time.Duration) (time.Duration, error) {
-	if maxValidity <= 0 || maxValidity >= DefaultIdentityIssuanceTTL {
-		return DefaultIdentityIssuanceTTL, nil
+func IdentityIssuanceLifetime(profileName string, defaultValidity, maxValidity time.Duration) (profile.Lifetime, error) {
+	rule := profile.CertificateProfile{Name: profileName, DefaultValidity: profile.Duration(defaultValidity), MaxValidity: profile.Duration(maxValidity)}
+	lifetime := rule.LifetimeFor(0)
+	if lifetime.Effective < time.Second {
+		return profile.Lifetime{}, fmt.Errorf("orchestrator: profile %q max_validity is below one second", profileName)
 	}
-	if maxValidity < time.Second {
-		return 0, fmt.Errorf("orchestrator: profile %q max_validity is below one second", profileName)
-	}
-	return maxValidity.Truncate(time.Second), nil
+	lifetime.Requested = lifetime.Requested.Truncate(time.Second)
+	lifetime.Effective = lifetime.Effective.Truncate(time.Second)
+	return lifetime, nil
 }
 
 func defaultProfileApprovalRequirement(profileName string) ProfileApprovalRequirement {

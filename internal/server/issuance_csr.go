@@ -37,6 +37,7 @@ import (
 // of their flows still hand key generation to the control plane before the path
 // is removed.
 func (d *issuanceDispatcher) mintServedLeafForTrigger(ctx context.Context, tenantID string, ident store.Identity, p transitionTrigger, issueKey string, reviewedNames []string) (issuedLeafMaterial, error) {
+	ctx = withProfileDecisionIdentity(ctx, ident.ID)
 	binding, err := issuanceBindingForTrigger(p)
 	if err != nil {
 		return issuedLeafMaterial{}, err
@@ -80,6 +81,7 @@ func (d *issuanceDispatcher) mintServedLeafForRenewal(
 	ctx context.Context, tenantID string, ident store.Identity, predecessor store.Certificate, issueKey string,
 	issuance ...*store.OperationApprovalIssuanceBinding,
 ) (issuedLeafMaterial, error) {
+	ctx = withProfileDecisionIdentity(ctx, ident.ID)
 	selection, err := endpointIssuingAuthority(ident.Attributes)
 	if err != nil {
 		return issuedLeafMaterial{}, err
@@ -195,7 +197,7 @@ func (d *issuanceDispatcher) mintServedLeafFromCSRForSelection(
 	keyOrigin custody.KeyOrigin,
 	issuance ...*store.OperationApprovalIssuanceBinding,
 ) (issuedLeafMaterial, error) {
-	ttl, binding, err := approvedIssuanceTTL(issuance)
+	ttl, binding, err := d.issuanceTTL(ctx, tenantID, issuance)
 	if err != nil {
 		return issuedLeafMaterial{}, err
 	}
@@ -236,6 +238,7 @@ func (d *issuanceDispatcher) mintServedLeafFromCSRForSelectionAtTTLWithPurpose(
 	keyOrigin custody.KeyOrigin, ttl time.Duration,
 	binding *store.OperationApprovalIssuanceBinding, caReprotect bool,
 ) (issuedLeafMaterial, error) {
+	ctx = withProfileDecisionIdentity(ctx, ident.ID)
 	if keyOrigin != custody.OriginRequester && keyOrigin != custody.OriginHostAgent && keyOrigin != custody.OriginAppliance {
 		return issuedLeafMaterial{}, errors.New("server: CSR-first issuance requires a known requester, host-agent or appliance key origin")
 	}

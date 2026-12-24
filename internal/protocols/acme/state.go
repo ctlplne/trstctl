@@ -77,6 +77,7 @@ type acmeOrderState struct {
 	CertID            string    `json:"cert_id,omitempty"`
 	Replaces          string    `json:"replaces,omitempty"`
 	Profile           string    `json:"profile,omitempty"`
+	NotAfterUnix      int64     `json:"not_after_unix,omitempty"` // the end of validity the client asked for
 	AttestedKeySHA256 string    `json:"attested_key_sha256,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
 	// DeviceAttestation is the evidence of a device-bound attested key, kept
@@ -465,6 +466,7 @@ func (s *Server) applyOrderCreatedEventLocked(payload acmeOrderCreatedEvent, at 
 		status:            payload.Order.Status,
 		authMode:          profileACMEAuthMode(payload.Order.AuthMode),
 		profile:           payload.Order.Profile,
+		notAfter:          notAfterFromUnix(payload.Order.NotAfterUnix),
 		certID:            payload.Order.CertID,
 		replaces:          payload.Order.Replaces,
 		attestedKeySHA256: payload.Order.AttestedKeySHA256,
@@ -640,6 +642,7 @@ func orderCreatedEventFrom(o *order, authzs []*authorization, seq int) acmeOrder
 			CertID:            o.certID,
 			Replaces:          o.replaces,
 			Profile:           o.profile,
+			NotAfterUnix:      notAfterUnix(o.notAfter),
 			AttestedKeySHA256: o.attestedKeySHA256,
 			DeviceAttestation: o.deviceAttestation,
 			IdentifierType:    o.identType,
@@ -734,4 +737,18 @@ func (s *Server) rememberSeq(seq int) {
 	if seq > s.seq {
 		s.seq = seq
 	}
+}
+
+func notAfterUnix(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+func notAfterFromUnix(unix int64) time.Time {
+	if unix == 0 {
+		return time.Time{}
+	}
+	return time.Unix(unix, 0).UTC()
 }

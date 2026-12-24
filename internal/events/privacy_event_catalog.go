@@ -376,7 +376,7 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 		entry("issuance.profile_evaluated",
 			catalogPrivacyRule("/profile", opaque), catalogPrivacyRule("/version", opaque),
 			catalogPrivacyRule("/decision", opaque), catalogPrivacyRule("/reason", clear),
-			catalogPrivacyRule("/protocol", opaque)),
+			catalogPrivacyRule("/protocol", opaque), catalogPrivacyRule("/identity_id", opaque)),
 		entry("revocation.probe.requested",
 			catalogPrivacyRule("/bucket", opaque), catalogPrivacyRule("/requested_by", exact)),
 		entry("issuance.server_side_keygen",

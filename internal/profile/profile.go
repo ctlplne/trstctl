@@ -57,6 +57,7 @@ type CertificateProfile struct {
 	MinECDSABits          int                         `json:"min_ecdsa_bits"`                    // floor for ECDSA curve size
 	AllowedEKUs           []string                    `json:"allowed_ekus"`                      // e.g. ["serverAuth","clientAuth"]; empty = DefaultEKUs; never ocspSigning or any
 	MaxValidity           Duration                    `json:"max_validity"`                      // full signed validity ceiling, including backdating; 0 = no ceiling
+	DefaultValidity       Duration                    `json:"default_validity,omitempty"`        // lifetime of a certificate when the request names none; 0 = 30 days, or max_validity when that is shorter
 	AllowedProtocols      []string                    `json:"allowed_protocols"`                 // enrollment protocols permitted; empty = any
 	AllowWildcards        bool                        `json:"allow_wildcards,omitempty"`         // ACME only. DNS proof remains mandatory.
 	ACMEAuthMode          ACMEAuthMode                `json:"acme_auth_mode,omitempty"`          // public_trust (default) or trust_authenticated
@@ -239,6 +240,25 @@ func ValidateSpec(spec json.RawMessage) error {
 	return p.ValidateDefinition()
 }
 
+// validateDefaultValidity checks the lifetime a profile gives a request that names
+// none. A default that the signer's NotBefore backdate would use up, or that is
+// longer than the ceiling, would make every certificate it asks for refused.
+func (p CertificateProfile) validateDefaultValidity(id string) error {
+	if p.DefaultValidity == 0 {
+		return nil
+	}
+	if p.DefaultValidity < 0 {
+		return fmt.Errorf("%s: default_validity must be positive", id)
+	}
+	if skew := crypto.IssuanceBackdateSkew(); time.Duration(p.DefaultValidity) <= skew {
+		return fmt.Errorf("%s: default_validity %s leaves no usable lifetime after the %s NotBefore backdate; use a longer lifetime", id, time.Duration(p.DefaultValidity), skew)
+	}
+	if p.MaxValidity > 0 && p.DefaultValidity > p.MaxValidity {
+		return fmt.Errorf("%s: default_validity %s is longer than max_validity %s; lower the default or raise the maximum", id, time.Duration(p.DefaultValidity), time.Duration(p.MaxValidity))
+	}
+	return nil
+}
+
 // label names the profile at the start of an error. A profile that is being written has
 // no version yet, and often no name in its own body.
 func (p CertificateProfile) label() string {
@@ -261,6 +281,9 @@ func (p CertificateProfile) ValidateDefinition() error {
 	}
 	if p.MinRSABits < 0 || p.MinECDSABits < 0 {
 		return fmt.Errorf("%s: min_rsa_bits and min_ecdsa_bits must not be negative", id)
+	}
+	if err := p.validateDefaultValidity(id); err != nil {
+		return err
 	}
 	if err := p.ACMEDeviceAttestation.validate(id); err != nil {
 		return err
@@ -456,6 +479,90 @@ type Request struct {
 	EmailAddresses []string      // SAN rfc822Names
 	URIs           []string      // SAN uniformResourceIdentifiers
 	Protocol       string        // "api" | "acme" | "est" | "scep" | "cmp" | ...
+}
+
+// DefaultLifetime is the lifetime of a certificate when neither the request nor
+// the profile names one.
+const DefaultLifetime = 30 * 24 * time.Hour
+
+// Lifetime is the validity a certificate gets and why it is not the one wanted.
+type Lifetime struct {
+	Requested time.Duration // what the request, or the profile's default, asked for
+	Effective time.Duration // what the certificate gets
+	Reason    string        // empty when Effective equals Requested
+}
+
+// LifetimeFor decides the validity of a certificate under this profile.
+// requested is zero when the client names none: the profile's default_validity
+// applies, or 30 days. A client that names one gets it, up to max_validity, or,
+// with no maximum, up to 30 days or the profile's default when that is longer.
+func (p CertificateProfile) LifetimeFor(requested time.Duration) Lifetime {
+	maximum := time.Duration(p.MaxValidity)
+	if requested <= 0 {
+		requested = time.Duration(p.DefaultValidity)
+		if requested <= 0 {
+			requested = DefaultLifetime
+		}
+		if maximum > 0 && requested > maximum {
+			return Lifetime{Requested: requested, Effective: maximum, Reason: fmt.Sprintf("%s caps validity at %s", p.label(), maximum)}
+		}
+		return Lifetime{Requested: requested, Effective: requested}
+	}
+	ceiling := maximum
+	cause := fmt.Sprintf("%s caps validity at %s", p.label(), maximum)
+	if ceiling <= 0 {
+		ceiling = max(DefaultLifetime, time.Duration(p.DefaultValidity))
+		cause = fmt.Sprintf("the longest lifetime a request may name is %s; set default_validity or max_validity on the profile to allow more", ceiling)
+	}
+	if requested > ceiling {
+		return Lifetime{Requested: requested, Effective: ceiling, Reason: cause}
+	}
+	return Lifetime{Requested: requested, Effective: requested}
+}
+
+// RequestContext is what a request carries besides its CSR: where it comes from
+// and the lifetime it asks for.
+type RequestContext struct {
+	Protocol       string        // "api", "acme", "est", ...; empty for an administrative action
+	TTL            time.Duration // requested validity
+	DeploymentEKUs []string      // the deployment leaf profile's EKU allow-list, when it sets one
+	PlatformCA     bool          // the platform's issuing CA signs the leaf
+}
+
+// IntendedEKUs is the extended key usages a leaf gets: those the CSR asks for,
+// or, when it asks for none, the profile's list.
+func IntendedEKUs(requested, allowed []string) []string {
+	if len(requested) > 0 {
+		return slices.Clone(requested)
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return slices.Clone(allowed)
+}
+
+// RequestFromCSR turns an inspected CSR into the request Validate checks. Every
+// path that decides whether this profile admits a CSR builds its request here, so
+// the request that is refused when it is made and the one refused when it is
+// signed cannot differ. fallbackNames stand in for a CSR without DNS names.
+func (p CertificateProfile) RequestFromCSR(info crypto.CSRInfo, fallbackNames []string, ctx RequestContext) Request {
+	names := slices.Clone(info.DNSNames)
+	if len(names) == 0 {
+		names = slices.Clone(fallbackNames)
+	}
+	return Request{
+		KeyAlgorithm:   info.KeyAlgorithm,
+		KeyBits:        info.KeyBits,
+		RequestedEKUs:  IntendedEKUs(info.RequestedEKUs, p.AllowedEKUs),
+		DeploymentEKUs: ctx.DeploymentEKUs,
+		PlatformCA:     ctx.PlatformCA,
+		TTL:            ctx.TTL,
+		DNSNames:       names,
+		IPAddresses:    info.IPAddresses,
+		EmailAddresses: info.EmailAddresses,
+		URIs:           info.URIs,
+		Protocol:       ctx.Protocol,
+	}
 }
 
 // Refusal is a request the certificate profile refuses (P15-L10), as

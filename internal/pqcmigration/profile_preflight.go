@@ -16,8 +16,6 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-const migrationProtocolLeafTTL = 30 * 24 * time.Hour
-
 type certificateExecutionBinding struct {
 	Identity     store.Identity
 	Target       store.DeploymentTarget
@@ -129,10 +127,7 @@ func (s *pqcMigrationService) preflightPQCReissues(ctx context.Context, tenantID
 		if err := validatePQCReissueProfile(selected, reissue.Asset, identity.Name, reissue.Protocol, reissue.TargetAlgorithm); err != nil {
 			return nil, api.ErrStatus(http.StatusConflict, fmt.Sprintf("PQC reissue for asset %s cannot start under profile %s: %v", reissue.Asset.ID, rec.Name, err))
 		}
-		ttl := migrationProtocolLeafTTL
-		if selected.MaxValidity > 0 && ttl > time.Duration(selected.MaxValidity) {
-			ttl = time.Duration(selected.MaxValidity)
-		}
+		lifetime := selected.LifetimeFor(0)
 		out[reissue.Asset.ID] = certificateExecutionBinding{
 			Identity: identity, Target: target, AgentID: agentID,
 			IssuerSource: attrs.IssuerSource, IssuerID: attrs.IssuerID,
@@ -140,8 +135,8 @@ func (s *pqcMigrationService) preflightPQCReissues(ctx context.Context, tenantID
 			Issuance: store.OperationApprovalIssuanceBinding{
 				ProfileName: rec.Name, ProfileID: rec.ID, ProfileVersion: rec.Version,
 				ProfileSpecDigest:   store.ProfileSpecDigest(rec.Spec),
-				RequestedTTLSeconds: int64(migrationProtocolLeafTTL / time.Second),
-				EffectiveTTLSeconds: int64(ttl / time.Second),
+				RequestedTTLSeconds: int64(lifetime.Requested / time.Second),
+				EffectiveTTLSeconds: int64(lifetime.Effective / time.Second),
 			},
 		}
 	}
@@ -152,13 +147,9 @@ func validatePQCReissueProfile(selected profile.CertificateProfile, asset Asset,
 	if protocol != ProtocolHostCSR || asset.CertificateFingerprint == "" {
 		return fmt.Errorf("selected certificate requires host-csr and an observed leaf fingerprint")
 	}
-	ttl := migrationProtocolLeafTTL
-	if selected.MaxValidity > 0 && ttl > time.Duration(selected.MaxValidity) {
-		ttl = time.Duration(selected.MaxValidity)
-	}
 	return selected.Validate(profile.Request{
 		KeyAlgorithm: algorithm, RequestedEKUs: selected.AllowedEKUs,
-		TTL: ttl, DNSNames: []string{dnsName}, Protocol: "api",
+		TTL: selected.LifetimeFor(0).Effective, DNSNames: []string{dnsName}, Protocol: "api",
 	})
 }
 

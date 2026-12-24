@@ -226,6 +226,7 @@ func (s *Server) validityProfiles(ctx context.Context, tenantID string) ([]tlsva
 		out = append(out, tlsvalidity.ProfileFacts{
 			Name: record.Name, Version: record.Version, PublicTLS: spec.PublicTLS,
 			ServerAuth: spec.AllowsServerAuth(), MaxValidity: time.Duration(spec.MaxValidity),
+			DefaultValidity: time.Duration(spec.DefaultValidity),
 		})
 	}
 	return out, nil

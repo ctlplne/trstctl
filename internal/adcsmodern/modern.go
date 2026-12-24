@@ -141,6 +141,7 @@ func ModernizeWith(t adcs.Template, domain string, opts Options) (Modernization,
 	p := profile.CertificateProfile{
 		AllowedKeyAlgorithms: algorithms,
 		MaxValidity:          profile.Duration(validity),
+		DefaultValidity:      profile.Duration(templateDefaultValidity(t, validity)),
 		MinRSABits:           opts.MinRSABits,
 		AllowedProtocols:     []string{"acme", "est", "api"},
 		AllowedDNSSuffixes:   []string{domain},
@@ -179,6 +180,10 @@ func ModernizeWith(t adcs.Template, domain string, opts Options) (Modernization,
 	}
 	changes = append(changes, Change{Code: "validity_shortened",
 		Detail: "Certificates are valid for at most " + validityDays(validity) + " and renew by protocol."})
+	if p.DefaultValidity > 0 {
+		changes = append(changes, Change{Code: "validity_default_kept",
+			Detail: "A request that names no lifetime gets " + validityDays(time.Duration(p.DefaultValidity)) + ", the validity period of the template."})
+	}
 	if len(algorithms) < len(baselineKeyAlgorithms) {
 		changes = append(changes, Change{Code: "key_algorithms_narrowed",
 			Detail: "Keys must be " + strings.Join(algorithms, " or ") + "."})
@@ -188,6 +193,17 @@ func ModernizeWith(t adcs.Template, domain string, opts Options) (Modernization,
 			Detail: fmt.Sprintf("RSA keys must be at least %d bits.", opts.MinRSABits)})
 	}
 	return Modernization{Profile: p, Changes: changes}, nil
+}
+
+// templateDefaultValidity is the lifetime the template gives its certificates. It is
+// zero when the template reports none, one too short to use, or one longer than the
+// profile's ceiling, which then decides alone.
+func templateDefaultValidity(t adcs.Template, ceiling time.Duration) time.Duration {
+	period := time.Duration(t.ValidityPeriodSeconds) * time.Second
+	if period < time.Hour || period > ceiling {
+		return 0
+	}
+	return period
 }
 
 // validityDays reads a validity ceiling in whole days, or hours under a day

@@ -789,8 +789,9 @@ under each of the three dated reductions, from the scheduler's own view of it:
   served certificate read back), `delivered`, `failed` (the latest delivery or
   verification failed, which holds renewal) or `none` (no connector delivers a
   renewal);
-- the **renewal lead**: a scheduled renewal requests 30 days (less when the
-  profile's `max_validity` is lower) and starts when one third of the lifetime
+- the **renewal lead**: a scheduled renewal requests the profile's
+  `default_validity`, or 30 days (less when the profile's `max_validity` is
+  lower) and starts when one third of the lifetime
   remains, or `lifecycle.renew_before` before expiry if that comes first and is
   shorter than the lifetime.
 
@@ -808,7 +809,9 @@ policy identifier, else `private_tls`, `not_tls_server`, `ca_certificate` or
 `unknown`. A profile says it issues publicly trusted TLS server certificates
 with `public_tls: true` (see [Authoring certificate profiles](../guides/profile-authoring.md));
 the report flags such a profile under each step whose maximum its
-`max_validity` exceeds, or under every step when it has none. A 397-day public
+`max_validity` exceeds, or under every step when it has none. A `default_validity`
+above a step's maximum is flagged too, with reason `default_validity_exceeds_maximum`,
+because that is the lifetime a client that names none gets. A 397-day public
 profile is flagged for 2026, 2027 and 2029.
 
 `GET /api/v1/certificates/validity-readiness/export` returns the same report as

@@ -52,8 +52,9 @@ and the [existing-CA and connector journey](preserve-existing-ca.md).
 To bind a certificate profile, set `ca.default_profile` in the control plane's
 configuration file to an active profile name for the ACME tenant. Its
 `allowed_protocols` must include `acme`. The served adapter starts with a 30-day
-default; the profile's `max_validity` caps the full signed certificate interval,
-including its NotBefore backdate. With the default five-minute backdate, a
+default; set the profile's `default_validity` to change it (for example `8760h` for
+devices that renew once a year). The profile's `max_validity` caps the full signed
+certificate interval, including its NotBefore backdate. With the default five-minute backdate, a
 ten-minute profile leaves at most five minutes after issuance. A maximum that
 leaves no usable time fails before signing and appears as an ACME readiness
 blocker. Allow time for deployment and automatic renewal when choosing the ceiling.

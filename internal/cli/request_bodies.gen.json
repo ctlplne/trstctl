@@ -2732,7 +2732,7 @@
    {
     "name": "ttl_seconds",
     "type": "integer",
-    "required": true
+    "description": "Lifetime of the certificate in seconds"
    },
    {
     "name": "usages",
@@ -2757,7 +2757,7 @@
    {
     "name": "ttl_seconds",
     "type": "integer",
-    "required": true
+    "description": "Lifetime of the certificate in seconds"
    },
    {
     "name": "usages",
@@ -7872,6 +7872,11 @@
       "description": "ID of the team that answers for certificates this profile issues to clients that enroll by themselves"
      },
      {
+      "name": "default_validity",
+      "type": "string",
+      "description": "Lifetime of a certificate when the request names none, as a duration such as 8760h"
+     },
+     {
       "name": "host_key_attestation",
       "type": "HostKeyAttestationPolicy"
      },
@@ -7882,7 +7887,8 @@
      },
      {
       "name": "max_validity",
-      "type": "string"
+      "type": "string",
+      "description": "Longest lifetime a certificate under this profile may have, as a duration such as 8760h"
      },
      {
       "name": "min_ecdsa_bits",

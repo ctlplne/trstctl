@@ -151,6 +151,9 @@ type identityResponse struct {
 	// and the application view.
 	InventoryState      string `json:"inventory_state,omitempty"`
 	IssuanceFailureCode string `json:"issuance_failure_code,omitempty"`
+	// IssuanceFailureDetail is the profile rule that refused the certificate, when
+	// the failure is certificate_profile_refused.
+	IssuanceFailureDetail string `json:"issuance_failure_detail,omitempty"`
 	// RenewalFailure says why the last host renewal did not complete (A36),
 	// on the identity read while it is renewal_failed.
 	RenewalFailure *identityRenewalFailureResponse `json:"renewal_failure,omitempty"`
@@ -192,6 +195,7 @@ func (a *API) observedIdentity(ctx context.Context, tenantID string, it store.Id
 		}
 		response.Status = states[it.ID].Status
 		response.IssuanceFailureCode = states[it.ID].FailureCode
+		response.IssuanceFailureDetail = states[it.ID].FailureDetail
 		response.InventoryState = response.Status
 	}
 	return response, nil
@@ -792,6 +796,7 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		if it.NeedsIssuanceEvidence() {
 			response.Status = states[it.ID].Status
 			response.IssuanceFailureCode = states[it.ID].FailureCode
+			response.IssuanceFailureDetail = states[it.ID].FailureDetail
 		}
 		response.TerminalTargetState = pending[it.ID]
 		response.TerminalPending = response.TerminalTargetState != ""

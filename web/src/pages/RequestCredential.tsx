@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
+import { Lifetime, useLifetimeText } from "@/components/issuance/Lifetime";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
@@ -151,6 +152,7 @@ export function RequestCredential() {
 function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replacementID: string; setupIssuer: string; foundID: string }) {
   const { user } = useAuth();
   const { t } = useTranslation();
+  const lifetimeText = useLifetimeText();
   const [step, setStep] = useState(0);
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -743,6 +745,22 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
                             {preview.issuer?.name || "—"} {preview.issuer && <code className="font-mono text-xs">({issuerKey(preview.issuer)})</code>}
                           </dd>
                         </div>
+                        {preview.profile_limited_ttl_seconds ? (
+                          <div>
+                            <dt className="text-caption text-muted-foreground">{t("request.preview.lifetime")}</dt>
+                            <dd>
+                              <Lifetime seconds={preview.profile_limited_ttl_seconds} />
+                              {preview.lifetime_reason ? (
+                                <span className="block">
+                                  {t("request.preview.lifetimeShortened", {
+                                    requested: lifetimeText(preview.requested_ttl_seconds),
+                                    reason: preview.lifetime_reason,
+                                  })}
+                                </span>
+                              ) : null}
+                            </dd>
+                          </div>
+                        ) : null}
                         <div>
                           <dt className="text-caption text-muted-foreground">{t("request.preview.keyCustody")}</dt>
                           <dd>{t(preview.key_origin === "requester_csr" ? "request.preview.requesterCSR" : "request.preview.legacyKey")}</dd>

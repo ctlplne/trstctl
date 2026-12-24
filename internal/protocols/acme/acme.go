@@ -318,8 +318,9 @@ type order struct {
 	status            string
 	authMode          profile.ACMEAuthMode
 	certID            string
-	replaces          string // ARI: the certificate identifier this order renews (RFC 9773)
-	profile           string // A55/A56: the selected certificate profile; "" is the mount default
+	replaces          string    // ARI: the certificate identifier this order renews (RFC 9773)
+	profile           string    // A55/A56: the selected certificate profile; "" is the mount default
+	notAfter          time.Time // the end of validity the client asked for; zero names none
 	attestedKeySHA256 string
 	deviceAttestation *acmeDeviceAttestationState // A131: evidence of a device-bound attested key
 	identType         string                      // P15: "email" for an S/MIME order; "" is dns
@@ -1383,6 +1384,10 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		s.problem(w, r, http.StatusBadRequest, "malformed", err.Error())
 		return
 	}
+	if !req.NotAfter.IsZero() && !req.NotAfter.After(time.Now()) {
+		s.problem(w, r, http.StatusBadRequest, "malformed", "acme: notAfter is in the past")
+		return
+	}
 	s.mu.Lock()
 	sourceNow := time.Now()
 	s.pruneExpiredLocked(sourceNow)
@@ -1534,7 +1539,7 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	if pendingAuthzDelta == 0 {
 		orderStatus = statusReady
 	}
-	o := &order{id: s.nextID(), accountURL: acct.url, status: orderStatus, authMode: authMode, replaces: req.Replaces, profile: selectedProfile, identType: identType, createdAt: now}
+	o := &order{id: s.nextID(), accountURL: acct.url, status: orderStatus, authMode: authMode, replaces: req.Replaces, profile: selectedProfile, notAfter: req.NotAfter, identType: identType, createdAt: now}
 	// Persist this identity before issuance. A new order must renew even when
 	// the client reuses identical CSR bytes; retries must recover the same mint.
 	o.issuanceKey = ca.ProviderIdempotencyKey(strings.Join([]string{"acme-order-v1", s.stateTenantID, acct.url, o.id}, "\x00"))
@@ -2069,7 +2074,7 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	}
 
 	cert, err := s.ca.Issue(r.Context(), ca.IssueRequest{
-		CSR: csr, DNSNames: dnsNames, TTL: 90 * 24 * time.Hour,
+		CSR: csr, DNSNames: dnsNames, TTL: o.requestedLifetime(time.Now()),
 		ProviderIdempotencyKey: o.issuanceKey,
 		// A55/A56: the profile the order selected; empty keeps the mount default.
 		ProfileName: o.profile, Protocol: "acme",
@@ -2667,6 +2672,9 @@ func (s *Server) orderJSON(base string, o *order, authzURLs []string) map[string
 		"authorizations": authzURLs,
 		"finalize":       base + "/acme/order/" + o.id + "/finalize",
 	}
+	if !o.notAfter.IsZero() {
+		out["notAfter"] = o.notAfter.Format(time.RFC3339)
+	}
 	if o.certID != "" {
 		out["certificate"] = base + "/acme/cert/" + o.certID
 	}
@@ -2895,4 +2903,13 @@ func leafProfileRefusalText(err error) string {
 		}
 		err = next
 	}
+}
+
+// requestedLifetime is the validity the client asked for with notAfter, counted
+// from now, or zero when it named none: the certificate profile then decides.
+func (o *order) requestedLifetime(now time.Time) time.Duration {
+	if o.notAfter.IsZero() {
+		return 0
+	}
+	return max(o.notAfter.Sub(now).Truncate(time.Second), time.Second)
 }

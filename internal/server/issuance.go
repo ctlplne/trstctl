@@ -1285,28 +1285,18 @@ func (d *issuanceDispatcher) enforceProfileForPurpose(ctx context.Context, tenan
 		}
 		return crypto.LeafProfile{}, fmt.Errorf("server: profile %q: unparseable CSR: %w", profileName, err)
 	}
-	requestedEKUs := intendedProfileEKUs(info.RequestedEKUs, prof.AllowedEKUs)
 	protocol := purpose
 	if purpose == "ca-reprotect" {
 		// Empty means no enrollment protocol. This bypasses only the protocol
 		// allowlist; Validate still enforces every certificate property.
 		protocol = ""
 	}
-	preq := profile.Request{
-		KeyAlgorithm:   info.KeyAlgorithm,
-		KeyBits:        info.KeyBits,
-		RequestedEKUs:  requestedEKUs,
-		DeploymentEKUs: d.leafProfile.AllowedExtKeyUsage,
-		PlatformCA:     authority == "platform",
-		TTL:            ttl,
-		DNSNames:       profileDNSNames(info, dnsNames),
-		IPAddresses:    info.IPAddresses,
-		EmailAddresses: info.EmailAddresses,
-		URIs:           info.URIs,
-		Protocol:       protocol,
-	}
+	preq := prof.RequestFromCSR(info, dnsNames, profile.RequestContext{
+		Protocol: protocol, TTL: ttl, DeploymentEKUs: d.leafProfile.AllowedExtKeyUsage, PlatformCA: authority == "platform",
+	})
+	requestedEKUs := preq.RequestedEKUs
 	if verr := prof.Validate(preq); verr != nil {
-		if aerr := d.auditProfileDecision(ctx, tenantID, profileName, rec.Version, "deny", verr.Error(), purpose); aerr != nil {
+		if aerr := d.auditProfileDecision(ctx, tenantID, profileName, rec.Version, "deny", profileDenialReason(verr), purpose); aerr != nil {
 			return crypto.LeafProfile{}, aerr
 		}
 		// The refusal comes before any signature, so it is a definite
@@ -1337,6 +1327,26 @@ func approvedIssuanceTTL(bindings []*store.OperationApprovalIssuanceBinding) (ti
 	return time.Duration(binding.EffectiveTTLSeconds) * time.Second, binding, nil
 }
 
+// issuanceTTL is the validity a mint asks for: the approved binding's, or, when
+// the work carries none, the lifetime the served profile gives a request that
+// names none. A default profile that does not resolve leaves the platform's 30
+// days; the profile gate then refuses the mint.
+func (d *issuanceDispatcher) issuanceTTL(ctx context.Context, tenantID string, bindings []*store.OperationApprovalIssuanceBinding) (time.Duration, *store.OperationApprovalIssuanceBinding, error) {
+	ttl, binding, err := approvedIssuanceTTL(bindings)
+	if err != nil || binding != nil {
+		return ttl, binding, err
+	}
+	rec, _, found, err := servedIssuanceProfile(ctx, d.store, d.defaultProfile, tenantID, nil)
+	if err != nil || !found {
+		return ttl, nil, nil
+	}
+	var prof profile.CertificateProfile
+	if err := json.Unmarshal(rec.Spec, &prof); err != nil {
+		return 0, nil, fmt.Errorf("server: decode profile %q: %w", rec.Name, err)
+	}
+	return prof.LifetimeFor(0).Effective, nil, nil
+}
+
 func issuanceBindingForTrigger(trigger transitionTrigger) (*store.OperationApprovalIssuanceBinding, error) {
 	if trigger.Approval != nil && trigger.Issuance != nil {
 		return nil, errors.New("server: lifecycle trigger has multiple issuance authority sources")
@@ -1356,17 +1366,42 @@ func (d *issuanceDispatcher) auditProfileDecision(ctx context.Context, tenantID,
 		return nil
 	}
 	payload, err := json.Marshal(struct {
-		Profile  string `json:"profile"`
-		Version  int    `json:"version"`
-		Decision string `json:"decision"`
-		Reason   string `json:"reason,omitempty"`
-		Protocol string `json:"protocol,omitempty"`
-	}{profileName, version, decision, reason, purpose})
+		Profile    string `json:"profile"`
+		Version    int    `json:"version"`
+		Decision   string `json:"decision"`
+		Reason     string `json:"reason,omitempty"`
+		Protocol   string `json:"protocol,omitempty"`
+		IdentityID string `json:"identity_id,omitempty"`
+	}{profileName, version, decision, reason, purpose, profileDecisionIdentity(ctx)})
 	if err != nil {
 		return err
 	}
 	_, err = d.log.Append(ctx, events.Event{Type: "issuance.profile_evaluated", TenantID: tenantID, Data: payload})
 	return err
+}
+
+type profileDecisionIdentityKey struct{}
+
+// withProfileDecisionIdentity names the identity a mint is for, so that the profile
+// decision the mint records says whose certificate it refused or allowed.
+func withProfileDecisionIdentity(ctx context.Context, identityID string) context.Context {
+	return context.WithValue(ctx, profileDecisionIdentityKey{}, identityID)
+}
+
+func profileDecisionIdentity(ctx context.Context) string {
+	id, _ := ctx.Value(profileDecisionIdentityKey{}).(string)
+	return id
+}
+
+// profileDenialReason is what the audit record and the identity keep of a refusal:
+// the sentence of trstctl's own profile check, bounded. Any other error is never
+// stored in its own words, because a decision's reason is shown to people.
+func profileDenialReason(err error) string {
+	var refusal *profile.Refusal
+	if errors.As(err, &refusal) {
+		return store.BoundProfileRefusalReason(refusal.Error())
+	}
+	return "the certificate profile could not be evaluated for this request"
 }
 
 func (d *issuanceDispatcher) publishTenantCRL(ctx context.Context, tenantID string) error {

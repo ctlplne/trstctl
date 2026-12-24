@@ -45,6 +45,9 @@ func OwnOutageClasses() []string {
 type IdentityIssuanceState struct {
 	Status      string
 	FailureCode string
+	// FailureDetail is, for a certificate_profile_refused failure, the sentence of
+	// the profile rule that refused it; empty for every other failure.
+	FailureDetail string
 	// Unkeyed distinguishes a historical lifecycle edge with no matching
 	// request key from an accepted operation whose outcome is still unknown.
 	Unkeyed bool
@@ -263,6 +266,40 @@ func issuanceStatesBoundTx(ctx context.Context, tx pgx.Tx, tenantID string, ids 
 	}
 	for id := range ambiguous {
 		states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	return profileRefusalDetailsTx(ctx, tx, tenantID, states)
+}
+
+// profileRefusalDetailsTx adds the refusing rule to each state that ended on a
+// profile refusal.
+func profileRefusalDetailsTx(ctx context.Context, tx pgx.Tx, tenantID string, states map[string]IdentityIssuanceState) error {
+	var refused []string
+	for id, state := range states {
+		if state.FailureCode == "certificate_profile_refused" {
+			refused = append(refused, id)
+		}
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT id::text, profile_refusal ->> 'reason' FROM identities
+		WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND profile_refusal IS NOT NULL`, tenantID, refused)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, reason string
+		if err := rows.Scan(&id, &reason); err != nil {
+			return err
+		}
+		state := states[id]
+		state.FailureDetail = reason
+		states[id] = state
 	}
 	return rows.Err()
 }

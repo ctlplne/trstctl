@@ -1193,10 +1193,10 @@ func componentSchemas() map[string]*Schema {
 		"summary": ref("CADiscoverySummary"),
 	}, "items", "summary")
 	caIssueLeafReq := object(map[string]*Schema{
-		"csr_pem": str(), "ttl_seconds": {Type: "integer"},
+		"csr_pem": str(), "ttl_seconds": {Type: "integer", Description: "Lifetime of the certificate in seconds. Omit it when profile_name is set to get the profile's default lifetime."},
 		"usages":       {Type: "array", Items: str(), Description: "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue."},
 		"profile_name": {Type: "string", Description: "Name of an active certificate profile to issue under. Its extended key usages, validity, key rules and names apply, and a profile bound to a CA (managed_ca_id) issues only from that CA. A code-signing profile checks the subject against its allowed_subject_names."},
-	}, "csr_pem", "ttl_seconds")
+	}, "csr_pem")
 	caLeafEvaluation := object(map[string]*Schema{
 		"allowed":               {Type: "boolean"},
 		"reason":                {Type: "string", Description: "Why the authority would refuse the request; absent when allowed."},
@@ -1242,9 +1242,10 @@ func componentSchemas() map[string]*Schema {
 	identity := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: identityKinds},
 		"name": str(), "owner_id": uuid(), "issuer_id": uuid(),
-		"status":                {Type: "string", Description: "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed."},
-		"issuance_failure_code": {Type: "string", Description: "Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery."},
-		"terminal_pending":      {Type: "boolean", Description: "A revoked or retired identity command is already authoritative but its event has not projected. Signing, deployment and host renewal are denied while recovery completes."},
+		"status":                  {Type: "string", Description: "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed."},
+		"issuance_failure_code":   {Type: "string", Description: "Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery."},
+		"issuance_failure_detail": {Type: "string", Description: "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes."},
+		"terminal_pending":        {Type: "boolean", Description: "A revoked or retired identity command is already authoritative but its event has not projected. Signing, deployment and host renewal are denied while recovery completes."},
 		// B4-8: targets on which an operator rollback holds automatic renewal.
 		"renewal_paused":        {Type: "array", Items: ref("IdentityRenewalPause")},
 		"terminal_target_state": {Type: "string", Enum: []string{"revoked", "retired"}, Description: "Target of the accepted pending terminal command; absent when no command is pending."},
@@ -1314,6 +1315,9 @@ func componentSchemas() map[string]*Schema {
 		"keygen_refused":             {Type: "boolean", Description: "The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one."},
 		"profile_refused":            {Type: "boolean", Description: "The certificate profile the mint would apply refuses this issuance for a reason that needs no key (its enrollment protocol or validity); execution refuses it before recording anything."},
 		"profile_refusal":            {Type: "string", Description: "The profile's own reason when profile_refused is true."},
+		"requested_ttl_seconds":      {Type: "integer", Description: "On an issuance preview: the lifetime the profile asks for, its default_validity or 30 days."},
+		"effective_ttl_seconds":      {Type: "integer", Description: "On an issuance preview: the lifetime the certificate gets after the profile's maximum. The issuing authority may shorten it more."},
+		"lifetime_reason":            {Type: "string", Description: "Why effective_ttl_seconds is shorter than requested_ttl_seconds; omitted when it is not."},
 		"key_plan": object(map[string]*Schema{
 			"next_key": {Type: "string", Enum: []string{"host_generated", "requester_retained", "appliance", "control_plane", "unknown"},
 				Description: "Who creates the private key for the next certificate, as the renewal dispatcher will decide it."},
@@ -2310,8 +2314,9 @@ func componentSchemas() map[string]*Schema {
 		"first_observed": timestamp(), "last_observed": timestamp(),
 	}, "agent", "path", "encrypted", "first_observed", "last_observed")
 	identityIssuanceResult := object(map[string]*Schema{
-		"issuance_failure_code": {Type: "string", Description: "Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission."},
-		"identity_id":           uuid(), "request_key": str(),
+		"issuance_failure_code":   {Type: "string", Description: "Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission."},
+		"issuance_failure_detail": {Type: "string", Description: "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes."},
+		"identity_id":             uuid(), "request_key": str(),
 		"state":       {Type: "string", Enum: []string{"pending", "issued", "failed", "unavailable", "cancelled"}},
 		"certificate": ref("Certificate"), "certificate_pem": str(),
 		"retry": object(map[string]*Schema{"allowed": {Type: "boolean"}, "reason": str(), "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "allowed", "reason"),
@@ -4720,12 +4725,14 @@ func componentSchemas() map[string]*Schema {
 	}, "certificate_id", "subject", "issuer", "not_before", "not_after", "validity_days", "scope", "max_days_at_issuance", "exceeds_maximum_at_issuance", "automation", "deployment", "steps")
 	validityProfileStep := object(map[string]*Schema{
 		"effective": date(), "max_days": integer(), "flagged": boolean(),
-		"reason": {Type: "string", Enum: []string{"no_validity_ceiling", "requested_validity_exceeds_maximum"}},
+		"reason": {Type: "string", Enum: []string{"no_validity_ceiling", "requested_validity_exceeds_maximum", "default_validity_exceeds_maximum"}},
 	}, "effective", "max_days", "flagged")
 	validityProfile := object(map[string]*Schema{
 		"name": str(), "version": integer(), "public_tls": boolean(), "server_auth": boolean(),
 		"max_validity": str(), "requested_days": integer(),
-		"steps": {Type: "array", Items: ref("ValidityReadinessProfileStep")},
+		"default_validity": {Type: "string", Description: "The lifetime a request that names none gets, as written; omitted when the profile sets none."},
+		"default_days":     {Type: "integer", Description: "default_validity in days; omitted when the profile sets none."},
+		"steps":            {Type: "array", Items: ref("ValidityReadinessProfileStep")},
 	}, "name", "version", "public_tls", "server_auth", "max_validity", "requested_days", "steps")
 	validityReport := object(map[string]*Schema{
 		"requirements": ref("ValidityReadinessRequirements"), "generated_at": timestamp(),
@@ -7164,15 +7171,16 @@ func componentSchemas() map[string]*Schema {
 		"key_algorithm": str(), "key_bits": {Type: "integer", Description: "Public key size in bits, when known."}, "spki_sha256": str(), "csr_sha256": str(),
 	}, "common_name", "dns_names", "ip_addresses", "email_addresses", "uris", "requested_ekus", "key_algorithm", "spki_sha256", "csr_sha256")
 	issuanceRequestSchema := object(map[string]*Schema{
-		"issuance_status":       {Type: "string", Description: "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued."},
-		"issuance_failure_code": {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
-		"vault_audit_reference": {Type: "string", Description: "Opaque X-Correlation-Id lookup hint for this Vault signing operation. Earlier versions may omit the header. A match or a missing entry cannot authorize another signature."},
-		"id":                    uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
+		"issuance_status":         {Type: "string", Description: "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued."},
+		"issuance_failure_code":   {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
+		"issuance_failure_detail": {Type: "string", Description: "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes."},
+		"vault_audit_reference":   {Type: "string", Description: "Opaque X-Correlation-Id lookup hint for this Vault signing operation. Earlier versions may omit the header. A match or a missing entry cannot authorize another signature."},
+		"id":                      uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
 		"requester": str(), "justification": str(), "origin": str(), "ticket_ref": str(),
 		"issuer":                      ref("IssuanceRequestIssuer"),
 		"csr_identifiers":             ref("IssuanceRequestCSRIdentifiers"),
 		"csr_supplied":                {Type: "boolean"},
-		"requested_ttl_seconds":       {Type: "integer", Description: "Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at."},
+		"requested_ttl_seconds":       {Type: "integer", Description: "Current requested certificate lifetime for a pending or approved request: the pinned rule's default lifetime, or 30 days, before a signing policy limit. The request deadline is expires_at."},
 		"profile_limited_ttl_seconds": {Type: "integer", Description: "Maximum requested lifetime after applying the exact pinned rule, in seconds. The issuing authority may shorten it. Omitted for closed requests or unavailable rules."},
 		"profile_inactive":            {Type: "boolean", Description: "The pinned certificate rule is no longer active or available. Open a new request against the current rule."},
 		// status is an enum drawn from issuancerequest.States, the same list the
@@ -7192,7 +7200,9 @@ func componentSchemas() map[string]*Schema {
 		"owner_name": str(), "owner_kind": str(), "profile": str(), "profile_name": str(),
 		"issuer":          ref("EndpointIssuer"),
 		"profile_version": {Type: "integer"}, "requester": str(), "csr_supplied": {Type: "boolean"},
-		"profile_limited_ttl_seconds": {Type: "integer", Description: "Maximum requested lifetime after applying the selected rule, in seconds. The issuing authority may shorten it."},
+		"requested_ttl_seconds":       {Type: "integer", Description: "Lifetime the selected rule asks for: its default lifetime, or 30 days."},
+		"lifetime_reason":             {Type: "string", Description: "Why the lifetime is shorter than requested; empty when it is not."},
+		"profile_limited_ttl_seconds": {Type: "integer", Description: "Lifetime the certificate gets after applying the selected rule, in seconds. The issuing authority may shorten it."},
 		"key_origin":                  {Type: "string", Enum: []string{"requester_csr", "deprecated_control_plane_generation"}},
 		"approval_required":           {Type: "boolean"}, "approval_permission": str(),
 		"issuance_permissions":     {Type: "array", Items: str()},
@@ -7924,7 +7934,8 @@ func componentSchemas() map[string]*Schema {
 		"min_rsa_bits":            {Type: "integer", Description: "RSA key floor in bits; unset enforces 2048, and an explicit lower value is honored but raises a profile-rsa-floor-below-default finding"},
 		"min_ecdsa_bits":          {Type: "integer"},
 		"allowed_ekus":            {Type: "array", Items: str()},
-		"max_validity":            str(),
+		"max_validity":            {Type: "string", Description: "Longest lifetime a certificate under this profile may have, as a duration such as 8760h. Empty means no ceiling, and a client that names no lifetime still gets 30 days."},
+		"default_validity":        {Type: "string", Description: "Lifetime of a certificate when the request names none, as a duration such as 8760h. Empty keeps 30 days, or max_validity when that is shorter. It must not exceed max_validity."},
 		"allowed_protocols":       {Type: "array", Items: str()},
 		"acme_auth_mode":          {Type: "string", Enum: []string{"public_trust", "trust_authenticated"}},
 		"allow_wildcards":         {Type: "boolean", Description: "Permit ACME wildcard orders under this profile. Defaults to false. Wildcards always require DNS proof, including for trusted accounts."},

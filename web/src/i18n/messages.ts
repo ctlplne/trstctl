@@ -18580,6 +18580,36 @@ export const messages = {
     defaultMessage: "Editing version {version}. The current rule stays active until this proposal is approved.",
     description: "Version used to start the change.",
   },
+  "profiles.edit.defaultLifetime": {
+    defaultMessage: "Default lifetime",
+    description: "Lifetime of a certificate when the request names none, in the rule being edited.",
+  },
+  "profiles.defaultLifetime.label": {
+    defaultMessage: "Default lifetime",
+    description: "Field label for the lifetime a certificate gets when the request names none.",
+  },
+  "profiles.defaultLifetime.hint": {
+    defaultMessage:
+      "How long a certificate lives when the request names no lifetime. Use a duration such as 8760h for one year. Leave it empty for 30 days, or the maximum when that is shorter. It cannot be longer than the maximum.",
+    description: "Help for the default lifetime field of a certificate rule.",
+  },
+  "profiles.defaultLifetime.example": { defaultMessage: "8760h", description: "Example duration shown in the empty default lifetime field." },
+  "profiles.defaultLifetime.invalid": {
+    defaultMessage: "Default lifetime must be a duration such as 8760h, and not longer than the maximum lifetime.",
+    description: "Validation message for the default lifetime field.",
+  },
+  "profiles.defaultLifetime.platform": { defaultMessage: "30 days", description: "Shown when a certificate rule sets no default lifetime." },
+  "profiles.maxLifetime.none": { defaultMessage: "No maximum", description: "Shown when a certificate rule sets no maximum lifetime." },
+  "request.preview.lifetime": { defaultMessage: "Certificate lifetime", description: "Lifetime the certificate will get under the chosen rule." },
+  "request.preview.lifetimeShortened": {
+    defaultMessage: "The rule asks for {requested}, but it is shortened: {reason}",
+    description: "Says why the certificate lifetime is shorter than the one asked for.",
+  },
+  "identities.lifecycle.lifetime": { defaultMessage: "The certificate will be valid for {effective}.", description: "Lifetime an issuance will get." },
+  "identities.lifecycle.lifetimeShortened": {
+    defaultMessage: "The rule asks for {requested}, but it is shortened: {reason}",
+    description: "Says why the certificate lifetime is shorter than the one asked for.",
+  },
   "profiles.edit.lifetime": { defaultMessage: "Maximum lifetime", description: "Maximum signed certificate lifetime in the rule being edited." },
   "profiles.edit.hint": {
     defaultMessage: "For example, 168h allows seven days. Use the JSON below to change other settings. Check every change in the preview.",

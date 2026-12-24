@@ -111,11 +111,41 @@ profile, retry readiness explains why a new reviewed issuance or replacement is
 required. Editing the active profile does not rewrite that command, and a retry
 cannot bypass its original validity ceiling.
 
+## How long certificates live
+
+A certificate gets the lifetime that its request names. Most requests name none:
+an identity issued or renewed through the console, CLI or API, an EST, SCEP or
+CMP enrollment, an ACME order without `notAfter`, and a managed CA request that
+leaves out `ttl_seconds`. Those get the profile's `default_validity`; a profile
+that sets none gives 30 days.
+
+To issue for a year, set both fields. The default is what a device gets; the maximum
+is what no request may exceed:
+
+```json
+{"name": "printers", "spec": {"default_validity": "8760h", "max_validity": "8784h", "allowed_protocols": ["est", "scep"]}}
+```
+
+A client that names a lifetime, such as an ACME order with `notAfter`, gets the one
+it names up to `max_validity`. When the profile has no `max_validity`, a named
+lifetime may go up to 30 days or `default_validity`, whichever is longer. Set
+`max_validity` when clients may ask for more than that. Whatever the profile says,
+a certificate never outlives the CA that signs it, and an external CA applies its
+own rules to the lifetime it is asked for. The certificate's real `not_after` is
+the proof.
+
+The request preview, the issue dialog and the signing review show the lifetime the
+certificate will get. When it is shorter than the one asked for, they say why: the
+profile's maximum, or the CA's own end. Renewal starts in the last third of the
+signed lifetime, so a 365-day certificate renews about 120 days before it ends and
+a 90-day certificate about 30 days before.
+
 ## Reviewing the requested lifetime
 
 In **Requests waiting for approval**, choose **Review request**. Compare
 **Requested certificate lifetime** with **Maximum lifetime for this request**.
-For example, a 30-day default under a 48-hour rule allows at most 48 hours.
+For example, a 30-day default under a 48-hour rule allows at most 48 hours. A rule
+with a `default_validity` asks for that lifetime instead of 30 days.
 The deadline to make the approval decision is a separate date. The issuing
 authority can shorten validity further. Check the signed certificate's dates.
 
@@ -172,6 +202,7 @@ A profile spec is JSON:
 | `min_rsa_bits` / `min_ecdsa_bits` | minimum key strength floors; an unset `min_rsa_bits` enforces 2048 bits, and an explicit lower value is honored but raises a `profile-rsa-floor-below-default` finding |
 | `allowed_ekus` | permitted extended key usages, e.g. `["serverAuth"]` (empty = `serverAuth` and `clientAuth`); a CSR may ask only for usages listed here. One that asks for none gets this list or, when the profile lists none, the deployment default (`serverAuth` and `clientAuth`) or a managed CA's own usages. List `codeSigning`, `emailProtection` or `timeStamping` explicitly to issue them; the platform issuing CA never signs `timeStamping` (its own TSA certificate anchors the audit trail), so such a leaf comes from a tenant-managed CA. `ocspSigning` and `any` (by name or OID) are never allowed: a profile listing them is refused, and one stored before that check issues nothing until they are removed |
 | `max_validity` | validity ceiling as a duration, e.g. `"2160h"` (0 = no ceiling) |
+| `default_validity` | how long a certificate lives when the request names no lifetime, as a duration, e.g. `"8760h"` for one year. Empty keeps 30 days, or `max_validity` when that is shorter. It must be positive, longer than the five-minute clock-skew allowance and no longer than `max_validity`. See [How long certificates live](#how-long-certificates-live). |
 | `allowed_protocols` | enrollment protocols that may use this profile, e.g. `["api","acme"]`; `api` covers endpoint bindings, renewals and requests through the console, CLI and API |
 | `managed_ca_id` | UUID of an active private CA with a signer in this tenant. Choose one or more of `acme`, `est`, `scep` and `cmp`. Set an explicit profile binding. An endpoint binding and an API request name their CA themselves and need `api` in `allowed_protocols`, so give them a profile without this field. See [device enrollment with a private CA](../features/issuance-and-cas.md#choose-the-private-ca-that-signs-device-certificates). |
 | `default_owner_id` | UUID of the team that answers for the certificates this profile issues to devices that enroll by themselves (ACME, EST, SCEP and CMP). It applies when nothing else names an owner, so a fleet needs no assignment per certificate. A renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it. The Profiles page shows it as **Owner team** and lets you choose it when you create a rule. |
@@ -325,14 +356,20 @@ disallowed key algorithm, an RSA key below 3072 bits, an EKU outside `serverAuth
 validity longer than 2160h, a protocol other than `api`/`acme`, or a SAN outside
 `example.com`. A compliant request is signed normally.
 
-The checks that need no key run when the request is made. An identity issuance through
-the API whose profile does not permit the `api` protocol, whose validity it caps below
-what the issuance asks, or whose names it does not permit (the names in the requester's
-CSR, or the identity's own name when there is none) is refused at the transition with
+Every check runs when the request is made, as long as the request carries a CSR, or
+the identity stores one. An identity issuance through the API whose profile does not
+permit the `api` protocol, caps the validity below what the issuance asks, does not
+permit the names in the CSR (or the identity's own name when there is none), or does
+not allow the CSR's key algorithm, key size or usages is refused at the transition with
 `409` and code `profile_refused`, naming the profile, its version and the refusal, before
 anything is recorded; the transition preview returns a plan that is not ready and says
-the same (`profile_refused`, `profile_refusal`). The transition pins the profile revision
-it admitted, so a later profile edit cannot strand queued work. The checks that need the
-key (algorithm, strength, EKUs) run when the certificate is minted; a refusal there
-happens before any signature, retries on the job's own budget, and never opens the
-tenant's outbox circuit, so other issuance is not delayed.
+the same (`profile_refused`, `profile_refusal`). The same check refuses the issuance
+request preview. The transition pins the profile revision it admitted, so a later profile
+edit cannot strand queued work.
+
+Only a key that does not exist yet is checked later: one that the control plane or a host's
+agent generates, and a renewal. A refusal there happens before any signature, retries on
+the job's own budget, and never opens the tenant's outbox circuit, so other issuance is
+not delayed. The identity then reads `issuance_failure_code` `certificate_profile_refused`
+with `issuance_failure_detail`, the sentence of the rule that refused it (at most 512
+bytes), and a refused renewal names the rule in its cause. The console shows both.

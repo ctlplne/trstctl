@@ -33,7 +33,7 @@ export const changeSetTemplates: Record<string, ChangeSetForm> = {
     ...blank,
     name: "onboard an application",
     owners: [{ key: "", kind: "team", name: "", application_id: "", service: "", environment: "", escalation_chain: "" }],
-    profiles: [{ name: "", spec: '{"allowed_key_algorithms":["ECDSA"],"allowed_protocols":["acme"],"max_validity":"720h"}' }],
+    profiles: [{ name: "", spec: '{"allowed_key_algorithms":["ECDSA"],"allowed_protocols":["acme"],"default_validity":"360h","max_validity":"720h"}' }],
     members: [{ subject: "", roles: "viewer" }],
   },
   grant: { ...blank, name: "grant a member roles", members: [{ subject: "", roles: "viewer" }] },

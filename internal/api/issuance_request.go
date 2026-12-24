@@ -68,6 +68,7 @@ type issuanceRequestCSRIdentifiers struct {
 type issuanceRequestResponse struct {
 	IssuanceStatus           string                         `json:"issuance_status,omitempty"`
 	IssuanceFailureCode      string                         `json:"issuance_failure_code,omitempty"`
+	IssuanceFailureDetail    string                         `json:"issuance_failure_detail,omitempty"`
 	VaultAuditReference      string                         `json:"vault_audit_reference,omitempty"`
 	RequestedTTLSeconds      int64                          `json:"requested_ttl_seconds,omitempty"`
 	ProfileLimitedTTLSeconds int64                          `json:"profile_limited_ttl_seconds,omitempty"`
@@ -116,7 +117,9 @@ type issuanceRequestPreviewResponse struct {
 	Profile                  string                 `json:"profile,omitempty"`
 	ProfileName              string                 `json:"profile_name,omitempty"`
 	ProfileVersion           int                    `json:"profile_version,omitempty"`
+	RequestedTTLSeconds      int64                  `json:"requested_ttl_seconds,omitempty"`
 	ProfileLimitedTTLSeconds int64                  `json:"profile_limited_ttl_seconds,omitempty"`
+	LifetimeReason           string                 `json:"lifetime_reason,omitempty"`
 	Issuer                   *endpointIssuerSummary `json:"issuer,omitempty"`
 	Requester                string                 `json:"requester"`
 	CSRSupplied              bool                   `json:"csr_supplied"`
@@ -253,11 +256,17 @@ func (a *API) toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequest
 	if r.Status == issuancerequest.StateRequested || r.Status == issuancerequest.StateApproved {
 		out.RequestedTTLSeconds = int64(orchestrator.DefaultIdentityIssuanceTTL / time.Second)
 		out.ProfileInactive = r.ProfileInactive
-		// The prospective cap belongs to the request's exact rule. A legacy
-		// unbound request cannot borrow a maximum from today's active rule.
-		if maximum, err := time.ParseDuration(r.ProfileMaxValidity); err == nil && maximum >= 0 {
-			if ttl, err := orchestrator.IdentityIssuanceTTL(r.Profile, maximum); err == nil {
-				out.ProfileLimitedTTLSeconds = int64(ttl / time.Second)
+		// The prospective lifetime belongs to the request's exact rule. A legacy
+		// unbound request cannot borrow a limit from today's active rule.
+		maximum, maxErr := time.ParseDuration(r.ProfileMaxValidity)
+		fallback, defErr := time.ParseDuration(r.ProfileDefaultValidity)
+		if r.ProfileDefaultValidity == "" {
+			fallback, defErr = 0, nil
+		}
+		if maxErr == nil && maximum >= 0 && defErr == nil {
+			if lifetime, err := orchestrator.IdentityIssuanceLifetime(r.Profile, fallback, maximum); err == nil {
+				out.RequestedTTLSeconds = int64(lifetime.Requested / time.Second)
+				out.ProfileLimitedTTLSeconds = int64(lifetime.Effective / time.Second)
 			}
 		}
 	}
@@ -418,20 +427,19 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 			// duration that the identity command binds for signing. A local
 			// signer also needs room for its NotBefore clock-skew allowance.
 			maximum := time.Duration(policy.MaxValidity)
-			ttl, ttlErr := orchestrator.IdentityIssuanceTTL(profileName, maximum)
+			lifetime, ttlErr := orchestrator.IdentityIssuanceLifetime(profileName, time.Duration(policy.DefaultValidity), maximum)
+			ttl := lifetime.Effective
 			if ttlErr == nil {
+				preview.RequestedTTLSeconds = int64(lifetime.Requested / time.Second)
 				preview.ProfileLimitedTTLSeconds = int64(ttl / time.Second)
+				preview.LifetimeReason = lifetime.Reason
 			}
-			if err := validateProfileSigningLifetime(profileName, maximum, issuerRequest.Source); err != nil {
+			if err := validateProfileSigningLifetime(profileName, ttl, issuerRequest.Source); err != nil {
 				preview.Blockers = append(preview.Blockers, err.Error())
 			} else if ttlErr != nil {
 				preview.Blockers = append(preview.Blockers, ttlErr.Error())
-			} else if ttl < orchestrator.DefaultIdentityIssuanceTTL {
-				limit := ttl.String()
-				if ttl%time.Hour == 0 {
-					limit = strconv.Itoa(int(ttl/time.Hour)) + "h"
-				}
-				preview.Warnings = append(preview.Warnings, "The selected rule limits the certificate lifetime to "+limit+". Check the validity dates on the signed certificate.")
+			} else if lifetime.Reason != "" {
+				preview.Warnings = append(preview.Warnings, "The selected rule limits the certificate lifetime to "+lifetimeText(ttl)+". Check the validity dates on the signed certificate.")
 			}
 			if csrPEM != "" {
 				_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csrPEM), a.inspectSubjectCSR())
@@ -442,12 +450,9 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 				if len(names) == 0 && info.CommonName != "" {
 					names = []string{info.CommonName}
 				}
-				if err := policy.Validate(profile.Request{
-					Protocol: "api", TTL: ttl,
-					KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: info.RequestedEKUs,
-					DNSNames: names, IPAddresses: info.IPAddresses, EmailAddresses: info.EmailAddresses,
-					URIs: info.URIs, PlatformCA: issuerRequest.Source == endpointIssuerPlatform,
-				}); err != nil {
+				if err := policy.Validate(policy.RequestFromCSR(info, names, profile.RequestContext{
+					Protocol: "api", TTL: ttl, PlatformCA: issuerRequest.Source == endpointIssuerPlatform,
+				})); err != nil {
 					preview.Blockers = append(preview.Blockers, err.Error())
 				}
 			} else if err := policy.ValidateRequestMetadata(profile.Request{Protocol: "api", TTL: ttl}); err != nil {
@@ -527,6 +532,9 @@ func (a *API) createIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		response := a.toIssuanceRequestResponse(out)
+		if preview.RequestedTTLSeconds > 0 {
+			response.RequestedTTLSeconds = preview.RequestedTTLSeconds
+		}
 		response.ProfileLimitedTTLSeconds = preview.ProfileLimitedTTLSeconds
 		return http.StatusCreated, response, nil
 	})
@@ -603,6 +611,7 @@ func (a *API) observeApprovedIssuance(ctx context.Context, tenantID string, item
 		if row.Status == issuancerequest.StateApproved && keys[row.IdentityID] == orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID) {
 			items[i].IssuanceStatus = states[row.IdentityID].Status
 			items[i].IssuanceFailureCode = states[row.IdentityID].FailureCode
+			items[i].IssuanceFailureDetail = states[row.IdentityID].FailureDetail
 			// Only an observed Vault response class on this approval permits
 			// an audit lookup hint. Do not infer delivery from the issuer name.
 			if enrollmentdiag.VaultSigningClass(items[i].IssuanceFailureCode) != "" &&
@@ -884,4 +893,16 @@ func matchesSigningCSR(req store.IssuanceRequest, refs []string) bool {
 		}
 	}
 	return attempt && csr
+}
+
+// lifetimeText writes a lifetime the way an operator reads it: whole days when
+// it is a whole number of days, else hours or the exact duration.
+func lifetimeText(ttl time.Duration) string {
+	switch {
+	case ttl >= 24*time.Hour && ttl%(24*time.Hour) == 0:
+		return strconv.Itoa(int(ttl/(24*time.Hour))) + " days"
+	case ttl%time.Hour == 0:
+		return strconv.Itoa(int(ttl/time.Hour)) + "h"
+	}
+	return ttl.String()
 }

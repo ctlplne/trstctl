@@ -892,6 +892,27 @@ describe("lifecycle actions from the UI", () => {
     expect(within(review).getByRole("button", { name: "Run reviewed action" })).toBeDisabled();
   });
 
+  it("tells the lifetime an issuance will get and why it is shorter than the rule asks", async () => {
+    const identity = { id: "req-3", name: "capped-svc", kind: "x509_certificate", owner_id: "own-1", status: "requested" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string) => ({
+      ...transitionPlanFor(id, to),
+      requested_ttl_seconds: 31536000,
+      effective_ttl_seconds: 864000,
+      lifetime_reason: 'profile "capped" caps validity at 240h0m0s',
+    }));
+    const user = userEvent.setup();
+    renderIdentities();
+
+    const detail = await openIdentityDetails(user, "capped-svc");
+    await user.click(within(detail).getByRole("button", { name: /^issue$/i }));
+    const review = await screen.findByRole("dialog", { name: /Review Issue for capped-svc/i });
+    const lifetime = await within(review).findByTestId("issue-lifetime");
+    expect(lifetime).toHaveTextContent("The certificate will be valid for 10 days.");
+    expect(lifetime).toHaveTextContent('The rule asks for 365 days, but it is shortened: profile "capped" caps validity at 240h0m0s');
+  });
+
   it("reviews an exact server-owned lifecycle plan before execution and verifies the returned state", async () => {
     const identity = { id: "dep-1", name: "deployed-svc", kind: "x509_certificate", owner_id: "own-1", status: "deployed" };
     apiMock.identities.mockResolvedValue([identity]);

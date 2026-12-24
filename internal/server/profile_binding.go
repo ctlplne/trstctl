@@ -76,13 +76,7 @@ func (d *issuanceDispatcher) renewalIssuanceBinding(ctx context.Context, tenantI
 // is empty, so the deployment's list, a managed CA's own usages or the
 // signer's default pair apply.
 func intendedProfileEKUs(requested, allowed []string) []string {
-	if len(requested) > 0 {
-		return cloneStrings(requested)
-	}
-	if len(allowed) > 0 {
-		return cloneStrings(allowed)
-	}
-	return nil
+	return profile.IntendedEKUs(requested, allowed)
 }
 
 func leafProfileForCertificateProfile(base crypto.LeafProfile, prof profile.CertificateProfile, intendedEKUs []string) crypto.LeafProfile {

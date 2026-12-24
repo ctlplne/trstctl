@@ -247,6 +247,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                         )}
                       </p>
                       {signingDetail ? <p className="text-sm font-medium">{signingDetail}</p> : null}
+                      {item.issuance_failure_detail ? <p className="text-sm">{item.issuance_failure_detail}</p> : null}
                       {vaultSigningGuidance(item.issuance_failure_code) &&
                       item.issuer?.source === "external" &&
                       typeof item.vault_audit_reference === "string" &&

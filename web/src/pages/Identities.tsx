@@ -48,6 +48,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { formatDateTime as formatDateTimePolicy } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { useLifetimeText } from "@/components/issuance/Lifetime";
 import { graphNodeIdForIdentity, revocationReasons } from "@/lib/revocation";
 import { LifecycleAutomationPanel } from "@/pages/identities/LifecycleAutomationPanel";
 import { LifecycleApprovalRecovery } from "@/components/LifecycleApprovalRecovery";
@@ -363,6 +364,7 @@ function attributeRows(identity: Identity): Array<[string, string]> {
 
 export function Identities() {
   const { t } = useTranslation();
+  const lifetimeText = useLifetimeText();
   const { user } = useAuth();
   const createAuthority = useRuntimeOperationExecution("createIdentity");
   const transitionAuthority = useRuntimeOperationExecution("transitionIdentity");
@@ -1434,6 +1436,18 @@ export function Identities() {
                     </Link>
                   </div>
                 )}
+                {transitionPreview.plan?.effective_ttl_seconds ? (
+                  <p className="text-sm" data-testid="issue-lifetime">
+                    {translateNow("identities.lifecycle.lifetime", { effective: lifetimeText(transitionPreview.plan.effective_ttl_seconds) })}
+                    {transitionPreview.plan.lifetime_reason
+                      ? " " +
+                        translateNow("identities.lifecycle.lifetimeShortened", {
+                          requested: lifetimeText(transitionPreview.plan.requested_ttl_seconds),
+                          reason: transitionPreview.plan.lifetime_reason,
+                        })
+                      : ""}
+                  </p>
+                ) : null}
                 {transitionPreview.plan?.keygen_refused && (
                   <div role="status" className="rounded-control border border-status-warning/30 bg-status-warning/5 p-3 text-sm text-status-warning">
                     <p>{translateNow("identities.lifecycle.keygenRefused")}</p>

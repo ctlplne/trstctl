@@ -39,6 +39,32 @@ const (
 	RenewalCauseEventLogAway     = "The event log does not answer, so the new certificate waits for it. Check NATS (System health and /readyz name it); the renewal goes on by itself once the log answers."
 )
 
+// renewalCauseRefusedBy is RenewalCauseProfileRefused with the rule that refused the
+// renewal, as the audited profile decision recorded it.
+func renewalCauseRefusedBy(rule string) string {
+	rule = strings.TrimRight(strings.TrimSpace(rule), ".")
+	return "The certificate profile refuses this certificate, so the job ended without retrying. The rule: " + rule +
+		". Change the profile or the request, then retry the renewal."
+}
+
+// withRefusingRuleTx names the rule in a profile refusal's cause. Any other cause, and
+// a refusal for which no rule was recorded, is returned as it is.
+func withRefusingRuleTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, cause string) (string, error) {
+	if cause != RenewalCauseProfileRefused {
+		return cause, nil
+	}
+	var rule string
+	err := tx.QueryRow(ctx, `SELECT COALESCE(profile_refusal ->> 'reason', '') FROM identities
+		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID).Scan(&rule)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && rule == "" {
+		return cause, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return renewalCauseRefusedBy(rule), nil
+}
+
 // renewalCauseForCAClass maps a certificate authority request's closed
 // last_error class to its plain cause.
 func renewalCauseForCAClass(class string) string {
@@ -176,14 +202,19 @@ func (s *Store) LatestRenewalFailure(ctx context.Context, tenantID, identityID s
 		}
 	}
 	var out HostRenewalFailure
-	var class string
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx,
+		var class string
+		if err := tx.QueryRow(ctx,
 			`SELECT id, attempts, COALESCE(last_error, '') FROM outbox
 			  WHERE tenant_id = $1 AND destination = 'ca.renew' AND delivered_at IS NULL AND attempts >= 1
 			    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
 			    AND (NOT $3 OR last_error = ANY($4))
-			  ORDER BY id DESC LIMIT 1`, tenantID, identityID, waiting, OwnOutageClasses()).Scan(&out.JobID, &out.Attempt, &class)
+			  ORDER BY id DESC LIMIT 1`, tenantID, identityID, waiting, OwnOutageClasses()).Scan(&out.JobID, &out.Attempt, &class); err != nil {
+			return err
+		}
+		var err error
+		out.Cause, err = withRefusingRuleTx(ctx, tx, tenantID, identityID, renewalCauseForCAClass(class))
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return HostRenewalFailure{}, false, nil
@@ -191,7 +222,6 @@ func (s *Store) LatestRenewalFailure(ctx context.Context, tenantID, identityID s
 	if err != nil {
 		return HostRenewalFailure{}, false, err
 	}
-	out.Cause = renewalCauseForCAClass(class)
 	return out, true, nil
 }
 
@@ -214,6 +244,9 @@ func (s *Store) LatestHostRenewalFailure(ctx context.Context, tenantID, identity
 			return err
 		}
 		out.Cause, err = hostRenewalFailureCauseTx(ctx, tx, tenantID, out.JobID)
+		if err == nil {
+			out.Cause, err = withRefusingRuleTx(ctx, tx, tenantID, identityID, out.Cause)
+		}
 		found = err == nil
 		return err
 	})

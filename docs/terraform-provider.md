@@ -210,10 +210,14 @@ resource "trstctl_profile" "web_server" {
   spec_json = jsonencode({
     allowed_key_algorithms = ["ECDSA-P256"]
     allowed_ekus           = ["serverAuth"]
+    default_validity       = "12h"
     max_validity           = "24h"
   })
 }
 ```
+
+`default_validity` is the lifetime of a certificate when the request names none; leave
+it out to keep 30 days, or `max_validity` when that is shorter.
 
 Import a profile by name. The next refresh reads its active version:
 

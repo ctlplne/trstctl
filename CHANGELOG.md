@@ -40,6 +40,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   once, even early, and the two link to each other. A profile has `default_owner_id`: the team that owns what it issues to devices
   that enroll by themselves; a renewal keeps the owner of the certificate before it. A refused single-operator approval says which
   reason holds and, for a token of another subject, names both subjects. The console shows every time in the zone you chose.
+- A certificate profile says at once what it refuses, and how long its certificates live. A request that carries a
+  key or CSR the profile does not allow (RSA-2048 against a 3072-bit rule, an ML-DSA key, a name outside its suffixes) is
+  refused when it is made, with `409` `profile_refused` and the rule's own sentence, and nothing is recorded; the preview shows
+  the same sentence. When a refusal still comes later (a key that the control plane or a host creates), the identity reads
+  `issuance_failure_detail` and a refused renewal names the rule. The new profile field `default_validity` is the lifetime of
+  a certificate when the request names none: identity issuance and renewal, EST, SCEP, CMP and ACME orders without `notAfter`
+  get it (30 days when it is empty), and a client that names a lifetime, such as ACME `notAfter`, gets it up to `max_validity`,
+  or up to 30 days or the default when there is no maximum. Devices that renew once a year get 365 days. The previews say what the
+  certificate gets and why it is shorter than asked. The console's Profiles page has a "Default lifetime" field, and an AD CS
+  template's validity period becomes the default of its modernized profile.
 - Terraform and OpenTofu see a certificate profile that someone saved as a new version in the console or
   the CLI: `plan` shows the attributes that differ and `apply` saves a new version over it. New resources:
   `trstctl_owner`, `trstctl_notification_channel` and `trstctl_access_role`; new data sources find an

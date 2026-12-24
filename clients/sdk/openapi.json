@@ -14978,6 +14978,7 @@
             "type": "string"
           },
           "ttl_seconds": {
+            "description": "Lifetime of the certificate in seconds. Omit it when profile_name is set to get the profile's default lifetime.",
             "type": "integer"
           },
           "usages": {
@@ -14989,8 +14990,7 @@
           }
         },
         "required": [
-          "csr_pem",
-          "ttl_seconds"
+          "csr_pem"
         ],
         "type": "object"
       },
@@ -18438,6 +18438,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "default_validity": {
+            "description": "Lifetime of a certificate when the request names none, as a duration such as 8760h. Empty keeps 30 days, or max_validity when that is shorter. It must not exceed max_validity.",
+            "type": "string"
+          },
           "host_key_attestation": {
             "$ref": "#/components/schemas/HostKeyAttestationPolicy"
           },
@@ -18447,6 +18451,7 @@
             "type": "string"
           },
           "max_validity": {
+            "description": "Longest lifetime a certificate under this profile may have, as a duration such as 8760h. Empty means no ceiling, and a client that names no lifetime still gets 30 days.",
             "type": "string"
           },
           "min_ecdsa_bits": {
@@ -33439,6 +33444,10 @@
             "description": "Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery.",
             "type": "string"
           },
+          "issuance_failure_detail": {
+            "description": "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes.",
+            "type": "string"
+          },
           "issuer_id": {
             "format": "uuid",
             "type": "string"
@@ -34382,6 +34391,10 @@
             "description": "Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission.",
             "type": "string"
           },
+          "issuance_failure_detail": {
+            "description": "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes.",
+            "type": "string"
+          },
           "request_key": {
             "type": "string"
           },
@@ -34763,6 +34776,10 @@
           "capability": {
             "type": "string"
           },
+          "effective_ttl_seconds": {
+            "description": "On an issuance preview: the lifetime the certificate gets after the profile's maximum. The issuing authority may shorten it more.",
+            "type": "integer"
+          },
           "event_type": {
             "type": "string"
           },
@@ -34848,6 +34865,10 @@
             "description": "The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one.",
             "type": "boolean"
           },
+          "lifetime_reason": {
+            "description": "Why effective_ttl_seconds is shorter than requested_ttl_seconds; omitted when it is not.",
+            "type": "string"
+          },
           "no_notification_channel": {
             "description": "A revocation review only: this installation has no notification channel, so no one is told outside the console.",
             "type": "boolean"
@@ -34894,6 +34915,10 @@
           },
           "request_fingerprint": {
             "type": "string"
+          },
+          "requested_ttl_seconds": {
+            "description": "On an issuance preview: the lifetime the profile asks for, its default_validity or 30 days.",
+            "type": "integer"
           },
           "required_permission": {
             "type": "string"
@@ -35575,6 +35600,10 @@
             "description": "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry.",
             "type": "string"
           },
+          "issuance_failure_detail": {
+            "description": "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes.",
+            "type": "string"
+          },
           "issuance_status": {
             "description": "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued.",
             "type": "string"
@@ -35610,7 +35639,7 @@
             "type": "integer"
           },
           "requested_ttl_seconds": {
-            "description": "Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at.",
+            "description": "Current requested certificate lifetime for a pending or approved request: the pinned rule's default lifetime, or 30 days, before a signing policy limit. The request deadline is expires_at.",
             "type": "integer"
           },
           "requester": {
@@ -35876,6 +35905,10 @@
             ],
             "type": "string"
           },
+          "lifetime_reason": {
+            "description": "Why the lifetime is shorter than requested; empty when it is not.",
+            "type": "string"
+          },
           "owner_id": {
             "format": "uuid",
             "type": "string"
@@ -35902,7 +35935,7 @@
             "type": "string"
           },
           "profile_limited_ttl_seconds": {
-            "description": "Maximum requested lifetime after applying the selected rule, in seconds. The issuing authority may shorten it.",
+            "description": "Lifetime the certificate gets after applying the selected rule, in seconds. The issuing authority may shorten it.",
             "type": "integer"
           },
           "profile_name": {
@@ -35913,6 +35946,10 @@
           },
           "ready": {
             "type": "boolean"
+          },
+          "requested_ttl_seconds": {
+            "description": "Lifetime the selected rule asks for: its default lifetime, or 30 days.",
+            "type": "integer"
           },
           "requester": {
             "type": "string"
@@ -71268,6 +71305,14 @@
       },
       "ValidityReadinessProfile": {
         "properties": {
+          "default_days": {
+            "description": "default_validity in days; omitted when the profile sets none.",
+            "type": "integer"
+          },
+          "default_validity": {
+            "description": "The lifetime a request that names none gets, as written; omitted when the profile sets none.",
+            "type": "string"
+          },
           "max_validity": {
             "type": "string"
           },
@@ -71319,7 +71364,8 @@
           "reason": {
             "enum": [
               "no_validity_ceiling",
-              "requested_validity_exceeds_maximum"
+              "requested_validity_exceeds_maximum",
+              "default_validity_exceeds_maximum"
             ],
             "type": "string"
           }

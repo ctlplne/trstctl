@@ -71,6 +71,22 @@ and caps validity at eight hours, a new enrollment and a renewal for
 certificate's issuer and the interval from `NotBefore` to `NotAfter`.
 If you add a second profile, choose the intended one before the next renewal.
 
+### Issue for a year
+
+EST, SCEP and CMP clients name no lifetime, so the profile decides. Printers, network
+gear and appliances that renew once a year need `default_validity` on the profile, and
+`max_validity` as the longest any request may have:
+
+```json
+{"name": "devices", "spec": {"default_validity": "8760h", "max_validity": "8784h", "allowed_protocols": ["est", "scep"]}}
+```
+
+Without these fields a certificate lives 30 days. An ACME client that sends `notAfter`
+in its order gets that end date, up to `max_validity`, or, with no maximum, up to 30
+days or `default_validity`, whichever is longer; an order without `notAfter` gets the
+default. A certificate never outlives the CA that signs it; the interval from `NotBefore`
+to `NotAfter` of the returned certificate is the proof.
+
 ## Why it exists
 
 Every certificate eventually expires, so every device needs a repeatable way to renew

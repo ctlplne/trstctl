@@ -28,19 +28,20 @@ type IssuanceRequest struct {
 	Profile  string
 	// Only the request detail and queue reads load this prospective evidence.
 	// The original profile binding remains the authority for signing.
-	ProfileMaxValidity string `json:"-"`
-	ProfileInactive    bool   `json:"-"`
-	IssuerSource       string
-	IssuerID           string
-	IssuerName         string
-	CSRPEM             string
-	Requester          string
-	Justification      string
-	Origin             string
-	TicketRef          string
-	TicketSource       string
-	Status             string
-	DecidedBy          string
+	ProfileMaxValidity     string `json:"-"`
+	ProfileDefaultValidity string `json:"-"`
+	ProfileInactive        bool   `json:"-"`
+	IssuerSource           string
+	IssuerID               string
+	IssuerName             string
+	CSRPEM                 string
+	Requester              string
+	Justification          string
+	Origin                 string
+	TicketRef              string
+	TicketSource           string
+	Status                 string
+	DecidedBy              string
 	// SoleOperator marks a decision the requester made on their own request
 	// under the tenant's single-operator mode.
 	SoleOperator   bool
@@ -101,7 +102,7 @@ func loadRequestRules(ctx context.Context, tx pgx.Tx, tenantID string, requests 
 	if len(names) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `SELECT p.name, p.version, p.active, COALESCE(p.spec->>'max_validity','0')
+	rows, err := tx.Query(ctx, `SELECT p.name, p.version, p.active, COALESCE(p.spec->>'max_validity','0'), COALESCE(p.spec->>'default_validity','0')
 		FROM certificate_profiles p
 		JOIN unnest($2::text[], $3::integer[]) AS pinned(name, version)
 		  ON p.name = pinned.name AND p.version = pinned.version
@@ -113,12 +114,13 @@ func loadRequestRules(ctx context.Context, tx pgx.Tx, tenantID string, requests 
 	for rows.Next() {
 		var key revision
 		var active bool
-		var maximum string
-		if err := rows.Scan(&key.name, &key.version, &active, &maximum); err != nil {
+		var maximum, defaultValidity string
+		if err := rows.Scan(&key.name, &key.version, &active, &maximum, &defaultValidity); err != nil {
 			return err
 		}
 		for _, i := range indices[key] {
 			requests[i].ProfileMaxValidity = maximum
+			requests[i].ProfileDefaultValidity = defaultValidity
 			requests[i].ProfileInactive = !active
 		}
 	}

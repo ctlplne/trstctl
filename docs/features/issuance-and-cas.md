@@ -931,9 +931,10 @@ the whole signing request, including its names. The inbox shows both SHA-256
 fingerprints without displaying the raw request.
 
 The request deadline is the last time to act on the request. At intake the
-certificate lifetime is the duration that the signing command will ask for,
-currently 30 days. **Review and submit** shows the shorter limit when your
-selected rule caps that default. You can keep your host-generated CSR. The
+certificate lifetime is the duration that the signing command will ask for: the
+rule's `default_validity`, or 30 days when it sets none. **Review and submit** shows
+the lifetime the certificate will get, and why it is shorter when your selected
+rule caps the default. You can keep your host-generated CSR. The
 built-in and private signers count their clock-skew allowance within the
 maximum. If that leaves no usable time, choose a suitable rule before
 submitting. External authorities apply their own validity rules.
@@ -942,6 +943,12 @@ A separate signing review shows the requested and effective
 lifetimes from that exact attempt. For example, a six-hour policy limit can
 reduce a 30-day request to six hours. Check the signed certificate for its
 actual validity dates.
+
+Under a rule with `default_validity` set to `8760h`, an administrator gets 365-day
+certificates from the identity API, from EST, SCEP and CMP, and from ACME orders without
+`notAfter`; see [How long certificates live](../guides/profile-authoring.md#how-long-certificates-live).
+An external CA receives the lifetime as a request and decides what it signs; check
+the certificate it returns.
 
 The request API reports `requested_ttl_seconds` for pending and approved
 requests. The pending approval API reports `certificate_review` when the

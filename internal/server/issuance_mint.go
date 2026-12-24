@@ -71,7 +71,7 @@ func (d *issuanceDispatcher) mintServedLeafMaterialFromTemplate(
 	// this request against it BEFORE signing and emit the allow/deny decision as
 	// an issuance.profile_evaluated event. A violation rejects (fail closed) so an
 	// out-of-profile certificate is never minted on the served path.
-	ttl, binding, err := approvedIssuanceTTL(issuance)
+	ttl, binding, err := d.issuanceTTL(ctx, tenantID, issuance)
 	if err != nil {
 		return issuedLeafMaterial{}, err
 	}

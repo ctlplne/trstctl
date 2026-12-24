@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -95,39 +96,17 @@ func (a *API) validateIdentityProfileLifetime(ctx context.Context, tenantID stri
 		return err
 	}
 	policy.Name, policy.Version = record.Name, record.Version
-	if err := validateProfileSigningLifetime(record.Name, time.Duration(policy.MaxValidity), source); err != nil {
+	if err := validateProfileSigningLifetime(record.Name, time.Duration(requirement.EffectiveTTLSeconds)*time.Second, source); err != nil {
 		return err
 	}
-	request := profile.Request{Protocol: "api", TTL: time.Duration(requirement.EffectiveTTLSeconds) * time.Second}
-	csr := strings.TrimSpace(transitionCSR)
-	if csr == "" {
-		if raw, ok := attrs["subject_csr_pem"]; ok {
-			if err := json.Unmarshal(raw, &csr); err != nil {
-				return errStatus(http.StatusUnprocessableEntity, "identity subject CSR is invalid; nothing was queued")
-			}
-			csr = strings.TrimSpace(csr)
+	// The orchestrator's admission check is the one the mint repeats: protocol,
+	// lifetime, names, key algorithm and size, and usages, from the CSR of the
+	// transition or the one stored with the identity.
+	if err := a.orch.IssuanceAdmissionRefusal(ctx, tenantID, identity, transitionCSR, requirement.IssuanceBinding()); err != nil {
+		if errors.Is(err, orchestrator.ErrIssuanceProfileRefused) {
+			return fmt.Errorf("%w; no identity transition or CA issuance was queued", err)
 		}
-	}
-	if csr != "" {
-		_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csr), crypto.InspectCSR)
-		if err != nil {
-			return errWithStatus(http.StatusBadRequest, err)
-		}
-		request.DNSNames = info.DNSNames
-		if len(request.DNSNames) == 0 && strings.TrimSpace(info.CommonName) != "" {
-			request.DNSNames = []string{info.CommonName}
-		}
-		request.IPAddresses = info.IPAddresses
-		request.EmailAddresses = info.EmailAddresses
-		request.URIs = info.URIs
-	}
-	if len(request.DNSNames) == 0 {
-		request.DNSNames = []string{identity.Name}
-	}
-	if err := policy.ValidateRequestMetadata(request); err != nil {
-		// The same key-free refusal the admission check makes, so the preview
-		// reports it in its plan and execution answers 409 profile_refused.
-		return orchestrator.IssuanceProfileRefused(fmt.Errorf("%w; no identity transition or CA issuance was queued", err))
+		return err
 	}
 	return nil
 }

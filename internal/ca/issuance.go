@@ -936,6 +936,11 @@ func resolveExternalProfile(req *IssueRequest, record store.ProfileRecord) error
 			}
 		}
 	}
+	if req.TTL <= 0 && prof.DefaultValidity > 0 {
+		// The authority may still shorten it; the signed result is checked
+		// against the pinned profile.
+		req.TTL = time.Duration(prof.DefaultValidity)
+	}
 	if err := prof.Validate(profile.Request{
 		KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: usages,
 		TTL: req.TTL, DNSNames: names, IPAddresses: info.IPAddresses,

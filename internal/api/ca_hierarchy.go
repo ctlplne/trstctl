@@ -942,8 +942,13 @@ func (a *API) evaluateHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "csr_pem must contain one CERTIFICATE REQUEST PEM block"))
 		return
 	}
+	ttlSeconds, err := a.leafLifetimeSeconds(r.Context(), tenantID, req.ProfileName, req.TTLSeconds)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	evaluation, err := a.caHierarchy.EvaluateLeaf(r.Context(), tenantID, r.PathValue("id"), CAIssueLeafRequest{
-		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages, ProfileName: strings.TrimSpace(req.ProfileName),
+		CSRDER: block.Bytes, TTLSeconds: ttlSeconds, Usages: req.Usages, ProfileName: strings.TrimSpace(req.ProfileName),
 	})
 	if err != nil {
 		a.writeError(w, err)
@@ -990,6 +995,9 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		}
 		if gate.Policy != nil && strings.TrimSpace(gate.Profile) == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "managed CA issuance requires an active certificate profile")
+		}
+		if req.TTLSeconds == 0 && profileRequirement.ProfileID != "" {
+			req.TTLSeconds = profileRequirement.EffectiveTTLSeconds
 		}
 		csrDigest := crypto.SHA256Hex(block.Bytes)
 		evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
@@ -1318,4 +1326,19 @@ func (a *API) writeCAHierarchyError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	return true
+}
+
+// leafLifetimeSeconds is the lifetime a managed-CA leaf request asks for: the one it
+// names, or, when it names none and selects a certificate profile, the lifetime that
+// profile gives (its default_validity, cut to its max_validity).
+func (a *API) leafLifetimeSeconds(ctx context.Context, tenantID, profileName string, seconds int64) (int64, error) {
+	profileName = strings.TrimSpace(profileName)
+	if seconds != 0 || profileName == "" || a.orch == nil {
+		return seconds, nil
+	}
+	requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, profileName)
+	if err != nil {
+		return 0, err
+	}
+	return requirement.EffectiveTTLSeconds, nil
 }

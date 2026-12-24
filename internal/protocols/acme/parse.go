@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/protocols/ari"
@@ -106,6 +107,9 @@ type OrderRequest struct {
 	// Profile is the draft-ietf-acme-profiles profile the client asks for
 	// (A56). Empty means the server chooses.
 	Profile string
+	// NotAfter is the end of validity the client asks for (RFC 8555 section
+	// 7.4); zero means it names none. The profile caps it.
+	NotAfter time.Time
 }
 
 const maxOrderIdentifiers = 100
@@ -125,6 +129,7 @@ func ParseOrderRequest(payload []byte) (OrderRequest, error) {
 		} `json:"identifiers"`
 		Replaces string `json:"replaces"`
 		Profile  string `json:"profile"`
+		NotAfter string `json:"notAfter"`
 	}
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		return OrderRequest{}, fmt.Errorf("acme: malformed newOrder: %w", err)
@@ -139,6 +144,13 @@ func ParseOrderRequest(payload []byte) (OrderRequest, error) {
 		return OrderRequest{}, fmt.Errorf("acme: newOrder accepts at most %d identifiers", maxOrderIdentifiers)
 	}
 	out := OrderRequest{Replaces: raw.Replaces, Profile: strings.TrimSpace(raw.Profile)}
+	if raw.NotAfter != "" {
+		notAfter, err := time.Parse(time.RFC3339, raw.NotAfter)
+		if err != nil {
+			return OrderRequest{}, fmt.Errorf("acme: notAfter is not an RFC 3339 time")
+		}
+		out.NotAfter = notAfter.UTC()
+	}
 	seen := make(map[string]bool, len(raw.Identifiers))
 	for i, id := range raw.Identifiers {
 		if id.Type != IdentifierDNS && id.Type != IdentifierEmail {

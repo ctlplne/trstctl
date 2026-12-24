@@ -298,6 +298,35 @@ describe("operational console surface", () => {
     expect(screen.queryByRole("button", { name: "View payments version 1" })).toBeNull();
   });
 
+  it("sets how long certificates live by default and refuses a default above the maximum", async () => {
+    apiMock.profiles.mockResolvedValue([]);
+    apiMock.createProfile.mockResolvedValue({ id: "printers", name: "printers", version: 1, active: true });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "Create rule" }));
+    await user.type(screen.getByLabelText("Rule name"), "printers");
+    const maximum = screen.getByLabelText("Maximum validity");
+    const lifetime = screen.getByRole("textbox", { name: /Default lifetime/ });
+    expect(lifetime).toHaveAccessibleDescription(/when the request names no lifetime/i);
+    await user.clear(maximum);
+    await user.type(maximum, "8784h");
+    await user.type(lifetime, "9000h");
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/not longer than the maximum lifetime/i);
+    expect(apiMock.createProfile).not.toHaveBeenCalled();
+
+    await user.clear(lifetime);
+    await user.type(lifetime, "8760h");
+    expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toMatchObject({ default_validity: "8760h", max_validity: "8784h" });
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+    await waitFor(() =>
+      expect(apiMock.createProfile).toHaveBeenCalledWith({
+        name: "printers",
+        spec: expect.objectContaining({ default_validity: "8760h", max_validity: "8784h" }),
+      }),
+    );
+  });
+
   it("proposes a lifetime change against the displayed version and keeps every other policy field", async () => {
     const spec = {
       max_validity: "168h",

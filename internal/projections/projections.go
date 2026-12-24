@@ -6403,6 +6403,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventArchiveLegalHoldPlaced:                   {1: true},
 	EventArchiveLegalHoldReleaseRequested:         {1: true},
 	EventArchiveLegalHoldRecorded:                 {1: true},
+	EventProfileEvaluated:                         {1: true},
 	EventInstallationCheckRequested:               {1: true},
 	EventInstallationCheckAnswered:                {1: true},
 	EventEndpointRecoveryCheckRequested:           {1: true},
@@ -7066,6 +7067,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.applyMCPToolAuthorizedTx(ctx, tx, e)
 	}
 	if handled, err := p.applyUncertainDeliveryReleasedTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyProfileEvaluatedTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyInstallationCheckTx(ctx, tx, e); handled {

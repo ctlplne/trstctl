@@ -258,6 +258,13 @@ against its rules, and hands back a signed certificate.
    A device that speaks SCEP only over `http` can use the plain-HTTP listener,
    see [SCEP over plain HTTP](../features/enrollment-protocols.md#scep-over-plain-http).
 
+## Issue certificates that live a year
+
+A device gets the lifetime its profile says. Without one, EST, SCEP and CMP sign for 30
+days. Set `default_validity` (for example `8760h`) and `max_validity` on the profile
+before you enroll, and the same enrollment returns a certificate of that length. See
+[Issue for a year](../features/enrollment-protocols.md#issue-for-a-year).
+
 ## Where next
 
 - [Automate TLS across your fleet with ACME](automate-fleet-tls.md)

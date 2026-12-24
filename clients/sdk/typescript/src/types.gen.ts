@@ -17261,7 +17261,8 @@ export interface components {
             csr_pem: string;
             /** @description Name of an active certificate profile to issue under. Its extended key usages, validity, key rules and names apply, and a profile bound to a CA (managed_ca_id) issues only from that CA. A code-signing profile checks the subject against its allowed_subject_names. */
             profile_name?: string;
-            ttl_seconds: number;
+            /** @description Lifetime of the certificate in seconds. Omit it when profile_name is set to get the profile's default lifetime. */
+            ttl_seconds?: number;
             /** @description Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue. */
             usages?: string[];
         };
@@ -18325,12 +18326,15 @@ export interface components {
              * @description ID of the team that answers for certificates this profile issues to clients that enroll by themselves. It applies when nothing else names an owner; a renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it.
              */
             default_owner_id?: string;
+            /** @description Lifetime of a certificate when the request names none, as a duration such as 8760h. Empty keeps 30 days, or max_validity when that is shorter. It must not exceed max_validity. */
+            default_validity?: string;
             host_key_attestation?: components["schemas"]["HostKeyAttestationPolicy"];
             /**
              * Format: uuid
              * @description ID of an active private authority in this tenant. Select enrollment protocols from acme, est, scep and cmp. Requires issuers:write on the authority and explicit profile selection. Incompatible with upstream_external_ca and public_tls.
              */
             managed_ca_id?: string;
+            /** @description Longest lifetime a certificate under this profile may have, as a duration such as 8760h. Empty means no ceiling, and a client that names no lifetime still gets 30 days. */
             max_validity?: string;
             min_ecdsa_bits?: number;
             /** @description RSA key floor in bits; unset enforces 2048, and an explicit lower value is honored but raises a profile-rsa-floor-below-default finding */
@@ -22460,6 +22464,8 @@ export interface components {
             inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
             /** @description Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery. */
             issuance_failure_code?: string;
+            /** @description The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes. */
+            issuance_failure_detail?: string;
             /** Format: uuid */
             issuer_id?: string;
             /** @enum {string} */
@@ -22734,6 +22740,8 @@ export interface components {
             identity_id: string;
             /** @description Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission. */
             issuance_failure_code?: string;
+            /** @description The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes. */
+            issuance_failure_detail?: string;
             request_key: string;
             retry?: {
                 allowed: boolean;
@@ -22838,6 +22846,8 @@ export interface components {
         };
         IdentityTransitionPreview: {
             capability: string;
+            /** @description On an issuance preview: the lifetime the certificate gets after the profile's maximum. The issuing authority may shorten it more. */
+            effective_ttl_seconds?: number;
             event_type: string;
             execution_external_effects: string[];
             execution_writes: string[];
@@ -22866,6 +22876,8 @@ export interface components {
             };
             /** @description The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one. */
             keygen_refused?: boolean;
+            /** @description Why effective_ttl_seconds is shorter than requested_ttl_seconds; omitted when it is not. */
+            lifetime_reason?: string;
             /** @description A revocation review only: this installation has no notification channel, so no one is told outside the console. */
             no_notification_channel?: boolean;
             /** @description For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution. */
@@ -22882,6 +22894,8 @@ export interface components {
             profile_refused?: boolean;
             ready: boolean;
             request_fingerprint: string;
+            /** @description On an issuance preview: the lifetime the profile asks for, its default_validity or 30 days. */
+            requested_ttl_seconds?: number;
             required_permission: string;
             selected_renewal?: {
                 approval_required: boolean;
@@ -23098,6 +23112,8 @@ export interface components {
             identity_id?: string;
             /** @description Safe local category for the last observed failed attempt. Check the named issuer before considering a retry. */
             issuance_failure_code?: string;
+            /** @description The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes. */
+            issuance_failure_detail?: string;
             /** @description On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued. */
             issuance_status?: string;
             issued_at?: string;
@@ -23112,7 +23128,7 @@ export interface components {
             profile_inactive?: boolean;
             /** @description Maximum requested lifetime after applying the exact pinned rule, in seconds. The issuing authority may shorten it. Omitted for closed requests or unavailable rules. */
             profile_limited_ttl_seconds?: number;
-            /** @description Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at. */
+            /** @description Current requested certificate lifetime for a pending or approved request: the pinned rule's default lifetime, or 30 days, before a signing policy limit. The request deadline is expires_at. */
             requested_ttl_seconds?: number;
             requester: string;
             sole_operator?: boolean;
@@ -23182,6 +23198,8 @@ export interface components {
             issuer?: components["schemas"]["EndpointIssuer"];
             /** @enum {string} */
             key_origin: "requester_csr" | "deprecated_control_plane_generation";
+            /** @description Why the lifetime is shorter than requested; empty when it is not. */
+            lifetime_reason?: string;
             /** Format: uuid */
             owner_id: string;
             owner_kind?: string;
@@ -23189,11 +23207,13 @@ export interface components {
             preview_external_effects: string[];
             preview_writes: string[];
             profile?: string;
-            /** @description Maximum requested lifetime after applying the selected rule, in seconds. The issuing authority may shorten it. */
+            /** @description Lifetime the certificate gets after applying the selected rule, in seconds. The issuing authority may shorten it. */
             profile_limited_ttl_seconds?: number;
             profile_name?: string;
             profile_version?: number;
             ready: boolean;
+            /** @description Lifetime the selected rule asks for: its default lifetime, or 30 days. */
+            requested_ttl_seconds?: number;
             requester: string;
             steps: string[];
             subject: string;
@@ -33020,6 +33040,10 @@ export interface components {
             truncated: boolean;
         };
         ValidityReadinessProfile: {
+            /** @description default_validity in days; omitted when the profile sets none. */
+            default_days?: number;
+            /** @description The lifetime a request that names none gets, as written; omitted when the profile sets none. */
+            default_validity?: string;
             max_validity: string;
             name: string;
             public_tls: boolean;
@@ -33034,7 +33058,7 @@ export interface components {
             flagged: boolean;
             max_days: number;
             /** @enum {string} */
-            reason?: "no_validity_ceiling" | "requested_validity_exceeds_maximum";
+            reason?: "no_validity_ceiling" | "requested_validity_exceeds_maximum" | "default_validity_exceeds_maximum";
         };
         ValidityReadinessReport: {
             certificates: components["schemas"]["ValidityReadinessCertificate"][];

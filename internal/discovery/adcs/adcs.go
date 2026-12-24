@@ -23,12 +23,14 @@ package adcs
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Well-known AD CS container and object classes.
@@ -136,6 +138,9 @@ type Template struct {
 	RequiresManagerApproval bool `json:"requires_manager_approval"`
 	// ExportableKey means the private key can leave the machine it was issued to.
 	ExportableKey bool `json:"exportable_key"`
+	// ValidityPeriodSeconds is the lifetime the template gives its certificates
+	// (pKIExpirationPeriod); zero when the directory did not report one.
+	ValidityPeriodSeconds int64 `json:"validity_period_seconds,omitempty"`
 	// EKUs are the extended key usages, by OID.
 	EKUs []string `json:"ekus,omitempty"`
 	// EnrollmentPrincipals are the security principals granted enrollment
@@ -256,6 +261,7 @@ var templateAttributes = []string{
 	"msPKI-Enrollment-Flag",
 	"msPKI-Private-Key-Flag",
 	"pKIExtendedKeyUsage",
+	"pKIExpirationPeriod",
 	"nTSecurityDescriptor",
 }
 
@@ -387,9 +393,24 @@ func templateFromEntry(entry Entry) (Template, error) {
 		RequiresManagerApproval: enrollFlag&EnrollmentFlagPendManagerApproval != 0,
 		ExportableKey:           keyFlag&PrivateKeyFlagExportableKey != 0,
 		EKUs:                    ekus,
+		ValidityPeriodSeconds:   validityPeriodSeconds(entry.BinaryAttributes["pKIExpirationPeriod"]),
 		EnrollmentPrincipals:    facts.DirectPrincipals(),
 		EnrollmentACL:           facts,
 	}, nil
+}
+
+// validityPeriodSeconds reads pKIExpirationPeriod: a little-endian 64-bit count of
+// negative 100-nanosecond intervals. A value that is not one, or that is more than
+// 100 years, is treated as not reported.
+func validityPeriodSeconds(values [][]byte) int64 {
+	if len(values) != 1 || len(values[0]) != 8 {
+		return 0
+	}
+	interval := int64(binary.LittleEndian.Uint64(values[0]))
+	if interval >= 0 || interval < -int64(100*365*24*time.Hour/100) {
+		return 0
+	}
+	return -interval / 10_000_000
 }
 
 func first(values []string) string {

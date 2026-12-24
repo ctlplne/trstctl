@@ -1267,7 +1267,7 @@ owners:
   - {key: payments, kind: team, name: Payments, application_id: app-42, environment: production,
      escalation_chain: [payments-oncall]}
 profiles:
-  - {name: payments-web, spec: {allowed_key_algorithms: [ECDSA], allowed_protocols: [acme], max_validity: 720h}}
+  - {name: payments-web, spec: {allowed_key_algorithms: [ECDSA], allowed_protocols: [acme], default_validity: 360h, max_validity: 720h}}
 deployment_targets:
   - {key: payments-lb, name: payments-lb, connector: f5, config: {address_ref: payments-lb}, enabled: false}
 members:

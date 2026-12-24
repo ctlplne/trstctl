@@ -387,8 +387,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"identity_id":"","target_id":"","target_name":"","connector":"","dns_names":[""],"ip_addresses":[""],"custody":"","detail":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/ip_addresses"}}), true
 	case "issuance.profile_evaluated":
-		return shape(`{"profile":"","version":1,"decision":"","reason":"","protocol":""}`,
-			catalogPrivacyShapeOptions{Optional: []string{"/reason", "/protocol"}}), true
+		return shape(`{"profile":"","version":1,"decision":"","reason":"","protocol":"","identity_id":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/reason", "/protocol", "/identity_id"}}), true
 	case "revocation.probe.requested":
 		return shape(`{"bucket":"","requested_by":""}`), true
 	case "issuance.server_side_keygen":

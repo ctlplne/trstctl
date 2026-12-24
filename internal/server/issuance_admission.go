@@ -59,14 +59,15 @@ func servedIssuanceProfile(ctx context.Context, st *store.Store, defaultProfile,
 }
 
 // issuanceAdmissionGuard runs, before a first issuance is recorded, the
-// profile checks the mint would run that need no key: the enrollment protocol
-// ("api") and the validity it would request. A profile that permits only
-// ACME, say, refused every such issuance at the mint after the transition had
-// been accepted; now the request is refused, naming the profile, before any
-// event or outbox intent. Key strength, names and EKUs stay at the mint, where
-// the CSR or the generated key exists. It reads the served mint's own store and
-// default profile when it runs, so the two cannot disagree; without a served
-// mint there is nothing to check.
+// profile checks the mint would run. A profile that permits only ACME, say,
+// refused every such issuance at the mint after the transition had been
+// accepted; now the request is refused, naming the profile and its rule, before
+// any event or outbox intent. When the request carries a CSR, or the identity
+// stores one, key algorithm, key size, names and usages are checked as well, with
+// the request the mint builds from the same CSR (profile.RequestFromCSR). A
+// request with no CSR leaves those to the mint, where the generated key exists.
+// It reads the served mint's own store and default profile when it runs, so the
+// two cannot disagree; without a served mint there is nothing to check.
 //
 // It also refuses a name the built-in issuing CA must not sign for this tenant, which the
 // mint would find only after the request had been accepted.
@@ -78,7 +79,50 @@ func (s *Server) issuanceAdmissionGuard(ctx context.Context, tenantID string, id
 	if err := s.builtInCANameAdmission(ctx, tenantID, identity, subjectCSRPEM); err != nil {
 		return err
 	}
-	return issuanceAdmission(ctx, d.store, d.defaultProfile, tenantID, binding)
+	return issuanceAdmission(ctx, d.store, d.defaultProfile, tenantID, binding, s.admissionFor(identity, subjectCSRPEM))
+}
+
+// admissionRequest is what the admission check knows of an identity's issuance: the
+// names the certificate will carry, and, when a CSR came with the request or is stored
+// with the identity, what it asks for. Without a CSR the key is not known yet, and its
+// checks wait for the mint.
+type admissionRequest struct {
+	info           *crypto.CSRInfo
+	names          []string
+	platformCA     bool
+	deploymentEKUs []string
+}
+
+// admissionFor reads the request of an identity's first issuance: the CSR of the
+// transition, or the one stored with the identity. A CSR that does not parse leaves
+// the request without one, which the request's own validation reports. Nil means the
+// identity is not an X.509 certificate.
+func (s *Server) admissionFor(identity store.Identity, csrPEM string) *admissionRequest {
+	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
+		return nil
+	}
+	out := &admissionRequest{names: []string{identity.Name}, deploymentEKUs: s.leafProfile.AllowedExtKeyUsage}
+	if selection, err := endpointIssuingAuthority(identity.Attributes); err == nil {
+		out.platformCA = selection.Source == "platform"
+	}
+	if csrPEM = strings.TrimSpace(csrPEM); csrPEM == "" {
+		csrPEM = subjectCSRFromIdentity(identity)
+	}
+	if csrPEM == "" {
+		return out
+	}
+	_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csrPEM), func(der []byte) (crypto.CSRInfo, error) {
+		info, _, err := inspectSubjectCSR(der, s.licensedCSRParser, s.licensedCSRInspector)
+		return info, err
+	})
+	if err != nil {
+		return out
+	}
+	out.info = &info
+	if len(info.DNSNames) == 0 && strings.TrimSpace(info.CommonName) != "" {
+		out.names = []string{info.CommonName}
+	}
+	return out
 }
 
 func (s *Server) builtInCANameAdmission(ctx context.Context, tenantID string, identity store.Identity, csrPEM string) error {
@@ -110,7 +154,7 @@ func (s *Server) builtInCANameAdmission(ctx context.Context, tenantID string, id
 	return s.builtInCANames(tenantID, names)
 }
 
-func issuanceAdmission(ctx context.Context, st *store.Store, defaultProfile, tenantID string, binding *store.OperationApprovalIssuanceBinding) error {
+func issuanceAdmission(ctx context.Context, st *store.Store, defaultProfile, tenantID string, binding *store.OperationApprovalIssuanceBinding, csr *admissionRequest) error {
 	if st == nil {
 		return nil
 	}
@@ -130,11 +174,25 @@ func issuanceAdmission(ctx context.Context, st *store.Store, defaultProfile, ten
 	if binding != nil {
 		bindings = append(bindings, binding)
 	}
-	ttl, _, err := approvedIssuanceTTL(bindings)
+	ttl, bound, err := approvedIssuanceTTL(bindings)
 	if err != nil {
 		return err
 	}
-	if verr := prof.ValidateRequestMetadata(profile.Request{Protocol: "api", TTL: ttl}); verr != nil {
+	if bound == nil {
+		ttl = prof.LifetimeFor(0).Effective
+	}
+	request := profile.Request{Protocol: "api", TTL: ttl}
+	validate := prof.ValidateRequestMetadata
+	switch {
+	case csr != nil && csr.info != nil:
+		request = prof.RequestFromCSR(*csr.info, csr.names, profile.RequestContext{
+			Protocol: "api", TTL: ttl, DeploymentEKUs: csr.deploymentEKUs, PlatformCA: csr.platformCA,
+		})
+		validate = prof.Validate
+	case csr != nil:
+		request.DNSNames = csr.names
+	}
+	if verr := validate(request); verr != nil {
 		return orchestrator.IssuanceProfileRefused(verr)
 	}
 	return nil

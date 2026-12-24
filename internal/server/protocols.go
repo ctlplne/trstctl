@@ -35,10 +35,12 @@ import (
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
-// protocolLeafTTL is the platform ceiling for the lifetime selected by the served
-// issuance adapters (ACME/EST/SCEP/CMP). The bound certificate profile may shorten
-// it further. The signer separately clamps expiry to the issuing CA's lifetime.
-const protocolLeafTTL = 30 * 24 * time.Hour
+// protocolLeafTTL is the lifetime of a certificate the served issuance adapters
+// (ACME/EST/SCEP/CMP) sign when neither the client nor the bound certificate profile
+// names one, and the longest a client may name under a profile with no maximum and
+// no default. The profile's default_validity and max_validity move both limits. The
+// signer separately clamps expiry to the issuing CA's lifetime.
+const protocolLeafTTL = profile.DefaultLifetime
 
 // protocolIssuer is the single seam every served HTTP/gRPC issuance protocol
 // (ACME, EST, SCEP, CMP, SPIFFE, SSH) mints through. It is the EXC-WIRE-02 wire-in
@@ -200,9 +202,8 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// shared/blank tenant. Fail closed.
 		return nil, nil, errors.New("server: protocol issuance requires a tenant (AN-1)")
 	}
-	if ttl <= 0 || ttl > protocolLeafTTL {
-		ttl = protocolLeafTTL
-	}
+	// Zero means the client named no lifetime; the bound profile decides it.
+	ttl = max(ttl, 0)
 	if idempotencyKey == "" {
 		// Derive a deterministic key from the CSR so a retried enrollment without an
 		// explicit key still dedupes (AN-5). The fingerprint is over the request bytes.
@@ -605,7 +606,7 @@ func (p *protocolIssuer) enforceRoutedProfileUse(ctx context.Context, tenantID, 
 			return crypto.LeafProfile{}, 0, appliedProfile{}, err
 		}
 		if rec.Name == "" {
-			return tenantBoundPlatformRevocationProfile(p.leafProfile, tenantID), ttl, appliedProfile{}, nil
+			return tenantBoundPlatformRevocationProfile(p.leafProfile, tenantID), profile.CertificateProfile{}.LifetimeFor(ttl).Effective, appliedProfile{}, nil
 		}
 		selectedProfile = rec.Name
 	} else {
@@ -639,24 +640,14 @@ func (p *protocolIssuer) enforceRoutedProfileUse(ctx context.Context, tenantID, 
 		return crypto.LeafProfile{}, 0, appliedProfile{}, profile.ErrApprovalRequired
 	}
 	prof.Name, prof.Version = rec.Name, rec.Version
-	if maximum := time.Duration(prof.MaxValidity); maximum > 0 && ttl > maximum {
-		ttl = maximum
-	}
-	requestedEKUs := intendedProfileEKUs(csrInfo.RequestedEKUs, prof.AllowedEKUs)
-	preq := profile.Request{
-		KeyAlgorithm:   csrInfo.KeyAlgorithm,
-		KeyBits:        csrInfo.KeyBits,
-		RequestedEKUs:  requestedEKUs,
-		DeploymentEKUs: p.leafProfile.AllowedExtKeyUsage,
+	lifetime := prof.LifetimeFor(ttl)
+	ttl = lifetime.Effective
+	preq := prof.RequestFromCSR(csrInfo, dnsNames, profile.RequestContext{
+		Protocol: protocolName, TTL: ttl, DeploymentEKUs: p.leafProfile.AllowedExtKeyUsage,
 		// Without an upstream external CA the platform issuing CA signs.
-		PlatformCA:     actual == (enrollmentRoute{}),
-		TTL:            ttl,
-		DNSNames:       profileDNSNames(csrInfo, dnsNames),
-		IPAddresses:    csrInfo.IPAddresses,
-		EmailAddresses: csrInfo.EmailAddresses,
-		URIs:           csrInfo.URIs,
-		Protocol:       protocolName,
-	}
+		PlatformCA: actual == (enrollmentRoute{}),
+	})
+	requestedEKUs := preq.RequestedEKUs
 	if len(prof.AllowedDNSSuffixes) > 0 {
 		// C0461: the profile's suffix match is not a syntax check. A DNS identity
 		// under a suffix-constrained profile must be a plain hostname.
@@ -672,7 +663,7 @@ func (p *protocolIssuer) enforceRoutedProfileUse(ctx context.Context, tenantID, 
 		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", verr.Error())
 		return crypto.LeafProfile{}, 0, appliedProfile{}, verr
 	}
-	p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "allow", "")
+	p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "allow", lifetime.Reason)
 	return tenantBoundPlatformRevocationProfile(leafProfileForCertificateProfile(p.leafProfile, prof, requestedEKUs), tenantID), ttl, appliedProfile{Name: rec.Name, DefaultOwnerID: prof.DefaultOwnerID}, nil
 }
 
@@ -811,7 +802,7 @@ func (e enrollerAdapter) Enroll(ctx context.Context, csrDER []byte, profileName,
 	}
 	// This adapter receives the client CSR for simple enrollment. EST server
 	// key generation has a separate interface and does not take this path.
-	return e.issuer.issueProtocolLeafWithOriginProfile(ctx, tenant, protocol, idempotencyKey, csrDER, protocolLeafTTL, custody.OriginRequester, selectedProfile)
+	return e.issuer.issueProtocolLeafWithOriginProfile(ctx, tenant, protocol, idempotencyKey, csrDER, 0, custody.OriginRequester, selectedProfile)
 }
 
 // servedEnrollAuth is the EST §3.2.3 HTTP authenticator for the served EST endpoint:

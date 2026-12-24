@@ -59,6 +59,9 @@ func (s *Store) RenewalFailureExecutionTx(ctx context.Context, tx pgx.Tx, identi
 	}
 	result.RenewalJobID, result.RenewalAttempt = attempt.JobID, attempt.Attempt
 	cause, err := hostRenewalFailureCauseTx(ctx, tx, identity.TenantID, attempt.JobID)
+	if err == nil {
+		cause, err = withRefusingRuleTx(ctx, tx, identity.TenantID, identity.ID, cause)
+	}
 	if err != nil {
 		return result, err
 	}

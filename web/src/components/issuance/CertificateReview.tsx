@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Num } from "@/components/typography";
+import { Lifetime } from "@/components/issuance/Lifetime";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { CertificateSigningReview, IssuanceRequest } from "@/lib/api-types.gen";
 
@@ -10,21 +11,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
       <dd className="wrap-anywhere">{children}</dd>
     </div>
   );
-}
-
-// Show an exact integral duration. Rounding to days can hide a policy limit.
-function Lifetime({ seconds, preferHours = false }: { seconds?: number; preferHours?: boolean }) {
-  const { t, formatNumber } = useTranslation();
-  if (!seconds || !Number.isSafeInteger(seconds) || seconds < 1) return <>{t("issuance.review.unknown")}</>;
-  const [divisor, unit] =
-    !preferHours && seconds % 86400 === 0
-      ? ([86400, "day"] as const)
-      : seconds % 3600 === 0
-        ? ([3600, "hour"] as const)
-        : seconds % 60 === 0
-          ? ([60, "minute"] as const)
-          : ([1, "second"] as const);
-  return <Num>{formatNumber(seconds / divisor, undefined, { style: "unit", unit, unitDisplay: "long" })}</Num>;
 }
 
 export function CertificateReview({ review, inactiveReasonId }: { review: IssuanceRequest | CertificateSigningReview; inactiveReasonId?: string }) {

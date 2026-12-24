@@ -289,6 +289,7 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           <Fact label={t("identities.issuance.failureCode")}>
             <code className="break-all">{view.identity.issuance_failure_code}</code>
             <span className="block">{externalSigningGuidance(view.identity.issuance_failure_code)}</span>
+            {view.identity.issuance_failure_detail ? <span className="block">{view.identity.issuance_failure_detail}</span> : null}
           </Fact>
         )}
         <Fact label={t("identities.application.owner")}>

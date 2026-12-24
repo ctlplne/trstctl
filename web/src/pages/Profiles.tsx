@@ -33,6 +33,7 @@ interface BuilderFields {
   minEcdsaBits: number;
   allowedEkus: string[];
   maxValidity: string;
+  defaultValidity: string;
   requiresApproval: boolean;
   publicTLS: boolean;
   upstreamExternalCA: string;
@@ -61,6 +62,7 @@ const defaultBuilder: BuilderFields = {
   minEcdsaBits: 256,
   allowedEkus: ["serverAuth"],
   maxValidity: "2160h",
+  defaultValidity: "",
   requiresApproval: false,
   publicTLS: false,
   upstreamExternalCA: "",
@@ -398,6 +400,24 @@ function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: st
               <p id="edit-rule-lifetime-hint" className="text-sm text-muted-foreground">
                 {translateNow("profiles.edit.hint")}
               </p>
+              <label className="block text-sm font-medium" htmlFor="edit-rule-default-lifetime">
+                {translateNow("profiles.edit.defaultLifetime")}
+              </label>
+              <Input
+                id="edit-rule-default-lifetime"
+                aria-describedby="edit-rule-default-lifetime-hint"
+                value={typeof edited?.default_validity === "string" ? edited.default_validity : ""}
+                disabled={!edited}
+                onChange={(e) => {
+                  if (!edited) return;
+                  const next: Record<string, unknown> = { ...edited, default_validity: e.target.value };
+                  if (!e.target.value.trim()) delete next.default_validity;
+                  setSpecText(formatSpec(next));
+                }}
+              />
+              <p id="edit-rule-default-lifetime-hint" className="text-sm text-muted-foreground">
+                {translateNow("profiles.defaultLifetime.hint")}
+              </p>
             </div>
           ) : (
             <div className="flex flex-wrap gap-2" role="group" aria-label={translateNow("source.profile.authoring.mode.4bba88d160")}>
@@ -613,6 +633,19 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
           placeholder={translateNow("source.2160h.87eea7a9f3")}
           className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
         />
+      </label>
+      <label className="space-y-1 text-sm font-medium">
+        <span>{translateNow("profiles.defaultLifetime.label")}</span>
+        <input
+          value={fields.defaultValidity}
+          aria-describedby="rule-default-lifetime-hint"
+          onChange={(e) => onChange({ ...fields, defaultValidity: e.target.value })}
+          placeholder={translateNow("profiles.defaultLifetime.example")}
+          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+        />
+        <span id="rule-default-lifetime-hint" className="block text-xs font-normal text-muted-foreground">
+          {translateNow("profiles.defaultLifetime.hint")}
+        </span>
       </label>
       <div className="space-y-1 text-sm md:col-span-2">
         <label className="inline-flex items-center gap-2 font-medium">
@@ -923,6 +956,18 @@ function ProfileVersionDetail({
           <dd className="font-medium">{approvalSetting(profile)}</dd>
           {profile.spec && (
             <>
+              <dt>{translateNow("profiles.defaultLifetime.label")}</dt>
+              <dd className="font-medium">
+                {typeof profile.spec.default_validity === "string" && profile.spec.default_validity
+                  ? profile.spec.default_validity
+                  : translateNow("profiles.defaultLifetime.platform")}
+              </dd>
+              <dt>{translateNow("profiles.edit.lifetime")}</dt>
+              <dd className="font-medium">
+                {typeof profile.spec.max_validity === "string" && profile.spec.max_validity && profile.spec.max_validity !== "0s"
+                  ? profile.spec.max_validity
+                  : translateNow("profiles.maxLifetime.none")}
+              </dd>
               <dt>{translateNow("profiles.wildcards.label")}</dt>
               <dd className="font-medium">{translateNow(profile.spec.allow_wildcards === true ? "profiles.wildcards.allowed" : "profiles.wildcards.off")}</dd>
             </>
@@ -1180,6 +1225,7 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits > 0) spec.min_ecdsa_bits = fields.minEcdsaBits;
   if (fields.allowedEkus.length > 0) spec.allowed_ekus = fields.allowedEkus;
   if (fields.maxValidity.trim()) spec.max_validity = fields.maxValidity.trim();
+  if (fields.defaultValidity.trim()) spec.default_validity = fields.defaultValidity.trim();
   if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
   if (fields.managedCAID) spec.managed_ca_id = fields.managedCAID;
@@ -1223,6 +1269,9 @@ function validateBuilder(fields: BuilderFields): string | null {
   }
   if (!/^\d+(ns|us|ms|s|m|h)$/.test(fields.maxValidity.trim())) {
     return "Maximum validity must be a Go-style duration such as 2160h.";
+  }
+  if (fields.defaultValidity.trim() && !validDefaultLifetime(fields.defaultValidity, fields.maxValidity)) {
+    return translateNow("profiles.defaultLifetime.invalid");
   }
   if (fields.publicTLS && fields.allowedEkus.length > 0 && !fields.allowedEkus.includes("serverAuth")) {
     return "A public TLS profile must allow serverAuth.";
@@ -1282,6 +1331,21 @@ function hostKeyAttestationRequired(spec: unknown): boolean {
 
 function toggleValue(values: string[], value: string): string[] {
   return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
+}
+
+const durationUnitSeconds: Record<string, number> = { ns: 1e-9, us: 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
+
+function durationSeconds(text: string): number | null {
+  const match = /^(\d+)(ns|us|ms|s|m|h)$/.exec(text.trim());
+  return match ? Number(match[1]) * durationUnitSeconds[match[2]] : null;
+}
+
+// The default lifetime is a duration, positive, and not longer than the maximum.
+function validDefaultLifetime(defaultText: string, maxText: string): boolean {
+  const lifetime = durationSeconds(defaultText);
+  if (lifetime === null || lifetime <= 0) return false;
+  const maximum = durationSeconds(maxText);
+  return maximum === null || maximum <= 0 || lifetime <= maximum;
 }
 
 function formatSpec(spec: unknown): string {

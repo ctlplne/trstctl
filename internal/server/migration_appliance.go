@@ -103,7 +103,7 @@ func (d *issuanceDispatcher) issueApplianceSuccessor(
 		return nil, err
 	}
 	issueKey := "migration-appliance:" + m.IdempotencyKey
-	material, err := d.mintServedLeafMaterialFromTemplate(ctx, m.TenantID, ident.OwnerID, tmpl,
+	material, err := d.mintServedLeafMaterialFromTemplate(withProfileDecisionIdentity(ctx, ident.ID), m.TenantID, ident.OwnerID, tmpl,
 		endpointAuthoritySelection{Source: "private", ID: b.IssuingAuthorityID}, issueKey, migrationIssuanceBinding(b.Issuance))
 	if err != nil {
 		return nil, err

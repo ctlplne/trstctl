@@ -56,7 +56,7 @@ func TestProtocolIssuerSelectsLifetimeWithinBoundProfile(t *testing.T) {
 		{"cmp-short", "cmp", 10 * time.Minute, protocolLeafTTL, 10 * time.Minute},
 		{"shorter-request", "acme", 10 * time.Minute, 30 * time.Second, 30 * time.Second},
 		{"zero-default", "est", 10 * time.Minute, 0, 10 * time.Minute},
-		{"platform-ceiling", "acme", 60 * 24 * time.Hour, 90 * 24 * time.Hour, protocolLeafTTL},
+		{"profile-maximum-above-thirty-days", "acme", 60 * 24 * time.Hour, 90 * 24 * time.Hour, 60 * 24 * time.Hour},
 		{"unlimited-profile", "acme", 0, 90 * 24 * time.Hour, protocolLeafTTL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

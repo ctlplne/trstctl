@@ -2747,7 +2747,7 @@ export interface CAIssueIntermediateRequest {
 export interface CAIssueLeafRequest {
   csr_pem: string;
   profile_name?: string;
-  ttl_seconds: number;
+  ttl_seconds?: number;
   usages?: string[];
 }
 
@@ -3533,6 +3533,7 @@ export interface CertificateProfileSpec {
   allowed_subject_names?: string[];
   allowed_uri_prefixes?: string[];
   default_owner_id?: string;
+  default_validity?: string;
   host_key_attestation?: HostKeyAttestationPolicy;
   managed_ca_id?: string;
   max_validity?: string;
@@ -6454,6 +6455,7 @@ export interface Identity {
   id: string;
   inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuance_failure_code?: string;
+  issuance_failure_detail?: string;
   issuer_id?: string;
   kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
   name: string;
@@ -6519,6 +6521,7 @@ export interface IdentityIssuanceResult {
   delivery?: { attempts: number; status: "pending" | "processing" | "delivered" | "failed" | "cancelled" };
   identity_id: string;
   issuance_failure_code?: string;
+  issuance_failure_detail?: string;
   request_key: string;
   retry?: { allowed: boolean; reason: string; vault_refusal_sha256?: string };
   state: "pending" | "issued" | "failed" | "unavailable" | "cancelled";
@@ -6560,6 +6563,7 @@ export interface IdentityStatusSummary {
 
 export interface IdentityTransitionPreview {
   capability: string;
+  effective_ttl_seconds?: number;
   event_type: string;
   execution_external_effects: string[];
   execution_writes: string[];
@@ -6571,6 +6575,7 @@ export interface IdentityTransitionPreview {
   identity_name: string;
   key_plan?: { consent_by?: string; consent_check_id?: string; explanation: string; next_key: "host_generated" | "requester_retained" | "appliance" | "control_plane" | "unknown"; replaces_requester_key: boolean; target_id?: string };
   keygen_refused?: boolean;
+  lifetime_reason?: string;
   no_notification_channel?: boolean;
   observed_status?: string;
   owner_id: string;
@@ -6582,6 +6587,7 @@ export interface IdentityTransitionPreview {
   profile_refused?: boolean;
   ready: boolean;
   request_fingerprint: string;
+  requested_ttl_seconds?: number;
   required_permission: string;
   selected_renewal?: { approval_required: boolean; certificate_id: string; certificate_owner_id?: string; fingerprint: string; identity_digest: string; issuer_id: string; issuer_source: string; owner_id: string; profile: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; target_id?: string; target_revision?: string };
   served_certificate_id?: string;
@@ -6732,6 +6738,7 @@ export interface IssuanceRequest {
   id: string;
   identity_id?: string;
   issuance_failure_code?: string;
+  issuance_failure_detail?: string;
   issuance_status?: string;
   issued_at?: string;
   issued_by?: string;
@@ -6809,6 +6816,7 @@ export interface IssuanceRequestPreview {
   issuance_permissions: string[];
   issuer?: EndpointIssuer;
   key_origin: "requester_csr" | "deprecated_control_plane_generation";
+  lifetime_reason?: string;
   owner_id: string;
   owner_kind?: string;
   owner_name?: string;
@@ -6819,6 +6827,7 @@ export interface IssuanceRequestPreview {
   profile_name?: string;
   profile_version?: number;
   ready: boolean;
+  requested_ttl_seconds?: number;
   requester: string;
   steps: string[];
   subject: string;
@@ -14464,6 +14473,8 @@ export interface ValidityReadinessExport {
 }
 
 export interface ValidityReadinessProfile {
+  default_days?: number;
+  default_validity?: string;
   max_validity: string;
   name: string;
   public_tls: boolean;
@@ -14477,7 +14488,7 @@ export interface ValidityReadinessProfileStep {
   effective: string;
   flagged: boolean;
   max_days: number;
-  reason?: "no_validity_ceiling" | "requested_validity_exceeds_maximum";
+  reason?: "no_validity_ceiling" | "requested_validity_exceeds_maximum" | "default_validity_exceeds_maximum";
 }
 
 export interface ValidityReadinessReport {
