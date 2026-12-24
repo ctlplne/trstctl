@@ -1024,6 +1024,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Home and Certificates no longer say that certificates renew without you when a device got them
   over EST, SCEP, CMP or ACME. The certificate health view counts `automatic` (trstctl renews) and
   `client_renewed` (the device or client renews).
+- The Software Trust page says that code signing is off, and how to turn it on, where it is off.
+  It showed forms that every server answered with an error.
+- Opening the page of enrollment methods checks nothing any more: which host agents serve
+  workloads is a read of its own (`trstctl-cli protocols spiffe hosts`).
+- The notice about certificates without a revocation address fits on a phone.
 
 ### Command line
 

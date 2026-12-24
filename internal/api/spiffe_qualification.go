@@ -123,6 +123,29 @@ func (a *API) qualifySPIFFE(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, buildSPIFFEQualification(posture, time.Now().UTC()))
 }
 
+// SPIFFEHosts names the host agents that serve workloads. Unlike the qualification it checks
+// nothing: the console reads it when the page opens.
+type SPIFFEHosts struct {
+	HostAgentsServing int               `json:"host_agents_serving"`
+	HostEntries       []SPIFFEHostEntry `json:"host_entries"`
+}
+
+func (a *API) listSPIFFEHosts(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	entries := []SPIFFEHostEntry{}
+	if a.spiffeQualificationPosture != nil {
+		// A source that is not bound to this tenant may not name another tenant's hosts.
+		if posture := a.spiffeQualificationPosture(r.Context(), tenantID); posture.TenantBound {
+			entries = append(entries, posture.HostEntries...)
+		}
+	}
+	a.writeJSON(w, http.StatusOK, SPIFFEHosts{HostAgentsServing: hostAgentsServing(entries), HostEntries: entries})
+}
+
 func buildSPIFFEQualification(posture SPIFFERuntimePosture, checkedAt time.Time) SPIFFEQualification {
 	clientBoundary := "Check the tenant binding and listener before connecting a client."
 	if posture.TenantBound && posture.Served {

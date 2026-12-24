@@ -4491,11 +4491,12 @@ func componentSchemas() map[string]*Schema {
 		"cosign_bundle": {Type: "string", Description: "the bundle document stock cosign reads: the signature and its Rekor bundle (cosign attach signature --rekor-response, cosign verify-blob --bundle)"},
 	}, "operation_id", "entry_uuid", "log_index", "log_id", "integrated_time", "recorded_at", "cosign_bundle")
 	codeSigningIdentityList := object(map[string]*Schema{
-		"items": {Type: "array", Items: ref("CodeSigningIdentity")},
+		"enabled": {Type: "boolean", Description: "False while code signing is off in the server's settings, so that nothing can be signed."},
+		"items":   {Type: "array", Items: ref("CodeSigningIdentity")},
 		"total": {Type: "integer"}, "verified_count": {Type: "integer"},
 		"not_published_count": {Type: "integer"},
 		"failed_count":        {Type: "integer", Description: "Operations that failed or whose transparency entry failed, counted over every operation."},
-	}, "items", "total", "verified_count", "not_published_count", "failed_count")
+	}, "enabled", "items", "total", "verified_count", "not_published_count", "failed_count")
 	// B-2: observed SSH key locations and standing grants. Key inventory does
 	// not prove whether a host trusts or serves a CA-signed certificate.
 	sshFleetHost := object(map[string]*Schema{
@@ -10484,6 +10485,10 @@ func componentSchemas() map[string]*Schema {
 		"AuditValidation":                         auditValidation,
 		"SPIFFEQualificationCheck":                spiffeQualificationCheck,
 		"SPIFFEQualification":                     spiffeQualification,
+		"SPIFFEHosts": object(map[string]*Schema{
+			"host_agents_serving": {Type: "integer", Description: "Host agents that serve registration entries and answer workloads now."},
+			"host_entries":        {Type: "array", Items: spiffeHostEntry, Description: "Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started."},
+		}, "host_agents_serving", "host_entries"),
 		"CASpec":                                  caSpec,
 		"CACeremonyStartRequest":                  caCeremonyStartReq,
 		"CAUpstreamStandingApproval":              caStandingApproval,

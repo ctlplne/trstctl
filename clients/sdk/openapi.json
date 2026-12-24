@@ -21305,6 +21305,10 @@
       },
       "CodeSigningIdentityList": {
         "properties": {
+          "enabled": {
+            "description": "False while code signing is off in the server's settings, so that nothing can be signed.",
+            "type": "boolean"
+          },
           "failed_count": {
             "description": "Operations that failed or whose transparency entry failed, counted over every operation.",
             "type": "integer"
@@ -21326,6 +21330,7 @@
           }
         },
         "required": [
+          "enabled",
           "items",
           "total",
           "verified_count",
@@ -60055,6 +60060,67 @@
           "served",
           "ca",
           "detail"
+        ],
+        "type": "object"
+      },
+      "SPIFFEHosts": {
+        "properties": {
+          "host_agents_serving": {
+            "description": "Host agents that serve registration entries and answer workloads now.",
+            "type": "integer"
+          },
+          "host_entries": {
+            "description": "Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started.",
+            "items": {
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "agent_serving": {
+                  "type": "boolean"
+                },
+                "last_certificate": {
+                  "properties": {
+                    "agent": {
+                      "type": "string"
+                    },
+                    "issued_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "serial": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "serial",
+                    "not_after",
+                    "agent",
+                    "issued_at"
+                  ],
+                  "type": "object"
+                },
+                "spiffe_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "spiffe_id",
+                "agent",
+                "agent_serving"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "host_agents_serving",
+          "host_entries"
         ],
         "type": "object"
       },
@@ -116565,6 +116631,53 @@
           }
         ],
         "summary": "Say which CA answers SCEP clients: the built-in issuing CA, or the managed CA that signs the devices",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/protocols/spiffe/hosts": {
+      "get": {
+        "operationId": "listSPIFFEHosts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SPIFFEHosts"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the host agents that serve SPIFFE workloads and what each registration entry last received",
         "x-trstctl-permission": "certs:read"
       }
     },

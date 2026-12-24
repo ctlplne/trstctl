@@ -360,8 +360,8 @@ function ProtocolOverview() {
 
   useEffect(() => {
     let active = true;
-    if (typeof api.spiffeQualification !== "function") return;
-    void Promise.resolve(api.spiffeQualification())
+    if (typeof api.spiffeHosts !== "function") return;
+    void Promise.resolve(api.spiffeHosts())
       .then((result) => {
         if (active) setSPIFFEHosts(spiffeHostsOf(result));
       })

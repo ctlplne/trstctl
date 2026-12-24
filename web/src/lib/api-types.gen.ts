@@ -3832,6 +3832,7 @@ export interface CodeSigningIdentity {
 }
 
 export interface CodeSigningIdentityList {
+  enabled: boolean;
   failed_count: number;
   items: CodeSigningIdentity[];
   not_published_count: number;
@@ -12128,6 +12129,11 @@ export interface SCEPIssuer {
   detail: string;
   fallback?: string;
   served: boolean;
+}
+
+export interface SPIFFEHosts {
+  host_agents_serving: number;
+  host_entries: { agent: string; agent_serving: boolean; last_certificate?: { agent: string; issued_at: string; not_after: string; serial: string }; spiffe_id: string }[];
 }
 
 export interface SPIFFEQualification {

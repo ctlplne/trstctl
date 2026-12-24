@@ -9823,6 +9823,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/protocols/spiffe/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the host agents that serve SPIFFE workloads and what each registration entry last received */
+        get: operations["listSPIFFEHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/protocols/spiffe/qualification": {
         parameters: {
             query?: never;
@@ -19180,6 +19197,8 @@ export interface components {
             updated_at: string;
         };
         CodeSigningIdentityList: {
+            /** @description False while code signing is off in the server's settings, so that nothing can be signed. */
+            enabled: boolean;
             /** @description Operations that failed or whose transparency entry failed, counted over every operation. */
             failed_count: number;
             items: components["schemas"]["CodeSigningIdentity"][];
@@ -29987,6 +30006,24 @@ export interface components {
             /** @description why the built-in CA answers when a managed CA was wanted: constraints, signing or unavailable */
             fallback?: string;
             served: boolean;
+        };
+        SPIFFEHosts: {
+            /** @description Host agents that serve registration entries and answer workloads now. */
+            host_agents_serving: number;
+            /** @description Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started. */
+            host_entries: {
+                agent: string;
+                agent_serving: boolean;
+                last_certificate?: {
+                    agent: string;
+                    /** Format: date-time */
+                    issued_at: string;
+                    /** Format: date-time */
+                    not_after: string;
+                    serial: string;
+                };
+                spiffe_id: string;
+            }[];
         };
         SPIFFEQualification: {
             blockers: string[];
@@ -62558,6 +62595,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SCEPIssuer"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSPIFFEHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SPIFFEHosts"];
                 };
             };
             /** @description client error */

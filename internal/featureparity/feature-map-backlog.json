@@ -9185,6 +9185,7 @@
             "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation.",
             "api_surface": [
                 "qualifySPIFFE",
+                "listSPIFFEHosts",
                 "publishSPIFFEUpstreamJWTKey",
                 "listSPIFFEUpstreamJWTKeys",
                 "revokeSPIFFEUpstreamJWTKey"
@@ -9192,6 +9193,7 @@
             "api_na": "",
             "cli_surface": [
                 "protocols spiffe qualify",
+                "protocols spiffe hosts",
                 "spiffe upstream-jwt-keys publish",
                 "spiffe upstream-jwt-keys list",
                 "spiffe upstream-jwt-keys revoke"
@@ -9222,6 +9224,7 @@
                 "cli": {
                     "evidence": [
                         "CLI command: protocols spiffe qualify",
+                        "CLI command: protocols spiffe hosts",
                         "The read-only command sends no body or Idempotency-Key and returns the same bounded posture as the console."
                     ],
                     "refs": [
@@ -9232,6 +9235,7 @@
                 "api": {
                     "evidence": [
                         "OpenAPI operationId: qualifySPIFFE",
+                        "OpenAPI operationId: listSPIFFEHosts",
                         "POST /api/v1/protocols/spiffe/qualification is authenticated with certs:read, tenant-scoped, and explicitly effect-free."
                     ],
                     "refs": [
@@ -9275,6 +9279,7 @@
                 "rbac": {
                     "evidence": [
                         "protocol authz manifest maps SPIFFE RPC patterns to an explicit workload credential rationale, tenant mapping, principal mapping, and admin enablement authority.",
+                        "The API feature authz manifest maps listSPIFFEHosts to certs:read; it names host agents and public certificate facts of the authenticated tenant only.",
                         "The API feature authz manifest maps qualifySPIFFE to certs:read; the route resolves tenant identity only from authenticated context and cannot mint or return an SVID."
                     ],
                     "refs": [

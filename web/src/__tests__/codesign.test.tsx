@@ -423,6 +423,16 @@ describe("code signing console", () => {
     expect(scrollBoundary).toHaveClass("min-w-0", "overflow-x-auto");
   });
 
+  it("says that code signing is off instead of offering forms that fail", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({ enabled: false, items: [], total: 0, verified_count: 0, not_published_count: 0, failed_count: 0 });
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Code signing is off" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "How to turn on code signing" })).toHaveAttribute("href", "https://docs.trstctl.com/configuration/#code-signing");
+    expect(screen.queryByRole("heading", { name: "Signing keys" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("fails closed when the signing ledger cannot be read", async () => {
     apiMock.codeSigningIdentities.mockRejectedValue(new Error("ledger unavailable"));
     renderPage();

@@ -55,7 +55,7 @@ func TestRefusedCommandSaysWhyOnStandardError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"title":"Service Unavailable","status":503,"detail":"Configure the public agent address before minting a token.‮"}`))
+		_, _ = w.Write([]byte(`{"title":"Service Unavailable","status":503,"detail":"Configure the public agent address before minting a token.\u202e"}`))
 	}))
 	defer srv.Close()
 	code, _, stderr := run(t, []string{"owners", "list"}, cli.Env{Server: srv.URL, Token: "t"}, "")

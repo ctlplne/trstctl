@@ -77,7 +77,7 @@ func TestHostTokenGuardedOperationsListEveryGuard(t *testing.T) {
 		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
-		source, err := os.ReadFile(file)
+		source, err := os.ReadFile(file) // #nosec G304 -- this package's own source files (CWE-22)
 		if err != nil {
 			t.Fatal(err)
 		}

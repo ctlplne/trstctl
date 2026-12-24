@@ -24,6 +24,7 @@ const { apiMock, tenant } = vi.hoisted(() => ({
     cmpQualification: vi.fn(),
     tsaQualification: vi.fn(),
     spiffeQualification: vi.fn(),
+    spiffeHosts: vi.fn(),
     acmeOperatorPlan: vi.fn(),
     acmeAccounts: vi.fn(),
     acmeAccountOrders: vi.fn(),
@@ -168,6 +169,7 @@ describe("protocol surface", () => {
     apiMock.cmpQualification.mockReset();
     apiMock.tsaQualification.mockReset();
     apiMock.spiffeQualification.mockReset();
+    apiMock.spiffeHosts.mockReset().mockResolvedValue({ host_agents_serving: 0, host_entries: [] });
     apiMock.acmeOperatorPlan.mockReset();
     apiMock.acmeAccounts.mockReset();
     apiMock.acmeAccountOrders.mockReset();
@@ -1734,7 +1736,6 @@ describe("protocol surface", () => {
     const uri = "unix:///srv/security/validate.sock";
     const writeText = installClipboardSpy();
     const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
-    apiMock.spiffeQualification.mockResolvedValueOnce(fixture); // the page reads the host agents first
     apiMock.spiffeQualification.mockResolvedValueOnce({
       ...fixture,
       socket_uri: uri,
@@ -1773,7 +1774,6 @@ describe("protocol surface", () => {
   it("formats the checked path for spiffe-helper and a URI for go-spiffe and reports a rejected clipboard write", async () => {
     const writeText = installClipboardSpy().mockRejectedValueOnce(new Error("denied"));
     const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
-    apiMock.spiffeQualification.mockResolvedValueOnce(fixture); // the page reads the host agents first
     apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: "unix:///run/team one/issue.sock" });
     await renderProtocols();
     fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
@@ -1789,7 +1789,6 @@ describe("protocol surface", () => {
 
   it("withdraws old SPIFFE instructions immediately on recheck, including failure and blocked replies", async () => {
     const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
-    apiMock.spiffeQualification.mockResolvedValueOnce(fixture); // the page reads the host agents first
     apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: "unix:///run/prior.sock" });
     await renderProtocols();
     const panel = within(screen.getByRole("region", { name: "SPIFFE workload identity readiness" }));
@@ -1844,7 +1843,6 @@ describe("protocol surface", () => {
   it("quotes the socket separately for a shell and Go and limits hybrid client examples to bundle reads", async () => {
     const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
     const path = "unix:///run/O'Brien/service.sock";
-    apiMock.spiffeQualification.mockResolvedValueOnce(fixture); // the page reads the host agents first
     apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: path, hybrid_svids: true });
     await renderProtocols();
     fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
@@ -1855,10 +1853,7 @@ describe("protocol surface", () => {
   });
 
   it("counts the host agents that serve workloads and lists what each workload last received, without a check", async () => {
-    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
-    apiMock.spiffeQualification.mockResolvedValue({
-      ...fixture,
-      ready: false,
+    apiMock.spiffeHosts.mockResolvedValue({
       host_agents_serving: 2,
       host_entries: [
         {
@@ -1883,11 +1878,12 @@ describe("protocol surface", () => {
 
     // The page has read which host agents serve workloads, and shows nothing of the check.
     const panel = screen.getByRole("region", { name: "SPIFFE workload identity readiness" });
-    await waitFor(() => expect(apiMock.spiffeQualification).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(apiMock.spiffeHosts).toHaveBeenCalledTimes(1));
+    expect(apiMock.spiffeQualification).not.toHaveBeenCalled();
     expect(within(panel).getByText("What this check will inspect")).toBeInTheDocument();
     expect(within(panel).queryByText("SPIFFE is ready for a workload client")).not.toBeInTheDocument();
     await user.click(within(panel).getByRole("button", { name: "Run safe SPIFFE check" }));
-    await waitFor(() => expect(apiMock.spiffeQualification).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(apiMock.spiffeQualification).toHaveBeenCalledTimes(1));
     expect(await within(panel).findAllByText("SPIFFE is ready for a workload client")).toHaveLength(1);
     expect(within(panel).getByText("workloads.example.test")).toBeInTheDocument();
     expect(within(panel).getByText("unix:///run/trstctl-spiffe/workload.sock")).toBeInTheDocument();

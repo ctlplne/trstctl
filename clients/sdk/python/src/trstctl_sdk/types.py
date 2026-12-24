@@ -5336,6 +5336,7 @@ CodeSigningIdentity = TypedDict(
 CodeSigningIdentityList = TypedDict(
     'CodeSigningIdentityList',
     {
+        'enabled': bool,
         'failed_count': int,
         'items': list[dict[str, Any]],
         'not_published_count': int,
@@ -16828,6 +16829,15 @@ SCEPIssuer = TypedDict(
         'detail': str,
         'fallback': str,
         'served': bool,
+    },
+    total=False,
+)
+
+SPIFFEHosts = TypedDict(
+    'SPIFFEHosts',
+    {
+        'host_agents_serving': int,
+        'host_entries': list[dict[str, Any]],
     },
     total=False,
 )

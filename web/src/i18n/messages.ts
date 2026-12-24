@@ -14598,6 +14598,13 @@ export const messages = {
   "codesign.keys.loading": { defaultMessage: "Loading the signing keys.", description: "Code signing: the list of signing keys." },
   "codesign.keys.failed": { defaultMessage: "The signing keys could not be changed or read.", description: "Code signing: the list of signing keys." },
   "codesign.keys.none": { defaultMessage: "No signing key is set up for this tenant yet.", description: "Code signing: the list of signing keys." },
+  "codesign.off.title": { defaultMessage: "Code signing is off", description: "Code signing: shown in place of the forms when the service does not run." },
+  "codesign.off.body": {
+    defaultMessage:
+      "Nothing can be signed here yet. An administrator turns code signing on in the server's settings file, names the first key there and restarts the server. The keys and the signing form then appear on this page.",
+    description: "Code signing: shown in place of the forms when the service does not run.",
+  },
+  "codesign.off.link": { defaultMessage: "How to turn on code signing", description: "Code signing: link to the documentation when the service does not run." },
   "codesign.keys.table": { defaultMessage: "Signing keys", description: "Code signing: the list of signing keys." },
   "codesign.keys.key": { defaultMessage: "Key", description: "Code signing: the list of signing keys." },
   "codesign.keys.state": { defaultMessage: "State", description: "Code signing: the list of signing keys." },

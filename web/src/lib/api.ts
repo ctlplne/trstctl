@@ -3350,6 +3350,7 @@ export interface Api {
   tsaQualification(): Promise<TSAQualification>;
   /** F24: server-owned SPIFFE UDS posture without dialing the socket, requesting an SVID, calling the signer, or writing. */
   spiffeQualification(): Promise<SPIFFEQualification>;
+  spiffeHosts(): Promise<Pick<SPIFFEQualification, "host_agents_serving" | "host_entries">>;
   mdmSCEPStatus(): Promise<MDMSCEPStatus>;
   mdmSCEPPolicies(): Promise<MDMSCEPPolicyList>;
   secretPage(options?: { limit?: number; cursor?: string; query?: string }): Promise<SecretMetaList>;
@@ -4791,6 +4792,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   cmpQualification: () => postRead<CMPQualification>("/api/v1/protocols/cmp/qualification"),
   tsaQualification: () => postRead<TSAQualification>("/api/v1/protocols/tsa/qualification"),
   spiffeQualification: () => postRead<SPIFFEQualification>("/api/v1/protocols/spiffe/qualification"),
+  spiffeHosts: () => req("/api/v1/protocols/spiffe/hosts"),
   secretPage: (options) => {
     const qs = new URLSearchParams();
     if (options?.limit != null) qs.set("limit", String(options.limit));

@@ -17,10 +17,10 @@ function LiveRevocationGapNotice() {
   const sentences = notices.data?.notices ?? [];
   if (sentences.length === 0) return null;
   return (
-    <section role="status" aria-label={translateNow("revocationGap.heading")} className="ui-panel grid gap-1 p-comfortable text-sm">
+    <section role="status" aria-label={translateNow("revocationGap.heading")} className="ui-panel grid min-w-0 gap-1 p-comfortable text-sm">
       <h2 className="font-semibold">{translateNow("revocationGap.heading")}</h2>
       {sentences.map((sentence) => (
-        <p key={sentence} className="wrap-break-word">
+        <p key={sentence} className="min-w-0 wrap-anywhere">
           {sentence}
         </p>
       ))}

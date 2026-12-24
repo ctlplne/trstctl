@@ -16,6 +16,8 @@ import { CodeSigningKeyCSRForm } from "@/pages/codesigning/CodeSigningKeyCSR";
 import { CodeSigningRekorEntry } from "@/pages/codesigning/CodeSigningRekorEntry";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 
+const turnOnUrl = "https://docs.trstctl.com/configuration/#code-signing";
+
 const auditReceipts = [
   "the artifact digest is the signed subject; artifact bytes never enter the browser",
   "approval, policy decision, signer identity, and timestamp become audit evidence",
@@ -39,12 +41,9 @@ export function CodeSigning() {
     live: { intervalMs: 30_000 },
   });
   const protocols = useApiQuery(["protocol-statuses"], api.protocolStatuses, { live: { intervalMs: 60_000 } });
-  const loading =
-    operationList.checking ||
-    approvalList.checking ||
-    (operationList.runnable && operations.loading) ||
-    (approvalList.runnable && approvals.loading) ||
-    protocols.loading;
+  // Whether code signing is on comes with the operations: the keys are not asked for before.
+  const operationsLoading = operationList.checking || (operationList.runnable && operations.loading);
+  const loading = operationsLoading || approvalList.checking || (approvalList.runnable && approvals.loading) || protocols.loading;
   const operationsUnavailable = !operationList.runnable || operations.error !== null;
   const approvalsUnavailable = !approvalList.runnable || approvals.error !== null;
   const sourceUnavailable = operationsUnavailable || approvalsUnavailable || protocols.error !== null;
@@ -160,25 +159,35 @@ export function CodeSigning() {
         </>
       )}
 
-      <SectionCard title={t("codesign.workflow.title")} description={t("codesign.workflow.description")}>
-        <CodeSigningWorkflow />
-      </SectionCard>
+      {operations.data?.enabled === false ? (
+        <SectionCard title={t("codesign.off.title")} description={t("codesign.off.body")}>
+          <a className="text-sm text-link underline" href={turnOnUrl} target="_blank" rel="noopener noreferrer">
+            {t("codesign.off.link")}
+          </a>
+        </SectionCard>
+      ) : (
+        <>
+          <SectionCard title={t("codesign.workflow.title")} description={t("codesign.workflow.description")}>
+            <CodeSigningWorkflow />
+          </SectionCard>
 
-      <SectionCard title={t("codesign.keys.title")} description={t("codesign.keys.description")}>
-        <CodeSigningKeys />
-      </SectionCard>
+          <SectionCard title={t("codesign.keys.title")} description={t("codesign.keys.description")}>
+            {operationsLoading ? <LoadingState>{t("codesign.keys.loading")}</LoadingState> : <CodeSigningKeys />}
+          </SectionCard>
 
-      <SectionCard title={t("codesign.keyCertificate.title")} description={t("codesign.keyCertificate.description")}>
-        <CodeSigningKeyCertificate />
-      </SectionCard>
+          <SectionCard title={t("codesign.keyCertificate.title")} description={t("codesign.keyCertificate.description")}>
+            <CodeSigningKeyCertificate />
+          </SectionCard>
 
-      <SectionCard title={t("codesign.issue.title")} description={t("codesign.issue.description")}>
-        <CodeSigningKeyIssueForm />
-      </SectionCard>
+          <SectionCard title={t("codesign.issue.title")} description={t("codesign.issue.description")}>
+            <CodeSigningKeyIssueForm />
+          </SectionCard>
 
-      <SectionCard title={t("codesign.csr.title")} description={t("codesign.csr.description")}>
-        <CodeSigningKeyCSRForm />
-      </SectionCard>
+          <SectionCard title={t("codesign.csr.title")} description={t("codesign.csr.description")}>
+            <CodeSigningKeyCSRForm />
+          </SectionCard>
+        </>
+      )}
 
       <SectionCard title={translateNow("source.audit.and.key.boundary.1ff2138216")} description="What the browser can and cannot see during signing.">
         <ul className="grid gap-2 md:grid-cols-3">

@@ -121,9 +121,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintln(stderr, "error: long-running and child-launching commands require TRSTCTL_TOKEN from the environment or --token-file; --token exposes the caller credential in process arguments")
 		return 2
 	}
-	tokenFileName := "--token-file"
+	namedBy := "--token-file"
 	if *tokenFile == "" && !callerTokenInArguments && env.Token == "" && env.TokenFile != "" {
-		*tokenFile, tokenFileName = env.TokenFile, "TRSTCTL_TOKEN_FILE"
+		*tokenFile = env.TokenFile
+		namedBy = "TRSTCTL_TOKEN_FILE"
 	}
 	if callerTokenInArguments && *tokenFile != "" {
 		_, _ = fmt.Fprintln(stderr, "error: --token and --token-file are mutually exclusive")
@@ -132,7 +133,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if *tokenFile != "" {
 		raw, err := os.ReadFile(*tokenFile) // #nosec G304 -- the operator names their own token file (CWE-22)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "error: read %s: %v\n", tokenFileName, err)
+			_, _ = fmt.Fprintf(stderr, "error: read %s: %v\n", namedBy, err)
 			return 2
 		}
 		trimmed := strings.TrimSpace(string(raw))
@@ -140,7 +141,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			raw[i] = 0
 		}
 		if trimmed == "" {
-			_, _ = fmt.Fprintf(stderr, "error: the file that %s names is empty\n", tokenFileName)
+			_, _ = fmt.Fprintf(stderr, "error: the file that %s names is empty\n", namedBy)
 			return 2
 		}
 		*token = trimmed

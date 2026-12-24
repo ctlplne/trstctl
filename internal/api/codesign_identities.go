@@ -70,6 +70,8 @@ func TransparencyHint(class string) string {
 // CodeSigningIdentityList is the served answer plus the counts a reviewer asks
 // for first: how many signatures exist, and how many are publicly verifiable.
 type CodeSigningIdentityList struct {
+	// Enabled is false while code signing is off in the settings: nothing can be signed then.
+	Enabled           bool                  `json:"enabled"`
 	Items             []CodeSigningIdentity `json:"items"`
 	Total             int                   `json:"total"`
 	VerifiedCount     int                   `json:"verified_count"`
@@ -96,7 +98,7 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if a.codeSigningIdentities == nil {
-		a.writeJSON(w, http.StatusOK, CodeSigningIdentityList{Items: []CodeSigningIdentity{}})
+		a.writeJSON(w, http.StatusOK, CodeSigningIdentityList{Enabled: a.CodeSigningServed(), Items: []CodeSigningIdentity{}})
 		return
 	}
 	items, err := a.codeSigningIdentities(r.Context(), tenantID)
@@ -104,7 +106,7 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 		a.writeError(w, err)
 		return
 	}
-	list := CodeSigningIdentityList{Items: []CodeSigningIdentity{}}
+	list := CodeSigningIdentityList{Enabled: a.CodeSigningServed(), Items: []CodeSigningIdentity{}}
 	for _, item := range items {
 		item.TransparencyHint = TransparencyHint(item.TransparencyError)
 		item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
