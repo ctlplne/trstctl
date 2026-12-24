@@ -152,7 +152,7 @@ func TestRevocationCompareApplyNamesWhatTheServerRefused(t *testing.T) {
 	if !strings.Contains(stderr, "c-found is still not revoked: certificate revocation is not supported") || strings.Contains(stderr, "c-active") {
 		t.Fatalf("stderr = %s", stderr)
 	}
-	if !strings.Contains(stdout, "revoked again: 1 certificates") || !strings.Contains(stdout, "c-active") {
+	if !strings.Contains(stdout, "certificates revoked again, each with the reason in the CRL: 1") || !strings.Contains(stdout, "c-active") {
 		t.Fatalf("stdout = %s", stdout)
 	}
 }

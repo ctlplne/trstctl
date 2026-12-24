@@ -506,6 +506,13 @@ optional native OpenSSL fallback is restricted to authorized literal IP
 addresses because the native executable cannot enforce a DNS dial hook;
 hostnames use the guarded Go probe.
 
+The cryptographic inventory knows an endpoint by the address that was scanned.
+Two of your networks that use the same private addresses therefore share an
+entry such as `10.0.0.5:443`, and it shows the newest scan of either one. Scan
+such services by names that differ, or keep the two networks in two
+organizations. The certificates found there stay apart, because every finding
+belongs to the discovery source that scanned it.
+
 Use **Download CycloneDX CBOM** in Posture to share the inventory with
 another tool. The same inventory exports as a CycloneDX 1.6 CBOM by default.
 Choose 1.7 to include native certificate serial numbers and links to multiple

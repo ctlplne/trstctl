@@ -434,7 +434,7 @@ func printCRLComparison(w io.Writer, result crlComparison) {
 		_, _ = fmt.Fprintf(w, "unknown to trstctl:     serial %s  reason %s  revoked %s\n", row.Serial, row.Reason, row.RevokedAt)
 	}
 	if result.AppliedCount > 0 {
-		_, _ = fmt.Fprintf(w, "revoked again: %d certificates, each with the reason in the CRL\n", result.AppliedCount)
+		_, _ = fmt.Fprintf(w, "certificates revoked again, each with the reason in the CRL: %d\n", result.AppliedCount)
 	} else if len(result.Missing) > 0 {
 		_, _ = fmt.Fprintln(w, "Run the same command with --apply to revoke these certificates again.")
 	}
