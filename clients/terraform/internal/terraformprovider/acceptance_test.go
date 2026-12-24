@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
@@ -89,6 +90,8 @@ resource "trstctl_secret" "db" {
 
 func terraformAcceptanceServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	const profile = `{"id":"prof-1","name":"web","version":1,"active":true,"created_by":"terraform","spec":{"allowed_key_algorithms":["ECDSA-P256"],"max_validity":"1h"}}`
+	var saved atomic.Bool // the profile exists after its first POST
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok-test" {
 			t.Errorf("Authorization header = %q", r.Header.Get("Authorization"))
@@ -102,9 +105,15 @@ func terraformAcceptanceServer(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
 		case "POST /api/v1/profiles":
-			_, _ = w.Write([]byte(`{"id":"prof-1","name":"web","version":1,"active":true,"created_by":"terraform","spec":{"allowed_key_algorithms":["ECDSA-P256"],"max_validity":"1h"}}`))
-		case "GET /api/v1/profiles/web/versions/1":
-			_, _ = w.Write([]byte(`{"id":"prof-1","name":"web","version":1,"active":true,"created_by":"terraform","spec":{"allowed_key_algorithms":["ECDSA-P256"],"max_validity":"1h"}}`))
+			saved.Store(true)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(profile))
+		case "GET /api/v1/profiles":
+			items := ""
+			if saved.Load() {
+				items = profile
+			}
+			_, _ = w.Write([]byte(`{"items":[` + items + `]}`))
 		case "POST /api/v1/secrets/pki":
 			_, _ = w.Write([]byte(`{"serial":"01","common_name":"svc.example.test","certificate":"-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n","private_key":"-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n"}`))
 		case "POST /api/v1/secrets/store":
