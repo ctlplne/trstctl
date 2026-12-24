@@ -33,43 +33,46 @@ import (
 )
 
 type notificationResponse struct {
-	Approval               *approvalNoticeView            `json:"approval,omitempty"`
-	Response               *expiryResponse                `json:"response,omitempty"`
-	ID                     string                         `json:"id"`
-	TenantID               string                         `json:"tenant_id"`
-	Destination            string                         `json:"destination"`
-	Kind                   string                         `json:"kind,omitempty"`
-	IdentityID             string                         `json:"identity_id,omitempty"`
-	OperationID            string                         `json:"operation_id,omitempty"`
-	CertificateFingerprint string                         `json:"certificate_fingerprint,omitempty"`
-	DeploymentReceiptID    string                         `json:"deployment_receipt_id,omitempty"`
-	DeploymentRecordedAt   *time.Time                     `json:"deployment_recorded_at,omitempty"`
-	RotationRunID          string                         `json:"rotation_run_id,omitempty"`
-	RenewalJobID           int64                          `json:"renewal_job_id,omitempty"`
-	RenewalAttempt         int                            `json:"renewal_attempt,omitempty"`
-	CertificateID          string                         `json:"certificate_id,omitempty"`
-	Subject                string                         `json:"subject,omitempty"`
-	Serial                 string                         `json:"serial,omitempty"`
-	NotAfter               *time.Time                     `json:"not_after,omitempty"`
-	Detail                 string                         `json:"detail,omitempty"`
-	Severity               string                         `json:"severity,omitempty"`
-	RoutingPolicyID        string                         `json:"routing_policy_id,omitempty"`
-	ThresholdDays          *int                           `json:"threshold_days,omitempty"`
-	OwnerID                string                         `json:"owner_id,omitempty"`
-	OwnerName              string                         `json:"owner_name,omitempty"`
-	OwnerEmail             string                         `json:"owner_email,omitempty"`
-	EscalationRecipients   []notify.AlertRecipient        `json:"escalation_recipients,omitempty"`
-	Status                 string                         `json:"status"`
-	Attempts               int                            `json:"attempts"`
-	WaitingForChannel      bool                           `json:"waiting_for_channel,omitempty"`
-	LastError              string                         `json:"last_error,omitempty"`
-	HasRetryHistory        bool                           `json:"has_retry_history,omitempty"`
-	IdempotencyKey         string                         `json:"idempotency_key,omitempty"`
-	CreatedAt              time.Time                      `json:"created_at"`
-	DeliveredAt            *time.Time                     `json:"delivered_at,omitempty"`
-	ReadAt                 *time.Time                     `json:"read_at,omitempty"`
-	CertificateRenewed     bool                           `json:"certificate_renewed,omitempty"`
-	Deliveries             []notificationDeliveryResponse `json:"deliveries,omitempty"`
+	Approval               *approvalNoticeView     `json:"approval,omitempty"`
+	Response               *expiryResponse         `json:"response,omitempty"`
+	ID                     string                  `json:"id"`
+	TenantID               string                  `json:"tenant_id"`
+	Destination            string                  `json:"destination"`
+	Kind                   string                  `json:"kind,omitempty"`
+	IdentityID             string                  `json:"identity_id,omitempty"`
+	OperationID            string                  `json:"operation_id,omitempty"`
+	CertificateFingerprint string                  `json:"certificate_fingerprint,omitempty"`
+	DeploymentReceiptID    string                  `json:"deployment_receipt_id,omitempty"`
+	DeploymentRecordedAt   *time.Time              `json:"deployment_recorded_at,omitempty"`
+	RotationRunID          string                  `json:"rotation_run_id,omitempty"`
+	RenewalJobID           int64                   `json:"renewal_job_id,omitempty"`
+	RenewalAttempt         int                     `json:"renewal_attempt,omitempty"`
+	CertificateID          string                  `json:"certificate_id,omitempty"`
+	Subject                string                  `json:"subject,omitempty"`
+	Serial                 string                  `json:"serial,omitempty"`
+	NotAfter               *time.Time              `json:"not_after,omitempty"`
+	Detail                 string                  `json:"detail,omitempty"`
+	Severity               string                  `json:"severity,omitempty"`
+	RoutingPolicyID        string                  `json:"routing_policy_id,omitempty"`
+	ThresholdDays          *int                    `json:"threshold_days,omitempty"`
+	OwnerID                string                  `json:"owner_id,omitempty"`
+	OwnerName              string                  `json:"owner_name,omitempty"`
+	OwnerEmail             string                  `json:"owner_email,omitempty"`
+	EscalationRecipients   []notify.AlertRecipient `json:"escalation_recipients,omitempty"`
+	Status                 string                  `json:"status"`
+	Attempts               int                     `json:"attempts"`
+	WaitingForChannel      bool                    `json:"waiting_for_channel,omitempty"`
+	LastError              string                  `json:"last_error,omitempty"`
+	HasRetryHistory        bool                    `json:"has_retry_history,omitempty"`
+	IdempotencyKey         string                  `json:"idempotency_key,omitempty"`
+	CreatedAt              time.Time               `json:"created_at"`
+	DeliveredAt            *time.Time              `json:"delivered_at,omitempty"`
+	ReadAt                 *time.Time              `json:"read_at,omitempty"`
+	CertificateRenewed     bool                    `json:"certificate_renewed,omitempty"`
+	// Recovered marks a renewal-failure notice whose identity was deployed again:
+	// the incident ended, and the notice stays in the history.
+	Recovered  bool                           `json:"recovered,omitempty"`
+	Deliveries []notificationDeliveryResponse `json:"deliveries,omitempty"`
 }
 
 // Delivery receipts report historical successful channel effects. A missing
@@ -1777,6 +1780,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		DeliveredAt:            row.DeliveredAt,
 		ReadAt:                 row.ReadAt,
 		CertificateRenewed:     row.CertificateRenewed,
+		Recovered:              row.RenewalRecovered,
 	}
 }
 

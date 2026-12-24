@@ -1254,6 +1254,9 @@ func componentSchemas() map[string]*Schema {
 		// A244: what the inventory says the certificate is.
 		"inventory_state": {Type: "string", Enum: inventoryStates(),
 			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery."},
+		"installed_on": object(map[string]*Schema{
+			"server": {Type: "string", Description: "The host agent that installs the certificate."}, "destination": {Type: "string", Description: "The deployment target that holds it."}, "address": {Type: "string", Description: "The address trstctl checks."},
+		}, "destination"),
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
 			s := object(map[string]*Schema{
@@ -2250,6 +2253,11 @@ func componentSchemas() map[string]*Schema {
 			"verified": {Type: "boolean", Description: "whether the destination was seen presenting the certificate after a delivery"},
 			"now":      {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed}, Description: "what the destination holds since"},
 		}, "connector", "target", "at", "verified", "now")},
+		"places": {Type: "array", Description: "Every place that serves this certificate, newest first (detail reads only, for a caller with discovery:read): discovery findings with its fingerprint and endpoints where trstctl verified it.", Items: object(map[string]*Schema{
+			"source":  {Type: "string", Enum: []string{"discovery", "verified"}, Description: "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served."},
+			"address": str(), "server": {Type: "string", Description: "The discovery source or deployment target that names the place."}, "seen_at": timestamp(),
+			"managed": {Type: "boolean", Description: "Whether trstctl manages the place: a verified endpoint, or a finding that was claimed."},
+		}, "source", "address", "seen_at", "managed")},
 		"revocation_observations": {Type: "array", Items: ref("RevocationEndpointHealth"),
 			Description: "Relay-verified CRL and OCSP answers that name this certificate, newest first (detail reads only): checks of its own serial when it is known only from a scan, and endpoint checks it represents."},
 		"transparency": {Type: "array", Items: ref("CertificateTransparencyEntry"),
@@ -4264,6 +4272,7 @@ func componentSchemas() map[string]*Schema {
 		"last_error":            str(), "idempotency_key": str(),
 		"created_at": timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),
 		"certificate_renewed": {Type: "boolean", Description: "An expiry notice whose certificate a newer certificate has replaced. It no longer needs attention."},
+		"recovered":           {Type: "boolean", Description: "A renewal-failure notice whose identity was deployed again after it. The incident ended: it no longer needs attention and stays in the history."},
 		"deliveries":          {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
 	}, "id", "tenant_id", "destination", "status", "attempts", "created_at")
 	notificationChannel := object(map[string]*Schema{

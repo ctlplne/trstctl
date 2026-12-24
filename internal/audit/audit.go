@@ -90,7 +90,10 @@ type Query struct {
 	FullChainHashes bool `json:"-"`
 	// About selects the records about one thing by the identifiers it was
 	// resolved to. A signed bundle states it. All other selectors still apply.
-	About      *About `json:"about,omitempty"`
+	About *About `json:"about,omitempty"`
+	// ChainFrom seeds the hash chain of a content-filtered selection with the chain
+	// head of the part before it, so numbered parts of one large export join.
+	ChainFrom  string `json:"chain_from,omitempty"`
 	Limit      int    `json:"limit,omitempty"`  // cap on records returned (0 = all)
 	Latest     bool   `json:"latest,omitempty"` // choose the newest matching records after all tenant and query filters
 	MaxRecords int    `json:"-"`                // optional caller budget; exceeding it fails the query
@@ -418,6 +421,9 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 	// Hash-link the returned records (R2.1) from the seed chosen above, so a later
 	// tampering of any record is detectable by VerifyChain. Records that were
 	// asked for with their full-chain hashes already carry them.
+	if q.ChainFrom != "" && q.ContentFiltered() {
+		seed = q.ChainFrom
+	}
 	if !q.FullChainHashes || !q.ContentFiltered() {
 		SealFrom(seed, out)
 	}
@@ -725,9 +731,14 @@ func (s *Service) exportWithBundle(ctx context.Context, q Query, maxPayloadBytes
 	if err != nil {
 		return "", Bundle{}, err
 	}
+	head := chainHead(recs)
+	if len(recs) == 0 {
+		// An empty part of a split export still states the head it continues from.
+		head = seed
+	}
 	bundle := Bundle{
 		TenantID: q.TenantID, GeneratedAt: s.now().UTC(), Query: q,
-		Records: recs, Count: len(recs), PrevHash: seed, ChainHead: chainHead(recs),
+		Records: recs, Count: len(recs), PrevHash: seed, ChainHead: head,
 	}
 	payload, err := json.Marshal(bundle)
 	if err != nil {

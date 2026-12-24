@@ -77,7 +77,12 @@ export function RunTable({
     {
       id: "status",
       header: "Status",
-      cell: (run) => <StatusBadge vocabulary="lifecycle" value={run.status} />,
+      cell: (run) => (
+        <>
+          <StatusBadge vocabulary="lifecycle" value={run.status} />
+          {run.waiting_for && <span className="mt-1 block max-w-xs text-xs text-muted-foreground">{run.waiting_for}</span>}
+        </>
+      ),
     },
     {
       id: "targets",

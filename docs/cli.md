@@ -274,11 +274,26 @@ It also verifies signed retention archive files with explicit `--format
 retention-jws`; these files are a different signer domain from interactive
 exports, so automatic format detection never treats one as the other.
 
-A JWS export accepts at most 512 KiB of serialized audit payload. Larger queries
-return HTTP 413 with code `audit_export_too_large`. Choose `--format ndjson` to
-export the same range with its chain and timestamp trailer, or reduce the time
-range or record limit. The product never silently truncates the requested JWS
-range or changes its format. Pin TSA trust for an independently verifiable
+A JWS export carries one signature, and one signature covers at most 512 KiB of
+serialized audit payload. When a range is larger, `audit export` writes it as
+numbered signed parts by itself: `audit-export.part-001.json`, `.part-002.json` and so
+on (name them with `--out NAME`, which writes `NAME.part-001.json`). Each part starts
+after the last record of the one before and continues its chain head. Verify them
+together, in any order:
+
+```bash
+trstctl-cli audit verify --audit-jwks audit.jwks.json \
+  --artifact audit-export.part-001.json --artifact audit-export.part-002.json
+```
+
+The receipt says `"complete": true` and `"joined": true` when no part is missing and
+every part continues the one before. A missing middle part, a missing last part, parts of
+different selections and a part that does not continue its predecessor's chain head each
+fail with a message that names the files. A direct request to the API for a range that is
+too large returns HTTP 413 with code `audit_export_too_large`; the message names this
+command. You can also choose `--format ndjson` to export the same range as one record
+stream with its chain and timestamp trailer. The product never silently truncates the
+requested JWS range or changes its format. Pin TSA trust for an independently verifiable
 record stream, as described below.
 
 Bootstrap trust **before disconnecting** from the deployment. A plain signed JWS
@@ -1354,6 +1369,9 @@ trstctl-cli ca ceremonies start -f pq-root-ceremony.json
 
 # Import an offline root, generate a signer-held intermediate CSR, sign it offline,
 # then import the signed intermediate.
+# permitted_dns_domains in the spec must equal the name constraints the root certificate
+# itself carries. A root without them, or with other ones, is refused with both lists:
+# change the spec to match the certificate, or import a root made with the constraint.
 cat > offline-root-ceremony.json <<'JSON'
 {"operation":"import_offline_root","threshold":2,"certificate_pem":"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n","spec":{"common_name":"Example Offline Root CA","ttl_seconds":315360000,"signature_algorithm":"ECDSA-P256","max_path_len":1,"permitted_dns_domains":["example.internal"]}}
 JSON

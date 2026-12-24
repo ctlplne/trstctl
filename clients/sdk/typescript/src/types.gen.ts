@@ -18127,6 +18127,21 @@ export interface components {
             owner_id?: string;
             /** @description Set with already_known: the owner the certificate keeps. */
             owner_kept?: string;
+            /** @description Every place that serves this certificate, newest first (detail reads only, for a caller with discovery:read): discovery findings with its fingerprint and endpoints where trstctl verified it. */
+            places?: {
+                address: string;
+                /** @description Whether trstctl manages the place: a verified endpoint, or a finding that was claimed. */
+                managed: boolean;
+                /** Format: date-time */
+                seen_at: string;
+                /** @description The discovery source or deployment target that names the place. */
+                server?: string;
+                /**
+                 * @description discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served.
+                 * @enum {string}
+                 */
+                source: "discovery" | "verified";
+            }[];
             /** @description The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known */
             profile_name?: string;
             /**
@@ -22550,6 +22565,14 @@ export interface components {
             created_at?: string;
             /** Format: uuid */
             id: string;
+            installed_on?: {
+                /** @description The address trstctl checks. */
+                address?: string;
+                /** @description The deployment target that holds it. */
+                destination: string;
+                /** @description The host agent that installs the certificate. */
+                server?: string;
+            };
             /**
              * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.
              * @enum {string}
@@ -22687,8 +22710,14 @@ export interface components {
                 id: string;
                 /** Format: date-time */
                 not_after?: string;
+                /**
+                 * @description on_server: the server presents this certificate. waiting: it is issued but the server still presents an older one; see waiting_reason and served.
+                 * @enum {string}
+                 */
+                placement?: "on_server" | "waiting";
                 serial: string;
                 status: string;
+                waiting_reason?: string;
             };
             defaults: {
                 connector?: string;
@@ -25822,6 +25851,8 @@ export interface components {
             owner_name?: string;
             /** Format: date-time */
             read_at?: string;
+            /** @description A renewal-failure notice whose identity was deployed again after it. The incident ended: it no longer needs attention and stays in the history. */
+            recovered?: boolean;
             /** @description Historical failed host-job attempt; separate from notification delivery attempts. */
             renewal_attempt?: number;
             /** Format: int64 */
@@ -41750,11 +41781,15 @@ export interface operations {
                 q?: string;
                 /** @description everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist */
                 about?: string;
+                /** @description only events with a tenant-local sequence greater than this; with limit and chain_from it pages one large JWS export into numbered parts that join */
+                after?: number;
+                /** @description for a filtered selection: the chain head of the previous part, so this part continues its chain (64 hex characters) */
+                chain_from?: string;
                 /** @description maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export */
                 limit?: number;
                 /** @description earliest (default) or latest matching records after tenant and query filters, before the result limit */
                 window?: string;
-                /** @description export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; use a record stream or a smaller query. */
+                /** @description export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; trstctl-cli audit export writes such an export as numbered signed parts. */
                 format?: string;
                 /** @description export only: the tree size of an anchor log head kept from an earlier export; the export then proves the tenant's anchor log extends it */
                 anchor_log_from?: number;
@@ -41815,11 +41850,15 @@ export interface operations {
                 q?: string;
                 /** @description everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist */
                 about?: string;
+                /** @description only events with a tenant-local sequence greater than this; with limit and chain_from it pages one large JWS export into numbered parts that join */
+                after?: number;
+                /** @description for a filtered selection: the chain head of the previous part, so this part continues its chain (64 hex characters) */
+                chain_from?: string;
                 /** @description maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export */
                 limit?: number;
                 /** @description earliest (default) or latest matching records after tenant and query filters, before the result limit */
                 window?: string;
-                /** @description export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; use a record stream or a smaller query. */
+                /** @description export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; trstctl-cli audit export writes such an export as numbered signed parts. */
                 format?: string;
                 /** @description export only: the tree size of an anchor log head kept from an earlier export; the export then proves the tenant's anchor log extends it */
                 anchor_log_from?: number;

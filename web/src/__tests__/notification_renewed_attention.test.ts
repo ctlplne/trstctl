@@ -29,4 +29,9 @@ describe("alerts that need attention", () => {
     ];
     expect(meaningfulAttention(notices).map((n) => n.id)).toEqual(["3"]);
   });
+  it("does not count a failed renewal that a later renewal recovered", () => {
+    const failure = (id: string, over: Partial<Notification> = {}) =>
+      warning(id, { destination: "notification.renewal_failure", kind: "identity.renewal_failed", severity: "warning", certificate_id: undefined, ...over });
+    expect(meaningfulAttention([failure("1", { recovered: true }), failure("2")]).map((n) => n.id)).toEqual(["2"]);
+  });
 });

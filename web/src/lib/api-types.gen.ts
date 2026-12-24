@@ -3365,6 +3365,7 @@ export interface Certificate {
   owner_change?: string;
   owner_id?: string;
   owner_kept?: string;
+  places?: ({ address: string; managed: boolean; seen_at: string; server?: string; source: "discovery" | "verified" })[];
   profile_name?: string;
   public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
   replaced_by_id?: string;
@@ -6467,6 +6468,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
+  installed_on?: { address?: string; destination: string; server?: string };
   inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuance_failure_code?: string;
   issuance_failure_detail?: string;
@@ -6503,7 +6505,7 @@ export interface IdentityApplicationView {
   backend_verification?: { as_of: string; backends: { address: string; agent?: string; checked_at?: string; evidence_digest?: string; name: string; next_action?: string; observed_fingerprint?: string; revision: string; revision_changed?: boolean; server_name?: string; state: string; target_id: string }[]; direction: string; expected: number; fingerprint?: string; previous?: string; review_id: string; started_at: string; state: string; verified: number };
   can_export_cbom?: boolean;
   can_review_backends?: boolean;
-  certificate?: { fingerprint: string; id: string; not_after?: string; serial: string; status: string };
+  certificate?: { fingerprint: string; id: string; not_after?: string; placement?: "on_server" | "waiting"; serial: string; status: string; waiting_reason?: string };
   defaults: { connector?: string; issuer_id?: string; issuer_source?: string; owner_id?: string; profile_name?: string };
   destination?: { connector: string; enabled: boolean; last_delivery_at?: string; last_delivery_fingerprint?: string; last_delivery_status?: string; name: string; revision: string; target_id: string; verify_address?: string };
   enrollment?: { current_method?: string; first_certificate_id?: string; first_method?: string };
@@ -8907,6 +8909,7 @@ export interface Notification {
   owner_id?: string;
   owner_name?: string;
   read_at?: string;
+  recovered?: boolean;
   renewal_attempt?: number;
   renewal_job_id?: number;
   response?: ExpiryResponse;

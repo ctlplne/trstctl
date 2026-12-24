@@ -30,7 +30,7 @@ already has the pinned archive: place it first as described in
 [offline bundled PostgreSQL](configuration.md#offline-bundled-postgresql). The same
 download happens on a connected host, once; later starts reuse it.
 
-To reopen the installed version, run `"$HOME/.local/share/trstctl/bin/trstctl-eval"` with your original environment. The [local restart command](install.md#restart-the-installed-evaluation) reuses the verified PostgreSQL download. For manual extraction, see [bare binary instructions](#bare-binary-first-boot).
+To reopen the installed version, run `"$HOME/.local/share/trstctl/bin/trstctl-eval"` with your original environment. The [local restart command](install.md#restart-the-installed-evaluation) reuses the verified PostgreSQL download. The launcher comes from the installer script; a release archive that you extract yourself holds only the programs, so there you run `trstctl` and `trstctl setup-link` instead (see [bare binary instructions](#bare-binary-first-boot)).
 
 **Docker Compose.** With Docker running, install the signed stack and start its
 three pinned images.

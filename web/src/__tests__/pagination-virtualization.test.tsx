@@ -54,7 +54,7 @@ describe("pagination virtualization", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("CN=cert-0.example.com")).toBeInTheDocument();
+    expect(await screen.findByText("cert-0.example.com")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /load next page/i }));
 
     await waitFor(() =>
@@ -64,21 +64,22 @@ describe("pagination virtualization", () => {
         limit: 20,
         cursor: "cursor-2",
         expiringBefore: undefined,
+        order: "expires_asc",
       }),
     );
 
     const viewport = screen.getByTestId("data-grid-scroll-viewport");
     await waitFor(() => expect(viewport).toHaveAttribute("data-virtualized", "true"));
     expect(viewport).toHaveAttribute("data-total-rows", "140");
-    expect(screen.getByText("CN=cert-0.example.com")).toBeInTheDocument();
-    expect(screen.queryByText("CN=cert-139.example.com")).not.toBeInTheDocument();
+    expect(screen.getByText("cert-0.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("cert-139.example.com")).not.toBeInTheDocument();
     expect(viewport.querySelectorAll("tbody tr").length).toBeLessThan(40);
 
     Object.defineProperty(viewport, "scrollTop", { configurable: true, value: 130 * 52 });
     fireEvent.scroll(viewport);
 
-    await waitFor(() => expect(screen.getByText("CN=cert-130.example.com")).toBeInTheDocument());
-    expect(screen.queryByText("CN=cert-0.example.com")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("cert-130.example.com")).toBeInTheDocument());
+    expect(screen.queryByText("cert-0.example.com")).not.toBeInTheDocument();
     expect(screen.getByText(/no more certificate pages/i)).toBeInTheDocument();
   });
 });

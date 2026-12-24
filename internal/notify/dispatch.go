@@ -1065,6 +1065,11 @@ func ownerLabel(a Alert) string {
 	if a.OwnerName != "" {
 		return a.OwnerName
 	}
+	if a.Response != nil {
+		// A personal request is queued without names (see ExpiryRequest). Its text
+		// already says what the reader owns, and a bare ID tells them nothing.
+		return ""
+	}
 	return a.OwnerID
 }
 

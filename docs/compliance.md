@@ -87,6 +87,11 @@ An auditor who asks for "everything that happened to `shop.example.test`" gets i
 trstctl-cli audit export --format jws --about shop.example.test > shop.jws.json
 ```
 
+A site with a long history can exceed the 512 KiB one signature covers. The command then
+writes numbered signed parts (`audit-export.part-001.json` and so on) and prints the
+`audit verify` command that checks them together
+([split exports](cli.md#verify-audit-exports-offline)).
+
 `--about` takes a name, an identity ID, a certificate ID, a serial or a fingerprint. The
 server looks it up in your tenant and selects every record that mentions the name or any
 identifier it found: the identity IDs of that name, their certificates (ID, fingerprint

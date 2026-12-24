@@ -233,3 +233,43 @@ func TestUndocumentedRequestFieldsAreNamed(t *testing.T) {
 		t.Fatalf("documented fields were named: %q", out.String())
 	}
 }
+
+// A command whose operation takes a request body must either send one or say
+// how: every such command reads it from a file, a flag or an argument.
+func TestEveryCommandWithABodyOperationSendsOne(t *testing.T) {
+	var catalog map[string]requestBody
+	if err := json.Unmarshal(requestBodiesJSON, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	// These commands build their body themselves: --single-operator marks an
+	// approval, and the others have their own argument handling and help.
+	ownBody := map[string]bool{"switching import preview": true, "switching import apply": true, "secrets scans move": true}
+	for _, cmd := range Commands() {
+		if cmd.SingleOperator || ownBody[strings.Join(cmd.Name, " ")] {
+			continue
+		}
+		if _, ok := catalog[cmd.Method+" "+cmd.Path]; ok && cmd.Body == bodyNone {
+			t.Errorf("%s: %s %s takes a request body, but the command sends none", strings.Join(cmd.Name, " "), cmd.Method, cmd.Path)
+		}
+	}
+}
+
+// Closing a warning from the command line sends the reviewed replacement.
+func TestNotificationsResolveSendsItsFile(t *testing.T) {
+	var cmd Command
+	for _, c := range Commands() {
+		if strings.Join(c.Name, " ") == "notifications resolve" {
+			cmd = c
+		}
+	}
+	want := `{"identity_id":"i","successor_id":"s","review_id":"r","expected_fingerprint":"f"}`
+	path, _, body, _, err := buildRequest(cmd, []string{"7", "-f", "-"}, strings.NewReader(want))
+	if err != nil || string(body) != want || path != "/api/v1/notifications/7/resolve" {
+		t.Fatalf("path %q body %q err %v", path, body, err)
+	}
+	var help bytes.Buffer
+	writeRequestBodyHelp(&help, cmd)
+	if !strings.Contains(help.String(), "expected_fingerprint (string, required)") {
+		t.Fatalf("help lists no fields:\n%s", help.String())
+	}
+}

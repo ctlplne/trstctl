@@ -45,6 +45,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Channel satisfies the notification template.
@@ -407,7 +408,7 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 	}()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", s.addr)
 	if err != nil {
-		return err
+		return classedDialError(err)
 	}
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -426,17 +427,17 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 	}
 	if session.extension("STARTTLS") {
 		if err := session.startTLS(); err != nil {
-			return err
+			return classed(store.NotificationMailTLSRefused, err)
 		}
 	} else if s.requireTLS {
-		return errors.New("SMTP relay does not offer STARTTLS and plaintext relay is not allowed")
+		return classed(store.NotificationMailTLSRefused, errors.New("SMTP relay does not offer STARTTLS and plaintext relay is not allowed"))
 	}
 	if s.plain != nil {
 		if !session.extension("AUTH") {
-			return fmt.Errorf("SMTP relay does not support AUTH")
+			return classed(store.NotificationMailSignInRefused, fmt.Errorf("SMTP relay does not support AUTH"))
 		}
 		if err := session.authPlain(s.plain.username, s.plain.password); err != nil {
-			return err
+			return classed(store.NotificationMailSignInRefused, err)
 		}
 	}
 	// RFC 6531: an address with non-ASCII characters goes only to a relay that
@@ -452,15 +453,51 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 		}
 	}
 	if err := session.mail(from); err != nil {
-		return err
+		return classedReply(store.NotificationMailRefused, err)
 	}
 	for _, recipient := range to {
 		if err := session.rcpt(recipient); err != nil {
-			return err
+			return classedReply(store.NotificationMailRecipientRefused, err)
 		}
 	}
 	if err := session.data(msg); err != nil {
-		return err
+		return classedReply(store.NotificationMailRefused, err)
 	}
 	return session.quit()
+}
+
+// classedError carries one closed delivery class. The class is the only part
+// that is stored; the wrapped cause stays in memory for the log.
+type classedError struct {
+	class string
+	err   error
+}
+
+func (e *classedError) Error() string             { return e.err.Error() }
+func (e *classedError) Unwrap() error             { return e.err }
+func (e *classedError) SafeDeliveryClass() string { return e.class }
+
+func classed(class string, err error) error { return &classedError{class: class, err: err} }
+
+// classedReply classes an error only when the relay answered with a reply code, so a
+// dropped connection stays unclassified and uncertain.
+func classedReply(class string, err error) error {
+	var reply *textproto.Error
+	if errors.As(err, &reply) {
+		return classed(class, err)
+	}
+	return err
+}
+
+// classedDialError tells a name that does not resolve from an address that does not answer.
+func classedDialError(err error) error {
+	var wait net.Error
+	if errors.As(err, &wait) && wait.Timeout() {
+		return err
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return classed(store.NotificationMailNameNotFound, err)
+	}
+	return classed(store.NotificationMailUnreachable, err)
 }

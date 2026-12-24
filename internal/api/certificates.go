@@ -101,6 +101,9 @@ type certificateResponse struct {
 	// Deployments are the destinations that trstctl put the certificate on (detail reads
 	// by a caller with connectors:read).
 	Deployments []certificateDeployment `json:"deployments,omitempty"`
+	// Places are every place that serves the certificate: discovery findings with
+	// its fingerprint and endpoints where trstctl verified it (detail reads only).
+	Places []certificatePlace `json:"places,omitempty"`
 	// RevocationObservations (A211) are the relay-verified CRL and OCSP answers
 	// that name this certificate (detail reads only).
 	RevocationObservations []RevocationEndpointHealth `json:"revocation_observations,omitempty"`
@@ -143,6 +146,15 @@ type certificateDeployment struct {
 	Verified  bool      `json:"verified"`
 	At        time.Time `json:"at"`
 	Now       string    `json:"now"`
+}
+
+// certificatePlace is one place that serves a certificate.
+type certificatePlace struct {
+	Source  string    `json:"source"`
+	Address string    `json:"address"`
+	Server  string    `json:"server,omitempty"`
+	SeenAt  time.Time `json:"seen_at"`
+	Managed bool      `json:"managed"`
 }
 
 // certificateKeyObservation is one agent-reported key file (metadata only).
@@ -697,6 +709,16 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 		}
 		for _, d := range deployments {
 			response.Deployments = append(response.Deployments, certificateDeployment(d))
+		}
+	}
+	if applicationSectionAllowed(r.Context(), tenantID, authz.DiscoveryRead) {
+		places, err := a.store.ListCertificatePlaces(r.Context(), tenantID, c.Fingerprint)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		for _, p := range places {
+			response.Places = append(response.Places, certificatePlace(p))
 		}
 	}
 	if response.RevocationObservations, err = a.certificateRevocationObservations(r.Context(), tenantID, c.ID); err != nil {

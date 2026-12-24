@@ -1434,6 +1434,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 			identityChange,
 			"Pin issuance and renewal to " + issuer.Name + " (" + issuer.Source + ":" + issuer.ID + ").",
 			"Bind the identity to " + target.Name + " through the " + target.Connector + " connector.",
+			"Replace the certificate and key now at this destination's paths with the new ones once the install succeeds. If the host refuses the new files, it keeps serving what it has now.",
+			"The certificate it replaces is not revoked. It stays valid at its own CA until it ends or somebody revokes it there.",
+			"Every server makes its own key. Servers that share a name each need their own destination and their own certificate.",
 		},
 		QueuedLifecycleIntents: []string{"ca.issue", "connector.deploy"},
 		RecoverySteps: []string{
@@ -1825,8 +1828,10 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 	if req.TargetID != "" && req.Target != nil {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "provide target_id or target, not both")
 	}
-	if req.PoolIdentityID != "" && (!validUUIDText(req.PoolIdentityID) || req.ReplaceIdentityID != "" || req.TargetID == "") {
-		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "adding a server requires pool_identity_id and a separate target_id. Choose either adding a server or replacing a certificate")
+	if req.PoolIdentityID != "" {
+		if err := checkAddingServer(req); err != nil {
+			return endpointBindingRequest{}, err
+		}
 	}
 	if req.ReplaceIdentityID != "" && req.TargetID == "" {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "replacement requires the original destination's target_id")
@@ -2303,4 +2308,18 @@ func maskOutboxIDs(tenantID string, ids []int64) []int64 {
 		out = append(out, tenantview.MaskID(tenantID, tenantview.OutboxID, id))
 	}
 	return out
+}
+
+// checkAddingServer says which part of an add-a-server request is wrong and how to
+// fix it. A server of its own needs its own destination and its own certificate.
+func checkAddingServer(req endpointBindingRequest) error {
+	switch {
+	case !validUUIDText(req.PoolIdentityID):
+		return errStatus(http.StatusBadRequest, "pool_identity_id must be the id of the identity of the first server. Read it with trstctl-cli identities list --q NAME: it is the id of the row with that name")
+	case req.ReplaceIdentityID != "":
+		return errStatus(http.StatusBadRequest, "choose either adding a server (pool_identity_id) or replacing a certificate (replace_identity_id), not both")
+	case req.TargetID == "":
+		return errStatus(http.StatusBadRequest, "adding a server needs a destination of its own. Create it with trstctl-cli connector target create -f target.json, then send its id as target_id with pool_identity_id (the first server's identity id, from trstctl-cli identities list --q NAME)")
+	}
+	return nil
 }

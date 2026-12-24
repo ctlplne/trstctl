@@ -83,7 +83,7 @@ describe("DESIGN-002 dense grid and toolbar consistency", () => {
     const user = userEvent.setup();
     renderCertificates();
 
-    expect(await screen.findByText("CN=payments.example.test")).toBeInTheDocument();
+    expect(await screen.findByText("payments.example.test")).toBeInTheDocument();
     const grid = screen.getByLabelText("Inventoried certificates");
     expect(within(grid).getByRole("searchbox", { name: "Search certificates" })).toBeInTheDocument();
     await user.click(within(grid).getByRole("button", { name: "View options" }));

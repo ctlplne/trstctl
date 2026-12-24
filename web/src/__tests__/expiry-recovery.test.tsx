@@ -209,13 +209,20 @@ describe("Evidence after accepting an expiry alert", () => {
   });
   it.each(access.slice(0, 3))("makes no lookup without %s", (permission) => {
     setup(access.filter((x) => x !== permission));
-    expect(screen.queryByRole("button", { name: "Check replacement" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check replacement" })).toBeDisabled();
+    expect(screen.getByText(new RegExp(permission))).toBeInTheDocument();
     expect(getCertificate).not.toHaveBeenCalled();
     expect(identityApplication).not.toHaveBeenCalled();
   });
   it("refuses a notice for a different signed-in tenant", () => {
     setup(access, { ...notice, tenant_id: "other" });
     expect(screen.queryByRole("button", { name: "Check replacement" })).not.toBeInTheDocument();
+    expect(getCertificate).not.toHaveBeenCalled();
+  });
+  it("keeps the check visible but disabled and names the missing permissions", () => {
+    setup(["certs:read", "notifications:read", "notifications:write"]);
+    expect(screen.getByRole("button", { name: "Check replacement" })).toBeDisabled();
+    expect(screen.getByText(/identities:read, connectors:read/)).toBeInTheDocument();
     expect(getCertificate).not.toHaveBeenCalled();
   });
   it.each(["verify_failed", "revoked", "retired", "issuance_failed", "issuance_unconfirmed"])(
@@ -375,7 +382,9 @@ describe("Evidence after accepting an expiry alert", () => {
       notification.mockResolvedValue(reason === "withheld" ? assigned : updated);
       await openShared();
       expect(await screen.findByText(/Joint recovery remains unverified/)).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+      const resolve = screen.queryByRole("button", { name: "Resolve expiry warning" });
+      if (reason === "no write permission") expect(resolve).toBeDisabled();
+      else expect(resolve).not.toBeInTheDocument();
       expect(resolveExpiryNotice).not.toHaveBeenCalled();
     },
   );
@@ -625,7 +634,9 @@ describe("Evidence after accepting an expiry alert", () => {
       identityApplication.mockResolvedValue(view);
       await setup(reason === "no write permission" ? access : writable, reason === "different responder" ? notice : assigned)();
       await screen.findByRole("link", { name: /original certificate/i });
-      expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+      const resolve = screen.queryByRole("button", { name: "Resolve expiry warning" });
+      if (reason === "no write permission") expect(resolve).toBeDisabled();
+      else expect(resolve).not.toBeInTheDocument();
       expect(resolveExpiryNotice).not.toHaveBeenCalled();
     },
   );

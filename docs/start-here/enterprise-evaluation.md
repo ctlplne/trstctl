@@ -147,7 +147,8 @@ Each page has every command and needs nothing but Docker:
   SSH CA is the step that asks for a reviewer.
 - **Responders**: accepting a personal expiry request needs
   `notifications:write` (see [Custom roles](../configuration.md#custom-roles)
-  for a narrow responder role).
+  for a narrow responder role; it needs read access to certificates, identities
+  and connectors too, so the person can check the replacement).
 
 ## What the free core records today
 

@@ -38,6 +38,7 @@ import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
 import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { Select } from "@/components/ui/select";
 import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
+import { CertificatePlaces } from "@/pages/certificates/CertificatePlaces";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
@@ -1940,6 +1941,7 @@ function CertificateWorkspace() {
                 {detail.deployment_location || !detail.deployments?.length ? <dd>{detail.deployment_location || "-"}</dd> : null}
                 <CertificateDeployments deployments={detail.deployments} />
               </div>
+              <CertificatePlaces places={detail.places} />
               <div>
                 <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.effectiveOwnership")}</dt>
                 <dd>

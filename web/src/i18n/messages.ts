@@ -6096,6 +6096,11 @@ export const messages = {
       "Whenever this tenant's audit log grows, its full chain is timestamped on a fixed cadence and the timestamp is added to the log itself, so a record withheld and slipped in later, or one rewritten after it was anchored, shows up when an export is verified offline.",
     description: "Explains what continuous audit anchoring proves.",
   },
+  "audit.anchoring.descriptionUnlicensed": {
+    defaultMessage:
+      "This edition does not timestamp the audit log. A signed export still proves its own records and chain when you verify it offline, but no outside timestamp backs it.",
+    description: "States that continuous audit anchoring does not run in this edition.",
+  },
   "audit.anchoring.state.anchoring": { defaultMessage: "Anchoring", description: "Continuous anchoring is running." },
   "audit.anchoring.state.failing": { defaultMessage: "Failing", description: "The last continuous anchoring pass failed." },
   "audit.anchoring.state.off": { defaultMessage: "Off", description: "Continuous anchoring is configured off." },
@@ -10848,6 +10853,18 @@ export const messages = {
   },
   "admin.access.customRoleSummary": { defaultMessage: "Description", description: "A207: optional custom role description field." },
   "admin.access.customRolePermissions": { defaultMessage: "Permissions", description: "A207: custom role permission checklist legend." },
+  "admin.access.customRoleTemplates": {
+    defaultMessage: "Start from template",
+    description: "Custom role form: ready-made permission sets.",
+  },
+  "admin.access.customRoleTemplateResponder": {
+    defaultMessage: "Responder",
+    description: "Custom role form: a person who answers certificate expiry warnings.",
+  },
+  "admin.access.customRoleTemplateResponderSummary": {
+    defaultMessage: "Answers certificate expiry warnings and checks the replacement",
+    description: "Custom role form: summary filled in by the Responder template.",
+  },
   "admin.access.customRolePermissionsHint": {
     defaultMessage: "Pick at least one. Defining the role again replaces its permissions for everyone who holds it.",
     description: "A207: custom role permission checklist hint.",
@@ -17948,6 +17965,30 @@ export const messages = {
   "certificateCockpit.answer.attention": {
     defaultMessage: "{count} certificates need action. Start with the first row; the evidence below explains why.",
     description: "Answer-first certificate attention summary.",
+  },
+  "identities.installedOn": {
+    defaultMessage: "Installed on {place}",
+    description: "Under an identity's name in the list: the server and destination that hold its certificate.",
+  },
+  "certificates.places.title": {
+    defaultMessage: "In use at {count} places",
+    description: "Heading over every address that serves one certificate.",
+  },
+  "certificates.places.verified": {
+    defaultMessage: "seen in use",
+    description: "An endpoint where trstctl saw the certificate in use, before the time.",
+  },
+  "certificates.places.found": {
+    defaultMessage: "found",
+    description: "A discovery finding of the certificate, before the time.",
+  },
+  "certificates.places.managed": {
+    defaultMessage: "managed",
+    description: "The place is managed by trstctl.",
+  },
+  "certificates.places.unmanaged": {
+    defaultMessage: "not managed",
+    description: "The place is not managed by trstctl.",
   },
   "certificates.deployments.verified": {
     defaultMessage: "Installed and seen in use there on {at}.",
@@ -31276,6 +31317,11 @@ export const messages = {
   "audit.expiry.handoff": { defaultMessage: "Handed to backup", description: "Certificate expiry decisions in the alert and change history." },
   "audit.expiry.escalated": { defaultMessage: "Automatic escalation", description: "Certificate expiry decisions in the alert and change history." },
   "audit.expiry.exhausted": { defaultMessage: "No backup remaining", description: "Certificate expiry decisions in the alert and change history." },
+  "audit.invitation.issued": { defaultMessage: "Invitation issued", description: "Readable history label of a local sign-in invitation, for any role." },
+  "audit.invitation.accepted": {
+    defaultMessage: "Invitation accepted",
+    description: "Readable history label of an accepted local sign-in invitation, for any role.",
+  },
   "audit.expiry.changed": { defaultMessage: "Assignment or certificate changed", description: "Certificate expiry decisions in the alert and change history." },
   "audit.expiry.automatic": { defaultMessage: "Automatic", description: "Certificate expiry decisions in the alert and change history." },
   "notifications.context.expiryHistory": {
@@ -31288,6 +31334,10 @@ export const messages = {
   },
   "notifications.recovery.check": {
     defaultMessage: "Check replacement",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.needs": {
+    defaultMessage: "Your role lacks access for this step. Ask an administrator to add: {permissions}.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
   "notifications.recovery.checking": {
@@ -31565,6 +31615,38 @@ export const messages = {
     defaultMessage:
       "Check whether this certificate is still active. Confirm the current owner, backup, membership and email permissions. Contact the responsible person directly. Retrying this notice cannot redirect it to a new person.",
     description: "Recover safely from a stale certificate contact without implying that a retry can change recipients.",
+  },
+  "notifications.failure.mailUnreachable": {
+    defaultMessage: "The mail server did not answer. Check its address and port, and that the control plane can reach it.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.mailNameNotFound": {
+    defaultMessage: "The mail server's name did not resolve. Check the name for typing mistakes and that DNS works for the control plane.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.mailTlsRefused": {
+    defaultMessage: "The mail server refused the secure connection. Check that it offers STARTTLS with a certificate the control plane trusts.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.mailSignInRefused": {
+    defaultMessage: "The mail server refused the sign-in. Check the user name and password.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.mailRecipientRefused": {
+    defaultMessage: "The mail server refused the recipient. Check the address and the server's rules for it.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.mailRefused": {
+    defaultMessage: "The mail server refused the message. Check the sender address and the server's rules.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.timeout": {
+    defaultMessage: "The receiver did not answer in time. Check the network path and the receiver's load.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.recovered": {
+    defaultMessage: "Recovered",
+    description: "History status of a renewal failure that a later renewal fixed.",
   },
   "notifications.failure.noChannelExpired": {
     defaultMessage: "No channel was added within 14 days. Add a channel, then send this notice again.",
@@ -48581,6 +48663,14 @@ export const messages = {
   "identities.application.vantage.relay": {
     defaultMessage: "a network agent, as a client sees it",
     description: "Application view of one certificate in identity detail.",
+  },
+  "identities.application.onServer": {
+    defaultMessage: "This certificate is the one on the server.",
+    description: "Application view: the newest certificate is what the server presents.",
+  },
+  "identities.application.waiting": {
+    defaultMessage: "Waiting to be installed.",
+    description: "Application view: the newest certificate is issued but the server still presents an older one; the reason follows.",
   },
   "identities.application.seenEarlier": {
     defaultMessage: "That sighting is of an earlier certificate, not the active one.",

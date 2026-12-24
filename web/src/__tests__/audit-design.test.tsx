@@ -192,6 +192,23 @@ describe("Route 035 change-history hierarchy", () => {
     expect(JSON.stringify(events)).toEqual(original);
   });
 
+  it("reads an invitation of any role as an invitation and keeps the event type name", async () => {
+    const events = ["issued", "accepted"].map((step, i) => ({
+      id: "evt-" + i,
+      sequence: i + 1,
+      time: "2026-12-18T19:12:24Z",
+      tenant_id: "tenant-1",
+      type: "auth.local.administrator_invitation." + step,
+      data: {},
+    }));
+    apiMock.auditWindow.mockResolvedValue({ events });
+    renderAudit();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Search activity" }));
+    const table = await screen.findByRole("table", { name: "Tenant audit events" });
+    expect(within(table).getByText("Invitation issued")).toBeVisible();
+    expect(within(table).getByText("Invitation accepted")).toBeVisible();
+    expect(within(table).getByText("auth.local.administrator_invitation.issued")).toBeVisible();
+  });
   it("only labels readable rotation records and leaves unrecognized phases undecided", async () => {
     const events = Array.from({ length: 6 }, (_, i) => ({
       id: "evt-" + i,

@@ -22,7 +22,8 @@ const auditVerifyTrustFileLimit = 1 << 20
 func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("trstctl-cli audit verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	artifactPath := fs.String("artifact", "-", "saved audit export path, or - for stdin")
+	var artifacts auditArtifactFlag
+	fs.Var(&artifacts, "artifact", "saved audit export path, or - for stdin (default -); repeat it to verify the numbered parts of one split export together")
 	formatName := fs.String("format", string(auditanchor.FormatAuto), "artifact format: auto, jws, retention-jws, ndjson, csv, splunk-hec, or sentinel")
 	auditJWKSPath := fs.String("audit-jwks", "", "separately pinned audit signing public JWK set (required for jws)")
 	expectedTenant := fs.String("expected-tenant", "", "expected tenant scope of a retention archive")
@@ -91,7 +92,14 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		format = parsed
 	}
 
-	artifact, err := readAuditVerifyInput(*artifactPath, stdin, auditanchor.MaxArtifactBytes)
+	if len(artifacts) > 1 {
+		return verifyAuditParts(args, artifacts, stdin, stdout, stderr)
+	}
+	artifactPath := "-"
+	if len(artifacts) == 1 {
+		artifactPath = artifacts[0]
+	}
+	artifact, err := readAuditVerifyInput(artifactPath, stdin, auditanchor.MaxArtifactBytes)
 	if err != nil {
 		return auditVerifyFailure(stderr, err)
 	}
@@ -291,6 +299,7 @@ func auditVerifyUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "\nVerify a saved audit export completely offline. The TSA root may be PEM or DER. The audit JWK set and TSA root are external trust inputs; keys carried only by an artifact are never trusted.")
 	_, _ = fmt.Fprintln(w, "\nPlain JWS exports need --audit-jwks and report signature/chain verification without an external timestamp. Timestamped exports and record streams require --tsa-root. --require-anchor, a supplied TSA root, or a positive --max-anchor-delay refuses unanchored evidence; timestamp failures never fall back to signature-only verification.")
 	_, _ = fmt.Fprintln(w, "\nPlain export: trstctl-cli audit verify --artifact audit.jws.json --audit-jwks audit.jwks.json")
+	_, _ = fmt.Fprintln(w, "\nSplit export: a range too large for one signature is written by audit export as numbered parts. Pass every part: trstctl-cli audit verify --artifact audit-export.part-001.json --artifact audit-export.part-002.json --audit-jwks audit.jwks.json. It verifies each part, then checks that none is missing and that the parts join: each starts after the last record of the one before and continues its chain head.")
 	_, _ = fmt.Fprintln(w, "\nContinuous anchoring: with --tsa-root, every audit.anchored record inside an unbroken run of records is checked — its timestamp against the pinned root and its chain head against the export's own chain — and the receipt's anchor_series says what was found. No record may enter the chain after an anchor it predates. --anchor-cadence 1h also requires every record to be covered by an anchor within an hour of its time (plus --anchor-skew); the newest records are covered by the export's own anchor.")
 	_, _ = fmt.Fprintln(w, "\nTSA revocation: with --tsa-root, every TSA certificate the verified timestamps were issued under is checked against the export's own OCSP evidence and, with --tsa-crl, a current CRL from the pinned root; the receipt's tsa_revocation lists each one. A certificate revoked for key or CA compromise refuses every timestamp it signed; one revoked for another reason refuses only timestamps at or after its revocation. --require-tsa-revocation also refuses a certificate whose status no evidence issued after its newest timestamp establishes.")
 	_, _ = fmt.Fprintln(w, "\nAnchor log: with --audit-jwks, the export's signed anchor log head and the inclusion proof of every anchor record are checked; the receipt's anchor_log.signed_head is the head to keep. Pass it back with --previous-anchor-log on a later export taken with anchor_log_from=<its tree_size> to prove the log only grew.")

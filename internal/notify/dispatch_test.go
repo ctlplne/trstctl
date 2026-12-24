@@ -550,6 +550,20 @@ func TestFormatMessage(t *testing.T) {
 	}
 }
 
+// A personal request is queued with the owner's ID only; the mail leaves the ID out
+// and the team's mail names the owner.
+func TestFormatMessageLeavesAnOwnerIDOutOfAPersonalRequest(t *testing.T) {
+	const id = "3b569a49-1111-2222-3333-444444444444"
+	personal := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "portal.test", OwnerID: id, Response: &notify.ExpiryRequest{}})
+	if strings.Contains(personal, id) || strings.Contains(personal, "owner") {
+		t.Errorf("personal request shows the owner ID: %q", personal)
+	}
+	team := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "portal.test", OwnerID: id, OwnerName: "David"})
+	if !strings.Contains(team, "owner David") {
+		t.Errorf("team message lost the owner's name: %q", team)
+	}
+}
+
 // A103: a scheduled report notice goes to exactly the channel its schedule
 // named, never fanned out to every channel, and a channel that is no longer
 // configured fails the delivery visibly instead of being skipped.

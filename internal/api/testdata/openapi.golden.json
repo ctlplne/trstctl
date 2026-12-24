@@ -17627,6 +17627,44 @@
             "description": "Set with already_known: the owner the certificate keeps.",
             "type": "string"
           },
+          "places": {
+            "description": "Every place that serves this certificate, newest first (detail reads only, for a caller with discovery:read): discovery findings with its fingerprint and endpoints where trstctl verified it.",
+            "items": {
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "managed": {
+                  "description": "Whether trstctl manages the place: a verified endpoint, or a finding that was claimed.",
+                  "type": "boolean"
+                },
+                "seen_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "server": {
+                  "description": "The discovery source or deployment target that names the place.",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served.",
+                  "enum": [
+                    "discovery",
+                    "verified"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "address",
+                "seen_at",
+                "managed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "profile_name": {
             "description": "The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known",
             "type": "string"
@@ -33481,6 +33519,26 @@
             "format": "uuid",
             "type": "string"
           },
+          "installed_on": {
+            "properties": {
+              "address": {
+                "description": "The address trstctl checks.",
+                "type": "string"
+              },
+              "destination": {
+                "description": "The deployment target that holds it.",
+                "type": "string"
+              },
+              "server": {
+                "description": "The host agent that installs the certificate.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "destination"
+            ],
+            "type": "object"
+          },
           "inventory_state": {
             "description": "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.",
             "enum": [
@@ -33930,10 +33988,21 @@
                 "format": "date-time",
                 "type": "string"
               },
+              "placement": {
+                "description": "on_server: the server presents this certificate. waiting: it is issued but the server still presents an older one; see waiting_reason and served.",
+                "enum": [
+                  "on_server",
+                  "waiting"
+                ],
+                "type": "string"
+              },
               "serial": {
                 "type": "string"
               },
               "status": {
+                "type": "string"
+              },
+              "waiting_reason": {
                 "type": "string"
               }
             },
@@ -44925,6 +44994,10 @@
           "read_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "recovered": {
+            "description": "A renewal-failure notice whose identity was deployed again after it. The incident ended: it no longer needs attention and stays in the history.",
+            "type": "boolean"
           },
           "renewal_attempt": {
             "description": "Historical failed host-job attempt; separate from notification delivery attempts.",
@@ -85143,6 +85216,22 @@
             }
           },
           {
+            "description": "only events with a tenant-local sequence greater than this; with limit and chain_from it pages one large JWS export into numbered parts that join",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "for a filtered selection: the chain head of the previous part, so this part continues its chain (64 hex characters)",
+            "in": "query",
+            "name": "chain_from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export",
             "in": "query",
             "name": "limit",
@@ -85159,7 +85248,7 @@
             }
           },
           {
-            "description": "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; use a record stream or a smaller query.",
+            "description": "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; trstctl-cli audit export writes such an export as numbered signed parts.",
             "in": "query",
             "name": "format",
             "schema": {
@@ -85296,6 +85385,22 @@
             }
           },
           {
+            "description": "only events with a tenant-local sequence greater than this; with limit and chain_from it pages one large JWS export into numbered parts that join",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "for a filtered selection: the chain head of the previous part, so this part continues its chain (64 hex characters)",
+            "in": "query",
+            "name": "chain_from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export",
             "in": "query",
             "name": "limit",
@@ -85312,7 +85417,7 @@
             }
           },
           {
-            "description": "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; use a record stream or a smaller query.",
+            "description": "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; trstctl-cli audit export writes such an export as numbered signed parts.",
             "in": "query",
             "name": "format",
             "schema": {

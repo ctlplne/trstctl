@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -49,9 +50,11 @@ func auditQueryParams() []param {
 		{name: "as_of", typ: "integer", desc: "point-in-time: only tenant-local audit events with sequence <= this"},
 		{name: "q", typ: "string", desc: "case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data"},
 		{name: "about", typ: "string", desc: "everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist"},
+		{name: "after", typ: "integer", desc: "only events with a tenant-local sequence greater than this; with limit and chain_from it pages one large JWS export into numbered parts that join"},
+		{name: "chain_from", typ: "string", desc: "for a filtered selection: the chain head of the previous part, so this part continues its chain (64 hex characters)"},
 		{name: "limit", typ: "integer", desc: "maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export"},
 		{name: "window", typ: "string", desc: "earliest (default) or latest matching records after tenant and query filters, before the result limit"},
-		{name: "format", typ: "string", desc: "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; use a record stream or a smaller query."},
+		{name: "format", typ: "string", desc: "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; trstctl-cli audit export writes such an export as numbered signed parts."},
 		{name: "anchor_log_from", typ: "integer", desc: "export only: the tree size of an anchor log head kept from an earlier export; the export then proves the tenant's anchor log extends it"},
 	}
 }
@@ -108,6 +111,19 @@ func (a *API) auditQueryFromRequest(r *http.Request, tenantID string) (audit.Que
 			return audit.Query{}, errStatus(http.StatusBadRequest, "limit must be between 1 and 10000")
 		}
 		q.Limit = n
+	}
+	if s := r.URL.Query().Get("after"); s != "" {
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return audit.Query{}, errStatus(http.StatusBadRequest, "after must be a sequence number")
+		}
+		q.AfterSequence = n
+	}
+	if s := r.URL.Query().Get("chain_from"); s != "" {
+		if _, err := hex.DecodeString(s); err != nil || len(s) != 64 {
+			return audit.Query{}, errStatus(http.StatusBadRequest, "chain_from must be the 64-character chain head of the previous part")
+		}
+		q.ChainFrom = s
 	}
 	if about := strings.TrimSpace(r.URL.Query().Get("about")); about != "" {
 		stmt, err := a.auditAbout(r.Context(), tenantID, about)
@@ -260,7 +276,7 @@ func (a *API) exportAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, audit.ErrJWSExportTooLarge) {
 			a.writeProblem(w, problem.New(http.StatusRequestEntityTooLarge,
-				"This range is too large for a JWS export. Export as NDJSON (format=ndjson), or narrow the time range or record limit.").
+				"This range is too large for one signed bundle. Run trstctl-cli audit export with the same selection to write it as numbered signed parts, export it as NDJSON (format=ndjson), or narrow the time range.").
 				WithExtension("code", "audit_export_too_large"))
 			return
 		}

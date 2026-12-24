@@ -1339,6 +1339,22 @@ The channel API reports this fallback as `server_fallback_configured` without
 exposing an address. Other workspaces and separate personal notices retain
 their own settings.
 
+### Why a mail did not go out
+
+A mail that cannot be delivered stays queued and retries. **Last error** (and
+`last_error` in the API and `notifications list`) names where the exchange stopped, in
+one of these classes. The relay's own text is never stored.
+
+| Class | What to check |
+| --- | --- |
+| `notification_mail_unreachable` | No route, or the relay refused the connection. Check the relay's address and port, and that it runs. |
+| `notification_mail_name_not_found` | The relay's name does not resolve. Check it for typing mistakes and DNS on the control plane. |
+| `notification_mail_tls_refused` | The relay offers no STARTTLS or its certificate is not trusted. |
+| `notification_mail_sign_in_refused` | The relay refused the user name or password, or offers no sign-in. |
+| `notification_mail_recipient_refused` | The relay refused the recipient's address. |
+| `notification_mail_refused` | The relay refused the sender or the message. |
+| `external_delivery_timeout` | The relay did not answer in time. |
+
 ### Recover a blocked alert
 
 In **Alerts and delivery**, open **Review details** on the failed warning.

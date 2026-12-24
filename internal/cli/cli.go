@@ -391,6 +391,12 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
+	auditExport := cmd.Method == http.MethodGet && cmd.Path == "/api/v1/audit/export"
+	outPath := ""
+	if auditExport {
+		outPath = query.Get("out")
+		query.Del("out")
+	}
 	var certView certificateListView
 	if certificateList {
 		certView, err = prepareCertificateList(query, time.Now())
@@ -447,6 +453,11 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	}
 
 	rememberApprovalKey(memory, status, respBody, idemKey, stderr)
+	if auditExport {
+		if code, handled := finishAuditExport(send, query, outPath, status, respBody, stdout, stderr); handled {
+			return code
+		}
+	}
 	if status/100 == 2 && (certView.table || certView.relativeCutoff != "") {
 		if err := certView.writePage(stdout, stderr, respBody); err != nil {
 			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
@@ -461,6 +472,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		writeJSON(stdout, respBody)
 		if status/100 == 2 {
 			sayInventoryLimits(stderr, cmd, respBody)
+			sayRunWaiting(stderr, cmd, respBody)
 		}
 		// Who gave neither a size nor a cursor may take the first page for the whole list.
 		if status/100 == 2 && cmd.paged() && !query.Has("limit") && !query.Has("cursor") {

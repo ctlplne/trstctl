@@ -50,6 +50,9 @@ type NotificationOutboxRecord struct {
 	// CertificateRenewed is true for an expiry notice whose certificate a newer one has replaced
 	// wherever it was served.
 	CertificateRenewed bool
+	// RenewalRecovered is true for a renewal-failure notice whose identity was deployed
+	// again afterward: the incident it announced has ended.
+	RenewalRecovered bool
 }
 
 // NotificationReadReceipt is the payload projected from notification.read.
@@ -157,9 +160,15 @@ type notificationOutboxScanner interface {
 func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRecord, error) {
 	var r NotificationOutboxRecord
 	err := row.Scan(&r.ID, &r.TenantID, &r.Destination, &r.Payload, &r.IdempotencyKey,
-		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery, &r.CertificateRenewed)
+		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery, &r.CertificateRenewed, &r.RenewalRecovered)
 	return r, err
 }
+
+// renewalRecoveredSQL is true when the identity that a renewal-failure notice in o names was
+// deployed again after the notice. The transitions are read by their primary key.
+const renewalRecoveredSQL = `EXISTS (SELECT 1 FROM identity_transitions t
+	 WHERE t.tenant_id = o.tenant_id AND t.to_state = 'deployed' AND t.occurred_at >= o.created_at
+	   AND t.identity_id = (convert_from(o.payload, 'UTF8')::jsonb->>'identity_id')::uuid)`
 
 // certificateSupersededSQL is true when the certificate that an expiry notice in o names has
 // been replaced by a newer one, and no endpoint still serves it. Use it only where o is an
@@ -186,7 +195,8 @@ func notificationOutboxSelectSQL(where string) string {
                   coalesce(decision.state='changed' AND decision.next_key='',false),
                   ` + expiryTransferredSQL + `,
                   coalesce(decision.accepted_at,CASE WHEN decision.state='accepted' THEN decision.decided_at END),decision.recovery,
-                  coalesce(CASE WHEN o.destination IN ('notification.expiry','notification.expiry_owner') THEN ` + certificateSupersededSQL + ` END,false)
+                  coalesce(CASE WHEN o.destination IN ('notification.expiry','notification.expiry_owner') THEN ` + certificateSupersededSQL + ` END,false),
+                  coalesce(CASE WHEN o.destination = 'notification.renewal_failure' THEN ` + renewalRecoveredSQL + ` END,false)
              FROM outbox o
         LEFT JOIN notification_responses decision
                ON decision.tenant_id=o.tenant_id AND decision.notice_key=o.idempotency_key

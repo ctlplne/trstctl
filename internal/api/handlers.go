@@ -157,6 +157,15 @@ type identityResponse struct {
 	// RenewalFailure says why the last host renewal did not complete (A36),
 	// on the identity read while it is renewal_failed.
 	RenewalFailure *identityRenewalFailureResponse `json:"renewal_failure,omitempty"`
+	// InstalledOn tells apart identities that share a name: the server and the
+	// destination that hold this certificate. Set on lists, for a caller with connectors:read.
+	InstalledOn *identityInstallPlaceResponse `json:"installed_on,omitempty"`
+}
+
+type identityInstallPlaceResponse struct {
+	Server      string `json:"server,omitempty"`
+	Destination string `json:"destination"`
+	Address     string `json:"address,omitempty"`
 }
 
 // identityRenewalFailureResponse is the plain cause of a failed host renewal
@@ -780,6 +789,13 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	var places map[string]store.IdentityInstallPlace
+	if applicationSectionAllowed(r.Context(), tenantID, authz.ConnectorsRead) {
+		if places, err = a.store.IdentityInstallPlaces(r.Context(), tenantID, ids); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	var issuingIDs []string
 	for _, it := range idents {
 		if it.NeedsIssuanceEvidence() {
@@ -802,6 +818,10 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		response.TerminalPending = response.TerminalTargetState != ""
 		e, found := evidence[it.ID]
 		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID])
+		if place, ok := places[it.ID]; ok {
+			installed := identityInstallPlaceResponse(place)
+			response.InstalledOn = &installed
+		}
 		items = append(items, response)
 	}
 	next := ""

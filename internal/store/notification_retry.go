@@ -39,6 +39,18 @@ type NotificationRetry struct {
 	PreviousRetry    string `json:"previous_retry,omitempty"`
 }
 
+// The closed classes of a notification mail that did not reach the relay's
+// mailbox. They say where the exchange stopped; the relay's own words never
+// become one.
+const (
+	NotificationMailUnreachable      = "notification_mail_unreachable"
+	NotificationMailNameNotFound     = "notification_mail_name_not_found"
+	NotificationMailTLSRefused       = "notification_mail_tls_refused"
+	NotificationMailSignInRefused    = "notification_mail_sign_in_refused"
+	NotificationMailRecipientRefused = "notification_mail_recipient_refused"
+	NotificationMailRefused          = "notification_mail_refused"
+)
+
 // NotificationFailureClass limits provider errors to known delivery categories
 // before they enter audit or MCP evidence. Older rows can contain private text.
 func NotificationFailureClass(raw string) string {
@@ -46,7 +58,9 @@ func NotificationFailureClass(raw string) string {
 	case "notification_receiver_not_configured", NotificationNoChannelExpired, "notification_destination_blocked",
 		"notification_expiry_contact_changed", "notification_test_destination_changed",
 		"notification_receipt_binding_conflict", "notification_approval_inactive", "external_delivery_timeout",
-		"external_delivery_canceled", "delivery_deferred":
+		"external_delivery_canceled", "delivery_deferred",
+		NotificationMailUnreachable, NotificationMailNameNotFound, NotificationMailTLSRefused,
+		NotificationMailSignInRefused, NotificationMailRecipientRefused, NotificationMailRefused:
 		return raw
 	default:
 		return "external_delivery_failed"

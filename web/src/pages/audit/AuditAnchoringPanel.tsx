@@ -39,7 +39,9 @@ export function AuditAnchoringPanel() {
         </h2>
         {status && <StatusBadge value={status.state} label={stateLabel(status.state)} tone={stateTone(status.state)} />}
       </div>
-      <p className="mt-1 max-w-3xl text-muted-foreground">{t("audit.anchoring.description")}</p>
+      <p className="mt-1 max-w-3xl text-muted-foreground">
+        {t(status?.state === "unlicensed" ? "audit.anchoring.descriptionUnlicensed" : "audit.anchoring.description")}
+      </p>
       {query.errorValue ? <ErrorState title={t("audit.anchoring.error")}>{apiProblemMessage(query.errorValue, t("audit.anchoring.error"))}</ErrorState> : null}
       {status && (
         <div className="mt-3 grid gap-3">

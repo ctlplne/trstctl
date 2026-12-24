@@ -61,14 +61,21 @@ func TestEndpointEnrollmentRetainsExactSubjectAlgorithm(t *testing.T) {
 					t.Fatalf("preview: %d %s", code, body)
 				}
 				var got struct {
-					Fingerprint string `json:"request_fingerprint"`
-					Algorithm   string `json:"subject_key_algorithm"`
+					Fingerprint string   `json:"request_fingerprint"`
+					Algorithm   string   `json:"subject_key_algorithm"`
+					Changes     []string `json:"changes"`
 				}
 				if err := json.Unmarshal(body, &got); err != nil {
 					t.Fatal(err)
 				}
 				if got.Algorithm != request["subject_key_algorithm"] {
 					t.Fatalf("preview lost subject choice: %s", body)
+				}
+				// The preview says what happens to what the host has now.
+				for _, want := range []string{"keeps serving what it has", "stays valid at its own CA", "Every server makes its own key"} {
+					if !strings.Contains(strings.Join(got.Changes, "\n"), want) {
+						t.Fatalf("preview changes lack %q: %v", want, got.Changes)
+					}
 				}
 				return got.Fingerprint
 			}

@@ -20,6 +20,27 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The certificate list no longer fails when it holds a certificate whose end nobody recorded. A certificate is found by its serial as
   openssl and trstctl print it, with a leading zero or colons. `trstctl-cli evaluate` accepts a serial that starts with a zero. A person
   who may not issue hears that first, before what the certificate profile or the CA would refuse.
+- `trstctl-cli notifications resolve ID -f selection.json` sends its file, and its help lists the fields. Every command whose
+  operation takes a body now sends one or says how; a test over the whole command catalog keeps it so. The
+  console shows **Check replacement** and **Resolve expiry warning** to a responder as disabled controls that name the
+  missing permission, and Home no longer tells a role without `capabilities:read` about it. The role form has a **Responder**
+  template.
+- A certificate's page lists every place that serves it (`places`: discovery findings with its fingerprint and endpoints
+  where it was seen in use, with address, server, time and whether it is managed), and the identity list says where each
+  one is installed (`installed_on`). `identities application` says which certificate is on the server and which one waits
+  (`certificate.placement`, `waiting_reason`).
+- `audit export --format jws` writes a range that is too large for one signature as numbered signed parts
+  (`--out NAME` gives `NAME.part-001.json`, ...), and `audit verify --artifact` repeated for the parts checks that none is
+  missing and that they join by sequence and chain head. The 413 names the command. The export panel no longer describes
+  continuous timestamping where the edition does not have it.
+- A mail that fails says why: `notification_mail_unreachable`, `_name_not_found`, `_tls_refused`, `_sign_in_refused`,
+  `_recipient_refused` or `_refused` (the console shows a sentence and what to check; the relay's own text is not stored).
+  A personal request no longer shows the owner's ID.
+- The endpoint preview says what happens to the host's current certificate and key, that the replaced certificate stays
+  valid at its CA, and that every server makes its own key. The refusals for an offline root with other name constraints
+  and for adding a server say what differs and which command to run. A discovery run that waits says why in the run table
+  and on the command line. A failed renewal that was retried and verified leaves **Needs attention** and shows as
+  **Recovered** in the history. Invitations read "Invitation issued" and "Invitation accepted" in the history.
 - Ownership counts are right for large estates. The inventory reads up to 50,000 records of each kind (it was 10,000), and
   every answer that counts it (`record_summary`, `without_owner_by_kind`, `owners unowned`, `owners attribution`, the
   ownership page, the MCP summary) says when a kind was cut: `complete: false`, `truncated_sources` and a `notice`. The

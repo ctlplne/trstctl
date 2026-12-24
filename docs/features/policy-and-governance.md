@@ -645,8 +645,16 @@ escalation chain.
 Viewer role cannot answer; Operator can but also holds issuance and secrets.
 For a least-privilege responder, define a custom role (see
 [Custom roles](../configuration.md#custom-roles)) with `notifications:read`,
-`notifications:write`, `owners:read` and `certs:read`, then choose it and enter the
+`notifications:write`, `owners:read`, `certs:read`, `identities:read`,
+`connectors:read` and `capabilities:read`, then choose it and enter the
 person's contact email when you [invite them](../getting-started.md#invite-a-local-user).
+In the console, **People and roles → Define custom role → Start from template →
+Responder** ticks these seven. Without `identities:read` or `connectors:read` the
+**Check replacement** button stays visible but disabled and names the missing
+permission; without `capabilities:read` the console leaves out the capability
+notices instead of showing them. A responder's deadline can be under a minute
+for a short-lived certificate, so such certificates cannot use the personal flow
+reliably.
 
 The single-owner read `GET /api/v1/owners/{id}` includes `expiry_readiness`
 only for callers with `owners:read`, `owners:write` and `notifications:read`.

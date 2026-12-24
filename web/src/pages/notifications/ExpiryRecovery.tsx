@@ -117,7 +117,16 @@ function Resolution({
   const [result, setResult] = useState<"ready" | "busy" | "saved" | "failed">("ready");
   const [error, setError] = useState("");
   const previous = notice.response?.recovery;
-  if (!notice.delivered_at || !notice.response?.assigned_to_you || !canWrite || (previous && (previous.state !== "reopened" || !previous.version))) return null;
+  if (!notice.delivered_at || !notice.response?.assigned_to_you || (previous && (previous.state !== "reopened" || !previous.version))) return null;
+  if (!canWrite)
+    return (
+      <div className="grid gap-2">
+        <Button size="sm" type="button" disabled>
+          {t("notifications.recovery.resolve")}
+        </Button>
+        <p role="status">{t("notifications.recovery.needs", { permissions: "notifications:write" })}</p>
+      </div>
+    );
   if (result === "saved") return <p>{t("notifications.recovery.recorded")}</p>;
   if (result === "failed")
     return (
@@ -510,18 +519,18 @@ export function ExpiryRecovery({ notification: n }: { notification: Notification
     ({ signal }) => snapshot(n.tenant_id, n.certificate_id!, signal, n, writable),
     { enabled: false, retry: false, gcTime: 0 },
   );
-  if (
-    !user ||
-    user.tenant_id !== n.tenant_id ||
-    !certs ||
-    !identities ||
-    !connectors ||
-    !n.certificate_id ||
-    !n.tenant_id ||
-    n.kind !== "certificate.expiry" ||
-    n.response?.state !== "accepted"
-  )
+  if (!user || user.tenant_id !== n.tenant_id || !n.certificate_id || !n.tenant_id || n.kind !== "certificate.expiry" || n.response?.state !== "accepted")
     return null;
+  const missing = [certs || "certs:read", identities || "identities:read", connectors || "connectors:read"].filter((p) => typeof p === "string");
+  if (missing.length)
+    return (
+      <div className="grid gap-2">
+        <Button type="button" variant="outline" size="sm" disabled>
+          {t("notifications.recovery.check")}
+        </Button>
+        <p role="status">{t("notifications.recovery.needs", { permissions: missing.join(", ") })}</p>
+      </div>
+    );
   const data = lookup.fetching || lookup.errorValue ? null : lookup.data;
   const link = "text-sm font-medium text-primary underline underline-offset-4";
   return (

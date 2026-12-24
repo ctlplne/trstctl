@@ -30,6 +30,10 @@ pages in the order you will use them and links the full journey for each step.
 
 1. **Discover → Sources → Add source**: a network source for the host and port
    (`host:port` targets; loopback only with the local-test boundary switched on). Run it.
+   The scan runs on an agent with the `network` role, and only an agent started with
+   `--relay-claim` takes it: start that agent with the flag, as the command in step 3 does. Without the
+   flag the run stays queued, and the run says so: **Runs** shows what it waits for, and
+   `trstctl-cli discovery runs get ID` prints it.
 2. **Discover → Findings → Review finding → Claim**: create the identity from the
    finding and claim it as managed.
 3. **Connectors → Destinations and safe actions → Add destination**: pick the web
@@ -262,6 +266,15 @@ identity="$(jq -er .identity.id binding.json)"
 trstctl-cli identities application "$identity" | jq '{certificate, destination}'
 ```
 
+`certificate.placement` says which certificate the server presents. `on_server` means this
+one. `waiting` means it is issued but the server still presents an older one; the answer
+says which one (`served`) and why in `certificate.waiting_reason`, for example that the host
+refused the new files. The certificate's page in **Certificates** lists every place that
+serves it (`places` in `trstctl-cli certificates get`): the discovery findings with its
+fingerprint and the endpoints where trstctl saw it in use, each with address, server, time
+and whether it is managed. In **Identities**, a line under each name says where that
+identity is installed, so three rows with one name can be told apart.
+
 For another CA, name it in `issuer`: `private` with the ID of a CA created in trstctl
 (`trstctl-cli ca authorities list`), or `external` with a registered CA's ID. To apply an
 issuance profile, add `profile_name` next to `owner_id`.
@@ -329,6 +342,28 @@ jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].reque
     expected_version: $preview[0].expected_version}' renew.json \
   | trstctl-cli identities transition "$identity" -f -
 ```
+
+### Several servers with one name
+
+When three hosts serve `portal.example.test`, each host makes its own key and gets its own
+certificate, and each needs its own destination. Set up the first host as above. For every
+further host, make its destination, read the first host's identity ID, and add the server:
+
+```bash
+# Where the first host's identity ID is: the id of the row with the site's name.
+pool="$(trstctl-cli identities list --q portal.example.test | jq -er '.items[0].id')"
+# A destination of its own, from a copy of the first one with the host's agent and files.
+trstctl-cli connector target create -f web-2-target.json > web-2-target.out.json
+target="$(jq -er .id web-2-target.out.json)"
+jq --arg pool "$pool" --arg target "$target" 'del(.target) | .pool_identity_id = $pool | .target_id = $target' \
+  portal.json > portal-web-2.json
+trstctl-cli lifecycle endpoint-bindings preview -f portal-web-2.json > portal-web-2.preview.json
+```
+
+Authorize it as for the first host (the preview's `request_fingerprint` goes into the request
+as `preview_fingerprint`). A request with `pool_identity_id` but no `target_id` is refused
+with these two commands named. Adding a server and replacing a certificate (`replace_identity_id`)
+are separate requests.
 
 ### Revoke, replace and retire
 

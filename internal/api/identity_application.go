@@ -179,6 +179,35 @@ type applicationCertificate struct {
 	Serial      string     `json:"serial"`
 	Status      string     `json:"status"`
 	NotAfter    *time.Time `json:"not_after,omitempty"`
+	// Placement says whether this certificate is the one the server presents or
+	// waits to replace the one it presents; WaitingReason says why it waits.
+	Placement     string `json:"placement,omitempty"`
+	WaitingReason string `json:"waiting_reason,omitempty"`
+}
+
+// The placements of an identity's newest certificate.
+const (
+	placementOnServer = "on_server"
+	placementWaiting  = "waiting"
+)
+
+// placeCertificate says which certificate the server presents. A newer
+// certificate that was issued but not installed is active in the inventory and
+// waits, and the answer must not let a reader take it for the one in use.
+func (v *identityApplicationView) placeCertificate(deliveryFailed bool) {
+	if v.Certificate == nil || v.Served == nil {
+		return
+	}
+	if v.Served.MatchesCurrent {
+		v.Certificate.Placement = placementOnServer
+		return
+	}
+	v.Certificate.Placement = placementWaiting
+	v.Certificate.WaitingReason = "The server still presents the certificate with fingerprint " + v.Served.Fingerprint + ". This one is issued but not installed yet."
+	if deliveryFailed {
+		v.Certificate.WaitingReason = "The server still presents the certificate with fingerprint " + v.Served.Fingerprint +
+			". The last attempt to install this one failed; the delivery receipt says why, and the install retries on its own."
+	}
 }
 
 type applicationDestination struct {
@@ -499,6 +528,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: "connector", At: &at, MatchesCurrent: current}
 		}
 	}
+	view.placeCertificate(failed[id])
 	return view, identity, nil
 }
 
@@ -1033,6 +1063,8 @@ func identityApplicationSchemas() map[string]*Schema {
 			}, "name", "version", "spec_digest", "requires_approval", "enrollment_methods"),
 			"certificate": object(map[string]*Schema{
 				"id": uuid(), "fingerprint": str(), "serial": str(), "status": str(), "not_after": timestamp(),
+				"placement":      {Type: "string", Enum: []string{placementOnServer, placementWaiting}, Description: "on_server: the server presents this certificate. waiting: it is issued but the server still presents an older one; see waiting_reason and served."},
+				"waiting_reason": str(),
 			}, "id", "fingerprint", "serial", "status"),
 			"enrollment": {Type: "object", Description: "How the identity's certificates were enrolled (A244-L4): the path that issued its first certificate and the one that issued the active certificate (api, agent, acme, est, scep, cmp, broker, attested, ephemeral); empty is unrecorded.",
 				Properties: map[string]*Schema{"first_method": str(), "first_certificate_id": uuid(), "current_method": str()}},

@@ -84,6 +84,28 @@ function renderNotice(view: CapabilityView | null, options?: { error?: boolean; 
 }
 
 describe("capability truth UI", () => {
+  it("does not greet a role without capability access on Home", () => {
+    const reader = vi.spyOn(bootstrapApi, "capabilities").mockResolvedValue(runtime);
+    try {
+      render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <MemoryRouter initialEntries={["/"]}>
+            <AppQueryProvider>
+              <RbacProvider permissions={["identities:read"]}>
+                <CapabilityProvider>
+                  <CapabilityRouteNotice />
+                </CapabilityProvider>
+              </RbacProvider>
+            </AppQueryProvider>
+          </MemoryRouter>
+        </IntlProvider>,
+      );
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      reader.mockRestore();
+    }
+  });
+
   it("explains a restricted catalog without fetching it or allowing unchecked operations", () => {
     function Probe() {
       const operation = useRuntimeOperationExecution("executeIncident");

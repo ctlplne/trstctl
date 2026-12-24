@@ -1284,7 +1284,7 @@ func (a *API) runWeakKeyAudit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusAccepted, toDiscoveryRunResponse(run), nil
+		return http.StatusAccepted, a.discoveryRunWithWaiting(ctx, tenantID, run), nil
 	})
 }
 

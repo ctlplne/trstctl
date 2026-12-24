@@ -718,8 +718,9 @@ describe("auth + dashboards", () => {
 
     renderAt("/certificates");
 
-    await waitFor(() => expect(screen.getByText("CN=payments.example.com")).toBeInTheDocument());
-    expect(screen.getByText("CN=web.example.com")).toBeInTheDocument();
+    // The table and the lists beside it name a certificate the same way.
+    expect(await screen.findByRole("cell", { name: "payments.example.com" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "web.example.com" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Inventoried certificates" })).toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenCalledWith({
       limit: 20,
@@ -727,6 +728,7 @@ describe("auth + dashboards", () => {
       query: undefined,
       signal: expect.any(AbortSignal),
       expiringBefore: undefined,
+      order: "expires_asc",
     });
   });
 
@@ -1352,11 +1354,11 @@ describe("auth + dashboards", () => {
     const user = userEvent.setup();
 
     renderAt("/certificates");
-    await screen.findByText("CN=payments-api.example.test");
+    await screen.findByRole("cell", { name: "payments-api.example.test" });
 
     // The default row stays quiet. Its one review action opens the exact record,
     // where Renew opens the review for that certificate and identity.
-    const managedRow = screen.getByText("CN=payments-api.example.test").closest("tr");
+    const managedRow = screen.getByRole("cell", { name: "payments-api.example.test" }).closest("tr");
     expect(managedRow).not.toBeNull();
     await user.click(within(managedRow!).getByRole("button", { name: /view|review/i }));
     const managedDialog = await screen.findByRole("dialog", { name: /certificate details/i });
@@ -1374,7 +1376,7 @@ describe("auth + dashboards", () => {
     await user.click(within(review).getByRole("button", { name: "Close" }));
 
     // An unmanaged active record degrades honestly to a replace path, not silence.
-    const orphanRow = screen.getByText("CN=orphan.example.test").closest("tr");
+    const orphanRow = screen.getByRole("cell", { name: "orphan.example.test" }).closest("tr");
     expect(orphanRow).not.toBeNull();
     await user.click(within(orphanRow!).getByRole("button", { name: /view|review/i }));
     const orphanDialog = await screen.findByRole("dialog", { name: /certificate details/i });
@@ -1385,7 +1387,7 @@ describe("auth + dashboards", () => {
     await user.click(within(orphanDialog).getByRole("button", { name: "Close" }));
 
     // Revoked records get no lifecycle affordance in their detail drawer.
-    const revokedRow = screen.getByText("CN=gone.example.test").closest("tr");
+    const revokedRow = screen.getByRole("cell", { name: "gone.example.test" }).closest("tr");
     expect(revokedRow).not.toBeNull();
     await user.click(within(revokedRow!).getByRole("button", { name: /view|review/i }));
     const revokedDialog = await screen.findByRole("dialog", { name: /certificate details/i });
@@ -1409,9 +1411,10 @@ describe("auth + dashboards", () => {
         signal: expect.any(AbortSignal),
         expiringBefore: expect.any(String),
         expiringFrom: expect.any(String),
+        order: "expires_asc",
       }),
     );
-    expect(await screen.findByText("CN=soon.example.com")).toBeInTheDocument();
+    expect(await screen.findByRole("cell", { name: "soon.example.com" })).toBeInTheDocument();
   });
 
   // The verified tile is a percentage of OBSERVED endpoints, and it does not

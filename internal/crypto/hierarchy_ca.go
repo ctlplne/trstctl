@@ -949,7 +949,9 @@ func verifyImportedProfile(cert *x509.Certificate, profile HierarchyCAProfile) e
 		}
 	}
 	if len(profile.PermittedDNSDomains) > 0 && !sameStringSet(profile.PermittedDNSDomains, cert.PermittedDNSDomains) {
-		return fmt.Errorf("crypto: imported CA permitted DNS domains do not match ceremony profile")
+		return fmt.Errorf("crypto: imported CA permitted DNS domains do not match ceremony profile: the certificate permits [%s] and the ceremony asked for [%s]. "+
+			"Set the ceremony's permitted_dns_domains to what the certificate has, or import a certificate made with the constraint the ceremony asks for",
+			strings.Join(cert.PermittedDNSDomains, ", "), strings.Join(profile.PermittedDNSDomains, ", "))
 	}
 	if len(profile.EKUs) > 0 && !sameStringSet(profile.EKUs, extKeyUsageStringsForCertificate(cert)) {
 		return fmt.Errorf("crypto: imported CA extended key usages do not match ceremony profile")

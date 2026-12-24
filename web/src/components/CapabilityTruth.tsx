@@ -128,6 +128,8 @@ export function CapabilityRouteNotice() {
   if (!enabled || featureIds.length === 0) return null;
 
   if (restricted) {
+    // Home is the first page a limited role sees. The notice would only alarm it.
+    if (pathname === "/") return null;
     return (
       <p role="status" className="mb-4 text-caption text-muted-foreground" data-capability-route-state="restricted">
         {t("capabilities.restricted")}

@@ -22,6 +22,17 @@ export function customRoleVocabulary(roles: Role[]): string[] {
   return [...out].sort();
 }
 
+/** A person who only answers expiry warnings: accept, hand off, check the replacement and resolve. */
+export const responderTemplate = [
+  "capabilities:read",
+  "certs:read",
+  "connectors:read",
+  "identities:read",
+  "notifications:read",
+  "notifications:write",
+  "owners:read",
+];
+
 export function CustomRoleDialog({
   roles,
   returnFocusRef,
@@ -79,6 +90,21 @@ export function CustomRoleDialog({
             {error}
           </p>
         ) : null}
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">{t("admin.access.customRoleTemplates")}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setName((current) => current || "responder");
+              setSummary((current) => current || t("admin.access.customRoleTemplateResponderSummary"));
+              setPermissions(responderTemplate.filter((permission) => vocabulary.includes(permission)));
+            }}
+          >
+            {t("admin.access.customRoleTemplateResponder")}
+          </Button>
+        </div>
         <label className="grid gap-1 text-sm font-medium">
           {t("admin.access.customRoleName")}
           <Input value={name} onChange={(event) => setName(event.target.value)} required />

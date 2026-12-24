@@ -220,7 +220,7 @@ function AuditWorkspace() {
         sortable: true,
         cell: (event) => {
           const fields = auditPresentation(event, readableEvents);
-          const label = expiryDecisionLabel(event, fields) ?? rotationPhaseLabel(event, fields);
+          const label = expiryDecisionLabel(event, fields) ?? rotationPhaseLabel(event, fields) ?? invitationLabel(event);
           return label ? (
             <>
               <span>{event.type}</span>
@@ -643,6 +643,12 @@ function readableEventType(type: string): string {
     .replace(/[._-]+/g, " ")
     .replace(/\s+/g, " ");
   return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : "—";
+}
+
+/** An invitation reads the same whatever role it offers, though its event type says administrator. */
+function invitationLabel(event: Pick<AuditEvent, "type">): MessageKey | undefined {
+  if (event.type === "auth.local.administrator_invitation.issued") return "audit.invitation.issued";
+  if (event.type === "auth.local.administrator_invitation.accepted") return "audit.invitation.accepted";
 }
 
 function expiryDecisionLabel(event: AuditEvent, fields: AuditPresentation): MessageKey | undefined {

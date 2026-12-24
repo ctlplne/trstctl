@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Notification } from "@/lib/api";
+import type { MessageKey } from "@/i18n/messages";
 
 export function notificationSubject(
   notification: Notification,
@@ -87,6 +88,21 @@ export function canRetryDelivery(notification: Notification): boolean {
   return notification.status === "dead" && !stoppedNotice(notification) && notification.last_error !== "notification_test_destination_changed";
 }
 
+const mailFailureKeys: Record<string, MessageKey> = {
+  notification_mail_unreachable: "notifications.failure.mailUnreachable",
+  notification_mail_name_not_found: "notifications.failure.mailNameNotFound",
+  notification_mail_tls_refused: "notifications.failure.mailTlsRefused",
+  notification_mail_sign_in_refused: "notifications.failure.mailSignInRefused",
+  notification_mail_recipient_refused: "notifications.failure.mailRecipientRefused",
+  notification_mail_refused: "notifications.failure.mailRefused",
+  external_delivery_timeout: "notifications.failure.timeout",
+};
+
+/** The sentence for a mail that did not go out: what stopped and what to check. */
+export function mailFailureKey(reason: Notification["last_error"]): MessageKey | null {
+  return (reason && mailFailureKeys[reason]) || null;
+}
+
 export function deliveryFailureKey(reason: Notification["last_error"]) {
   if (reason === "notification_approval_inactive") return "notifications.approval.inactive";
   if (reason === "notification_expiry_reopening_inactive") return "notifications.failure.inactiveReminder";
@@ -95,7 +111,7 @@ export function deliveryFailureKey(reason: Notification["last_error"]) {
   if (reason === "notification_expiry_contact_changed") return "notifications.failure.expiryContact";
   if (reason === "notification_receiver_not_configured") return "notifications.failure.missing";
   if (reason === "notification_no_channel_expired") return "notifications.failure.noChannelExpired";
-  return null;
+  return mailFailureKey(reason);
 }
 
 export function heldExpiry(notification: Notification): boolean {
@@ -141,6 +157,8 @@ function needsAttention(notification: Notification): boolean {
   if (stoppedNotice(notification)) return false;
   // A warning about a certificate that a newer one has replaced is settled.
   if (notification.certificate_renewed) return false;
+  // A failed renewal that was retried and verified has ended. It stays in the history.
+  if (notification.recovered) return false;
   if (notification.response || deliveryProblem(notification)) return true;
   // A test borrows a severity to exercise routing. Only delivery problems
   // are actionable. Untried and successful tests remain in History.

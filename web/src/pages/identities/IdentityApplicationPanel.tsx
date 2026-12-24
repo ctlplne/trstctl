@@ -336,6 +336,12 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
               <span className="block text-xs text-muted-foreground">
                 {t("identities.certificate.expires")}: {formatDateTime(certificate.not_after)}
               </span>
+              {certificate.placement === "on_server" && <span className="block text-xs text-muted-foreground">{t("identities.application.onServer")}</span>}
+              {certificate.placement === "waiting" && (
+                <span className="block text-xs text-risk-warning" role="status">
+                  {t("identities.application.waiting")} {certificate.waiting_reason}
+                </span>
+              )}
               {view.enrollment?.current_method && (
                 <span className="block text-xs text-muted-foreground">
                   {t("identities.application.enrolledBy", { method: view.enrollment.current_method })}

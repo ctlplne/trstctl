@@ -382,7 +382,8 @@ describe("operational console surface", () => {
     expect(apiMock.createProfile).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Diff version" }));
     expect(await screen.findByRole("cell", { name: "168h" })).toBeVisible();
-    expect(screen.getByRole("cell", { name: "216h" })).toBeVisible();
+    // The longest lifetime is the default one too when the rule names no other.
+    expect(screen.getAllByRole("cell", { name: "216h" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Review recovery" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Why is recovery needed?" })).not.toBeInTheDocument();
     expect(apiMock.previewProfileRestore).not.toHaveBeenCalled();

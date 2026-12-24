@@ -38,6 +38,7 @@ import { useApiQuery, useQueryClient } from "@/lib/query";
 import {
   canRetryDelivery,
   deliveryFailureKey,
+  mailFailureKey,
   deliveryProblem,
   inactiveExpiryReminder,
   stoppedNotice,
@@ -1065,7 +1066,9 @@ export function Notifications() {
                       {stoppedDetail ? (
                         <span>{t(stoppedDetail)}</span>
                       ) : (
-                        <span className="wrap-break-word font-medium text-risk-critical">{detail.last_error}</span>
+                        <span className="wrap-break-word font-medium text-risk-critical">
+                          {mailFailureKey(detail.last_error) ? t(mailFailureKey(detail.last_error)!) : detail.last_error}
+                        </span>
                       )}
                       <NotificationFailureHelp alert={detail} />
                     </div>
@@ -2019,6 +2022,8 @@ function NotificationsTable({
       cell: (notification) =>
         stoppedNotice(notification) ? (
           <StatusBadge value="stopped" label={t("notifications.failure.stopped")} tone="neutral" />
+        ) : notification.recovered ? (
+          <StatusBadge value="recovered" label={t("notifications.recovered")} tone="success" />
         ) : notification.waiting_for_channel ? (
           <StatusBadge value="pending" label={t("notifications.failure.waitingChannel")} tone="warning" />
         ) : retryingDelivery(notification) ? (

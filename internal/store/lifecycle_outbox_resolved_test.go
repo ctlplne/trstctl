@@ -92,3 +92,54 @@ func exec(t *testing.T, s *store.Store, query string, args ...any) {
 		t.Fatal(err)
 	}
 }
+
+// A renewal-failure notice is marked recovered once its identity is deployed again, and
+// only then: a later failure is a new incident.
+func TestRenewalFailureNoticeIsRecoveredOnceTheIdentityIsDeployedAgain(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	owner, err := s.CreateOwner(ctx, store.Owner{TenantID: tenantA, Kind: store.OwnerTeam, Name: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const identity = "66666666-6666-4666-8666-666666666666"
+	if err := s.UpsertIdentity(ctx, store.Identity{ID: identity, TenantID: tenantA, OwnerID: owner.ID, Kind: store.KindX509Certificate, Name: "portal", Status: "deployed"}); err != nil {
+		t.Fatal(err)
+	}
+	notice := func(key string) {
+		t.Helper()
+		exec(t, s, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, status) VALUES ($1, 'notification.renewal_failure', $2::bytea, $3, 'delivered')`,
+			[]byte(fmt.Sprintf(`{"identity_id":%q}`, identity)), key)
+	}
+	transition := func(seq int, from, to string) {
+		t.Helper()
+		exec(t, s, `INSERT INTO identity_transitions (tenant_id, identity_id, seq, from_state, to_state, event_type, reason, occurred_at, idempotency_key)
+			VALUES ($1, $2, $3, $4, $5, 'identity.renewal_recovered', '', now() + interval '1 second', $6)`, identity, seq, from, to, fmt.Sprint("recovered-", seq))
+	}
+	notice("failure-1")
+	recovered := func() (n int) {
+		t.Helper()
+		page, err := s.ListNotificationOutboxPage(ctx, tenantA, 0, 100, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range page {
+			if row.RenewalRecovered {
+				n++
+			}
+		}
+		return n
+	}
+	if recovered() != 0 {
+		t.Fatal("a failure that nothing recovered is marked recovered")
+	}
+	transition(1, "renewal_failed", "deployed")
+	if recovered() != 1 {
+		t.Fatal("the failure was not marked recovered after the identity was deployed again")
+	}
+	exec(t, s, `SELECT pg_sleep(1.2) WHERE $1::text <> ''`)
+	notice("failure-2")
+	if recovered() != 1 {
+		t.Fatal("a later failure was marked recovered by an earlier recovery")
+	}
+}

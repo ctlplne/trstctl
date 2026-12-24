@@ -156,6 +156,9 @@ version, run the local launcher as the installing user with the same settings.
 ```
 
 For a custom installation, use `"$TRSTCTL_INSTALL_DIR/bin/trstctl-eval"`.
+`trstctl-eval` is written by the installer script into the release directory it makes. The
+release archive does not hold it: after a manual extraction, run `trstctl` itself with your
+settings, and read the setup link with `trstctl setup-link`.
 Add `setup-link` to that command in a second private terminal to retrieve
 the one-time link while setup is unfinished. Once you have an account,
 sign in normally. Keep the link out of shared logs and tickets.
