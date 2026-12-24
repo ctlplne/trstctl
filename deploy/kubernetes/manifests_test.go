@@ -617,7 +617,7 @@ func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 }
 
 // dedicatedIssuerToken is the step that makes the controller's own token, which can only issue.
-const dedicatedIssuerToken = `issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"`
+const dedicatedIssuerToken = `issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"` // #nosec G101 -- a documented command line, no credential (CWE-798)
 
 // The installation guide on the documentation site and this directory's README give the same
 // commands. They had drifted: one of them mounted the operator's own token.

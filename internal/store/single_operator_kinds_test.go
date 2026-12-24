@@ -167,9 +167,11 @@ func TestSingleOperatorStandingIgnoresTheRequesterUnderAnotherName(t *testing.T)
 	}
 
 	// More names of the same person never hide somebody else who comes after them.
-	for i, subject := range []string{"ANa", "Ana", "aNA", "aNa", "anA", "zoe"} {
+	sequence := uint64(1)
+	for _, subject := range []string{"ANa", "Ana", "aNA", "aNa", "anA", "zoe"} {
+		sequence++
 		if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-			return st.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{TenantID: tenantA, Subject: subject, Roles: []string{"admin"}, Source: "manual", Status: "active", CreatedAt: now, UpdatedAt: now, EventSequence: uint64(i) + 2})
+			return st.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{TenantID: tenantA, Subject: subject, Roles: []string{"admin"}, Source: "manual", Status: "active", CreatedAt: now, UpdatedAt: now, EventSequence: sequence})
 		}); err != nil {
 			t.Fatal(err)
 		}

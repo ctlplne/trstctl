@@ -97,7 +97,7 @@ func c0032StoreKey(t *testing.T, keystore, kekFile, id string) []byte {
 	if err := os.MkdirAll(keystore, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(keystore, id+".key"), sealed, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(keystore, id+".key"), sealed, 0o600); err != nil { // #nosec G703 -- test-only path under t.TempDir (CWE-22)
 		t.Fatal(err)
 	}
 	return c0032PublicKeyOf(t, scratch, kekFile, id)

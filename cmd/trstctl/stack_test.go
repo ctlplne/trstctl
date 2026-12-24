@@ -175,7 +175,7 @@ func TestInstallStackKeysOpensOnlyWithTheBackupKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(swap, stackKeysDir, role), raw, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(swap, stackKeysDir, role), raw, 0o600); err != nil { // #nosec G703 -- test-only path under t.TempDir (CWE-22)
 			t.Fatal(err)
 		}
 	}

@@ -199,15 +199,16 @@ func TestAgentBootstrapPinsCABundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := enrollmentHTTPClient(serverCert.TrustPEM)
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	client, err := enrollmentHTTPClientFromFile(path, serverCert.TrustPEM)
 	if err != nil {
-		t.Fatalf("enrollmentHTTPClient(valid CA): %v", err)
+		t.Fatalf("enrollmentHTTPClientFromFile(valid CA): %v", err)
 	}
 	if client.Transport == nil {
-		t.Fatal("enrollmentHTTPClient returned client without explicit transport")
+		t.Fatal("enrollmentHTTPClientFromFile returned a client without its own transport")
 	}
-	if _, err := enrollmentHTTPClient([]byte("not a certificate")); err == nil {
-		t.Fatal("enrollmentHTTPClient accepted an invalid CA bundle")
+	if _, err := enrollmentHTTPClientFromFile(path, []byte("not a certificate")); err == nil {
+		t.Fatal("enrollmentHTTPClientFromFile accepted an invalid CA bundle")
 	}
 }
 

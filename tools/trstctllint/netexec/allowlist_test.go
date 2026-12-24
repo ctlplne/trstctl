@@ -93,6 +93,13 @@ func TestReviewedExecAllowlistPinsEmbeddedPostgres(t *testing.T) {
 	}
 }
 
+func TestReviewedExecAllowlistPinsStackRestoreSigner(t *testing.T) {
+	want := map[string]bool{"startRestoreSigner": true}
+	if got := reviewedExecUses["cmd/trstctl/stack.go"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cmd/trstctl/stack.go reviewed exec allowlist = %#v, want %#v", got, want)
+	}
+}
+
 // TestAmbientHTTPGuardPackagesStayTwo pins the ONLY structural exemption from
 // the SEC-005 ambient-client rule. internal/netsec and internal/egress are the
 // packages that build the sanctioned clients, so the rule cannot apply to them
@@ -157,11 +164,13 @@ func TestAmbientHTTPBurnDownLedgerKeepsTheMigratedSitesOut(t *testing.T) {
 	// secret sync, the operator and agent Kubernetes clients, the CLI, the probe,
 	// telemetry, OTLP, the model client, the external CA and connector clients
 	// all take their client from netsec (HardenedClient, InsecureLoopbackClient
-	// or ClientFor over a reviewed transport). What remains: the agent's
-	// enrollment client (pinned to the enrollment CA), the crypto boundary's
-	// loopback probe, and the census proof tool.
-	const sizeAfterTheFirstBurnDown = 5
+	// or ClientFor over a reviewed transport). 4 since 2026-12-25: the agent's
+	// enrollment client takes its client from ClientFor over the transport that
+	// follows its CA file. What remains: the crypto boundary's loopback probe
+	// and the census proof tool.
+	const sizeAfterTheFirstBurnDown = 4
 	migrated := []string{
+		"cmd/trstctl-agent/main.go",
 		"cmd/trstctl/main.go",
 		"internal/agent/k8s/client.go",
 		"internal/agent/k8s/signer.go",

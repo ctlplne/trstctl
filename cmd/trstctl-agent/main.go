@@ -1865,14 +1865,6 @@ func bootstrapAgent(ctx context.Context, o agentOptions, cfg agent.Config, enrol
 	return a, nil
 }
 
-func enrollmentHTTPClient(caPEM []byte) (*http.Client, error) {
-	enrollTransport, err := mtls.ControlPlaneHTTPTransport(caPEM)
-	if err != nil {
-		return nil, err
-	}
-	return &http.Client{Transport: enrollTransport, Timeout: 30 * time.Second}, nil
-}
-
 // enrollmentHTTPClientFromFile verifies the control plane under the bundle in caPEM, which it
 // read from path, and under that file again whenever it changes.
 func enrollmentHTTPClientFromFile(path string, caPEM []byte) (*http.Client, error) {
@@ -1880,7 +1872,7 @@ func enrollmentHTTPClientFromFile(path string, caPEM []byte) (*http.Client, erro
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{Transport: enrollTransport, Timeout: 30 * time.Second}, nil
+	return netsec.ClientFor(enrollTransport, 30*time.Second, nil), nil
 }
 
 // enrollmentEnroller keeps the development exception narrow. HTTPS always uses

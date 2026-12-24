@@ -61,7 +61,7 @@ func TestDocumentedMenuPathsNameConsoleLabels(t *testing.T) {
 		if d.IsDir() || strings.HasPrefix(path, "design"+string(filepath.Separator)) {
 			return nil
 		}
-		body, err := os.ReadFile(path) // #nosec G304 -- repository documentation
+		body, err := os.ReadFile(path) // #nosec G304 G122 -- repository documentation (CWE-22)
 		if err != nil {
 			return err
 		}

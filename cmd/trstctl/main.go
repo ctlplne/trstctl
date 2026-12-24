@@ -1250,8 +1250,8 @@ func redactKeywordValueDSN(conn string) (string, bool) {
 // older, looser file or directory is tightened too (C0466). Best effort: a missing path
 // is skipped and the backup itself already reported any real failure.
 func tightenBackupMode(path string, mode os.FileMode) {
-	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&^mode != 0 {
-		_ = os.Chmod(path, info.Mode().Perm()&mode)
+	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&^mode != 0 { // #nosec G703 -- the operator's own backup path from the command line (CWE-22)
+		_ = os.Chmod(path, info.Mode().Perm()&mode) // #nosec G703 -- only takes rights away from the operator's own backup path (CWE-22)
 	}
 }
 

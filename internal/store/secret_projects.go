@@ -57,7 +57,7 @@ type SecretProjectMember struct {
 
 // SecretProjectGrantTenantAdminException marks a grant made by a tenant
 // administrator for a project that had no administrator of its own.
-const SecretProjectGrantTenantAdminException = "tenant_admin_exception"
+const SecretProjectGrantTenantAdminException = "tenant_admin_exception" // #nosec G101 -- the word that marks the grant, no credential (CWE-798)
 
 // Member roles.
 const (

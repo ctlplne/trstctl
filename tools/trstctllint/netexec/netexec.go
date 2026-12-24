@@ -61,9 +61,6 @@ var ambientHTTPClientGuardPackages = map[string]bool{
 // conformance escape hatch, the perf live stack, and the PQC lab now default to
 // netsec.InsecureLoopbackClient.
 var reviewedAmbientHTTPClients = map[string]map[string]bool{
-	"cmd/trstctl-agent/main.go": {
-		"enrollmentHTTPClient": true,
-	},
 	"internal/crypto/mtls/server.go": {
 		"LoopbackProbeClient": true,
 	},
@@ -156,6 +153,15 @@ var reviewedExecUses = map[string]map[string]bool{
 	// rather than as an argument.
 	"cmd/trstctl/demo.go": {
 		"runDemoAgent": true,
+	},
+	// `trstctl stack restore` starts the signer of its own image for the second
+	// step of a restore and stops it again. The program is the fixed path of the
+	// image, every argument is a fixed flag with a path from the stack's own
+	// settings, no shell is involved, and nothing comes from a request. The
+	// signer stays a separate process (AN-4), so the restore never loads a
+	// signing key itself. Pinned by TestReviewedExecAllowlistPinsStackRestoreSigner.
+	"cmd/trstctl/stack.go": {
+		"startRestoreSigner": true,
 	},
 	// A80's NTLM login relays the handshake to a domain-joined helper. In
 	// command mode the helper is an operator-pinned absolute executable from

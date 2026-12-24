@@ -167,7 +167,7 @@ func runStackBackup(ctx context.Context, cfg *config.Config, opts stackOptions, 
 		name = "stack-" + time.Now().UTC().Format("20060102T150405Z")
 	}
 	dir := filepath.Join(root, name)
-	if _, err := os.Lstat(dir); err == nil {
+	if _, err := os.Lstat(dir); err == nil { // #nosec G703 -- a folder that the operator names; a backup name is one path element, checked in runStack (CWE-22)
 		return fmt.Errorf("%s already exists; every backup needs a new name", name)
 	}
 	files := stackKeyFiles(cfg, opts)
@@ -193,7 +193,7 @@ func runStackBackup(ctx context.Context, cfg *config.Config, opts stackOptions, 
 		}
 		var werr error
 		withPrivateUmask(func() {
-			if werr = os.MkdirAll(filepath.Dir(dst), 0o700); werr != nil {
+			if werr = os.MkdirAll(filepath.Dir(dst), 0o700); werr != nil { // #nosec G703 -- a folder that the operator names; a backup name is one path element, checked in runStack (CWE-22)
 				return
 			}
 			_, _, _, _, werr = backup.WriteEncryptedFile(f.path, dst, key, stackKeyAAD(f.role), 0o600)
@@ -239,7 +239,7 @@ func newestStackBackup(root string) (string, error) {
 
 func complete(dir string) bool {
 	for _, p := range []string{backup.FullManifestName, stackKeysDir} {
-		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, p)); err != nil { // #nosec G703 -- a folder that the operator names; a backup name is one path element, checked in runStack (CWE-22)
 			return false
 		}
 	}
@@ -298,7 +298,7 @@ func installStackKeys(cfg *config.Config, opts stackOptions, dir string, key []b
 	defer func() { _ = os.RemoveAll(scratch) }()
 	for _, f := range stackKeyFiles(cfg, opts) {
 		src := filepath.Join(dir, stackKeysDir, f.role)
-		if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) && !f.required {
+		if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) && !f.required { // #nosec G703 -- a folder that the operator names; a backup name is one path element, checked in runStack (CWE-22)
 			continue
 		}
 		if f.path == "" {
@@ -339,7 +339,7 @@ func placeStackKey(f stackKeyFile, data []byte) error {
 		return stackWriteError(filepath.Dir(f.path), err)
 	}
 	tmp := f.path + ".restore"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := os.WriteFile(tmp, data, 0o600); err != nil { // #nosec G703 -- a fixed file name in the stack folder that the operator names on the command line (CWE-22)
 		return stackWriteError(filepath.Dir(f.path), err)
 	}
 	if err := os.Rename(tmp, f.path); err != nil {

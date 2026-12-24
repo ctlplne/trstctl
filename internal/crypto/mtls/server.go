@@ -669,27 +669,6 @@ func (s *ServerCert) ServeHTTPS(srv *http.Server, ln net.Listener) error {
 	return srv.ServeTLS(ln, "", "")
 }
 
-// ServedCertificate returns, as PEM, the certificate that the listener at addr presents now.
-// It reads the certificate and sends nothing else, so it skips verification: the point is to
-// learn what the listener serves, which a caller then pins or compares.
-func ServedCertificate(addr string, timeout time.Duration) ([]byte, error) {
-	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		// #nosec G402 -- reads the presented certificate of a local listener; no data is sent or trusted
-		InsecureSkipVerify: true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mtls: read the certificate served at %s: %w", addr, err)
-	}
-	defer func() { _ = conn.Close() }()
-	peers := conn.ConnectionState().PeerCertificates
-	if len(peers) == 0 {
-		return nil, fmt.Errorf("mtls: %s presented no certificate", addr)
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: peers[0].Raw}), nil
-}
-
 // LoopbackProbeClient returns an HTTP client for the local liveness and
 // readiness probes (the container check execs the binary, which has no shell or
 // curl). It trusts exactly the certificate the listener serves — the first
