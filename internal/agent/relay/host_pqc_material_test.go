@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -98,7 +99,7 @@ func TestHostInstallsAPostQuantumKeyAndCertificate(t *testing.T) {
 			if _, err := ExecuteOnHost(t.Context(), profile, intent, material, http.DefaultClient); err != nil {
 				t.Fatal(err)
 			}
-			installed, err := os.ReadFile(filepath.Join(root, "service.key"))
+			installed, err := fs.ReadFile(os.DirFS(root), "service.key")
 			if err != nil || !bytes.Equal(bytes.TrimSpace(installed), bytes.TrimSpace(material["credential.key_pem"])) {
 				t.Errorf("the installed key is not the host's key: %v", err)
 			}
