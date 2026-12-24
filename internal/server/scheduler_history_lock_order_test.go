@@ -45,6 +45,9 @@ func (p *aud116HistoryLockProbe) WithRead(
 	return p.base.WithRead(ctx, fn)
 }
 
+// A mutation takes backup(S) and then history(S); a history cutover takes history(X) and then
+// backup(X). The mutation only tries the history lock, so neither can wait for the other in a
+// circle, whichever comes first.
 func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) {
 	const tenantID = "11111111-1111-1111-1111-111111111111"
 	// Opening the store and the log is not part of the lock-order scenario, so it
@@ -66,70 +69,64 @@ func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
-	backupShared := make(chan struct{})
-	allowAppend := make(chan struct{})
-	appendFinished := make(chan struct{})
-	mutationDone := make(chan error, 1)
-	go func() {
-		// The production producer shape: a tenant transaction (shared backup
-		// fence) whose context is bound to that transaction for the append.
-		mutationDone <- st.WithTenantEvent(ctx, tenantID, func(eventCtx context.Context, _ pgx.Tx) error {
-			close(backupShared)
-			select {
-			case <-allowAppend:
-			case <-ctx.Done():
-				return context.Cause(ctx)
+	// mutate is the production producer shape: a tenant transaction (shared backup
+	// fence) whose context is bound to that transaction for the append.
+	mutate := func(ctx context.Context, eventID string, opened func() error) error {
+		return st.WithTenantEvent(ctx, tenantID, func(eventCtx context.Context, _ pgx.Tx) error {
+			if err := opened(); err != nil {
+				return err
 			}
 			_, err := log.Append(eventCtx, events.Event{
-				ID: "aud116-lock-order-mutation", Type: "owner.updated",
-				TenantID: tenantID, Data: []byte(`{"name":"lock-order"}`),
+				ID: eventID, Type: "owner.updated", TenantID: tenantID, Data: []byte(`{"name":"lock-order"}`),
 			})
-			close(appendFinished)
 			return err
 		})
-	}()
-
-	select {
-	case <-backupShared:
-	case <-ctx.Done():
-		t.Fatalf("tenant mutation did not acquire the shared backup fence: %v", context.Cause(ctx))
+	}
+	prepare := func(cutoverCtx context.Context) error {
+		return st.PrepareTenantDataCutover(cutoverCtx, events.TenantDataRewriteReport{TenantID: tenantID},
+			func(context.Context) error { return nil })
 	}
 
-	cutoverDone := make(chan error, 1)
-	go func() {
-		cutoverDone <- probe.WithCutover(ctx, func(cutoverCtx context.Context) error {
-			close(allowAppend)
-			// Append takes history(S) while its transaction owns backup(S). Waiting
-			// until that attempt makes the inverse history(X)->backup(X) edge below
-			// deterministic. Before the correction the append waited for history(S)
-			// on a second session, where PostgreSQL could not see the cycle. Now it
-			// tries the lock on its own transaction and gives way, so the cutover
-			// gets the backup fence.
+	t.Run("the cutover comes first", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		mutationDone := make(chan error, 1)
+		cutoverErr := probe.WithCutover(ctx, func(cutoverCtx context.Context) error {
+			// The mutation finds the history barrier taken when it begins. It holds the
+			// backup fence without it, and gives way when it appends.
+			go func() { mutationDone <- mutate(ctx, "aud116-after-cutover", func() error { return nil }) }()
 			select {
 			case <-probe.readAttempt:
-			case <-appendFinished:
 			case <-cutoverCtx.Done():
 				return context.Cause(cutoverCtx)
 			}
-			return st.PrepareTenantDataCutover(
-				cutoverCtx,
-				events.TenantDataRewriteReport{TenantID: tenantID},
-				func(context.Context) error { return nil },
-			)
+			return prepare(cutoverCtx)
 		})
-	}()
+		mutationErr := <-mutationDone
+		if mutationErr != nil && !errors.Is(mutationErr, store.ErrPrivacyHistoryOperationActive) || cutoverErr != nil {
+			t.Fatalf("backup(S)->history(S) / history(X)->backup(X) cycle: mutation=%v cutover=%v", mutationErr, cutoverErr)
+		}
+	})
 
-	mutationErr := <-mutationDone
-	cutoverErr := <-cutoverDone
-	if mutationErr != nil && !errors.Is(mutationErr, store.ErrPrivacyHistoryOperationActive) || cutoverErr != nil {
-		t.Fatalf(
-			"backup(S)->history(S) / history(X)->backup(X) cycle: mutation=%v cutover=%v",
-			mutationErr, cutoverErr,
-		)
-	}
+	t.Run("the mutation comes first", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		cutoverDone := make(chan error, 1)
+		mutationErr := mutate(ctx, "aud116-before-cutover", func() error {
+			go func() { cutoverDone <- probe.WithCutover(ctx, prepare) }()
+			select {
+			case err := <-cutoverDone:
+				t.Errorf("a cutover went through under an open mutation: %v", err)
+				cutoverDone <- err
+			case <-time.After(300 * time.Millisecond): // it waits for the mutation
+			}
+			return nil
+		})
+		if cutoverErr := <-cutoverDone; mutationErr != nil || cutoverErr != nil {
+			t.Fatalf("the mutation and the cutover that waited for it: mutation=%v cutover=%v", mutationErr, cutoverErr)
+		}
+	})
 }
 
 // With no cutover in progress the same producer takes the shared history

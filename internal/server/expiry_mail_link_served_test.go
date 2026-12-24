@@ -64,7 +64,7 @@ func TestServedExpiryMailSelectsExactTenantReceipt(t *testing.T) {
 		}
 		digest, ok := strings.CutPrefix(notice.Deliveries[0].ID, "notification.delivery:")
 		path := "/notifications?expiry=" + shown + "&certificate=" + f.cert.ID + "&delivery=" + digest
-		if !ok || len(digest) != 64 || !strings.Contains(string(body), path) || strings.Count(string(body), "/notifications?") != 1 || !strings.Contains(string(body), f.cert.NotAfter.UTC().Format(time.RFC3339)) {
+		if !ok || len(digest) != 64 || !strings.Contains(string(body), path) || strings.Count(string(body), "/notifications?") != 1 || !strings.Contains(string(body), notify.TimeText(*f.cert.NotAfter)) {
 			t.Fatalf("email did not select the signed-in tenant's %s warning and exact expiry", row.Destination)
 		}
 	}
