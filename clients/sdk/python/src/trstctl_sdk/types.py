@@ -4757,6 +4757,7 @@ Certificate = TypedDict(
         'needs_action': bool,
         'not_after': str,
         'not_before': str,
+        'owner_acceptance': str,
         'owner_change': str,
         'owner_id': str,
         'owner_kept': str,
@@ -12894,6 +12895,7 @@ OutboxReconciliationConflictList = TypedDict(
 Owner = TypedDict(
     'Owner',
     {
+        'acceptance': str,
         'application_id': str,
         'business_unit': str,
         'created_at': str,
@@ -13045,6 +13047,87 @@ OwnerRequest = TypedDict(
     total=False,
 )
 
+OwnerResponsibility = TypedDict(
+    'OwnerResponsibility',
+    {
+        'asset_names': list[str],
+        'assets': int,
+        'mail': str,
+        'owner_id': str,
+        'people': list[dict[str, Any]],
+        'state': str,
+    },
+    total=False,
+)
+
+OwnerRoleAnswerRequest = TypedDict(
+    'OwnerRoleAnswerRequest',
+    {
+        'answer': str,
+        'reason': str,
+        'role': str,
+    },
+    total=False,
+)
+
+OwnerRoleAnswerResult = TypedDict(
+    'OwnerRoleAnswerResult',
+    {
+        'asset_names': list[str],
+        'assets': int,
+        'assigned_by': str,
+        'mail': str,
+        'owner_id': str,
+        'people': list[dict[str, Any]],
+        'state': str,
+        'told': bool,
+    },
+    total=False,
+)
+
+OwnerRoleAskRequest = TypedDict(
+    'OwnerRoleAskRequest',
+    {
+        'owner_id': str,
+    },
+    total=False,
+)
+
+OwnerRoleAskResult = TypedDict(
+    'OwnerRoleAskResult',
+    {
+        'asked': int,
+        'owners': int,
+    },
+    total=False,
+)
+
+OwnerRolePerson = TypedDict(
+    'OwnerRolePerson',
+    {
+        'answered_at': str,
+        'display_name': str,
+        'mine': bool,
+        'missing_rights': list[str],
+        'name': str,
+        'problem': str,
+        'reason': str,
+        'repair': str,
+        'role': str,
+        'since': str,
+        'state': str,
+    },
+    total=False,
+)
+
+OwnerRoleRequestList = TypedDict(
+    'OwnerRoleRequestList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 OwnershipAssignmentRequest = TypedDict(
     'OwnershipAssignmentRequest',
     {
@@ -13092,6 +13175,7 @@ OwnershipAttributionItem = TypedDict(
         'created_at': str,
         'discovered_at': str,
         'display_name': str,
+        'fingerprint': str,
         'id': str,
         'kind': str,
         'owner': dict[str, Any],

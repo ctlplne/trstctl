@@ -61,6 +61,10 @@ type ownerResponse struct {
 	OwnershipSourceRef        string `json:"ownership_source_ref,omitempty"`
 	OwnershipSourceObservedAt string `json:"ownership_source_observed_at,omitempty"`
 
+	// Acceptance is whether the responsible person accepted: accepted, not_answered, declined,
+	// offboarded or not_asked. The owner page reads the live record for the reason behind it.
+	Acceptance string `json:"acceptance,omitempty"`
+
 	// Present only on a single authorized read. No recipient identifiers are returned.
 	ExpiryReadiness      *notify.ExpiryReadiness    `json:"expiry_readiness,omitempty"`
 	ExpiryResponseAccess *ownerExpiryResponseAccess `json:"expiry_response_access,omitempty"`
@@ -319,6 +323,7 @@ func (a *API) createOwner(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
+		a.askPeopleOf(ctx, tenantID, o)
 		return http.StatusCreated, a.toOwnerResponse(o), nil
 	})
 }
@@ -336,6 +341,9 @@ func (a *API) getOwner(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	out := a.toOwnerResponse(o)
+	if acceptance, err := a.ownerAcceptance(r.Context(), tenantID, []string{o.ID}); err == nil {
+		out.Acceptance = acceptance[o.ID]
+	}
 	// Only an owner editor with notification visibility may check the
 	// configured routes. A directory listing must never probe membership.
 	p, err := a.principal(r)
@@ -399,14 +407,33 @@ func (a *API) listOwners(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
-	owners, err := a.store.ListOwnersPage(r.Context(), tenantID, after, limit)
+	var owners []store.Owner
+	switch r.URL.Query().Get("acceptance") {
+	case "":
+		owners, err = a.store.ListOwnersPage(r.Context(), tenantID, after, limit)
+	case "not_accepted":
+		owners, err = a.store.ListOwnersNotAcceptedPage(r.Context(), tenantID, after, limit)
+	default:
+		err = errStatus(http.StatusBadRequest, "acceptance is not_accepted")
+	}
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	ids := make([]string, 0, len(owners))
+	for _, o := range owners {
+		ids = append(ids, o.ID)
+	}
+	acceptance, err := a.ownerAcceptance(r.Context(), tenantID, ids)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	items := make([]ownerResponse, 0, len(owners))
 	for _, o := range owners {
-		items = append(items, a.toOwnerResponse(o))
+		item := a.toOwnerResponse(o)
+		item.Acceptance = acceptance[o.ID]
+		items = append(items, item)
 	}
 	next := ""
 	if len(owners) == limit {
@@ -443,6 +470,7 @@ func (a *API) updateOwner(w http.ResponseWriter, r *http.Request) {
 			}
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
+		a.askPeopleOf(ctx, tenantID, updated)
 		return http.StatusOK, a.toOwnerResponse(updated), nil
 	})
 }
@@ -583,7 +611,8 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 		if req.IssuerID != "" {
 			ctx = a.store.WithUpcomingReads(ctx, tenantID, store.OwnerRead(tenantID, req.OwnerID), store.IssuerRead(tenantID, req.IssuerID))
 		}
-		if _, err := a.store.GetOwner(ctx, tenantID, req.OwnerID); err != nil {
+		owner, err := a.store.GetOwner(ctx, tenantID, req.OwnerID)
+		if err != nil {
 			if store.IsNotFound(err) {
 				return 0, nil, errStatus(http.StatusUnprocessableEntity, "owner_id does not reference an existing owner")
 			}
@@ -609,6 +638,7 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		a.askPeopleOf(ctx, tenantID, owner)
 		return http.StatusCreated, toIdentityResponse(created), nil
 	})
 }

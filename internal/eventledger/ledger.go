@@ -167,6 +167,8 @@ const (
 	EventOwnerReattestationRequested     = "owner.reattestation.requested"
 	EventOwnershipExceptionGranted       = "ownership.exception.granted"
 	EventOwnershipExceptionRevoked       = "ownership.exception.revoked"
+	EventOwnershipRoleAsked              = "ownership.role_asked"
+	EventOwnershipRoleAnswered           = "ownership.role_answered"
 	EventTenantMemberUpserted            = "tenant.member.upserted"
 	EventTenantMemberOffboarded          = "tenant.member.offboarded"
 	EventAPITokenCreated                 = "api_token.created"
@@ -405,6 +407,8 @@ var ledger = []FeatureEvent{
 	{"F8", "Ownership accountability", "attest_owner", "attestOwner", []string{EventOwnershipAttested}},
 	{"F8", "Ownership accountability", "grant_exception", "grantOwnershipException", []string{EventOwnershipExceptionGranted}},
 	{"F8", "Ownership accountability", "revoke_exception", "revokeOwnershipException", []string{EventOwnershipExceptionRevoked}},
+	{"F8", "Ownership accountability", "ask_role", "askOwnerRole", []string{EventOwnershipRoleAsked}},
+	{"F8", "Ownership accountability", "answer_role", "answerOwnerRole", []string{EventOwnershipRoleAnswered}},
 	{"F8", "Ownership accountability", "request_reattestation", "ownershipReattestationScheduler", []string{EventOwnerReattestationRequested}},
 	{"F8", "RBAC", "upsert_member", "upsertMember", []string{EventTenantMemberUpserted}},
 	{"F8", "RBAC", "offboard_member", "offboardMember", []string{EventTenantMemberOffboarded}},

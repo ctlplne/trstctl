@@ -1295,7 +1295,11 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await waitFor(() => expect(apiMock.offboardMember).toHaveBeenCalledWith(member.subject, { reason: "Role ended" }, expect.any(String)));
     await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alertdialog", { name: "Offboard a person?" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Ended: 1 access key, 2 privileged sessions, 1 SSH certificate, 0 requests, 0 emergency responder entries, 1 secrets project membership/)).toBeVisible();
+    expect(
+      screen.getByText(
+        /Ended: 1 access key, 2 privileged sessions, 1 SSH certificate, 0 requests, 0 emergency responder entries, 1 secrets project membership/,
+      ),
+    ).toBeVisible();
   });
 
   it("reviews one exact access key even when two have the same subject and scopes", async () => {
@@ -1411,6 +1415,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await waitFor(() => expect(apiMock.createAPIToken).toHaveBeenCalledWith({ subject: member.subject, scopes: ["access:read"] }, expect.any(String)));
     expect(await within(dialog).findByText("Copy this key now. It will not be shown again.")).toBeInTheDocument();
     expect(within(dialog).getByText("token-2")).toBeInTheDocument();
+    expect(within(dialog).queryByText("reveal-once-value")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Show" }));
     expect(within(dialog).getByText("reveal-once-value")).toBeInTheDocument();
   });
 });

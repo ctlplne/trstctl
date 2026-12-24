@@ -578,6 +578,11 @@ import type {
   OwnerRemediationRun,
   OwnershipAssignmentRequest,
   OwnershipAssignmentResult,
+  OwnerResponsibility,
+  OwnerRoleAnswerRequest,
+  OwnerRoleAnswerResult,
+  OwnerRoleAskResult,
+  OwnerRoleRequestList,
   OutboxReconciliationConflictList,
   OwnerRequest,
   OwnershipAttribution,
@@ -1778,6 +1783,11 @@ export type {
   OwnerRemediationRun,
   OwnershipAssignmentRequest,
   OwnershipAssignmentResult,
+  OwnerResponsibility,
+  OwnerRoleAnswerRequest,
+  OwnerRoleAnswerResult,
+  OwnerRoleAskResult,
+  OwnerRoleRequestList,
   OwnershipAttribution,
   OwnershipAttributionItem,
   PAMApprovalRequest,
@@ -2695,6 +2705,10 @@ export interface Api {
     expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
   ): Promise<OwnershipAssignmentResult>;
   attestOwner(id: string, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
+  ownerResponsibility(id: string, signal?: AbortSignal): Promise<OwnerResponsibility>;
+  answerOwnerRole(id: string, input: OwnerRoleAnswerRequest, idempotencyKey?: string): Promise<OwnerRoleAnswerResult>;
+  askOwnerRoles(ownerId?: string, idempotencyKey?: string): Promise<OwnerRoleAskResult>;
+  ownerRoleRequests(signal?: AbortSignal): Promise<OwnerRoleRequestList>;
   ownershipExceptions(identityId: string): Promise<OwnershipException[]>;
   grantOwnershipException(identityId: string, input: OwnershipExceptionRequest): Promise<OwnershipException>;
   revokeOwnershipException(identityId: string, exceptionId: string, input: OwnershipExceptionRevokeRequest): Promise<OwnershipException>;
@@ -3850,6 +3864,14 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   changeExpiryCoverage: (input, key, expected) => mutate<ExpiryCoverage>("PUT", "/api/v1/ownership/expiry-coverage", input, key, expected),
   assignOwnership: (input, idempotencyKey, expectedPrincipal) =>
     mutate<OwnershipAssignmentResult>("POST", "/api/v1/ownership/assignments", input, idempotencyKey, expectedPrincipal),
+  ownerResponsibility: (id, signal) =>
+    req<OwnerResponsibility>(`/api/v1/owners/${encodeURIComponent(id)}/responsibility`, { signal, cache: "no-store", mode: "same-origin", redirect: "error" }),
+  answerOwnerRole: (id, input, idempotencyKey) =>
+    mutate<OwnerRoleAnswerResult>("POST", `/api/v1/owners/${encodeURIComponent(id)}/responsibility/answer`, input, idempotencyKey),
+  askOwnerRoles: (ownerId, idempotencyKey) =>
+    mutate<OwnerRoleAskResult>("POST", "/api/v1/ownership/responsibility/ask", ownerId ? { owner_id: ownerId } : {}, idempotencyKey),
+  ownerRoleRequests: (signal) =>
+    req<OwnerRoleRequestList>("/api/v1/ownership/responsibility/requests", { signal, cache: "no-store", mode: "same-origin", redirect: "error" }),
   attestOwner: (id, idempotencyKey, expectedPrincipal) =>
     mutate<Owner>("POST", `/api/v1/owners/${encodeURIComponent(id)}/attest`, {}, idempotencyKey, expectedPrincipal),
   ownershipExceptions: (identityId) =>

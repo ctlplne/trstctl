@@ -499,6 +499,7 @@ func componentSchemas() map[string]*Schema {
 		"ownership_verified_at": timestamp(), "ownership_verified_by": str(),
 		"ownership_complete": {Type: "boolean"}, "ownership_attested": {Type: "boolean"},
 		"ownership_current": {Type: "boolean"}, "ownership_attestation_due_at": timestamp(),
+		"acceptance":             {Type: "string", Enum: []string{"accepted", "not_answered", "declined", "offboarded", "not_asked"}, Description: "Whether the responsible person accepted; returned in owner lists."},
 		"expiry_readiness":       ref("OwnerExpiryReadiness"),
 		"expiry_response_access": ref("OwnerExpiryResponseAccess"),
 		// I2 provenance. Optional, because absent must stay distinguishable from
@@ -538,6 +539,40 @@ func componentSchemas() map[string]*Schema {
 		"assigned_by": {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentPrincipalLength},
 		"assigned_at": timestamp(),
 	}, "owner_id", "assigned", "assigned_by", "assigned_at")
+	roleStates := []string{"accepted", "not_answered", "declined", "nobody_to_ask", "offboarded", "not_asked"}
+	ownerRolePerson := object(map[string]*Schema{
+		"role": {Type: "string", Enum: []string{"owner", "backup"}}, "name": str(), "display_name": str(),
+		"state": {Type: "string", Enum: roleStates, Description: "accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)"},
+		"since": timestamp(), "answered_at": timestamp(), "reason": str(),
+		"problem":        {Type: "string", Enum: []string{"no_address", "no_account", "shared_address", "offboarded", "address_not_allowed", "cannot_answer"}},
+		"repair":         {Type: "string", Enum: []string{"set_address", "invite_person", "use_personal_address", "choose_another_person", "use_allowed_address", "grant_rights"}},
+		"missing_rights": {Type: "array", Items: str()},
+		"mine":           {Type: "boolean", Description: "You are this person: only you can answer for the role."},
+	}, "role", "name", "state")
+	ownerResponsibilityObj := object(map[string]*Schema{
+		"owner_id": uuid(), "state": {Type: "string", Enum: roleStates}, "assets": {Type: "integer"},
+		"asset_names": {Type: "array", Items: str()},
+		"mail":        {Type: "string", Enum: []string{"mail", "console_only"}, Description: "mail: requests also go by personal mail; console_only: no channel for personal mail, only the console asks"},
+		"people":      {Type: "array", Items: ownerRolePerson},
+	}, "owner_id", "state", "assets", "mail", "people")
+	ownerRoleAnswerReq := object(map[string]*Schema{
+		"role":   {Type: "string", Enum: []string{"owner", "backup"}},
+		"answer": {Type: "string", Enum: []string{"accepted", "declined"}},
+		"reason": {Type: "string", MaxLength: projections.MaxRoleAnswerReasonLength, Description: "Required to decline."},
+	}, "answer")
+	ownerRoleAnswerResult := object(map[string]*Schema{
+		"owner_id": uuid(), "state": {Type: "string", Enum: roleStates}, "assets": {Type: "integer"},
+		"asset_names": {Type: "array", Items: str()}, "mail": {Type: "string", Enum: []string{"mail", "console_only"}},
+		"people":      {Type: "array", Items: ownerRolePerson},
+		"assigned_by": str(), "told": {Type: "boolean", Description: "A decline was passed on to the person who assigned, by mail."},
+	}, "owner_id", "state", "assets", "mail", "people", "told")
+	ownerRoleAskReq := object(map[string]*Schema{"owner_id": uuid()})
+	ownerRoleAskResult := object(map[string]*Schema{"asked": {Type: "integer"}, "owners": {Type: "integer"}}, "asked", "owners")
+	ownerRoleRequestList := object(map[string]*Schema{"items": {Type: "array", Items: object(map[string]*Schema{
+		"owner_id": uuid(), "owner_name": str(), "role": {Type: "string", Enum: []string{"owner", "backup"}},
+		"since": timestamp(), "assigned_by": str(), "assets": {Type: "integer"}, "asset_names": {Type: "array", Items: str()},
+		"other": {Type: "string", Description: "The deputy of an owner, or the owner of a deputy."},
+	}, "owner_id", "owner_name", "role", "since", "assets")}}, "items")
 	ownershipException := object(map[string]*Schema{
 		"id": uuid(), "identity_id": uuid(), "reason": str(), "granted_by": str(),
 		"granted_at": timestamp(), "expires_at": timestamp(), "revoked_by": str(),
@@ -2241,6 +2276,7 @@ func componentSchemas() map[string]*Schema {
 	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "not_found", "trust_anchor"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
 	certificate := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "owner_id": uuid(), "subject": str(),
+		"owner_acceptance":      {Type: "string", Enum: []string{"accepted", "not_answered", "declined", "offboarded", "not_asked"}, Description: "Whether the person responsible in the owner record accepted. Read the owner's responsibility for the reason."},
 		"identity_ids":          {Type: "array", Items: uuid(), Description: "Managing identities proved by retained issuance or successful delivery evidence. Returned by certificate inventory list/detail reads. Absent means no resolved binding; multiple values require explicit selection. Never inferred from a name or owner."},
 		"kubernetes_provenance": {Type: "array", Items: ref("KubernetesCertificateProvenance"), Description: "Exact authenticated cert-manager request/Certificate UID observations for this issued fingerprint; absent when unobserved. Not deployment verification."},
 		"sans":                  {Type: "array", Items: str()}, "issuer": str(), "serial": str(),
@@ -3558,7 +3594,7 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "tenant_id", "kind", "name")
 	ownershipAttributionItem := object(map[string]*Schema{
 		"id": str(), "tenant_id": uuid(), "kind": str(), "source": str(),
-		"display_name": str(), "ref": str(), "owner": ref("OwnershipAttributionOwner"),
+		"display_name": str(), "ref": str(), "fingerprint": {Type: "string", Description: "SHA-256 fingerprint of the certificate this record describes; records that share it are one certificate in several places."}, "owner": ref("OwnershipAttributionOwner"),
 		"attribution_status":   {Type: "string", Enum: []string{"attributed", "orphaned"}},
 		"attribution_source":   str(),
 		"attribution_evidence": {Type: "array", Items: str()},
@@ -10530,6 +10566,13 @@ func componentSchemas() map[string]*Schema {
 		"ExpiryCoverage":                     expiryCoverage,
 		"ExpiryCoverageChange":               expiryCoverageChange,
 		"OwnershipAssignmentRequest":         ownershipAssignmentReq,
+		"OwnerRolePerson":                    ownerRolePerson,
+		"OwnerResponsibility":                ownerResponsibilityObj,
+		"OwnerRoleAnswerRequest":             ownerRoleAnswerReq,
+		"OwnerRoleAnswerResult":              ownerRoleAnswerResult,
+		"OwnerRoleAskRequest":                ownerRoleAskReq,
+		"OwnerRoleAskResult":                 ownerRoleAskResult,
+		"OwnerRoleRequestList":               ownerRoleRequestList,
 		"OwnershipAssignmentResult":          ownershipAssignmentResult,
 		"OwnershipException":                 ownershipException,
 		"OwnershipExceptionRequest":          ownershipExceptionReq,

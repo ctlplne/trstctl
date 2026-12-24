@@ -42,6 +42,7 @@ import { CertificatePlaces } from "@/pages/certificates/CertificatePlaces";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
+import { acceptanceKey } from "@/components/ownership/OwnerResponsibility";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
 import { ClientRenewalNote } from "./certificates/ClientRenewalNote";
 import { PublicCertificateDownload } from "./certificates/PublicCertificateDownload";
@@ -1697,6 +1698,14 @@ function CertificateWorkspace() {
       {canAssignOwner && assignmentIDs.length > 0 && (
         <OwnershipAssignmentDialog
           inventoryIDs={assignmentIDs}
+          currentOwners={Array.from(
+            new Set(
+              assignmentIDs
+                .map((id) => certificates.find((cert) => cert.id === id.replace(/^certificate\//, ""))?.owner_id)
+                .map((ownerID) => (ownerID ? (owners.find((owner) => owner.id === ownerID)?.name ?? ownerID) : ""))
+                .filter(Boolean),
+            ),
+          )}
           owners={owners}
           onClose={() => setAssignmentIDs([])}
           onAssigned={() => {
@@ -1982,6 +1991,16 @@ function CertificateWorkspace() {
                         <CertificateLink className="text-primary underline" to={`/owners?owner=${encodeURIComponent(detail.owner_id)}`}>
                           {owner?.name || detail.owner_id}
                         </CertificateLink>
+                        {detail.owner_acceptance && (
+                          <span className={detail.owner_acceptance === "accepted" ? "text-xs text-status-success" : "text-xs text-risk-critical"}>
+                            {t(acceptanceKey(detail.owner_acceptance))}
+                          </span>
+                        )}
+                        {canAssignOwner && (
+                          <Button type="button" size="sm" variant="outline" className="w-fit" onClick={() => setAssignmentIDs(["certificate/" + detail.id])}>
+                            {t("owners.role.reassign")}
+                          </Button>
+                        )}
                         {owner ? (
                           <span className="text-xs text-muted-foreground">
                             {effectiveOwnershipLabel(owner)} ·{" "}

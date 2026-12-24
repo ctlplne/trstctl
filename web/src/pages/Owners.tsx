@@ -17,8 +17,10 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { OwnerEditor } from "@/components/ownership/OwnerEditor";
+import { acceptanceKey } from "@/components/ownership/OwnerResponsibility";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ToastProvider";
 import { OrphanGovernance } from "@/components/nhi";
@@ -400,6 +402,7 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
   const returnTo = searchParams.get("return");
   const [query, setQuery] = useState(() => ownerID ?? searchParams.get("q") ?? "");
   const [kind, setKind] = useState(() => searchParams.get("kind") ?? "all");
+  const [notAccepted, setNotAccepted] = useState(() => searchParams.get("acceptance") === "not_accepted");
   // S-C5a pilot: the query layer replaces useResource — the cache is the one
   // source of row truth, mutations write through setQueryData for instant UI
   // and invalidate for server truth (the refetch useResource never had).
@@ -448,9 +451,9 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
   // change to the search box should broaden the result beyond this owner.
   const linked = !!ownerID && query === ownerID;
   const filteredOwners = useMemo(() => {
-    if (!linked) return filterOwners(owners, query, kind);
+    if (!linked) return filterOwners(owners, query, kind).filter((owner) => !notAccepted || (owner.acceptance && owner.acceptance !== "accepted"));
     return selectedOwner && (kind === "all" || selectedOwner.kind === kind) ? [selectedOwner] : [];
-  }, [kind, owners, query, linked, selectedOwner]);
+  }, [kind, notAccepted, owners, query, linked, selectedOwner]);
   function openEdit(owner: Owner) {
     setEditor({ owner, kind: owner.kind });
   }
@@ -532,6 +535,15 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
                 ? t("owners.readiness.due")
                 : t("owners.readiness.needsAttestation")
               : t("owners.readiness.incomplete")}
+        </span>
+      ),
+    },
+    {
+      id: "acceptance",
+      header: t("owners.role.heading"),
+      cell: (owner) => (
+        <span className={owner.acceptance === "accepted" ? "text-status-success" : owner.acceptance ? "text-risk-critical" : "text-muted-foreground"}>
+          {owner.acceptance ? t(acceptanceKey(owner.acceptance)) : t("owners.role.acceptance.nobody")}
         </span>
       ),
     },
@@ -687,6 +699,10 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
                       </option>
                     ))}
                   </select>
+                </label>
+                <label className="flex items-center gap-2 pb-2 text-body font-medium" htmlFor="owner-not-accepted">
+                  <Checkbox id="owner-not-accepted" checked={notAccepted} onChange={(event) => setNotAccepted(event.target.checked)} />
+                  {t("owners.role.filter.notAccepted")}
                 </label>
                 <p className="pb-2 text-caption text-muted-foreground">
                   {translateNow("source.showing.d604310a78")} {filteredOwners.length} {translateNow("source.of.28391d3bc6")} {rows.length}

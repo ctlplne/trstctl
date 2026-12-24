@@ -17727,6 +17727,17 @@
             "format": "date-time",
             "type": "string"
           },
+          "owner_acceptance": {
+            "description": "Whether the person responsible in the owner record accepted. Read the owner's responsibility for the reason.",
+            "enum": [
+              "accepted",
+              "not_answered",
+              "declined",
+              "offboarded",
+              "not_asked"
+            ],
+            "type": "string"
+          },
           "owner_change": {
             "description": "Set when an import named a different owner than the one kept: the command that changes the owner.",
             "type": "string"
@@ -47189,6 +47200,17 @@
       },
       "Owner": {
         "properties": {
+          "acceptance": {
+            "description": "Whether the responsible person accepted; returned in owner lists.",
+            "enum": [
+              "accepted",
+              "not_answered",
+              "declined",
+              "offboarded",
+              "not_asked"
+            ],
+            "type": "string"
+          },
           "application_id": {
             "type": "string"
           },
@@ -47642,6 +47664,449 @@
         ],
         "type": "object"
       },
+      "OwnerResponsibility": {
+        "properties": {
+          "asset_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "assets": {
+            "type": "integer"
+          },
+          "mail": {
+            "description": "mail: requests also go by personal mail; console_only: no channel for personal mail, only the console asks",
+            "enum": [
+              "mail",
+              "console_only"
+            ],
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "properties": {
+                "answered_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "mine": {
+                  "description": "You are this person: only you can answer for the role.",
+                  "type": "boolean"
+                },
+                "missing_rights": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "problem": {
+                  "enum": [
+                    "no_address",
+                    "no_account",
+                    "shared_address",
+                    "offboarded",
+                    "address_not_allowed",
+                    "cannot_answer"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "repair": {
+                  "enum": [
+                    "set_address",
+                    "invite_person",
+                    "use_personal_address",
+                    "choose_another_person",
+                    "use_allowed_address",
+                    "grant_rights"
+                  ],
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "owner",
+                    "backup"
+                  ],
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)",
+                  "enum": [
+                    "accepted",
+                    "not_answered",
+                    "declined",
+                    "nobody_to_ask",
+                    "offboarded",
+                    "not_asked"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "name",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "accepted",
+              "not_answered",
+              "declined",
+              "nobody_to_ask",
+              "offboarded",
+              "not_asked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner_id",
+          "state",
+          "assets",
+          "mail",
+          "people"
+        ],
+        "type": "object"
+      },
+      "OwnerRoleAnswerRequest": {
+        "properties": {
+          "answer": {
+            "enum": [
+              "accepted",
+              "declined"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "description": "Required to decline.",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "backup"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "type": "object"
+      },
+      "OwnerRoleAnswerResult": {
+        "properties": {
+          "asset_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "assets": {
+            "type": "integer"
+          },
+          "assigned_by": {
+            "type": "string"
+          },
+          "mail": {
+            "enum": [
+              "mail",
+              "console_only"
+            ],
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "properties": {
+                "answered_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "mine": {
+                  "description": "You are this person: only you can answer for the role.",
+                  "type": "boolean"
+                },
+                "missing_rights": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "problem": {
+                  "enum": [
+                    "no_address",
+                    "no_account",
+                    "shared_address",
+                    "offboarded",
+                    "address_not_allowed",
+                    "cannot_answer"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "repair": {
+                  "enum": [
+                    "set_address",
+                    "invite_person",
+                    "use_personal_address",
+                    "choose_another_person",
+                    "use_allowed_address",
+                    "grant_rights"
+                  ],
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "owner",
+                    "backup"
+                  ],
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)",
+                  "enum": [
+                    "accepted",
+                    "not_answered",
+                    "declined",
+                    "nobody_to_ask",
+                    "offboarded",
+                    "not_asked"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "name",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "accepted",
+              "not_answered",
+              "declined",
+              "nobody_to_ask",
+              "offboarded",
+              "not_asked"
+            ],
+            "type": "string"
+          },
+          "told": {
+            "description": "A decline was passed on to the person who assigned, by mail.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "owner_id",
+          "state",
+          "assets",
+          "mail",
+          "people",
+          "told"
+        ],
+        "type": "object"
+      },
+      "OwnerRoleAskRequest": {
+        "properties": {
+          "owner_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OwnerRoleAskResult": {
+        "properties": {
+          "asked": {
+            "type": "integer"
+          },
+          "owners": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asked",
+          "owners"
+        ],
+        "type": "object"
+      },
+      "OwnerRolePerson": {
+        "properties": {
+          "answered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "mine": {
+            "description": "You are this person: only you can answer for the role.",
+            "type": "boolean"
+          },
+          "missing_rights": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "enum": [
+              "no_address",
+              "no_account",
+              "shared_address",
+              "offboarded",
+              "address_not_allowed",
+              "cannot_answer"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "repair": {
+            "enum": [
+              "set_address",
+              "invite_person",
+              "use_personal_address",
+              "choose_another_person",
+              "use_allowed_address",
+              "grant_rights"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "backup"
+            ],
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)",
+            "enum": [
+              "accepted",
+              "not_answered",
+              "declined",
+              "nobody_to_ask",
+              "offboarded",
+              "not_asked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "OwnerRoleRequestList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "asset_names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "assets": {
+                  "type": "integer"
+                },
+                "assigned_by": {
+                  "type": "string"
+                },
+                "other": {
+                  "description": "The deputy of an owner, or the owner of a deputy.",
+                  "type": "string"
+                },
+                "owner_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "owner_name": {
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "owner",
+                    "backup"
+                  ],
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "owner_id",
+                "owner_name",
+                "role",
+                "since",
+                "assets"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "OwnershipAssignmentRequest": {
         "properties": {
           "inventory_ids": {
@@ -47792,6 +48257,10 @@
             "type": "string"
           },
           "display_name": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA-256 fingerprint of the certificate this record describes; records that share it are one certificate in several places.",
             "type": "string"
           },
           "id": {
@@ -112967,6 +113436,14 @@
         "operationId": "listOwners",
         "parameters": [
           {
+            "description": "not_accepted: only the owner records whose responsible person has not accepted (not asked yet, not answered, declined or left)",
+            "in": "query",
+            "name": "acceptance",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "maximum items per page (1-1000, default 20)",
             "in": "query",
             "name": "limit",
@@ -113023,7 +113500,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "List owners",
+        "summary": "List owners; acceptance=not_accepted keeps those whose responsible person has not accepted",
         "x-trstctl-permission": "owners:read"
       },
       "post": {
@@ -113841,6 +114318,141 @@
         "x-trstctl-permission": "owners:write"
       }
     },
+    "/api/v1/owners/{id}/responsibility": {
+      "get": {
+        "operationId": "getOwnerResponsibility",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerResponsibility"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read who an owner record asks to accept responsibility, each person's answer, and why anybody cannot be asked",
+        "x-trstctl-permission": "owners:read"
+      }
+    },
+    "/api/v1/owners/{id}/responsibility/answer": {
+      "post": {
+        "operationId": "answerOwnerRole",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerRoleAnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerRoleAnswerResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Accept or decline the role an owner record gives you; only the person it names can answer",
+        "x-trstctl-permission": "notifications:write"
+      }
+    },
     "/api/v1/ownership/assignments": {
       "post": {
         "operationId": "assignOwnership",
@@ -114139,6 +114751,120 @@
           }
         ],
         "x-trstctl-permission": "owners:write"
+      }
+    },
+    "/api/v1/ownership/responsibility/ask": {
+      "post": {
+        "operationId": "askOwnerRoles",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerRoleAskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerRoleAskResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Ask everybody an owner record names who has not answered, for one owner record or for all",
+        "x-trstctl-permission": "owners:write"
+      }
+    },
+    "/api/v1/ownership/responsibility/requests": {
+      "get": {
+        "operationId": "listOwnerRoleRequests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerRoleRequestList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List what you were asked to accept and have not answered",
+        "x-trstctl-permission": "notifications:read"
       }
     },
     "/api/v1/platform/deployment-kek": {

@@ -150,11 +150,13 @@ const (
 	KindRevocationHealth       = "revocation.health"
 	KindOwnershipReattestation = "ownership.reattestation_requested"
 	KindOwnershipHandoff       = "ownership.handoff"
-	KindComplianceReportReady  = "compliance.report_ready"
-	KindRestoreDrillFailed     = "backup.restore_drill_failed"
-	KindRestoreDrillSkipped    = "backup.restore_drill_skipped"
-	KindRestoreDrillObjective  = "backup.restore_drill_objective_breached"
-	KindUrgentRisk             = "risk.urgent"
+	// KindOwnershipRoleRequest asks one named person to accept the role an owner record gives them.
+	KindOwnershipRoleRequest  = "ownership.role_requested"
+	KindComplianceReportReady = "compliance.report_ready"
+	KindRestoreDrillFailed    = "backup.restore_drill_failed"
+	KindRestoreDrillSkipped   = "backup.restore_drill_skipped"
+	KindRestoreDrillObjective = "backup.restore_drill_objective_breached"
+	KindUrgentRisk            = "risk.urgent"
 	// KindSessionRiskAlert (A275): a command in a privileged session matched
 	// an alert rule of its access template; the alert links the recording.
 	KindSessionRiskAlert = "pam.session.risk"

@@ -760,6 +760,9 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	if cmd.Body == bodyReasonFlag {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason")
 	}
+	if cmd.Body == bodyRoleAnswer {
+		queryNames = append(append([]string(nil), cmd.Query...), "answer", "reason", "role")
+	}
 	if cmd.Body == bodyIntentDigest {
 		queryNames = append(append([]string(nil), queryNames...), "reason")
 	}
@@ -794,6 +797,27 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		query.Del("acknowledge")
 		query.Del("approval_request_id")
 		body, err = json.Marshal(release)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	}
+	if cmd.Body == bodyRoleAnswer {
+		answer := map[string]string{"answer": strings.TrimSpace(query.Get("answer"))}
+		if answer["answer"] != "accepted" && answer["answer"] != "declined" {
+			return "", nil, nil, false, fmt.Errorf("%s requires --answer accepted or --answer declined", strings.Join(cmd.Name, " "))
+		}
+		for _, name := range []string{"reason", "role"} {
+			if value := strings.TrimSpace(query.Get(name)); value != "" {
+				answer[name] = value
+			}
+		}
+		if answer["answer"] == "declined" && answer["reason"] == "" {
+			return "", nil, nil, false, fmt.Errorf("%s --answer declined requires --reason: say why not", strings.Join(cmd.Name, " "))
+		}
+		for _, name := range []string{"answer", "reason", "role"} {
+			query.Del(name)
+		}
+		body, err = json.Marshal(answer)
 		if err != nil {
 			return "", nil, nil, false, err
 		}
@@ -1250,6 +1274,12 @@ func commandUsage(w io.Writer, cmd Command) {
 	if cmd.Body == bodyEnabledFlag {
 		_, _ = fmt.Fprint(w, " --enabled=true|false")
 	}
+	if cmd.Body == bodyReasonFlag {
+		_, _ = fmt.Fprint(w, " --reason text")
+	}
+	if cmd.Body == bodyRoleAnswer {
+		_, _ = fmt.Fprint(w, " --answer accepted|declined [--reason text] [--role owner|backup]")
+	}
 	if cmd.Body == bodyUncertainRelease {
 		_, _ = fmt.Fprint(w, " --reason text --acknowledge text [--approval-request-id id]")
 	}
@@ -1331,6 +1361,12 @@ func commandExample(cmd Command) string {
 	}
 	if cmd.Body == bodyEnabledFlag {
 		parts = append(parts, "--enabled=true")
+	}
+	if cmd.Body == bodyReasonFlag {
+		parts = append(parts, "--reason", "\"the host is retired\"")
+	}
+	if cmd.Body == bodyRoleAnswer {
+		parts = append(parts, "--answer", "declined", "--reason", "\"my team does not run it\"")
 	}
 	if cmd.Body == bodyUncertainRelease {
 		parts = append(parts, "--reason", "\"the CA was decommissioned\"", "--acknowledge", "\"the remote system may have completed this work\"")

@@ -703,6 +703,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   preview lists what is missing for one it names in part.
 - An owner that only closed identities still name is refused with that reason. The answer advised
   to retire the identities, which does not free the owner.
+- trstctl asks the people whom an owner record names to accept, once: the owner to accept
+  responsibility and each backup to accept as deputy. It asks when the first site is set up under
+  the record, when something is assigned to it and when a new person is named, on Home and Alerts,
+  by personal mail when a mail channel is set up, and with `trstctl-cli owners requests` and
+  `owners respond`. The owner page, the certificate and the owner list show who accepted, who has
+  not answered, who declined and why, and which name nobody can ask (no address, no account, a
+  shared mailbox, a refused address or a missing right). Owner records from before the upgrade are
+  not asked until you choose **Ask everybody who has not answered** (`trstctl-cli owners ask`).
+- Ownership counts a certificate that was found in six places once, and says so. A certificate and
+  an owner have a button that changes the owner and names the present one.
 
 ### Approvals and access control
 
@@ -1175,6 +1185,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The first-run guide asks where warnings should go: Slack, a web address that receives them, or
   e-mail (set up on the server). Choosing Later is an answer. Home then reminds in one line until
   a destination exists or the reminder is dismissed.
+- An invitation link and a new access key stay hidden until you choose **Show** or **Copy**.
+- The test of a notification channel says why a message was not delivered.
 
 ### Command line
 

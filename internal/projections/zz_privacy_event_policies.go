@@ -247,6 +247,14 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/reason", clear), privacyRule("/granted_by", exact),
 		privacyRule("/granted_at", opaque), privacyRule("/expires_at", opaque),
 	)
+	ownershipRoleAsked := privacyRules(
+		privacyRule("/owner_id", opaque), privacyRule("/role", opaque), privacyRule("/person_ref", opaque),
+		privacyRule("/asked_by_ref", opaque), privacyRule("/asked_at", opaque), privacyRule("/reminder", opaque),
+	)
+	ownershipRoleAnswered := privacyRules(
+		privacyRule("/owner_id", opaque), privacyRule("/role", opaque), privacyRule("/person_ref", opaque),
+		privacyRule("/answer", opaque), privacyRule("/reason", clear), privacyRule("/answered_at", opaque),
+	)
 	ownershipExceptionRevoked := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/revoked_by", exact),
 		privacyRule("/reason", clear), privacyRule("/revoked_at", opaque),
@@ -1045,6 +1053,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventOwnerReattestationRequested, 1}:             ownerReattestationRequested,
 		{EventOwnershipExceptionGranted, 1}:               ownershipExceptionGranted,
 		{EventOwnershipExceptionRevoked, 1}:               ownershipExceptionRevoked,
+		{EventOwnershipRoleAsked, 1}:                      ownershipRoleAsked,
+		{EventOwnershipRoleAnswered, 1}:                   ownershipRoleAnswered,
 		{EventApprovalRequested, 1}:                       approvalRequested,
 		{EventPAMCommandApprovalRequested, 1}:             pamCommandApprovalPrivacy(approvalRequested),
 		{EventApprovalDecisionRecorded, 1}:                approvalDecision,
@@ -1932,6 +1942,8 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventOwnerReattestationRequested, 1}:                                                privacyPayloadShape[OwnerReattestationRequested](),
 		{EventOwnershipExceptionGranted, 1}:                                                  privacyPayloadShape[OwnershipExceptionGranted](),
 		{EventOwnershipExceptionRevoked, 1}:                                                  privacyPayloadShape[OwnershipExceptionRevoked](),
+		{EventOwnershipRoleAsked, 1}:                                                         privacyPayloadShape[OwnershipRoleAsked](),
+		{EventOwnershipRoleAnswered, 1}:                                                      privacyPayloadShape[OwnershipRoleAnswered](),
 		{EventApprovalRequested, 1}:                                                          privacyPayloadShape[ApprovalRequested](),
 		{EventPAMCommandApprovalRequested, 1}:                                                privacyPayloadShape[ApprovalRequested](),
 		{EventApprovalDecisionRecorded, 1}:                                                   privacyPayloadShape[ApprovalDecisionRecorded](),

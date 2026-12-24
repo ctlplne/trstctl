@@ -8882,7 +8882,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List owners */
+        /** List owners; acceptance=not_accepted keeps those whose responsible person has not accepted */
         get: operations["listOwners"];
         put?: never;
         /** Create an owner */
@@ -9032,6 +9032,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/owners/{id}/responsibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read who an owner record asks to accept responsibility, each person's answer, and why anybody cannot be asked */
+        get: operations["getOwnerResponsibility"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owners/{id}/responsibility/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept or decline the role an owner record gives you; only the person it names can answer */
+        post: operations["answerOwnerRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ownership/assignments": {
         parameters: {
             query?: never;
@@ -9077,6 +9111,40 @@ export interface paths {
         get: operations["getExpiryCoverage"];
         /** Set or clear interim expiry responsibility with ownership and notification read and write access */
         put: operations["changeExpiryCoverage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ownership/responsibility/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask everybody an owner record names who has not answered, for one owner record or for all */
+        post: operations["askOwnerRoles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ownership/responsibility/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what you were asked to accept and have not answered */
+        get: operations["listOwnerRoleRequests"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -18264,6 +18332,11 @@ export interface components {
             not_after?: string;
             /** Format: date-time */
             not_before?: string;
+            /**
+             * @description Whether the person responsible in the owner record accepted. Read the owner's responsibility for the reason.
+             * @enum {string}
+             */
+            owner_acceptance?: "accepted" | "not_answered" | "declined" | "offboarded" | "not_asked";
             /** @description Set when an import named a different owner than the one kept: the command that changes the owner. */
             owner_change?: string;
             /** Format: uuid */
@@ -26588,6 +26661,11 @@ export interface components {
             items: components["schemas"]["OutboxReconciliationConflict"][];
         };
         Owner: {
+            /**
+             * @description Whether the responsible person accepted; returned in owner lists.
+             * @enum {string}
+             */
+            acceptance?: "accepted" | "not_answered" | "declined" | "offboarded" | "not_asked";
             application_id?: string;
             business_unit?: string;
             /** Format: date-time */
@@ -26717,6 +26795,133 @@ export interface components {
             name: string;
             service?: string;
         };
+        OwnerResponsibility: {
+            asset_names?: string[];
+            assets: number;
+            /**
+             * @description mail: requests also go by personal mail; console_only: no channel for personal mail, only the console asks
+             * @enum {string}
+             */
+            mail: "mail" | "console_only";
+            /** Format: uuid */
+            owner_id: string;
+            people: {
+                /** Format: date-time */
+                answered_at?: string;
+                display_name?: string;
+                /** @description You are this person: only you can answer for the role. */
+                mine?: boolean;
+                missing_rights?: string[];
+                name: string;
+                /** @enum {string} */
+                problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer";
+                reason?: string;
+                /** @enum {string} */
+                repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights";
+                /** @enum {string} */
+                role: "owner" | "backup";
+                /** Format: date-time */
+                since?: string;
+                /**
+                 * @description accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)
+                 * @enum {string}
+                 */
+                state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+            }[];
+            /** @enum {string} */
+            state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+        };
+        OwnerRoleAnswerRequest: {
+            /** @enum {string} */
+            answer: "accepted" | "declined";
+            /** @description Required to decline. */
+            reason?: string;
+            /** @enum {string} */
+            role?: "owner" | "backup";
+        };
+        OwnerRoleAnswerResult: {
+            asset_names?: string[];
+            assets: number;
+            assigned_by?: string;
+            /** @enum {string} */
+            mail: "mail" | "console_only";
+            /** Format: uuid */
+            owner_id: string;
+            people: {
+                /** Format: date-time */
+                answered_at?: string;
+                display_name?: string;
+                /** @description You are this person: only you can answer for the role. */
+                mine?: boolean;
+                missing_rights?: string[];
+                name: string;
+                /** @enum {string} */
+                problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer";
+                reason?: string;
+                /** @enum {string} */
+                repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights";
+                /** @enum {string} */
+                role: "owner" | "backup";
+                /** Format: date-time */
+                since?: string;
+                /**
+                 * @description accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)
+                 * @enum {string}
+                 */
+                state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+            }[];
+            /** @enum {string} */
+            state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+            /** @description A decline was passed on to the person who assigned, by mail. */
+            told: boolean;
+        };
+        OwnerRoleAskRequest: {
+            /** Format: uuid */
+            owner_id?: string;
+        };
+        OwnerRoleAskResult: {
+            asked: number;
+            owners: number;
+        };
+        OwnerRolePerson: {
+            /** Format: date-time */
+            answered_at?: string;
+            display_name?: string;
+            /** @description You are this person: only you can answer for the role. */
+            mine?: boolean;
+            missing_rights?: string[];
+            name: string;
+            /** @enum {string} */
+            problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer";
+            reason?: string;
+            /** @enum {string} */
+            repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights";
+            /** @enum {string} */
+            role: "owner" | "backup";
+            /** Format: date-time */
+            since?: string;
+            /**
+             * @description accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)
+             * @enum {string}
+             */
+            state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+        };
+        OwnerRoleRequestList: {
+            items: {
+                asset_names?: string[];
+                assets: number;
+                assigned_by?: string;
+                /** @description The deputy of an owner, or the owner of a deputy. */
+                other?: string;
+                /** Format: uuid */
+                owner_id: string;
+                owner_name: string;
+                /** @enum {string} */
+                role: "owner" | "backup";
+                /** Format: date-time */
+                since: string;
+            }[];
+        };
         OwnershipAssignmentRequest: {
             inventory_ids: string[];
             /** Format: uuid */
@@ -26762,6 +26967,8 @@ export interface components {
             /** Format: date-time */
             discovered_at?: string;
             display_name: string;
+            /** @description SHA-256 fingerprint of the certificate this record describes; records that share it are one certificate in several places. */
+            fingerprint?: string;
             id: string;
             kind: string;
             owner?: components["schemas"]["OwnershipAttributionOwner"];
@@ -59992,6 +60199,8 @@ export interface operations {
     listOwners: {
         parameters: {
             query?: {
+                /** @description not_accepted: only the owner records whose responsible person has not accepted (not asked yet, not answered, declined or left) */
+                acceptance?: string;
                 /** @description maximum items per page (1-1000, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
@@ -60560,6 +60769,93 @@ export interface operations {
             };
         };
     };
+    getOwnerResponsibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerResponsibility"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerOwnerRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerRoleAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerRoleAnswerResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     assignOwnership: {
         parameters: {
             query?: never;
@@ -60717,6 +61013,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExpiryCoverage"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askOwnerRoles: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["OwnerRoleAskRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerRoleAskResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOwnerRoleRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerRoleRequestList"];
                 };
             };
             /** @description client error */

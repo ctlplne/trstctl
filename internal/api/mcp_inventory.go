@@ -634,6 +634,9 @@ func mcpOwnerFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 		"ownership_complete": strconv.FormatBool(o.OwnershipComplete),
 		"ownership_attested": strconv.FormatBool(o.OwnershipAttested),
 		"ownership_current":  strconv.FormatBool(o.OwnershipCurrent),
+		// Accepted, not_answered, declined, offboarded or not_asked: whether the person named as
+		// responsible has accepted. Empty when the read does not carry it.
+		"acceptance": o.Acceptance,
 	}
 	// Some directories put an address in the display name as well.
 	if !strings.Contains(o.Name, "@") {
@@ -667,6 +670,7 @@ func mcpCertificateFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 	}
 	if c.OwnerID != nil {
 		attrs["owner_id"] = *c.OwnerID
+		attrs["owner_acceptance"] = c.OwnerAcceptance
 	}
 	if c.NotBefore != nil {
 		attrs["not_before"] = c.NotBefore.UTC().Format(time.RFC3339)

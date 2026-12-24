@@ -19,6 +19,8 @@ type Props = {
   peopleOnly?: boolean;
   includesCertificate?: boolean;
   defaultOwnerID?: string;
+  /** Names of the owners that the selected records have now, one per distinct owner; empty when none has one. */
+  currentOwners?: string[];
   onClose: () => void;
   onAssigned: () => void;
   onCreateOwner?: () => void;
@@ -100,6 +102,13 @@ export function OwnershipAssignmentDialog(props: Props) {
               : t("owners.cockpit.assignment.body", { count: String(props.inventoryIDs.length) })}
           </p>
         </div>
+        {props.currentOwners && (
+          <p className="text-sm" data-testid="current-owners">
+            {props.currentOwners.length > 0
+              ? t("owners.cockpit.assignment.current", { names: props.currentOwners.join(", ") })
+              : t("owners.cockpit.assignment.currentNone")}
+          </p>
+        )}
         {props.owners.length === 0 ? (
           <div className="rounded-control border border-dashed border-border p-4 text-sm">
             <p>{props.peopleOnly ? t("owners.cockpit.assignment.noPeople") : t("owners.cockpit.assignment.noOwners")}</p>

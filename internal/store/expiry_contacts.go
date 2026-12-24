@@ -158,3 +158,49 @@ func (s *Store) ExpirySubjectTx(ctx context.Context, tx pgx.Tx, tenant, certific
 	err = scanOwnerRecord(tx.QueryRow(ctx, ownerByIDQuery+" FOR SHARE", tenant, id), &o)
 	return c, o, binding, err
 }
+
+// NamedMember is a member record that one name of an owner record points at, whatever its
+// status, with the facts that decide whether the person can be asked.
+type NamedMember struct {
+	Subject         string
+	DisplayName     string
+	Email           string
+	Status          string
+	Roles           []string
+	OffboardPending bool
+	MailboxUsers    int
+}
+
+// NamedMembersTx finds, for each name of an owner record (the owner's mailbox first, then the
+// backups), the member records it points at in any status. It matches as ExpiryContactsTx does:
+// every name matches an address, and a backup also matches an account name. The result is
+// indexed by position. It explains a missing contact; it never decides who is one.
+func (s *Store) NamedMembersTx(ctx context.Context, tx pgx.Tx, tenantID string, names []string) (map[int][]NamedMember, error) {
+	if len(names) > 33 {
+		return nil, errors.New("store: too many expiry contacts")
+	}
+	rows, err := tx.Query(ctx, `
+ SELECT wanted.ord-1, m.subject, m.display_name, m.email, m.status, m.roles,
+        EXISTS (SELECT 1 FROM tenant_member_offboard_commands c
+                 WHERE c.tenant_id=$1 AND c.subject_ref=m.subject_ref AND c.status='pending'),
+        (SELECT count(*) FROM tenant_members o WHERE o.tenant_id=$1 AND o.status='active'
+                 AND lower(trim(o.email))=lower(trim(m.email)))
+ FROM unnest($2::text[]) WITH ORDINALITY AS wanted(ref,ord)
+ JOIN tenant_members m ON m.tenant_id=$1 AND wanted.ref<>'' AND
+      ((m.email<>'' AND lower(trim(m.email))=lower(wanted.ref)) OR (wanted.ord>1 AND m.subject=wanted.ref))
+ ORDER BY wanted.ord, m.subject`, tenantID, names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int][]NamedMember)
+	for rows.Next() {
+		var position int
+		var m NamedMember
+		if err := rows.Scan(&position, &m.Subject, &m.DisplayName, &m.Email, &m.Status, &m.Roles, &m.OffboardPending, &m.MailboxUsers); err != nil {
+			return nil, err
+		}
+		out[position] = append(out[position], m)
+	}
+	return out, rows.Err()
+}

@@ -71,6 +71,20 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
     () => items.filter((item) => item.kind === "certificate" && (item.attribution_status === "orphaned" || item.owner?.kind !== "user")),
     [items],
   );
+  // A person looks for certificates, and one certificate found in several places is one
+  // certificate. Records that share a fingerprint are counted once, with their places.
+  const gapAnswer = useMemo(() => {
+    const certificates = new Set(gaps.filter((item) => item.fingerprint).map((item) => item.fingerprint));
+    const places = gaps.filter((item) => item.fingerprint).length;
+    const others = gaps.length - places;
+    if (certificates.size === 0) return gaps.length === 1 ? t("owners.cockpit.answer.one") : t("owners.cockpit.answer.gaps", { count: String(gaps.length) });
+    if (others > 0)
+      return certificates.size === 1
+        ? t("owners.cockpit.answer.certOneAndOthers", { places: String(places) })
+        : t("owners.cockpit.answer.certsAndOthers", { certs: String(certificates.size), places: String(places) });
+    if (certificates.size === 1) return places === 1 ? t("owners.cockpit.answer.certSingle") : t("owners.cockpit.answer.certOne", { places: String(places) });
+    return t("owners.cockpit.answer.certs", { certs: String(certificates.size), places: String(places) });
+  }, [gaps, t]);
   const peopleOnly = queueScope === "certificate-people" || targeted;
   const assetsByOwner = useMemo(() => {
     const counts = new Map<string, number>();
@@ -125,9 +139,7 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                 ? missingPeople.length
                   ? t("owners.cockpit.answer.needPerson")
                   : t("owners.cockpit.answer.complete")
-                : gaps.length === 1
-                  ? t("owners.cockpit.answer.one")
-                  : t("owners.cockpit.answer.gaps", { count: String(gaps.length) })}
+                : gapAnswer}
           </h2>
           <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.cockpit.answer.body")}</p>
           {props.attribution.complete === false ? (
@@ -231,6 +243,16 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                             <Button type="button" size="sm" variant="outline" onClick={() => props.onEditOwner(owner)}>
                               {t("parity.edit_530164")}
                             </Button>
+                            {count > 0 && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openAssignment(items.filter((item) => item.owner?.id === owner.id).slice(0, 100))}
+                              >
+                                {t("owners.role.reassignAll")}
+                              </Button>
+                            )}
                             <Button
                               type="button"
                               size="sm"
@@ -445,6 +467,7 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
       {props.canWrite && assignmentOpen && (
         <OwnershipAssignmentDialog
           inventoryIDs={selectedItems.map((item) => item.id)}
+          currentOwners={Array.from(new Set(selectedItems.map((item) => item.owner?.name).filter((name): name is string => !!name)))}
           includesCertificate={selectedItems.some((item) => item.kind === "certificate")}
           owners={peopleOnly ? props.owners.filter((owner) => owner.kind === "user") : props.owners}
           peopleOnly={peopleOnly}

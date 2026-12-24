@@ -349,14 +349,16 @@ func (s *Store) ListOwnersByNames(ctx context.Context, tenantID string, names []
 	return out, err
 }
 
-const ownerByIDQuery = `SELECT id::text, tenant_id::text, kind, name, email, created_at,
+const ownerColumns = `id::text, tenant_id::text, kind, name, email, created_at,
 		        coalesce(application_id, ''), coalesce(service, ''),
 		        coalesce(business_unit, ''), coalesce(environment, ''),
 		        escalation_chain, ownership_verified_at,
 		        coalesce(ownership_verified_by, ''), coalesce(ownership_model_digest, ''),
 		        ownership_reattestation_requested_at, ownership_reattestation_requested_for,
 		        coalesce(ownership_source, ''), coalesce(ownership_source_ref, ''),
-		        ownership_source_observed_at
+		        ownership_source_observed_at`
+
+const ownerByIDQuery = `SELECT ` + ownerColumns + `
 		   FROM owners WHERE tenant_id = $1 AND id = $2`
 
 func scanOwnerRecord(row pgx.Row, o *Owner) error {
@@ -379,6 +381,19 @@ func OwnerRead(tenantID, id string) TenantRead {
 func (s *Store) GetOwner(ctx context.Context, tenantID, id string) (Owner, error) {
 	var o Owner
 	err := s.tenantQueryRow(ctx, tenantID, ownerByIDQuery, []any{tenantID, id}, func(row pgx.Row) error { return scanOwnerRecord(row, &o) })
+	return o, err
+}
+
+// NamesPeople reports whether the record can name a person who answers for it: a user by address,
+// or anybody in the escalation chain. Most records of workloads name nobody.
+func (o Owner) NamesPeople() bool {
+	return o.Kind == OwnerUser || (len(o.EscalationChain) > 0 && string(o.EscalationChain) != "null" && string(o.EscalationChain) != "[]")
+}
+
+// GetOwnerTx reads one owner inside a transaction the caller holds.
+func (s *Store) GetOwnerTx(ctx context.Context, tx pgx.Tx, tenantID, id string) (Owner, error) {
+	var o Owner
+	err := scanOwnerRecord(tx.QueryRow(ctx, ownerByIDQuery, tenantID, id), &o)
 	return o, err
 }
 

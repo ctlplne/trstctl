@@ -617,6 +617,45 @@ HTTP 409 means another change won. Read and review the new setting first.
 HTTP 422 means the selected pair could not be verified. Check account
 access, address verification, allowed mail domains and current attestation.
 
+#### Who can answer
+
+An owner record that answers for something asks the people it names, once, to accept: the
+owner for the role of the responsible person, and each backup for the role of the deputy.
+It asks when you set up the first site or identity under it, when you assign a certificate or
+another asset to it, and when you name a new person in it.
+The request reads, for example, "Ana named you responsible for booking.trial.test and 2 more.
+Your deputy is Ben. Accept, or say why not." It appears under **Asked of you** on Home and
+on Alerts, and goes by personal mail when a mail channel is set up. An unanswered request
+is repeated once, after three days. Without a mail channel only the console asks, and the
+owner page says so.
+
+Only the person named can answer, and the same rule picks them as for the personal expiry
+warnings below: an active account with an address of its own, matched to the owner's address
+or to a name in the escalation chain. An administrator cannot accept for somebody else. A
+decline changes no assignment. It shows on the owner page with its reason and tells the
+person who assigned.
+
+An answer belongs to the person and their role in that owner record. Changing a backup asks
+nobody again. Making the deputy the owner asks them again, for the new role. A new
+certificate for the same owner record asks nobody. A person who leaves counts as not
+accepted until you name somebody else. Existing owner records are not asked when you upgrade;
+choose **Ask everybody who has not answered** on the owner page, or run
+`trstctl-cli owners ask`, to ask them.
+
+```bash
+trstctl-cli owners requests                       # what you were asked
+trstctl-cli owners respond "$OWNER_ID" --answer accepted
+trstctl-cli owners respond "$OWNER_ID" --answer declined --reason "My team does not run it."
+trstctl-cli owners responsibility "$OWNER_ID"     # each person's answer, and why anybody cannot be asked
+trstctl-cli owners ask                            # ask everybody who has not answered
+```
+
+The state of each person is `accepted`, `not_answered` (with the date it was asked),
+`not_asked`, `declined` (with the reason), `offboarded`, or `nobody_to_ask`. The last says
+what is missing: an address, an account with that address, a mailbox of its own, an address
+the mail settings allow, or a right (notifications read and write) to answer. The owner list
+takes `?acceptance=not_accepted`, and the console list has a filter **Not accepted yet**.
+
 #### Personal expiry email
 
 If several devices have the same hostname, find the certificate by its

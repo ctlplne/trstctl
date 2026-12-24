@@ -76,6 +76,8 @@ const (
 	EventOwnershipAssigned           = "ownership.assigned"
 	EventOwnershipExceptionGranted   = "ownership.exception.granted"
 	EventOwnershipExceptionRevoked   = "ownership.exception.revoked"
+	EventOwnershipRoleAsked          = "ownership.role_asked"
+	EventOwnershipRoleAnswered       = "ownership.role_answered"
 	// I2: an external source's reconciliation against recorded ownership. It
 	// carries BOTH halves — what was applied and what was refused — because a
 	// replay that reconstructed only the applied half would rebuild an estate
@@ -659,6 +661,44 @@ type OwnershipExceptionGranted struct {
 	GrantedBy  string    `json:"granted_by"`
 	GrantedAt  time.Time `json:"granted_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// Roles of a person in an owner record. A person answers for one role at a time.
+const (
+	OwnerRoleOwner  = "owner"
+	OwnerRoleBackup = "backup"
+)
+
+// Answers a named person can give to a request for acceptance.
+const (
+	RoleAnswerAccepted = "accepted"
+	RoleAnswerDeclined = "declined"
+)
+
+// MaxRoleAnswerReasonLength bounds the reason of a declined role.
+const MaxRoleAnswerReasonLength = 2000
+
+// OwnershipRoleAsked records that one named person was asked to accept a role in an owner
+// record. The person is held by reference, as the responder of an expiry warning is. Reminder
+// marks the second request that goes out when the first stayed unanswered.
+type OwnershipRoleAsked struct {
+	OwnerID   string `json:"owner_id"`
+	Role      string `json:"role"`
+	PersonRef string `json:"person_ref"`
+	// AskedByRef is the reference of the person who made the request, empty for a reminder.
+	AskedByRef string    `json:"asked_by_ref,omitempty"`
+	AskedAt    time.Time `json:"asked_at"`
+	Reminder   bool      `json:"reminder,omitempty"`
+}
+
+// OwnershipRoleAnswered records the answer of the named person themself.
+type OwnershipRoleAnswered struct {
+	OwnerID    string    `json:"owner_id"`
+	Role       string    `json:"role"`
+	PersonRef  string    `json:"person_ref"`
+	Answer     string    `json:"answer"`
+	Reason     string    `json:"reason,omitempty"`
+	AnsweredAt time.Time `json:"answered_at"`
 }
 
 type OwnershipExceptionRevoked struct {
@@ -6441,6 +6481,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventOwnershipAssigned:                        {1: true},
 	EventOwnershipExceptionGranted:                {1: true},
 	EventOwnershipExceptionRevoked:                {1: true},
+	EventOwnershipRoleAsked:                       {1: true},
+	EventOwnershipRoleAnswered:                    {1: true},
 	EventOwnershipReconciled:                      {1: true},
 	EventCMDBScheduleConfigured:                   {1: true},
 	EventCMDBSweepDispatched:                      {1: true},
@@ -7208,6 +7250,27 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			}
 		}
 		return nil
+	case EventOwnershipRoleAsked:
+		var pl OwnershipRoleAsked
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.OwnerID == "" || !validOwnerRole(pl.Role) || pl.PersonRef == "" || (strings.TrimSpace(pl.AskedByRef) == "" && !pl.Reminder) ||
+			pl.AskedAt.IsZero() || !pl.AskedAt.Equal(e.Time) {
+			return fmt.Errorf("projections: %s requires owner, role, person, asker (except for a reminder) and event time", e.Type)
+		}
+		return p.store.ApplyOwnerRoleAskedTx(ctx, tx, e.TenantID, pl.OwnerID, pl.Role, pl.PersonRef, pl.AskedByRef, pl.AskedAt, pl.Reminder, e.Sequence)
+	case EventOwnershipRoleAnswered:
+		var pl OwnershipRoleAnswered
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.OwnerID == "" || !validOwnerRole(pl.Role) || pl.PersonRef == "" || pl.AnsweredAt.IsZero() || !pl.AnsweredAt.Equal(e.Time) ||
+			(pl.Answer != RoleAnswerAccepted && pl.Answer != RoleAnswerDeclined) || len(pl.Reason) > MaxRoleAnswerReasonLength ||
+			(pl.Answer == RoleAnswerDeclined && strings.TrimSpace(pl.Reason) == "") {
+			return fmt.Errorf("projections: %s requires owner, role, person, answer, a reason for a decline, and event time", e.Type)
+		}
+		return p.store.ApplyOwnerRoleAnsweredTx(ctx, tx, e.TenantID, pl.OwnerID, pl.Role, pl.PersonRef, pl.Answer, pl.Reason, pl.AnsweredAt, e.Sequence)
 	case EventOwnershipExceptionGranted:
 		var pl OwnershipExceptionGranted
 		if err := decode(e, &pl); err != nil {
@@ -13626,3 +13689,5 @@ func (p *Projector) applyCBOMAssetObserved(ctx context.Context, tx pgx.Tx, e eve
 		ConfigSource: pl.ConfigSource, ProductVersion: pl.ProductVersion, Supplier: pl.Supplier, ObservedBy: pl.ObservedBy,
 	}, e.Sequence, e.Time)
 }
+
+func validOwnerRole(role string) bool { return role == OwnerRoleOwner || role == OwnerRoleBackup }

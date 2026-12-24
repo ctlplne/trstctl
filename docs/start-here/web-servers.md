@@ -26,6 +26,15 @@ pages in the order you will use them and links the full journey for each step.
 | An owner with a current attestation | **Ownership → Add owner** attests on create; from the command line, run `owners attest` after `owners create`. An owner without a current attestation is refused at the endpoint preview |
 | Your CA registered (or the built-in evaluation CA) | [Keep your existing CA](../journeys/preserve-existing-ca.md#operator-prerequisites): for ACME CAs, a DNS-01 provider configuration that covers the listener's zone |
 
+## Who answers for the certificate
+
+Name a responsible person and a deputy in the owner record, and give each an account of
+their own with an address. When you set up a site under that owner, or assign a certificate to
+it, trstctl asks both to accept, and the owner page shows who accepted, who has not answered,
+and who declined. Each person answers on Home or Alerts, or with
+`trstctl-cli owners respond "$OWNER_ID" --answer accepted`. See
+[Who can answer](../features/policy-and-governance.md#who-can-answer).
+
 ## The seven clicks
 
 1. **Discover → Sources → Add source**: a network source for the host and port

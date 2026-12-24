@@ -5,6 +5,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
+import { OwnerResponsibility } from "@/components/ownership/OwnerResponsibility";
 
 type Props = { owner: Owner; showLink?: boolean };
 type Readiness = NonNullable<Owner["expiry_readiness"]> & { access?: Owner["expiry_response_access"] };
@@ -30,6 +31,7 @@ export function OwnerExpiryCheck({ owner, showLink = false }: Props) {
       ) : (
         <p>{t("owners.expiry.restricted")}</p>
       )}
+      <OwnerResponsibility ownerID={owner.id} />
       {showLink && (
         <Link className="w-fit text-primary underline" target="_blank" rel="noopener noreferrer" to={`/owners?owner=${encodeURIComponent(owner.id)}`}>
           {t("owners.expiry.review")}

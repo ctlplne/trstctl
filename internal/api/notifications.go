@@ -1152,6 +1152,18 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := noticeResponse(r.Context(), row, views[row.ID])
+	// A personal notice keeps the owner's name and address out of its stored message, so the
+	// case shows them as the owner record has them now.
+	if response.OwnerID != "" && (response.OwnerName == "" || response.OwnerEmail == "") {
+		if owner, err := a.store.GetOwner(r.Context(), tenantID, response.OwnerID); err == nil {
+			if response.OwnerName == "" {
+				response.OwnerName = owner.Name
+			}
+			if response.OwnerEmail == "" {
+				response.OwnerEmail = owner.Email
+			}
+		}
+	}
 	include := r.URL.Query()["include_renewal_path"]
 	if len(include) > 1 || (len(include) == 1 && include[0] != "true" && include[0] != "false") {
 		a.writeError(w, errStatus(http.StatusBadRequest, "include_renewal_path must be true or false and supplied once"))

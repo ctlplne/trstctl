@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { SecretValue } from "@/components/SecretValue";
 import { translateNow as t } from "@/i18n/I18nProvider";
 import { api, type Role } from "@/lib/api";
 import { csrfHeaders, newIdempotencyKey } from "@/lib/apiTransport";
@@ -113,7 +114,7 @@ export function AdministratorInvitation() {
             {issued.summary}
           </p>
           <Field label={t("auth.invite.privateLink")} description={t("auth.invite.share")}>
-            {(control) => <Input {...control} value={issued.link} readOnly onFocus={(event) => event.target.select()} />}
+            {() => <SecretValue value={issued.link} label={t("auth.invite.privateLink")} />}
           </Field>
         </>
       ) : (

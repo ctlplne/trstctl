@@ -25,6 +25,7 @@ const (
 	bodyTransition                         // lifecycle JSON from -f or issuance from a public --csr file
 	bodyReasonFlag                         // --reason wrapped as {"reason": text}
 	bodyUncertainRelease                   // --reason, --acknowledge and --approval-request-id wrapped as an uncertain-delivery release
+	bodyRoleAnswer                         // --answer, --reason and --role wrapped as an answer to an owner record
 	bodyKeyCertificate                     // --ca, --profile, --common-name and --ttl wrapped as a code-signing key certificate request
 )
 
@@ -132,6 +133,10 @@ var coreCommandTable = []Command{
 	{Name: []string{"owners", "update"}, Method: "PUT", Path: "/api/v1/owners/{id}", Body: bodyFile, Summary: "Replace an owner"},
 	{Name: []string{"owners", "delete"}, Method: "DELETE", Path: "/api/v1/owners/{id}", Summary: "Delete an owner"},
 	{Name: []string{"owners", "attest"}, Method: "POST", Path: "/api/v1/owners/{id}/attest", Body: bodyOptionalFile, Summary: "Attest the current owner application and environment"},
+	{Name: []string{"owners", "responsibility"}, Method: "GET", Path: "/api/v1/owners/{id}/responsibility", Summary: "Show who an owner record asks to accept responsibility, each answer, and why anybody cannot be asked"},
+	{Name: []string{"owners", "respond"}, Method: "POST", Path: "/api/v1/owners/{id}/responsibility/answer", Body: bodyRoleAnswer, Summary: "Accept or decline the role an owner record gives you. Only the person it names can answer"},
+	{Name: []string{"owners", "ask"}, Method: "POST", Path: "/api/v1/ownership/responsibility/ask", Body: bodyOptionalFile, Summary: "Ask everybody an owner record names who has not answered, for one owner record or for all"},
+	{Name: []string{"owners", "requests"}, Method: "GET", Path: "/api/v1/ownership/responsibility/requests", Summary: "List what you were asked to accept and have not answered"},
 	{Name: []string{"owners", "assign"}, Method: "POST", Path: "/api/v1/ownership/assignments", Body: bodyFile, Summary: "Assign one accountable owner to 1-100 NHI inventory records with an attributed reason. Name a certificate by its ID or as certificate/<id>"},
 	{Name: []string{"owners", "exceptions", "list"}, Method: "GET", Path: "/api/v1/identities/{id}/ownership-exceptions", Query: []string{"limit", "cursor"}, Summary: "List temporary ownership-readiness exceptions for an identity"},
 	{Name: []string{"owners", "exceptions", "grant"}, Method: "POST", Path: "/api/v1/identities/{id}/ownership-exceptions", Body: bodyFile, Summary: "Grant a reasoned, attributed, expiring ownership-readiness exception"},

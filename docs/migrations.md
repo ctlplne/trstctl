@@ -588,6 +588,14 @@ Its bounded IDs and non-negative sequence constraints reject malformed projectio
 rows, and deleting an otherwise-unreferenced owner removes only this current
 override; immutable history remains in the event log.
 
+Migration 0668 adds `ownership_role_answers`, the tenant-RLS current projection of the
+answers of the people an owner record names. Each row holds the owner record, the role (owner
+or backup), a person reference, the state (asked, accepted or declined), when it was asked
+and answered, and the reason of a decline. The immutable `ownership.role_asked` and
+`ownership.role_answered` events keep every request and answer. Rows are not created for
+owner records that exist at the upgrade: nobody is asked until an administrator chooses
+**Ask everybody who has not answered**.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

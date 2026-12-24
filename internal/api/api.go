@@ -245,6 +245,7 @@ type API struct {
 	cmdbExports                        CMDBCertificateExports
 	notificationOutbox                 *orchestrator.Outbox
 	expiryOwners                       func() *notify.ExpiryOwners
+	contactResolver                    func() *notify.ExpiryOwners
 	outboxCircuits                     func() []orchestrator.CircuitSnapshot
 	bulkheadStats                      func() []bulkhead.Stats
 	upgradePreflight                   func(context.Context) (any, error)
@@ -452,6 +453,7 @@ type config struct {
 	cmdbExports                CMDBCertificateExports
 	notificationOutbox         *orchestrator.Outbox
 	expiryOwners               func() *notify.ExpiryOwners
+	contactResolver            func() *notify.ExpiryOwners
 	outboxCircuits             func() []orchestrator.CircuitSnapshot
 	bulkheadStats              func() []bulkhead.Stats
 	upgradePreflight           func(context.Context) (any, error)
@@ -814,6 +816,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		cmdbExports:                 cfg.cmdbExports,
 		notificationOutbox:          cfg.notificationOutbox,
 		expiryOwners:                cfg.expiryOwners,
+		contactResolver:             cfg.contactResolver,
 		outboxCircuits:              cfg.outboxCircuits,
 		bulkheadStats:               cfg.bulkheadStats,
 		upgradePreflight:            cfg.upgradePreflight,
@@ -1499,7 +1502,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/capabilities", opID: "listCapabilities", summary: "List the current caller's sanitized product capability, runtime, and RBAC posture", handler: a.listCapabilities, resSchema: "CapabilityView", successCode: "200", perm: authz.CapabilitiesRead},
 
 		{method: "POST", path: "/api/v1/owners", opID: "createOwner", summary: "Create an owner", handler: a.createOwner, reqSchema: "OwnerRequest", resSchema: "Owner", successCode: "201", mutation: true, perm: authz.OwnersWrite},
-		{method: "GET", path: "/api/v1/owners", opID: "listOwners", summary: "List owners", handler: a.listOwners, query: wholePage, resSchema: "OwnerList", successCode: "200", perm: authz.OwnersRead},
+		{method: "GET", path: "/api/v1/owners", opID: "listOwners", summary: "List owners; acceptance=not_accepted keeps those whose responsible person has not accepted", handler: a.listOwners, query: append([]param{{name: "acceptance", typ: "string", desc: "not_accepted: only the owner records whose responsible person has not accepted (not asked yet, not answered, declined or left)"}}, wholePage...), resSchema: "OwnerList", successCode: "200", perm: authz.OwnersRead},
 		{method: "GET", path: "/api/v1/owners/{id}", opID: "getOwner", summary: "Get an owner", handler: a.getOwner, pathParams: idPath, resSchema: "Owner", successCode: "200", perm: authz.OwnersRead},
 		{method: "PUT", path: "/api/v1/owners/{id}", opID: "updateOwner", summary: "Replace an owner", handler: a.updateOwner, pathParams: idPath, reqSchema: "OwnerRequest", resSchema: "Owner", successCode: "200", mutation: true, perm: authz.OwnersWrite},
 		{method: "DELETE", path: "/api/v1/owners/{id}", opID: "deleteOwner", summary: "Delete an owner", handler: a.deleteOwner, pathParams: idPath, successCode: "204", mutation: true, perm: authz.OwnersWrite},

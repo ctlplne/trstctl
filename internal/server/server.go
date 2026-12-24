@@ -2338,6 +2338,12 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 			}
 			return s.notifications.ExpiryOwners()
 		}),
+		api.WithContactResolver(func() *notify.ExpiryOwners {
+			if s.notifications == nil {
+				return notify.NewContactResolver(s.store, nil)
+			}
+			return s.notifications.ContactResolver(s.store)
+		}),
 		api.WithServiceNowBindings(d.ServiceNowBindings...),
 		api.WithOutboundEnvCredentialBindings(s.outboundCredentials),
 		api.WithACMEDNS01CAAResolver(acme.DefaultCAAResolver()),
@@ -5122,6 +5128,9 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("ownership reattestation: %w", err))
 	}
+	if _, err := s.runOwnerRoleRemindersOnce(ctx, now); err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("ownership acceptance reminders: %w", err))
+	}
 	s.runRiskAcceptanceExpiryOnce(ctx, now)
 	s.runProfilePostureOnce(ctx)
 	s.runPKISecretInventoryRecoveryOnce(ctx)
@@ -5317,6 +5326,43 @@ func (s *Server) runOwnershipReattestationOnce(ctx context.Context) (int, error)
 		}
 	}
 	return queued, errors.Join(errs...)
+}
+
+// runOwnerRoleRemindersOnce repeats, once, each request to accept a role in an owner record
+// that nobody answered for three days. Each tenant page is capped; the reminder is recorded in
+// the same transaction that queues it, so a second leader asks nobody twice.
+func (s *Server) runOwnerRoleRemindersOnce(ctx context.Context, now time.Time) (int, error) {
+	if s.store == nil || s.orch == nil || s.outbox == nil {
+		return 0, nil
+	}
+	tenants, err := s.store.TenantsWithUnansweredRoles(ctx, now.Add(-orchestrator.OwnerRoleReminderAfter))
+	if err != nil {
+		return 0, err
+	}
+	resolver := notify.NewContactResolver(s.store, nil)
+	if s.notifications != nil {
+		resolver = s.notifications.ContactResolver(s.store)
+	}
+	reminded := 0
+	var errs []error
+	for _, tenantID := range tenants {
+		ready, err := s.lifecycleTenantReady(ctx, tenantID, "ownership acceptance reminders")
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !ready {
+			continue
+		}
+		n, err := s.orch.RemindOwnerRoles(ctx, tenantID, now, resolver)
+		reminded += n
+		if err != nil {
+			if tenantErr := s.lifecycleTenantError("ownership acceptance reminders", tenantID, err); tenantErr != nil {
+				errs = append(errs, tenantErr)
+			}
+		}
+	}
+	return reminded, errors.Join(errs...)
 }
 
 // runCAHorizonAlertsOnce sweeps every tenant's CA authorities for year-scale

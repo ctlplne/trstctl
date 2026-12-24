@@ -136,6 +136,8 @@ var projectionEventConstants = map[string]string{
 	projections.EventOwnerReattestationRequested:              "EventOwnerReattestationRequested",
 	projections.EventOwnershipExceptionGranted:                "EventOwnershipExceptionGranted",
 	projections.EventOwnershipExceptionRevoked:                "EventOwnershipExceptionRevoked",
+	projections.EventOwnershipRoleAsked:                       "EventOwnershipRoleAsked",
+	projections.EventOwnershipRoleAnswered:                    "EventOwnershipRoleAnswered",
 	projections.EventTenantMemberUpserted:                     "EventTenantMemberUpserted",
 	projections.EventTenantMemberOffboarded:                   "EventTenantMemberOffboarded",
 	projections.EventAPITokenCreated:                          "EventAPITokenCreated",

@@ -746,6 +746,13 @@ when assigning the certificate. The address is recorded only when the person acc
 so an unused invitation leaves none behind.
 Use the dedicated enrollment flows for automation identities.
 
+When you name this person as an owner, or as a backup of an owner record that answers for
+something, trstctl asks them once to accept. They see the request on Home and on Alerts,
+with their deputy, and answer **Accept** or **Decline** with a reason. They need the
+notifications read and write rights to answer; the owner page says when an account lacks
+them. [Who can answer](features/policy-and-governance.md#who-can-answer) has the rules and
+the commands.
+
 When a local user leaves, offboard them under **People and roles**: their
 sessions, API tokens, passkeys and passphrase stop working at once. If they come
 back, invite them again under the same user name; they choose a new passphrase,

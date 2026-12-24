@@ -253,7 +253,7 @@ func (e *ExpiryOwners) eligibleContactsTx(ctx context.Context, tx pgx.Tx, tenant
 	seen := make(map[string]bool, len(contacts))
 	selected := make([]store.ExpiryContact, 0, len(contacts))
 	for _, c := range contacts {
-		if seen[c.Subject] || !e.accepts(c.Email) {
+		if seen[c.Subject] || (e.accepts != nil && !e.accepts(c.Email)) {
 			continue
 		}
 		seen[c.Subject] = true

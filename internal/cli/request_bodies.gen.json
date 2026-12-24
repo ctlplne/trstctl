@@ -7382,6 +7382,33 @@
    }
   ]
  },
+ "POST /api/v1/owners/{id}/responsibility/answer": {
+  "schema": "OwnerRoleAnswerRequest",
+  "fields": [
+   {
+    "name": "answer",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "accepted",
+     "declined"
+    ]
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "Required to decline"
+   },
+   {
+    "name": "role",
+    "type": "string",
+    "enum": [
+     "owner",
+     "backup"
+    ]
+   }
+  ]
+ },
  "POST /api/v1/ownership/assignments": {
   "schema": "OwnershipAssignmentRequest",
   "fields": [
@@ -7399,6 +7426,15 @@
     "name": "reason",
     "type": "string",
     "required": true
+   }
+  ]
+ },
+ "POST /api/v1/ownership/responsibility/ask": {
+  "schema": "OwnerRoleAskRequest",
+  "fields": [
+   {
+    "name": "owner_id",
+    "type": "string (uuid)"
    }
   ]
  },

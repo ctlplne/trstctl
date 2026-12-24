@@ -93,7 +93,7 @@ func mcpNoticeKind(kind string) string {
 		notify.KindApprovalRequest, notify.KindEmergencyAccess, notify.KindEmergencyRespondersChanged,
 		notify.KindEndpointVerificationFailed, notify.KindEndpointUnreachable, notify.KindCAHorizon,
 		notify.KindCAValidityCompression, notify.KindRevocationHealth, notify.KindOwnershipReattestation,
-		notify.KindOwnershipHandoff, notify.KindComplianceReportReady, notify.KindRestoreDrillFailed,
+		notify.KindOwnershipHandoff, notify.KindOwnershipRoleRequest, notify.KindComplianceReportReady, notify.KindRestoreDrillFailed,
 		notify.KindRestoreDrillSkipped, notify.KindRestoreDrillObjective, notify.KindUrgentRisk,
 		notify.KindSessionRiskAlert, notify.KindRecordingIncomplete, notify.KindCheckoutRotationBlocked,
 		notify.KindSessionAccountRotationBlocked, notify.KindHoneyTokenTriggered, notify.KindHoneyTokenWatchGap,

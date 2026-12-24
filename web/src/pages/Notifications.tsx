@@ -23,6 +23,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { OwnerRoleRequests } from "@/components/ownership/OwnerRoleRequests";
 import type { MessageKey } from "@/i18n/messages";
 import {
   api,
@@ -587,6 +588,7 @@ export function Notifications() {
           </Button>
         }
       />
+      <OwnerRoleRequests />
 
       {fromMail && !selectedDetail ? (
         reference && detailQuery.loading ? (
@@ -1532,8 +1534,9 @@ function TestReceipt({ result }: { result: NotificationChannelTest }) {
   function description() {
     if (read.error || (!read.loading && !exact)) return t("notifications.test.unknown");
     if (row?.last_error === "notification_test_destination_changed") return t("notifications.failure.changedHelp");
-    if (row?.status === "dead") return t("notifications.test.failed");
-    if (row?.last_error) return t("notifications.test.retrying");
+    const why = mailFailureKey(row?.last_error);
+    if (row?.status === "dead") return why ? t("notifications.test.failedWhy", { reason: t(why) }) : t("notifications.test.failed");
+    if (row?.last_error) return why ? t("notifications.test.retryingWhy", { reason: t(why) }) : t("notifications.test.retrying");
     if (row?.status === "sent" || row?.status === "read") {
       return receipt
         ? t("notifications.test.accepted", { channel: result.channel_id, time: formatDateTime(receipt.delivered_at) })

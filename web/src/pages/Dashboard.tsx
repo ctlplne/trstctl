@@ -1,3 +1,4 @@
+import { OwnerRoleRequests } from "@/components/ownership/OwnerRoleRequests";
 import { useState, type ReactNode } from "react";
 import { countAcrossPages, countPhrase, countTile, type Counted } from "@/lib/countAcrossPages";
 import { Link } from "react-router-dom";
@@ -549,6 +550,7 @@ function DashboardOverview() {
           ) : null
         }
       />
+      <OwnerRoleRequests />
 
       <OfflineHostLines />
       <WarningsReminder />

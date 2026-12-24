@@ -66,6 +66,7 @@ func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
+		a.askNamedPeople(ctx, tenantID, req.OwnerID)
 		return http.StatusOK, ownershipAssignmentResponse{
 			OwnerID: assignment.OwnerID, Assigned: assignment.InventoryIDs,
 			AssignedBy: assignment.AssignedBy, AssignedAt: assignment.AssignedAt,

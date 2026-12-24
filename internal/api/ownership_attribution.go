@@ -44,12 +44,14 @@ type ownershipAttributionResponse struct {
 }
 
 type ownershipAttributionItem struct {
-	ID                  string                     `json:"id"`
-	TenantID            string                     `json:"tenant_id"`
-	Kind                string                     `json:"kind"`
-	Source              string                     `json:"source"`
-	DisplayName         string                     `json:"display_name"`
-	Ref                 string                     `json:"ref,omitempty"`
+	ID          string `json:"id"`
+	TenantID    string `json:"tenant_id"`
+	Kind        string `json:"kind"`
+	Source      string `json:"source"`
+	DisplayName string `json:"display_name"`
+	Ref         string `json:"ref,omitempty"`
+	// Fingerprint ties the records that describe one certificate, wherever it was found.
+	Fingerprint         string                     `json:"fingerprint,omitempty"`
 	Owner               *ownershipAttributionOwner `json:"owner,omitempty"`
 	AttributionStatus   string                     `json:"attribution_status"`
 	AttributionSource   string                     `json:"attribution_source"`
@@ -169,6 +171,7 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 			Source:              inv.Source,
 			DisplayName:         inv.DisplayName,
 			Ref:                 inv.Ref,
+			Fingerprint:         inv.Fingerprint,
 			Owner:               owner,
 			AttributionStatus:   status,
 			AttributionSource:   source,

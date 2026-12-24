@@ -3393,6 +3393,7 @@ export interface Certificate {
   needs_action?: boolean;
   not_after?: string;
   not_before?: string;
+  owner_acceptance?: "accepted" | "not_answered" | "declined" | "offboarded" | "not_asked";
   owner_change?: string;
   owner_id?: string;
   owner_kept?: string;
@@ -9346,6 +9347,7 @@ export interface OutboxReconciliationConflictList {
 }
 
 export interface Owner {
+  acceptance?: "accepted" | "not_answered" | "declined" | "offboarded" | "not_asked";
   application_id?: string;
   business_unit?: string;
   created_at?: string;
@@ -9459,6 +9461,59 @@ export interface OwnerRequest {
   service?: string;
 }
 
+export interface OwnerResponsibility {
+  asset_names?: string[];
+  assets: number;
+  mail: "mail" | "console_only";
+  owner_id: string;
+  people: ({ answered_at?: string; display_name?: string; mine?: boolean; missing_rights?: string[]; name: string; problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer"; reason?: string; repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights"; role: "owner" | "backup"; since?: string; state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked" })[];
+  state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+}
+
+export interface OwnerRoleAnswerRequest {
+  answer: "accepted" | "declined";
+  reason?: string;
+  role?: "owner" | "backup";
+}
+
+export interface OwnerRoleAnswerResult {
+  asset_names?: string[];
+  assets: number;
+  assigned_by?: string;
+  mail: "mail" | "console_only";
+  owner_id: string;
+  people: ({ answered_at?: string; display_name?: string; mine?: boolean; missing_rights?: string[]; name: string; problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer"; reason?: string; repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights"; role: "owner" | "backup"; since?: string; state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked" })[];
+  state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+  told: boolean;
+}
+
+export interface OwnerRoleAskRequest {
+  owner_id?: string;
+}
+
+export interface OwnerRoleAskResult {
+  asked: number;
+  owners: number;
+}
+
+export interface OwnerRolePerson {
+  answered_at?: string;
+  display_name?: string;
+  mine?: boolean;
+  missing_rights?: string[];
+  name: string;
+  problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer";
+  reason?: string;
+  repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights";
+  role: "owner" | "backup";
+  since?: string;
+  state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+}
+
+export interface OwnerRoleRequestList {
+  items: ({ asset_names?: string[]; assets: number; assigned_by?: string; other?: string; owner_id: string; owner_name: string; role: "owner" | "backup"; since: string })[];
+}
+
 export interface OwnershipAssignmentRequest {
   inventory_ids: string[];
   owner_id: string;
@@ -9492,6 +9547,7 @@ export interface OwnershipAttributionItem {
   created_at: string;
   discovered_at?: string;
   display_name: string;
+  fingerprint?: string;
   id: string;
   kind: string;
   owner?: OwnershipAttributionOwner;

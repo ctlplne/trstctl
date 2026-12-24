@@ -223,6 +223,7 @@ var TenantScopedTables = []string{
 	"certificates",
 	"certificate_metadata_watermarks", "certificate_metadata_receipts",
 	"identity_transitions",
+	"ownership_role_answers",
 	"ownership_readiness_exceptions",
 	"identities",
 	"ca_ceremony_approvals",

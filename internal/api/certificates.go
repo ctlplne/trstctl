@@ -41,14 +41,16 @@ type certificateResponse struct {
 	// leaf in cert-manager status, not a claim that a Secret or listener serves it.
 	KubernetesProvenance []store.KubernetesCertificateProvenance `json:"kubernetes_provenance,omitempty"`
 
-	TenantID     string   `json:"tenant_id"`
-	OwnerID      *string  `json:"owner_id,omitempty"`
-	Subject      string   `json:"subject"`
-	SANs         []string `json:"sans"`
-	Issuer       string   `json:"issuer"`
-	Serial       string   `json:"serial"`
-	Fingerprint  string   `json:"fingerprint"`
-	KeyAlgorithm string   `json:"key_algorithm"`
+	TenantID string  `json:"tenant_id"`
+	OwnerID  *string `json:"owner_id,omitempty"`
+	// OwnerAcceptance is whether the owner record's responsible person accepted.
+	OwnerAcceptance string   `json:"owner_acceptance,omitempty"`
+	Subject         string   `json:"subject"`
+	SANs            []string `json:"sans"`
+	Issuer          string   `json:"issuer"`
+	Serial          string   `json:"serial"`
+	Fingerprint     string   `json:"fingerprint"`
+	KeyAlgorithm    string   `json:"key_algorithm"`
 	// KeyBits is the public key size and SignatureAlgorithm the issuer's; both are omitted when unknown.
 	KeyBits            int        `json:"key_bits,omitempty"`
 	SignatureAlgorithm string     `json:"signature_algorithm,omitempty"`
@@ -715,6 +717,14 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 	}
 	response.RevocationPending = pending[c.Fingerprint]
 	response.IdentityIDs = bindings[c.ID]
+	if c.OwnerID != nil {
+		acceptance, err := a.ownerAcceptance(r.Context(), tenantID, []string{*c.OwnerID})
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		response.OwnerAcceptance = acceptance[*c.OwnerID]
+	}
 	one := []certificateResponse{response}
 	if err := a.addRenewalFacts(r.Context(), tenantID, []store.Certificate{c}, one, time.Now()); err != nil {
 		a.writeError(w, err)
@@ -890,12 +900,26 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	ownerIDs := make([]string, 0, len(certs))
+	for _, c := range certs {
+		if c.OwnerID != nil {
+			ownerIDs = append(ownerIDs, *c.OwnerID)
+		}
+	}
+	acceptance, err := a.ownerAcceptance(r.Context(), tenantID, ownerIDs)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	asOf := time.Now()
 	for _, c := range certs {
 		recordMCPPublicSerial(r, c)
 		response := toCertificateResponseAt(c, asOf)
 		response.RevocationPending = pending[c.Fingerprint]
 		response.IdentityIDs = bindings[c.ID]
+		if c.OwnerID != nil {
+			response.OwnerAcceptance = acceptance[*c.OwnerID]
+		}
 		if c.IssuanceEventID != "" {
 			response.KubernetesProvenance = provenance[c.Fingerprint]
 		}

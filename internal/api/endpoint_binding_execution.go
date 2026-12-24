@@ -174,6 +174,7 @@ func (a *API) createEndpointBinding(w http.ResponseWriter, r *http.Request) {
 		} else if snapshot.Preview.ReplacedIdentity == nil {
 			return 0, nil, errStatus(http.StatusConflict, "prepared identity already advanced without this enrollment receipt; inspect its issuance history")
 		}
+		a.askNamedPeople(ctx, tenantID, req.OwnerID)
 		// EnsureEndpointReplacement validates the complete original and exact
 		// reviewed successor binding. An already-accepted successor is read
 		// here; no approval is reused and no issuance is queued again.

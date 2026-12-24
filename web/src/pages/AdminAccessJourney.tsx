@@ -1,3 +1,4 @@
+import { SecretValue } from "@/components/SecretValue";
 import { DesktopReplay } from "@/components/access/DesktopReplay";
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The four named overflow evidence regions must accept keyboard focus so users can scroll them; Route 040 axe tests enforce the resulting behavior. */
 import { OpenTerminals } from "@/components/access/OpenTerminals";
@@ -1621,7 +1622,7 @@ function AccessWorkspace() {
               <p className="text-sm">
                 {t("admin.access.keyId")} <code className="break-all">{revealedToken.id}</code>
               </p>
-              <code className="break-all rounded-control border border-status-warning/40 bg-status-warning/10 p-3 text-xs">{revealedToken.token}</code>
+              <SecretValue value={revealedToken.token} label={t("admin.access.createAccessKey")} />
               <div className="flex justify-end">
                 <Button type="button" variant="outline" onClick={closeAccessKeyDialog}>
                   {translateNow("source.close.7d9eb7acb1")}

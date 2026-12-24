@@ -266,10 +266,13 @@ it("offers human roles, retries the same selection and names the granted role wi
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ role: "auditor", username: "new.member", invitation_id: "grant", code: CODE })));
   await user.click(create);
   const link = await screen.findByLabelText("Private invitation link");
+  expect(link).toHaveTextContent("Hidden until you choose Show or Copy");
+  expect(link).not.toHaveTextContent(CODE);
+  await user.click(screen.getByRole("button", { name: "Show" }));
   expect(key(2)).not.toBe(key(1));
   expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({ username: "new.member", role: "auditor" });
   expect(screen.getByText("new.member will join as Auditor.")).toBeVisible();
-  expect((link as HTMLInputElement).value).not.toContain("role=");
+  expect(link.textContent).not.toContain("role=");
   await user.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByLabelText("Private invitation link")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Invite a local user" }));
@@ -318,7 +321,9 @@ it("invites someone to one of the workspace's own roles with a contact email", a
     new Response(JSON.stringify({ role: "expiry-responder", username: "pat.jones", email: "pat@example.test", invitation_id: "grant", code: CODE })),
   );
   await user.click(screen.getByRole("button", { name: "Create invitation link" }));
-  const link = new URL(((await screen.findByLabelText("Private invitation link")) as HTMLInputElement).value);
+  const hidden = await screen.findByLabelText("Private invitation link");
+  await user.click(screen.getByRole("button", { name: "Show" }));
+  const link = new URL(hidden.textContent ?? "");
   expect(new URLSearchParams(link.hash.slice(1)).get("email")).toBe("pat@example.test");
   expect(link.search).toBe("");
   expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ username: "pat.jones", role: "expiry-responder", email: "pat@example.test" });
