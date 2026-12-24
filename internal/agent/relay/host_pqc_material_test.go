@@ -32,6 +32,10 @@ func pqcHostTarget(t *testing.T) (connector.LocalOpsConfig, DeployIntent, string
 	if err != nil {
 		t.Skip("no command that does nothing")
 	}
+	// Some systems make it a link, which a host profile refuses.
+	if command, err = filepath.EvalSymlinks(command); err != nil {
+		t.Fatal(err)
+	}
 	data, err := json.Marshal(map[string]any{"allowed_roots": []string{root},
 		"actions": []map[string]any{{"logical_name": "nginx", "command": command, "pass_args": true}}})
 	if err != nil {
