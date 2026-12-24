@@ -394,6 +394,27 @@ describe("dedicated approvals inbox", () => {
     expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
   });
 
+  it("counts the certificate requests waiting on the server, not the ones in the newest page", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [
+        {
+          id: "only-one",
+          tenant_id: "t1",
+          subject: "a.test",
+          requester: "someone",
+          status: "requested",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+      open: 300,
+      total: 450,
+      guidance: "",
+    });
+    renderAt("/approvals");
+    expect(await screen.findByText("300 requests are waiting for a decision")).toBeVisible();
+  });
+
   it("surfaces a failed signing attempt even when no reviewer decision is pending", async () => {
     apiMock.issuanceRequests.mockResolvedValue({
       items: [

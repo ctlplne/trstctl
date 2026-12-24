@@ -1,4 +1,5 @@
 import { hasAnyPermission, hasPermission } from "@/lib/access";
+import { countAcrossPages, countPhrase } from "@/lib/countAcrossPages";
 import { permissionAnyForPath } from "@/lib/navigation";
 import { useAuth } from "@/auth/AuthProvider";
 import type { ReactNode } from "react";
@@ -55,6 +56,9 @@ function ownerLabel(owner: EffectiveOwner, t: ReturnType<typeof useTranslation>[
  * tenant-scoped read models; it does not invent another risk, owner, alert, or
  * worker authority. The linked pages remain the places where operators mutate
  * each system and inspect exact evidence. */
+const openIncident = (row: { status: string }) => row.status !== "completed" && row.status !== "rolled_back";
+const isDead = (row: { status: string }) => row.status === "dead";
+
 export function TrustOperations() {
   const { t } = useTranslation();
   const { user, loading: accountLoading } = useAuth();
@@ -77,14 +81,18 @@ export function TrustOperations() {
   });
   const urgent = (can.risk ? (risks.data?.priorities ?? []) : []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
   const listed = urgent.flatMap((row) => [row.credential_id, row.subject]).sort();
-  const incidents = useApiQuery(["incident-executions", { limit: 100 }], () => api.incidentExecutions({ limit: 100 }), {
+  const incidents = useApiQuery(["incident-executions", "open-count"], () => countAcrossPages(api.incidentExecutions, openIncident), {
     enabled: can.incidents && !incidentList.checking && incidentList.runnable,
     live: { intervalMs: 30_000 },
   });
-  const notifications = useApiQuery(["notifications", { limit: 100 }], () => api.notifications({ limit: 100 }), {
-    enabled: can.notifications,
-    live: { intervalMs: 30_000 },
-  });
+  const notifications = useApiQuery(
+    ["notifications", "dead-count"],
+    () => countAcrossPages((options) => api.notifications({ ...options, status: "dead" }), isDead),
+    {
+      enabled: can.notifications,
+      live: { intervalMs: 30_000 },
+    },
+  );
   const channels = useApiQuery(["notification-channels"], api.notificationChannels, { enabled: can.notifications, live: { intervalMs: 60_000 } });
   const policies = useApiQuery(["notification-routing-policies"], api.notificationRoutingPolicies, {
     enabled: can.notifications,
@@ -98,10 +106,14 @@ export function TrustOperations() {
   );
   const workers = useApiQuery(["operations", "bulkheads"], api.bulkheadStats, { enabled: can.access, live: { intervalMs: 30_000 } });
   const audit = useApiQuery(["audit-events", { limit: 1 }], () => api.auditEvents({ limit: 1 }), { enabled: can.audit, live: { intervalMs: 60_000 } });
-  const connectors = useApiQuery(["connector-deliveries", { limit: 100 }], () => api.connectorDeliveries({ limit: 100 }), {
-    enabled: can.connectors,
-    live: { intervalMs: 30_000 },
-  });
+  const connectors = useApiQuery(
+    ["connector-deliveries", "failure-count"],
+    async () => ({ count: (await api.connectorDeliveries({ limit: 1, attention: true })).failed ?? 0, more: false }),
+    {
+      enabled: can.connectors,
+      live: { intervalMs: 30_000 },
+    },
+  );
   const agentJobs = useApiQuery(["agent-job-posture"], api.agentJobPosture, { enabled: can.access, live: { intervalMs: 30_000 } });
   const system = useApiQuery(["platform-system"], api.platformSystem, { enabled: can.access, live: { intervalMs: 60_000 } });
 
@@ -121,14 +133,16 @@ export function TrustOperations() {
   const loading = accountLoading || (can.incidents && incidentList.checking) || sources.some((source) => source?.loading);
   const incidentsUnavailable = can.incidents && (!incidentList.runnable || incidents.error !== null);
   const sourceUnavailable = incidentsUnavailable || sources.some((source) => source?.error);
-  const openIncidents = (incidents.data?.items ?? []).filter((row) => row.status !== "completed" && row.status !== "rolled_back").length;
-  const deadDeliveries = (notifications.data?.items ?? []).filter((row) => row.status === "dead").length;
+  const openIncidents = incidents.data?.count ?? 0;
+  const openIncidentsText = countPhrase(incidents.data ?? { count: 0, more: false });
+  const deadDeliveries = notifications.data?.count ?? 0;
+  const deadDeliveriesText = countPhrase(notifications.data ?? { count: 0, more: false });
   const ownerGaps = summaryCount(ownership.data?.summary, "orphaned");
   const readyChannels = (channels.data?.items ?? []).filter(readyChannel).length;
   const routingReady = readyChannels > 0 && (policies.data?.items ?? []).length > 0;
   const workerHealthy = Boolean(workers.data?.served) && (workers.data?.pools ?? []).every((pool) => pool.rejected === 0 && pool.panicked === 0);
-  const connectorFailureStates = new Set(["failed", "verify_failed", "rollback_refused", "rollback_failed", "dry_run_blocked"]);
-  const connectorFailures = (connectors.data?.items ?? []).filter((delivery) => connectorFailureStates.has(delivery.status)).length;
+  const connectorFailures = connectors.data?.count ?? 0;
+  const connectorFailuresText = countPhrase(connectors.data ?? { count: 0, more: false });
   const waitingAgentJobs = (agentJobs.data?.queues ?? []).reduce((sum, queue) => sum + queue.pending, 0);
   const agentHealthy = Boolean(agentJobs.data?.served) && waitingAgentJobs === 0 && (agentJobs.data?.receipts?.rejected ?? 0) === 0;
   const systemDependencies = system.data?.dependencies ?? [];
@@ -249,7 +263,9 @@ export function TrustOperations() {
                   label={
                     incidentsUnavailable
                       ? t("trustOperations.incidents.unavailable")
-                      : t(openIncidents === 1 ? "trustOperations.incidents.one" : "trustOperations.incidents.many", { count: String(openIncidents) })
+                      : t(openIncidents === 1 && !incidents.data?.more ? "trustOperations.incidents.one" : "trustOperations.incidents.many", {
+                          count: openIncidentsText,
+                        })
                   }
                   urgent={incidentsUnavailable || openIncidents > 0}
                 />
@@ -273,7 +289,9 @@ export function TrustOperations() {
                   label={
                     notifications.error
                       ? t("trustOperations.alerts.unavailable")
-                      : t(deadDeliveries === 1 ? "trustOperations.alerts.one" : "trustOperations.alerts.many", { count: String(deadDeliveries) })
+                      : t(deadDeliveries === 1 && !notifications.data?.more ? "trustOperations.alerts.one" : "trustOperations.alerts.many", {
+                          count: deadDeliveriesText,
+                        })
                   }
                   urgent={notifications.error !== null || deadDeliveries > 0}
                 />
@@ -297,7 +315,9 @@ export function TrustOperations() {
                   label={
                     connectors.error
                       ? t("trustOperations.connectors.unavailable")
-                      : t(connectorFailures === 1 ? "trustOperations.connectors.one" : "trustOperations.connectors.many", { count: String(connectorFailures) })
+                      : t(connectorFailures === 1 && !connectors.data?.more ? "trustOperations.connectors.one" : "trustOperations.connectors.many", {
+                          count: connectorFailuresText,
+                        })
                   }
                   urgent={connectors.error !== null || connectorFailures > 0}
                 />

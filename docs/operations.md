@@ -66,6 +66,16 @@ the console does not choose the latest run as a substitute. The run detail refre
 every ten seconds while visible. A failed read displays an error and labels any
 previous result as the last successful read, rather than proof of current status.
 
+`GET /api/v1/lifecycle/rotation-runs?attention=true` and
+`GET /api/v1/connectors/deliveries?attention=true` answer what needs somebody now:
+the newest run of each identity (or the newest receipt of each identity, connector,
+target and destination) when it failed or is still queued or running. A failure that
+a later run or receipt repaired is history and is not listed. A first page (no
+`cursor`) also returns `total` (every such record) and `failed`. These lists take no
+`identity_id` or `idempotency_key`; the CLI flag is `--attention true`. Operations and
+Workloads use these two answers, so "no failed or waiting jobs" rests on the counts and
+not on one page of history.
+
 Alerts opens with the newest 100 notifications. Use **Older alerts** and
 **Newer alerts** to page through history, or **Latest alerts** to return to the
 current page. Counts and filters describe the displayed page, not the entire

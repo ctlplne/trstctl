@@ -4204,6 +4204,7 @@ CBOMInventory = TypedDict(
 CBOMMigrationProgress = TypedDict(
     'CBOMMigrationProgress',
     {
+        'needs_attention_assets': int,
         'out_of_policy_assets': int,
         'percent_migrated': float,
         'post_quantum_ready_assets': int,
@@ -5307,6 +5308,7 @@ CodeSigningIdentity = TypedDict(
 CodeSigningIdentityList = TypedDict(
     'CodeSigningIdentityList',
     {
+        'failed_count': int,
         'items': list[dict[str, Any]],
         'not_published_count': int,
         'total': int,
@@ -5704,8 +5706,10 @@ ConnectorDelivery = TypedDict(
 ConnectorDeliveryList = TypedDict(
     'ConnectorDeliveryList',
     {
+        'failed': int,
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'total': int,
     },
     total=False,
 )
@@ -6587,6 +6591,7 @@ DiscoveryFindingList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'totals': dict[str, Any],
     },
     total=False,
 )
@@ -6610,6 +6615,18 @@ DiscoveryFindingSecretMoveRequest = TypedDict(
         'history_residue': list[dict[str, Any]],
         'secret_name': str,
         'secret_version': int,
+    },
+    total=False,
+)
+
+DiscoveryFindingTotals = TypedDict(
+    'DiscoveryFindingTotals',
+    {
+        'drift': int,
+        'findings': int,
+        'high_risk': int,
+        'kinds': int,
+        'unmanaged': int,
     },
     total=False,
 )
@@ -9310,6 +9327,7 @@ IssuanceRequestList = TypedDict(
         'guidance': str,
         'items': list[dict[str, Any]],
         'open': int,
+        'total': int,
     },
     total=False,
 )
@@ -11123,6 +11141,7 @@ MigrationRunList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'summary': dict[str, Any],
     },
     total=False,
 )
@@ -16656,8 +16675,10 @@ RotationRun = TypedDict(
 RotationRunList = TypedDict(
     'RotationRunList',
     {
+        'failed': int,
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'total': int,
     },
     total=False,
 )

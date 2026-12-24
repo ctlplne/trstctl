@@ -1509,6 +1509,11 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
+	wantTotals, err := discoveryTotalsRequested(r)
+	if err != nil {
+		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		return
+	}
 	rows, err := a.store.ListDiscoveryFindingsFiltered(r.Context(), tenantID, filter, after, limit)
 	if err != nil {
 		a.writeError(w, err)
@@ -1530,7 +1535,49 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 	if len(rows) == limit {
 		next = encodeFindingCursor(filter.Order, rows[len(rows)-1].ID)
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+	out := discoveryFindingListResponse{Items: items, NextCursor: next}
+	if wantTotals {
+		totals, err := a.store.DiscoveryFindingTotals(r.Context(), tenantID, filter)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		out.Totals = &discoveryFindingTotalsResponse{
+			Findings: totals.Findings, Unmanaged: totals.Unmanaged, HighRisk: totals.HighRisk, Kinds: totals.Kinds, Drift: totals.Drift,
+		}
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
+// discoveryFindingTotalsResponse counts every finding the list's filters
+// match, whatever page the reader is on.
+type discoveryFindingTotalsResponse struct {
+	Findings  int `json:"findings"`
+	Unmanaged int `json:"unmanaged"`
+	HighRisk  int `json:"high_risk"`
+	Kinds     int `json:"kinds"`
+	Drift     int `json:"drift"`
+}
+
+type discoveryFindingListResponse struct {
+	Items      any                             `json:"items"`
+	NextCursor string                          `json:"next_cursor"`
+	Totals     *discoveryFindingTotalsResponse `json:"totals,omitempty"`
+}
+
+// discoveryTotalsRequested reads totals=true. Only a first page carries
+// totals, so a cursor makes the request a later page and drops them.
+func discoveryTotalsRequested(r *http.Request) (bool, error) {
+	q := r.URL.Query()
+	switch q.Get("totals") {
+	case "":
+		return false, nil
+	case "true":
+		return q.Get("cursor") == "", nil
+	case "false":
+		return false, nil
+	}
+	return false, errors.New("totals must be true or false")
 }
 
 //trstctl:mutation

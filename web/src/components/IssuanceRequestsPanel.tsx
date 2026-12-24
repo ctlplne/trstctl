@@ -18,7 +18,7 @@ import { Num } from "@/components/typography";
 import { externalSigningGuidance, vaultSigningGuidance } from "@/lib/vaultSigning";
 
 export function readIssuanceRequests(): Promise<IssuanceRequestList> {
-  return optionalApiCall<IssuanceRequestList>("issuanceRequests", { items: [], open: 0, guidance: "" });
+  return optionalApiCall<IssuanceRequestList>("issuanceRequests", { items: [], open: 0, total: 0, guidance: "" });
 }
 
 // IssuanceRequestsPanel shows the request queue with its real lifecycle (I3).
@@ -74,8 +74,11 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
   function retainDecision(updated: IssuanceRequest) {
     queryClient.setQueryData<IssuanceRequestList>(issuanceRequestsQueryKey, (current) => {
       if (!current) return current;
+      const before = current.items.find((item) => item.id === updated.id);
       const items = current.items.map((item) => (item.id === updated.id ? updated : item));
-      return { ...current, items, open: items.filter((item) => item.status === "requested").length };
+      // The server counted every request; keep that count and move it by this decision.
+      const moved = (updated.status === "requested" ? 1 : 0) - (before?.status === "requested" ? 1 : 0);
+      return { ...current, items, open: Math.max(0, current.open + moved) };
     });
   }
 
@@ -210,7 +213,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
             <p className="text-sm">
               {translateNow("source.issuance.requests.counts.i3req00002", {
                 value1: String(requests.data?.open ?? 0),
-                value2: String(items.length),
+                value2: String(Math.max(requests.data?.total ?? 0, items.length)),
               })}
             </p>
           )}

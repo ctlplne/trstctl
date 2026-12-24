@@ -138,6 +138,7 @@ type issuanceRequestList struct {
 	// Open is counted separately from the total. A single number cannot tell an
 	// operator whether the queue needs attention or is just long with history.
 	Open     int    `json:"open"`
+	Total    int    `json:"total"`
 	Guidance string `json:"guidance"`
 }
 
@@ -557,10 +558,14 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 		out.Guidance += " A different principal with certs:issue must decide the request."
 	}
 	for _, row := range rows {
-		if row.Status == issuancerequest.StateRequested {
-			out.Open++
-		}
 		out.Items = append(out.Items, a.toIssuanceRequestResponse(row))
+	}
+	// The list holds the newest requests; the counts cover every request.
+	var countErr error
+	out.Total, out.Open, countErr = a.store.CountIssuanceRequests(r.Context(), tenantID)
+	if countErr != nil {
+		a.writeError(w, countErr)
+		return
 	}
 	if err := a.observeApprovedIssuance(r.Context(), tenantID, out.Items); err != nil {
 		a.writeError(w, err)

@@ -94,6 +94,22 @@ describe("operations ledger (A245)", () => {
     expect(list).toHaveBeenLastCalledWith({ limit: 50, state: "failed" });
   });
 
+  it("loads the next page of the ledger and keeps the first", async () => {
+    list.mockImplementation(async (options?: { cursor?: string }) =>
+      options?.cursor ? { items: [item("connector_delivery:b", "failed")] } : { items: [item("connector_delivery:a", "delivered")], next_cursor: "page-2" },
+    );
+    const user = userEvent.setup();
+    show(<OperationsLedgerPanel />);
+    const region = within(await screen.findByRole("region", { name: "Operations ledger" }));
+    await region.findByText("reason for delivered");
+    expect(region.getAllByRole("listitem")).toHaveLength(1);
+    await user.click(region.getByRole("button", { name: "Load more" }));
+    await region.findByText("reason for failed");
+    expect(region.getAllByRole("listitem")).toHaveLength(2);
+    expect(region.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith({ limit: 50, state: undefined, cursor: "page-2" });
+  });
+
   it("opens one operation's causal chain and its scoped actions", async () => {
     list.mockResolvedValue({ items: [item("connector_delivery:b", "failed")] });
     detail.mockResolvedValue({

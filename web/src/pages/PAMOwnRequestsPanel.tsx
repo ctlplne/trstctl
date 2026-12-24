@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { useLoadMore } from "@/lib/useLoadMore";
 import { api, type PAMOwnRequest } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useRetryKey } from "@/lib/useRetryKey";
@@ -46,7 +47,13 @@ export function PAMOwnRequestsPanel({ onActivate }: { onActivate: (request: PAMO
   const [notice, setNotice] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<PAMOwnRequest | null>(null);
 
-  const rows = (requests.data?.items ?? []).filter((row) => SHOWN.has(row.status));
+  const paged = useLoadMore(
+    requests.data,
+    "own",
+    (row) => row.approval_request_id,
+    (cursor) => api.pamOwnRequests({ limit: 50, cursor }),
+  );
+  const rows = paged.items.filter((row) => SHOWN.has(row.status));
 
   async function withdraw(row: PAMOwnRequest) {
     setBusy(row.approval_request_id);
@@ -106,7 +113,7 @@ export function PAMOwnRequestsPanel({ onActivate }: { onActivate: (request: PAMO
       {error ? <ErrorState title={t("admin.access.myRequests.withdrawFailed")}>{error}</ErrorState> : null}
       {requests.loading ? <LoadingState>{t("admin.access.myRequests.loading")}</LoadingState> : null}
       {requests.errorValue ? <ErrorState title={t("admin.access.myRequests.loadFailed")}>{t("admin.access.myRequests.loadFailedBody")}</ErrorState> : null}
-      {requests.data && rows.length === 0 ? <UnavailableState title={t("admin.access.myRequests.none")} /> : null}
+      {requests.data && rows.length === 0 && !paged.more ? <UnavailableState title={t("admin.access.myRequests.none")} /> : null}
       {rows.length > 0 ? (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The table region needs keyboard focus for horizontal scrolling.
         <div className="overflow-auto" tabIndex={0} role="region" aria-label={t("admin.access.myRequests.table")}>
@@ -153,6 +160,12 @@ export function PAMOwnRequestsPanel({ onActivate }: { onActivate: (request: PAMO
             </tbody>
           </table>
         </div>
+      ) : null}
+      {paged.error ? <ErrorState title={t("admin.access.myRequests.loadFailed")}>{paged.error}</ErrorState> : null}
+      {paged.more ? (
+        <Button type="button" variant="outline" disabled={paged.busy} onClick={() => void paged.loadMore()}>
+          {t("common.loadMore")}
+        </Button>
       ) : null}
       {choosing ? (
         <ActivationChoices

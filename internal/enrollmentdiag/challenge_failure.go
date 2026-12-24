@@ -45,7 +45,7 @@ type ChallengeFailure struct {
 	// Resolver is the DNS server that the operator chose for lookups; empty means
 	// the system's.
 	Resolver string
-	Err     error
+	Err      error
 }
 
 func (f *ChallengeFailure) Error() string {

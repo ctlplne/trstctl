@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { readRows } from "@/lib/countAcrossPages";
 import { Link, useSearchParams } from "react-router-dom";
 import { Ban, Network, Plus, RefreshCw, RotateCw, ServerOff, ShieldAlert, Trash2, Waypoints } from "lucide-react";
 import { z } from "zod";
@@ -247,8 +248,8 @@ export function Workloads() {
       readOverview(() => api.contextualRiskPriorities()),
       canReadSSH ? readOverview(() => api.sshStatus()) : null,
       canReadFleet ? readOverview(() => api.sshFleet()) : null,
-      readOverview(() => api.connectorDeliveries({ limit: 100 })),
-      readOverview(() => api.rotationRuns({ limit: 100 })),
+      readOverview(() => readRows((options) => api.connectorDeliveries({ ...options, attention: true }))),
+      readOverview(() => readRows((options) => api.rotationRuns({ ...options, attention: true }))),
     ]).then(([agents, identities, risks, ssh, sshFleet, deliveries, rotations]) => {
       if (!active) return;
       setWorkloadAPIHosts(agents ?? []);

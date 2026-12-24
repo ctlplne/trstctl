@@ -70,7 +70,7 @@ describe("N9-L2 MDM check-in waves", () => {
       .mockRejectedValueOnce(new ApiError(409, JSON.stringify({ status: 409, detail: "not approved" })))
       .mockResolvedValueOnce({ id: "wave-9", mdm: "intune", device_count: 1, checked_in: 0, failed: 0, queued: 1 } as never);
     render(<MDMCheckInWavePanel />);
-    await user.click(await screen.findByRole("button", { name: "Select the 1 devices whose renewal is at risk" }));
+    await user.click(await screen.findByRole("button", { name: "Select the 1 listed devices whose renewal is at risk" }));
     expect(screen.getByRole("checkbox", { name: "Check in laptop-a in this wave" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Check in laptop-b in this wave" })).not.toBeChecked();
     await user.type(screen.getByRole("textbox", { name: "Reason for the reviewer" }), "renewed SCEP profile");

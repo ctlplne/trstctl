@@ -2008,6 +2008,15 @@ func (a *API) listConnectorDeliveries(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	attention, err := attentionRequested(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if attention {
+		a.listConnectorDeliveryAttention(w, r, tenantID, limit, afterUpdatedAt, after)
+		return
+	}
 	identityID := r.URL.Query().Get("identity_id")
 	key := r.URL.Query().Get("idempotency_key")
 	if len(key) > 2048 {
@@ -2061,6 +2070,15 @@ func (a *API) listRotationRuns(w http.ResponseWriter, r *http.Request) {
 	limit, after, err := a.pageParams(r)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		return
+	}
+	attention, err := attentionRequested(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if attention {
+		a.listRotationRunAttention(w, r, tenantID, limit, after)
 		return
 	}
 	identityID := r.URL.Query().Get("identity_id")

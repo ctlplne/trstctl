@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import type { DataGridSort } from "@/components/DataGrid";
 import { api, type DiscoveryFinding, type DiscoveryFindingList, type DiscoveryFindingListOptions } from "@/lib/api";
 
@@ -32,6 +32,16 @@ export function useDiscoveryFindings(scope: readonly unknown[], runId: string, f
     retry: false,
     staleTime: 0,
   });
+  // The totals cover the whole estate, so they come from the server with the
+  // same run and fingerprint filters and do not wait for more pages. A server
+  // that cannot give them leaves the page counting the rows it has loaded.
+  const totalsQuery = useQuery({
+    queryKey: ["discovery-finding-totals", ...scope, { runId, fingerprint }],
+    enabled: findingId === null,
+    queryFn: async () => (await api.discoveryFindings({ limit: 1, totals: true, ...(runId ? { runId } : {}), ...(fingerprint ? { fingerprint } : {}) })).totals,
+    retry: false,
+    staleTime: 0,
+  });
   const findings = useMemo(() => {
     // A cached alert record must not remain actionable after the server denies a refresh.
     if (findingId !== null && result.error) return [];
@@ -45,15 +55,23 @@ export function useDiscoveryFindings(scope: readonly unknown[], runId: string, f
     return [...rows.values()];
   }, [result.data, result.error, runId, findingId]);
 
+  const { refetch: refetchFindings } = result;
+  const { refetch: refetchTotals } = totalsQuery;
+  const refresh = useCallback(async () => {
+    if (findingId === "") return;
+    await Promise.all([refetchFindings(), findingId === null ? refetchTotals() : undefined]);
+  }, [findingId, refetchFindings, refetchTotals]);
+
   return {
     findings,
+    totals: totalsQuery.isError ? undefined : totalsQuery.data,
     sort,
     setSort,
     loading: findingId !== "" && result.isPending,
     busy: result.isFetching,
     more: result.hasNextPage,
     error: result.error,
-    refresh: findingId === "" ? () => Promise.resolve() : result.refetch,
+    refresh,
     loadMore: () => {
       if (!result.isFetching && result.hasNextPage) void result.fetchNextPage({ cancelRefetch: false });
     },
@@ -68,6 +86,7 @@ export function useDiscoveryFindings(scope: readonly unknown[], runId: string, f
           },
       );
       await client.invalidateQueries({ queryKey: prefix, refetchType: "none" });
+      if (findingId === null) await refetchTotals();
     },
   };
 }

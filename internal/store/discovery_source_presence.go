@@ -56,7 +56,11 @@ const filesystemAbsenceJoins = `
  LEFT JOIN discovery_runs seen ON seen.tenant_id = $1
    AND df.kind = 'x509_certificate'
    AND seen.id = df.run_id AND seen.source_id = df.source_id
-   AND seen.target_results->0->>'kind' = 'filesystem'
+   AND seen.target_results->0->>'kind' = 'filesystem'` + newerFilesystemRun
+
+// newerFilesystemRun finds, for the run seen, the completed run that proves
+// what the seen run listed is gone.
+const newerFilesystemRun = `
  LEFT JOIN LATERAL (
    SELECT newer.completed_at
    FROM discovery_runs newer

@@ -8,6 +8,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   an event's locks and proofs travel with the start of its transaction, and the durable start
   of an event is written while the event is prepared. An event that meets a running restore is
   refused at once (`503`, repeat it) and no longer waits.
+- Console figures that said "none" or gave a number from one page of a list now cover the whole list. The Discover page
+  counts unmanaged, high-risk and drift findings and credential types over every finding
+  (`GET /api/v1/discovery/findings?totals=true`). Operations and Workloads ask the server for the failed and unfinished jobs that are current
+  (`attention=true` on rotation runs and connector deliveries, with `total` and `failed`); the header alert
+  bell, the health cards on Trust Operations and Home read up to 300 rows and say "or more" past that;
+  the Secrets board reads further pages once. The lists of
+  migration runs, certificate requests and code-signing operations return server counts (`summary`, `open` and `total`,
+  `failed_count`), the crypto upgrade card counts each asset once (`needs_attention_assets`), and the ownerless
+  credential cards use the server's totals. The list of your own privileged-access requests and the operations ledger have a Load more
+  button, and the source pickers on Integrate, Posture and Risk read all sources.
 - A refused issuer token no longer fails silently on Kubernetes. When the control plane answers
   the controller's token with 401 or 403, the `ClusterIssuer` or `Issuer` is `Ready=False` with
   reason `TokenRefused` and a message that names the Secret and the command that makes a new

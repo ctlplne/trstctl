@@ -210,6 +210,7 @@ function PolicyContent() {
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({});
   const [reviewDecisionEvidenceRefs, setReviewDecisionEvidenceRefs] = useState<Record<string, string>>({});
   const [accessRequests, setAccessRequests] = useState<AccessChangeRequest[]>([]);
+  const [accessRequestsMore, setAccessRequestsMore] = useState(false);
   const [activeAccessRequest, setActiveAccessRequest] = useState<AccessChangeRequest | null>(null);
   const [accessReadError, setAccessReadError] = useState<string | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -262,6 +263,7 @@ function PolicyContent() {
   const queryClient = useQueryClient();
   const policyPage = policyQuery.error ? null : policyQuery.data;
   const policyVersions = policyPage?.items ?? [];
+  const versionTotal = policyPage?.counts?.total ?? policyVersions.length;
   const activePolicyVersion = policyPage?.active?.active && policyPage.active.status === "active" ? policyPage.active : null;
   const policyVersionLoading = policyQuery.loading;
   const [policyActionError, setPolicyVersionError] = useState<string | null>(null);
@@ -363,6 +365,7 @@ function PolicyContent() {
         if (!active) return;
         const requests = page.items ?? [];
         setAccessRequests(requests);
+        setAccessRequestsMore(Boolean(page.next_cursor));
         if (!open.approvals || requests.length === 0) {
           setActiveAccessRequest(null);
           return;
@@ -580,6 +583,7 @@ function PolicyContent() {
       const page = await api.accessChangeRequests({ limit: 5 });
       const requests = page.items ?? [];
       setAccessRequests(requests);
+      setAccessRequestsMore(Boolean(page.next_cursor));
       const id = preferredID ?? activeAccessRequest?.id ?? requests[0]?.id;
       if (id) {
         setActiveAccessRequest(await api.getAccessChangeRequest(id));
@@ -806,16 +810,18 @@ function PolicyContent() {
                   ? t("policy.design.approvalsUnavailable")
                   : accessLoading
                     ? t("policy.design.approvalsChecking")
-                    : accessRequests.filter((request) => request.status === "pending").length === 1
-                      ? t("policy.design.oneApproval")
-                      : t("policy.design.manyApprovals", {
-                          count: String(accessRequests.filter((request) => request.status === "pending").length),
-                        })
+                    : accessRequestsMore
+                      ? t("policy.design.moreApprovals", { count: String(accessRequests.filter((request) => request.status === "pending").length) })
+                      : accessRequests.filter((request) => request.status === "pending").length === 1
+                        ? t("policy.design.oneApproval")
+                        : t("policy.design.manyApprovals", {
+                            count: String(accessRequests.filter((request) => request.status === "pending").length),
+                          })
               }
             />
             <Metric
               label={t("policy.design.changesLabel")}
-              value={policyVersions.length === 1 ? t("policy.design.oneVersion") : t("policy.design.manyVersions", { count: String(policyVersions.length) })}
+              value={versionTotal === 1 ? t("policy.design.oneVersion") : t("policy.design.manyVersions", { count: String(versionTotal) })}
             />
           </dl>
         </Card>

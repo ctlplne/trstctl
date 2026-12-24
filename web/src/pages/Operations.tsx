@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { activeStatuses, failureStatuses } from "@/lib/operationStatus";
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, XCircle } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Num } from "@/components/typography";
@@ -114,8 +115,12 @@ function ScopedOperations({ scope }: { scope: string }) {
   }
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const rotations = useApiQuery(["rotation-runs", { limit: 50 }], () => api.rotationRuns({ limit: 50 }), { live: { intervalMs: 10_000 } });
-  const deliveries = useApiQuery(["connector-deliveries", { limit: 50 }], () => api.connectorDeliveries({ limit: 50 }), {
+  // The server answers what is current and needs somebody or is under way, and
+  // counts all of it, so a clear board never rests on one page of history.
+  const rotations = useApiQuery(["rotation-runs", { attention: true }], () => api.rotationRuns({ limit: 100, attention: true }), {
+    live: { intervalMs: 10_000 },
+  });
+  const deliveries = useApiQuery(["connector-deliveries", { attention: true }], () => api.connectorDeliveries({ limit: 100, attention: true }), {
     enabled: canSeeDeliveries,
     live: { intervalMs: 10_000 },
   });
@@ -146,6 +151,13 @@ function ScopedOperations({ scope }: { scope: string }) {
   const loadError = rotations.error;
   const operationsUnavailable = loadError !== null || (canSeeDeliveries && !!deliveries.errorValue) || (canReview && !!approvals.errorValue);
   const failedRows = useMemo(() => rows.filter((row) => isFailureStatus(row.statusKey)), [rows]);
+  // The server's counts cover every current failure or job under way; the rows are the first 100.
+  const attentionTotals = [rotations.data, canSeeDeliveries ? deliveries.data : null];
+  const failedTotal = Math.max(
+    failedRows.length,
+    attentionTotals.reduce((sum, list) => sum + (list?.failed ?? 0), 0),
+  );
+  const unfinishedTotal = attentionTotals.reduce((sum, list) => sum + (list?.total ?? 0), 0);
   const attentionRows = useMemo(
     () => rows.filter((row) => isFailureStatus(row.statusKey) || isActiveStatus(row.statusKey) || row.statusKey === "awaiting_approval"),
     [rows],
@@ -172,6 +184,7 @@ function ScopedOperations({ scope }: { scope: string }) {
     canSeeDeliveries &&
     !operationsUnavailable &&
     !attentionRows.length &&
+    unfinishedTotal === 0 &&
     !waitingJobs &&
     !agentQueueUnavailable &&
     !missingAgentCounts &&
@@ -323,10 +336,13 @@ function ScopedOperations({ scope }: { scope: string }) {
                     ) : null}
                   </div>
                 ) : null}
-                {failedRows.length > 0 ? (
+                {failedTotal > 0 ? (
                   <p className="font-medium">
-                    {failedRows.length === 1 ? t("operations.attention.failedOne") : t("operations.attention.failedMany", { count: failedRows.length })}
+                    {failedTotal === 1 ? t("operations.attention.failedOne") : t("operations.attention.failedMany", { count: failedTotal })}
                   </p>
+                ) : null}
+                {unfinishedTotal > failedTotal ? (
+                  <p className="font-medium">{t("operations.attention.inFlight", { count: unfinishedTotal - failedTotal })}</p>
                 ) : null}
                 {waitingJobs > 0 && oldestQueue && !agentQueueUnavailable ? (
                   <div className="grid gap-1">
@@ -993,11 +1009,11 @@ function statusTone(status: string) {
 }
 
 function isFailureStatus(status: string): boolean {
-  return ["failed", "verify_failed", "rollback_refused", "rollback_failed", "dry_run_blocked"].includes(status);
+  return failureStatuses.includes(status);
 }
 
 function isActiveStatus(status: string): boolean {
-  return ["queued", "running", "rollback_queued", "dry_run_queued"].includes(status);
+  return activeStatuses.includes(status);
 }
 
 function RotationRunsSection({ onOpenRun }: { onOpenRun: (id: string) => void }) {

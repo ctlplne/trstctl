@@ -605,7 +605,7 @@ export const providerApi = {
   listTemplates: async (): Promise<ProviderTemplate[]> => (await providerReq<ProviderTemplate[] | null>("/provider/v1/templates")) ?? [],
   getTemplate: (id: string): Promise<ProviderTemplateDetail> => providerReq<ProviderTemplateDetail>(`/provider/v1/templates/${encodeURIComponent(id)}`),
   listActivity: async (): Promise<ProviderActivity[]> => {
-    const out = await providerReq<{ items: ProviderActivity[] | null }>("/provider/v1/activity?limit=100");
+    const out = await providerReq<{ items: ProviderActivity[] | null }>("/provider/v1/activity?limit=250");
     return out.items ?? [];
   },
   listOperatorAccess: async (): Promise<ProviderOperatorAccess[]> => {

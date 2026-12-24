@@ -155,7 +155,9 @@ function ScopedApprovals({ scope }: { scope: string }) {
   const profileItems = canReadProfiles ? (profileApprovals.data?.items ?? []) : [];
   const completedGeneral = generalHistory.data?.pages.flatMap((page) => page.items.filter((item) => item.status !== "pending")) ?? [];
   const waitingProfiles = profileItems.filter((request) => request.state === "awaiting_approval");
-  const waitingCount = rows.length + waitingIssuance.length + waitingProfiles.length;
+  // The issuance list holds the newest requests; the server counts every waiting one.
+  const waitingIssuanceCount = canReadIssuance ? Math.max(issuanceRequests.data?.open ?? 0, waitingIssuance.length) : 0;
+  const waitingCount = rows.length + waitingIssuanceCount + waitingProfiles.length;
   const reviewableRequest = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import { readAllDiscoverySources } from "@/lib/discoverySources";
 import { Info } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
@@ -905,8 +906,8 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
   const probeable = (posture?.findings ?? []).some((finding) => finding.public_endpoints.length + finding.callback_urls.length > 0);
   // A167: validation reads a cloud account through a cloud_network_path
   // source, so it is offered only where one is configured.
-  const sourcesQuery = useApiQuery(["risk", "attack-path-sources"], () => api.discoverySources({ limit: 100 }), { retry: false, enabled: canProbe });
-  const pathSources = (sourcesQuery.data?.items ?? []).filter((source) => source.kind === "cloud_network_path");
+  const sourcesQuery = useApiQuery(["risk", "attack-path-sources"], () => readAllDiscoverySources(api.discoverySources), { retry: false, enabled: canProbe });
+  const pathSources = (sourcesQuery.data ?? []).filter((source) => source.kind === "cloud_network_path");
   const [pathSourceID, setPathSourceID] = useState("");
   const [validating, setValidating] = useState(false);
   const [pathResult, setPathResult] = useState<NHIAttackPathResult | null>(null);

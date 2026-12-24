@@ -125,6 +125,22 @@ it("lists the person's own requests and activates an approved one from the list"
   });
 });
 
+it("loads the next page of the person's own requests", async () => {
+  const user = userEvent.setup();
+  apiMock.pamOwnRequests.mockImplementation(async (options?: { cursor?: string }) =>
+    options?.cursor
+      ? { items: [{ ...base, approval_request_id: "99999999-9999-4999-8999-999999999999", target_id: "billing-db", status: "pending", reason: "second page" }] }
+      : { items: [base], next_cursor: "page-2" },
+  );
+  mount();
+  await openSessions(user);
+  const table = await screen.findByRole("region", { name: "Your access requests" });
+  expect(within(table).queryByText("billing-db")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Load more" }));
+  expect(await within(table).findByText("billing-db")).toBeInTheDocument();
+  expect(within(table).getByText("orders-db")).toBeInTheDocument();
+});
+
 it("asks for the SSH public key before it activates a direct SSH request", async () => {
   const user = userEvent.setup();
   apiMock.pamTargets.mockResolvedValue({ items: [{ id: "web-1", target_type: "ssh", enabled: true, allow_personal_sessions: true }] });

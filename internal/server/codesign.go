@@ -1467,6 +1467,19 @@ func (emptyCodeSigningKeys) CodeSigningKeyMetadata(_, _ string) (string, bool) {
 	return "", false
 }
 
+// CodeSigningCounts counts every signing operation by transparency state.
+func (s *Server) CodeSigningCounts(ctx context.Context, tenantID string) (api.CodeSigningCounts, error) {
+	if s.store == nil {
+		return api.CodeSigningCounts{}, nil
+	}
+	destination := defaultRekorDestination
+	if s.codeSign != nil && s.codeSign.cfg.RekorDestination != "" {
+		destination = s.codeSign.cfg.RekorDestination
+	}
+	c, err := s.store.CountCodeSigningOperations(ctx, tenantID, destination)
+	return api.CodeSigningCounts{Total: c.Total, Verified: c.Verified, NotPublished: c.NotPublished, Failed: c.Failed}, err
+}
+
 // CodeSigningIdentities answers B-4: the tenant's recent signing operations
 // with the transparency-log state of each. The Rekor handler refuses to
 // acknowledge an entry whose signed receipt does not verify, so a delivered

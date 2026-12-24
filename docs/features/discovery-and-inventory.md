@@ -1836,7 +1836,12 @@ Resolve action with these choices, limited to the moves its status allows.
 `GET /api/v1/discovery/findings` filters on the server by `run_id`,
 `source_kind` (the kind of the source a finding was recorded under, for
 example `ct_log` or `drift`), `kind`, and `triage_status` (`unmanaged`
-includes findings never triaged), and pages by `cursor`. The CT-log and drift
+includes findings never triaged), and pages by `cursor`. Add `totals=true` to
+a first page (no `cursor`) to also get `totals`: `findings`, `unmanaged`
+(leaving out findings their source no longer reports), `high_risk` (risk score
+70 or more), `kinds` and `drift`, counted over every finding the other filters
+match. The Discover page shows these figures; the CLI takes
+`--totals true`. The CT-log and drift
 dashboards (`GET /api/v1/discovery/ct-monitoring` and
 `GET /api/v1/discovery/drift-remediation`) take `triage_status`, `cursor`, and
 `limit` (1-100, default 50): their `findings` are one page of their own source

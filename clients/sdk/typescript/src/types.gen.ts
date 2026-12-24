@@ -17469,6 +17469,8 @@ export interface components {
             tls_coverage_truncated?: boolean;
         };
         CBOMMigrationProgress: {
+            /** @description Assets that are out of policy or quantum vulnerable, each counted once. */
+            needs_attention_assets?: number;
             out_of_policy_assets: number;
             percent_migrated: number;
             post_quantum_ready_assets: number;
@@ -18915,6 +18917,8 @@ export interface components {
             updated_at: string;
         };
         CodeSigningIdentityList: {
+            /** @description Operations that failed or whose transparency entry failed, counted over every operation. */
+            failed_count: number;
             items: components["schemas"]["CodeSigningIdentity"][];
             not_published_count: number;
             total: number;
@@ -19266,8 +19270,12 @@ export interface components {
             updated_at: string;
         };
         ConnectorDeliveryList: {
+            /** @description With attention=true on a first page: how many of them failed. */
+            failed?: number;
             items: components["schemas"]["ConnectorDelivery"][];
             next_cursor?: string;
+            /** @description With attention=true on a first page: every current failed or unfinished record. */
+            total?: number;
         };
         ConnectorRelayParity: {
             cp_retained?: boolean;
@@ -20211,6 +20219,7 @@ export interface components {
         DiscoveryFindingList: {
             items: components["schemas"]["DiscoveryFinding"][];
             next_cursor?: string;
+            totals?: components["schemas"]["DiscoveryFindingTotals"];
         };
         DiscoveryFindingResolutionRequest: {
             /** @enum {string} */
@@ -20232,6 +20241,18 @@ export interface components {
             }[];
             secret_name: string;
             secret_version: number;
+        };
+        DiscoveryFindingTotals: {
+            /** @description Findings recorded under drift sources. */
+            drift: number;
+            /** @description Every finding the request's filters match. */
+            findings: number;
+            /** @description Unmanaged findings with a risk score of 70 or more. */
+            high_risk: number;
+            /** @description Distinct finding kinds among the unmanaged findings. */
+            kinds: number;
+            /** @description Findings still unmanaged, leaving out those their source no longer reports (removed_at). */
+            unmanaged: number;
         };
         DiscoveryFindingTriageRequest: {
             /**
@@ -22933,7 +22954,10 @@ export interface components {
         IssuanceRequestList: {
             guidance: string;
             items: components["schemas"]["IssuanceRequest"][];
+            /** @description Requests waiting for a decision, counted over every request. */
             open: number;
+            /** @description Every request of the tenant; the list holds the newest 200. */
+            total: number;
         };
         IssuanceRequestPreparation: {
             csr_pem?: string;
@@ -24567,6 +24591,14 @@ export interface components {
         MigrationRunList: {
             items: components["schemas"]["MigrationRun"][];
             next_cursor?: string;
+            summary: {
+                /** @description Runs running, paused, halted or rolling back. */
+                active: number;
+                /** @description Runs paused, halted or rolling back. */
+                attention: number;
+                /** @description Every migration run of the tenant. */
+                total: number;
+            };
         };
         MigrationRunMember: {
             attempt?: number;
@@ -29505,8 +29537,12 @@ export interface components {
             updated_at: string;
         };
         RotationRunList: {
+            /** @description With attention=true on a first page: how many of them failed. */
+            failed?: number;
             items: components["schemas"]["RotationRun"][];
             next_cursor?: string;
+            /** @description With attention=true on a first page: every current failed or unfinished record. */
+            total?: number;
         };
         SPIFFEQualification: {
             blockers: string[];
@@ -46376,6 +46412,8 @@ export interface operations {
                 identity_id?: string;
                 /** @description return only receipts with this exact key (maximum 2048 bytes); combine with identity_id to require both filters */
                 idempotency_key?: string;
+                /** @description true: list only what is current and needs somebody or is under way: the newest record of each identity (rotation runs) or of each identity, connector, target and destination (deliveries), when it failed or is still queued or running. A failure that a later record repaired is not listed. The first page (no cursor) also returns total and failed. Takes no identity_id or idempotency_key. */
+                attention?: string;
             };
             header?: never;
             path?: never;
@@ -47647,6 +47685,8 @@ export interface operations {
                 key_strength?: string;
                 /** @description return only findings that name this certificate or key fingerprint, whatever their kind, and leaked secrets that hold the stored credential with this fingerprint (metadata.credential_fingerprint); colon-separated hex is accepted */
                 fingerprint?: string;
+                /** @description true: a first page (no cursor) also returns totals, the counts of every finding the other filters match. Later pages omit them. */
+                totals?: string;
             };
             header?: never;
             path?: never;
@@ -54588,6 +54628,8 @@ export interface operations {
                 cursor?: string;
                 /** @description return only records for this identity */
                 identity_id?: string;
+                /** @description true: list only what is current and needs somebody or is under way: the newest record of each identity (rotation runs) or of each identity, connector, target and destination (deliveries), when it failed or is still queued or running. A failure that a later record repaired is not listed. The first page (no cursor) also returns total and failed. Takes no identity_id or idempotency_key. */
+                attention?: string;
             };
             header?: never;
             path?: never;

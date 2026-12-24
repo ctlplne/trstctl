@@ -66,6 +66,15 @@ describe("route 028 decision-first migration design", () => {
     expect(manifest).toHaveFocus();
   });
 
+  it("counts every migration run from the server, not the runs the page lists", async () => {
+    apiMock.migrationRuns.mockResolvedValue({ items: [], summary: { total: 340, active: 12, attention: 3 } });
+    renderMigration();
+
+    expect(await screen.findByRole("heading", { level: 2, name: "340 migration runs" })).toBeInTheDocument();
+    expect(screen.getByText(/12 active/)).toBeInTheDocument();
+    expect(screen.getByText(/3 need attention/)).toBeInTheDocument();
+  });
+
   it("rejects incomplete mappings locally and invalidates an assessment when its plan changes", async () => {
     const user = userEvent.setup();
     apiMock.assessMigration.mockResolvedValue({

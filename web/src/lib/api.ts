@@ -1029,6 +1029,8 @@ export interface DiscoveryFindingListOptions {
   triageStatus?: DiscoveryTriageFilter;
   /** A172-L2: every finding that names one certificate or key fingerprint. */
   fingerprint?: string;
+  /** The first page also returns totals: the counts of every finding the other filters match. */
+  totals?: boolean;
 }
 export type { DRPosture, DRDrill } from "./api-types.gen";
 export type { UpgradePreflight } from "./api-types.gen";
@@ -2804,11 +2806,19 @@ export interface Api {
   getInstallationCheck(identityId: string): Promise<InstallationCheck>;
   verificationSuggestions(targetId: string): Promise<VerificationSuggestions>;
   confirmVerificationAddress(targetId: string, input: VerificationAddressConfirmation, idempotencyKey?: string): Promise<DeploymentTarget>;
-  connectorDeliveries(options?: { limit?: number; cursor?: string; identityId?: string; idempotencyKey?: string }): Promise<ConnectorDeliveryList>;
+  /** With attention, only the current failed or unfinished deliveries; a first page also carries total and failed. */
+  connectorDeliveries(options?: {
+    limit?: number;
+    cursor?: string;
+    identityId?: string;
+    idempotencyKey?: string;
+    attention?: boolean;
+  }): Promise<ConnectorDeliveryList>;
   lifecycleAutomationPlan(): Promise<LifecycleAutomationPlan>;
   validityReadiness(): Promise<ValidityReadinessReport>;
   validityReadinessExport(): Promise<ValidityReadinessExport>;
-  rotationRuns(options?: { limit?: number; cursor?: string; identityId?: string }): Promise<RotationRunList>;
+  /** With attention, only identities whose newest run failed or is under way; a first page also carries total and failed. */
+  rotationRuns(options?: { limit?: number; cursor?: string; identityId?: string; attention?: boolean }): Promise<RotationRunList>;
   executeIncident(input: IncidentExecutionRequest): Promise<IncidentExecution>;
   dispatchResponseIntegrations(input: ResponseIntegrationDispatchRequest): Promise<ResponseIntegrationDispatch>;
   createServiceNowTicket(input: ServiceNowTicketRequest): Promise<ITSMTicket>;
@@ -3969,6 +3979,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.kind) qs.set("kind", options.kind);
     if (options?.triageStatus) qs.set("triage_status", options.triageStatus);
     if (options?.fingerprint) qs.set("fingerprint", options.fingerprint);
+    if (options?.totals) qs.set("totals", "true");
     const suffix = qs.toString();
     return req<DiscoveryFindingList>(`/api/v1/discovery/findings${suffix ? `?${suffix}` : ""}`);
   },
@@ -4011,12 +4022,16 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   connectorDeliveries: (options) => {
     const query = new URLSearchParams(pageQueryString(options, options?.identityId));
     if (options?.idempotencyKey) query.set("idempotency_key", options.idempotencyKey);
+    if (options?.attention) query.set("attention", "true");
     return req<ConnectorDeliveryList>(`/api/v1/connectors/deliveries${query.size ? `?${query}` : ""}`);
   },
   lifecycleAutomationPlan: () => req<LifecycleAutomationPlan>("/api/v1/lifecycle/automation-plan"),
   validityReadiness: () => req<ValidityReadinessReport>("/api/v1/certificates/validity-readiness"),
   validityReadinessExport: () => req<ValidityReadinessExport>("/api/v1/certificates/validity-readiness/export"),
-  rotationRuns: (options) => req<RotationRunList>(`/api/v1/lifecycle/rotation-runs${pageQueryString(options, options?.identityId)}`),
+  rotationRuns: (options) => {
+    const query = pageQueryString(options, options?.identityId);
+    return req<RotationRunList>(`/api/v1/lifecycle/rotation-runs${options?.attention ? `${query ? `${query}&` : "?"}attention=true` : query}`);
+  },
   executeIncident: (input) => mutate<IncidentExecution>("POST", "/api/v1/incidents/executions", input),
   dispatchResponseIntegrations: (input) => mutate<ResponseIntegrationDispatch>("POST", "/api/v1/incidents/response-integrations/dispatch", input),
   createServiceNowTicket: (input) => mutate<ITSMTicket>("POST", "/api/v1/itsm/servicenow/tickets", input),

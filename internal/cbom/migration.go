@@ -48,11 +48,14 @@ func MigrationTargetFor(f Finding) MigrationTarget {
 // a classical TLS endpoint and a classical certificate key both count as migration
 // work, even when they are not weak by today's classical policy.
 type MigrationProgress struct {
-	TotalAssets             int     `json:"total_assets"`
-	QuantumVulnerableAssets int     `json:"quantum_vulnerable_assets"`
-	OutOfPolicyAssets       int     `json:"out_of_policy_assets"`
-	PostQuantumReadyAssets  int     `json:"post_quantum_ready_assets"`
-	PercentMigrated         float64 `json:"percent_migrated"`
+	TotalAssets             int `json:"total_assets"`
+	QuantumVulnerableAssets int `json:"quantum_vulnerable_assets"`
+	OutOfPolicyAssets       int `json:"out_of_policy_assets"`
+	// NeedsAttentionAssets counts an asset once when it is out of policy or
+	// quantum vulnerable (the two overlap, so their sum would count it twice).
+	NeedsAttentionAssets   int     `json:"needs_attention_assets"`
+	PostQuantumReadyAssets int     `json:"post_quantum_ready_assets"`
+	PercentMigrated        float64 `json:"percent_migrated"`
 }
 
 // ProgressFor computes migration progress over classified findings.
@@ -65,6 +68,9 @@ func ProgressFor(findings []Finding) MigrationProgress {
 		}
 		if f.Class.OutOfPolicy {
 			p.OutOfPolicyAssets++
+		}
+		if f.Class.OutOfPolicy || f.Class.QuantumVulnerable {
+			p.NeedsAttentionAssets++
 		}
 		if MigrationTargetFor(f).Generation == GenerationFutureReady {
 			p.PostQuantumReadyAssets++

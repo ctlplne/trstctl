@@ -1138,6 +1138,31 @@ describe("app shell accessibility and theme", () => {
     expect(within(alerts).getByText("99+")).toBeInTheDocument();
   });
 
+  it("names the header alert count a lower bound and drops the all-clear while more alerts wait", async () => {
+    const item = (id: string, severity: string) => ({
+      id,
+      tenant_id: "t1",
+      destination: "notification.email",
+      kind: "certificate.expiring",
+      certificate_id: id,
+      subject: id,
+      severity,
+      status: "pending",
+      attempts: 0,
+      created_at: "2026-08-24T10:00:00Z",
+    });
+    apiMock.notifications.mockResolvedValue({ items: [item("one", "critical")], next_cursor: "more" });
+    renderShell();
+    expect(await screen.findByRole("link", { name: "Alerts and delivery: 1 or more need attention" })).toBeInTheDocument();
+  });
+
+  it("does not say nothing is urgent while more alerts wait behind the first page", async () => {
+    apiMock.notifications.mockResolvedValue({ items: [], next_cursor: "more" });
+    renderShell();
+    expect(await screen.findByRole("link", { name: "Alerts and delivery" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /nothing urgent/i })).not.toBeInTheDocument();
+  });
+
   it("names a session without an email by its subject in the account menu", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "svc-operator", tenant_id: "t1" });
     const user = userEvent.setup();

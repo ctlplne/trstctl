@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { countAcrossPages, countPhrase, countTile, type Counted } from "@/lib/countAcrossPages";
 import { Link } from "react-router-dom";
 import { Activity, AlertTriangle, Boxes, Bot, FileSignature, KeyRound, Rocket, ScrollText, ShieldCheck, ShieldAlert, Siren } from "lucide-react";
 import {
@@ -116,28 +117,28 @@ function dashboardRiskReason(priority: ContextualRiskPriority): string {
  * tests) and resolve to a null/empty fallback instead of throwing, following
  * the readNhiInventory precedent above. */
 
-function readSecretsCount(): Promise<number | null> {
-  const client = api as typeof api & { secretPage?: (o?: { limit?: number }) => Promise<{ items?: unknown[] }> };
-  if (!client.secretPage) return Promise.resolve(null);
-  return Promise.resolve(client.secretPage({ limit: 100 }))
-    .then((r) => (r?.items ?? []).length)
-    .catch((error: unknown) => {
-      if (isAccessDenied(error)) throw error;
-      return null;
-    });
+function readSecretsCount(): Promise<Counted | null> {
+  const client = api as typeof api & {
+    secretPage?: (o?: { limit?: number; cursor?: string }) => Promise<{ items?: unknown[]; next_cursor?: string }>;
+  };
+  const read = client.secretPage;
+  if (!read) return Promise.resolve(null);
+  return countAcrossPages(read, () => true).catch((error: unknown) => {
+    if (isAccessDenied(error)) throw error;
+    return null;
+  });
 }
 
-function readOpenIncidents(): Promise<number | null> {
+function readOpenIncidents(): Promise<Counted | null> {
   const client = api as typeof api & {
-    incidentExecutions?: (o?: { limit?: number }) => Promise<{ items?: Array<{ status?: string }> }>;
+    incidentExecutions?: (o?: { limit?: number; cursor?: string }) => Promise<{ items?: Array<{ status?: string }>; next_cursor?: string }>;
   };
-  if (!client.incidentExecutions) return Promise.resolve(null);
-  return Promise.resolve(client.incidentExecutions({ limit: 100 }))
-    .then((r) => (r?.items ?? []).filter((x) => x.status !== "completed" && x.status !== "rolled_back").length)
-    .catch((error: unknown) => {
-      if (isAccessDenied(error)) throw error;
-      return null;
-    });
+  const read = client.incidentExecutions;
+  if (!read) return Promise.resolve(null);
+  return countAcrossPages(read, (x) => x.status !== "completed" && x.status !== "rolled_back").catch((error: unknown) => {
+    if (isAccessDenied(error)) throw error;
+    return null;
+  });
 }
 
 function readRecentAudit(): Promise<AuditEvent[]> {
@@ -148,13 +149,16 @@ function readRecentAudit(): Promise<AuditEvent[]> {
 
 function readCodeSigningHealth(): Promise<{ total: number; failures: number } | null> {
   const client = api as typeof api & {
-    codeSigningIdentities?: () => Promise<{ total?: number; items?: Array<{ status?: string; transparency?: string }> }>;
+    codeSigningIdentities?: () => Promise<{ total?: number; failed_count?: number; items?: Array<{ status?: string; transparency?: string }> }>;
   };
   if (!client.codeSigningIdentities) return Promise.resolve(null);
   return Promise.resolve(client.codeSigningIdentities())
     .then((result) => ({
       total: Number.isFinite(result?.total) ? Number(result.total) : (result?.items ?? []).length,
-      failures: (result?.items ?? []).filter((item) => item.status === "failed" || item.transparency === "failed").length,
+      failures: Math.max(
+        Number.isFinite(result?.failed_count) ? Number(result.failed_count) : 0,
+        (result?.items ?? []).filter((item) => item.status === "failed" || item.transparency === "failed").length,
+      ),
     }))
     .catch((error: unknown) => {
       if (isAccessDenied(error)) throw error;
@@ -442,11 +446,11 @@ function DashboardOverview() {
   const kpis = {
     certificates: estate?.summary.active ?? "—",
     identities: dashboardSourceReady(nhiInventory) ? (recordSummary?.managed_identity_records ?? "—") : "—",
-    secrets: secretsList.runnable && dashboardSourceReady(secretsCount) ? (secretsCount.data ?? "—") : "—",
+    secrets: secretsList.runnable && dashboardSourceReady(secretsCount) && secretsCount.data ? countTile(secretsCount.data) : "—",
     agentRecords: dashboardSourceReady(nhiInventory) ? (recordSummary?.agent_records ?? "—") : "—",
     expiring7d: estate?.summary.expiring_7d ?? "—",
     urgentRisk: urgentValue,
-    openIncidents: incidentList.runnable && dashboardSourceReady(openIncidents) ? (openIncidents.data ?? "—") : "—",
+    openIncidents: incidentList.runnable && dashboardSourceReady(openIncidents) && openIncidents.data ? countTile(openIncidents.data) : "—",
     pqcReady: estate ? pqcReadyCount(estate) : "—",
   };
 
@@ -727,7 +731,7 @@ function DashboardOverview() {
                 ? t("dashboard.workspaceHealth.loading")
                 : !secretsList.runnable || secretsCount.data === null
                   ? t("dashboard.workspaceHealth.unavailable")
-                  : t("dashboard.workspaceHealth.secrets", { count: String(secretsCount.data) })
+                  : t("dashboard.workspaceHealth.secrets", { count: countPhrase(secretsCount.data) })
             }
             urgent={!secretsList.checking && (!secretsList.runnable || secretsCount.data === null)}
           />
@@ -753,9 +757,9 @@ function DashboardOverview() {
                 ? t("dashboard.workspaceHealth.loading")
                 : !incidentList.runnable || openIncidents.data === null
                   ? t("dashboard.workspaceHealth.unavailable")
-                  : t("dashboard.workspaceHealth.incidents", { count: String(openIncidents.data) })
+                  : t("dashboard.workspaceHealth.incidents", { count: countPhrase(openIncidents.data) })
             }
-            urgent={!incidentList.checking && (!incidentList.runnable || openIncidents.data === null || openIncidents.data > 0)}
+            urgent={!incidentList.checking && (!incidentList.runnable || openIncidents.data === null || openIncidents.data.count > 0)}
           />
         </ul>
       </section>
@@ -840,8 +844,8 @@ function DashboardOverview() {
               icon={<Siren className="h-4 w-4" />}
               label="Open incidents"
               value={kpis.openIncidents}
-              sub={typeof kpis.openIncidents === "number" ? (kpis.openIncidents ? `${kpis.openIncidents} active` : "none") : "unavailable"}
-              tone={typeof kpis.openIncidents === "number" ? (kpis.openIncidents ? "warn" : "ok") : undefined}
+              sub={kpis.openIncidents === "—" ? "unavailable" : kpis.openIncidents === 0 ? "none" : `${kpis.openIncidents} active`}
+              tone={kpis.openIncidents === "—" ? undefined : kpis.openIncidents === 0 ? "ok" : "warn"}
               to="/incidents"
             />
             <Kpi

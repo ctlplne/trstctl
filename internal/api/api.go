@@ -255,6 +255,7 @@ type API struct {
 	sshFleet                SSHFleetProvider
 	sshHostTrust            SSHHostTrustProvider
 	codeSigningIdentities   CodeSigningIdentityProvider
+	codeSigningCounts       CodeSigningCountsProvider
 	codeSigningRekorBundles CodeSigningRekorBundleProvider
 	serviceNowBindings      []ServiceNowBinding
 	outboundCredentials     *outboundcred.Bindings
@@ -455,6 +456,7 @@ type config struct {
 	sshFleet                   SSHFleetProvider
 	sshHostTrust               SSHHostTrustProvider
 	codeSigningIdentities      CodeSigningIdentityProvider
+	codeSigningCounts          CodeSigningCountsProvider
 	codeSigningRekorBundles    CodeSigningRekorBundleProvider
 	serviceNowBindings         []ServiceNowBinding
 	outboundCredentials        *outboundcred.Bindings
@@ -814,6 +816,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		sshFleet:                    cfg.sshFleet,
 		sshHostTrust:                cfg.sshHostTrust,
 		codeSigningIdentities:       cfg.codeSigningIdentities,
+		codeSigningCounts:           cfg.codeSigningCounts,
 		codeSigningRekorBundles:     cfg.codeSigningRekorBundles,
 		serviceNowBindings:          append([]ServiceNowBinding(nil), cfg.serviceNowBindings...),
 		outboundCredentials:         cfg.outboundCredentials,
@@ -1410,6 +1413,7 @@ func (a *API) routes() []route {
 		{name: "distrust_entry", typ: "string", desc: "return only findings whose reader matched this distrust-list entry"},
 		{name: "key_strength", typ: "string", desc: "weak: return only findings whose reader rated the key weak"},
 		{name: "fingerprint", typ: "string", desc: "return only findings that name this certificate or key fingerprint, whatever their kind, and leaked secrets that hold the stored credential with this fingerprint (metadata.credential_fingerprint); colon-separated hex is accepted"},
+		{name: "totals", typ: "string", desc: "true: a first page (no cursor) also returns totals, the counts of every finding the other filters match. Later pages omit them."},
 	}
 	discoveryDashboardQuery := []param{
 		{name: "limit", typ: "integer", desc: "maximum findings per page (1-100, default 50); the summary counts every finding"},
@@ -1421,9 +1425,14 @@ func (a *API) routes() []route {
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
 		{name: "identity_id", typ: "string", format: "uuid", desc: "return only records for this identity"},
 	}
+	attentionParam := param{
+		name: "attention", typ: "string",
+		desc: "true: list only what is current and needs somebody or is under way: the newest record of each identity (rotation runs) or of each identity, connector, target and destination (deliveries), when it failed or is still queued or running. A failure that a later record repaired is not listed. The first page (no cursor) also returns total and failed. Takes no identity_id or idempotency_key.",
+	}
 	connectorReceiptPage := append(append([]param{}, identityScopedPage...), param{
 		name: "idempotency_key", typ: "string", desc: "return only receipts with this exact key (maximum 2048 bytes); combine with identity_id to require both filters",
-	})
+	}, attentionParam)
+	rotationRunPage := append(append([]param{}, identityScopedPage...), attentionParam)
 	incidentScopedPage := []param{
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
@@ -1705,7 +1714,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/preview", opID: "previewEndpointBinding", summary: "Review the exact issuer, custody, destination, and effects without changing state", handler: a.previewEndpointBinding, reqSchema: "EndpointBindingPlanRequest", resSchema: "EndpointBindingPreview", successCode: "200", perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings", opID: "createEndpointBinding", summary: "Create a preview-bound automated enrollment-to-endpoint binding", handler: a.createEndpointBinding, reqSchema: "EndpointBindingRequest", resSchema: "EndpointBinding", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/lifecycle/automation-plan", opID: "getLifecycleAutomationPlan", summary: "Preview scheduler timing, due work, safe controls, and recovery evidence without effects", handler: a.getLifecycleAutomationPlan, resSchema: "LifecycleAutomationPlan", successCode: "200", perm: authz.LifecycleRead},
-		{method: "GET", path: "/api/v1/lifecycle/rotation-runs", opID: "listRotationRuns", summary: "List lifecycle rotation runs", handler: a.listRotationRuns, query: identityScopedPage, resSchema: "RotationRunList", successCode: "200", perm: authz.LifecycleRead},
+		{method: "GET", path: "/api/v1/lifecycle/rotation-runs", opID: "listRotationRuns", summary: "List lifecycle rotation runs", handler: a.listRotationRuns, query: rotationRunPage, resSchema: "RotationRunList", successCode: "200", perm: authz.LifecycleRead},
 		{method: "GET", path: "/api/v1/lifecycle/rotation-runs/{id}", opID: "getRotationRun", summary: "Get a lifecycle rotation run", handler: a.getRotationRun, pathParams: idPath, resSchema: "RotationRun", successCode: "200", perm: authz.LifecycleRead},
 
 		{method: "POST", path: "/api/v1/incidents/executions", opID: "executeIncident", summary: "Refuse retired single-identity incident execution with H2 guidance", handler: a.executeIncident, reqSchema: "IncidentExecutionRequest", resSchema: "IncidentExecution", successCode: "201", mutation: true, perm: authz.IncidentsWrite},

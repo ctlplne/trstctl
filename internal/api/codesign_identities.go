@@ -43,7 +43,17 @@ type CodeSigningIdentityList struct {
 	Total             int                   `json:"total"`
 	VerifiedCount     int                   `json:"verified_count"`
 	NotPublishedCount int                   `json:"not_published_count"`
+	FailedCount       int                   `json:"failed_count"`
 }
+
+// CodeSigningCounts counts every signing operation of a tenant. The list holds
+// only the newest rows, so its own length is not a total.
+type CodeSigningCounts struct {
+	Total, Verified, NotPublished, Failed int
+}
+
+// CodeSigningCountsProvider is the server-side seam over the store count.
+type CodeSigningCountsProvider func(ctx context.Context, tenantID string) (CodeSigningCounts, error)
 
 // CodeSigningIdentityProvider is the server-side seam over the store join.
 type CodeSigningIdentityProvider func(ctx context.Context, tenantID string) ([]CodeSigningIdentity, error)
@@ -74,5 +84,18 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	list.Total = len(list.Items)
+	for _, item := range list.Items {
+		if item.Status == "failed" || item.Transparency == "failed" {
+			list.FailedCount++
+		}
+	}
+	if a.codeSigningCounts != nil {
+		counts, err := a.codeSigningCounts(r.Context(), tenantID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		list.Total, list.VerifiedCount, list.NotPublishedCount, list.FailedCount = counts.Total, counts.Verified, counts.NotPublished, counts.Failed
+	}
 	a.writeJSON(w, http.StatusOK, list)
 }

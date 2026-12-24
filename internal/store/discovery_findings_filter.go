@@ -210,6 +210,37 @@ func (s *Store) TallyDiscoveryFindings(ctx context.Context, tenantID string, fil
 	return out, err
 }
 
+// DiscoveryFindingTotals counts every finding a filter matches, so the
+// Discover page's headline figures cover the whole estate and not one page.
+// Unmanaged leaves out a finding its source no longer reports, as the
+// findings list marks it with removed_at; HighRisk and Kinds count that same
+// open set. Drift counts the findings recorded under drift sources.
+type DiscoveryFindingTotals struct {
+	Findings  int
+	Unmanaged int
+	HighRisk  int
+	Kinds     int
+	Drift     int
+}
+
+// HighRiskScore is the risk score from which a finding counts as high risk.
+const HighRiskScore = 70
+
+// DiscoveryFindingTotals counts a tenant's findings matching the filter in
+// one pass. A finding is removed from its source when a later filesystem scan
+// of the same directories no longer lists the certificate, or when the newest
+// successful run of a complete-inventory source did not see it again.
+func (s *Store) DiscoveryFindingTotals(ctx context.Context, tenantID string, filter DiscoveryFindingFilter) (DiscoveryFindingTotals, error) {
+	var out DiscoveryFindingTotals
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		where, args := filter.where([]any{tenantID})
+		args = append(args, HighRiskScore)
+		return tx.QueryRow(ctx, totalsSQL(where, len(args)), args...).
+			Scan(&out.Findings, &out.Unmanaged, &out.HighRisk, &out.Kinds, &out.Drift)
+	})
+	return out, err
+}
+
 // ListDiscoverySourcesOfKind reads a tenant's sources of one kind, by id.
 func (s *Store) ListDiscoverySourcesOfKind(ctx context.Context, tenantID, kind string) ([]DiscoverySource, error) {
 	var out []DiscoverySource
@@ -270,4 +301,36 @@ func (s *Store) ExpiredRiskAcceptances(ctx context.Context, tenantID string, now
 		return rows.Err()
 	})
 	return out, err
+}
+
+// totalsSQL counts per finding kind, so the many findings are aggregated
+// without a sort. The runs that prove a finding gone are few, and the IN
+// lists below keep their lookups hashed whatever the planner expects.
+func totalsSQL(where string, riskArg int) string {
+	return `
+		WITH run_absence AS (
+		       SELECT seen.id AS run_id
+		         FROM discovery_runs seen ` + newerFilesystemRun + `
+		        WHERE seen.tenant_id = $1 AND seen.target_results->0->>'kind' = 'filesystem'
+		          AND absent.completed_at IS NOT NULL),
+		     inventory_run AS (
+		       SELECT DISTINCT ON (r.source_id) r.source_id, r.id AS run_id
+		         FROM discovery_runs r
+		        WHERE r.tenant_id = $1 AND r.status = 'succeeded'
+		          AND r.source_id IN (SELECT m.source_id FROM discovery_findings m WHERE m.tenant_id = $1 AND m.kind = 'mcp_server')
+		        ORDER BY r.source_id, r.created_at DESC, r.id DESC)
+		SELECT COALESCE(sum(total), 0)::bigint, COALESCE(sum(open), 0)::bigint, COALESCE(sum(high), 0)::bigint,
+		       count(*) FILTER (WHERE open > 0), COALESCE(sum(drift), 0)::bigint
+		  FROM (SELECT kind, count(*) AS total, count(*) FILTER (WHERE is_open) AS open,
+		               count(*) FILTER (WHERE is_open AND risk_score >= $` + fmt.Sprint(riskArg) + `) AS high,
+		               count(*) FILTER (WHERE in_drift_source) AS drift
+		          FROM (SELECT f.kind, f.risk_score,
+		                       f.triage_status IN ('', 'unmanaged')
+		                         AND NOT (f.kind = 'x509_certificate' AND f.run_id IN (SELECT run_id FROM run_absence))
+		                         AND NOT (f.kind = 'mcp_server' AND f.source_id IN (SELECT source_id FROM inventory_run)
+		                                  AND (f.source_id, f.run_id) NOT IN (SELECT source_id, run_id FROM inventory_run)) AS is_open,
+		                       f.source_id IN (SELECT d.id FROM discovery_sources d WHERE d.tenant_id = $1 AND d.kind = 'drift') AS in_drift_source
+		                  FROM discovery_findings f
+		                 WHERE f.tenant_id = $1` + where + `) classified
+		         GROUP BY kind) per_kind`
 }

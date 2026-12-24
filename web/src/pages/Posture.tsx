@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { readAllDiscoverySources } from "@/lib/discoverySources";
 import { Bell, FileWarning, Radar, ShieldAlert } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { EmptyState } from "@/components/EmptyState";
@@ -129,19 +130,19 @@ export function Posture() {
       setDiscoveryLoading(true);
       setDiscoveryError(null);
       const [sourceResult, runResult, monitoringResult] = await Promise.allSettled([
-        api.discoverySources({ limit: 50 }),
+        readAllDiscoverySources(api.discoverySources),
         api.discoveryRuns({ limit: 50 }),
         api.discoveryMonitoring({ limit: 100 }),
       ]);
       if (cancelled) return;
 
-      if (sourceResult.status === "fulfilled") setDiscoverySources(sourceResult.value.items ?? []);
+      if (sourceResult.status === "fulfilled") setDiscoverySources(sourceResult.value);
       else setDiscoverySources([]);
       const rejected = [sourceResult, runResult, monitoringResult].find((result) => result.status === "rejected");
       if (rejected?.status === "rejected") setDiscoveryError(rejected.reason instanceof Error ? rejected.reason.message : "Unable to load discovery findings");
       else if (sourceResult.status === "fulfilled" && runResult.status === "fulfilled" && monitoringResult.status === "fulfilled") {
         try {
-          const latest = await loadLatestDriftRuns(sourceResult.value.items ?? [], runResult.value.items ?? [], monitoringResult.value, api.getDiscoveryRun);
+          const latest = await loadLatestDriftRuns(sourceResult.value, runResult.value.items ?? [], monitoringResult.value, api.getDiscoveryRun);
           if (cancelled) return;
           setDriftLatestRuns(latest);
         } catch (error) {
@@ -356,6 +357,7 @@ export function Posture() {
         incomplete={incomplete}
         assets={upgradeAssets}
         total={cbomProgress.total_assets}
+        needsAttention={cbomProgress.needs_attention_assets}
         loading={cbomLoading}
         error={cbomError}
       />
@@ -731,6 +733,7 @@ function TLSCoverageList({ rows, truncated }: { rows: NonNullable<CBOMInventory[
 function CryptoUpgradeSummary({
   assets,
   total,
+  needsAttention,
   loading,
   error,
   incomplete,
@@ -740,9 +743,12 @@ function CryptoUpgradeSummary({
   incomplete: boolean;
   assets: CBOMAsset[];
   total: number;
+  /** The server counts each asset once, over every asset, not only the listed ones. */
+  needsAttention?: number;
   loading: boolean;
   error: string | null;
 }) {
+  const attentionCount = Math.max(needsAttention ?? 0, assets.length);
   return (
     <section aria-labelledby="crypto-upgrade-status" className="ui-panel grid gap-4 p-comfortable">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -761,11 +767,11 @@ function CryptoUpgradeSummary({
           <div className="grid gap-3 sm:grid-cols-2">
             <DecisionCount value={total} label={translateNow("source.checked.d2ver00006")} />
             <DecisionCount
-              value={assets.length}
-              label={translateNow(assets.length === 1 ? "dashboard.attention.needsAttentionOne" : "dashboard.attention.needsAttentionMany", {
-                count: assets.length,
+              value={attentionCount}
+              label={translateNow(attentionCount === 1 ? "dashboard.attention.needsAttentionOne" : "dashboard.attention.needsAttentionMany", {
+                count: attentionCount,
               })}
-              tone={assets.length > 0 ? "critical" : "neutral"}
+              tone={attentionCount > 0 ? "critical" : "neutral"}
             />
           </div>
 
@@ -775,7 +781,7 @@ function CryptoUpgradeSummary({
             <EmptyState title={translateNow("posture.cbom.noUpgradeObservations")}>
               {translateNow("source.run.a.scan.against.tls.endpoints.or.host.c.e657e656ce")}
             </EmptyState>
-          ) : assets.length === 0 ? (
+          ) : attentionCount === 0 ? (
             <EmptyState title={translateNow("dashboard.attention.healthy")} />
           ) : (
             <ul aria-labelledby="crypto-upgrade-status" className="grid gap-3">

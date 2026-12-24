@@ -26,8 +26,11 @@ export function Migration() {
   const confirmRollbackRef = useRef<HTMLButtonElement>(null);
 
   const runItems = runs.data?.items ?? [];
-  const activeRuns = runItems.filter((run) => ["running", "paused", "halted", "rolling_back"].includes(run.status)).length;
-  const attentionRuns = runItems.filter((run) => ["paused", "halted", "rolling_back"].includes(run.status)).length;
+  // The server counts every run; the list holds the newest 100.
+  const summary = runs.data?.summary;
+  const runTotal = summary?.total ?? runItems.length;
+  const activeRuns = summary?.active ?? runItems.filter((run) => ["running", "paused", "halted", "rolling_back"].includes(run.status)).length;
+  const attentionRuns = summary?.attention ?? runItems.filter((run) => ["paused", "halted", "rolling_back"].includes(run.status)).length;
   const assessmentMatches = Boolean(assessment && reviewed && assessmentMatchesRequest(assessment, reviewed));
   const ready = Boolean(assessment && assessmentMatches && assessment.unknowns.length === 0 && assessment.migratable === assessment.members);
   const problem = error ?? runs.error;
@@ -122,7 +125,7 @@ export function Migration() {
       <div className="ui-panel grid gap-2 p-comfortable" aria-live="polite">
         {runs.loading ? (
           <LoadingState>{t("migration.design.checkingRuns")}</LoadingState>
-        ) : runItems.length === 0 ? (
+        ) : runTotal === 0 ? (
           <>
             <h2 className="text-title font-semibold">{t("migration.design.noRuns")}</h2>
             <p className="max-w-3xl text-caption text-muted-foreground">{t("migration.design.noRunsBody")}</p>
@@ -130,7 +133,7 @@ export function Migration() {
         ) : (
           <>
             <h2 className="text-title font-semibold">
-              {runItems.length === 1 ? t("migration.design.runCountOne") : t("migration.design.runCountMany", { count: String(runItems.length) })}
+              {runTotal === 1 ? t("migration.design.runCountOne") : t("migration.design.runCountMany", { count: String(runTotal) })}
             </h2>
             <p className="max-w-3xl text-caption text-muted-foreground">
               {t("migration.design.runSummary", { active: String(activeRuns), attention: String(attentionRuns) })}

@@ -897,16 +897,21 @@ function LiveHeaderAlertIndicator() {
   const { t } = useTranslation();
   const query = useApiQuery(["header-alerts"], () => api.notifications({ limit: 100 }), { live: { intervalMs: 30_000 } });
   const count = meaningfulAttention(query.data?.items ?? []).length;
+  // Only the newest 100 alerts are read here. With more behind them, a count
+  // is a lower bound and "nothing urgent" cannot be said.
+  const more = Boolean(query.data?.next_cursor);
   const label =
     count > 0
-      ? t("notifications.center.headerCount", { count })
+      ? t("notifications.center.headerCount", { count: more ? t("common.countOrMore", { count }) : count })
       : query.error
         ? t("notifications.center.headerUnavailable")
-        : t("notifications.center.headerClear");
-  return <HeaderAlertLink label={label} count={count} />;
+        : more
+          ? t("nav.item.notifications")
+          : t("notifications.center.headerClear");
+  return <HeaderAlertLink label={label} count={count} more={more} />;
 }
 
-function HeaderAlertLink({ label, count = 0 }: { label: string; count?: number }) {
+function HeaderAlertLink({ label, count = 0, more = false }: { label: string; count?: number; more?: boolean }) {
   return (
     <Link
       to="/notifications"
@@ -920,7 +925,7 @@ function HeaderAlertLink({ label, count = 0 }: { label: string; count?: number }
           className="absolute -inset-e-1 -top-1 min-w-4 rounded-control bg-risk-critical px-1 text-center text-2xs font-semibold leading-4 text-white"
           aria-hidden="true"
         >
-          {count > 99 ? "99+" : count}
+          {count > 99 ? "99+" : more ? [count, "+"].join("") : count}
         </span>
       ) : null}
     </Link>

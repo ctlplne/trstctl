@@ -196,7 +196,7 @@ describe("WIRE-04 Posture discovery wiring", () => {
     const user = userEvent.setup();
     renderPosture();
 
-    expect(apiMock.discoverySources).toHaveBeenCalledWith({ limit: 50 });
+    expect(apiMock.discoverySources).toHaveBeenCalledWith({ limit: 100 });
     expect(apiMock.discoveryRuns).toHaveBeenCalledWith({ limit: 50 });
     expect(apiMock.ctMonitoring).toHaveBeenCalledWith({ triageStatus: undefined });
     expect(apiMock.driftRemediation).toHaveBeenCalledWith({ triageStatus: undefined });

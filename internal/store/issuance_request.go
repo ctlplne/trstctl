@@ -141,6 +141,17 @@ func (s *Store) GetIssuanceRequest(ctx context.Context, tenantID, id string) (Is
 	return out[0], err
 }
 
+// CountIssuanceRequests counts every request of a tenant and those still
+// waiting for a decision, however many the list returns.
+func (s *Store) CountIssuanceRequests(ctx context.Context, tenantID string) (total, open int, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*), count(*) FILTER (WHERE status = 'requested')
+			   FROM issuance_requests WHERE tenant_id = $1`, tenantID).Scan(&total, &open)
+	})
+	return total, open, err
+}
+
 // ListIssuanceRequests returns the tenant's requests, newest first. A status
 // filter of "" returns every state — an operator auditing what was DENIED needs
 // the closed ones as much as the open queue needs the pending ones.

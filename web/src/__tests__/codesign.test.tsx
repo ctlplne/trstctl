@@ -322,13 +322,37 @@ describe("code signing console", () => {
     expect(screen.getByText("1 signing approval waiting")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Timestamping is serving" })).toHaveAttribute("href", "/protocols");
     expect(screen.getByRole("link", { name: "Managed-key inventory is not exposed by this read model" })).toHaveAttribute("href", "/ca-hierarchy");
-    expect(within(health).getByText("2 recent signing operations")).toBeInTheDocument();
+    expect(within(health).getByText("2 signing operations")).toBeInTheDocument();
 
     const outcomes = screen.getByRole("table", { name: "Recent software-signing outcomes" });
     expect(within(outcomes).getByText("sign-failed")).toBeInTheDocument();
     expect(within(outcomes).getByText("Managed key")).toBeInTheDocument();
     expect(within(outcomes).getByText("Transparency failed")).toBeInTheDocument();
     expect(within(outcomes).getByText("Rekor publication failed")).toBeInTheDocument();
+  });
+
+  it("counts failed signing operations and the total from the server, not the newest rows", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({
+      total: 5000,
+      verified_count: 4990,
+      not_published_count: 0,
+      failed_count: 9,
+      items: [
+        {
+          operation_id: "sign-ok",
+          request_hash: "c".repeat(64),
+          mode: "managed",
+          status: "completed",
+          transparency: "verified",
+          created_at: "2026-08-24T09:00:00Z",
+          updated_at: "2026-08-24T09:01:00Z",
+        },
+      ],
+    });
+    renderPage();
+
+    expect(await screen.findByText("9 signing or transparency failures")).toBeInTheDocument();
+    expect(screen.getByText("5000 signing operations")).toBeInTheDocument();
   });
 
   it("shows an unknown history mode honestly instead of calling it keyless", async () => {

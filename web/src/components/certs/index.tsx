@@ -1,125 +1,17 @@
 import { type ReactNode } from "react";
-import { StatTile, Meter, BucketBar, type BucketDatum } from "@/components/charts";
-import { DashboardGrid, SectionCard, AttentionList, AttentionRow } from "@/components/dashboard";
+import { Meter } from "@/components/charts";
+import { SectionCard, AttentionList, AttentionRow } from "@/components/dashboard";
 import { StatusBadge } from "@/components/StatusBadge";
-import { connectorReceiptStatus, validityBandForDates, type StatusTone } from "@/lib/statusVocab";
-import type { Certificate, CertificateHealthDashboard, ConnectorDelivery, RotationRun } from "@/lib/api";
-import type { RiskItem } from "@/components/risk";
+import { connectorReceiptStatus, type StatusTone } from "@/lib/statusVocab";
+import type { CertificateHealthDashboard, ConnectorDelivery, RotationRun } from "@/lib/api";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
-import { daysUntil as libDaysUntil, expiresWithinDays, remainingMs } from "@/lib/expiry";
+import { daysUntil as libDaysUntil } from "@/lib/expiry";
 export { ValidityReadinessPanel } from "./ValidityReadinessPanel";
 export { AssuranceRecordPanel } from "./AssuranceRecordPanel";
-
-const DAY = 86_400_000;
-
-// Revoked certificates and discovery baselines superseded by a verified managed
-// certificate (DP2-030) are out of the live estate: no bucket, no attention row.
-function isLive(certificate: Certificate): boolean {
-  return certificate.status !== "revoked" && certificate.status !== "superseded";
-}
 
 // Display-only day count (rounds up); never use it to decide a bucket, see @/lib/expiry.
 export function daysUntil(notAfter?: string): number {
   return libDaysUntil(notAfter, Date.now()) ?? Infinity;
-}
-
-// The clock is read inside these helpers, never in a component body, so render
-// stays pure (react-hooks/purity) while every count uses the shared rule.
-function expiringCounts(certificates: Certificate[]): { within7: number; within30: number } {
-  const now = Date.now();
-  return {
-    within7: certificates.filter((certificate) => expiresWithinDays(certificate.not_after, now, 7)).length,
-    within30: certificates.filter((certificate) => expiresWithinDays(certificate.not_after, now, 30)).length,
-  };
-}
-
-function attentionRows(certificates: Certificate[]): { certificate: Certificate; days: number }[] {
-  const now = Date.now();
-  return certificates
-    .filter((certificate) => isLive(certificate))
-    .map((certificate) => ({ certificate, days: daysUntil(certificate.not_after) }))
-    .filter((entry) => {
-      const remaining = remainingMs(entry.certificate.not_after, now);
-      return remaining !== null && remaining < 30 * DAY;
-    })
-    .sort((a, b) => a.days - b.days)
-    .slice(0, 6);
-}
-
-function expiryBuckets(certificates: Certificate[]): BucketDatum[] {
-  const now = Date.now();
-  let expired = 0;
-  let within7 = 0;
-  let within30 = 0;
-  let within90 = 0;
-  let beyond = 0;
-  for (const certificate of certificates) {
-    if (!isLive(certificate)) continue;
-    // Half-open by exact remaining time: the served rule (DP2-012).
-    const remaining = remainingMs(certificate.not_after, now);
-    if (remaining === null) beyond += 1;
-    else if (remaining < 0) expired += 1;
-    else if (remaining < 7 * DAY) within7 += 1;
-    else if (remaining < 30 * DAY) within30 += 1;
-    else if (remaining < 90 * DAY) within90 += 1;
-    else beyond += 1;
-  }
-  return [
-    { label: translateNow("source.expired.424a2551d3"), value: expired, tone: "critical" },
-    { label: "<=7d", value: within7, tone: "critical" },
-    { label: translateNow("source.8.30d.3a1c0beb22"), value: within30, tone: "warning" },
-    { label: translateNow("source.31.90d.149111f115"), value: within90, tone: "info" },
-    { label: translateNow("source.90d.460c87f2aa"), value: beyond, tone: "low" },
-  ];
-}
-
-export function CertKpis({ certificates, risks }: { certificates: Certificate[]; risks: RiskItem[] }) {
-  const active = certificates.filter((certificate) => isLive(certificate));
-  const { within7: expiring7, within30: expiring30 } = expiringCounts(active);
-  const revoked = certificates.filter((certificate) => certificate.status === "revoked").length;
-  const highRisk = risks.filter((risk) => (risk.score ?? 0) >= 70).length;
-  // Total + expiring counts intentionally live on the server-backed estate
-  // health panel (one KPI strip per page — the two used to double-count the
-  // same estate as "Total inventory" vs "Total certificates").
-  void expiring7;
-  void expiring30;
-  return (
-    <DashboardGrid>
-      <StatTile label="Revoked" value={revoked} />
-      <StatTile label="High risk" value={highRisk} tone={highRisk ? "high" : undefined} />
-    </DashboardGrid>
-  );
-}
-
-export function CertificatesDashboard({ certificates, risks }: { certificates: Certificate[]; risks: RiskItem[] }) {
-  const buckets = expiryBuckets(certificates);
-  const attention = attentionRows(certificates);
-  return (
-    <div className="grid gap-4">
-      <CertKpis certificates={certificates} risks={risks} />
-      <SectionCard title={translateNow("source.expiring.certificates.73810831a4")} description="by time to expiry">
-        <BucketBar ariaLabel="Certificates by time to expiry" data={buckets} />
-      </SectionCard>
-      <SectionCard title={translateNow("source.needs.attention.c1ebc78178")} description="expiring within 30 days, soonest first">
-        {attention.length === 0 ? (
-          <p className="text-caption text-muted-foreground">{translateNow("source.nothing.expiring.in.the.next.30.days.b4f1023cf6")}</p>
-        ) : (
-          <AttentionList ariaLabel="Certificates needing attention">
-            {attention.map(({ certificate, days }) => (
-              <AttentionRow key={certificate.id}>
-                <span className="flex-1 truncate font-mono text-caption">{certificate.subject}</span>
-                <span className="w-40 truncate text-muted-foreground">{certificate.issuer ?? "—"}</span>
-                <StatusBadge vocabulary="expiry" value={validityBandForDates(certificate.not_before, certificate.not_after)} />
-                <span className="w-16 text-right tabular-nums">
-                  {Number.isFinite(days) ? translateNow("source.value1.d.eb20d8f12a", { value1: days }) : "—"}
-                </span>
-              </AttentionRow>
-            ))}
-          </AttentionList>
-        )}
-      </SectionCard>
-    </div>
-  );
 }
 
 export function ReadinessPanel({

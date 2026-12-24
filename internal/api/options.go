@@ -286,6 +286,12 @@ func WithCodeSigningIdentities(fn CodeSigningIdentityProvider) Option {
 	return func(c *config) { c.codeSigningIdentities = fn }
 }
 
+// WithCodeSigningCounts wires the counts of every signing operation, so the
+// list's totals do not stop at the newest rows it returns.
+func WithCodeSigningCounts(fn CodeSigningCountsProvider) Option {
+	return func(c *config) { c.codeSigningCounts = fn }
+}
+
 // WithFeatureObserver wires per-feature telemetry (COVER-009). The hook is called
 // once per served high-risk feature operation (issuance, revocation, deployment,
 // discovery, certificate ingest) with closed-set, non-sensitive labels — the feature

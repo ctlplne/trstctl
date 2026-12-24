@@ -230,6 +230,37 @@ type CodeSigningIdentityRow struct {
 	TransparencyError string
 }
 
+// CodeSigningOperationCounts counts a tenant's signing operations.
+type CodeSigningOperationCounts struct {
+	Total, Verified, NotPublished, Failed int
+}
+
+// CountCodeSigningOperations counts every operation by the same transparency
+// state the list shows: delivered rows are verified, a missing row is
+// not-published, and a failed operation or entry is a failure.
+func (s *Store) CountCodeSigningOperations(ctx context.Context, tenantID, destination string) (CodeSigningOperationCounts, error) {
+	var out CodeSigningOperationCounts
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*),
+			        count(*) FILTER (WHERE COALESCE(ob.status, 'not-published') = 'delivered'),
+			        count(*) FILTER (WHERE ob.status IS NULL),
+			        count(*) FILTER (WHERE op.status = 'failed' OR ob.status = 'failed')
+			   FROM code_signing_operations op
+			   LEFT JOIN LATERAL (
+			     SELECT status
+			       FROM outbox
+			      WHERE tenant_id = op.tenant_id
+			        AND destination = $2
+			        AND idempotency_key = 'codesign.rekor:' || op.operation_id
+			      ORDER BY id DESC
+			      LIMIT 1
+			   ) ob ON true
+			  WHERE op.tenant_id = $1`, tenantID, destination).Scan(&out.Total, &out.Verified, &out.NotPublished, &out.Failed)
+	})
+	return out, err
+}
+
 // ListCodeSigningIdentities returns recent signing operations with their
 // transparency state, newest first. Tenant-scoped (RLS-enforced); it reads no
 // sealed command bytes, so no plaintext identity assertion or digest can leave

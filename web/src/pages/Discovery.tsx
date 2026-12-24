@@ -1141,11 +1141,13 @@ function DiscoveryWorkspace() {
         }
       />
 
-      {requestedFindingID === null && !inventory.loading && (!inventory.error || findings.length > 0) && <DiscoveryHero findings={findings} />}
+      {requestedFindingID === null && !inventory.loading && (!inventory.error || findings.length > 0) && (
+        <DiscoveryHero findings={findings} totals={inventory.totals} />
+      )}
       {inventory.error && renderNotice(noticeForError(inventory.error, t("discovery.findings.loadError")))}
       {inventory.more && (
         <p role="status" className="text-sm text-muted-foreground">
-          {t("discovery.findings.partial", { count: findings.length })}
+          {t(inventory.totals ? "discovery.findings.partialFilters" : "discovery.findings.partial", { count: findings.length })}
         </p>
       )}
 
@@ -1273,7 +1275,7 @@ function DiscoveryWorkspace() {
               </summary>
               <div className="grid gap-6 border-t border-border p-4">
                 <CTMonitoringPanel refreshToken={ctRefreshToken} onRunTerminal={load} />
-                <DriftPanel findings={findings} sources={sources} />
+                <DriftPanel findings={findings} sources={sources} totals={inventory.totals} />
                 <MonitoringPanel monitoring={monitoring} onCreateSource={focusSourceForm} onLoadMore={loadMoreMonitoring} loadingMore={monitoringLoadingMore} />
                 <ShadowPosturePanel posture={shadowPosture} />
               </div>

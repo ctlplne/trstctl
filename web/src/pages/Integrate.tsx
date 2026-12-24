@@ -1,4 +1,5 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The wide GitOps comparison viewport must be keyboard-scrollable. */
+import { readAllDiscoverySources } from "@/lib/discoverySources";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, Clipboard, Download, ShieldCheck } from "lucide-react";
@@ -124,11 +125,11 @@ export function Integrate() {
     let active = true;
     setLoading(true);
     setLoadError("");
-    Promise.all([api.profiles(), api.discoverySources({ limit: 50 }), api.notificationRoutingPolicies()])
+    Promise.all([api.profiles(), readAllDiscoverySources(api.discoverySources), api.notificationRoutingPolicies()])
       .then(([nextProfiles, nextSources, nextPolicies]) => {
         if (!active) return;
         setProfiles(nextProfiles);
-        setSources(nextSources.items ?? []);
+        setSources(nextSources);
         setPolicies(nextPolicies.items ?? []);
       })
       .catch((err: unknown) => {

@@ -46,10 +46,12 @@ export function CodeSigning() {
   const approvalsUnavailable = !approvalList.runnable || approvals.error !== null;
   const sourceUnavailable = operationsUnavailable || approvalsUnavailable || protocols.error !== null;
   const signingApprovals = (approvals.data ?? []).filter((row) => row.status === "pending" && row.resource_kind === "code_signing");
+  // The server counts every operation; the list holds only the newest.
   const failedOperations = (operations.data?.items ?? []).filter((row) => row.status === "failed" || row.transparency === "failed");
+  const failedCount = Math.max(operations.data?.failed_count ?? 0, failedOperations.length);
   const tsa = protocols.data?.items.find((row) => row.protocol.toLowerCase() === "tsa");
   const tsaNeedsAction = protocols.data !== null && (!tsa || !tsa.enabled || !tsa.served);
-  const attentionCount = failedOperations.length + signingApprovals.length + (tsaNeedsAction ? 1 : 0);
+  const attentionCount = failedCount + signingApprovals.length + (tsaNeedsAction ? 1 : 0);
 
   return (
     <section aria-labelledby="codesign-heading" className="grid gap-6">
@@ -96,13 +98,13 @@ export function CodeSigning() {
             <ul aria-label={t("codesign.health.label")} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <SoftwareHealth
                 icon={<FileSignature className="h-4 w-4" aria-hidden="true" />}
-                urgent={operationsUnavailable || failedOperations.length > 0}
+                urgent={operationsUnavailable || failedCount > 0}
                 label={
                   operationsUnavailable
                     ? t("codesign.health.operationsUnavailable")
-                    : failedOperations.length === 1
+                    : failedCount === 1
                       ? t("codesign.health.failures.one")
-                      : t("codesign.health.failures.many", { count: String(failedOperations.length) })
+                      : t("codesign.health.failures.many", { count: String(failedCount) })
                 }
               />
               <SoftwareHealth

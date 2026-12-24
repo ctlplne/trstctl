@@ -477,6 +477,7 @@ public final class OpenApiSchemas {
       "DiscoveryFindingList",
       "DiscoveryFindingResolutionRequest",
       "DiscoveryFindingSecretMoveRequest",
+      "DiscoveryFindingTotals",
       "DiscoveryFindingTriageRequest",
       "DiscoveryMonitoring",
       "DiscoveryMonitoringSource",

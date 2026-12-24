@@ -4424,6 +4424,26 @@ describe("secrets surface", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("finds a secret without an owner on a later page of the stored secrets", async () => {
+    const owned = {
+      name: "app/db/password",
+      owner_id: "11111111-1111-4111-8111-111111111111",
+      version: 3,
+      created_at: "2026-06-18T10:00:00Z",
+      updated_at: "2026-06-19T10:00:00Z",
+    };
+    apiMock.secretPage.mockImplementation(async (options?: { cursor?: string }) =>
+      options?.cursor
+        ? { items: [{ name: "late/no-owner", version: 1, created_at: "2026-06-18T10:00:00Z", updated_at: "2026-06-19T10:00:00Z" }] }
+        : { items: [owned], next_cursor: "page-2" },
+    );
+    renderSecrets();
+
+    const health = await screen.findByRole("list", { name: "Secrets and access health" });
+    expect(await within(health).findByRole("link", { name: /1 secret without an owner/i })).toHaveAttribute("href", "/secrets?owner=missing");
+    expect(screen.queryByRole("heading", { name: "No urgent secrets work" })).not.toBeInTheDocument();
+  });
+
   it("shows the fail-closed disabled state when secrets API or KEK is unavailable", async () => {
     apiMock.secretPage.mockRejectedValueOnce(new ApiError(503, JSON.stringify({ detail: "secrets.enable_api disabled or KEK missing" })));
     renderSecrets();

@@ -1,6 +1,6 @@
 import { SectionCard, DashboardGrid, AttentionList, AttentionRow } from "@/components/dashboard";
 import { StatTile } from "@/components/charts";
-import { RiskScore, useRisk } from "@/components/risk";
+import { RiskScore, useRisk, useRiskTotal } from "@/components/risk";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { NHIInventory as NHIInventoryResponse, Owner } from "@/lib/api";
 
@@ -52,14 +52,17 @@ export function OrphanGovernance({ owners = [] }: { owners?: Owner[] }) {
   const { t } = useTranslation();
   const { data: risks } = useRisk();
   const orphans = risks.filter((risk) => !risk.owner_active);
-  const referenceCoverage = risks.length ? Math.round(((risks.length - orphans.length) / risks.length) * 100) : 0;
+  // The list holds the first rows; the figures use the server's counts of all credentials.
+  const credentialTotal = Math.max(useRiskTotal() ?? 0, risks.length);
+  const orphanTotal = Math.max(useRiskTotal({ owner: "inactive" }) ?? 0, orphans.length);
+  const referenceCoverage = credentialTotal ? Math.round(((credentialTotal - orphanTotal) / credentialTotal) * 100) : 0;
   const currentOwners = owners.filter((owner) => owner.ownership_current).length;
   return (
     <div className="grid gap-4">
       <DashboardGrid>
-        <StatTile label="Credentials" value={risks.length} />
+        <StatTile label="Credentials" value={credentialTotal} />
         <StatTile label="Registered owners" value={owners.length} />
-        <StatTile label="Orphaned" value={orphans.length} tone={orphans.length ? "high" : undefined} />
+        <StatTile label="Orphaned" value={orphanTotal} tone={orphanTotal ? "high" : undefined} />
         <StatTile label={t("owners.governance.referenceCoverage")} value={`${referenceCoverage}%`} />
         <StatTile
           label={t("owners.governance.currentRecords")}
@@ -68,7 +71,7 @@ export function OrphanGovernance({ owners = [] }: { owners?: Owner[] }) {
         />
       </DashboardGrid>
       <SectionCard title={translateNow("source.orphaned.credentials.0e9e535cd8")} description="machine identities whose human custodian is gone or inactive">
-        {orphans.length === 0 ? (
+        {orphanTotal === 0 ? (
           <p className="text-caption text-muted-foreground">{translateNow("source.every.credential.has.an.active.owner.aebb83b953")}</p>
         ) : (
           <AttentionList ariaLabel="Orphaned credentials">

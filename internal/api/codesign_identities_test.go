@@ -116,3 +116,24 @@ func TestCodeSigningIdentitiesRequireAuthenticatedTenant(t *testing.T) {
 		t.Fatal("unauthenticated caller received signing identities")
 	}
 }
+
+// The list holds only the newest operations; when a count provider is wired,
+// the totals and the failure count cover every operation.
+func TestCodeSigningIdentityTotalsComeFromTheServerCount(t *testing.T) {
+	handler := api.New(nil, nil, nil,
+		api.WithInsecureHeaderResolver(),
+		api.WithCodeSigningIdentities(func(context.Context, string) ([]api.CodeSigningIdentity, error) {
+			return []api.CodeSigningIdentity{{OperationID: "op-1", Mode: "managed", Status: "succeeded", Transparency: "verified"}}, nil
+		}),
+		api.WithCodeSigningCounts(func(context.Context, string) (api.CodeSigningCounts, error) {
+			return api.CodeSigningCounts{Total: 5000, Verified: 4000, NotPublished: 900, Failed: 7}, nil
+		}),
+	)
+	code, body := fetchCodeSigningIdentities(t, handler, true)
+	if code != http.StatusOK || len(body.Items) != 1 {
+		t.Fatalf("status %d, %d items", code, len(body.Items))
+	}
+	if body.Total != 5000 || body.VerifiedCount != 4000 || body.NotPublishedCount != 900 || body.FailedCount != 7 {
+		t.Fatalf("totals = %d/%d/%d/%d, want the server's counts", body.Total, body.VerifiedCount, body.NotPublishedCount, body.FailedCount)
+	}
+}

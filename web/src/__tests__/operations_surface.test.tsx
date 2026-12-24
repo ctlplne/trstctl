@@ -143,6 +143,24 @@ describe("operational console surface", () => {
     expect(within(renewal).queryByText("100% success")).not.toBeInTheDocument();
   });
 
+  it("asks the server what is current and failed, and says all clear only when it counts none", async () => {
+    apiMock.rotationRuns.mockResolvedValue({ items: [], total: 0, failed: 0 });
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [], total: 0, failed: 0 });
+    renderAt("/operations");
+    expect(await screen.findByText("No failed or waiting jobs.")).toBeInTheDocument();
+    expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 100, attention: true });
+    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 100, attention: true });
+  });
+
+  it("does not say nothing failed while the server counts failures that the rows do not show", async () => {
+    apiMock.rotationRuns.mockResolvedValue({ items: [], next_cursor: "more", total: 130, failed: 120 });
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [], total: 0, failed: 0 });
+    renderAt("/operations");
+    expect(await screen.findByText("120 failed jobs need review.")).toBeInTheDocument();
+    expect(screen.getByText("10 jobs are queued or running.")).toBeInTheDocument();
+    expect(screen.queryByText("No failed or waiting jobs.")).not.toBeInTheDocument();
+  });
+
   it("shows the served renewal denominator and failed count with the observed rate", async () => {
     apiMock.renewalSLO.mockResolvedValue({
       window_days: 30,

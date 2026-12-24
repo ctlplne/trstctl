@@ -1051,7 +1051,27 @@ func (a *API) listMigrationRuns(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		items = append(items, row.Run)
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
+	counts, err := a.store.CountMigrationRuns(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, migrationRunListResponse{
+		Items:   items,
+		Summary: migrationRunSummary{Total: counts.Total, Active: counts.Active, Attention: counts.Attention},
+	})
+}
+
+// migrationRunSummary counts every run, not only the newest 100 listed.
+type migrationRunSummary struct {
+	Total     int `json:"total"`
+	Active    int `json:"active"`
+	Attention int `json:"attention"`
+}
+
+type migrationRunListResponse struct {
+	Items   []migration.Run     `json:"items"`
+	Summary migrationRunSummary `json:"summary"`
 }
 
 func (a *API) getMigrationRun(w http.ResponseWriter, r *http.Request) {

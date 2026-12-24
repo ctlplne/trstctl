@@ -529,6 +529,14 @@ function seedDiscoveryMocks() {
   });
 }
 
+// The page asks for its totals separately, so a test about the pages it
+// read leaves those calls out.
+function findingsPages() {
+  const pages = vi.fn();
+  for (const [options] of apiMock.discoveryFindings.mock.calls) if (!options?.totals) pages(options);
+  return pages;
+}
+
 describe("discovery control-plane surface", () => {
   beforeEach(() => {
     discoveryUser.permissions = ["*"];
@@ -612,19 +620,19 @@ describe("discovery control-plane surface", () => {
     expect(screen.getByText(low.ref)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Load more findings" }));
     expect(await screen.findByText(tail.ref)).toBeInTheDocument();
-    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, cursor: "next", runId: "run-1" });
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, cursor: "next", runId: "run-1" });
     expect(screen.queryByText("different-run")).not.toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Discovery findings" })).getAllByText(high.ref)).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Load more findings" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Risk" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "risk_asc", runId: "run-1" }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, order: "risk_asc", runId: "run-1" }));
     await user.click(await screen.findByRole("button", { name: "Risk" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "risk_desc", runId: "run-1" }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, order: "risk_desc", runId: "run-1" }));
     const grid = await screen.findByRole("table", { name: "Discovery findings" });
     await waitFor(() => expect(within(grid).getAllByRole("row")[1]).toHaveTextContent(tail.ref));
     expect(within(grid).getByRole("columnheader", { name: "Risk" })).toHaveAttribute("aria-sort", "descending");
     await user.click(within(grid).getByRole("button", { name: "Credential" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "ref_asc", runId: "run-1" }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, order: "ref_asc", runId: "run-1" }));
   });
 
   it("keeps a slow continuation out of a new ordering and retains the fingerprint scope", async () => {
@@ -646,11 +654,42 @@ describe("discovery control-plane surface", () => {
     await user.click(screen.getByRole("button", { name: "Credential" }));
     const sorted = within(await screen.findByRole("table", { name: "Discovery findings" }));
     expect(await sorted.findByText(second.ref)).toBeInTheDocument();
-    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, fingerprint: "abc", order: "ref_asc" });
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, fingerprint: "abc", order: "ref_asc" });
     finish({ items: [first] });
     await slow;
     await waitFor(() => expect(sorted.queryByText(first.ref)).not.toBeInTheDocument());
     expect(sorted.getByText(second.ref)).toBeInTheDocument();
+  });
+
+  it("shows the server's totals for the whole estate when 50 findings are loaded", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    const totals = { findings: 5200, unmanaged: 5000, high_risk: 1234, kinds: 7, drift: 321 };
+    apiMock.discoveryFindings.mockReset().mockImplementation(async (options?: { totals?: boolean }) => ({
+      items: seeded.items,
+      next_cursor: "next",
+      ...(options?.totals ? { totals } : {}),
+    }));
+    renderDiscovery();
+    const hero = (await screen.findByText("High risk")).closest("section") as HTMLElement;
+    await waitFor(() => expect(within(hero).getByText("5000")).toBeInTheDocument());
+    expect(within(hero).getByText("1234")).toBeInTheDocument();
+    expect(within(hero).getByText("7")).toBeInTheDocument();
+    expect(apiMock.discoveryFindings).toHaveBeenCalledWith({ limit: 1, totals: true });
+    expect(screen.getByText(/Filters cover the \d+ loaded so far/)).toBeInTheDocument();
+    expect(screen.queryByText(/Counts and filters cover/)).not.toBeInTheDocument();
+    expect(await screen.findByText("321")).toBeInTheDocument();
+  });
+
+  it("counts the loaded rows when the server gives no totals", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    apiMock.discoveryFindings.mockReset().mockImplementation(async (options?: { totals?: boolean }) => {
+      if (options?.totals) throw new Error("older server");
+      return { items: seeded.items, next_cursor: "next" };
+    });
+    renderDiscovery();
+    expect(await screen.findByText(/Counts and filters cover the \d+ loaded so far/)).toBeInTheDocument();
+    const hero = screen.getByText("High risk").closest("section") as HTMLElement;
+    expect(within(hero).queryByText("5000")).not.toBeInTheDocument();
   });
 
   it("keeps a secret-scan discovery handoff scoped to the exact run until the operator clears it", async () => {
@@ -669,7 +708,7 @@ describe("discovery control-plane surface", () => {
 
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
     await waitFor(() => expect(screen.getByLabelText("location search")).toHaveTextContent(""));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50 }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50 }));
     expect(await screen.findByText("10.0.0.10:443")).toBeInTheDocument();
   });
 
@@ -688,10 +727,10 @@ describe("discovery control-plane surface", () => {
     await user.click(within(row as HTMLTableRowElement).getByRole("button", { name: "Review finding" }));
     await user.click(screen.getByRole("button", { name: "Show every finding with this fingerprint" }));
     expect(await screen.findByText("Showing every finding that names this fingerprint, whatever its kind.")).toBeInTheDocument();
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, fingerprint }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, fingerprint }));
 
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50 }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50 }));
   });
 
   // A172-L1: a leaked secret that holds a stored credential lists, from its
@@ -724,7 +763,7 @@ describe("discovery control-plane surface", () => {
     const row = (await screen.findByText("gitlab-pat@ci/deploy.env")).closest("tr");
     await user.click(within(row as HTMLTableRowElement).getByRole("button", { name: "Review finding" }));
     await user.click(screen.getByRole("button", { name: "Show where this credential is stored" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, fingerprint: credentialFingerprint }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, fingerprint: credentialFingerprint }));
     expect(await screen.findByText("vault://ci/gitlab#token")).toBeInTheDocument();
   });
 
@@ -1066,7 +1105,7 @@ describe("discovery control-plane surface", () => {
     expect(screen.queryByRole("button", { name: "Load more findings" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
     await waitFor(() => expect(screen.getAllByText("/etc/demo/key.pem")).toHaveLength(2));
-    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50 });
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50 });
   });
 
   it("takes an alert finding out of view if refreshing loses access and recovers after a successful read", async () => {
@@ -1083,7 +1122,7 @@ describe("discovery control-plane surface", () => {
     expect(screen.queryByText("Showing the finding linked to this alert.")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("/etc/other/key.pem")).toBeVisible();
-    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, id });
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, id });
   });
 
   it("does not widen a missing alert finding to unrelated matches", async () => {

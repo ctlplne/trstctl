@@ -15940,6 +15940,10 @@
       },
       "CBOMMigrationProgress": {
         "properties": {
+          "needs_attention_assets": {
+            "description": "Assets that are out of policy or quantum vulnerable, each counted once.",
+            "type": "integer"
+          },
           "out_of_policy_assets": {
             "type": "integer"
           },
@@ -21141,6 +21145,10 @@
       },
       "CodeSigningIdentityList": {
         "properties": {
+          "failed_count": {
+            "description": "Operations that failed or whose transparency entry failed, counted over every operation.",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/CodeSigningIdentity"
@@ -21161,7 +21169,8 @@
           "items",
           "total",
           "verified_count",
-          "not_published_count"
+          "not_published_count",
+          "failed_count"
         ],
         "type": "object"
       },
@@ -22484,6 +22493,10 @@
       },
       "ConnectorDeliveryList": {
         "properties": {
+          "failed": {
+            "description": "With attention=true on a first page: how many of them failed.",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ConnectorDelivery"
@@ -22492,6 +22505,10 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "total": {
+            "description": "With attention=true on a first page: every current failed or unfinished record.",
+            "type": "integer"
           }
         },
         "required": [
@@ -25714,6 +25731,9 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/DiscoveryFindingTotals"
           }
         },
         "required": [
@@ -25794,6 +25814,38 @@
         "required": [
           "secret_name",
           "secret_version"
+        ],
+        "type": "object"
+      },
+      "DiscoveryFindingTotals": {
+        "properties": {
+          "drift": {
+            "description": "Findings recorded under drift sources.",
+            "type": "integer"
+          },
+          "findings": {
+            "description": "Every finding the request's filters match.",
+            "type": "integer"
+          },
+          "high_risk": {
+            "description": "Unmanaged findings with a risk score of 70 or more.",
+            "type": "integer"
+          },
+          "kinds": {
+            "description": "Distinct finding kinds among the unmanaged findings.",
+            "type": "integer"
+          },
+          "unmanaged": {
+            "description": "Findings still unmanaged, leaving out those their source no longer reports (removed_at).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "findings",
+          "unmanaged",
+          "high_risk",
+          "kinds",
+          "drift"
         ],
         "type": "object"
       },
@@ -35540,12 +35592,18 @@
             "type": "array"
           },
           "open": {
+            "description": "Requests waiting for a decision, counted over every request.",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Every request of the tenant; the list holds the newest 200.",
             "type": "integer"
           }
         },
         "required": [
           "items",
           "open",
+          "total",
           "guidance"
         ],
         "type": "object"
@@ -41277,10 +41335,33 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "summary": {
+            "properties": {
+              "active": {
+                "description": "Runs running, paused, halted or rolling back.",
+                "type": "integer"
+              },
+              "attention": {
+                "description": "Runs paused, halted or rolling back.",
+                "type": "integer"
+              },
+              "total": {
+                "description": "Every migration run of the tenant.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "active",
+              "attention"
+            ],
+            "type": "object"
           }
         },
         "required": [
-          "items"
+          "items",
+          "summary"
         ],
         "type": "object"
       },
@@ -59345,6 +59426,10 @@
       },
       "RotationRunList": {
         "properties": {
+          "failed": {
+            "description": "With attention=true on a first page: how many of them failed.",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/RotationRun"
@@ -59353,6 +59438,10 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "total": {
+            "description": "With attention=true on a first page: every current failed or unfinished record.",
+            "type": "integer"
           }
         },
         "required": [
@@ -92267,6 +92356,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "true: list only what is current and needs somebody or is under way: the newest record of each identity (rotation runs) or of each identity, connector, target and destination (deliveries), when it failed or is still queued or running. A failure that a later record repaired is not listed. The first page (no cursor) also returns total and failed. Takes no identity_id or idempotency_key.",
+            "in": "query",
+            "name": "attention",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -94231,6 +94328,14 @@
             "description": "return only findings that name this certificate or key fingerprint, whatever their kind, and leaked secrets that hold the stored credential with this fingerprint (metadata.credential_fingerprint); colon-separated hex is accepted",
             "in": "query",
             "name": "fingerprint",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: a first page (no cursor) also returns totals, the counts of every finding the other filters match. Later pages omit them.",
+            "in": "query",
+            "name": "totals",
             "schema": {
               "type": "string"
             }
@@ -104664,6 +104769,14 @@
             "name": "identity_id",
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: list only what is current and needs somebody or is under way: the newest record of each identity (rotation runs) or of each identity, connector, target and destination (deliveries), when it failed or is still queued or running. A failure that a later record repaired is not listed. The first page (no cursor) also returns total and failed. Takes no identity_id or idempotency_key.",
+            "in": "query",
+            "name": "attention",
+            "schema": {
               "type": "string"
             }
           }

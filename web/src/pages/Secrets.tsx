@@ -1,4 +1,5 @@
 import { useSecretChangeDraft } from "./secrets/useSecretChangeDraft";
+import { readRows } from "@/lib/countAcrossPages";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SecretChangePolicy } from "@/components/SecretChangePolicy";
 import { Eyebrow } from "@/components/typography";
@@ -427,6 +428,10 @@ function SecretsWorkspace() {
   const showFormConsent = canRotate && staticProvider && rotationPreview?.termsKey === termsKey && formFacts.value_form_change === true;
 
   const [rotationSchedules, setRotationSchedules] = useState<SecretRotationSchedule[] | null>(null);
+  // The attention board looks at every stored secret, not the page the list
+  // shows: with more pages behind it, every page is read (up to a cap).
+  const [fullItems, setFullItems] = useState<SecretMeta[] | null>(null);
+  const [fullItemsCapped, setFullItemsCapped] = useState(false);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
   const [scheduleName, setScheduleName] = useState("");
   const [scheduleKey, setScheduleKey] = useState("");
@@ -518,10 +523,29 @@ function SecretsWorkspace() {
       return Promise.resolve();
     }
     return Promise.resolve()
-      .then(() => api.secretRotationSchedules({ limit: 20 }))
-      .then((page) => setRotationSchedules(page.items ?? []))
+      .then(() => readRows(api.secretRotationSchedules, 10))
+      .then((page) => setRotationSchedules(page.items))
       .catch(() => undefined);
   };
+
+  // Further pages are read once, when the list first shows that it has them,
+  // and not again on each refresh. A list longer than the cap is said to be
+  // the first rows only.
+  const fullRead = useRef(false);
+  useEffect(() => {
+    if (loading || !nextCursor || fullRead.current) return;
+    fullRead.current = true;
+    void readRows(api.secretPage).then(
+      (page) => {
+        setFullItems(page.items);
+        setFullItemsCapped(page.more);
+      },
+      () => {
+        fullRead.current = false;
+      },
+    );
+  }, [loading, nextCursor]);
+  const overviewItems = nextCursor ? fullItems : items;
 
   useEffect(() => {
     if (!rotationScheduleList.checking) void refreshRotationSchedules();
@@ -557,8 +581,8 @@ function SecretsWorkspace() {
   }, [items, ownerByID, ownersAvailable, secretSearch]);
   const detailSecret = useMemo(() => items.find((item) => item.name === detailSecretName) ?? null, [detailSecretName, items]);
   const unownedSecrets = useMemo(
-    () => items.filter((item) => !item.owner_id || (ownersAvailable && !ownerByID.has(item.owner_id))),
-    [items, ownerByID, ownersAvailable],
+    () => (overviewItems ?? items).filter((item) => !item.owner_id || (ownersAvailable && !ownerByID.has(item.owner_id))),
+    [items, overviewItems, ownerByID, ownersAvailable],
   );
   const overdueSchedules = useMemo(
     () =>
@@ -578,7 +602,8 @@ function SecretsWorkspace() {
   );
   const nativeStoreUnavailable =
     independentChecksLive && !capabilityError && !nativeStoreList.checking && nativeStoreList.unavailable?.code === "dependency_not_configured";
-  const secretOverviewComplete = !loading && !loadError && rotationSchedules !== null && unvaultedPosture !== null && ownersAvailable === true;
+  const secretOverviewComplete =
+    !loading && !loadError && rotationSchedules !== null && overviewItems !== null && unvaultedPosture !== null && ownersAvailable === true;
   const secretAttention = useMemo(() => {
     const rows: Array<{ id: string; name: string; detail: string; consequence: string; to: string; action: string }> = [];
     const failed = new Set<string>();
@@ -1543,7 +1568,11 @@ function SecretsWorkspace() {
                 <h2 id="secrets-health-heading" className="text-title font-semibold">
                   {t("secrets.overview.healthTitle")}
                 </h2>
-                <p className="mt-1 text-sm text-muted-foreground">{t("secrets.overview.healthHelp", { count: String(items.length) })}</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {t(nextCursor && fullItemsCapped ? "secrets.overview.healthHelpFirst" : "secrets.overview.healthHelp", {
+                    count: String((overviewItems ?? items).length),
+                  })}
+                </p>
               </div>
               <ul aria-label={t("secrets.overview.healthLabel")} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <SecretsHealthLink

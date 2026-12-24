@@ -2988,6 +2988,7 @@ export interface CBOMInventory {
 }
 
 export interface CBOMMigrationProgress {
+  needs_attention_assets?: number;
   out_of_policy_assets: number;
   percent_migrated: number;
   post_quantum_ready_assets: number;
@@ -3803,6 +3804,7 @@ export interface CodeSigningIdentity {
 }
 
 export interface CodeSigningIdentityList {
+  failed_count: number;
   items: CodeSigningIdentity[];
   not_published_count: number;
   total: number;
@@ -4092,8 +4094,10 @@ export interface ConnectorDelivery {
 }
 
 export interface ConnectorDeliveryList {
+  failed?: number;
   items: ConnectorDelivery[];
   next_cursor?: string;
+  total?: number;
 }
 
 export interface ConnectorRelayParity {
@@ -4739,6 +4743,7 @@ export interface DiscoveryFinding {
 export interface DiscoveryFindingList {
   items: DiscoveryFinding[];
   next_cursor?: string;
+  totals?: DiscoveryFindingTotals;
 }
 
 export interface DiscoveryFindingResolutionRequest {
@@ -4754,6 +4759,14 @@ export interface DiscoveryFindingSecretMoveRequest {
   history_residue?: { commit: string; file: string; line: number; rule_id: string }[];
   secret_name: string;
   secret_version: number;
+}
+
+export interface DiscoveryFindingTotals {
+  drift: number;
+  findings: number;
+  high_risk: number;
+  kinds: number;
+  unmanaged: number;
 }
 
 export interface DiscoveryFindingTriageRequest {
@@ -6726,6 +6739,7 @@ export interface IssuanceRequestList {
   guidance: string;
   items: IssuanceRequest[];
   open: number;
+  total: number;
 }
 
 export interface IssuanceRequestPreparation {
@@ -8039,6 +8053,7 @@ export interface MigrationRunActionRequest {
 export interface MigrationRunList {
   items: MigrationRun[];
   next_cursor?: string;
+  summary: { active: number; attention: number; total: number };
 }
 
 export interface MigrationRunMember {
@@ -11992,8 +12007,10 @@ export interface RotationRun {
 }
 
 export interface RotationRunList {
+  failed?: number;
   items: RotationRun[];
   next_cursor?: string;
+  total?: number;
 }
 
 export interface SPIFFEQualification {

@@ -9186,6 +9186,10 @@ export const messages = {
     description: "Accessible label for the Secrets and Access action queue.",
   },
   "secrets.overview.healthTitle": { defaultMessage: "Workspace health", description: "Secrets and Access health-summary heading." },
+  "secrets.overview.healthHelpFirst": {
+    defaultMessage: "This workspace tracks the first {count} of your stored secrets alongside leak, rotation, delivery, and ownership results.",
+    description: "Secrets health summary when there are more secrets than were read.",
+  },
   "secrets.overview.healthHelp": {
     defaultMessage: "This workspace tracks {count} stored secrets alongside leak, rotation, delivery, and ownership results.",
     description: "Explains the source of Secrets and Access health counts.",
@@ -14264,8 +14268,8 @@ export const messages = {
     defaultMessage: "Managed-key inventory is not exposed by this read model",
     description: "Honest managed-key visibility gap.",
   },
-  "codesign.health.operations.one": { defaultMessage: "1 recent signing operation", description: "One recent signing operation." },
-  "codesign.health.operations.many": { defaultMessage: "{count} recent signing operations", description: "Recent signing operation count." },
+  "codesign.health.operations.one": { defaultMessage: "1 signing operation", description: "One signing operation." },
+  "codesign.health.operations.many": { defaultMessage: "{count} signing operations", description: "Signing operation count." },
   "codesign.outcomes.title": { defaultMessage: "Recent signing outcomes", description: "Recent Software Trust outcomes heading." },
   "codesign.outcomes.help": {
     defaultMessage: "Each row is one tenant-scoped operation joined to its transparency-log publication state.",
@@ -14773,6 +14777,10 @@ export const messages = {
   "operations.attention.failedOne": {
     defaultMessage: "1 failed job needs review.",
     description: "Singular failed-job summary.",
+  },
+  "operations.attention.inFlight": {
+    defaultMessage: "{count} jobs are queued or running.",
+    description: "Count of rotation and deployment jobs that have not finished.",
   },
   "operations.attention.failedMany": {
     defaultMessage: "{count} failed jobs need review.",
@@ -19428,7 +19436,7 @@ export const messages = {
   "mdm.wave.intune": { defaultMessage: "Intune", description: "N9-L2: the Microsoft Intune MDM option." },
   "mdm.wave.jamf": { defaultMessage: "Jamf Pro", description: "N9-L2: the Jamf Pro MDM option." },
   "mdm.wave.pickAtRisk": {
-    defaultMessage: "Select the {count} devices whose renewal is at risk",
+    defaultMessage: "Select the {count} listed devices whose renewal is at risk",
     description: "N9-L2: selects every device whose certificate renewal is at risk.",
   },
   "mdm.wave.noDevices": { defaultMessage: "trstctl has not read any device from this MDM yet.", description: "N9-L2: no device to pick." },
@@ -20545,6 +20553,10 @@ export const messages = {
   "discovery.findings.partial": {
     defaultMessage: "More findings are available. Counts and filters cover the {count} loaded so far. Sorting includes all matching findings.",
     description: "Explain the scope of client-side findings summaries and facets.",
+  },
+  "discovery.findings.partialFilters": {
+    defaultMessage: "More findings are available. Filters cover the {count} loaded so far. Sorting includes all matching findings.",
+    description: "Explain that the headline counts cover every finding while filters and facets cover the loaded rows.",
   },
   "discovery.findings.noMatches": {
     defaultMessage: "No findings match these filters.",
@@ -26126,6 +26138,12 @@ export const messages = {
   "policy.design.approvalsUnavailable": { defaultMessage: "Approval count unavailable", description: "Approval count when its separate request read failed." },
   "policy.design.oneApproval": { defaultMessage: "1 request needs approval", description: "Pending approval summary for one request." },
   "policy.design.manyApprovals": { defaultMessage: "{count} requests need approval", description: "Pending approval summary for zero or multiple requests." },
+  "common.loadMore": { defaultMessage: "Load more", description: "Button that reads the next page of a list." },
+  "common.countOrMore": { defaultMessage: "{count} or more", description: "A count that is a lower bound because more rows exist than were read." },
+  "policy.design.moreApprovals": {
+    defaultMessage: "{count} or more requests need approval",
+    description: "Pending approval summary when more requests exist than the page holds.",
+  },
   "policy.design.changesLabel": { defaultMessage: "Recorded rule changes", description: "Policy version summary label." },
   "policy.design.oneVersion": { defaultMessage: "1 rule version recorded", description: "Policy version summary for one version." },
   "policy.design.manyVersions": { defaultMessage: "{count} rule versions recorded", description: "Policy version summary for zero or multiple versions." },
@@ -39359,10 +39377,6 @@ export const messages = {
     defaultMessage: "30-90d planned",
     description: "DA-14 sweep: migrated hardcoded copy from src/lib/statusVocab.ts.",
   },
-  "source.31.90d.149111f115": {
-    defaultMessage: "31-90d",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
-  },
   "source.47.day.renewal.readiness.971543ca36": {
     defaultMessage: "47-day renewal readiness",
     description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
@@ -39374,14 +39388,6 @@ export const messages = {
   "source.7d.critical.b43c284b63": {
     defaultMessage: "<7d critical",
     description: "DA-14 sweep: migrated hardcoded copy from src/lib/statusVocab.ts.",
-  },
-  "source.8.30d.3a1c0beb22": {
-    defaultMessage: "8-30d",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
-  },
-  "source.90d.460c87f2aa": {
-    defaultMessage: "90d+",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
   },
   "source.90d.healthy.af665501c4": {
     defaultMessage: ">90d healthy",
@@ -39657,10 +39663,6 @@ export const messages = {
     defaultMessage: "Expired",
     description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx, src/lib/statusVocab.ts.",
   },
-  "source.expiring.certificates.73810831a4": {
-    defaultMessage: "Expiring certificates",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
-  },
   "source.expiry.horizon.191bec0761": {
     defaultMessage: "Expiry horizon",
     description: "H5 CA calendar: column and field label for a CA authority's year-scale expiry band.",
@@ -39781,10 +39783,6 @@ export const messages = {
     defaultMessage: "Move within overlay",
     description: "DA-14 sweep: migrated hardcoded copy from src/components/ShortcutsHelp.tsx.",
   },
-  "source.needs.attention.c1ebc78178": {
-    defaultMessage: "Needs attention",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
-  },
   "source.no.active.alerts.c5dab5aede": {
     defaultMessage: "No active alerts.",
     description: "DA-14 sweep: migrated hardcoded copy from src/components/notifications/index.tsx.",
@@ -39828,10 +39826,6 @@ export const messages = {
   "source.none.dc937b5989": {
     defaultMessage: "None",
     description: "DA-14 sweep: migrated hardcoded copy from src/lib/statusVocab.ts.",
-  },
-  "source.nothing.expiring.in.the.next.30.days.b4f1023cf6": {
-    defaultMessage: "Nothing expiring in the next 30 days.",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
   },
   "source.oauth2.token.23027fafb1": {
     defaultMessage: "OAuth2 Token",
@@ -48555,10 +48549,6 @@ export const messages = {
   "source.value1.approval.recorded.for.value2.by.val.87cb845f84": {
     defaultMessage: "{value1} approval recorded for {value2} by {value3} ({value4} approvals)",
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Approvals.tsx:209.",
-  },
-  "source.value1.d.eb20d8f12a": {
-    defaultMessage: "{value1}d",
-    description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/components/certs/index.tsx:107.",
   },
   "source.value1.d610afc356": {
     defaultMessage: "· {value1}",

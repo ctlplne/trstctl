@@ -897,6 +897,21 @@ describe("policy governance surface", () => {
     expect(screen.getByText("0 rule versions recorded", { exact: true })).toBeInTheDocument();
   });
 
+  it("says more requests wait when the list has another page, and counts every rule version", async () => {
+    apiMock.policyVersions.mockResolvedValue({
+      items: [],
+      active: null,
+      counts: { total: 41, active: 0, draft: 41, inactive: 0, rolled_back: 0 },
+      enforcement: { enabled: true, module_sha256: "boot-hash" },
+    });
+    apiMock.accessChangeRequests.mockResolvedValue({ items: [accessChangeRequest()], next_cursor: "more" });
+
+    renderPolicy();
+
+    expect(await screen.findByText("1 or more requests need approval", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("41 rule versions recorded", { exact: true })).toBeInTheDocument();
+  });
+
   it("reports an unknown protection state when the opening APIs cannot be verified", async () => {
     apiMock.policyVersions.mockRejectedValue(new Error("policy versions API unavailable"));
 

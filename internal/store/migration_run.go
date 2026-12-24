@@ -314,6 +314,28 @@ func (s *Store) MigrationRunForUpdateTx(ctx context.Context, tx pgx.Tx, tenantID
 	return out, nil
 }
 
+// MigrationRunCounts counts every run of a tenant, however many the list shows.
+type MigrationRunCounts struct {
+	Total     int
+	Active    int
+	Attention int
+}
+
+// CountMigrationRuns counts a tenant's runs: all, those still in progress, and
+// those paused, halted or rolling back.
+func (s *Store) CountMigrationRuns(ctx context.Context, tenantID string) (MigrationRunCounts, error) {
+	var out MigrationRunCounts
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*),
+			        count(*) FILTER (WHERE aggregate->>'status' IN ('running', 'paused', 'halted', 'rolling_back')),
+			        count(*) FILTER (WHERE aggregate->>'status' IN ('paused', 'halted', 'rolling_back'))
+			   FROM migration_runs
+			  WHERE tenant_id = $1`, tenantID).Scan(&out.Total, &out.Active, &out.Attention)
+	})
+	return out, err
+}
+
 // ListMigrationRuns returns newest activity first for the tenant console.
 func (s *Store) ListMigrationRuns(ctx context.Context, tenantID string, limit int) ([]MigrationRun, error) {
 	if limit <= 0 || limit > 200 {

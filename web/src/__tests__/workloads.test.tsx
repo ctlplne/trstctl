@@ -346,6 +346,22 @@ describe("workload identity disclosure surface", () => {
     expect(screen.getByRole("link", { name: "0 agents need attention" })).toBeInTheDocument();
   });
 
+  it("asks for the current failures and says unread only when that read fails", async () => {
+    renderWorkloads();
+    await screen.findByRole("heading", { name: /need attention|No urgent|not fully known/ });
+    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 100, attention: true });
+    expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 100, attention: true });
+  });
+
+  it("does not call the workspace healthy when the failures read fails", async () => {
+    apiMock.connectorDeliveries.mockReset().mockRejectedValue(new Error("deliveries unavailable"));
+
+    renderWorkloads();
+
+    expect(await screen.findByText(/one or more checks could not be read, so this may not be the full list/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "No urgent machine or workload work" })).not.toBeInTheDocument();
+  });
+
   it("opens only a blank review workflow from an attested replacement link", async () => {
     render(
       <MemoryRouter initialEntries={["/workloads?workflow=attested"]}>
