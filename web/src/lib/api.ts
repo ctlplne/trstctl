@@ -1738,6 +1738,7 @@ export type {
   Notification,
   NotificationChannel,
   NotificationChannelList,
+  NotificationChannelRequest,
   NotificationChannelTest,
   NotificationChannelTestRequest,
   NotificationList,

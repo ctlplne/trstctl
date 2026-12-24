@@ -44,6 +44,9 @@ type mcpFacts struct {
 	lists    []mcpFactList
 	next     string
 	withheld bool // something in the response was left out
+	// change marks the answer of an operation that changed something. It is
+	// held to one more rule: no field that can carry a secret is read.
+	change bool
 	// quoted holds the attributes whose value is a name of the tenant's objects.
 	quoted map[string]bool
 }
@@ -86,7 +89,7 @@ func (f *mcpFacts) typed(schema *Schema, field string, depth int) bool {
 	case "boolean", "integer", "number", "array":
 		return true
 	case "string":
-		return len(schema.Enum) > 0 || slices.Contains([]string{"date-time", "date", "uuid"}, schema.Format) || mcpIDField(field) || mcpStateFields[field]
+		return len(schema.Enum) > 0 || slices.Contains([]string{"date-time", "date", "uuid"}, schema.Format) || mcpIDField(field) || mcpStateFields[field] || mcpDigestField(field)
 	}
 	for name, child := range schema.Properties {
 		if f.typed(child, name, depth-1) {
@@ -97,6 +100,42 @@ func (f *mcpFacts) typed(schema *Schema, field string, depth int) bool {
 }
 
 func mcpIDField(name string) bool { return name == "id" || strings.HasSuffix(name, "_id") }
+
+// mcpDigestField names a hash that identifies public data: of a public key, a
+// certificate or a document. Its value must be a SHA-256 in hex.
+func mcpDigestField(name string) bool {
+	return name == "sha256" || name == "fingerprint" || name == "digest" ||
+		strings.HasSuffix(name, "_sha256") || strings.HasSuffix(name, "_fingerprint") || strings.HasSuffix(name, "_digest")
+}
+
+var mcpSHA256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// mcpSecretWords are the last words of a property name that holds a secret, a
+// key, a credential or the text of a certificate. An answer to a change never
+// reads such a property, whatever the contract says about its type: the object
+// that was made can be named without the value that unlocks it.
+var mcpSecretWords = map[string]bool{
+	"secret": true, "token": true, "password": true, "passphrase": true, "key": true, "pem": true, "der": true,
+	"bearer": true, "otp": true, "credential": true, "credentials": true, "value": true, "signature": true,
+	"hmac": true, "seed": true, "code": true, "material": true, "jwt": true, "certificate": true, "chain": true,
+	"bundle": true, "csr": true, "payload": true, "data": true, "plaintext": true, "ciphertext": true, "mnemonic": true,
+}
+
+// mcpSecretField reports whether a property of this name can hold a secret.
+// A digest of public data (sha256, fingerprint) is no secret, unless the name
+// says it is a digest of one.
+func mcpSecretField(name string) bool {
+	words := strings.Split(strings.ToLower(name), "_")
+	if mcpDigestField(name) {
+		for _, word := range words {
+			if mcpSecretWords[word] && word != "key" && word != "certificate" && word != "bundle" && word != "chain" && word != "csr" {
+				return true
+			}
+		}
+		return false
+	}
+	return mcpSecretWords[words[len(words)-1]]
+}
 
 func (f *mcpFacts) add(out map[string]string, name, value string) {
 	if len(out) >= mcpFactAttributes {
@@ -167,6 +206,10 @@ func (f *mcpFacts) read(schema *Schema, value any, name string, depth int, top b
 			}
 			return
 		}
+		if _, isText := v.(string); isText && f.change && mcpSecretField(field) && schema.Format != "date-time" && schema.Format != "date" {
+			f.withheld = true
+			return
+		}
 		fact, ok := mcpFact(field, schema, v)
 		if !ok {
 			f.withheld = true
@@ -234,6 +277,10 @@ func mcpFact(field string, schema *Schema, value any) (string, bool) {
 		if schema.Format == "uuid" || mcpIDField(field) {
 			return mcpPublicUUID(v)
 		}
+		if mcpDigestField(field) {
+			// The digest of a short secret can be reversed by trying values.
+			return v, !mcpSecretField(field) && mcpSHA256Hex.MatchString(v)
+		}
 		return v, mcpStateFields[field] && len(v) <= 32 && mcpStateWord.MatchString(v)
 	}
 	return "", false
@@ -242,7 +289,7 @@ func mcpFact(field string, schema *Schema, value any) (string, bool) {
 // mcpFactSchema is what the contract says a successful answer of this read
 // holds, or nil when the answer is not a JSON document it describes.
 func (a *API) mcpFactSchema(rt mcpserver.RESTTool, status int) *Schema {
-	if rt.SensitiveResponse || rt.Impact() != mcpserver.Read {
+	if rt.SensitiveResponse {
 		return nil
 	}
 	operation := a.spec.Paths[rt.Path][strings.ToLower(rt.Method)]
@@ -268,7 +315,8 @@ func (a *API) mcpTypedFacts(tool string, rt mcpserver.RESTTool, status int, body
 	if _, err := dec.Token(); err != io.EOF {
 		return mcpCallResponse{}, false
 	}
-	f := &mcpFacts{schemas: a.spec.Components.Schemas, quoted: map[string]bool{}}
+	change := rt.Impact() != mcpserver.Read
+	f := &mcpFacts{schemas: a.spec.Components.Schemas, quoted: map[string]bool{}, change: change}
 	top := map[string]string{}
 	f.read(schema, value, "", mcpFactDepth, true, top)
 	if len(top) == 0 {
@@ -279,8 +327,13 @@ func (a *API) mcpTypedFacts(tool string, rt mcpserver.RESTTool, status int, body
 	operation := "operation:" + rt.OperationID
 	route := rt.Method + " " + rt.Path
 	ev := mcpEvidence{citations: []string{route}, text: "Read " + route + "."}
+	kind, summary := "response_facts", "What the response says about itself."
+	if change {
+		kind, summary = "change_facts", "What the change made, as the response states it."
+		ev.text = mcpChangeText(rt, status) + " The change is recorded."
+	}
 	ev.findings = append(ev.findings, mcpserver.Finding{
-		FindingID: "response_facts:" + operation, Kind: "response_facts", Summary: "What the response says about itself.",
+		FindingID: kind + ":" + operation, Kind: kind, Summary: summary,
 		EvidenceIDs: []string{operation}, Source: "rest", ObservedAt: mcpFactTime(top),
 		Confidence: mcpserver.ConfidenceRecorded, Attributes: top,
 	})
@@ -335,6 +388,15 @@ func (a *API) mcpTypedFacts(tool string, rt mcpserver.RESTTool, status int, body
 		result.Sufficient = &sufficient
 	}
 	return result, true
+}
+
+// mcpChangeText says which change returned which answer.
+func mcpChangeText(rt mcpserver.RESTTool, status int) string {
+	summary := strings.TrimSpace(rt.Summary)
+	if summary == "" {
+		summary = rt.Method + " " + rt.Path
+	}
+	return fmt.Sprintf("%s returned %d.", summary, status)
 }
 
 // mcpFactsNeeded names, for a read whose answer can be empty of the very thing it is

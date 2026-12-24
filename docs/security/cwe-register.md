@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4121 annotated sites across 36 rules. Each row is
+4122 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1012 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1013 sites)
 
 | Location | Reason |
 |---|---|
@@ -237,6 +237,7 @@ not this file.
 | `internal/api/itsm_test.go:65` | reference names only; no credential value (CWE-798) |
 | `internal/api/itsm_test.go:78` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/api/managedkeys_test.go:225` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/api/mcp_change_facts_test.go:144` | fictitious values that exercise the rule (CWE-798) |
 | `internal/api/nhi_inventory.go:289` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications.go:1022` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications.go:1519` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |

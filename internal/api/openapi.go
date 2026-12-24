@@ -4282,8 +4282,8 @@ func componentSchemas() map[string]*Schema {
 		"secret_handling":            str(),
 	}, "id", "label", "category", "configured", "enabled", "delivery")
 	notificationChannelReq := object(map[string]*Schema{
-		"id":             str(),
-		"channel_type":   str(),
+		"id":             {Type: "string", Enum: tenantFamilies(), Description: "The channel's family. A tenant has one channel per family, so the id is the family and equals channel_type."},
+		"channel_type":   {Type: "string", Enum: tenantFamilies(), Description: "The channel's family. It equals id."},
 		"label":          str(),
 		"endpoint_url":   str(),
 		"credential_ref": str(),

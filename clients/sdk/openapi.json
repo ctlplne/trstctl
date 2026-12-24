@@ -45059,6 +45059,15 @@
       "NotificationChannelRequest": {
         "properties": {
           "channel_type": {
+            "description": "The channel's family. It equals id.",
+            "enum": [
+              "slack",
+              "msteams",
+              "webhook",
+              "pagerduty",
+              "opsgenie",
+              "siem"
+            ],
             "type": "string"
           },
           "credential_ref": {
@@ -45071,6 +45080,15 @@
             "type": "string"
           },
           "id": {
+            "description": "The channel's family. A tenant has one channel per family, so the id is the family and equals channel_type.",
+            "enum": [
+              "slack",
+              "msteams",
+              "webhook",
+              "pagerduty",
+              "opsgenie",
+              "siem"
+            ],
             "type": "string"
           },
           "label": {
@@ -105150,7 +105168,8 @@
           }
         ],
         "summary": "Register a KMIP client and issue its one-time enrollment",
-        "x-trstctl-permission": "keys:write"
+        "x-trstctl-permission": "keys:write",
+        "x-trstctl-sensitive-response": true
       }
     },
     "/api/v1/kmip/clients/{id}": {
@@ -105277,7 +105296,8 @@
           }
         ],
         "summary": "Issue a KMIP client a new one-time enrollment, for a move to a new certificate",
-        "x-trstctl-permission": "keys:write"
+        "x-trstctl-permission": "keys:write",
+        "x-trstctl-sensitive-response": true
       }
     },
     "/api/v1/kubernetes/cert-manager-certificate-requests": {

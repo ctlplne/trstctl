@@ -984,7 +984,9 @@ review. A completed retry still returns the original receipt.
 
 The audit records `mcp.tool.rest.proposed` for the review request,
 `mcp.tool.authorized` when approval is spent and `mcp.tool.rest` for the
-underlying HTTP result. Authorization alone does not establish that an
+underlying HTTP result. A change that needs no approval is recorded as
+`mcp.tool.rest.started` before it runs. A call that the route would refuse is
+refused before a review request is made, and `mcp.tool.rest` records the refusal. Authorization alone does not establish that an
 operation finished. Confirm the effect at the destination.
 
 A successful REST operation that returns no content (HTTP 204 or 205)

@@ -446,3 +446,73 @@ func mustRawJSON(v any) json.RawMessage {
 	}
 	return raw
 }
+
+// mcpParamSchemaOf is the contract of a path or query value, as a schema.
+func mcpParamSchemaOf(p param) *Schema {
+	return &Schema{Type: p.typ, Format: p.format}
+}
+
+func (a *API) mcpResolve(s *Schema) *Schema {
+	for range mcpSchemaMaxDepth {
+		if s == nil || s.Ref == "" {
+			return s
+		}
+		s = a.spec.Components.Schemas[mcpRefName(s.Ref)]
+	}
+	return nil
+}
+
+// mcpPropertyText is what a property says about itself, in one short phrase.
+func mcpPropertyText(s *Schema) string {
+	if s == nil {
+		return ""
+	}
+	return mcpShorten(s.Description)
+}
+
+const mcpConstraintValues = 12
+
+// mcpConstraints says what a value must look like, from what its schema fixes:
+// a list of values, a format, a pattern, a size. A tool's description names
+// these so that a caller does not learn them from a refusal.
+func (a *API) mcpConstraints(s *Schema) string {
+	s = a.mcpResolve(s)
+	if s == nil {
+		return ""
+	}
+	var rules []string
+	switch {
+	case len(s.Enum) > 0:
+		values := s.Enum
+		more := ""
+		if len(values) > mcpConstraintValues {
+			values, more = values[:mcpConstraintValues], ", ..."
+		}
+		rules = append(rules, "One of "+strings.Join(values, ", ")+more)
+	case s.Format == "uuid":
+		rules = append(rules, "A UUID")
+	case s.Format == "date-time":
+		rules = append(rules, "An RFC 3339 time, such as 2027-01-31T09:30:00Z")
+	case s.Format == "date":
+		rules = append(rules, "A date such as 2027-01-31")
+	case s.Format == "uri":
+		rules = append(rules, "An absolute URL")
+	case s.Type == "integer":
+		rules = append(rules, "A whole number")
+	case s.Type == "boolean":
+		rules = append(rules, "true or false")
+	}
+	if s.Pattern != "" {
+		rules = append(rules, "Matches "+s.Pattern)
+	}
+	if s.MinLength > 0 || s.MaxLength > 0 {
+		rules = append(rules, mcpLengthWords(s)+" characters")
+	}
+	if s.Maximum != 0 {
+		rules = append(rules, "At most "+strconv.FormatInt(s.Maximum, 10))
+	}
+	if len(rules) == 0 {
+		return ""
+	}
+	return strings.Join(rules, "; ")
+}

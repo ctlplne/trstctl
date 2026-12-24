@@ -128,11 +128,15 @@ func (a *API) requireMCPNativeAccess(w http.ResponseWriter, r *http.Request, p a
 	for _, perm := range perms {
 		if !p.Can(perm, target) {
 			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, p, perm))
-			a.writeProblem(w, deniedRoutePermission(perm))
+			if a.auditMCPDenial(w, r, p, name, "forbidden") {
+				a.writeProblem(w, deniedRoutePermission(perm))
+			}
 			return false
 		}
 		if err := a.checkABAC(r.Context(), r, p, perm, target); err != nil {
-			a.writeError(w, err)
+			if a.auditMCPDenial(w, r, p, name, "policy") {
+				a.writeError(w, err)
+			}
 			return false
 		}
 	}

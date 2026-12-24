@@ -107,8 +107,8 @@ type PAMEmergencyService interface {
 func (a *API) pamTemplateRoutes() []route {
 	idPath := []param{pathUUID("id")}
 	responderAuthority := []conditionalPermission{
-		{Permission: authz.AccessApprove, When: "every responder-list replacement: the author must have approval authority, be an independent person and use their own token"},
-		{Permission: authz.AccessTargetsWrite, When: "every responder-list replacement: the author must also be trusted to configure privileged targets"},
+		{Permission: authz.AccessApprove, When: "every responder-list replacement: the author must have approval authority, be an independent person and use their own token", tenantRequired: true},
+		{Permission: authz.AccessTargetsWrite, When: "every responder-list replacement: the author must also be trusted to configure privileged targets", tenantRequired: true},
 	}
 	return []route{
 		{method: "GET", path: "/api/v1/access/templates", opID: "listPAMTemplates", summary: "List access templates: the reason, approvals and maximum length a session request can take from one", handler: a.listPAMTemplates, resSchema: "PAMAccessTemplateList", successCode: "200", perm: authz.AccessRead},

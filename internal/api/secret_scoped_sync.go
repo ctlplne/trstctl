@@ -183,7 +183,7 @@ func (a *API) secretScopedSyncRoutes() []route {
 			summary: "Apply a reviewed scoped sync plan by its digest; a changed source or destination makes it stale",
 			handler: a.applySecretScopedSync, pathParams: id, reqSchema: "SecretScopedSyncApplyRequest",
 			resSchema: "SecretScopedSyncReceipt", successCode: "201", mutation: true, perm: authz.SecretsWrite,
-			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it"}}},
+			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it", tenantRequired: true}}},
 	}
 }
 

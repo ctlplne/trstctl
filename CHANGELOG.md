@@ -4,6 +4,12 @@ Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
 - A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
+- Single-operator mode counts the people who could decide a waiting request. Somebody whose own role only reads, asks for
+  certificates, answers notices, opens sessions or signs no longer ends it, and a person whose identity provider gives them an
+  operating role does. The setup list's "second administrator" follows the same rule.
+- The certificate list no longer fails when it holds a certificate whose end nobody recorded. A certificate is found by its serial as
+  openssl and trstctl print it, with a leading zero or colons. `trstctl-cli evaluate` accepts a serial that starts with a zero. A person
+  who may not issue hears that first, before what the certificate profile or the CA would refuse.
 - Ownership counts are right for large estates. The inventory reads up to 50,000 records of each kind (it was 10,000), and
   every answer that counts it (`record_summary`, `without_owner_by_kind`, `owners unowned`, `owners attribution`, the
   ownership page, the MCP summary) says when a kind was cut: `complete: false`, `truncated_sources` and a `notice`. The
@@ -32,6 +38,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   says it needs an external PostgreSQL. The setup link says which part to replace, **Certificates** shows the name without
   `CN=` sorted by expiry, zero counters are no longer red, and the card that counted "short-lived by design" is named for what it
   counts.
+- The assistant interface checks a change before it asks anyone to approve it. A call that its route would refuse,
+  for a missing permission (also the ones only the handler checks), a request that breaks the contract (a missing field,
+  a value outside a fixed list, a UUID that is none), a service that is off, or a notification channel, routing policy or
+  change set that its own validation refuses, is answered at once with the part that is wrong, and no approval request is
+  made. A reviewed erasure of personal data can be approved: the request for it names its subject masked and no longer changes what the review counted.
+  A token that may only read is offered no tool that changes something, changing your own profile and reporting a secret
+  delivery are no tools, and KMIP client enrollments, which show a password once, are no tools either. A change answers with
+  the IDs, states, times and quoted names of what it made. A refused `issue_certificate` or `rotate_certificate` is
+  recorded. A number or `true` in `query` is accepted, a wrong type is named by argument, descriptions say what a value
+  must look like and what stops a token, and a call that was recorded is answered instead of reported as an unavailable audit.
 - A certificate that a network scan or a host agent found carries its names, key algorithm and size and signature
   algorithm (`key_bits`, `signature_algorithm` in the certificate list and the cryptographic inventory), so RSA-1024 and
   SHA-1 are rated weak even when the certificate bytes were not kept. A certificate seen again takes what the first

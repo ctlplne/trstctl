@@ -50,8 +50,8 @@ func TestMCPReadCatalogSaysWhatEachReadReturns(t *testing.T) {
 	// learned only from being refused. The catalog names each tool's arguments.
 	for tool, want := range map[string]string{
 		"rest_get_access_authority": " Arguments: query.principal (required): the user or machine principal.",
-		"rest_delete_owner":         " Arguments: path_params.id (required).",
-		"rest_create_owner":         "body.kind (required); body.name (required)",
+		"rest_delete_owner":         " Arguments: path_params.id (required): A UUID.",
+		"rest_create_owner":         "body.kind (required): One of user, team, workload, service, vendor; body.name (required)",
 		custody:                     " Takes no arguments.",
 	} {
 		if !strings.Contains(catalog.Descriptions[tool], want) {

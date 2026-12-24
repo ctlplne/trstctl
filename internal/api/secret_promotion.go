@@ -116,7 +116,7 @@ func (a *API) secretPromotionRoutes() []route {
 			summary: "Apply a reviewed promotion plan by its digest as one batch of new versions; a secret changed since the preview makes it stale",
 			handler: a.applySecretPromotion, pathParams: project, reqSchema: "SecretPromotionRequest",
 			resSchema: "SecretVersionBatchReceipt", successCode: "201", mutation: true, perm: authz.SecretsWrite,
-			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it"}}},
+			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it", tenantRequired: true}}},
 	}
 }
 

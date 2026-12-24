@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -226,6 +228,57 @@ func normalizePrivacySubjectErasureRequest(req privacySubjectErasureRequest) (pr
 	return req, nil
 }
 
+const (
+	errPrivacyErasureNotReviewed = "review the erasure first (POST /api/v1/privacy/subject-erasures/preview) and send its request_fingerprint as reviewed_fingerprint"
+	errPrivacyErasureChanged     = "the records this erasure matches changed since it was reviewed, or the request differs from the reviewed one; review it again"
+)
+
+func privacyReviewMatches(review privacySubjectErasureReview, reviewed string) bool {
+	return crypto.ConstantTimeEqual([]byte(review.fingerprint), []byte(reviewed))
+}
+
+// withoutErasureApprovals leaves out of a review the approval requests that
+// an assistant's erasure creates: the request that asks for it and the
+// decisions on it. They name the subject, so they match it, yet they exist
+// only because this erasure was asked for. A review that counted them would
+// differ before and after the approval, and the approved erasure could never
+// match the review it was approved for.
+func withoutErasureApprovals(export store.PrivacySubjectExport) store.PrivacySubjectExport {
+	erasures := map[string]bool{}
+	for _, rec := range export.ReadModels {
+		if rec.Table == "operation_approval_requests" && isErasureApprovalRecord(rec.Data) {
+			erasures[rec.ID] = true
+		}
+	}
+	if len(erasures) == 0 {
+		return export
+	}
+	kept := make([]store.PrivacyReadModelRecord, 0, len(export.ReadModels))
+	counts := maps.Clone(export.Counts)
+	for _, rec := range export.ReadModels {
+		if (rec.Table == "operation_approval_requests" && erasures[rec.ID]) ||
+			(rec.Table == "operation_approval_decisions" && erasures[rec.ParentID]) {
+			if counts[rec.Table]--; counts[rec.Table] <= 0 {
+				delete(counts, rec.Table)
+			}
+			counts["read_models"]--
+			continue
+		}
+		kept = append(kept, rec)
+	}
+	export.ReadModels, export.Counts = kept, counts
+	return export
+}
+
+func isErasureApprovalRecord(data string) bool {
+	var request struct {
+		ResourceKind string   `json:"resource_kind"`
+		EvidenceRefs []string `json:"evidence_refs"`
+	}
+	return json.Unmarshal([]byte(data), &request) == nil && request.ResourceKind == store.MCPApprovalKind &&
+		slices.Contains(request.EvidenceRefs, "operation:erasePrivacySubject")
+}
+
 // privacySubjectErasureReview is what one erasure review saw: the matched
 // records, the archive evidence and the fingerprint over both.
 type privacySubjectErasureReview struct {
@@ -245,6 +298,7 @@ func (a *API) reviewPrivacySubjectErasure(ctx context.Context, tenantID string, 
 	if err != nil {
 		return privacySubjectErasureReview{}, err
 	}
+	export = withoutErasureApprovals(export)
 	attestations, err := a.listAllPrivacyArchiveAttestations(ctx, tenantID, export.SubjectRef)
 	if err != nil {
 		return privacySubjectErasureReview{}, err
@@ -483,14 +537,14 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 			ctx, tenantID, req.Subject, req.Reason, idempotencyKey, binding,
 			func(reviewCtx context.Context) error {
 				if req.ReviewedFingerprint == "" {
-					return errStatus(http.StatusBadRequest, "review the erasure first (POST /api/v1/privacy/subject-erasures/preview) and send its request_fingerprint as reviewed_fingerprint")
+					return errStatus(http.StatusBadRequest, errPrivacyErasureNotReviewed)
 				}
 				review, err := a.reviewPrivacySubjectErasure(reviewCtx, tenantID, req)
 				if err != nil {
 					return err
 				}
-				if !crypto.ConstantTimeEqual([]byte(review.fingerprint), []byte(req.ReviewedFingerprint)) {
-					return errStatus(http.StatusConflict, "the records this erasure matches changed since it was reviewed, or the request differs from the reviewed one; review it again")
+				if !privacyReviewMatches(review, req.ReviewedFingerprint) {
+					return errStatus(http.StatusConflict, errPrivacyErasureChanged)
 				}
 				return nil
 			},

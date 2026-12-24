@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -39,7 +40,8 @@ func (m *mcpReview) bind(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), mcpReviewKey{}, m))
 }
 
-func (a *API) guardMCPReview(operation string, next http.HandlerFunc) http.HandlerFunc {
+func (a *API) guardMCPReview(rt route, next http.HandlerFunc) http.HandlerFunc {
+	operation := rt.opID
 	return func(w http.ResponseWriter, r *http.Request) {
 		m, _ := r.Context().Value(mcpReviewKey{}).(*mcpReview)
 		if m == nil {
@@ -55,7 +57,7 @@ func (a *API) guardMCPReview(operation string, next http.HandlerFunc) http.Handl
 			next(w, r)
 			return
 		}
-		a.reviewMCPMutation(w, r, m, next)
+		a.reviewMCPMutation(w, r, m, rt, next)
 	}
 }
 
@@ -90,20 +92,20 @@ func (m *mcpReview) intent(r *http.Request, binding string) orchestrator.Operati
 	}
 }
 
-func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpReview, next http.HandlerFunc) {
+func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpReview, rt route, next http.HandlerFunc) {
 	key := r.Header.Get("Idempotency-Key")
 	if strings.TrimSpace(key) == "" {
 		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key is required for a reviewed operation"))
-		return
-	}
-	if a.orch == nil || a.approvals == nil || a.idem == nil {
-		a.writeError(w, errStatus(http.StatusServiceUnavailable, "independent review is unavailable"))
 		return
 	}
 	routeBinding, body, err := mutationRequestBinding(r, m.subject)
 	defer secret.Wipe(body)
 	if err != nil {
 		a.writeError(w, err)
+		return
+	}
+	if a.orch == nil || a.approvals == nil || a.idem == nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "independent review is unavailable"))
 		return
 	}
 	if !a.allowHTTPIdempotencyKey(w, r, m.tenant, key, routeBinding) {
@@ -116,6 +118,10 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 	// still owns its own native idempotency record under the original key.
 	receiptKey := "mcp-reviewed:" + keyDigest
 	var refused *mcpRESTRecorder
+	// answer is what the operation answered when this very call ran it. A
+	// replay returns the receipt alone, because only the status is retained.
+	var answer []byte
+	defer func() { secret.Wipe(answer) }()
 	pending := errors.New("review pending")
 	change, done := a.changeContext(r)
 	defer done()
@@ -125,11 +131,20 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		if m.route.OperationID == "issueEphemeralCredential" && !a.ephemeralIssuanceAvailable() {
 			return nil, ErrEphemeralUnavailable
 		}
+		// A completed receipt replays without this check, so a retry of a change
+		// that already ran is not measured against the state it left behind.
+		if rec := newMCPRESTRecorder(); !a.preflightMCPChange(rec, r, rt, body) {
+			refused = rec
+			return nil, errors.New("reviewed operation refused")
+		}
 		intent := m.intent(r, binding)
 		describeMCPReview(r, m.route.OperationID, body, &intent)
 		asked, err := a.askedInPlainWords(ctx, r, m.tenant, m.route.Path, body)
 		if err != nil {
 			return nil, err
+		}
+		if m.route.OperationID == "erasePrivacySubject" {
+			asked = withoutErasedSubject(asked, body)
 		}
 		intent.EvidenceRefs = append(intent.EvidenceRefs, asked...)
 		if m.route.OperationID == "startRehearsalRun" {
@@ -188,6 +203,7 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 			_, _ = refused.Write(target.body.Bytes())
 			return nil, errors.New("reviewed operation refused")
 		}
+		answer = bytes.Clone(target.body.Bytes())
 		return []byte(strconv.Itoa(target.status())), nil
 	})
 	switch {
@@ -218,6 +234,9 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		return
 	}
 	w.WriteHeader(status)
+	if len(answer) > 0 {
+		_, _ = w.Write(answer)
+	}
 }
 
 func (a *API) writeMCPReviewProposal(w http.ResponseWriter, r *http.Request, p authz.Principal, tool string, review *mcpReview) {

@@ -8943,11 +8943,11 @@ export interface NotificationChannelList {
 }
 
 export interface NotificationChannelRequest {
-  channel_type?: string;
+  channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
   credential_ref?: string;
   enabled?: boolean;
   endpoint_url?: string;
-  id?: string;
+  id?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
   label?: string;
 }
 

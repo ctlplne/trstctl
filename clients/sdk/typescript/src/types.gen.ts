@@ -25863,11 +25863,19 @@ export interface components {
             next_cursor?: string;
         };
         NotificationChannelRequest: {
-            channel_type?: string;
+            /**
+             * @description The channel's family. It equals id.
+             * @enum {string}
+             */
+            channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
             credential_ref?: string;
             enabled?: boolean;
             endpoint_url?: string;
-            id?: string;
+            /**
+             * @description The channel's family. A tenant has one channel per family, so the id is the family and equals channel_type.
+             * @enum {string}
+             */
+            id?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
             label?: string;
         };
         NotificationChannelTest: {

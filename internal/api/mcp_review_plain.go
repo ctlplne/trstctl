@@ -231,3 +231,37 @@ func askedFromEvidence(refs []string) []approvalAsked {
 	}
 	return asked
 }
+
+// withoutErasedSubject masks the data subject of an erasure in the lines that
+// say what was asked. An erasure rewrites every record that names its subject,
+// the approval request that asks for it among them; a request that names the
+// subject would be rewritten while it is being spent. The reviewer sees which
+// subject it is by its masked form and the review it names.
+func withoutErasedSubject(lines []string, body []byte) []string {
+	var request struct {
+		Subject string `json:"subject"`
+	}
+	if json.Unmarshal(body, &request) != nil || strings.TrimSpace(request.Subject) == "" {
+		return lines
+	}
+	subject := strings.TrimSpace(request.Subject)
+	masked := maskedSubject(subject)
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		out[i] = strings.ReplaceAll(line, mcpPlainText(subject), masked)
+		out[i] = strings.ReplaceAll(out[i], subject, masked)
+	}
+	return out
+}
+
+// maskedSubject keeps the first character of a subject and its domain, if it
+// has one, and hides the rest.
+func maskedSubject(subject string) string {
+	local, domain, hasDomain := strings.Cut(subject, "@")
+	first, _ := utf8.DecodeRuneInString(local)
+	masked := string(first) + "***"
+	if hasDomain {
+		masked += "@" + domain
+	}
+	return masked
+}

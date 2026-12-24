@@ -6991,7 +6991,16 @@
   "fields": [
    {
     "name": "channel_type",
-    "type": "string"
+    "type": "string",
+    "enum": [
+     "slack",
+     "msteams",
+     "webhook",
+     "pagerduty",
+     "opsgenie",
+     "siem"
+    ],
+    "description": "The channel's family"
    },
    {
     "name": "credential_ref",
@@ -7007,7 +7016,16 @@
    },
    {
     "name": "id",
-    "type": "string"
+    "type": "string",
+    "enum": [
+     "slack",
+     "msteams",
+     "webhook",
+     "pagerduty",
+     "opsgenie",
+     "siem"
+    ],
+    "description": "The channel's family"
    },
    {
     "name": "label",
@@ -11568,7 +11586,16 @@
   "fields": [
    {
     "name": "channel_type",
-    "type": "string"
+    "type": "string",
+    "enum": [
+     "slack",
+     "msteams",
+     "webhook",
+     "pagerduty",
+     "opsgenie",
+     "siem"
+    ],
+    "description": "The channel's family"
    },
    {
     "name": "credential_ref",
@@ -11584,7 +11611,16 @@
    },
    {
     "name": "id",
-    "type": "string"
+    "type": "string",
+    "enum": [
+     "slack",
+     "msteams",
+     "webhook",
+     "pagerduty",
+     "opsgenie",
+     "siem"
+    ],
+    "description": "The channel's family"
    },
    {
     "name": "label",

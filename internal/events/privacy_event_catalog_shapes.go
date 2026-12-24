@@ -419,6 +419,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"caller":"","tool":""}`), true
 	case "mcp.tool.rest":
 		return shape(`{"caller":"","tool":"","method":"","path":"","status":1}`), true
+	case "mcp.tool.rest.started":
+		return shape(`{"caller":"","tool":"","method":"","path":""}`), true
 	case "mcp.tool.rest.proposed":
 		return shape(`{"caller":"","tool":"","approval_request_id":""}`), true
 	case "mcp.tool.proposed":

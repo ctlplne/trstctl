@@ -242,11 +242,13 @@ func (a *API) checkInPAMCheckout(w http.ResponseWriter, r *http.Request) {
 		if !principal.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID}) {
 			// access:sessions.open checks in the caller's own check-outs only;
 			// another principal's needs access:write.
+			// A caller without access:write learns nothing about check-outs of
+			// others: one that does not exist is refused like one that is not theirs.
 			current, err := svc.GetPAMCheckout(ctx, tenantID, id)
-			if err != nil {
-				return 0, nil, pamCheckoutNotFound(err)
+			if err != nil && !errors.Is(err, store.ErrPAMCheckoutNotFound) {
+				return 0, nil, err
 			}
-			if current.RequestedBy != principal.Subject {
+			if err != nil || current.RequestedBy != principal.Subject {
 				return 0, nil, errStatus(http.StatusForbidden, "access:sessions.open checks in your own check-outs; another principal's needs access:write")
 			}
 		}

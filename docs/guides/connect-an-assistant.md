@@ -83,6 +83,12 @@ give a token scopes that you hold yourself. Set a short `expires_at` and renew
 the token on a schedule. Revoke it at any time with
 `trstctl-cli access tokens revoke <id> --force`.
 
+A broad scope includes the narrower ones split out of it: `access:write` includes
+`access:sessions.open`, `secrets:write` includes `decoys:write`, `secrets:read`
+includes `decoys:read`, `certs:issue` includes `certs:revoke` and `keys:write`
+includes `keys:sign`. A token that holds the broad scope can call the tools of the
+narrow one, so to withhold a narrow scope, leave out the broad one.
+
 Two tools in the everyday set need more than read scopes, so a read-only token
 does not list them: the approval queue (`rest_list_approval_requests`) and the
 approvals waiting on one identity (`rest_list_identity_application_approvals`).
@@ -196,7 +202,27 @@ tools as before.
   call.
 - Each tool has an exact input schema: the path values, filters and body fields
   it takes, with types and which ones are required. A field that the tool would
-  refuse is not offered.
+  refuse is not offered. The description of a tool also says what a value must
+  look like where the contract fixes it: a list of values (the `id` of a tenant's
+  notification channel is its family: `slack`, `msteams`, `webhook`, `pagerduty`,
+  `opsgenie` or `siem`), a format such as a UUID or an RFC 3339 time, a pattern or
+  a length.
+- Path values and filters go in `path_params` and `query`. A number or `true` and
+  `false` are accepted there as the text they stand for, so `{"query": {"limit": 5}}`
+  works. Any other type is refused with the name of the argument and what it takes,
+  for example `query.limit must be text, a number or true or false`.
+- A tool says in its description what stops a token from completing it. A notice of an
+  approval request is requeued only by a person who may review that request, and a
+  token cannot (`approvals:review` is not a token scope). Accepting, resolving or
+  passing on a personal expiry warning works only when the person who minted the
+  token is the one the warning names. A privileged access session with the method
+  `personal` needs the requester's own interactive sign-in.
+- A token that holds only read permissions is offered no tool that changes
+  something. Two operations are no tools at all: changing your own profile, which
+  belongs to a signed-in person, and reporting a secret delivery, which the
+  application that read the secret reports with its own credential.
+- A tool that returns a secret that is shown once, such as the password of a KMIP
+  client enrollment, is no tool: the answer would sit in the model's context.
 - Results come with citations, a time and a confidence for each finding:
   `verified`, `observed`, `recorded` or `inferred`.
 - Names of your own objects are returned, because no question about certificates
@@ -264,6 +290,34 @@ read-only assistant for a while.
 A change that is queued is not finished. The result says the call is queued.
 Read the identity afterward to see the certificate.
 
+### What is checked before a change is proposed
+
+Nobody should approve a change that cannot run. Before a request is recorded, the
+control plane checks what the operation already knows: the permissions of the
+route, including the ones that only its handler checks (an erasure also needs
+`access:write`); whether its service is switched off; the required fields, formats
+and fixed lists of the request; and the validation or review that the operation has
+of its own: a notification channel's family and address, a routing policy, a change
+set's plan digest. A call that fails a check is refused at once with a message
+that names the part that is wrong, no request reaches the approvers, and the refusal
+is recorded as `mcp.tool.rest` with its status. The route checks everything again
+when the approved call runs.
+
+### What a change answers
+
+A change answers with what it made, the way a read does: the IDs, states, times and
+numbers of the object, and its name quoted as data. Free text, secrets, tokens, keys
+and certificate text are never part of the answer. To read them, use the operation
+that returns them, with your own permissions. When the approved call runs, the
+answer is the answer of that run. A repeat of it answers with the status alone.
+
+An erasure of personal data (`rest_erase_privacy_subject`) is proposed with the
+`request_fingerprint` of its review as `reviewed_fingerprint`. The request that asks
+for the erasure names the subject masked (`e***@example.org`), so the erasure does not
+rewrite the request it is spent from. That request and the decisions on it are left out of
+the review, so approving the erasure does not change what was reviewed, and the approved
+call matches the review.
+
 ## 8. See what the assistant did
 
 Every call is an audit event, under the name of the token's subject:
@@ -271,10 +325,11 @@ Every call is an audit event, under the name of the token's subject:
 | Event | Meaning |
 | --- | --- |
 | `mcp.tool.call` | A native tool answered |
-| `mcp.tool.rest` | A route-backed tool ran, with its HTTP status |
+| `mcp.tool.rest` | A route-backed tool ran or was refused, with its HTTP status |
+| `mcp.tool.rest.started` | A change that needs no approval is about to run. It is recorded first, and the change does not run if the record cannot be written. |
 | `mcp.tool.write` | A certificate write ran |
 | `mcp.tool.proposed` | A change was proposed and waits for approval |
-| `mcp.tool.denied` | A call named a tool the token cannot use |
+| `mcp.tool.denied` | A call named a tool the token cannot use, or `issue_certificate` or `rotate_certificate` was refused |
 | `mcp.tool.ratelimited` | A call was refused because of the rate limit |
 
 List what a token did:
@@ -282,6 +337,11 @@ List what a token did:
 ```
 trstctl-cli audit events --type mcp.tool.call,mcp.tool.rest,mcp.tool.write,mcp.tool.proposed,mcp.tool.denied,mcp.tool.ratelimited --q assistant-readonly --limit 50
 ```
+
+A call that ran and was recorded is answered with its result. If the record of a
+call cannot be written, the answer is `503` and a change did not run. The control
+plane retries a record that the log accepted after the request's deadline, so a
+call that appears in the audit log is not reported as failed.
 
 An unexpected `mcp.tool.denied` event usually means that the model guessed a
 tool name. Many of them mean that the prompt or the tool choice needs work.

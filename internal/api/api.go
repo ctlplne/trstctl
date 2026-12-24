@@ -929,7 +929,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			handler = dropFields(func(name string) bool { return slices.Contains(r.ignoredFields, name) }, handler)
 		}
 		if r.mutation || r.method == http.MethodDelete {
-			handler = a.guardMCPReview(r.opID, handler)
+			handler = a.guardMCPReview(r, handler)
 		}
 		// Issuance can also be a mandatory secondary grant. Its tenant scope
 		// and policy must pass before an MCP approval or an idempotent replay.
@@ -1703,7 +1703,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/claim", opID: "claimDiscoveryFinding", summary: "Claim a discovery finding as managed", handler: a.claimDiscoveryFinding, pathParams: idPath, reqSchema: "DiscoveryFindingTriageRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite, alsoRequires: []conditionalPermission{{Permission: authz.IdentitiesRead, When: "claiming against a reviewed observation run (expected_run_id)"}}},
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/dismiss", opID: "dismissDiscoveryFinding", summary: "Dismiss a discovery finding", handler: a.dismissDiscoveryFinding, pathParams: idPath, reqSchema: "DiscoveryFindingTriageRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite},
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/secret-move", opID: "moveDiscoveryFindingSecret", summary: "Link a leaked-secret finding to the native secret version its value moved into", handler: a.moveDiscoveryFindingSecret, pathParams: idPath, reqSchema: "DiscoveryFindingSecretMoveRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite,
-			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; without it the move is refused with 403 before the secret is looked up"}}},
+			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; without it the move is refused with 403 before the secret is looked up", tenantRequired: true}}},
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/resolution", opID: "resolveDiscoveryFinding", summary: "Investigate, record remediated, accept the risk until a time, or reopen a discovery finding", handler: a.resolveDiscoveryFinding, pathParams: idPath, reqSchema: "DiscoveryFindingResolutionRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite},
 
 		{method: "GET", path: "/api/v1/connectors/catalog", opID: "listConnectorCatalog", summary: "List served connector kinds, rollback posture, and signed relay plugin runtimes", handler: a.listConnectorCatalog, query: page, resSchema: "ConnectorCatalog", successCode: "200", perm: authz.ConnectorsRead},

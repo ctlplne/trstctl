@@ -870,10 +870,11 @@ func (a *API) revokePAMSession(w http.ResponseWriter, r *http.Request) {
 			// access:sessions.open (A257) revokes the caller's own sessions
 			// only; another principal's needs access:write.
 			current, err := a.pam.GetPAMSession(ctx, tenantID, id)
-			if err != nil {
+			if err != nil && !store.IsNotFound(err) {
 				return 0, nil, err
 			}
-			if current.RequestedBy != principal.Subject {
+			// A session that does not exist is refused like one that is not theirs.
+			if err != nil || current.RequestedBy != principal.Subject {
 				return 0, nil, errStatus(http.StatusForbidden, "access:sessions.open revokes your own sessions; another principal's needs access:write")
 			}
 		}

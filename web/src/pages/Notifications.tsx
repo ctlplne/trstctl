@@ -28,6 +28,7 @@ import {
   ApiError,
   type Notification,
   type NotificationChannel,
+  type NotificationChannelRequest,
   type NotificationChannelTest,
   type NotificationRoutingPolicy,
   type NotificationRoutingPolicyPreview,
@@ -371,9 +372,9 @@ export function Notifications() {
     setError(null);
     const channelType = channelForm.channelType.trim();
     try {
-      const request = {
-        id: channelType,
-        channel_type: channelType,
+      const request: NotificationChannelRequest = {
+        id: channelType as NotificationChannelRequest["id"],
+        channel_type: channelType as NotificationChannelRequest["channel_type"],
         label: channelForm.label.trim() || undefined,
         endpoint_url: channelForm.endpointUrl.trim(),
         credential_ref: channelForm.credentialRef.trim() || undefined,
