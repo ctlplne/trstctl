@@ -40,6 +40,11 @@ type ApprovalRequested struct {
 	RequiredApprovals int       `json:"required_approvals"`
 	CreatedAt         time.Time `json:"created_at"`
 	ExpiresAt         time.Time `json:"expires_at"`
+	// IntakeStanding is set when an only operator's approval of an issuance request stands for
+	// the signing approval: "confirmed" when that person was the only operator as the request
+	// was made, "lapsed" when not. It is not part of the digest, and absent on older events,
+	// which replay as they were accepted.
+	IntakeStanding string `json:"intake_standing,omitempty"`
 }
 
 type ApprovalDecisionRecorded struct {
@@ -107,6 +112,7 @@ func (p *Projector) applyOperationApprovalTx(ctx context.Context, tx pgx.Tx, eve
 			Reason: payload.Reason, EvidenceRefs: payload.EvidenceRefs,
 			RequiredApprovals: payload.RequiredApprovals,
 			CreatedAt:         payload.CreatedAt, ExpiresAt: payload.ExpiresAt,
+			IntakeStanding: payload.IntakeStanding,
 		})
 	case EventApprovalDecisionRecorded:
 		var payload ApprovalDecisionRecorded

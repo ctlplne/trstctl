@@ -243,6 +243,8 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 	if kind != "x509_certificate" {
 		return nil
 	}
+	// What the scan decides is recorded as the scan's, never as a person's.
+	scanner := events.ContextWithActor(ctx, events.Actor{Subject: "agent:" + agentID})
 	// The recorded observation carries no triage; the stored finding says whether a scan closed it.
 	current, err := s.store.GetDiscoveryFinding(ctx, tenantID, recorded.ID)
 	if err != nil {
@@ -250,49 +252,121 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 	}
 	if current.TriageStatus == string(discovery.TriageRemediated) && current.TriageReason == replacedFindingReason {
 		// The certificate is back: a rollback, or another machine behind the same address.
-		if _, err := s.orch.ResolveDiscoveryFinding(ctx, tenantID, recorded.ID, orchestrator.DiscoveryFindingResolution{
+		if _, err := s.orch.ResolveDiscoveryFinding(scanner, tenantID, recorded.ID, orchestrator.DiscoveryFindingResolution{
 			Status: discovery.TriageUnmanaged, Reason: "The endpoint serves this certificate again.",
 			EvidenceRef: "certificate:" + finding.Fingerprint,
 		}); err != nil {
 			return err
 		}
 	}
-	if err := s.claimOwnCertificate(ctx, tenantID, agentID, recorded.ID, finding.Address, finding.Fingerprint); err != nil {
+	if err := s.claimOwnCertificate(scanner, tenantID, recorded.ID, finding.Address, finding.Fingerprint); err != nil {
 		return err
 	}
-	return s.closeReplacedFindings(ctx, tenantID, intent.SourceID, finding.Address, finding.Fingerprint)
+	return s.closeReplacedFindings(scanner, tenantID, intent.SourceID, finding.Address, finding.Fingerprint)
 }
 
 const (
-	installedHereReason   = "trstctl issued this certificate and installed it at this address."
-	renewedByClientReason = "trstctl issued this certificate to a client that enrolled for it and renews it."
 	// maxReplacedFindings bounds the findings one sighting can close at one place.
 	maxReplacedFindings = 16
 	// replacedFindingReason marks what a scan closed by itself, so that a scan opens it again
 	// when the certificate returns. What a person closed stays closed.
 	replacedFindingReason = "The endpoint now serves another certificate."
+	// notInOrderReason is the reason of a finding that a scan opened because the certificate
+	// is revoked or has ended, or because trstctl cannot tell that it belongs at this address.
+	notInOrderReason = "trstctl cannot tell that this certificate belongs at this address."
 )
 
-// claimOwnCertificate claims a certificate of trstctl's own that a scan saw where it belongs.
-// Without this every renewal would come back as something new that nobody manages. What a
-// person decided about the finding stays.
-func (s *Server) claimOwnCertificate(ctx context.Context, tenantID, agentID, findingID, address, fingerprint string) error {
+// claimOwnCertificate closes the finding of a certificate that trstctl issued and that a scan
+// saw where it belongs, and opens it again when that no longer holds. Without the claim every
+// renewal would come back as something new that nobody manages. What a person decided about
+// the finding stays. ctx names the scan's agent as the actor.
+func (s *Server) claimOwnCertificate(ctx context.Context, tenantID, findingID, address, fingerprint string) error {
 	current, err := s.store.GetDiscoveryFinding(ctx, tenantID, findingID)
-	if err != nil || (current.TriageStatus != "" && current.TriageStatus != string(discovery.TriageUnmanaged)) {
+	if err != nil {
 		return err
+	}
+	status := discovery.TriageStatus(current.TriageStatus)
+	claimed := discovery.ClaimedByScan(status, current.TriageActor, current.TriageReason)
+	if status != "" && status != discovery.TriageUnmanaged && !claimed {
+		return nil
 	}
 	own, err := s.store.OwnCertificateAt(ctx, tenantID, fingerprint, address, time.Now())
 	if err != nil {
 		return err
 	}
-	actor := events.ContextWithActor(ctx, events.Actor{Subject: "agent:" + agentID})
+	reason := ""
 	switch {
 	case own.IdentityID != "":
-		_, err = s.orch.ClaimDiscoveryFinding(actor, tenantID, findingID, &own.IdentityID, installedHereReason, nil)
+		reason = discovery.InstalledHereReason
 	case own.RenewedByClient:
-		_, err = s.orch.ClaimDiscoveryFinding(actor, tenantID, findingID, nil, renewedByClientReason, nil)
+		reason = discovery.RenewedByClientReason
 	}
+	if reason != "" {
+		if !claimed || reason != current.TriageReason {
+			var identity *string
+			if own.IdentityID != "" {
+				identity = &own.IdentityID
+			}
+			if _, err := s.orch.ClaimDiscoveryFinding(ctx, tenantID, findingID, identity, reason, nil); err != nil {
+				return err
+			}
+		}
+		if !own.RenewedByClient {
+			return nil
+		}
+		// A person had accepted this address before. A copy that a scan met first, at an
+		// address that nobody accepted, is no longer the only place.
+		return s.reopenClaimsElsewhere(ctx, tenantID, address, fingerprint)
+	}
+	elsewhere, err := s.store.CertificateAddressesElsewhere(ctx, tenantID, fingerprint, address, maxReplacedFindings)
+	if err != nil {
+		return err
+	}
+	if !claimed && (!own.Issued || len(elsewhere) == 0) {
+		return nil
+	}
+	note := notInOrderReason
+	if len(elsewhere) > 0 {
+		note = "The same certificate also answers at " + strings.Join(elsewhere, ", ") + "."
+		if err := s.reopenClaimsElsewhere(ctx, tenantID, address, fingerprint); err != nil {
+			return err
+		}
+	}
+	return s.openFinding(ctx, tenantID, findingID, fingerprint, note)
+}
+
+// openFinding records on a finding that a scan could not claim why a person has to look at
+// it, and opens it if a scan had claimed it.
+func (s *Server) openFinding(ctx context.Context, tenantID, findingID, fingerprint, reason string) error {
+	_, err := s.orch.ResolveDiscoveryFinding(ctx, tenantID, findingID, orchestrator.DiscoveryFindingResolution{
+		Status: discovery.TriageUnmanaged, Reason: reason, EvidenceRef: "certificate:" + fingerprint,
+	})
 	return err
+}
+
+// reopenClaimsElsewhere opens the findings at other places that a scan claimed for the same
+// certificate of a client, now that it also answers at address: which of them is right is a
+// person's decision. A place that a person accepted for an earlier certificate of the client
+// stays claimed.
+func (s *Server) reopenClaimsElsewhere(ctx context.Context, tenantID, address, fingerprint string) error {
+	claimed, err := s.store.ClaimedFindingsOfCertificateElsewhere(ctx, tenantID, fingerprint, address,
+		[]string{discovery.RenewedByClientReason}, maxReplacedFindings)
+	if err != nil {
+		return err
+	}
+	for _, finding := range claimed {
+		own, err := s.store.OwnCertificateAt(ctx, tenantID, fingerprint, finding.Ref, time.Now())
+		if err != nil {
+			return err
+		}
+		if own.RenewedByClient || own.IdentityID != "" {
+			continue
+		}
+		if err := s.openFinding(ctx, tenantID, finding.ID, fingerprint, "The same certificate also answers at "+address+"."); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // closeReplacedFindings closes the findings of the certificates an endpoint served before it

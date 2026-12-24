@@ -46,9 +46,11 @@ func (o *Orchestrator) RecordEnrollmentDiagnosis(ctx context.Context, tenantID s
 			return err
 		}
 	}
+	// The endpoint is the host name that the sender put in its request, so it names no row:
+	// whoever can reach the listener could otherwise make a row for each name it invents.
 	identity := []string{
 		tenantID, string(diagnostic.Protocol), diagnostic.OperationRef,
-		diagnostic.IdentityRef, diagnostic.EndpointRef,
+		diagnostic.IdentityRef,
 	}
 	// EST rejects invalid access before reading the CSR. At that point all
 	// clients have the same anonymous operation reference. Avoid folding a

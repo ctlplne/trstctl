@@ -516,7 +516,10 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		         key_origin_derivation, key_origin_proof_event_id,
 		         -- A244-L4: the enrollment path that issued it.
 		         enrollment_protocol, key_bits, signature_algorithm, issuance_profile)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
+		 -- The owner that the event names may be deleted by now, for example while the request
+		 -- waited at an external CA. The certificate is real either way: it is recorded without an
+		 -- owner and is listed as one that nobody answers for. The event keeps the owner it named.
+		 VALUES ($1, $2, (SELECT o.id FROM owners o WHERE o.tenant_id = $2 AND o.id = $3::uuid), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
 		 ON CONFLICT DO NOTHING`,
 		c.ID, c.TenantID, c.OwnerID, c.Subject, sans, c.Issuer, c.Serial, c.Fingerprint,
 		c.KeyAlgorithm, c.NotBefore, c.NotAfter, c.DeploymentLocation, c.Source, certDER, certPEM, issuanceResponse,
@@ -533,7 +536,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	}
 	tag, err = tx.Exec(ctx,
 		`UPDATE certificates
-		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE $2 END,
+		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE (SELECT o.id FROM owners o WHERE o.tenant_id = $1 AND o.id = $2::uuid) END,
 		        subject = CASE WHEN $28::boolean THEN subject ELSE $3 END,
 		        -- An observation never replaces what is known, but it fills what a
 		        -- first record left empty: names, key size and signature algorithm.

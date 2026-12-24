@@ -24,6 +24,7 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	fs.SetOutput(stderr)
 	var artifacts auditArtifactFlag
 	fs.Var(&artifacts, "artifact", "saved audit export path, or - for stdin (default -); repeat it to verify the numbered parts of one split export together")
+	startsAfter := fs.Uint64("starts-after", 0, "with several --artifact parts: the sequence after which the export begins, when it is a filtered or later export (default 0, the beginning of the log)")
 	formatName := fs.String("format", string(auditanchor.FormatAuto), "artifact format: auto, jws, retention-jws, ndjson, csv, splunk-hec, or sentinel")
 	auditJWKSPath := fs.String("audit-jwks", "", "separately pinned audit signing public JWK set (required for jws)")
 	expectedTenant := fs.String("expected-tenant", "", "expected tenant scope of a retention archive")
@@ -93,7 +94,7 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	}
 
 	if len(artifacts) > 1 {
-		return verifyAuditParts(args, artifacts, stdin, stdout, stderr)
+		return verifyAuditParts(args, artifacts, *startsAfter, stdin, stdout, stderr)
 	}
 	artifactPath := "-"
 	if len(artifacts) == 1 {

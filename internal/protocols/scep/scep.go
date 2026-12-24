@@ -322,7 +322,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	// A source that keeps sending messages that fail is refused before the RA
 	// key is used again (C0153, C0156).
-	source := tenantFromCtx(r.Context()) + "|" + netsec.ClientIP(r)
+	source := tenantFromCtx(r.Context()) + "|" + netsec.ClientLimiterKey(r)
 	if s.messageFailures.blocked(source) {
 		s.countRefusal("message_rate")
 		http.Error(w, "scep: too many failed requests; retry later", http.StatusTooManyRequests)
@@ -343,7 +343,14 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		// fill the tenant's history. A message that was read far enough to see that its signing
 		// key is too weak is a device with a settings problem, and the operator hears about it.
 		if detail := enrollmentdiag.KeyRefusalDetail(err); detail != "" {
-			s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepOrder, "badRequest", err), "scep:pkiOperation", "")
+			// Anyone can sign a message with a key of their own, so these records share one row
+			// and a few of them a minute, whatever the number of senders.
+			if window := tenantFromCtx(r.Context()) + "|anyone"; !s.challengeRecords.blocked(window) {
+				s.challengeRecords.record(window)
+				s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepOrder, "badRequest", err), "scep:pkiOperation", "")
+			} else {
+				s.countRefusal("challenge_unrecorded")
+			}
 			http.Error(w, "scep: bad request: "+detail, http.StatusBadRequest)
 			return
 		}

@@ -790,6 +790,8 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var places map[string]store.IdentityInstallPlace
+	// The place is named for the agent that installs there.
+	namesAgents := applicationSectionAllowed(r.Context(), tenantID, authz.AgentsRead)
 	if applicationSectionAllowed(r.Context(), tenantID, authz.ConnectorsRead) {
 		if places, err = a.store.IdentityInstallPlaces(r.Context(), tenantID, ids); err != nil {
 			a.writeError(w, err)
@@ -819,6 +821,9 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		e, found := evidence[it.ID]
 		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID])
 		if place, ok := places[it.ID]; ok {
+			if !namesAgents {
+				place.Server = ""
+			}
 			installed := identityInstallPlaceResponse(place)
 			response.InstalledOn = &installed
 		}

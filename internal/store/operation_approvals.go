@@ -149,7 +149,17 @@ type OperationApprovalRequest struct {
 	ConsumedEventID   string
 	// EndedReason is EndedReasonWithdrawn when the requester took the request back.
 	EndedReason string
+	// IntakeStanding is what the request's event recorded about the standing of an only
+	// operator whose intake decision covers it: IntakeStandingConfirmed or IntakeStandingLapsed.
+	// Empty on a request that no such decision covers, and on one recorded before this existed.
+	IntakeStanding string
 }
+
+// Values of OperationApprovalRequest.IntakeStanding.
+const (
+	IntakeStandingConfirmed = "confirmed"
+	IntakeStandingLapsed    = "lapsed"
+)
 
 // EndedReasonWithdrawn marks a request that its requester took back.
 const EndedReasonWithdrawn = "withdrawn_by_requester"
@@ -372,7 +382,7 @@ const operationApprovalColumns = `
 	(SELECT count(*) FROM operation_approval_decisions d
 	  WHERE d.tenant_id = r.tenant_id AND d.request_id = r.id AND d.decision = 'approve'),
 	r.status, r.created_at, r.expires_at, r.updated_at, r.consumed_at,
-	coalesce(r.consumed_event_id::text, ''), r.ended_reason`
+	coalesce(r.consumed_event_id::text, ''), r.ended_reason, r.intake_standing`
 
 func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 	var (
@@ -384,7 +394,7 @@ func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 		&out.ResourceID, &out.ResourceName, &out.Action, &out.Requester,
 		&out.FromState, &out.ToState, &version, &out.Reason, &evidence,
 		&out.RequiredApprovals, &out.ApprovalCount, &out.Status, &out.CreatedAt,
-		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID, &out.EndedReason)
+		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID, &out.EndedReason, &out.IntakeStanding)
 	if err != nil {
 		return OperationApprovalRequest{}, err
 	}
@@ -423,14 +433,14 @@ func (s *Store) ApplyOperationApprovalRequestedTx(ctx context.Context, tx pgx.Tx
 		       (tenant_id, id, intent_digest, resource_kind, resource_id,
 		        resource_name, action, requester, from_state, to_state,
 		        target_version, reason, evidence_refs, required_approvals,
-		        status, created_at, expires_at, updated_at)
+		        status, created_at, expires_at, updated_at, intake_standing)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-		        $11, $12, $13::jsonb, $14, 'pending', $15, $16, $15)
+		        $11, $12, $13::jsonb, $14, 'pending', $15, $16, $15, $17)
 		ON CONFLICT (tenant_id, id) DO NOTHING`,
 		r.TenantID, r.ID, r.IntentDigest, r.ResourceKind, r.ResourceID,
 		r.ResourceName, r.Action, r.Requester, r.FromState, r.ToState,
 		targetVersion, r.Reason, evidence, r.RequiredApprovals,
-		r.CreatedAt, r.ExpiresAt)
+		r.CreatedAt, r.ExpiresAt, r.IntakeStanding)
 	if err != nil {
 		return err
 	}

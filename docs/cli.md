@@ -287,9 +287,12 @@ trstctl-cli audit verify --audit-jwks audit.jwks.json \
 ```
 
 The receipt says `"complete": true` and `"joined": true` when no part is missing and
-every part continues the one before. A missing middle part, a missing last part, parts of
-different selections and a part that does not continue its predecessor's chain head each
-fail with a message that names the files. A direct request to the API for a range that is
+every part continues the one before. The receipt also lists when each part was generated
+(`generated_at`). A missing first, middle or last part, parts of different selections and a
+part that does not continue its predecessor's chain head each fail with a message that names
+the files. The first part must start after sequence 0, the beginning of the log. An export
+that begins later than the log (an export of the records after some sequence) names its start with
+`--starts-after SEQUENCE`; the receipt shows it as `starts_after_sequence`. A direct request to the API for a range that is
 too large returns HTTP 413 with code `audit_export_too_large`; the message names this
 command. You can also choose `--format ndjson` to export the same range as one record
 stream with its chain and timestamp trailer. The product never silently truncates the

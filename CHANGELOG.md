@@ -219,6 +219,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   five-minute backdate shortens very short evaluation profiles.
 - The renewal review names the key the next renewal will use: a new host key,
   your retained key, or a control-plane key.
+- A certificate from an external CA is recorded without an owner when its owner was deleted
+  meanwhile, and shows as a certificate that nobody answers for. The record failed.
+- A certificate's page and the identity list name deployment targets and agents only to callers
+  who can read them.
 
 ### Certificate authorities
 
@@ -432,6 +436,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   requests and keeping your own CA, with the settings that path needs. The
   personal expiry docs now say who is asked for person and team owners and which
   permission a responder needs.
+- A scan closes a finding as managed only for a certificate that trstctl issued, and only where it
+  belongs: at the endpoint that trstctl installed it to, or, for a client's certificate, at the
+  one address where it was first seen. A second address stays an open finding that names the
+  first, and opens the first again; an address that a person accepted stays accepted for the
+  client's next certificates. A claim opens again when the certificate is revoked or has ended. A
+  cluster controller's report no longer claims a certificate that trstctl did not issue.
+- The Certificate Transparency monitor no longer stops reading a log because the same certificate
+  was already alerted for another log.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -466,6 +478,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An operator can revoke the CMP and SCEP response certificates that a managed CA signed; new keys follow under the same
   CA. When that CA itself is revoked or retired, the platform issuing CA takes over. `revocation compare --apply` names each
   certificate that the server refused to revoke and then exits with 1, and it compares every record that has the serial number.
+- A SCEP message with a weak signing key leaves a record only after its signature verifies, and at
+  most a few a minute. Limits per source count an IPv6 client as its /64, and rows of failed
+  enrollments no longer multiply with the host name that a sender puts in a request.
 
 ### Kubernetes and workloads
 
@@ -737,6 +752,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   policies (GHSA-3286-9922-cjp3), and a value with a backslash can no longer
   skip a `glob.match` deny rule (GHSA-5g9p-48c5-fv9h). A rule that iterates an
   empty collection compiles again and grants nothing.
+- A second operator whose role comes from an identity provider group counts, also when a member
+  record exists for them that names no role.
+- An approved revocation of a set of identities that stopped halfway continues under its recorded
+  approval, and the reviewer reads the certificates that most endpoints serve first.
+- A rebuild of the read model keeps what an only operator's own approval of a certificate request
+  confirmed, whatever the workspace's approval settings are later.
 
 ### Secrets and connectors
 
@@ -887,6 +908,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   events are recorded with times in UTC.
 - The auditor's list of certificates in use includes a revoked certificate that a site still
   serves, marked as revoked.
+- `trstctl-cli audit verify` with several `--artifact` parts refuses an export without its first
+  part unless you name the start with `--starts-after`, and prints when each part was generated. A
+  split export whose size is an exact multiple of the part limit ends with an empty part that
+  verifies.
 
 ### Assistant interface (MCP)
 
@@ -1067,6 +1092,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   secrets and approvals. The Pulumi example creates an owner, a profile and a secret, like the GitOps one.
 - The Terraform example for GitOps and the Pulumi example create their secret. Both sent its
   value in a field that does not exist.
+- A command that took effect while an identical request released its idempotency key answers with
+  its result and keeps it for retries. It could run a second time.
 
 ### Operations (install, backup, restore, high availability, performance)
 

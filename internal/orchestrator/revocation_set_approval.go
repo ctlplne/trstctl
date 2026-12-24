@@ -52,7 +52,7 @@ func (o *Orchestrator) spendIdentityRevocationApproval(ctx context.Context, tena
 		return err
 	}
 	requestBinding := crypto.SHA256Hex(binding)
-	eventID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("identity-revocation-batch\x00"+tenantID+"\x00"+commandKey)).String()
+	eventID := identityRevocationBatchEventID(tenantID, commandKey)
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		retained, found, err := o.log.EventByID(ctx, eventID)
 		if err != nil {
@@ -88,6 +88,26 @@ func (o *Orchestrator) spendIdentityRevocationApproval(ctx context.Context, tena
 		}
 		return o.proj.ApplyTx(ctx, tx, event)
 	})
+}
+
+func identityRevocationBatchEventID(tenantID, commandKey string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("identity-revocation-batch\x00"+tenantID+"\x00"+commandKey)).String()
+}
+
+// RecordedIdentityRevocationApproval returns the approval that the command with this key
+// already spent, or nil when it has not started. A command that stopped halfway continues
+// under it: the identities it revoked changed their state, so the approval of the set as it
+// was cannot be looked up again by what the set looks like now.
+func (o *Orchestrator) RecordedIdentityRevocationApproval(ctx context.Context, tenantID, commandKey string) (*store.OperationApprovalUse, error) {
+	retained, found, err := o.log.EventByID(ctx, identityRevocationBatchEventID(tenantID, commandKey))
+	if err != nil || !found {
+		return nil, err
+	}
+	var spent projections.IdentityRevocationBatchAuthorized
+	if retained.TenantID != tenantID || retained.Type != projections.EventIdentityRevocationBatchAuthorized || json.Unmarshal(retained.Data, &spent) != nil {
+		return nil, fmt.Errorf("%w: identity revocation command already has a different meaning", store.ErrIdempotencyConflict)
+	}
+	return &spent.Approval, nil
 }
 
 // IdentityRevocationMembersTx is IdentityRevocationMembers inside a transaction

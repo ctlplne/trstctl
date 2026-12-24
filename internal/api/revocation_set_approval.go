@@ -122,7 +122,7 @@ func (a *API) certificateSetApproval(ctx context.Context, tenantID, commandKey s
 }
 
 // certificateSetReview is the line reviewers read: how many certificates, the
-// first of them by name with serial number and issuing CA, and which endpoints
+// most widely served of them by name with serial number and issuing CA, and which endpoints
 // still serve one of them.
 func (a *API) certificateSetReview(ctx context.Context, tenantID string, found []store.Certificate, selected int) (string, error) {
 	ids := make([]string, 0, len(found))
@@ -133,6 +133,10 @@ func (a *API) certificateSetReview(ctx context.Context, tenantID string, found [
 	if err != nil {
 		return "", err
 	}
+	// The names that fit are those of the certificates that most endpoints serve, so that the
+	// ones whose revocation reaches furthest are not hidden behind "and 95 more".
+	found = slices.Clone(found)
+	sort.SliceStable(found, func(i, j int) bool { return len(serving[found[i].ID]) > len(serving[found[j].ID]) })
 	named := make([]string, 0, namedMembersInReview)
 	for _, certificate := range found[:min(len(found), namedMembersInReview)] {
 		named = append(named, fmt.Sprintf("%s (serial %s, issued by %s)", oneline.Text(certificate.Subject, reviewedText),

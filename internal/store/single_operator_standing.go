@@ -16,8 +16,9 @@ import (
 var singleOperatorObserverRoles = []string{"viewer", "auditor"}
 
 // operatorsSQL selects the people who can operate tenant $1: its members, and those whose last
-// sign-in through an identity provider gave them a role. $2 lists built-in roles that do not
-// count. A role of the tenant's own does not count while each of its permissions reads or is
+// sign-in through an identity provider gave them a role, unless a member record decides their
+// rights: it names a role or offboards them, as effectiveBrowserRoles reads it. $2 lists built-in
+// roles that do not count. A role of the tenant's own does not count while each of its permissions reads or is
 // one of $3 (authz.ObserverPermissions): somebody who asks for certificates or answers notices
 // could not decide a request that waits, so waiting for them would never end. A role that this
 // tenant does not define counts.
@@ -27,7 +28,8 @@ var operatorsSQL = `
 	UNION
 	SELECT p.subject FROM sso_people p
 	 WHERE p.tenant_id = $1 AND p.roles_from = 'group_rule' AND ` + rolesOperateSQL("p.roles") + `
-	   AND NOT EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.subject = p.subject)`
+	   AND NOT EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.subject = p.subject
+	         AND (m.status = 'offboarded' OR EXISTS (SELECT 1 FROM unnest(m.roles) AS named WHERE btrim(named) <> '')))`
 
 func rolesOperateSQL(roles string) string {
 	return `EXISTS (SELECT 1 FROM unnest(` + roles + `) AS held WHERE held <> ALL($2::text[])

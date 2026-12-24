@@ -413,6 +413,11 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 		if follow && Contiguous(out) {
 			seed = before[0]
 		}
+		// A part after the last record (the log ends at an exact multiple of the part limit)
+		// continues the chain from the head at that position.
+		if follow && len(out) == 0 && q.AfterSequence > 0 {
+			seed = tenantHead
+		}
 		return nil
 	})
 	if err != nil {

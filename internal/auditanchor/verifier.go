@@ -102,6 +102,8 @@ type PartPosition struct {
 	FirstSequence uint64 `json:"first_sequence,omitempty"`
 	LastSequence  uint64 `json:"last_sequence,omitempty"`
 	Limit         int    `json:"limit,omitempty"`
+	// GeneratedAt is when the signed bundle was made.
+	GeneratedAt time.Time `json:"generated_at"`
 	// Selection is a digest of the signed query without its position, so parts of
 	// one export share it.
 	Selection string `json:"selection"`
@@ -115,7 +117,7 @@ func partPosition(bundle audit.Bundle) (*PartPosition, error) {
 	if err != nil {
 		return nil, err
 	}
-	pos := &PartPosition{AfterSequence: bundle.Query.AfterSequence, Limit: bundle.Query.Limit, Selection: crypto.SHA256Hex(raw)}
+	pos := &PartPosition{AfterSequence: bundle.Query.AfterSequence, Limit: bundle.Query.Limit, GeneratedAt: bundle.GeneratedAt.UTC(), Selection: crypto.SHA256Hex(raw)}
 	if n := len(bundle.Records); n > 0 {
 		pos.FirstSequence, pos.LastSequence = bundle.Records[0].Sequence, bundle.Records[n-1].Sequence
 	}

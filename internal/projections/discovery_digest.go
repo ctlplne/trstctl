@@ -94,6 +94,14 @@ func (p *Projector) applyDiscoveryRunDigest(ctx context.Context, tx pgx.Tx, tena
 	for _, f := range open {
 		// The risk page decides the order and the finding's own score can only raise the urgency.
 		ownRenewal := f.Kind == "x509_certificate" && renewing[strings.ToLower(f.Fingerprint)]
+		if ownRenewal {
+			// A copy of the certificate at another address is renewed by nobody.
+			own, err := p.store.OwnCertificateAtTx(ctx, tx, tenantID, f.Fingerprint, f.Ref, at)
+			if err != nil {
+				return err
+			}
+			ownRenewal = own.IdentityID != "" || own.RenewedByClient
+		}
 		score, reason := risk.RankFinding(f.DiscoveryFinding, f.OwnerID != "", ownRenewal, at)
 		own := f.RiskScore
 		if ownRenewal {

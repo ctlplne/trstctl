@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -92,7 +93,7 @@ func TestServedScanRecognizesTheCertificateThatTrstctlInstalled(t *testing.T) {
 		t.Fatalf("the scan found %d places, want 2", len(found))
 	}
 	own := found[address]
-	if own.TriageStatus != "managed" || own.ManagedIdentityID == nil || *own.ManagedIdentityID != identity.ID || own.TriageReason != installedHereReason {
+	if own.TriageStatus != "managed" || own.ManagedIdentityID == nil || *own.ManagedIdentityID != identity.ID || own.TriageReason != discovery.InstalledHereReason {
 		t.Fatalf("the installed certificate reads %q (identity %v, reason %q), want managed by its identity", own.TriageStatus, own.ManagedIdentityID, own.TriageReason)
 	}
 	if other := found[copied.Listener.Addr().String()]; other.TriageStatus != "unmanaged" || other.ManagedIdentityID != nil {

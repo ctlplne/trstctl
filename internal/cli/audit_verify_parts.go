@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/auditanchor"
 )
@@ -40,8 +41,9 @@ func withoutArtifactFlags(args []string) []string {
 
 // verifyAuditParts verifies each part like a single export, then checks that
 // the parts form one export: the same selection, no gap between neighbors,
-// each part continuing its predecessor's chain head, and no missing last part.
-func verifyAuditParts(args, paths []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// each part continuing its predecessor's chain head, and no missing first or last part. The first
+// part starts after sequence 0, the beginning of the log, unless the caller names where the export begins.
+func verifyAuditParts(args, paths []string, startsAfter uint64, stdin io.Reader, stdout, stderr io.Writer) int {
 	rest := withoutArtifactFlags(args)
 	type part struct {
 		path   string
@@ -83,6 +85,10 @@ func verifyAuditParts(args, paths []string, stdin io.Reader, stdout, stderr io.W
 		}
 	}
 	first, last := parts[0], parts[len(parts)-1]
+	if first.result.Part.AfterSequence != startsAfter {
+		return auditVerifyFailure(stderr, fmt.Errorf("the first part is missing: %s starts after sequence %d, not after %d; if the export begins there, say so with --starts-after %d",
+			first.path, first.result.Part.AfterSequence, startsAfter, first.result.Part.AfterSequence))
+	}
 	if last.result.RecordCount == last.result.Part.Limit {
 		return auditVerifyFailure(stderr, fmt.Errorf("the final part is missing: %s holds its full %d records, so more follow", last.path, last.result.Part.Limit))
 	}
@@ -92,6 +98,7 @@ func verifyAuditParts(args, paths []string, stdin io.Reader, stdout, stderr io.W
 		Parts                  int      `json:"parts"`
 		RecordCount            int      `json:"record_count"`
 		StartsAfterSequence    uint64   `json:"starts_after_sequence"`
+		GeneratedAt            []string `json:"generated_at"`
 		LastSequence           uint64   `json:"last_sequence"`
 		ChainHeads             []string `json:"chain_heads"`
 		Complete               bool     `json:"complete"`
@@ -103,6 +110,7 @@ func verifyAuditParts(args, paths []string, stdin io.Reader, stdout, stderr io.W
 	for _, p := range parts {
 		receipt.RecordCount += p.result.RecordCount
 		receipt.ChainHeads = append(receipt.ChainHeads, p.result.ChainHead)
+		receipt.GeneratedAt = append(receipt.GeneratedAt, p.result.Part.GeneratedAt.UTC().Format(time.RFC3339))
 		receipt.AnchorVerified = receipt.AnchorVerified && p.result.AnchorVerified
 		if p.result.Part.LastSequence != 0 {
 			receipt.LastSequence = p.result.Part.LastSequence

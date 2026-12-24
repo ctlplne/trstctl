@@ -57,7 +57,7 @@ func (a *API) bulkRevoke(w http.ResponseWriter, r *http.Request) {
 			Reason:   reason,
 		}
 		var result orchestrator.BulkRevokeResult
-		approval, err := a.namedIdentitiesApproval(ctx, tenantID, idempotencyKey, principal, revoke)
+		approval, err := a.recordedOrNamedIdentitiesApproval(ctx, tenantID, idempotencyKey, principal, revoke)
 		var waiting *gateError
 		switch {
 		case errors.As(err, &waiting) && waiting.approval != nil && waiting.approval.Disposition == ApprovalDispositionConsumed:
@@ -87,6 +87,18 @@ func (a *API) bulkRevoke(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, result, nil
 	})
+}
+
+// recordedOrNamedIdentitiesApproval continues a command that already started under its
+// recorded approval, and otherwise asks for the approval of the named set.
+func (a *API) recordedOrNamedIdentitiesApproval(ctx context.Context, tenantID, commandKey string, principal authz.Principal, req orchestrator.BulkRevokeRequest) (*store.OperationApprovalUse, error) {
+	if a.orch != nil && len(req.IDs) > 0 && req.OwnerID == "" && req.IssuerID == "" && req.Kind == "" && req.Status == "" {
+		recorded, err := a.orch.RecordedIdentityRevocationApproval(ctx, tenantID, commandKey)
+		if err != nil || recorded != nil {
+			return recorded, err
+		}
+	}
+	return a.namedIdentitiesApproval(ctx, tenantID, commandKey, principal, req)
 }
 
 // namedIdentitiesApproval asks for the approval of a set of identities that the

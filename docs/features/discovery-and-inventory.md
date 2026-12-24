@@ -79,13 +79,26 @@ the agent and the reason. The same certificate at another path or on another hos
 unmanaged, so a stray copy remains visible. Earlier operator decisions, such as a
 dismissal or an investigation, are kept.
 
-A network scan does the same for an endpoint. A certificate that trstctl installed is
-reported as managed, with its identity, when the scan meets it at the address that its
-destination is checked at (`verify_address`). A certificate that a client enrolled for (ACME,
-EST, SCEP, CMP or a Kubernetes cluster) and renews itself is managed at any address, until it
-ends or is revoked. The same certificate at any other address stays unmanaged, because no
-renewal reaches it there. That includes the address of a load balancer, unless the load
-balancer is a destination of its own.
+A network scan does the same for an endpoint, and only for a certificate that trstctl
+issued. It closes a finding as managed in two cases:
+
+- A certificate that trstctl installed is managed, with its identity, when the scan meets it
+  at the address that its destination is checked at (`verify_address`).
+- A certificate that a client enrolled for (ACME, EST, SCEP, CMP or a Kubernetes cluster) and
+  renews itself is managed at the one address where a scan first saw it. A renewal brings a
+  new certificate, which is managed at that same address.
+
+Nothing else is closed by itself. A certificate that trstctl did not issue stays an open
+finding, also when a cluster controller reports its fingerprint: a report vouches only for
+objects of that cluster. The same certificate at any other address stays open, and its
+finding says "The same certificate also answers at ..." and names the other address. That
+includes the address of a load balancer, unless the load balancer is a destination of its own.
+When a client's certificate shows up at a second address, the first address is in doubt too:
+the finding there opens again, and a person decides which address is right. If several servers
+share a client's certificate, claim the finding at each of them once: those addresses stay
+accepted when the client renews. The file of the certificate on its own host, which the host's
+agent reports, is no second address. A claim also opens again at the next scan after the
+certificate is revoked or has ended. A finding that a person closed stays closed.
 
 trstctl discovers credentials five ways, and each suits a different corner of your
 estate: scanning the network from outside, asking a

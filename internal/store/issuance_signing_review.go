@@ -63,41 +63,88 @@ func signingApplicantsTx(ctx context.Context, tx pgx.Tx, request OperationApprov
 // single-operator mode. A count above one (for example under regulated
 // governance) still needs independent signing votes.
 func (s *Store) signingIntakeApprovalTx(ctx context.Context, tx pgx.Tx, request OperationApprovalRequest) (bool, error) {
+	in, decider, ok, err := s.signingIntakeTx(ctx, tx, request)
+	if err != nil || !ok {
+		return false, err
+	}
+	if in.SoleOperator {
+		// The tenant's only operator already decided this exact request with the
+		// explicit single-operator mark, which its decision records. The mark
+		// stands for the signature too while that person is still the only
+		// operator and asks for the signature themselves. The request's event says
+		// whether that held as it was made, and a replay trusts it: who the operators
+		// are today does not change what was accepted then. A request from before the
+		// event said so replays as it was accepted.
+		if !authz.SameApprovalPrincipal(request.Requester, decider) {
+			return false, nil
+		}
+		return request.IntakeStanding != IntakeStandingLapsed, nil
+	}
+	conflict, err := s.signingReviewerConflictTx(ctx, tx, request.TenantID, []string{in.Requester}, decider)
+	if err != nil || conflict {
+		return false, err
+	}
+	return true, nil
+}
+
+// SigningIntakeStandingTx says, for a signing request that an only operator's own approval of
+// an issuance request would cover, whether that person is still the only operator now. It
+// answers "" for any other request. The command that makes the request records the answer
+// in the request's event.
+func (s *Store) SigningIntakeStandingTx(ctx context.Context, tx pgx.Tx, request OperationApprovalRequest) (string, error) {
+	in, decider, ok, err := s.signingIntakeTx(ctx, tx, request)
+	if err != nil || !ok || !in.SoleOperator {
+		return "", err
+	}
+	if !authz.SameApprovalPrincipal(request.Requester, decider) {
+		return IntakeStandingLapsed, nil
+	}
+	standing, err := s.SingleOperatorStandingTx(ctx, tx, request.TenantID, decider)
+	if err != nil || !standing {
+		return IntakeStandingLapsed, err
+	}
+	return IntakeStandingConfirmed, nil
+}
+
+type signingIntake struct {
+	ID, Requester, DecidedBy, Status, CSRPEM string
+	SoleOperator                             bool
+}
+
+// signingIntakeTx finds the approved issuance request that the signing request is for, when
+// the evidence of the signing request binds it exactly.
+func (s *Store) signingIntakeTx(ctx context.Context, tx pgx.Tx, request OperationApprovalRequest) (in signingIntake, decider string, ok bool, err error) {
 	if request.RequiredApprovals != 1 || request.ResourceKind != "identity" || request.Action != "issue" || request.FromState != "requested" {
-		return false, nil
+		return in, "", false, nil
 	}
 	id, err := uuid.Parse(request.ResourceID)
 	if err != nil {
-		return false, nil
-	}
-	type intake struct {
-		ID, Requester, DecidedBy, Status, CSRPEM string
-		SoleOperator                             bool
+		return in, "", false, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT id::text, requester, decided_by, status, csr_pem, sole_operator
 		FROM issuance_requests WHERE tenant_id=$1 AND identity_id=$2 LIMIT 2`, request.TenantID, id)
 	if err != nil {
-		return false, err
+		return in, "", false, err
 	}
-	linked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (intake, error) {
-		var in intake
+	linked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (signingIntake, error) {
+		var in signingIntake
 		err := row.Scan(&in.ID, &in.Requester, &in.DecidedBy, &in.Status, &in.CSRPEM, &in.SoleOperator)
 		return in, err
 	})
 	if err != nil || len(linked) != 1 {
-		return false, err
+		return in, "", false, err
 	}
-	in := linked[0]
-	decider := strings.TrimSpace(in.DecidedBy)
+	in = linked[0]
+	decider = strings.TrimSpace(in.DecidedBy)
 	csr := strings.TrimSpace(in.CSRPEM)
 	if in.Status != "approved" || decider == "" ||
 		strings.HasPrefix(decider, "auto-approval:") || strings.HasPrefix(decider, "trstctl:") {
-		return false, nil
+		return in, "", false, nil
 	}
 	// The same digests ValidateLifecycleApprovalAttemptEvidence checks: the
 	// request's deterministic issue key, and the CSR the reviewer approved.
 	if !slices.Contains(request.EvidenceRefs, "idempotency-key-sha256:"+crypto.SHA256Hex([]byte("issuance-request-issue:"+in.ID))) {
-		return false, nil
+		return in, "", false, nil
 	}
 	csrRefs := 0
 	for _, ref := range request.EvidenceRefs {
@@ -107,23 +154,9 @@ func (s *Store) signingIntakeApprovalTx(ctx context.Context, tx pgx.Tx, request 
 	}
 	if csr == "" && csrRefs != 0 ||
 		csr != "" && (csrRefs != 1 || !slices.Contains(request.EvidenceRefs, "csr-sha256:"+crypto.SHA256Hex([]byte(csr)))) {
-		return false, nil
+		return in, "", false, nil
 	}
-	if in.SoleOperator {
-		// The tenant's only operator already decided this exact request with the
-		// explicit single-operator mark, which its decision records. The mark
-		// stands for the signature too while that person is still the only
-		// operator and asks for the signature themselves.
-		if !authz.SameApprovalPrincipal(request.Requester, decider) {
-			return false, nil
-		}
-		return s.SingleOperatorStandingTx(ctx, tx, request.TenantID, decider)
-	}
-	conflict, err := s.signingReviewerConflictTx(ctx, tx, request.TenantID, []string{in.Requester}, decider)
-	if err != nil || conflict {
-		return false, err
-	}
-	return true, nil
+	return in, decider, true, nil
 }
 
 func issuancePrincipalIDsTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) ([]string, error) {

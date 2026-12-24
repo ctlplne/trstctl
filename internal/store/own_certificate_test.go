@@ -71,7 +71,7 @@ func TestOwnCertificateIsRecognizedWhereItBelongs(t *testing.T) {
 	if own := at(first, here); own.IdentityID != identity.ID || own.RenewedByClient {
 		t.Fatalf("the certificate in its place = %+v, want the identity that has it", own)
 	}
-	if own := at(first, elsewhere); own != (store.OwnCertificate{}) {
+	if own := at(first, elsewhere); own.IdentityID != "" || own.RenewedByClient {
 		t.Fatalf("a copy at another address = %+v, want nothing: nobody renews it there", own)
 	}
 
@@ -103,7 +103,7 @@ func TestOwnCertificateIsRecognizedWhereItBelongs(t *testing.T) {
 	if own := at(device, elsewhere); !own.RenewedByClient {
 		t.Fatalf("a certificate of an enrolled client = %+v, want that its client renews it", own)
 	}
-	if own := at(ended, elsewhere); own != (store.OwnCertificate{}) {
+	if own := at(ended, elsewhere); own.IdentityID != "" || own.RenewedByClient {
 		t.Fatalf("an ended certificate of a client = %+v, want nothing", own)
 	}
 	if err := f.st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
@@ -111,7 +111,7 @@ func TestOwnCertificateIsRecognizedWhereItBelongs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if own := at(device, elsewhere); own != (store.OwnCertificate{}) {
+	if own := at(device, elsewhere); own.IdentityID != "" || own.RenewedByClient {
 		t.Fatalf("a revoked certificate that a client still serves = %+v, want nothing", own)
 	}
 }

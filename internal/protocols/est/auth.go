@@ -147,10 +147,11 @@ func (w *windowCounter) Allow(key string, max int, window time.Duration) bool {
 // requestIP is the client an attempt is counted against: the connection's
 // peer, or behind a load balancer in server.trusted_proxies the address it
 // forwarded. A client's own X-Forwarded-For is never read, so it cannot name
-// a fresh address for each attempt (M1-L1).
+// a fresh address for each attempt (M1-L1). An IPv6 client counts as its /64, so a routed prefix
+// cannot spread across the limit one address at a time.
 func requestIP(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	return netsec.ClientIP(r)
+	return netsec.ClientLimiterKey(r)
 }

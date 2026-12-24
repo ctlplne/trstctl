@@ -48,7 +48,10 @@ func (s *servedCodeSigningService) IssueKeyCertificate(ctx context.Context, tena
 	if err := s.refuseDisabledKey(ctx, tenantID, keyID); err != nil {
 		return api.CodeSigningKeyCertificate{}, err
 	}
-	operation := codeSigningOperationID(tenantID, "issue-certificate:"+keyID+":"+idempotencyKey)
+	// The request is part of the command: the recorded request and chain belong to these exact
+	// names, so another request under the same key is a command of its own.
+	requested := crypto.SHA256Hex([]byte(strings.Join([]string{req.CAID, req.ProfileName, req.CommonName, fmt.Sprint(req.TTLSeconds)}, "\x00")))
+	operation := codeSigningOperationID(tenantID, "issue-certificate:"+keyID+":"+idempotencyKey+":"+requested)
 	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
 		projections.CodeSigningKeyActionIssueCertificate, projections.EventCodeSigningCSRAuthorized, operation,
 		"get a certificate for code-signing key "+keyID+" from CA "+req.CAID+" under profile "+req.ProfileName+

@@ -76,7 +76,7 @@ func (l *clientConcurrencyLimit) wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		client := netsec.ClientIP(r)
+		client := netsec.ClientLimiterKey(r)
 		l.mu.Lock()
 		if l.active[client] >= l.perClient {
 			l.mu.Unlock()

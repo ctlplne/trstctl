@@ -35,7 +35,7 @@ func newTimestampAdmission(perClientMinute, globalMinute, maxClients int) *times
 func (a *timestampAdmission) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
-		if wait, ok := a.clients.allow(netsec.ClientIP(r), now); !ok {
+		if wait, ok := a.clients.allow(netsec.ClientLimiterKey(r), now); !ok {
 			writeTimestampLimit(w, wait)
 			return
 		}

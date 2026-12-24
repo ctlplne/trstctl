@@ -733,7 +733,7 @@ func (i *Idempotency) executeClaim(ctx context.Context, tenantID, key, binding s
 			tenantID, key, binding, codec, protected)
 		if recordErr == nil {
 			if tag.RowsAffected() != 1 {
-				return nil, ErrInProgress
+				return i.recordMissingCompletion(recordCtx, tenantID, key, binding, codec, protected, out)
 			}
 			return append([]byte(nil), out...), nil
 		}
@@ -747,6 +747,24 @@ func (i *Idempotency) executeClaim(ctx context.Context, tenantID, key, binding s
 		recordErr = errors.Join(recordErr, markErr)
 	}
 	return nil, protectedIndeterminateError(recordErr)
+}
+
+// recordMissingCompletion answers for a command that took effect while its claim was gone: an
+// identical request that was refused released the key, which it shared with this one. The
+// completed row is written again, so that a retry replays this result instead of running the
+// command a second time. A row that exists already is another caller's, and is left alone.
+func (i *Idempotency) recordMissingCompletion(ctx context.Context, tenantID, key, binding, codec string, protected, out []byte) ([]byte, error) {
+	tag, err := i.store.ExecTenant(ctx, tenantID,
+		`INSERT INTO idempotency_keys (tenant_id, key, status, request_binding, result_codec, result, completed_at)
+		 VALUES ($1, $2, 'completed', $3, $4, $5, now())
+		 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, binding, codec, protected)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: record idempotency result: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, ErrInProgress
+	}
+	return append([]byte(nil), out...), nil
 }
 
 // releaseClaim drops this caller's pending claim after fn failed, so a retry can

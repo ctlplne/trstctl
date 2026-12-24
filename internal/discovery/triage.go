@@ -5,6 +5,7 @@ package discovery
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ErrInvalidTriageTransition marks an illegal finding triage transition.
@@ -68,4 +69,18 @@ func ValidateTriageTransition(from, to TriageStatus) error {
 		}
 	}
 	return fmt.Errorf("%w: %q -> %q", ErrInvalidTriageTransition, from, to)
+}
+
+// The reasons with which a scan closes a finding as managed. A finding closed with one of
+// them by a scan is opened again when the certificate stops being in order where it was seen.
+const (
+	InstalledHereReason   = "trstctl issued this certificate and installed it at this address."
+	RenewedByClientReason = "trstctl issued this certificate to a client that enrolled for it and renews it."
+)
+
+// ClaimedByScan reports whether a finding was closed as managed by a scan, rather than by a
+// person: the actor is a scan agent and the reason is one that a scan gives.
+func ClaimedByScan(status TriageStatus, actor, reason string) bool {
+	return status == TriageManaged && strings.HasPrefix(actor, "agent:") &&
+		(reason == InstalledHereReason || reason == RenewedByClientReason)
 }

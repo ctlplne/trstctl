@@ -717,7 +717,12 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 			a.writeError(w, err)
 			return
 		}
+		// A verified place is named for the deployment target that checked it.
+		namesTargets := applicationSectionAllowed(r.Context(), tenantID, authz.ConnectorsRead)
 		for _, p := range places {
+			if p.Source == "verified" && !namesTargets {
+				p.Server = ""
+			}
 			response.Places = append(response.Places, certificatePlace(p))
 		}
 	}

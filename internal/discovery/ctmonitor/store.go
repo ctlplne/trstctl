@@ -79,7 +79,13 @@ func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) er
 	}
 	idem := "ct-cert:" + crypto.SHA256Hex([]byte(CertificateKey(f)))
 	return a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		_, err := a.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
+		// The text names the logs seen so far, so a later sighting in another log is a different
+		// text under the same key. The first alert stands; the log must still move on.
+		queued, err := a.store.OutboxKeyQueuedTx(ctx, tx, tenantID, idem)
+		if err != nil || queued {
+			return err
+		}
+		_, err = a.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 			TenantID:       tenantID,
 			Destination:    notify.DestinationCTLog,
 			IdempotencyKey: idem,

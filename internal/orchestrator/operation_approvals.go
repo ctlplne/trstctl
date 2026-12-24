@@ -209,6 +209,14 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 			if err != nil {
 				return err
 			}
+			payload.IntakeStanding, err = o.store.SigningIntakeStandingTx(ctx, tx, store.OperationApprovalRequest{
+				TenantID: tenantID, ResourceKind: payload.ResourceKind, ResourceID: payload.ResourceID, Action: payload.Action,
+				Requester: payload.Requester, FromState: payload.FromState, EvidenceRefs: payload.EvidenceRefs,
+				RequiredApprovals: payload.RequiredApprovals,
+			})
+			if err != nil {
+				return err
+			}
 			if intent.ResourceKind == "pam_command" {
 				if err := projections.ValidatePAMCommandApprovalRequested(payload); err != nil {
 					return err
@@ -756,6 +764,7 @@ func validateCanonicalOperationApprovalRequestEvent(
 		Reason: intent.Reason, EvidenceRefs: append([]string(nil), intent.EvidenceRefs...),
 		RequiredApprovals: intent.RequiredApprovals,
 		CreatedAt:         canonical.CreatedAt, ExpiresAt: canonical.ExpiresAt,
+		IntakeStanding: canonical.IntakeStanding,
 	}
 	digest, err := operationApprovalIntentDigest(tenantID, expected)
 	if err != nil {
@@ -977,6 +986,8 @@ func operationApprovalIntentDigest(tenantID string, request projections.Approval
 		projections.ApprovalRequested
 	}{TenantID: tenantID, ApprovalRequested: request}
 	bound.IntentDigest = ""
+	// The standing of an only operator is a fact about the moment, not part of what is approved.
+	bound.IntakeStanding = ""
 	raw, err := json.Marshal(bound)
 	if err != nil {
 		return "", err

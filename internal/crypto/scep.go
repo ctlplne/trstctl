@@ -157,12 +157,14 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 	if !ok {
 		return nil, errors.New("scep: signer public key must support RSA reply encryption")
 	}
+	// The signature comes first: a refusal that names the key is evidence for the operator only
+	// when the sender holds that key.
+	if err := safeVerifyPKCS7(p7); err != nil {
+		return nil, fmt.Errorf("scep: verify pkiMessage signature: %w", err)
+	}
 	if public.N.BitLen() < 2048 {
 		return nil, fmt.Errorf("scep: signer certificate: %w", &UnsupportedKeyError{
 			Detail: fmt.Sprintf("the key that signed the request is RSA-%d, below the 2048 bits SCEP requests must be signed with", public.N.BitLen())})
-	}
-	if err := safeVerifyPKCS7(p7); err != nil {
-		return nil, fmt.Errorf("scep: verify pkiMessage signature: %w", err)
 	}
 
 	var messageType string

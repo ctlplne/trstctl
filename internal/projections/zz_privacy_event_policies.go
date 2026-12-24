@@ -259,7 +259,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/to_state", opaque), privacyRule("/target_version", opaque),
 		privacyRule("/reason", clear), privacyRule("/evidence_refs/*", clear),
 		privacyRule("/required_approvals", opaque), privacyRule("/created_at", opaque),
-		privacyRule("/expires_at", opaque),
+		privacyRule("/expires_at", opaque), privacyRule("/intake_standing", opaque),
 	)
 	approvalDecision := privacyRules(
 		privacyRule("/request_id", opaque), privacyRule("/intent_digest", opaque),

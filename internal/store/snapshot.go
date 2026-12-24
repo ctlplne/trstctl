@@ -443,7 +443,9 @@ import (
 // Version 166 preserves the interim responder revision, including an explicit clear.
 // Version 167 keeps the people who signed in through a provider, and whether a code-signing
 // key was switched off.
-const SnapshotFormatVersion = 167
+// Version 168 keeps why an approval request ended, and whether an only operator's decision
+// covers a signing request.
+const SnapshotFormatVersion = 168
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
