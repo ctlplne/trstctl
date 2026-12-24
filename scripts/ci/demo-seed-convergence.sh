@@ -26,7 +26,10 @@ postgres_snapshot() {
         'secrets', (SELECT jsonb_agg(jsonb_build_array(name, version) ORDER BY name)
                       FROM secret_store WHERE tenant_id = '${tenant_id}'),
         'api_token_count', (SELECT count(*) FROM api_tokens WHERE tenant_id = '${tenant_id}'),
-        'outbox_count', (SELECT count(*) FROM outbox WHERE tenant_id = '${tenant_id}'),
+        'outbox_count', (SELECT count(*) FROM outbox WHERE tenant_id = '${tenant_id}'
+                           AND destination NOT LIKE 'notification.%'),
+        'notification_count', (SELECT count(*) FROM outbox WHERE tenant_id = '${tenant_id}'
+                                 AND destination LIKE 'notification.%'),
         'outbox_active_retry_count', (SELECT count(*) FROM outbox o
              WHERE o.tenant_id = '${tenant_id}'
                AND NOT (o.destination LIKE 'notification.%' AND o.status = 'pending'
@@ -207,6 +210,9 @@ first_logical_count="$(jq -r '.postgres.owner_logical_count' <<<"$first")"
 # events and contaminates this seed-only idempotency oracle.
 # Measure outbox rows across the replay itself. Background work may enqueue a
 # new row during the later settling window even when the seed makes no calls.
+# Messages to people are left out: the server's own checks send them by the
+# clock, also in the second that the replay takes. A message that the seed causes
+# comes with an event of the seed, and those are compared below.
 before_replay="$(postgres_snapshot)"
 docker compose -f "$compose_file" run --rm --no-deps demo-seed
 after_replay="$(postgres_snapshot)"
@@ -215,7 +221,7 @@ second_audit="$(seed_actor_events)"
 second_seed_events="$(jq -cS '.seed_ids' <<<"$second_audit")"
 
 if [[ "$(jq -c '.outbox_count' <<<"$before_replay")" != "$(jq -c '.outbox_count' <<<"$after_replay")" ||
-      "$(jq -c '.postgres | del(.outbox_count)' <<<"$first")" != "$(jq -c '.postgres | del(.outbox_count)' <<<"$second")" ||
+      "$(jq -c '.postgres | del(.outbox_count, .notification_count)' <<<"$first")" != "$(jq -c '.postgres | del(.outbox_count, .notification_count)' <<<"$second")" ||
       "$first_seed_events" != "$second_seed_events" ]] ||
    ! jq -en --argjson before "$first" --argjson after "$second" '
      ($before.jetstream_streams | keys) == ($after.jetstream_streams | keys) and

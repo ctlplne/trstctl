@@ -12,7 +12,7 @@ SCRIPT = Path(__file__).with_name("demo-seed-convergence.sh")
 
 
 class DemoSeedConvergenceTest(unittest.TestCase):
-    def run_convergence(self, *, notification_destination="notification.expiry", other_active=False, host_processing=False, agent_present=False, event_on_rerun=False, late_background_event=False, continuous_background_events=False, stream_rollback=False, background_event_on_rerun=False, background_outbox_after_rerun=False, seed_outbox_on_rerun=False, trace_background=False):
+    def run_convergence(self, *, notification_destination="notification.expiry", other_active=False, host_processing=False, agent_present=False, event_on_rerun=False, late_background_event=False, continuous_background_events=False, stream_rollback=False, background_event_on_rerun=False, background_outbox_after_rerun=False, seed_outbox_on_rerun=False, background_notification_on_rerun=False, trace_background=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             docker = root / "docker"
@@ -54,7 +54,9 @@ elif 'exec' in args and 'postgres' in args:
             active += 1
     print(json.dumps(dict(owners=[], owner_count=0, owner_logical_count=0,
         identities=[], certificates=0, members=[], secrets=[],
-        api_token_count=0, outbox_count=outbox_count, outbox_active_retry_count=active)))
+        api_token_count=0, outbox_count=outbox_count, outbox_active_retry_count=active,
+        notification_count=1 + int(os.environ.get('FAKE_BACKGROUND_NOTIFICATION_ON_RERUN') == '1'
+                                   and Path(os.environ['FAKE_DOCKER_STATE']).exists()))))
 elif 'exec' in args and 'nats' in args:
     count = 8 if os.environ.get('FAKE_EVENT_ON_RERUN') == '1' and Path(os.environ['FAKE_DOCKER_STATE']).exists() else 7
     if os.environ.get('FAKE_BACKGROUND_EVENT_ON_RERUN') == '1' and Path(os.environ['FAKE_DOCKER_STATE']).exists():
@@ -112,6 +114,7 @@ else:
                    "FAKE_BACKGROUND_EVENT_ON_RERUN": str(int(background_event_on_rerun)),
                    "FAKE_BACKGROUND_OUTBOX_AFTER_RERUN": str(int(background_outbox_after_rerun)),
                    "FAKE_SEED_OUTBOX_ON_RERUN": str(int(seed_outbox_on_rerun)),
+                   "FAKE_BACKGROUND_NOTIFICATION_ON_RERUN": str(int(background_notification_on_rerun)),
                    "FAKE_TRACE_BACKGROUND": str(int(trace_background)),
                    "FAKE_TRACE_ON_GROWTH": str(int(background_event_on_rerun)),
                    "TRSTCTL_DEMO_EVENT_TRACE_SECONDS": "300" if trace_background else "0",
@@ -193,6 +196,11 @@ else:
     def test_background_outbox_after_replay_does_not_implicate_seed(self):
         result = self.run_convergence(background_outbox_after_rerun=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_message_from_a_timed_check_during_replay_does_not_implicate_seed(self):
+        result = self.run_convergence(background_notification_on_rerun=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("convergence passed", result.stdout)
 
     def test_seed_outbox_insert_during_replay_still_fails(self):
         result = self.run_convergence(seed_outbox_on_rerun=True)
