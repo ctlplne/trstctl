@@ -42,7 +42,7 @@ func TestServedSecretAccessExplainNamesTheDenyingLayerA235L4(t *testing.T) {
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "pay235", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"admins": []string{"a235l4-admin"}, "slug": "pay235", "environments": []any{
 		map[string]any{"slug": "dev"}, map[string]any{"slug": "stage", "restricted": true},
 	}}, http.StatusCreated)
 	for _, member := range []string{"a235l4-admin", "a235l4-reader", "a235l4-noread"} {

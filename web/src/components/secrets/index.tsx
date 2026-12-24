@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { SectionCard, AttentionList, AttentionRow } from "@/components/dashboard";
 import { Button } from "@/components/ui/button";
 import { api, type SecretMeta } from "@/lib/api";
+import { formatDateTime } from "@/i18n/format";
 import { translateNow } from "@/i18n/I18nProvider";
 
 export interface SecretFolder {
@@ -205,12 +206,36 @@ export function EnvDiffPanel({ secrets }: { secrets: SecretMeta[] }) {
   );
 }
 
+// One stored version of a secret as the history lists it. A version from before
+// the writer was kept has no written_via.
+type VersionRow = { version: number; written_at?: string; written_by?: string; written_via?: string; recovered_from_version?: number };
+
 export function VersionHistory({ name, latestVersion, onRecovered }: { name: string; latestVersion: number; onRecovered?: (meta: SecretMeta) => void }) {
   const [revealed, setRevealed] = useState<{ version: number; value: string } | null>(null);
   const [at, setAt] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const versions = Array.from({ length: latestVersion }, (_unused, index) => latestVersion - index);
+  const [history, setHistory] = useState<VersionRow[]>([]);
+  const loadHistory = useCallback(async () => {
+    try {
+      setHistory((await api.secretHistory(name)).versions ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [name]);
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory, latestVersion]);
+  const versions: VersionRow[] = history.length > 0 ? history : Array.from({ length: latestVersion }, (_unused, index) => ({ version: latestVersion - index }));
+  const viaLabel: Record<string, string> = {
+    person: translateNow("secrets.versions.viaPerson"),
+    rotation: translateNow("secrets.versions.viaRotation"),
+    recovery: translateNow("secrets.versions.viaRecovery"),
+    import: translateNow("secrets.versions.viaImport"),
+    promotion: translateNow("secrets.versions.viaPromotion"),
+    restore: translateNow("secrets.versions.viaRestore"),
+    undelete: translateNow("secrets.versions.viaUndelete"),
+  };
 
   async function reveal(version: number) {
     setError(null);
@@ -221,14 +246,15 @@ export function VersionHistory({ name, latestVersion, onRecovered }: { name: str
       setError(err instanceof Error ? err.message : String(err));
     }
   }
-  async function recover() {
+  async function recover(request: { at: string } | { version: number }) {
     setError(null);
     setNote(null);
     setRevealed(null);
     try {
-      const meta = await api.recoverSecret(name, { at: at.trim() });
+      const meta = await api.recoverSecret(name, request);
       onRecovered?.(meta);
       setNote(`Recovered to version ${meta.version}.`);
+      await loadHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -240,14 +266,38 @@ export function VersionHistory({ name, latestVersion, onRecovered }: { name: str
       description="every version is retained; reveal a version or recover to a point in time"
     >
       <AttentionList ariaLabel="Secret versions">
-        {versions.map((version) => (
-          <AttentionRow key={version}>
-            <span className="flex-1 tabular-nums">
-              {translateNow("source.version.5ca4f3850c")} {version}
+        {versions.map((entry) => (
+          <AttentionRow key={entry.version}>
+            <span className="flex-1">
+              <span className="tabular-nums">
+                {translateNow("source.version.5ca4f3850c")} {entry.version}
+              </span>
+              {entry.written_at ? (
+                <span className="block text-caption text-muted-foreground">
+                  {[
+                    translateNow("secrets.versions.written", { at: formatDateTime(entry.written_at) }),
+                    entry.written_via
+                      ? translateNow("secrets.versions.by", { who: entry.written_by || "—", how: viaLabel[entry.written_via] ?? entry.written_via })
+                      : translateNow("secrets.versions.notRecorded"),
+                    entry.recovered_from_version ? translateNow("secrets.versions.copyOf", { version: String(entry.recovered_from_version) }) : "",
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </span>
+              ) : null}
             </span>
-            <button type="button" onClick={() => void reveal(version)} className="rounded-control border border-border px-2 py-1 text-caption">
+            <button type="button" onClick={() => void reveal(entry.version)} className="rounded-control border border-border px-2 py-1 text-caption">
               {translateNow("source.reveal.36b830bdb4")}
             </button>
+            {entry.version !== latestVersion ? (
+              <button
+                type="button"
+                onClick={() => void recover({ version: entry.version })}
+                className="ms-2 rounded-control border border-border px-2 py-1 text-caption"
+              >
+                {translateNow("secrets.versions.recoverThis")}
+              </button>
+            ) : null}
           </AttentionRow>
         ))}
       </AttentionList>
@@ -273,7 +323,7 @@ export function VersionHistory({ name, latestVersion, onRecovered }: { name: str
         </label>
         <button
           type="button"
-          onClick={() => void recover()}
+          onClick={() => void recover({ at: at.trim() })}
           disabled={!at.trim()}
           className="min-h-9 rounded-control border border-border px-3 text-body disabled:opacity-60"
         >

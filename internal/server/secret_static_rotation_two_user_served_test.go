@@ -631,29 +631,26 @@ func TestServedTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 		live, liveAccount = next, step.account
 	}
 
-	// Cycle 4: the target refuses the successor's logins. Verification fails,
-	// the predecessor's value comes back as the next version, and the
-	// successor's password is replaced again: only the predecessor works.
+	// Cycle 4: the target refuses the successor's logins. The new password is
+	// proved before it is published, so the proof fails, nothing is published,
+	// and the successor's password is replaced again: only the predecessor
+	// works, and no reader ever saw a value that does not.
 	target.exec(`ALTER ROLE ` + twoUserAccountA + ` CONNECTION LIMIT 0`)
 	cmd = tick(4)
 	final := await(cmd.ID, "")
-	if final.Phase != store.SecretStaticRotationRolledBack || final.NewRef != twoUserAccountA || final.RestoredVersion != 6 {
+	if final.Phase != store.SecretStaticRotationFailed || final.NewRef != twoUserAccountA || final.ResultVersion != 0 ||
+		!strings.Contains(final.Error, "nothing was published") {
 		t.Fatalf("cycle 4 with a refused successor: %+v (%s)", final, outbox())
 	}
-	restored, version := readSecret()
-	if version != 6 || restored != live {
-		t.Fatalf("the rollback restored version %d (same value: %v)", version, restored == live)
+	kept, version := readSecret()
+	if version != 4 || kept != live {
+		t.Fatalf("the failed proof left version %d (same value: %v), want version 4 untouched", version, kept == live)
 	}
 	works(live, liveAccount)
 	target.exec(`ALTER ROLE ` + twoUserAccountA + ` CONNECTION LIMIT -1`)
-	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/secrets/store/history/"+twoUserRole+"?version=5", tok, nil)
-	var rejected struct {
-		Value string `json:"value"`
+	if status, _ = secretsReq(t, h, http.MethodGet, "/api/v1/secrets/store/history/"+twoUserRole+"?version=5", tok, nil); status != http.StatusNotFound {
+		t.Fatalf("the refused successor was published as version 5: %d", status)
 	}
-	if status != http.StatusOK || json.Unmarshal(body, &rejected) != nil || rejected.Value == "" {
-		t.Fatalf("read the rolled-back version: %d", status)
-	}
-	refused(rejected.Value, twoUserAccountA) // its password was replaced at rollback
 	bothKeepGrants()
 
 	// Cycle 5 starts from the restored predecessor and completes.
@@ -707,12 +704,11 @@ func TestServedTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 	if maxGap > 5*time.Second {
 		t.Fatalf("the application went %s without a write (failures: %v)", maxGap, failures)
 	}
-	// The application only ever failed to adopt the refused successor
-	// (version 5), or lost a session at a retirement and read again.
+	// The application never failed to connect: it was never given the refused
+	// successor. It may have lost a session at a retirement and read again.
 	sessionsLost := 0
 	for _, failure := range failures {
 		switch {
-		case strings.HasPrefix(failure, "connect with version 5:"):
 		case strings.HasPrefix(failure, "write with version "):
 			sessionsLost++
 		default:

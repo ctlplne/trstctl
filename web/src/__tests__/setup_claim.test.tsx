@@ -243,7 +243,15 @@ it("offers human roles, retries the same selection and names the granted role wi
   await user.click(screen.getByRole("button", { name: "Invite a local user" }));
   const role = screen.getByRole("combobox", { name: "Initial role" });
   expect(role).toHaveValue("viewer");
-  expect(screen.getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["viewer", "auditor", "ra-officer", "operator", "admin"]);
+  expect(screen.getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual([
+    "viewer",
+    "auditor",
+    "ra-officer",
+    "secrets-reader",
+    "secrets-developer",
+    "operator",
+    "admin",
+  ]);
   await user.type(screen.getByLabelText("New local user name"), "new.member");
   const create = screen.getByRole("button", { name: "Create invitation link" });
   fetchMock.mockRejectedValueOnce(new Error("lost response")).mockRejectedValueOnce(new Error("lost response"));

@@ -746,6 +746,7 @@ import type {
   SecretMeta,
   SecretMetaList,
   SecretStoreCreatePreview,
+  SecretHistory,
   SecretRecoverRequest,
   SecretRepositoryScanPosture,
   SecretRepositoryWebhookReceipt,
@@ -1893,6 +1894,7 @@ export type {
   SecretMeta,
   SecretMetaList,
   SecretStoreCreatePreview,
+  SecretHistory,
   SecretRecoverRequest,
   SecretRepositoryScanPosture,
   SecretRepositoryWebhookReceipt,
@@ -3364,6 +3366,8 @@ export interface Api {
    * to the browser's human session cookie. The caller must discard the value. */
   getSecretWithToken(name: string, token: string): Promise<SecretValue>;
   getSecretVersion(name: string, version: number): Promise<SecretValue>;
+  /** Every stored version with when it was written, by whom and by what; no values. */
+  secretHistory(name: string): Promise<SecretHistory>;
   recoverSecret(name: string, input: SecretRecoverRequest): Promise<SecretMeta>;
   rotateSecret(name: string, input: SecretRotateRequest, idempotencyKey?: string): Promise<SecretMeta>;
   deleteSecret(name: string, idempotencyKey?: string): Promise<void>;
@@ -3434,7 +3438,7 @@ export interface Api {
   createSecretProject(input: SecretProjectCreateRequest, idempotencyKey?: string): Promise<SecretProject>;
   addSecretProjectEnvironment(project: string, input: SecretProjectEnvironmentRequest, idempotencyKey?: string): Promise<SecretProject>;
   putSecretProjectMember(project: string, subject: string, input: SecretProjectMemberRequest, idempotencyKey?: string): Promise<SecretProject>;
-  deleteSecretProjectMember(project: string, subject: string): Promise<SecretProject>;
+  deleteSecretProjectMember(project: string, subject: string, reason?: string): Promise<SecretProject>;
   explainSecretProjectMemberAccess(project: string, subject: string, secret: string, action: "read" | "write"): Promise<SecretAccessExplain>;
   renameSecretProject(project: string, input: SecretProjectRenameRequest, idempotencyKey?: string): Promise<SecretProject>;
   renameSecretProjectEnvironment(project: string, environment: string, input: SecretProjectRenameRequest, idempotencyKey?: string): Promise<SecretProject>;
@@ -4819,6 +4823,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     }),
   getSecretVersion: (name, version) =>
     req<SecretValue>(`/api/v1/secrets/store/history/${encodeURIComponent(name)}?version=${encodeURIComponent(String(version))}`),
+  secretHistory: (name) => req<SecretHistory>(`/api/v1/secrets/store/history/${encodeURIComponent(name)}`),
   recoverSecret: (name, input) => mutate<SecretMeta>("POST", `/api/v1/secrets/store/recover/${encodeURIComponent(name)}`, input),
   rotateSecret: (name, input, idempotencyKey) => mutate<SecretMeta>("PUT", `/api/v1/secrets/store/${encodeURIComponent(name)}`, input, idempotencyKey),
   deleteSecret: (name, idempotencyKey) => mutate<void>("DELETE", `/api/v1/secrets/store/${encodeURIComponent(name)}`, undefined, idempotencyKey),

@@ -341,6 +341,12 @@ func BuiltinRoles() map[string]Role {
 		// Registration authority: may author/read profiles and REQUEST certificates,
 		// but may NOT approve/issue them (no certs:issue) — the RA separation (S8.1).
 		"ra-officer": {Name: "ra-officer", Permissions: []Permission{OwnersRead, ProfilesRead, ProfilesWrite, CertsRead, CertsRequest, CapabilitiesRead}},
+		// For people who work with secrets and manage no access: a team's
+		// developers read and write secrets, and a reader only reads them.
+		// Neither holds access:write, so neither can add itself to a
+		// restricted project; the project's own admins decide that.
+		"secrets-developer": {Name: "secrets-developer", Permissions: []Permission{SecretsRead, SecretsWrite, OwnersRead, CapabilitiesRead}},
+		"secrets-reader":    {Name: "secrets-reader", Permissions: []Permission{SecretsRead, OwnersRead, CapabilitiesRead}},
 	}
 }
 

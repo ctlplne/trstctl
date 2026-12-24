@@ -170,6 +170,11 @@ func TestServedStaticRotationRecoversPublishedGenerationBeforeCleanup(t *testing
 			})
 			registerServedTenant(t, h, "Static rotation publication fixture")
 			ctx := t.Context()
+			// The proof before publication passes; the one after it is the one that fails.
+			provider.failWhen = func() bool {
+				current, err := h.store.GetSecret(ctx, h.tenant, provider.role)
+				return err == nil && current.Version >= 2
+			}
 			token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
 			status, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store", token, "publication-seed",
 				map[string]any{"name": provider.role, "value": "fixture-original-value"})

@@ -432,6 +432,21 @@ func TestServedScopedSecretSyncKeepsUnmanagedKeysAndResumesA237(t *testing.T) {
 	if a, reason := action(plan, "inv237/db/password"); a != "update" || !strings.Contains(reason, "drift") {
 		t.Fatalf("drift: %s", raw)
 	}
+	// A key is synced only while the destination holds the source's newest version: a newer
+	// source reads as not delivered, with the newest version named.
+	write(http.MethodPut, "inv237/prod/db/password", "pw-newer")
+	var newer struct {
+		Keys []struct {
+			State         string `json:"state"`
+			NewestVersion int    `json:"newest_version"`
+			SourceVersion int    `json:"source_version"`
+		} `json:"keys"`
+	}
+	status, shownRaw = secretsReq(t, h, http.MethodGet, base, tok, nil)
+	if status != http.StatusOK || json.Unmarshal(shownRaw, &newer) != nil || len(newer.Keys) != 1 ||
+		newer.Keys[0].State != "not_delivered" || newer.Keys[0].NewestVersion != newer.Keys[0].SourceVersion+1 {
+		t.Fatalf("a key whose source is newer than the delivered version: HTTP %d %s", status, shownRaw)
+	}
 	// A reviewed delete scope of every key under the prefix includes keys the
 	// sync didn't write: a sweep definition with no sources deletes both.
 	status, defRaw = secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/scoped-syncs", tok, "a237-define-sweep", map[string]any{

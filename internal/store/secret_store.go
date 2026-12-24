@@ -85,6 +85,11 @@ type SecretVersion struct {
 	Sealed               []byte
 	WrittenAt            time.Time
 	RecoveredFromVersion *int
+	// WrittenBy is the subject that wrote the version and WrittenVia the means
+	// ("person", "rotation", "recovery", "import", "promotion", "restore" or
+	// "undelete"). Both are empty for a version written before they were kept.
+	WrittenBy  string
+	WrittenVia string
 }
 
 // ApplicationSecretTenantEpoch returns the durable lifecycle namespace used in
@@ -190,7 +195,11 @@ type ApplicationSecretMutation struct {
 	OccurredAt       time.Time
 	ApprovalFrom     string
 	ApprovalTo       string
-	Approval         *OperationApprovalUse
+	// WrittenBy and WrittenVia say who wrote the version this mutation makes and by
+	// what means; see SecretVersion.
+	WrittenBy  string
+	WrittenVia string
+	Approval   *OperationApprovalUse
 	// VerifyReceiptContainers authenticates the current event's sealed fields
 	// before a v2-only replay may borrow an older independently backed-up
 	// receipt. It must use the tenant's current key state and exact field AAD.
@@ -1207,6 +1216,41 @@ func (s *Store) GetSecretVersion(ctx context.Context, tenantID, name string, ver
 	return out, err
 }
 
+// ListSecretVersions returns every stored version of a secret, newest first,
+// without the sealed value: when each was written, by whom and by what, and
+// the version a recovery copied. A secret without versions is not found.
+func (s *Store) ListSecretVersions(ctx context.Context, tenantID, name string) ([]SecretVersion, error) {
+	var out []SecretVersion
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT version, written_at, recovered_from_version, written_by, written_via
+			   FROM secret_store_versions
+			  WHERE tenant_id = $1 AND name = $2
+			  ORDER BY version DESC`, tenantID, name)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			v := SecretVersion{TenantID: tenantID, Name: name}
+			var recovered sql.NullInt64
+			if err := rows.Scan(&v.Version, &v.WrittenAt, &recovered, &v.WrittenBy, &v.WrittenVia); err != nil {
+				return err
+			}
+			if recovered.Valid {
+				from := int(recovered.Int64)
+				v.RecoveredFromVersion = &from
+			}
+			out = append(out, v)
+		}
+		return rows.Err()
+	})
+	if err == nil && len(out) == 0 {
+		return nil, ErrSecretNotFound
+	}
+	return out, err
+}
+
 // GetSecretVersionAt returns the immutable source a point-in-time recovery would
 // choose, without changing the current secret. The eventual mutation rechecks the
 // exact version and written timestamp under the current-row lock.
@@ -1456,7 +1500,7 @@ func (s *Store) ApplyApplicationSecretMutationTx(ctx context.Context, tx pgx.Tx,
 			return err
 		}
 		if err := insertSecretVersion(ctx, tx, mutation.TenantID, mutation.Name, 1,
-			mutation.Sealed, mutation.OccurredAt, nil); err != nil {
+			mutation.Sealed, mutation.OccurredAt, nil, mutation.WrittenBy, mutation.WrittenVia); err != nil {
 			return err
 		}
 		if err := insertApplicationSecretMutationReceiptTx(ctx, tx, mutation, mutation.OccurredAt); err != nil {
@@ -1565,7 +1609,7 @@ func (s *Store) ApplyApplicationSecretMutationTx(ctx context.Context, tx pgx.Tx,
 		return ErrApprovalDrifted
 	}
 	if err := insertSecretVersion(ctx, tx, mutation.TenantID, mutation.Name,
-		mutation.ResultVersion, mutation.Sealed, mutation.OccurredAt, recoveredFrom); err != nil {
+		mutation.ResultVersion, mutation.Sealed, mutation.OccurredAt, recoveredFrom, mutation.WrittenBy, mutation.WrittenVia); err != nil {
 		return err
 	}
 	mutation.OwnerID = current.OwnerID
@@ -1596,8 +1640,8 @@ func tombstoneApplicationSecretTx(ctx context.Context, tx pgx.Tx, mutation Appli
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO secret_store_tombstone_versions
-		        (tenant_id, name, version, sealed, written_at, recovered_from_version)
-		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version
+		        (tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via)
+		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via
 		   FROM secret_store_versions
 		  WHERE tenant_id = $1 AND name = $2`,
 		mutation.TenantID, mutation.Name); err != nil {
@@ -1669,8 +1713,8 @@ func undeleteApplicationSecretTx(ctx context.Context, tx pgx.Tx, mutation Applic
 		return ErrApprovalDrifted
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version)
-		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version
+		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via)
+		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via
 		   FROM secret_store_tombstone_versions
 		  WHERE tenant_id = $1 AND name = $2`,
 		mutation.TenantID, mutation.Name); err != nil {
@@ -1746,10 +1790,10 @@ func (s *Store) ListSecretNames(ctx context.Context, tenantID string, limit int)
 	return out, err
 }
 
-func insertSecretVersion(ctx context.Context, tx pgx.Tx, tenantID, name string, version int, sealed []byte, writtenAt time.Time, recoveredFromVersion *int) error {
+func insertSecretVersion(ctx context.Context, tx pgx.Tx, tenantID, name string, version int, sealed []byte, writtenAt time.Time, recoveredFromVersion *int, writtenBy, writtenVia string) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		tenantID, name, version, sealed, writtenAt.UTC(), recoveredFromVersion)
+		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		tenantID, name, version, sealed, writtenAt.UTC(), recoveredFromVersion, writtenBy, writtenVia)
 	return err
 }

@@ -18,9 +18,10 @@ import { SecretProjectTransfers } from "./SecretProjectTransfers";
 // members granted it, so the server leaves its names out for everyone else and
 // this view says so. Owners are named, or shown as unknown — never guessed.
 // Nothing here reads a secret value. Changing projects needs access:write;
-// members change under access:write or, within its own grant, by the
-// project's admin holding secrets:write (A235-L1), as the server says in
-// can_manage_members.
+// members change only by the project's admin holding secrets:write, within its
+// own grant, or by a tenant administrator for a project without an admin, with
+// a reason (A235-L1), as the server says in can_manage_members and
+// member_change_needs_reason.
 
 type Role = "viewer" | "developer" | "admin";
 
@@ -60,6 +61,8 @@ export function SecretProjectsWorkflow() {
   const [memberSubject, setMemberSubject] = useState("");
   const [memberRole, setMemberRole] = useState<Role>("developer");
   const [memberEnvironments, setMemberEnvironments] = useState("");
+  const [memberReason, setMemberReason] = useState("");
+  const [admins, setAdmins] = useState("");
   // A235-L4: the effective-access explain for one member and one secret.
   const [explainSubject, setExplainSubject] = useState("");
   const [explainSecret, setExplainSecret] = useState("");
@@ -100,8 +103,10 @@ export function SecretProjectsWorkflow() {
         slug: slug.trim(),
         name: name.trim(),
         environments: slugs(environments).map((env) => ({ slug: env, restricted: closed.has(env) })),
+        ...(slugs(admins).length > 0 ? { admins: slugs(admins) } : {}),
       });
       setSlug("");
+      setAdmins("");
       setName("");
       setSelected(project);
       setError(null);
@@ -118,7 +123,13 @@ export function SecretProjectsWorkflow() {
     if (!selected) return;
     setBusy(true);
     try {
-      setSelected(await api.putSecretProjectMember(selected.slug, memberSubject.trim(), { role: memberRole, environments: slugs(memberEnvironments) }));
+      setSelected(
+        await api.putSecretProjectMember(selected.slug, memberSubject.trim(), {
+          role: memberRole,
+          environments: slugs(memberEnvironments),
+          ...(selected.member_change_needs_reason ? { reason: memberReason.trim() } : {}),
+        }),
+      );
       setMemberSubject("");
       setMemberEnvironments("");
       setError(null);
@@ -182,7 +193,7 @@ export function SecretProjectsWorkflow() {
     if (!selected) return;
     setBusy(true);
     try {
-      setSelected(await api.deleteSecretProjectMember(selected.slug, subject));
+      setSelected(await api.deleteSecretProjectMember(selected.slug, subject, selected.member_change_needs_reason ? memberReason.trim() : undefined));
       setError(null);
     } catch (cause) {
       setError(apiProblemMessage(cause, t("secrets.projects.revokeFailed")));
@@ -363,8 +374,16 @@ export function SecretProjectsWorkflow() {
                     <span className="text-muted-foreground">
                       {member.environments.length === 0 ? t("secrets.projects.allEnvironments") : member.environments.join(", ")}
                     </span>
+                    {member.granted_via ? (
+                      <span className="text-muted-foreground">{t("secrets.projects.memberException", { reason: member.reason ?? "" })}</span>
+                    ) : null}
                     {canManageMember(selected, member.environments) ? (
-                      <Button type="button" variant="outline" onClick={() => void revoke(member.subject)} disabled={busy}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void revoke(member.subject)}
+                        disabled={busy || (selected.member_change_needs_reason === true && !memberReason.trim())}
+                      >
                         {t("secrets.projects.revoke")}
                       </Button>
                     ) : null}
@@ -438,6 +457,7 @@ export function SecretProjectsWorkflow() {
                 </ul>
               </div>
             ) : null}
+            {!selected.can_manage_members ? <p className="text-muted-foreground">{t("secrets.projects.askAdministrators")}</p> : null}
             {selected.can_manage_members ? (
               <form onSubmit={(event) => void grant(event)} className="grid max-w-xl gap-3" aria-label={t("secrets.projects.grantLabel")}>
                 {selected.manageable_environments?.length ? (
@@ -462,7 +482,14 @@ export function SecretProjectsWorkflow() {
                 <Field label={t("secrets.projects.memberEnvironments")} description={t("secrets.projects.memberEnvironmentsHelp")}>
                   {(control) => <Input {...control} value={memberEnvironments} onChange={(event) => setMemberEnvironments(event.target.value)} />}
                 </Field>
-                <Button type="submit" disabled={busy || !memberSubject.trim()}>
+                {selected.member_change_needs_reason ? (
+                  <Field label={t("secrets.projects.memberReason")} description={t("secrets.projects.memberReasonHelp")}>
+                    {(control) => (
+                      <Input {...control} value={memberReason} maxLength={500} required onChange={(event) => setMemberReason(event.target.value)} />
+                    )}
+                  </Field>
+                ) : null}
+                <Button type="submit" disabled={busy || !memberSubject.trim() || (selected.member_change_needs_reason === true && !memberReason.trim())}>
                   {t("secrets.projects.grant")}
                 </Button>
               </form>
@@ -487,6 +514,9 @@ export function SecretProjectsWorkflow() {
           <p role="note" className="text-caption text-muted-foreground">
             {t("secrets.projects.unrestrictedNote")}
           </p>
+          <Field label={t("secrets.projects.admins")} description={t("secrets.projects.adminsHelp")}>
+            {(control) => <Input {...control} value={admins} onChange={(event) => setAdmins(event.target.value)} />}
+          </Field>
           <Field label={t("secrets.projects.restricted")} description={t("secrets.projects.restrictedHelp")}>
             {(control) => <Input {...control} value={restricted} onChange={(event) => setRestrictedEdit(event.target.value)} />}
           </Field>

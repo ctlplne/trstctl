@@ -164,8 +164,11 @@ assignment.
    disabling the user must keep access denied.
 
 5. Decide who can do what with roles. trstctl ships `admin`, `operator`, `viewer`,
-   `auditor`, and `ra-officer` (which can request but not self-issue certificates).
-   The required permission is checked on every route and returns `403` on failure. See
+   `auditor`, and `ra-officer` (which can request but not self-issue certificates). For
+   people who only work with secrets, `secrets-developer` (reads and writes secrets, no
+   management of access) and `secrets-reader` (reads them) keep one team's developers out
+   of another team's restricted projects; see "Two teams in one tenant" in
+   [Secrets](../features/secrets.md#two-teams-in-one-tenant). The required permission is checked on every route and returns `403` on failure. See
    [Policy & governance](../features/policy-and-governance.md).
 
    -> a `viewer` can read inventory but not mint or read secret values; an

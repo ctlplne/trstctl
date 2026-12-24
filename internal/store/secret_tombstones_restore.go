@@ -123,8 +123,8 @@ func restoreApplicationSecretTombstoneTx(
 		return rec, err
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version)
-		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version
+		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via)
+		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via
 		   FROM secret_store_tombstone_versions
 		  WHERE tenant_id = $1 AND name = $2`, tenantID, item.Name); err != nil {
 		return rec, err

@@ -1199,7 +1199,9 @@ PostgreSQL or the embedded event store, stop the service first.
   Possession of the public server binary alone is not enough.
 
 After bootstrap, `access tokens create` accepts only the authenticated
-subject and scopes that subject already holds. The token list shows `minted_by`;
+subject and scopes that subject already holds, so an administrator cannot make a key for
+another person or a machine with it: a person makes their own, a machine signs in with
+its machine login (or an administrator of the host runs `trstctl token create --subject`). The token list shows `minted_by`;
 offboarding that person revokes tokens they minted, including older delegated
 tokens. To provision a service identity, authenticate as that identity through
 its configured machine method, or use the local custody-bound bootstrap command.

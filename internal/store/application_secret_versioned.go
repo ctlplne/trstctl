@@ -278,7 +278,7 @@ func (s *Store) ApplyApplicationSecretVersionBatchTx(
 			return err
 		}
 		if err := insertSecretVersion(ctx, tx, batch.TenantID, item.Name, item.ResultVersion,
-			item.Sealed, at, item.RecoveredFrom); err != nil {
+			item.Sealed, at, item.RecoveredFrom, batchActorSubject(batch.Actor), batchVia(batch.Operation)); err != nil {
 			return err
 		}
 		result = append(result, rec)

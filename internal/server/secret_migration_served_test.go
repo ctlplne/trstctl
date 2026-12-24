@@ -48,15 +48,13 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 			t.Fatalf("%s: HTTP %d %v", what, got, out)
 		}
 	}
-	status, out := call(admin, http.MethodPost, "/api/v1/secrets/projects", "a243-project", map[string]any{
+	status, out := call(admin, http.MethodPost, "/api/v1/secrets/projects", "a243-project", map[string]any{"admins": []string{"migration-admin"},
 		"slug": "migrate243", "environments": []map[string]any{{"slug": "production", "restricted": true}, {"slug": "staging", "restricted": true}},
 	})
 	mustStatus(http.StatusCreated, status, out, "create project")
-	for _, subject := range []string{"migration-admin", "migration-operator"} {
-		status, out = call(admin, http.MethodPut, "/api/v1/secrets/projects/migrate243/members/"+subject, "a243-member-"+subject,
-			map[string]any{"role": "developer"})
-		mustStatus(http.StatusOK, status, out, "grant "+subject)
-	}
+	status, out = call(admin, http.MethodPut, "/api/v1/secrets/projects/migrate243/members/migration-operator", "a243-member-migration-operator",
+		map[string]any{"role": "developer"})
+	mustStatus(http.StatusOK, status, out, "grant migration-operator")
 	status, out = call(operator, http.MethodPost, "/api/v1/secrets/store", "a243-seed", map[string]any{
 		"name": "migrate243/production/api/DB_HOST", "value": "old-host.internal"})
 	mustStatus(http.StatusCreated, status, out, "seed an existing secret")
@@ -150,8 +148,8 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(toJSON(out), "consumers_pending") {
 		t.Fatalf("cutover before the consumer read: %d %v", status, out)
 	}
-	// Permissions: access:write applies only the translated grant.
-	status, out = call(operator, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/permissions", "a243-perms-denied", nil)
+	// Permissions: only the project's administrator applies the translated grants.
+	status, out = call(operator, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/permissions", "a243-perms-denied", map[string]any{"plan_digest": digest})
 	if status != http.StatusForbidden {
 		t.Fatalf("a secrets:write token applied memberships: %d %v", status, out)
 	}

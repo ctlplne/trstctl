@@ -110,7 +110,7 @@ func TestServedDynamicProvidersInRestrictedEnvironmentsA235L2(t *testing.T) {
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "vault236", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"admins": []string{"a235p-admin"}, "slug": "vault236", "environments": []any{
 		map[string]any{"slug": "dev"}, map[string]any{"slug": "prod", "restricted": true},
 	}}, http.StatusCreated)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/vault236/members/a235p-developer", map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)

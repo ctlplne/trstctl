@@ -173,7 +173,7 @@ describe("first-run wizard", () => {
     const choice = await screen.findByRole("combobox", { name: "Who approves requests?" });
     expect(choice).toHaveValue("others");
     expect(screen.getByText(text)).toBeVisible();
-    expect(choice).toHaveAccessibleDescription(/which actions require approval/i);
+    expect(choice).toHaveAccessibleDescription(/stored secrets, managed keys and privileged access.*decides which of them ask for approval/i);
     await user.selectOptions(choice, "self");
     expect(screen.getByText(text)).toBeVisible();
     expect(apiMock.putSingleOperator).not.toHaveBeenCalled();

@@ -362,7 +362,7 @@ func (s *Store) ApplyApplicationSecretImportTx(
 			return err
 		}
 		if err := insertSecretVersion(ctx, tx, batch.TenantID, item.Name, 1,
-			item.Sealed, batch.EventTime, nil); err != nil {
+			item.Sealed, batch.EventTime, nil, batchActorSubject(batch.Actor), "import"); err != nil {
 			return err
 		}
 		result = append(result, rec)
@@ -381,4 +381,20 @@ func (s *Store) ApplyApplicationSecretImportTx(
 	_, err = tx.Exec(ctx, `DELETE FROM application_secret_import_batches
 		WHERE tenant_id = $1 AND event_id = $2`, batch.TenantID, batch.EventID)
 	return err
+}
+
+// batchActorSubject is the subject that made a batch, empty when the event names none.
+func batchActorSubject(actor *events.Actor) string {
+	if actor == nil {
+		return ""
+	}
+	return actor.Subject
+}
+
+// batchVia is the origin a version of a batch gets: "promotion" or "restore".
+func batchVia(operation string) string {
+	if operation == "promotion" || operation == "restore" {
+		return operation
+	}
+	return "import"
 }

@@ -44,6 +44,41 @@ func (s *Store) DynamicLeaseIssueFailureCause(ctx context.Context, tenantID, lea
 	return StaticRotationCauseOfClass(class), err
 }
 
+// DynamicLeaseRevocationProgress says how a lease whose revocation has not
+// finished stands: how often the provider was tried, the closed cause of the
+// last failure and when the next try is. It reports nothing for a lease whose
+// revocation is not waiting.
+type DynamicLeaseRevocationProgress struct {
+	Attempts      int
+	LastCause     string
+	NextAttemptAt *time.Time
+}
+
+// DynamicLeaseRevocationProgressOf reads the progress of a lease's revocation.
+func (s *Store) DynamicLeaseRevocationProgressOf(ctx context.Context, tenantID, leaseID string) (DynamicLeaseRevocationProgress, error) {
+	var progress DynamicLeaseRevocationProgress
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var class string
+		var next time.Time
+		err := tx.QueryRow(ctx, `
+  SELECT x.attempts, COALESCE(x.last_error, ''), x.next_attempt_at
+    FROM dynamic_secret_leases l
+    JOIN outbox x ON x.tenant_id = l.tenant_id AND x.id = l.revoke_outbox_id
+   WHERE l.tenant_id = $1 AND l.id = $2 AND l.revocation_status = 'pending' AND x.delivered_at IS NULL`,
+			tenantID, leaseID).Scan(&progress.Attempts, &class, &next)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		progress.LastCause = StaticRotationCauseOfClass(class)
+		progress.NextAttemptAt = &next
+		return nil
+	})
+	return progress, err
+}
+
 // ListRequestedDynamicLeases orders by the immutable issue command time.
 // The lease's issued_at moves when a pending provider request completes.
 // Filtering before pagination prevents hidden providers from taking up slots.

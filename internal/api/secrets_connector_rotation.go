@@ -154,13 +154,13 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 		}
 		plan.ExecuteExternalEffects = []string{
 			"mint a long-lived credential for role " + req.Key + " at provider " + req.Provider,
-			"verify the staged credential at provider " + req.Provider + " before retiring anything",
+			"verify the staged credential at provider " + req.Provider + " before the new version is published, so readers only ever get a value that works",
 			"retire " + predecessor + " at provider " + req.Provider + " after verification",
 		}
 		plan.RecoverySteps = []string{
 			"retry the same command with the same Idempotency-Key after a transient failure",
 			"follow GET /api/v1/secrets/rotations/{command_id} to the terminal phase",
-			"a failed verification restores the predecessor as a new version and revokes the successor",
+			"a failed verification publishes nothing and revokes the successor",
 		}
 		if req.TTLSeconds != nil {
 			plan.Blockers = append(plan.Blockers, "ttl_seconds is unsupported for static rotation")
@@ -180,7 +180,7 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 			}
 			plan.ExecuteExternalEffects = []string{
 				"set a new password on account " + next + " of role " + req.Key + " at provider " + req.Provider + "; its grants stay",
-				"verify the staged credential at provider " + req.Provider + " before retiring anything",
+				"verify the staged credential at provider " + req.Provider + " before the new version is published, so readers only ever get a value that works",
 				"retire account " + req.OldRef + " at provider " + req.Provider + " after verification by " + retirement + "; its grants stay",
 			}
 		}
@@ -231,7 +231,8 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 		}
 		if plan.RotationPhase == dynsecret.RotationSinglePhase {
 			plan.ExecuteExternalEffects = append(plan.ExecuteExternalEffects, "single phase: issuing the new credential at provider "+
-				req.Provider+" invalidates the current one at once, so consumers fail until they read the new version")
+				req.Provider+" invalidates the current one at once, so consumers fail until they read the new version; the new version is published first and verified after, and a failed verification restores the earlier value as a new version")
+			plan.RecoverySteps = append(plan.RecoverySteps, "with one phase there is no way to verify before publishing: a failed verification restores the predecessor as a new version, and readers get a value that does not work until then")
 			if !req.AcknowledgeSinglePhase {
 				plan.Blockers = append(plan.Blockers, staticRotationSinglePhaseDetail)
 			}

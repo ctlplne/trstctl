@@ -26,15 +26,22 @@ import (
 // name — the native API, every hop of a reference, previews, imports, syncs and
 // the Vault-compatible KV routes. A read it denies answers as "no such secret",
 // so names are not an existence oracle; a denied write is 403. Projects and
-// environments change under access:write. Membership changes under
-// access:write, or under secrets:write by a member holding the project's admin
-// role, within its own grant (A235-L1): it grants and revokes only
-// environments it holds itself, so a secrets:write token still cannot grant
-// itself an environment.
+// environments change under access:write. Membership changes only under
+// secrets:write by a member holding the project's admin role, within its own
+// grant (A235-L1): it grants and revokes only environments it holds itself.
+// access:write adds nothing, so whoever manages access cannot join a team's
+// project; a project with no admin is the one exception (see
+// secretProjectMemberManagerFor).
+
+// secretProjectViewReason stands in for a reason when a view asks only
+// whether the caller could manage members.
+const secretProjectViewReason = "view"
 
 var secretProjectSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 const (
+	secretProjectGrantReasonLimit = 500
+	secretProjectAdminLimit       = 10
 	secretProjectEnvironmentLimit = 32
 	secretProjectSecretListLimit  = 200
 	secretOwnerUnknown            = "unknown"
@@ -51,11 +58,16 @@ type secretProjectCreateRequest struct {
 	Name         string                            `json:"name,omitempty"`
 	OwnerID      string                            `json:"owner_id,omitempty"`
 	Environments []secretProjectEnvironmentRequest `json:"environments"`
+	// Admins administer the new project: they alone decide who joins it.
+	Admins []string `json:"admins,omitempty"`
 }
 
 type secretProjectMemberRequest struct {
 	Role         string   `json:"role"`
 	Environments []string `json:"environments,omitempty"`
+	// Reason is required of a tenant administrator who acts for a project
+	// that has no administrator; a project's own administrators need none.
+	Reason string `json:"reason,omitempty"`
 }
 
 type secretProjectSecretResponse struct {
@@ -82,6 +94,10 @@ type secretProjectMemberResponse struct {
 	Environments []string  `json:"environments"`
 	GrantedBy    string    `json:"granted_by,omitempty"`
 	GrantedAt    time.Time `json:"granted_at"`
+	// GrantedVia is "tenant_admin_exception" when a tenant administrator
+	// made the grant for a project that had no administrator, with Reason.
+	GrantedVia string `json:"granted_via,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // secretProjectResourceResponse is one certificate or identity the project's
@@ -126,33 +142,59 @@ type secretProjectResponse struct {
 	// ManageableEnvironments; empty means every environment.
 	CanManageMembers       bool     `json:"can_manage_members"`
 	ManageableEnvironments []string `json:"manageable_environments,omitempty"`
+	// MemberChangeNeedsReason is true when the caller acts as a tenant
+	// administrator for a project without an administrator: each change
+	// then carries a reason.
+	MemberChangeNeedsReason bool `json:"member_change_needs_reason,omitempty"`
 }
 
 // secretProjectMemberManager is who may change a project's membership and
-// within what (A235-L1): access:write manages every project in full; a caller
-// with secrets:write holding the project's admin role manages it within its
-// own grant, never past it.
+// within what. The project's own administrators decide: a caller with
+// secrets:write holding the project's admin role manages it within its own
+// grant, never past it. Holding access:write adds nothing, so a person who
+// manages access in general cannot let themselves into another team's
+// project. A project with no administrator at all is the one exception: a
+// tenant administrator may act for it, with a reason that stays on the grant.
 type secretProjectMemberManager struct {
-	full bool
 	// perm is the real permission the change is made under, which the
-	// tenant's ABAC policy is evaluated against: access:write in full,
-	// secrets:write for a project admin.
+	// tenant's ABAC policy is evaluated against.
 	perm authz.Permission
+	// full is true for the tenant administrator's exception: every
+	// environment, recorded as an exception with its reason.
+	full bool
 	// environments is a delegated admin's own grant; empty is every
 	// environment.
 	environments []string
+	// reason is why a tenant administrator acted for a project without an
+	// administrator; empty for a project's own administrator.
+	reason string
 }
 
-// secretProjectMemberManagerFor resolves principal's authority over a
-// project's membership at target from the members already loaded for the
-// project. The routes admit authz.SecretsMembersManage (access:write or
-// secrets:write); this decides which of the two the caller acts under.
-func secretProjectMemberManagerFor(principal authz.Principal, target authz.Scope, project string, members []store.SecretProjectMember) (secretProjectMemberManager, error) {
+// via is how the grant is marked in the project's record.
+func (m secretProjectMemberManager) via() string {
+	if m.full {
+		return store.SecretProjectGrantTenantAdminException
+	}
+	return ""
+}
+
+// projectHasAdmin reports whether somebody who is still in the tenant holds the project's admin
+// role. A project whose administrators have all left would otherwise belong to nobody for good.
+func projectHasAdmin(members []store.SecretProjectMember) bool {
+	return slices.ContainsFunc(members, func(m store.SecretProjectMember) bool {
+		return m.Role == store.SecretProjectRoleAdmin && !m.Offboarded
+	})
+}
+
+// secretProjectMemberManagerFor is the one decision every route that changes a
+// project's membership takes: the members route, a change set, a migration's
+// staged grants and the assistant's tools reach the same function. It
+// resolves principal's authority over a project's membership at target from
+// the members already loaded for the project; reason is the one a tenant
+// administrator gives when acting for a project without an administrator.
+func secretProjectMemberManagerFor(principal authz.Principal, target authz.Scope, project string, members []store.SecretProjectMember, reason string) (secretProjectMemberManager, error) {
 	if principal.Subject == "" {
 		return secretProjectMemberManager{}, errStatus(http.StatusUnauthorized, "an authenticated principal is required")
-	}
-	if principal.Can(authz.AccessWrite, target) {
-		return secretProjectMemberManager{full: true, perm: authz.AccessWrite}, nil
 	}
 	if principal.Can(authz.SecretsWrite, target) {
 		for _, m := range members {
@@ -161,14 +203,28 @@ func secretProjectMemberManagerFor(principal authz.Principal, target authz.Scope
 			}
 		}
 	}
-	return secretProjectMemberManager{}, errStatus(http.StatusForbidden, "managing project "+project+"'s members needs access:write, or secrets:write and the project's admin role")
+	if projectHasAdmin(members) {
+		return secretProjectMemberManager{}, &apiError{status: http.StatusForbidden,
+			detail: "the administrators of project " + project + " decide who joins it: ask one of them to add you",
+			ext:    map[string]any{"code": "project_admin_required"}}
+	}
+	if !principal.Can(authz.Wildcard, target) {
+		return secretProjectMemberManager{}, &apiError{status: http.StatusForbidden,
+			detail: "project " + project + " has no administrator yet: a tenant administrator names one, with a reason",
+			ext:    map[string]any{"code": "project_admin_required"}}
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" || len(reason) > secretProjectGrantReasonLimit {
+		return secretProjectMemberManager{}, errStatus(http.StatusBadRequest, "project "+project+" has no administrator, so a tenant administrator acts for it with a reason (1-500 characters)")
+	}
+	return secretProjectMemberManager{perm: authz.AccessWrite, full: true, reason: reason}, nil
 }
 
 // secretProjectMemberManagerOf resolves the request's manager and evaluates
 // the tenant's ABAC policy against the permission the change is made under,
 // as route admission does for a route with one real permission: the route's
 // computed predicate is never sent through ABAC.
-func (a *API) secretProjectMemberManagerOf(ctx context.Context, r *http.Request, project string, members []store.SecretProjectMember) (secretProjectMemberManager, error) {
+func (a *API) secretProjectMemberManagerOf(ctx context.Context, r *http.Request, project string, members []store.SecretProjectMember, reason string) (secretProjectMemberManager, error) {
 	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
 	if !ok {
 		return secretProjectMemberManager{}, errStatus(http.StatusUnauthorized, "an authenticated principal is required")
@@ -177,7 +233,7 @@ func (a *API) secretProjectMemberManagerOf(ctx context.Context, r *http.Request,
 	if err != nil {
 		return secretProjectMemberManager{}, err
 	}
-	manager, err := secretProjectMemberManagerFor(principal, target, project, members)
+	manager, err := secretProjectMemberManagerFor(principal, target, project, members, reason)
 	if err != nil {
 		return secretProjectMemberManager{}, err
 	}
@@ -309,6 +365,25 @@ func (a *API) hiddenSecretPrefixes(ctx context.Context, tenantID string) ([]stri
 	return a.store.RestrictedSecretPrefixes(ctx, tenantID, subject)
 }
 
+// secretProjectAdmins is the distinct subjects named as a new project's
+// administrators.
+func secretProjectAdmins(named []string) ([]string, error) {
+	if len(named) > secretProjectAdminLimit {
+		return nil, errStatus(http.StatusBadRequest, "a new project names at most 10 administrators")
+	}
+	var admins []string
+	for _, name := range named {
+		admin := strings.TrimSpace(name)
+		if admin == "" || len(admin) > 256 {
+			return nil, errStatus(http.StatusBadRequest, "each administrator is a subject of 1-256 characters")
+		}
+		if !slices.Contains(admins, admin) {
+			admins = append(admins, admin)
+		}
+	}
+	return admins, nil
+}
+
 func validateSecretProjectEnvironment(e secretProjectEnvironmentRequest) error {
 	if !secretProjectSlug.MatchString(e.Slug) {
 		return errors.New("an environment slug is lowercase letters, digits and hyphens (1-63)")
@@ -335,6 +410,10 @@ func (a *API) createSecretProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(req.Environments) == 0 || len(req.Environments) > secretProjectEnvironmentLimit {
 			return 0, nil, errStatus(http.StatusBadRequest, "a project has 1-32 environments")
+		}
+		admins, err := secretProjectAdmins(req.Admins)
+		if err != nil {
+			return 0, nil, err
 		}
 		created := projections.SecretProjectCreated{Slug: req.Slug, Name: strings.TrimSpace(req.Name), OwnerID: strings.TrimSpace(req.OwnerID)}
 		seen := map[string]bool{}
@@ -370,6 +449,13 @@ func (a *API) createSecretProject(w http.ResponseWriter, r *http.Request) {
 		created.CreatedBy = subject
 		if err := a.orch.CreateSecretProject(ctx, tenantID, created); err != nil {
 			return 0, nil, err
+		}
+		for _, admin := range admins {
+			if err := a.orch.GrantSecretProjectMember(ctx, tenantID, projections.SecretProjectMemberGranted{
+				Project: req.Slug, Subject: admin, Role: store.SecretProjectRoleAdmin, GrantedBy: subject,
+			}); err != nil {
+				return 0, nil, err
+			}
 		}
 		resp, err := a.secretProjectView(ctx, tenantID, req.Slug)
 		return http.StatusCreated, resp, err
@@ -539,9 +625,9 @@ func (a *API) putSecretProjectMember(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, secretProjectError(err)
 		}
-		// A235-L1: access:write, or the project's admin within its own grant,
-		// for the new grant and for the member's grant it replaces.
-		manager, err := a.secretProjectMemberManagerOf(ctx, r, project, members)
+		// The project's admin within its own grant decides, for the new grant
+		// and for the member's grant it replaces.
+		manager, err := a.secretProjectMemberManagerOf(ctx, r, project, members, req.Reason)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -568,6 +654,7 @@ func (a *API) putSecretProjectMember(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := a.orch.GrantSecretProjectMember(ctx, tenantID, projections.SecretProjectMemberGranted{
 			Project: project, Subject: member, Role: req.Role, Environments: req.Environments, GrantedBy: subject,
+			Via: manager.via(), Reason: manager.reason,
 		}); err != nil {
 			return 0, nil, err
 		}
@@ -597,8 +684,7 @@ func (a *API) deleteSecretProjectMember(w http.ResponseWriter, r *http.Request) 
 		if target == nil {
 			return 0, nil, errStatus(http.StatusNotFound, "no such member of project "+project)
 		}
-		// A235-L1: access:write, or the project's admin within its own grant.
-		manager, err := a.secretProjectMemberManagerOf(ctx, r, project, members)
+		manager, err := a.secretProjectMemberManagerOf(ctx, r, project, members, r.URL.Query().Get("reason"))
 		if err != nil {
 			return 0, nil, err
 		}
@@ -713,11 +799,13 @@ func (a *API) secretProjectView(ctx context.Context, tenantID, slug string) (sec
 		if envs == nil {
 			envs = []string{}
 		}
-		resp.Members = append(resp.Members, secretProjectMemberResponse{Subject: m.Subject, Role: m.Role, Environments: envs, GrantedBy: m.GrantedBy, GrantedAt: m.GrantedAt})
+		resp.Members = append(resp.Members, secretProjectMemberResponse{Subject: m.Subject, Role: m.Role, Environments: envs, GrantedBy: m.GrantedBy, GrantedAt: m.GrantedAt,
+			GrantedVia: m.GrantedVia, Reason: m.GrantReason})
 	}
 	if principal, ok := ctx.Value(principalCtxKey).(authz.Principal); ok {
-		if manager, err := secretProjectMemberManagerFor(principal, authz.Scope{TenantID: tenantID}, slug, members); err == nil {
+		if manager, err := secretProjectMemberManagerFor(principal, authz.Scope{TenantID: tenantID}, slug, members, secretProjectViewReason); err == nil {
 			resp.CanManageMembers = true
+			resp.MemberChangeNeedsReason = manager.full
 			if !manager.full {
 				resp.ManageableEnvironments = manager.environments
 			}

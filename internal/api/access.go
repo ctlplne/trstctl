@@ -95,11 +95,13 @@ type MemberAccessEnded struct {
 	SSHCertificates     int `json:"ssh_certificates"`
 	ApprovalRequests    int `json:"approval_requests"`
 	EmergencyResponders int `json:"emergency_responders"`
+	SecretProjects      int `json:"secret_projects"`
 }
 
 // MemberAccessEnder ends the access an offboarded person holds outside the
 // console and API tokens: open privileged sessions, unexpired SSH
-// certificates, waiting requests and the emergency responder entry. Each step
+// certificates, waiting requests, memberships of secrets projects and the
+// emergency responder entry. Each step
 // is repeatable. The server implements it beside PAMService.
 type MemberAccessEnder interface {
 	EndMemberAccess(ctx context.Context, tenantID, subject, actor, reason, idempotencyKey string) (MemberAccessEnded, error)
@@ -536,7 +538,7 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusForbidden, "an access bundle run cannot mint a lasting API token")
 		}
 		if req.Subject != principal.Subject {
-			return 0, nil, errStatus(http.StatusForbidden, "API token subject must be your authenticated subject; authenticate as the service identity to mint its key")
+			return 0, nil, errStatus(http.StatusForbidden, "an access key is made for the subject that asks for it: make your own, or let a machine sign in with a machine login; a host administrator can run trstctl token create --subject <name> for a machine")
 		}
 		if auth.ReservedSubject(req.Subject) {
 			return 0, nil, errStatus(http.StatusBadRequest, "token subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane")

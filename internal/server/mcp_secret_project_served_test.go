@@ -33,7 +33,7 @@ func TestServedMCPSecretProjectPlanResults(t *testing.T) {
 		}
 		return raw
 	}
-	send(admin, http.MethodPost, base, "new-project", map[string]any{"slug": project, "environments": []map[string]any{{"slug": "training"}, {"slug": "production", "restricted": true}}}, 201)
+	send(admin, http.MethodPost, base, "new-project", map[string]any{"admins": []string{"administrator"}, "slug": project, "environments": []map[string]any{{"slug": "training"}, {"slug": "production", "restricted": true}}}, 201)
 	send(admin, http.MethodPut, base+"/"+project+"/members/member", "member", map[string]any{"role": "developer", "environments": []string{"production"}}, 200)
 	created := send(member, http.MethodPost, storePath, "create", map[string]string{"name": name, "value": placeholder}, 201)
 	var first struct {

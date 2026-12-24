@@ -7155,8 +7155,11 @@ DynamicLease = TypedDict(
         'native_expiry_kind': str,
         'provider': str,
         'requested_by': str,
+        'revocation_attempts': int,
         'revocation_completed_at': str,
+        'revocation_last_cause': str,
         'revocation_method': str,
+        'revocation_next_attempt_at': str,
         'revocation_status': str,
         'revoked_at': str,
         'role': str,
@@ -17901,6 +17904,17 @@ SecretDeliveryReport = TypedDict(
     total=False,
 )
 
+SecretHistory = TypedDict(
+    'SecretHistory',
+    {
+        'name': str,
+        'value': str,
+        'version': int,
+        'versions': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 SecretImportRequest = TypedDict(
     'SecretImportRequest',
     {
@@ -17924,6 +17938,7 @@ SecretMeta = TypedDict(
     'SecretMeta',
     {
         'created_at': str,
+        'environment': str,
         'name': str,
         'owner_id': str,
         'updated_at': str,
@@ -18018,6 +18033,7 @@ SecretProject = TypedDict(
         'created_by': str,
         'environments': list[dict[str, Any]],
         'manageable_environments': list[str],
+        'member_change_needs_reason': bool,
         'members': list[dict[str, Any]],
         'name': str,
         'owner': str,
@@ -18031,6 +18047,7 @@ SecretProject = TypedDict(
 SecretProjectCreateRequest = TypedDict(
     'SecretProjectCreateRequest',
     {
+        'admins': list[str],
         'environments': list[dict[str, Any]],
         'name': str,
         'owner_id': str,
@@ -18062,6 +18079,7 @@ SecretProjectMemberRequest = TypedDict(
     'SecretProjectMemberRequest',
     {
         'environments': list[str],
+        'reason': str,
         'role': str,
     },
     total=False,
@@ -18124,6 +18142,7 @@ SecretRecoverRequest = TypedDict(
     'SecretRecoverRequest',
     {
         'at': str,
+        'version': int,
     },
     total=False,
 )

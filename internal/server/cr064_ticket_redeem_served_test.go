@@ -28,7 +28,7 @@ func TestCR064TicketRelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 			t.Fatalf("%s %s: HTTP %d %s, want %d", method, path, status, raw, want)
 		}
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "cr064-ticket-project", map[string]any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "cr064-ticket-project", map[string]any{"admins": []string{"ticket-admin"},
 		"slug": "ticketvault", "environments": []any{map[string]any{"slug": "prod", "restricted": true}},
 	}, http.StatusCreated)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/ticketvault/members/ticket-leaver", "cr064-ticket-member",

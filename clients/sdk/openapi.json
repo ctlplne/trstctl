@@ -27679,8 +27679,22 @@
             "description": "The subject whose request opened the lease; absent for a lease from before it was recorded.",
             "type": "string"
           },
+          "revocation_attempts": {
+            "description": "While revocation_status is pending: how often the provider was tried.",
+            "type": "integer"
+          },
           "revocation_completed_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "revocation_last_cause": {
+            "description": "Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text.",
+            "enum": [
+              "target_unreachable",
+              "target_certificate_untrusted",
+              "target_refused_sign_in",
+              "target_refused_change"
+            ],
             "type": "string"
           },
           "revocation_method": {
@@ -27690,6 +27704,11 @@
               "native_expiry",
               "token_revoked"
             ],
+            "type": "string"
+          },
+          "revocation_next_attempt_at": {
+            "description": "While revocation_status is pending: when the next try is.",
+            "format": "date-time",
             "type": "string"
           },
           "revocation_status": {
@@ -46335,6 +46354,10 @@
                 "description": "Open privileged sessions this call ended.",
                 "type": "integer"
               },
+              "secret_projects": {
+                "description": "Memberships of secrets projects this call ended.",
+                "type": "integer"
+              },
               "ssh_certificates": {
                 "description": "Unexpired SSH user certificates this call added to the key revocation list.",
                 "type": "integer"
@@ -46344,7 +46367,8 @@
               "pam_sessions",
               "ssh_certificates",
               "approval_requests",
-              "emergency_responders"
+              "emergency_responders",
+              "secret_projects"
             ],
             "type": "object"
           },
@@ -63712,6 +63736,65 @@
         ],
         "type": "object"
       },
+      "SecretHistory": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "version": {
+            "description": "the version read; with value",
+            "type": "integer"
+          },
+          "versions": {
+            "description": "every stored version, newest first, when the read names no version; carries no value",
+            "items": {
+              "properties": {
+                "recovered_from_version": {
+                  "description": "the version a recovery copied",
+                  "type": "integer"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "written_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "written_by": {
+                  "description": "the subject that wrote the version; absent for a version from before it was kept",
+                  "type": "string"
+                },
+                "written_via": {
+                  "description": "by what the version was written; absent for a version from before it was kept",
+                  "enum": [
+                    "person",
+                    "rotation",
+                    "recovery",
+                    "import",
+                    "promotion",
+                    "restore",
+                    "undelete"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "version",
+                "written_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "SecretImportRequest": {
         "properties": {
           "prefix": {
@@ -63756,6 +63839,10 @@
         "properties": {
           "created_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "environment": {
+            "description": "the project environment the name belongs to (\u003cproject\u003e/\u003cenvironment\u003e/...); absent for a name outside the projects",
             "type": "string"
           },
           "name": {
@@ -64126,7 +64213,7 @@
       "SecretProject": {
         "properties": {
           "can_manage_members": {
-            "description": "whether the caller may grant and revoke members: access:write, or the project's admin role (A235-L1)",
+            "description": "whether the caller may grant and revoke members: the project's admin role, or a tenant administrator for a project that has no administrator",
             "type": "boolean"
           },
           "created_at": {
@@ -64203,6 +64290,10 @@
             },
             "type": "array"
           },
+          "member_change_needs_reason": {
+            "description": "true when the caller acts as a tenant administrator for a project without an administrator: each change then carries a reason",
+            "type": "boolean"
+          },
           "members": {
             "items": {
               "properties": {
@@ -64217,6 +64308,17 @@
                   "type": "string"
                 },
                 "granted_by": {
+                  "type": "string"
+                },
+                "granted_via": {
+                  "description": "present when a tenant administrator made the grant for a project that had no administrator",
+                  "enum": [
+                    "tenant_admin_exception"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "why the tenant administrator made the grant; present with granted_via",
                   "type": "string"
                 },
                 "role": {
@@ -64369,6 +64471,13 @@
       },
       "SecretProjectCreateRequest": {
         "properties": {
+          "admins": {
+            "description": "subjects that administer the new project: they alone decide who joins it (1-256 characters each, at most 10)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "environments": {
             "items": {
               "properties": {
@@ -64446,6 +64555,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "reason": {
+            "description": "required of a tenant administrator who acts for a project that has no administrator (1-500 characters)",
+            "type": "string"
           },
           "role": {
             "enum": [
@@ -64603,13 +64716,15 @@
       "SecretRecoverRequest": {
         "properties": {
           "at": {
+            "description": "recover the version that was current at this time; give this or version",
             "format": "date-time",
             "type": "string"
+          },
+          "version": {
+            "description": "recover this version; give this or at",
+            "type": "integer"
           }
         },
-        "required": [
-          "at"
-        ],
         "type": "object"
       },
       "SecretRepositoryScanGate": {
@@ -65852,6 +65967,10 @@
                 "key": {
                   "type": "string"
                 },
+                "newest_version": {
+                  "description": "the source's newest version, when state is not_delivered",
+                  "type": "integer"
+                },
                 "source_name": {
                   "type": "string"
                 },
@@ -65859,9 +65978,11 @@
                   "type": "integer"
                 },
                 "state": {
+                  "description": "synced: the destination holds the source's newest version; not_delivered: the source has a newer version than the one delivered, or the delivery failed",
                   "enum": [
                     "synced",
-                    "delete_queued"
+                    "delete_queued",
+                    "not_delivered"
                   ],
                   "type": "string"
                 }
@@ -122739,7 +122860,7 @@
           }
         ],
         "summary": "Apply the run's translated permissions as project memberships; held ones stay for review",
-        "x-trstctl-permission": "access:write"
+        "x-trstctl-permission": "secrets:members.manage"
       }
     },
     "/api/v1/secrets/migrations/{id}/reissue": {
@@ -123465,6 +123586,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "why a tenant administrator acts for a project that has no administrator (1-500 characters)",
+            "in": "query",
+            "name": "reason",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -123507,7 +123636,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Revoke a subject's access to a secrets project (access:write, or secrets:write as the project's admin within its own grant)",
+        "summary": "Revoke a subject's access to a secrets project. The project's administrators decide, within their own grant; a tenant administrator acts only for a project that has no administrator, with a reason",
         "x-trstctl-permission": "secrets:members.manage"
       },
       "put": {
@@ -123591,7 +123720,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Grant a subject a role in a secrets project, optionally for listed environments only (access:write, or secrets:write as the project's admin within its own grant)",
+        "summary": "Grant a subject a role in a secrets project, optionally for listed environments only. The project's administrators decide, within their own grant (secrets:write as the project's admin); a tenant administrator acts only for a project that has no administrator, with a reason",
         "x-trstctl-permission": "secrets:members.manage"
       }
     },
@@ -126332,7 +126461,7 @@
             }
           },
           {
-            "description": "historical version number to read",
+            "description": "historical version number to read; leave it out to list the versions without values",
             "in": "query",
             "name": "version",
             "schema": {
@@ -126345,7 +126474,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SecretValue"
+                  "$ref": "#/components/schemas/SecretHistory"
                 }
               }
             },
@@ -126380,7 +126509,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Read one historical application-secret version",
+        "summary": "List a secret's versions with when each was written, by whom and by what; with a version, read that historical version",
         "x-trstctl-permission": "secrets:read",
         "x-trstctl-sensitive-response": true
       }

@@ -143,7 +143,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     apiMock.offboardMember.mockResolvedValue({
       member: { ...member, status: "offboarded" },
       revoked_token_count: 1,
-      ended: { pam_sessions: 2, ssh_certificates: 1, approval_requests: 0, emergency_responders: 0 },
+      ended: { pam_sessions: 2, ssh_certificates: 1, approval_requests: 0, emergency_responders: 0, secret_projects: 1 },
     });
     apiMock.createAPIToken.mockResolvedValue({
       id: "token-2",
@@ -1295,7 +1295,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await waitFor(() => expect(apiMock.offboardMember).toHaveBeenCalledWith(member.subject, { reason: "Role ended" }, expect.any(String)));
     await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alertdialog", { name: "Offboard a person?" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Ended: 1 access key, 2 privileged sessions, 1 SSH certificate, 0 requests, 0 emergency responder entries/)).toBeVisible();
+    expect(screen.getByText(/Ended: 1 access key, 2 privileged sessions, 1 SSH certificate, 0 requests, 0 emergency responder entries, 1 secrets project membership/)).toBeVisible();
   });
 
   it("reviews one exact access key even when two have the same subject and scopes", async () => {

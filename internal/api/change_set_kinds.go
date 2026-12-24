@@ -520,6 +520,9 @@ func (a *API) changeSecretProjectStep(tenantID string, x ChangeSecretProject) ch
 				return BaselineObjectState{}, nil, err
 			}
 			held := changeSecretProjectCurrent{project: project, envs: envs, members: members}
+			if err := requireChangeSetMemberAuthority(ctx, tenantID, want, held); err != nil {
+				return BaselineObjectState{}, nil, err
+			}
 			if want.OwnerID != "" && want.OwnerID != strings.TrimSpace(project.OwnerID) {
 				return BaselineObjectState{}, nil, errStatus(http.StatusUnprocessableEntity, "secrets project "+want.Slug+
 					" is owned by "+firstNonEmpty(project.OwnerID, "nobody")+"; a change set sets a project's owner only when it creates the project")
@@ -710,6 +713,52 @@ func (a *API) changeSecretProjectStep(tenantID string, x ChangeSecretProject) ch
 			}
 			return strings.Join(notes, "; ")
 		}}
+}
+
+// requireChangeSetMemberAuthority holds a change set to the rule of the
+// members route: it changes a held project's members only as one of the
+// project's administrators, within their own grant. A project that the change
+// set creates has no members yet, so its author names them.
+func requireChangeSetMemberAuthority(ctx context.Context, tenantID string, want ChangeSecretProject, held changeSecretProjectCurrent) error {
+	if len(held.members) == 0 && held.project.Slug == "" {
+		return nil
+	}
+	var changed [][]string
+	for _, m := range want.Members {
+		i := slices.IndexFunc(held.members, func(g store.SecretProjectMember) bool { return g.Subject == m.Subject })
+		switch {
+		case m.Role == ChangeSecretMemberNone && i < 0:
+		case m.Role == ChangeSecretMemberNone:
+			changed = append(changed, held.members[i].Environments)
+		default:
+			if i >= 0 {
+				envs := append([]string(nil), held.members[i].Environments...)
+				sort.Strings(envs)
+				if held.members[i].Role == m.Role && slices.Equal(envs, m.Environments) {
+					continue
+				}
+				changed = append(changed, held.members[i].Environments)
+			}
+			changed = append(changed, m.Environments)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	principal, err := requestAuthzPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	manager, err := secretProjectMemberManagerFor(principal, authz.Scope{TenantID: tenantID}, want.Slug, held.members, "")
+	if err != nil {
+		return err
+	}
+	for _, envs := range changed {
+		if !manager.covers(envs) {
+			return errStatus(http.StatusForbidden, "a project admin changes only members within its own grant")
+		}
+	}
+	return nil
 }
 
 func environmentsLabel(envs []string) string {

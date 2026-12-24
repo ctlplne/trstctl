@@ -337,9 +337,11 @@ today (see [Current limitations](../limitations.md) and
    cannot move forward, `secrets rotations get` shows `last_failure_cause`,
    `attempts` and `next_attempt_at`.
 
-5. Read history or recover to a timestamp. Historical reads are explicit value reads,
-   and point-in-time recovery republishes the version that was current at `at` as the
-   next monotonic version.
+5. Read history or recover. The history lists each version with when it was written, by
+   whom and by what (a person, a rotation, a recovery or an import), without values;
+   reading one version's value is an explicit value read. Recovery republishes a version
+   you name (`{"version": 1}`) or the one that was current at `at` as the next monotonic
+   version.
 
    ```sh
    curl -fsS --cacert "$TRSTCTL_CA_FILE" "https://localhost:8443/api/v1/secrets/store/history/db/password?version=1" \
@@ -355,8 +357,9 @@ today (see [Current limitations](../limitations.md) and
    With the CLI. Recovery rewrites the current value, so the CLI asks for `--force`:
 
    ```sh
-   trstctl-cli secrets store history db/password --version 1
-   echo '{"at":"2026-06-25T12:00:00Z"}' > recover.json
+   trstctl-cli secrets store history db/password              # versions, times, writers
+   trstctl-cli secrets store history db/password --version 1  # one value
+   echo '{"version":1}' > recover.json
    trstctl-cli secrets store recover db/password -f recover.json --force
    ```
 
@@ -660,7 +663,9 @@ today (see [Current limitations](../limitations.md) and
 
 12. Scan a repository or CI workspace for committed secrets. Run
     `tools/gitleaks/install.sh` during image build or host provisioning to install the
-    checksum-verified Gitleaks `v8.27.2` release tarball, then set
+    checksum-verified Gitleaks `v8.27.2` release tarball (the script is in the source
+    repository, not in the release archive; with the archive, download that Gitleaks
+    release from the Gitleaks project and check it against its published checksum), then set
     `TRSTCTL_SECRETS_GITLEAKS_BIN` to that binary's absolute path outside every
     scan root. The served scan uses the pinned default rule set (`213` rules) plus
     trstctl's own `6`, so a default scan reports `rules_active: 219`. It

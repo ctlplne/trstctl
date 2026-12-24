@@ -40,6 +40,8 @@ const (
 	staticRotationInFlightDetail            = "a static rotation for this secret is still in flight"
 	staticRotationVersionMovedDetail        = "secret version changed before cutover; nothing was published"
 	staticRotationVerifyFailedDetail        = "verification failed; predecessor restored"
+	staticRotationUnpublishedVerifyDetail   = "verification failed before the new value was published; nothing was published and the successor is revoked"
+	staticRotationUnpublishedRevokeDetail   = "verification failed before the new value was published; nothing was published, and the successor could not be revoked: revoke it at the provider"
 	staticRotationVerifyFailedRevokeDetail  = "verification failed; predecessor restored; successor revocation pending"
 	staticRotationRestoreFailedDetail       = "verification failed and the predecessor could not be restored"
 	staticRotationRetryExhaustedDetail      = "external delivery exhausted its retry budget"
@@ -536,7 +538,7 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 				}
 
 			} else {
-				err = a.cutoverStaticRotation(ctx, cmd, provider)
+				err = a.cutoverStaticRotation(ctx, cmd, provider, verifier, attempt)
 			}
 		case store.SecretStaticRotationCutover:
 			err = a.verifyStaticRotation(ctx, cmd, provider, verifier, attempt)
@@ -550,6 +552,12 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 			// attempt, and the command names the wait.
 			return orchestrator.DeferDeliveryUntil(&staticRotationCauseError{class: store.StaticRotationClassAwaitingApproval, err: err},
 				time.Now().Add(staticRotationReviewRecheck))
+		}
+		if errors.Is(err, store.ErrApplicationSecretMutationInFlight) {
+			// Another change of this secret holds it while it waits for its review. This
+			// rotation waits too, without spending an attempt, and goes on when that change
+			// is done; if that change moved the secret, the rotation then says so.
+			return orchestrator.DeferDeliveryUntil(err, time.Now().Add(staticRotationReviewRecheck))
 		}
 		if err != nil {
 			return err
@@ -696,8 +704,11 @@ func (a *API) stageStaticRotation(ctx context.Context, cmd store.SecretStaticRot
 }
 
 // cutoverStaticRotation publishes the successor as the next secret version and
-// keeps the predecessor value sealed for a possible rollback.
-func (a *API) cutoverStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand, provider dynsecret.Provider) error {
+// keeps the predecessor value sealed for a possible rollback. A provider with
+// two phases keeps the predecessor valid while the successor is staged, so the
+// successor is proved before it is published: readers never see a value that
+// does not work.
+func (a *API) cutoverStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand, provider dynsecret.Provider, verifier dynsecret.StaticRotationProvider, attempt int) error {
 	if recovered, err := a.recoverPublishedStaticRotationCutover(ctx, cmd, false); err != nil || recovered {
 		return err
 	}
@@ -706,6 +717,18 @@ func (a *API) cutoverStaticRotation(ctx context.Context, cmd store.SecretStaticR
 		return err
 	}
 	defer secret.Wipe(value)
+	if staticRotationPhase(provider, cmd.Key) == dynsecret.RotationTwoPhase && verifier != nil {
+		if _, verifyErr := verifier.VerifyStaticCredential(ctx, cmd.NewRef, value); verifyErr != nil {
+			if attempt < staticRotationVerifyAttempts {
+				return fmt.Errorf("api: static rotation verify before publishing (attempt %d): %w", attempt, withStaticRotationCause(verifyErr))
+			}
+			detail := staticRotationUnpublishedVerifyDetail
+			if revokeErr := a.revokeStaticRotationReference(ctx, cmd, provider, false); revokeErr != nil {
+				detail = staticRotationUnpublishedRevokeDetail
+			}
+			return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationFailed, Error: detail})
+		}
+	}
 	current, err := a.secrets.be.Store.GetSecret(ctx, cmd.TenantID, cmd.Key)
 	if err != nil {
 		return err
@@ -1112,6 +1135,9 @@ func toStaticSecretRotationResponse(cmd store.SecretStaticRotationCommand) secre
 		resp.FailedPhase = "stage"
 		if cmd.NewRef != "" {
 			resp.FailedPhase = "cutover"
+		}
+		if cmd.Error == staticRotationUnpublishedVerifyDetail || cmd.Error == staticRotationUnpublishedRevokeDetail {
+			resp.FailedPhase = "verify"
 		}
 	case store.SecretStaticRotationRetirePending:
 		resp.FailedPhase = "retire"

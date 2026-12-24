@@ -66,8 +66,7 @@ func TestServedApprovalPagesKeepDomainAndRestrictedEnvironmentBoundaries(t *test
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "project", map[string]any{"slug": "approvaltest", "environments": []any{map[string]any{"slug": "public"}, map[string]any{"slug": "prod", "restricted": true}}}, http.StatusCreated)
-	call(admin, http.MethodPut, "/api/v1/secrets/projects/approvaltest/members/rotation-author", "grant", map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "project", map[string]any{"admins": []string{"rotation-author"}, "slug": "approvaltest", "environments": []any{map[string]any{"slug": "public"}, map[string]any{"slug": "prod", "restricted": true}}}, http.StatusCreated)
 	rotate := func(name string) string {
 		t.Helper()
 		base := "/api/v1/secrets/store"

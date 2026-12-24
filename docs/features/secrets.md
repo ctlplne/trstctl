@@ -135,10 +135,15 @@ request, not a reservation: the create call rechecks authority and current state
 
 Every create, rotation, and recovery stores a row in `secret_store_versions` under
 PostgreSQL RLS and emits `secret.version.written` without plaintext.
-`GET /api/v1/secrets/store/history/{name}?version=N` reads a prior version, and
-`POST /api/v1/secrets/store/recover/{name}` with body `{"at":"2026-06-25T12:00:00Z"}`
-recovers whichever version was current then as the next monotonic version, keeping
-rollbacks auditable. `DELETE /api/v1/secrets/store/{name}` removes the secret from reads
+`GET /api/v1/secrets/store/history/{name}` (CLI `secrets store history`) lists every
+version with when it was written, by whom (`written_by`) and by what (`written_via`:
+`person`, `rotation`, `recovery`, `import`, `promotion`, `restore` or `undelete`), without
+values; a version from before the writer was kept shows none. With `?version=N` it reads
+that prior version. `POST /api/v1/secrets/store/recover/{name}` takes
+`{"version": 2}` or `{"at":"2026-06-25T12:00:00Z"}` (exactly one) and recovers that
+version, or whichever was current then, as the next monotonic version, keeping
+rollbacks auditable. The console's version history shows the same list with **Recover this
+version** on each row. `DELETE /api/v1/secrets/store/{name}` removes the secret from reads
 and listings; another tenant gets a 404 — every table is RLS-scoped.
 
 A deleted secret is kept, sealed with its version history, for
@@ -238,18 +243,56 @@ granted prod.
 
 Projects and environments change under
 `access:write`, and either can be renamed there (A235-L3): the display name changes, and
-the slug, which every secret name in it begins with, stays. Membership changes under `access:write`, or under `secrets:write` by a
-member holding the project's `admin` role, within its own grant (A235-L1): an admin
+the slug, which every secret name in it begins with, stays. Who joins a project is for
+the project's own administrators to decide. Membership changes only by a member holding
+the project's `admin` role and `secrets:write`, within its own grant (A235-L1): an admin
 restricted to some environments grants only those, can't grant every environment, and
-can't change or revoke a member whose grant reaches past its own. So a `secrets:write`
-token still can't grant itself an environment. The member routes admit the computed
-`secrets:members.manage` predicate (`access:write` or `secrets:write`; no role or token
-can be granted it), and the tenant's ABAC policy is evaluated against the permission the
-caller acts under. A tenant
-administrator who needs a restricted value grants themselves membership, which is
-recorded. That includes writing: holding `secrets:write` is not enough for a restricted
-environment, so the administrator makes themselves a member first
-(`trstctl-cli secrets projects members grant <project> <subject> -f grant.json`).
+can't change or revoke a member whose grant reaches past its own. Holding `access:write`
+adds nothing here, so a person who manages access for the tenant, an Operator, a custom
+role, a group, a machine login, a token or a change set cannot put themselves or anyone
+else into another team's project. Every route that changes members takes the same
+decision: the members routes, change sets, the permissions a migration stages and the
+assistant's tools. A new project names its administrators when it is created
+(`"admins": ["alice"]` in the body of `secrets projects create`); the person who creates
+it is not one unless they name themselves.
+
+One exception exists, and it is visible. A project with no administrator (a project from
+before this rule, or one created without `admins`) keeps the members it has, and they
+keep their access. A tenant administrator names its first administrators, or other
+members, with a reason: `secrets projects members grant <project> <subject> -f grant.json`
+with `"reason": "..."` in the body (and `--reason` when revoking). The grant is marked
+`granted_via: tenant_admin_exception` with the reason on the project page and in its
+record. Once the project has an administrator, the exception is over and only the
+administrators decide. Somebody else who manages access asks an administrator of the
+project outside trstctl: the refusal of an attempt says that the project's administrators decide
+(`project_admin_required`), and the project page lists them for a member. The member
+routes admit the computed `secrets:members.manage` predicate (`access:write` or
+`secrets:write`; no role or token can be granted it), and the tenant's ABAC policy is
+evaluated against the permission the caller acts under.
+
+#### Two teams in one tenant
+
+To keep two teams' secrets apart in one tenant:
+
+1. Create one project for each team with its restricted environments and its
+   administrators: `secrets projects create -f payments.json` with
+   `"admins": ["payments-lead"]`.
+2. Give each person the role for their work. `secrets-developer` reads and writes secrets
+   and manages no access; `secrets-reader` only reads. Neither holds `access:write`, so
+   neither can join a project they were not given. Choose them in the invitation, on a
+   member's roles, or on a custom role's permission list (`secrets:read` and
+   `secrets:write`). `trstctl token create --list-scopes` explains each scope.
+3. The team's administrator adds the developers to the project, per environment:
+   `secrets projects members grant payments alice -f grant.json` with
+   `{"role": "developer", "environments": ["prod"]}`.
+4. Check what a person reaches with `secrets projects members access <project> <subject> --secret <name>`.
+
+A restricted environment is what keeps the teams apart: a person with `secrets:read` reads
+the secrets of an unrestricted environment and of names outside any project, so mark an
+environment `restricted` when it is for one team. Operators and administrators hold
+`access:write` for the whole tenant, but they too need to be members to read a restricted
+environment. Projects made before this rule keep their members; see the exception above for
+the ones with no administrator.
 
 Two limits to know. `audit:read` shows the names of restricted secrets and who read
 them (see [Who read a secret](#who-read-a-secret)), so grant it with the same care as
@@ -280,7 +323,7 @@ projects with their owners. "Unknown owner" is shown plainly, never guessed. A p
 opens to its environments, each marked open, restricted and granted to you, or
 restricted. A restricted environment you aren't granted shows no names. Each secret
 shows its key, version and owner, and the page lists the members, with grant and revoke
-for `access:write` holders and for the project's admins within their own grant. When the project has an owner, the **application view** also
+for the project's admins within their own grant, and for a tenant administrator (with a reason) when the project has no admin. Anyone else sees whose decision it is. When the project has an owner, the **application view** also
 shows how many certificates and identities that owner holds. It lists the soonest-expiring
 of each with its health (ok, expiring within 30 days, expired), so an application's
 certificates, workload identities and secrets read as one inventory. When the owner
@@ -437,7 +480,7 @@ chain and resolves on read.
    for review. An environment the export restricted that is open in the project
    blocks its secrets unless you accept that explicitly
    (`accept_open_environments`). `secrets migrate permissions <id> -f body.json` applies the
-   translated grants and needs `access:write`; the body is `{"plan_digest": ...}` from
+   translated grants and needs the project's admin role (`secrets:write` as a member with the `admin` role; a tenant administrator, with a reason, only for a project that has no admin); the body is `{"plan_digest": ...}` from
    the run you reviewed, and a run re-assessed since is refused as `plan_stale`.
 3. **Stage** (`secrets migrate stage <id> -f bundle.json` with `plan_digest`)
    imports by the digest as new versions; a stale digest is refused. From now
@@ -1252,8 +1295,10 @@ page does not prove cancellation. Refresh before deciding what to do next.
   sweep (normally every 30 seconds) catches missed updates from other replicas.
   At expiry the worker queues removal and signals the dispatcher. Access can
   continue during an outage, delivery or retries. Check the provider result. `hard_expires_at` is the original
-  renewal ceiling, not proof of native credential expiry. `revocation_status` is
-  `none`, `pending`, `completed`, or `failed`; only `completed` with
+  renewal ceiling, not proof of native credential expiry. While a revocation waits
+  (the provider or its database cannot be reached), `leases get` shows
+  `revocation_attempts`, `revocation_last_cause` and `revocation_next_attempt_at`.
+  `revocation_status` is `none`, `pending`, `completed`, or `failed`; only `completed` with
   `revocation_completed_at` confirms the provider removal operation, or for AWS
   STS, that its session is denied through its role or its native session expiration
   has passed — `revocation_method` (`deny_policy` or `native_expiry`) says which. A
@@ -1547,7 +1592,9 @@ returns `queued:true` with a `command_id`. The secret-integrations outbox worker
 runs the phases, each recorded as an immutable `secret.static_rotation.advanced`
 event: **stage** mints a long-lived credential for role `key` at the provider, pinned
 to the command id so a retry after a crash replaces the same principal instead of
-leaking one; **cutover** publishes it as the next secret version through the same
+leaking one; for a two-phase provider the staged credential is proved to work before
+anything is published, so a failed proof publishes nothing, revokes the successor and ends
+the command as `failed` with readers never having seen the new value; **cutover** publishes it as the next secret version through the same
 fenced `secret.rotated` mutation every write uses and keeps the predecessor value
 sealed; **verify** opens a session with the staged credential (PostgreSQL, MySQL;
 AWS IAM has no side-effect-free proof and records `verify_mode: not_available`);
@@ -1935,7 +1982,10 @@ retired past at the deadline with adoption still pending.
 
 A provider rotates in one of two phase models (A240), and the command view shows
 which as `rotation_phase`. Two-phase providers (the database providers, AWS IAM) keep
-the predecessor working until retirement. A single-phase provider invalidates the
+the predecessor working until retirement, so they prove the new credential before they
+publish it. A single-phase provider has no such way: it publishes first and verifies after, and a failed
+verification restores the earlier value as a new version, so readers get a value that
+does not work until then (the preview says so). A single-phase provider invalidates the
 current credential the moment it issues the next, so consumers fail until they read
 the new version: the preview says so and stays blocked, and a rotation or schedule is
 refused (`400`), until the request sets `acknowledge_single_phase: true`; the command
@@ -3069,7 +3119,9 @@ It then queues the durable per-secret sync jobs for the writes and one outbox co
 per delete. A source or destination that changed since the preview makes the plan
 stale (`409`, code `plan_stale`). A crash after a remote write is settled on retry by
 reading the destination back, so the value isn't written twice. `scoped-syncs show`
-lists the keys a sync manages with each delivery's status. A write or delete of a
+lists the keys a sync manages with each delivery's status. A key is `synced` only while
+the destination holds the source's newest version; when the source has a newer version
+or the delivery failed, the key reads `not_delivered` with the `newest_version`. A write or delete of a
 managed key that fails for good also raises a warning on the notification surface
 (`secret.scoped_sync.delivery_failed`, routed like other trust-operations alerts): it
 names the sync, the destination key, the target and the reason, never a value, and a
@@ -3759,7 +3811,10 @@ The scanning bridge runs the pinned Gitleaks scanner from the served control pla
 recording redacted findings into [discovery](discovery-and-inventory.md), the
 [credential graph](graph-query-ai.md), and the risk view. `TRSTCTL_SECRETS_GITLEAKS_BIN`
 points at the Gitleaks `v8.27.2` binary from `tools/gitleaks/install.sh`, which
-checksums the release tarball before installing. Set it to an absolute path outside
+checksums the release tarball before installing. The script is in the source
+repository and is not in the release archive: with the archive, download that Gitleaks
+release for your platform from the Gitleaks project, check it against the checksum the
+project publishes, and point the setting at the file. Set it to an absolute path outside
 every scan root; served scans fail closed without that path (or an absolute
 `TRSTCTL_GITLEAKS_BIN`). CLI scans may also find the binary under
 `tools/bin/gitleaks` or on `PATH`, but the resolved executable must be outside
@@ -4188,8 +4243,10 @@ redemption**. Changing the token or leaving the page discards this recovery key.
 This is authenticated token delivery, not an anonymous share URL. Individual share
 cancellation before consumption or expiry is not currently served.
 
-The create answer is a **token**, not a link. Send it to the recipient over a channel
-you trust. The recipient signs in as themselves (a person or an API token with
+The create answer is a **token**. The console turns it into a **link** that opens the
+share page with the token filled in; the token follows the `#` in the link, which a browser never sends to a
+server, so it appears in no request line and no access log. Send the link, or the token, to the
+recipient over a channel you trust. The recipient signs in as themselves (a person or an API token with
 `secrets:read` in the same tenant), puts the token in a file, and redeems it with a new
 `Idempotency-Key` of their own, never the key used to create the share:
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +97,7 @@ func TestServedStaticRotationIsReviewedBeforeAnythingChanges(t *testing.T) {
 		}
 		return queued.CommandID
 	}
-	reviews := func(status string) []store.OperationApprovalRequest {
+	allReviews := func(status string) []store.OperationApprovalRequest {
 		t.Helper()
 		all, err := h.store.ListOperationApprovals(ctx, tenant, status, 100)
 		if err != nil {
@@ -105,6 +106,17 @@ func TestServedStaticRotationIsReviewedBeforeAnythingChanges(t *testing.T) {
 		var out []store.OperationApprovalRequest
 		for _, item := range all {
 			if item.ResourceID == "secret:"+secretName && item.Action == "rotate" {
+				out = append(out, item)
+			}
+		}
+		return out
+	}
+	// reviews are the rotations' own: a person's change asks for its own.
+	reviews := func(status string) []store.OperationApprovalRequest {
+		t.Helper()
+		var out []store.OperationApprovalRequest
+		for _, item := range allReviews(status) {
+			if slices.Contains(item.EvidenceRefs, "surface:static-rotation") {
 				out = append(out, item)
 			}
 		}
@@ -120,6 +132,35 @@ func TestServedStaticRotationIsReviewedBeforeAnythingChanges(t *testing.T) {
 	open := reviews(store.ApprovalStatusPending)
 	if len(open) != 1 || open[0].Requester != "rotation-alice" || open[0].Reason != "rotate the credential that this secret holds at provider okta-org" {
 		t.Fatalf("want one review, asked by the person who queued the rotation, that names the provider: %+v", open)
+	}
+	// The same person's change of the same secret is another command with its own review: it
+	// waits beside the rotation's and does not end it.
+	if status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/secrets/store/"+secretName, requester, "review-put",
+		map[string]any{"value": string(value) + " "}); status != http.StatusForbidden || !strings.Contains(string(body), "secret_approval_required") {
+		t.Fatalf("a person's change asked for no review: %d %s", status, body)
+	}
+	if both := allReviews(store.ApprovalStatusPending); len(both) != 2 {
+		t.Fatalf("want the rotation's review and the change's review side by side, got %+v", both)
+	}
+	until(commandID, "the rotation lost its review to the person's change", waiting)
+	if kept := allReviews(store.ApprovalStatusSuperseded); len(kept) != 0 {
+		t.Fatalf("a review was superseded by a different command: %+v", kept)
+	}
+	// The person's change is not wanted: its reviewer denies it, and the rotation, which waited
+	// beside it, goes on.
+	var change store.OperationApprovalRequest
+	for _, item := range allReviews(store.ApprovalStatusPending) {
+		if item.ID != open[0].ID {
+			change = item
+		}
+	}
+	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/approval-requests/"+change.ID+"/denials", approver, "review-deny-change",
+		map[string]any{"intent_digest": change.IntentDigest, "reason": "not this change"}); status != http.StatusOK {
+		t.Fatalf("deny the change: %d %s", status, body)
+	}
+	if status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/secrets/store/"+secretName, requester, "review-put",
+		map[string]any{"value": string(value) + " "}); status != http.StatusForbidden {
+		t.Fatalf("the denied change was not refused: %d %s", status, body)
 	}
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store/approvals/"+secretName, approver, "review-approve",
 		map[string]any{"action": "rotate", "request_id": open[0].ID, "intent_digest": open[0].IntentDigest}); status != http.StatusOK {

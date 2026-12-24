@@ -5196,7 +5196,8 @@ func componentSchemas() map[string]*Schema {
 			"ssh_certificates":     {Type: "integer", Description: "Unexpired SSH user certificates this call added to the key revocation list."},
 			"approval_requests":    {Type: "integer", Description: "Waiting or approved-but-unused requests this call withdrew."},
 			"emergency_responders": {Type: "integer", Description: "Emergency responder entries this call removed."},
-		}, "pam_sessions", "ssh_certificates", "approval_requests", "emergency_responders"),
+			"secret_projects":      {Type: "integer", Description: "Memberships of secrets projects this call ended."},
+		}, "pam_sessions", "ssh_certificates", "approval_requests", "emergency_responders", "secret_projects"),
 	}, "member", "revoked_token_count", "rotation_evidence", "ended")
 	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
@@ -8153,6 +8154,7 @@ func componentSchemas() map[string]*Schema {
 	}, "values")
 	secretMeta := object(map[string]*Schema{
 		"name": str(), "owner_id": uuid(), "version": {Type: "integer"}, "created_at": timestamp(), "updated_at": timestamp(),
+		"environment": {Type: "string", Description: "the project environment the name belongs to (<project>/<environment>/...); absent for a name outside the projects"},
 	}, "name", "version")
 	secretImportResp := object(map[string]*Schema{
 		"batch_id": uuid(), "count": {Type: "integer"}, "items": {Type: "array", Items: ref("SecretMeta")},
@@ -8283,6 +8285,8 @@ func componentSchemas() map[string]*Schema {
 	secretProjectMember := object(map[string]*Schema{
 		"subject": str(), "role": {Type: "string", Enum: []string{"viewer", "developer", "admin"}},
 		"environments": {Type: "array", Items: str()}, "granted_by": str(), "granted_at": timestamp(),
+		"granted_via": {Type: "string", Enum: []string{"tenant_admin_exception"}, Description: "present when a tenant administrator made the grant for a project that had no administrator"},
+		"reason":      {Type: "string", Description: "why the tenant administrator made the grant; present with granted_via"},
 	}, "subject", "role", "environments", "granted_at")
 	secretProjectResource := object(map[string]*Schema{
 		"id": str(), "kind": str(), "name": str(), "status": str(), "not_after": timestamp(),
@@ -8297,17 +8301,20 @@ func componentSchemas() map[string]*Schema {
 	secretProject := object(map[string]*Schema{
 		"slug": str(), "name": str(), "owner_id": str(), "owner": str(), "created_by": str(), "created_at": timestamp(),
 		"environments": {Type: "array", Items: secretProjectEnvironment}, "members": {Type: "array", Items: secretProjectMember},
-		"owner_resources":         secretProjectOwnerResources,
-		"can_manage_members":      {Type: "boolean", Description: "whether the caller may grant and revoke members: access:write, or the project's admin role (A235-L1)"},
-		"manageable_environments": {Type: "array", Items: str(), Description: "the environments a project admin restricted to some environments may grant and revoke; absent: every environment"},
+		"owner_resources":            secretProjectOwnerResources,
+		"can_manage_members":         {Type: "boolean", Description: "whether the caller may grant and revoke members: the project's admin role, or a tenant administrator for a project that has no administrator"},
+		"member_change_needs_reason": {Type: "boolean", Description: "true when the caller acts as a tenant administrator for a project without an administrator: each change then carries a reason"},
+		"manageable_environments":    {Type: "array", Items: str(), Description: "the environments a project admin restricted to some environments may grant and revoke; absent: every environment"},
 	}, "slug", "owner", "created_at")
 	secretProjectEnvironmentReq := object(map[string]*Schema{"slug": str(), "name": str(), "restricted": {Type: "boolean"}}, "slug")
 	secretProjectRenameReq := object(map[string]*Schema{"name": {Type: "string", Description: "the new display name, 1-128 characters; the slug never changes (A235-L3)"}}, "name")
 	secretProjectCreateReq := object(map[string]*Schema{
 		"slug": str(), "name": str(), "owner_id": str(), "environments": {Type: "array", Items: secretProjectEnvironmentReq},
+		"admins": {Type: "array", Items: str(), Description: "subjects that administer the new project: they alone decide who joins it (1-256 characters each, at most 10)"},
 	}, "slug", "environments")
 	secretProjectMemberReq := object(map[string]*Schema{
 		"role": {Type: "string", Enum: []string{"viewer", "developer", "admin"}}, "environments": {Type: "array", Items: str()},
+		"reason": {Type: "string", Description: "required of a tenant administrator who acts for a project that has no administrator (1-500 characters)"},
 	}, "role")
 	secretAccessLayer := object(map[string]*Schema{
 		"layer":   {Type: "string", Enum: []string{"permission", "environment", "acl_policy"}},
@@ -8870,6 +8877,9 @@ func componentSchemas() map[string]*Schema {
 		"revocation_method":  {Type: "string", Enum: []string{"deny_policy", "native_expiry", "token_revoked"}, Description: "For a lease whose revocation completed, how its credential ended: deny_policy when an inline policy on an AWS STS session's role, read back before completion, denies that one session (aws:userid) before its expiry — AWS enforces the denial; token_revoked when the provider confirmed a GitHub App or OAuth token ended when it was presented (GitHub's DELETE /installation/token, an RFC 7009 revocation endpoint); native_expiry when the session or token lapsed at its own expiry. Absent for other providers, which remove the credential themselves."},
 		"revocation_status":  {Type: "string", Enum: []string{"none", "pending", "completed", "failed"}, Description: "Provider revocation progress. Revoked lease state alone acknowledges queuing, not provider removal. After failed, POST revoke with a fresh Idempotency-Key queues a new audited provider-removal attempt; replaying the old key returns its original receipt."},
 		"revoked_at":         timestamp(), "revocation_completed_at": timestamp(),
+		"revocation_attempts":        {Type: "integer", Description: "While revocation_status is pending: how often the provider was tried."},
+		"revocation_last_cause":      leaseFailureCause,
+		"revocation_next_attempt_at": {Type: "string", Format: "date-time", Description: "While revocation_status is pending: when the next try is."},
 	}, "id", "provider", "role", "state", "issued_at", "expires_at")
 	transitKeyReq := object(map[string]*Schema{
 		"name": str(), "kind": {Type: "string", Enum: []string{"aead", "hmac", "sign"}, Description: "aead encrypts and decrypts, hmac computes and checks a MAC, sign signs and verifies."},
@@ -9153,8 +9163,20 @@ func componentSchemas() map[string]*Schema {
 		"value": str(),
 	}, "value")
 	secretRecoverReq := object(map[string]*Schema{
-		"at": timestamp(),
-	}, "at")
+		"at":      {Type: "string", Format: "date-time", Description: "recover the version that was current at this time; give this or version"},
+		"version": {Type: "integer", Description: "recover this version; give this or at"},
+	})
+	secretHistory := object(map[string]*Schema{
+		"name": str(), "version": {Type: "integer", Description: "the version read; with value"}, "value": str(),
+		"versions": {Type: "array", Description: "every stored version, newest first, when the read names no version; carries no value", Items: object(map[string]*Schema{
+			"version":    {Type: "integer"},
+			"written_at": timestamp(),
+			"written_by": {Type: "string", Description: "the subject that wrote the version; absent for a version from before it was kept"},
+			"written_via": {Type: "string", Enum: []string{"person", "rotation", "recovery", "import", "promotion", "restore", "undelete"},
+				Description: "by what the version was written; absent for a version from before it was kept"},
+			"recovered_from_version": {Type: "integer", Description: "the version a recovery copied"},
+		}, "version", "written_at")},
+	}, "name")
 	pkiSecretReq := object(map[string]*Schema{
 		"common_name": {
 			Type:        "string",
@@ -10744,6 +10766,7 @@ func componentSchemas() map[string]*Schema {
 		"MachineLoginPreview":               machineLoginPreview,
 		"SecretMetaList":                    secretMetaList,
 		"SecretValue":                       secretValue,
+		"SecretHistory":                     secretHistory,
 		"SecretRotationRequest":             secretRotationReq,
 		"SecretRotation":                    secretRotation,
 		"SecretStaticRotation":              secretStaticRotation,

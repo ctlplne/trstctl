@@ -43,6 +43,11 @@ func (s *Server) EndMemberAccess(ctx context.Context, tenantID, subject, actor, 
 	var ended api.MemberAccessEnded
 	var err error
 	ended.ApprovalRequests, err = s.orch.WithdrawOperationApprovalsRequestedBy(ctx, tenantID, subject)
+	var projectErr error
+	ended.SecretProjects, projectErr = s.orch.EndSecretProjectMemberships(ctx, tenantID, subject, memberActor(actor))
+	if err == nil {
+		err = projectErr
+	}
 	if s.protocols == nil || s.protocols.ssh == nil {
 		return ended, err
 	}
@@ -100,6 +105,8 @@ func (s *pamService) endMemberRecords(ctx context.Context, tenantID, subject, ac
 	why := memberOffboardedReason(reason)
 	var err error
 	ended.ApprovalRequests, err = s.orch.WithdrawOperationApprovalsRequestedBy(ctx, tenantID, subject)
+	keep(err)
+	ended.SecretProjects, err = s.orch.EndSecretProjectMemberships(ctx, tenantID, subject, actor)
 	keep(err)
 	ended.EmergencyResponders, err = s.removeEmergencyResponder(ctx, tenantID, subject, actor, why)
 	keep(err)

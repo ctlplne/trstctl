@@ -242,9 +242,10 @@ console waits for the current version list before offering rollback.
 ### RBAC (F8)
 
 Role-based access control decides *who* may do *what*. Permissions are
-`<resource>:<verb>` strings (`certs:issue`, `audit:read`); five built-in roles ship —
+`<resource>:<verb>` strings (`certs:issue`, `audit:read`); seven built-in roles for people ship —
 `admin`, `operator`, `viewer`, `auditor`, and `ra-officer` (which can request but not
-self-issue, the registration-authority separation). The machine roles `agent`, `cli` and
+self-issue, the registration-authority separation), plus `secrets-developer` and
+`secrets-reader` for people who work with secrets and manage no access. The machine roles `agent`, `cli` and
 `mcp` ship as well. The `mcp` role is not read-only: besides reads it holds
 `discovery:write` and `certs:request`. For a read-only assistant, create a token with the
 scopes in [Connect an AI assistant](../guides/connect-an-assistant.md) instead of the
@@ -1396,8 +1397,13 @@ approve with your own sign-in or a token created for your own subject. To approv
 
 #### Approving your own request
 
-Every gate that asks for a second person has the same single-operator path. It
-never happens by default: the caller sends `"single_operator": true` on the
+Every gate that asks for a second person has the same single-operator path. That
+covers certificate requests and revocations, changes and rotations of stored secrets,
+managed keys, key ceremonies and privileged access; the first-run question "Who
+approves requests?" sets it for all of them. Whether a kind of request asks for
+approval at all is the server's approval policy (for stored secrets, the setting
+`ca.policy.require_approval`, which `--check-config` shows). It never happens by
+default: the caller sends `"single_operator": true` on the
 approval, and the server then checks, at that moment, that
 
 1. the caller is the person who opened the request, or who created the API token that did,

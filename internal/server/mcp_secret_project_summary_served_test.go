@@ -33,7 +33,7 @@ func TestServedMCPSecretProjectSummary(t *testing.T) {
 			t.Fatalf("%s returned %d, expected %d", key, code, want)
 		}
 	}
-	setup(http.MethodPost, base, "project", map[string]any{"slug": project, "environments": []map[string]any{{"slug": "training"}, {"slug": "production", "restricted": true}}}, 201)
+	setup(http.MethodPost, base, "project", map[string]any{"admins": []string{adminSubject}, "slug": project, "environments": []map[string]any{{"slug": "training"}, {"slug": "production", "restricted": true}}}, 201)
 	setup(http.MethodPut, base+"/"+project+"/members/"+memberSubject, "member", map[string]any{"role": "developer", "environments": []string{"production"}}, 200)
 	for _, env := range []string{"training", "production"} {
 		code, _ := doBearer(t, h.ts, http.MethodPost, "/api/v1/secrets/store", member, "item-"+env, map[string]string{"name": project + "/" + env + "/private-field", "value": value})

@@ -37,7 +37,7 @@ func TestC0376RelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 	if err := h.store.UpsertAgent(t.Context(), store.Agent{ID: relayID, TenantID: h.tenant, Name: "c0376-network-relay", Status: "active", Roles: []string{"network"}, LastSeenAt: &now}); err != nil {
 		t.Fatal(err)
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "c0376-project", map[string]any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "c0376-project", map[string]any{"admins": []string{"mdm-admin"},
 		"slug": "mdmvault", "environments": []any{map[string]any{"slug": "prod", "restricted": true}},
 	}, http.StatusCreated)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/mdmvault/members/mdm-leaver", "c0376-member",
@@ -145,7 +145,7 @@ func TestC0376RevocationProbeLDAPBatchFollowsSourceConfigurer(t *testing.T) {
 	if err := h.store.UpsertAgent(t.Context(), store.Agent{ID: relayID, TenantID: h.tenant, Name: "c0376-probe-relay", Status: "active", Roles: []string{"network"}, LastSeenAt: &now}); err != nil {
 		t.Fatal(err)
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "c0376p-project", map[string]any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "c0376p-project", map[string]any{"admins": []string{"probe-admin"},
 		"slug": "probevault", "environments": []any{map[string]any{"slug": "prod", "restricted": true}},
 	}, http.StatusCreated)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/probevault/members/probe-leaver", "c0376p-member",

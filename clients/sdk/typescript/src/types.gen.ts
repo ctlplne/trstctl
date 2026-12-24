@@ -11375,10 +11375,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Grant a subject a role in a secrets project, optionally for listed environments only (access:write, or secrets:write as the project's admin within its own grant) */
+        /** Grant a subject a role in a secrets project, optionally for listed environments only. The project's administrators decide, within their own grant (secrets:write as the project's admin); a tenant administrator acts only for a project that has no administrator, with a reason */
         put: operations["putSecretProjectMember"];
         post?: never;
-        /** Revoke a subject's access to a secrets project (access:write, or secrets:write as the project's admin within its own grant) */
+        /** Revoke a subject's access to a secrets project. The project's administrators decide, within their own grant; a tenant administrator acts only for a project that has no administrator, with a reason */
         delete: operations["deleteSecretProjectMember"];
         options?: never;
         head?: never;
@@ -11993,7 +11993,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read one historical application-secret version */
+        /** List a secret's versions with when each was written, by whom and by what; with a version, read that historical version */
         get: operations["getSecretVersion"];
         put?: never;
         post?: never;
@@ -21061,13 +21061,25 @@ export interface components {
             provider: string;
             /** @description The subject whose request opened the lease; absent for a lease from before it was recorded. */
             requested_by?: string;
+            /** @description While revocation_status is pending: how often the provider was tried. */
+            revocation_attempts?: number;
             /** Format: date-time */
             revocation_completed_at?: string;
+            /**
+             * @description Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text.
+             * @enum {string}
+             */
+            revocation_last_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
             /**
              * @description For a lease whose revocation completed, how its credential ended: deny_policy when an inline policy on an AWS STS session's role, read back before completion, denies that one session (aws:userid) before its expiry — AWS enforces the denial; token_revoked when the provider confirmed a GitHub App or OAuth token ended when it was presented (GitHub's DELETE /installation/token, an RFC 7009 revocation endpoint); native_expiry when the session or token lapsed at its own expiry. Absent for other providers, which remove the credential themselves.
              * @enum {string}
              */
             revocation_method?: "deny_policy" | "native_expiry" | "token_revoked";
+            /**
+             * Format: date-time
+             * @description While revocation_status is pending: when the next try is.
+             */
+            revocation_next_attempt_at?: string;
             /**
              * @description Provider revocation progress. Revoked lease state alone acknowledges queuing, not provider removal. After failed, POST revoke with a fresh Idempotency-Key queues a new audited provider-removal attempt; replaying the old key returns its original receipt.
              * @enum {string}
@@ -26317,6 +26329,8 @@ export interface components {
                 emergency_responders: number;
                 /** @description Open privileged sessions this call ended. */
                 pam_sessions: number;
+                /** @description Memberships of secrets projects this call ended. */
+                secret_projects: number;
                 /** @description Unexpired SSH user certificates this call added to the key revocation list. */
                 ssh_certificates: number;
             };
@@ -31077,6 +31091,27 @@ export interface components {
             /** @enum {string} */
             state: "injected" | "verified";
         };
+        SecretHistory: {
+            name: string;
+            value?: string;
+            /** @description the version read; with value */
+            version?: number;
+            /** @description every stored version, newest first, when the read names no version; carries no value */
+            versions?: {
+                /** @description the version a recovery copied */
+                recovered_from_version?: number;
+                version: number;
+                /** Format: date-time */
+                written_at: string;
+                /** @description the subject that wrote the version; absent for a version from before it was kept */
+                written_by?: string;
+                /**
+                 * @description by what the version was written; absent for a version from before it was kept
+                 * @enum {string}
+                 */
+                written_via?: "person" | "rotation" | "recovery" | "import" | "promotion" | "restore" | "undelete";
+            }[];
+        };
         SecretImportRequest: {
             prefix?: string;
             values: {
@@ -31092,6 +31127,8 @@ export interface components {
         SecretMeta: {
             /** Format: date-time */
             created_at?: string;
+            /** @description the project environment the name belongs to (<project>/<environment>/...); absent for a name outside the projects */
+            environment?: string;
             name: string;
             /** Format: uuid */
             owner_id?: string;
@@ -31185,7 +31222,7 @@ export interface components {
             }[];
         };
         SecretProject: {
-            /** @description whether the caller may grant and revoke members: access:write, or the project's admin role (A235-L1) */
+            /** @description whether the caller may grant and revoke members: the project's admin role, or a tenant administrator for a project that has no administrator */
             can_manage_members?: boolean;
             /** Format: date-time */
             created_at: string;
@@ -31206,11 +31243,20 @@ export interface components {
             }[];
             /** @description the environments a project admin restricted to some environments may grant and revoke; absent: every environment */
             manageable_environments?: string[];
+            /** @description true when the caller acts as a tenant administrator for a project without an administrator: each change then carries a reason */
+            member_change_needs_reason?: boolean;
             members?: {
                 environments: string[];
                 /** Format: date-time */
                 granted_at: string;
                 granted_by?: string;
+                /**
+                 * @description present when a tenant administrator made the grant for a project that had no administrator
+                 * @enum {string}
+                 */
+                granted_via?: "tenant_admin_exception";
+                /** @description why the tenant administrator made the grant; present with granted_via */
+                reason?: string;
                 /** @enum {string} */
                 role: "viewer" | "developer" | "admin";
                 subject: string;
@@ -31250,6 +31296,8 @@ export interface components {
             slug: string;
         };
         SecretProjectCreateRequest: {
+            /** @description subjects that administer the new project: they alone decide who joins it (1-256 characters each, at most 10) */
+            admins?: string[];
             environments: {
                 name?: string;
                 restricted?: boolean;
@@ -31270,6 +31318,8 @@ export interface components {
         };
         SecretProjectMemberRequest: {
             environments?: string[];
+            /** @description required of a tenant administrator who acts for a project that has no administrator (1-500 characters) */
+            reason?: string;
             /** @enum {string} */
             role: "viewer" | "developer" | "admin";
         };
@@ -31314,8 +31364,13 @@ export interface components {
             to: string;
         };
         SecretRecoverRequest: {
-            /** Format: date-time */
-            at: string;
+            /**
+             * Format: date-time
+             * @description recover the version that was current at this time; give this or version
+             */
+            at?: string;
+            /** @description recover this version; give this or at */
+            version?: number;
         };
         SecretRepositoryScanGate: {
             artifact: string;
@@ -31679,10 +31734,15 @@ export interface components {
                 job_id?: string;
                 job_status?: string;
                 key: string;
+                /** @description the source's newest version, when state is not_delivered */
+                newest_version?: number;
                 source_name?: string;
                 source_version?: number;
-                /** @enum {string} */
-                state: "synced" | "delete_queued";
+                /**
+                 * @description synced: the destination holds the source's newest version; not_delivered: the source has a newer version than the one delivered, or the delivery failed
+                 * @enum {string}
+                 */
+                state: "synced" | "delete_queued" | "not_delivered";
             }[];
             /** Format: date-time */
             last_applied_at?: string;
@@ -67243,7 +67303,10 @@ export interface operations {
     };
     deleteSecretProjectMember: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description why a tenant administrator acts for a project that has no administrator (1-500 characters) */
+                reason?: string;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
@@ -69109,7 +69172,7 @@ export interface operations {
     getSecretVersion: {
         parameters: {
             query?: {
-                /** @description historical version number to read */
+                /** @description historical version number to read; leave it out to list the versions without values */
                 version?: number;
             };
             header?: never;
@@ -69127,7 +69190,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SecretValue"];
+                    "application/json": components["schemas"]["SecretHistory"];
                 };
             };
             /** @description client error */

@@ -61,6 +61,33 @@ describe("A235 secrets projects", () => {
     expect(screen.getByText("team-a-ci")).toBeInTheDocument();
   });
 
+  it("tells a person who cannot change members whose decision it is", async () => {
+    apiMock.getSecretProject.mockResolvedValue({ ...payments, can_manage_members: false });
+    const user = userEvent.setup();
+    render(<SecretProjectsWorkflow />);
+    await user.click(await screen.findByRole("button", { name: "Open" }));
+    expect(await screen.findByText("Only this project's admins decide who joins it. Ask one of them to add you or your team.")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Grant access" })).not.toBeInTheDocument();
+  });
+
+  it("asks a tenant administrator for a reason when the project has no admin, and sends it", async () => {
+    apiMock.getSecretProject.mockResolvedValue({ ...payments, can_manage_members: true, member_change_needs_reason: true });
+    apiMock.putSecretProjectMember.mockResolvedValue(payments);
+    const user = userEvent.setup();
+    render(<SecretProjectsWorkflow />);
+    await user.click(await screen.findByRole("button", { name: "Open" }));
+    await user.type(await screen.findByLabelText("Member subject"), "payments-lead");
+    const submit = screen.getByRole("button", { name: "Grant" });
+    expect(submit).toBeDisabled();
+    await user.type(screen.getByLabelText("Reason"), "the team lead left");
+    await user.click(submit);
+    expect(apiMock.putSecretProjectMember).toHaveBeenCalledWith("payments", "payments-lead", {
+      role: "developer",
+      environments: [],
+      reason: "the team lead left",
+    });
+  });
+
   it("shows the owner's certificates and identities with their health", async () => {
     apiMock.getSecretProject.mockResolvedValue({
       ...payments,

@@ -4125,8 +4125,9 @@ export const messages = {
     description: "First-run guidance when the host explicitly reports that the optional secret store is disabled.",
   },
   "wizard.organization.reviewScope": {
-    defaultMessage: "This choice controls who may review requests. Server policies determine which actions require approval.",
-    description: "Separates the reviewer choice from the approval policy.",
+    defaultMessage:
+      "This choice covers every kind of request that needs a second person: certificates and revocations, changes and rotations of stored secrets, managed keys and privileged access. The server's approval policy decides which of them ask for approval at all.",
+    description: "Separates the reviewer choice from the approval policy and names the kinds of request it covers.",
   },
   "secrets.policy.required": {
     defaultMessage: "Stored secret changes require approval.",
@@ -4605,6 +4606,8 @@ export const messages = {
   "auth.invite.auditor": { defaultMessage: "Auditor", description: "Local role invitation." },
   "auth.invite.ra": { defaultMessage: "Registration officer", description: "Local role invitation." },
   "auth.invite.operator": { defaultMessage: "Operator", description: "Local role invitation." },
+  "auth.invite.secretsReader": { defaultMessage: "Secrets reader", description: "Local role invitation." },
+  "auth.invite.secretsDeveloper": { defaultMessage: "Secrets developer", description: "Local role invitation." },
   "auth.invite.admin": { defaultMessage: "Administrator", description: "Local role invitation." },
   "auth.invite.viewerInfo": {
     defaultMessage: "View inventory and configuration without making changes or reading secret values.",
@@ -4613,6 +4616,14 @@ export const messages = {
   "auth.invite.auditorInfo": { defaultMessage: "Review audit history and read or export session recordings.", description: "Local role invitation." },
   "auth.invite.raInfo": {
     defaultMessage: "Manage certificate profiles and request certificates. A different person must issue them.",
+    description: "Local role invitation.",
+  },
+  "auth.invite.secretsReaderInfo": {
+    defaultMessage: "Read the secrets of the projects they belong to. Cannot change secrets or manage access.",
+    description: "Local role invitation.",
+  },
+  "auth.invite.secretsDeveloperInfo": {
+    defaultMessage: "Read and write the secrets of the projects they belong to. Cannot manage access. Choose this for the developers of a team.",
     description: "Local role invitation.",
   },
   "auth.invite.operatorInfo": {
@@ -9123,7 +9134,25 @@ export const messages = {
   "secrets.projects.memberRole": { defaultMessage: "Role", description: "Project member role." },
   "secrets.projects.role.viewer": { defaultMessage: "Viewer \u2014 reads", description: "Member role viewer." },
   "secrets.projects.role.developer": { defaultMessage: "Developer \u2014 reads and writes", description: "Member role developer." },
-  "secrets.projects.role.admin": { defaultMessage: "Admin \u2014 reads and writes", description: "Member role admin." },
+  "secrets.projects.role.admin": { defaultMessage: "Admin \u2014 reads, writes and decides who joins", description: "Member role admin." },
+  "secrets.projects.memberReason": { defaultMessage: "Reason", description: "Why a tenant administrator changes the members of a project without an admin." },
+  "secrets.projects.memberReasonHelp": {
+    defaultMessage: "This project has no admin yet. Say why you change its members; the reason stays on the grant.",
+    description: "Help for the reason of a member change made as an exception.",
+  },
+  "secrets.projects.memberException": {
+    defaultMessage: "Added by a tenant administrator because the project had no admin: {reason}",
+    description: "A member added as an exception, with the reason given then.",
+  },
+  "secrets.projects.askAdministrators": {
+    defaultMessage: "Only this project's admins decide who joins it. Ask one of them to add you or your team.",
+    description: "Shown to someone who cannot change a project's members.",
+  },
+  "secrets.projects.admins": { defaultMessage: "Project admins", description: "Subjects that administer a new project." },
+  "secrets.projects.adminsHelp": {
+    defaultMessage: "Comma-separated subjects. Only they decide who joins the project. Leave empty and a tenant administrator names them later, with a reason.",
+    description: "Help for the project admins field.",
+  },
   "secrets.projects.memberEnvironments": { defaultMessage: "Environments", description: "Environments the member is granted." },
   "secrets.projects.memberEnvironmentsHelp": {
     defaultMessage: "Comma-separated slugs; leave empty for every environment.",
@@ -11791,6 +11820,29 @@ export const messages = {
     defaultMessage: "No roles are available. Refresh access data before adding a person.",
     description: "Fail-closed state when the add-person dialog has no current role choices.",
   },
+  "secrets.versions.written": { defaultMessage: "Written {at}", description: "When a stored secret version was written." },
+  "secrets.versions.by": { defaultMessage: "by {who} ({how})", description: "Who wrote a stored secret version and by what means." },
+  "secrets.versions.notRecorded": { defaultMessage: "writer not recorded", description: "A version from before the writer was kept." },
+  "secrets.versions.copyOf": { defaultMessage: "copy of version {version}", description: "A version made by recovering an earlier one." },
+  "secrets.versions.recoverThis": { defaultMessage: "Recover this version", description: "Make an earlier version the current one again." },
+  "secrets.versions.viaPerson": { defaultMessage: "a person or key", description: "A version written through the API." },
+  "secrets.versions.viaRotation": { defaultMessage: "rotation", description: "A version written by a rotation." },
+  "secrets.versions.viaRecovery": { defaultMessage: "recovery", description: "A version written by recovering an earlier one." },
+  "secrets.versions.viaImport": { defaultMessage: "import", description: "A version written by an import." },
+  "secrets.versions.viaPromotion": { defaultMessage: "promotion", description: "A version written by a promotion between environments." },
+  "secrets.versions.viaRestore": { defaultMessage: "restore", description: "A version written by a restore to a point in time." },
+  "secrets.versions.viaUndelete": { defaultMessage: "undelete", description: "A version restored with a deleted secret." },
+  "admin.access.createKeyFailed": { defaultMessage: "The access key was not created", description: "Title of the error when minting an access key fails." },
+  "admin.access.keyScopesAny": { defaultMessage: "You can give any scope.", description: "Which scopes an access key may carry, for a person who holds all." },
+  "admin.access.keyScopesHeld": {
+    defaultMessage: "You can give only scopes you hold: {scopes}.",
+    description: "Which scopes an access key may carry.",
+  },
+  "admin.access.keyForOthers": {
+    defaultMessage:
+      "This key is for you. A key for another person is made by that person when they sign in. A machine gets its own access through a machine login (Secrets, Access), or an administrator of the host runs trstctl token create --subject for it.",
+    description: "Where a key for a machine or another person comes from.",
+  },
   "admin.access.createKeyDescription": {
     defaultMessage:
       "Create a scoped key for your signed-in subject. The value appears once; only its ID, subject, minter, scopes, and status remain afterward.",
@@ -11815,7 +11867,7 @@ export const messages = {
   "admin.access.noEligiblePeople": { defaultMessage: "No active people are available to offboard.", description: "Empty offboarding selector state." },
   "admin.access.offboardedNotice": {
     defaultMessage:
-      "Offboarded {subject}. Ended: {count, plural, one {# access key} other {# access keys}}, {sessions, plural, one {# privileged session} other {# privileged sessions}}, {certificates, plural, one {# SSH certificate} other {# SSH certificates}}, {requests, plural, one {# request} other {# requests}}, {responders, plural, one {# emergency responder entry} other {# emergency responder entries}}.",
+      "Offboarded {subject}. Ended: {count, plural, one {# access key} other {# access keys}}, {sessions, plural, one {# privileged session} other {# privileged sessions}}, {certificates, plural, one {# SSH certificate} other {# SSH certificates}}, {requests, plural, one {# request} other {# requests}}, {responders, plural, one {# emergency responder entry} other {# emergency responder entries}}, {projects, plural, one {# secrets project membership} other {# secrets project memberships}}.",
     description: "Durable-readback confirmation after destructive person offboarding.",
   },
   "admin.access.privilegedSessions": { defaultMessage: "Privileged sessions", description: "Privileged access session section heading." },
@@ -36342,9 +36394,10 @@ export const messages = {
   },
   "secrets.share.tokenGuidance": {
     defaultMessage:
-      "Expires {expiresAt}. Deliver this token securely. The recipient must sign in to the same tenant with secrets:read access, then paste it into Share token on this page. Copy it now, then dismiss it.",
-    description: "Expiry and custody guidance shown beside a newly created one-time-share token.",
+      "Expires {expiresAt}. Send this link only to the person who may read the value. They must sign in to the same workspace with secrets:read access; the link opens this page with the token filled in. It works once. Copy it now, then dismiss it.",
+    description: "Expiry and custody guidance shown beside a newly created one-time-share link.",
   },
+  "secrets.share.linkTitle": { defaultMessage: "One-time share link", description: "Title of the panel that shows a new one-time-share link." },
   "secrets.share.ambiguousFailure": {
     defaultMessage:
       "The server may have created the share, but the response was interrupted. Retry the same reviewed share to recover the original token without creating a duplicate.",
@@ -43234,10 +43287,6 @@ export const messages = {
     defaultMessage:
       "OIDC mapping status and access-key administration are shown in People and roles. This card only reflects the browser session and CSRF posture.",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
-  },
-  "source.one.time.share.token.20234cd9a0": {
-    defaultMessage: "One-time share token",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Secrets.tsx.",
   },
   "source.one.time.sharing.9db928cd78": {
     defaultMessage: "One-time sharing",

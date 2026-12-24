@@ -570,7 +570,7 @@ function SecretsWorkspace() {
       [
         item.name,
         ownerByID.get(item.owner_id ?? "")?.name ?? (item.owner_id && !ownersAvailable ? "" : "unassigned"),
-        ownerByID.get(item.owner_id ?? "")?.environment ?? "",
+        item.environment ?? ownerByID.get(item.owner_id ?? "")?.environment ?? "",
         String(item.version ?? ""),
         item.created_at ?? "",
         item.updated_at ?? "",
@@ -684,7 +684,7 @@ function SecretsWorkspace() {
       {
         id: "environment",
         header: t("owners.readiness.environment"),
-        cell: (item) => ownerByID.get(item.owner_id ?? "")?.environment || "—",
+        cell: (item) => item.environment || ownerByID.get(item.owner_id ?? "")?.environment || "—",
       },
       { id: "updated", header: "Updated", cell: (item) => formatDate(item.updated_at) },
       {
@@ -1754,7 +1754,7 @@ function SecretsWorkspace() {
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{t("owners.readiness.environment")}</dt>
-                    <dd>{ownerByID.get(detailSecret.owner_id ?? "")?.environment || "—"}</dd>
+                    <dd>{detailSecret.environment || ownerByID.get(detailSecret.owner_id ?? "")?.environment || "—"}</dd>
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.updated.3a5ecca188")}</dt>

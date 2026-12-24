@@ -373,6 +373,7 @@ function AccessWorkspace() {
   const pamTriggerRef = useRef<HTMLButtonElement>(null);
   const roleRows = useMemo(() => roles?.items ?? [], [roles]);
   const canWriteAccess = hasPermission(user, "access:write");
+  const heldScopes = user?.permissions ? [...user.permissions].sort() : null;
   // Both the HTTP route and memberAdmission check the caller. The server
   // additionally checks the target and both sets of roles on every write.
   const membershipScope = JSON.stringify([user?.tenant_id, user?.subject, user?.permissions]);
@@ -634,7 +635,7 @@ function AccessWorkspace() {
       setTokens({ ...tokenPage, items: tokenPage.items ?? [] });
       setNotice(t("admin.access.keyCreatedNotice", { subject: created.subject }));
     } catch (err) {
-      setTokenFormError(accessProblemMessage(err, t("admin.access.sessionsFailed")));
+      setTokenFormError(keyProblemMessage(err, t("admin.access.createKeyFailed")));
     } finally {
       setBusy(false);
     }
@@ -661,6 +662,7 @@ function AccessWorkspace() {
           certificates: result.ended.ssh_certificates,
           requests: result.ended.approval_requests,
           responders: result.ended.emergency_responders,
+          projects: result.ended.secret_projects,
         }),
       );
       setOffboardSubject("");
@@ -1629,16 +1631,26 @@ function AccessWorkspace() {
           ) : (
             <form onSubmit={(event) => void mintToken(event)} className="grid gap-3 p-5">
               {tokenFormError ? (
-                <ErrorState title={t("admin.access.sessionsFailed")}>
-                  <ProblemDetail message={tokenFormError} fallback={t("admin.access.sessionsFailed")} />
+                <ErrorState title={t("admin.access.createKeyFailed")}>
+                  <ProblemDetail message={tokenFormError} fallback={t("admin.access.createKeyFailed")} />
                 </ErrorState>
               ) : null}
               <FormField label={translateNow("source.subject.6897128384")}>
                 <Input value={tokenSubject} readOnly required />
               </FormField>
-              <FormField label={translateNow("source.scopes.0d5644ff52")}>
+              <FormField
+                label={translateNow("source.scopes.0d5644ff52")}
+                hint={
+                  heldScopes?.includes("*")
+                    ? t("admin.access.keyScopesAny")
+                    : heldScopes
+                      ? t("admin.access.keyScopesHeld", { scopes: heldScopes.join(", ") })
+                      : undefined
+                }
+              >
                 <Input value={tokenScopes} onChange={(event) => setTokenScopes(event.target.value)} required />
               </FormField>
+              <p className="text-sm text-muted-foreground">{t("admin.access.keyForOthers")}</p>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="ghost" onClick={closeAccessKeyDialog}>
                   {translateNow("source.cancel.19766ed6cc")}
@@ -2588,6 +2600,14 @@ function csvList(value: string): string[] {
  * diagnostics in restricted logs and show the route's scoped, actionable
  * fallback. Validation/conflict details and 429 retry guidance remain useful
  * to the operator and still use the shared problem renderer. */
+// keyProblemMessage says why a key was refused. The server's own reason (a scope
+// you do not hold, a subject that is not yours) is what the person needs; only
+// a failure that says nothing about the request gets the fallback.
+function keyProblemMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && (error.status === 401 || error.status >= 500)) return fallback;
+  return apiProblemMessage(error, fallback);
+}
+
 function accessProblemMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status >= 500)) return fallback;
   return apiProblemMessage(error, fallback);

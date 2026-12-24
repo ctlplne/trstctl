@@ -1265,6 +1265,7 @@ public final class OpenApiSchemas {
       "SecretCreateRequest",
       "SecretDeliveries",
       "SecretDeliveryReport",
+      "SecretHistory",
       "SecretImportRequest",
       "SecretImportResponse",
       "SecretMeta",

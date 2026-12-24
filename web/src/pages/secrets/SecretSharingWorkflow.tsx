@@ -25,6 +25,26 @@ const shareExpiryOptions: Intl.DateTimeFormatOptions = {
   timeZoneName: "short",
 };
 
+// The page the link opens. The token follows the "#", which the browser never
+// sends to a server, so it stays out of every request line and access log.
+const shareLinkPath = "/secrets/sharing";
+const shareLinkKey = "share=";
+
+export function shareLink(token: string): string {
+  return `${window.location.origin}${shareLinkPath}#${shareLinkKey}${encodeURIComponent(token)}`;
+}
+
+// shareTokenFrom takes the token out of a pasted link, or returns what was pasted.
+export function shareTokenFrom(input: string): string {
+  const at = input.indexOf(`#${shareLinkKey}`);
+  if (at < 0) return input.trim();
+  try {
+    return decodeURIComponent(input.slice(at + 1 + shareLinkKey.length)).trim();
+  } catch {
+    return input.trim();
+  }
+}
+
 export default function SecretSharingWorkflow({
   approvalItems,
   approvalBusyKey,
@@ -61,6 +81,13 @@ export default function SecretSharingWorkflow({
   const shareValueRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    // A link carries the token in its fragment. Take it into the form and remove
+    // it from the address, so the history does not keep it.
+    if (window.location.hash.startsWith(`#${shareLinkKey}`)) {
+      setRedeemToken(shareTokenFrom(window.location.hash));
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+      return;
+    }
     shareValueRef.current?.focus();
   }, []);
 
@@ -146,7 +173,7 @@ export default function SecretSharingWorkflow({
     event.preventDefault();
     // Consumption may have committed before a response was lost. Retain the
     // exact request only in memory so a retry can recover that original result.
-    const request = redeemRequest.current ?? { token: redeemToken, key: newShareIdempotencyKey() };
+    const request = redeemRequest.current ?? { token: shareTokenFrom(redeemToken), key: newShareIdempotencyKey() };
     redeemRequest.current = request;
     setRedeemError(null);
     setRedeemed(null);
@@ -284,7 +311,7 @@ export default function SecretSharingWorkflow({
         </form>
       </div>
       {shareToken && (
-        <RevealPanel title={translateNow("source.one.time.share.token.20234cd9a0")} onDismiss={() => setShareToken(null)} value={shareToken.token}>
+        <RevealPanel title={t("secrets.share.linkTitle")} onDismiss={() => setShareToken(null)} value={shareLink(shareToken.token)}>
           {t("secrets.share.tokenGuidance", { expiresAt: formatDate(shareToken.expires_at, { locale, timeZone }, shareExpiryOptions) })}
         </RevealPanel>
       )}

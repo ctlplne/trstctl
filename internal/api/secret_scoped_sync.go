@@ -93,10 +93,18 @@ type secretScopedSyncKeyResponse struct {
 	Key           string `json:"key"`
 	SourceName    string `json:"source_name,omitempty"`
 	SourceVersion int    `json:"source_version,omitempty"`
+	// NewestVersion is the source's newest version when it is newer than the
+	// one delivered (State not_delivered).
+	NewestVersion int    `json:"newest_version,omitempty"`
 	State         string `json:"state"`
 	JobID         string `json:"job_id,omitempty"`
 	JobStatus     string `json:"job_status,omitempty"`
 }
+
+// scopedSyncKeyNotDelivered is the state of a key whose source has a newer
+// version than the one delivered, or whose delivery failed: the destination does
+// not hold the newest value, whatever the sync did before.
+const scopedSyncKeyNotDelivered = "not_delivered"
 
 type secretScopedSyncResponse struct {
 	ID                string                        `json:"id"`
@@ -190,8 +198,10 @@ func (a *API) secretScopedSyncRoutes() []route {
 func secretScopedSyncSchemas() map[string]*Schema {
 	key := object(map[string]*Schema{
 		"key": str(), "source_name": str(), "source_version": {Type: "integer"},
-		"state":  {Type: "string", Enum: []string{store.SecretScopedSyncKeySynced, store.SecretScopedSyncKeyDeleteQueued}},
-		"job_id": str(), "job_status": str(),
+		"state": {Type: "string", Enum: []string{store.SecretScopedSyncKeySynced, store.SecretScopedSyncKeyDeleteQueued, scopedSyncKeyNotDelivered},
+			Description: "synced: the destination holds the source's newest version; not_delivered: the source has a newer version than the one delivered, or the delivery failed"},
+		"newest_version": {Type: "integer", Description: "the source's newest version, when state is not_delivered"},
+		"job_id":         str(), "job_status": str(),
 	}, "key", "state")
 	work := object(map[string]*Schema{"key": str(), "job_id": str(), "delete_id": str()}, "key")
 	return map[string]*Schema{
@@ -596,6 +606,13 @@ func (a *API) scopedSyncViewWithKeys(ctx context.Context, tenantID string, d sto
 				item.JobStatus = string(job.Status)
 			} else if store.IsNotFound(err) {
 				item.JobStatus = "not_queued"
+			}
+		}
+		if item.State == store.SecretScopedSyncKeySynced {
+			if current, err := a.secrets.be.Store.GetSecret(ctx, tenantID, k.SourceName); err == nil && current.Version > k.SourceVersion {
+				item.State, item.NewestVersion = scopedSyncKeyNotDelivered, current.Version
+			} else if item.JobStatus == string(store.SecretSyncJobFailed) {
+				item.State = scopedSyncKeyNotDelivered
 			}
 		}
 		view.Keys = append(view.Keys, item)

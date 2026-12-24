@@ -48,7 +48,7 @@ func TestServedStaticRotationRequiresProviderEnvironmentWrite(t *testing.T) {
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "rotation-scope-project", map[string]any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "rotation-scope-project", map[string]any{"admins": []string{"rotation-admin"},
 		"slug": "rotation-scope", "environments": []map[string]any{{"slug": "prod", "restricted": true}},
 	}, http.StatusCreated)
 	for _, member := range []struct{ subject, role string }{
@@ -298,6 +298,10 @@ func TestServedStaticRotationBindsThePublishedSecretIncarnation(t *testing.T) {
 
 	provider.mu.Lock()
 	provider.verifyFail = true
+	provider.failWhen = func() bool {
+		current, err := h.store.GetSecret(ctx, h.tenant, provider.role)
+		return err == nil && current.Version >= 3
+	}
 	provider.mu.Unlock()
 	command["old_ref"] = "none"
 	status, raw = secretsReqKey(t, h, http.MethodPost, rotations, token, "incarnation-incomplete-rotation", command)

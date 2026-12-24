@@ -422,6 +422,9 @@ type secretMetaResponse struct {
 	Version   int       `json:"version"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Environment is the project environment the name belongs to
+	// ("<project>/<environment>/..."), empty for a name outside the projects.
+	Environment string `json:"environment,omitempty"`
 }
 
 func toSecretMeta(s store.Secret) secretMetaResponse {
@@ -439,7 +442,10 @@ type secretValueResponse struct {
 func (r secretValueResponse) wipeSecrets() { r.Value.wipe() }
 
 type secretRecoverRequest struct {
-	At time.Time `json:"at"`
+	// At recovers the version that was current at that time; Version recovers
+	// that version. Exactly one is given.
+	At      time.Time `json:"at,omitempty"`
+	Version int       `json:"version,omitempty"`
 }
 
 type secretRotationRequest struct {
@@ -850,6 +856,10 @@ func (a *API) getSecretVersion(w http.ResponseWriter, r *http.Request) {
 	if a.writeSecretScopeError(w, a.requireSecretReadNoted(r, tenantID, name)) {
 		return
 	}
+	if r.URL.Query().Get("version") == "" {
+		a.listSecretHistory(w, r, tenantID, name)
+		return
+	}
 	version, err := strconv.Atoi(r.URL.Query().Get("version"))
 	if err != nil || version <= 0 {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "version query parameter must be a positive integer"))
@@ -1036,8 +1046,8 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
-	if req.At.IsZero() {
-		a.writeError(w, errStatus(http.StatusBadRequest, "at is required"))
+	if req.At.IsZero() == (req.Version == 0) || req.Version < 0 {
+		a.writeError(w, errStatus(http.StatusBadRequest, "give exactly one of at (a time) or version (a positive version number)"))
 		return
 	}
 	principal, err := requestPrincipalSubject(r.Context())
@@ -1088,7 +1098,7 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		if !prepared {
-			source, sourceErr := a.secrets.be.Store.GetSecretVersionAt(ctx, tenantID, name, req.At)
+			source, sourceErr := a.recoverySource(ctx, tenantID, name, req)
 			if sourceErr != nil {
 				if errors.Is(sourceErr, store.ErrSecretNotFound) {
 					return 0, nil, errStatus(http.StatusNotFound, "no such secret version")
@@ -1888,9 +1898,16 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 		recs = recs[:limit]
 		next = encodeCursor("inventory:" + recs[limit-1].Name)
 	}
+	environments, err := a.store.SecretProjectEnvironmentSlugs(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	items := make([]secretMetaResponse, 0, len(recs))
 	for _, rec := range recs {
-		items = append(items, toSecretMeta(rec))
+		meta := toSecretMeta(rec)
+		meta.Environment = secretNameEnvironment(rec.Name, environments)
+		items = append(items, meta)
 	}
 	// Writers may have secrets:read without access:read. Report the
 	// effective host policy alongside the inventory they can already see.
@@ -2146,4 +2163,60 @@ func (a *API) requireSecretReadNoted(r *http.Request, tenantID, name string) err
 		return errSecretScopeRead
 	}
 	return nil
+}
+
+// recoverySource is the stored version a recovery copies: the one a request
+// names, or the one that was current at the time it names.
+func (a *API) recoverySource(ctx context.Context, tenantID, name string, req secretRecoverRequest) (store.SecretVersion, error) {
+	if req.Version > 0 {
+		return a.secrets.be.Store.GetSecretVersion(ctx, tenantID, name, req.Version)
+	}
+	return a.secrets.be.Store.GetSecretVersionAt(ctx, tenantID, name, req.At)
+}
+
+// secretVersionEntry is one stored version in a secret's history: no value.
+type secretVersionEntry struct {
+	Version              int       `json:"version"`
+	WrittenAt            time.Time `json:"written_at"`
+	WrittenBy            string    `json:"written_by,omitempty"`
+	WrittenVia           string    `json:"written_via,omitempty"`
+	RecoveredFromVersion *int      `json:"recovered_from_version,omitempty"`
+}
+
+// secretHistoryResponse is the answer to a history read that names no version.
+type secretHistoryResponse struct {
+	Name     string               `json:"name"`
+	Versions []secretVersionEntry `json:"versions"`
+}
+
+// listSecretHistory answers a history read that names no version with when each
+// version was written, by whom and by what; it carries no value. A version
+// from before the origin was kept has none.
+func (a *API) listSecretHistory(w http.ResponseWriter, r *http.Request, tenantID, name string) {
+	versions, err := a.secrets.be.Store.ListSecretVersions(r.Context(), tenantID, name)
+	if err != nil {
+		if errors.Is(err, store.ErrSecretNotFound) {
+			a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
+			a.writeProblem(w, problem.New(http.StatusNotFound, "no such secret"))
+			return
+		}
+		a.writeError(w, err)
+		return
+	}
+	out := secretHistoryResponse{Name: name, Versions: make([]secretVersionEntry, 0, len(versions))}
+	for _, v := range versions {
+		out.Versions = append(out.Versions, secretVersionEntry{Version: v.Version, WrittenAt: v.WrittenAt.UTC(), WrittenBy: v.WrittenBy,
+			WrittenVia: v.WrittenVia, RecoveredFromVersion: v.RecoveredFromVersion})
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
+// secretNameEnvironment is the project environment a name belongs to, or empty
+// when its first two segments are not a project and one of its environments.
+func secretNameEnvironment(name string, environments map[string]map[string]bool) string {
+	parts := strings.SplitN(name, "/", 3)
+	if len(parts) == 3 && environments[parts[0]][parts[1]] {
+		return parts[1]
+	}
+	return ""
 }

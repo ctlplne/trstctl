@@ -37,7 +37,7 @@ func TestServedSecretProjectAndEnvironmentRenameA235L3(t *testing.T) {
 		return raw
 	}
 	const project = "/api/v1/secrets/projects/rename235"
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "rename235", "name": "Payments", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"admins": []string{"a235l3-admin"}, "slug": "rename235", "name": "Payments", "environments": []any{
 		map[string]any{"slug": "dev", "name": "Development"}, map[string]any{"slug": "prod", "name": "Production", "restricted": true},
 	}}, http.StatusCreated)
 	call(admin, http.MethodPut, project+"/members/a235l3-member", map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)
@@ -86,7 +86,7 @@ func TestServedSecretProjectAndEnvironmentRenameA235L3(t *testing.T) {
 	if got.Slug != "rename235" || got.Name != "Payments Platform" || envNames["prod"] != "Live" || envNames["dev"] != "Development" {
 		t.Fatalf("project after the renames = %+v", got)
 	}
-	if len(got.Members) != 1 || got.Members[0].Subject != "a235l3-member" || len(got.Members[0].Environments) != 1 || got.Members[0].Environments[0] != "prod" {
+	if len(got.Members) != 2 || got.Members[1].Subject != "a235l3-member" || len(got.Members[1].Environments) != 1 || got.Members[1].Environments[0] != "prod" {
 		t.Fatalf("members after the renames = %+v", got.Members)
 	}
 	// The secret keeps its name and value, and prod stays closed to non-members.

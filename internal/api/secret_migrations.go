@@ -109,7 +109,7 @@ func (a *API) secretMigrationRoutes() []route {
 		{method: "POST", path: "/api/v1/secrets/migrations/{id}/permissions", opID: "applySecretMigrationPermissions",
 			summary: "Apply the run's translated permissions as project memberships; held ones stay for review",
 			handler: a.applySecretMigrationPermissions, pathParams: id, reqSchema: "SecretMigrationPermissionsRequest", resSchema: "SecretMigration",
-			successCode: "200", mutation: true, perm: authz.AccessWrite},
+			successCode: "200", mutation: true, perm: authz.SecretsMembersManage},
 		{method: "POST", path: "/api/v1/secrets/migrations/{id}/cutover", opID: "cutOverSecretMigration",
 			summary: "Hand the staged secrets' writing to the store once every consumer has read them from it",
 			handler: a.cutOverSecretMigration, pathParams: id, reqSchema: "SecretMigrationCutOverRequest", resSchema: "SecretMigration",
@@ -616,6 +616,12 @@ func (a *API) applySecretMigrationPermissions(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			return 0, nil, err
 		}
+		// The staged grants join people to the project, so the project's own
+		// administrators decide them, as on the members route.
+		manager, err := a.secretProjectMemberManagerOf(ctx, r, run.Project, members, "")
+		if err != nil {
+			return 0, nil, err
+		}
 		known := map[string]bool{}
 		for _, env := range envs {
 			known[env.Slug] = true
@@ -635,7 +641,7 @@ func (a *API) applySecretMigrationPermissions(w http.ResponseWriter, r *http.Req
 			}
 			// N0241: the direct member-grant route's checks apply to a staged
 			// grant too; an invalid one is held, not applied.
-			if !migrationGrantValid(perm.Subject, perm.Environments, known) {
+			if !migrationGrantValid(perm.Subject, perm.Environments, known) || !manager.covers(perm.Environments) {
 				continue
 			}
 			seen[perm.Subject] = true

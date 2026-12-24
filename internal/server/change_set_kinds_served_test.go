@@ -53,7 +53,7 @@ func TestServedChangeSetKindsPlanApplyAndRollBackA248L3(t *testing.T) {
 	const tenant = "a2480003-48a3-4a48-8a48-0000a2480003"
 	registerServedTenantID(t, h, tenant, "A248-L3 tenant")
 	author := seedScopedTokenSubject(t, h.store, tenant, "a248l3-author", "changes:write", "policy:write", "policy:read",
-		"notifications:write", "audit:write", "agents:relay.grant", "access:write", "secrets:read", "owners:read")
+		"notifications:write", "audit:write", "agents:relay.grant", "access:write", "secrets:read", "secrets:write", "owners:read")
 	const agentID = "a2480003-0000-4000-8000-00000000a003"
 	if err := h.store.UpsertAgent(ctx, store.Agent{ID: agentID, TenantID: tenant, Name: "a248l3-edge", Status: "active", Roles: []string{"host"}}); err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 		AgentRoles: []api.ChangeAgentRoles{{AgentID: agentID, Roles: []string{"network", "host"}}},
 		SecretProjects: []api.ChangeSecretProject{{Slug: "a248l3-pay", Name: "Payments", Environments: []api.ChangeSecretEnvironment{
 			{Slug: "dev"}, {Slug: "prod", Restricted: true}},
-			Members: []api.ChangeSecretProjectMember{{Subject: "dev@a248l3.example", Role: "developer", Environments: []string{"dev"}}}}},
+			Members: []api.ChangeSecretProjectMember{{Subject: "a248l3-author", Role: "admin"}, {Subject: "dev@a248l3.example", Role: "developer", Environments: []string{"dev"}}}}},
 	}
 	// The policy step reads the module the tenant enforces now.
 	if code, _, body := plan(api.ChangeSet{Name: "probe", Policy: &api.BaselinePolicy{Module: module}}); code != http.StatusOK {
@@ -186,7 +186,7 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 		t.Fatalf("agent role grant = %+v %v %v", grant, found, err)
 	}
 	if _, envs, members, err := h.store.GetSecretProject(ctx, tenant, "a248l3-pay"); err != nil || len(envs) != 2 || !envs[1].Restricted ||
-		len(members) != 1 || members[0].Role != "developer" || !slices.Equal(members[0].Environments, []string{"dev"}) {
+		len(members) != 2 || members[1].Role != "developer" || !slices.Equal(members[1].Environments, []string{"dev"}) {
 		t.Fatalf("secrets project = %+v %+v %v", envs, members, err)
 	}
 	if code, again, body := plan(first); code != http.StatusOK || again.Changes != 0 {
@@ -256,7 +256,7 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 	// The environment the second apply added, and the name it gave dev, stay
 	// (as its not-restored note said).
 	if _, envs, members, err := h.store.GetSecretProject(ctx, tenant, "a248l3-pay"); err != nil || len(envs) != 3 || envs[0].Name != "Development" ||
-		len(members) != 1 || members[0].Subject != "dev@a248l3.example" || members[0].Role != "developer" || !slices.Equal(members[0].Environments, []string{"dev"}) {
+		len(members) != 2 || members[1].Subject != "dev@a248l3.example" || members[1].Role != "developer" || !slices.Equal(members[1].Environments, []string{"dev"}) {
 		t.Fatalf("the rollback left the project at %+v %+v %v", envs, members, err)
 	}
 	// The first apply's rollback puts back the policy the tenant enforced

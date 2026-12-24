@@ -42,6 +42,22 @@ func (o *Orchestrator) RenameSecretProjectEnvironment(ctx context.Context, tenan
 	return o.emitSecretProjectEvent(ctx, tenantID, projections.EventSecretProjectEnvironmentRenamed, renamed)
 }
 
+// EndSecretProjectMemberships removes an offboarded person from every secrets project, so that an
+// old grant does not come back with them, and a project whose only administrator left can be
+// given a new one. It returns how many memberships ended, and can be repeated.
+func (o *Orchestrator) EndSecretProjectMemberships(ctx context.Context, tenantID, subject, actor string) (int, error) {
+	projects, err := o.store.SecretProjectsOfMember(ctx, tenantID, subject)
+	if err != nil {
+		return 0, err
+	}
+	for ended, project := range projects {
+		if err := o.RevokeSecretProjectMember(ctx, tenantID, projections.SecretProjectMemberRevoked{Project: project, Subject: subject, RevokedBy: actor}); err != nil {
+			return ended, err
+		}
+	}
+	return len(projects), nil
+}
+
 func (o *Orchestrator) emitSecretProjectEvent(ctx context.Context, tenantID, eventType string, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { translateNow as t } from "@/i18n/I18nProvider";
 
-export const invitationRoles = ["viewer", "auditor", "ra-officer", "operator", "admin"] as const;
+export const invitationRoles = ["viewer", "auditor", "ra-officer", "secrets-reader", "secrets-developer", "operator", "admin"] as const;
 export type LocalInvitationRole = (typeof invitationRoles)[number];
 
 // What the issuing installation says a link grants. A workspace's own role comes
@@ -20,6 +20,8 @@ const roleLabels = {
   viewer: "auth.invite.viewer",
   auditor: "auth.invite.auditor",
   "ra-officer": "auth.invite.ra",
+  "secrets-reader": "auth.invite.secretsReader",
+  "secrets-developer": "auth.invite.secretsDeveloper",
   operator: "auth.invite.operator",
   admin: "auth.invite.admin",
 } as const;
@@ -28,6 +30,8 @@ const roleDescriptions = {
   viewer: "auth.invite.viewerInfo",
   auditor: "auth.invite.auditorInfo",
   "ra-officer": "auth.invite.raInfo",
+  "secrets-reader": "auth.invite.secretsReaderInfo",
+  "secrets-developer": "auth.invite.secretsDeveloperInfo",
   operator: "auth.invite.operatorInfo",
   admin: "auth.invite.adminInfo",
 } as const;

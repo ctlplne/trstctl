@@ -8779,6 +8779,11 @@
   "schema": "SecretProjectCreateRequest",
   "fields": [
    {
+    "name": "admins",
+    "type": "array of string",
+    "description": "subjects that administer the new project: they alone decide who joins it (1-256 characters each, at most 10)"
+   },
+   {
     "name": "environments",
     "type": "array of object",
     "required": true
@@ -9452,7 +9457,12 @@
    {
     "name": "at",
     "type": "string (date-time)",
-    "required": true
+    "description": "recover the version that was current at this time; give this or version"
+   },
+   {
+    "name": "version",
+    "type": "integer",
+    "description": "recover this version; give this or at"
    }
   ]
  },
@@ -11942,6 +11952,11 @@
    {
     "name": "environments",
     "type": "array of string"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "required of a tenant administrator who acts for a project that has no administrator (1-500 characters)"
    },
    {
     "name": "role",

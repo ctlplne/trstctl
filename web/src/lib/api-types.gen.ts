@@ -5163,8 +5163,11 @@ export interface DynamicLease {
   native_expiry_kind?: "aws_session" | "oauth_token" | "github_app_token";
   provider: string;
   requested_by?: string;
+  revocation_attempts?: number;
   revocation_completed_at?: string;
+  revocation_last_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
   revocation_method?: "deny_policy" | "native_expiry" | "token_revoked";
+  revocation_next_attempt_at?: string;
   revocation_status?: "none" | "pending" | "completed" | "failed";
   revoked_at?: string;
   role: string;
@@ -9219,7 +9222,7 @@ export interface OffboardMemberRequest {
 }
 
 export interface OffboardMemberResponse {
-  ended: { approval_requests: number; emergency_responders: number; pam_sessions: number; ssh_certificates: number };
+  ended: { approval_requests: number; emergency_responders: number; pam_sessions: number; secret_projects: number; ssh_certificates: number };
   member: Member;
   revoked_token_count: number;
   rotation_evidence: string;
@@ -12903,6 +12906,13 @@ export interface SecretDeliveryReport {
   state: "injected" | "verified";
 }
 
+export interface SecretHistory {
+  name: string;
+  value?: string;
+  version?: number;
+  versions?: ({ recovered_from_version?: number; version: number; written_at: string; written_by?: string; written_via?: "person" | "rotation" | "recovery" | "import" | "promotion" | "restore" | "undelete" })[];
+}
+
 export interface SecretImportRequest {
   prefix?: string;
   values: Record<string, unknown>;
@@ -12916,6 +12926,7 @@ export interface SecretImportResponse {
 
 export interface SecretMeta {
   created_at?: string;
+  environment?: string;
   name: string;
   owner_id?: string;
   updated_at?: string;
@@ -12978,7 +12989,8 @@ export interface SecretProject {
   created_by?: string;
   environments?: ({ access: "open" | "member" | "restricted"; name?: string; restricted: boolean; secrets: { key: string; name: string; owner: string; owner_id?: string; version: number }[]; slug: string })[];
   manageable_environments?: string[];
-  members?: ({ environments: string[]; granted_at: string; granted_by?: string; role: "viewer" | "developer" | "admin"; subject: string })[];
+  member_change_needs_reason?: boolean;
+  members?: ({ environments: string[]; granted_at: string; granted_by?: string; granted_via?: "tenant_admin_exception"; reason?: string; role: "viewer" | "developer" | "admin"; subject: string })[];
   name?: string;
   owner: string;
   owner_id?: string;
@@ -12987,6 +12999,7 @@ export interface SecretProject {
 }
 
 export interface SecretProjectCreateRequest {
+  admins?: string[];
   environments: { name?: string; restricted?: boolean; slug: string }[];
   name?: string;
   owner_id?: string;
@@ -13006,6 +13019,7 @@ export interface SecretProjectList {
 
 export interface SecretProjectMemberRequest {
   environments?: string[];
+  reason?: string;
   role: "viewer" | "developer" | "admin";
 }
 
@@ -13047,7 +13061,8 @@ export interface SecretPromotionRequest {
 }
 
 export interface SecretRecoverRequest {
-  at: string;
+  at?: string;
+  version?: number;
 }
 
 export interface SecretRepositoryScanGate {
@@ -13340,7 +13355,7 @@ export interface SecretScopedSync {
   destination_prefix?: string;
   id: string;
   key_transform: string;
-  keys?: ({ job_id?: string; job_status?: string; key: string; source_name?: string; source_version?: number; state: "synced" | "delete_queued" })[];
+  keys?: ({ job_id?: string; job_status?: string; key: string; newest_version?: number; source_name?: string; source_version?: number; state: "synced" | "delete_queued" | "not_delivered" })[];
   last_applied_at?: string;
   last_plan_digest?: string;
   last_reconcile_at?: string;

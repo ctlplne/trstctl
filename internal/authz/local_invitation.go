@@ -8,7 +8,7 @@ package authz
 // chosen, because an edit must not change an outstanding invitation.
 func LocalInvitationRole(role string) bool {
 	switch role {
-	case "viewer", "auditor", "operator", "ra-officer", "admin":
+	case "viewer", "auditor", "operator", "ra-officer", "admin", "secrets-developer", "secrets-reader":
 		return true
 	}
 	return false

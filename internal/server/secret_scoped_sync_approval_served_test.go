@@ -57,12 +57,12 @@ func TestServedApprovedScopedSyncConvergesOnlyWithApprovalA237L1(t *testing.T) {
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a237l1-project", map[string]any{"slug": "sync237", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a237l1-project", map[string]any{"admins": []string{"a237l1-admin"}, "slug": "sync237", "environments": []any{
 		map[string]any{"slug": "prod", "restricted": true},
 	}}, http.StatusCreated)
-	// The administrator changes a definition of a restricted environment, so it
-	// is a member too: a non-member sees the definition as missing (C0349).
-	for _, member := range []string{"a237l1-admin", "a237l1-author", "a237l1-bob", "a237l1-erin"} {
+	// The administrator changes a definition of a restricted environment as
+	// the project's admin: a non-member sees the definition as missing (C0349).
+	for _, member := range []string{"a237l1-author", "a237l1-bob", "a237l1-erin"} {
 		call(admin, http.MethodPut, "/api/v1/secrets/projects/sync237/members/"+member, "a237l1-grant-"+member,
 			map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)
 	}

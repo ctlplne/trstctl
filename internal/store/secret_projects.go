@@ -44,7 +44,20 @@ type SecretProjectMember struct {
 	Environments []string // empty: every environment
 	GrantedBy    string
 	GrantedAt    time.Time
+	// GrantedVia is empty for an ordinary grant and
+	// SecretProjectGrantTenantAdminException for one that a tenant
+	// administrator made for a project without an administrator, with
+	// GrantReason as the reason given then.
+	GrantedVia  string
+	GrantReason string
+	// Offboarded is true for somebody who left the tenant: the grant gives them nothing, and
+	// they administer no project.
+	Offboarded bool
 }
+
+// SecretProjectGrantTenantAdminException marks a grant made by a tenant
+// administrator for a project that had no administrator of its own.
+const SecretProjectGrantTenantAdminException = "tenant_admin_exception"
 
 // Member roles.
 const (
@@ -124,13 +137,14 @@ func (s *Store) ApplySecretProjectMemberGrantedTx(ctx context.Context, tx pgx.Tx
 		envs = []string{}
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO secret_project_members (tenant_id, project, subject, role, environments, granted_by, granted_at, event_sequence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO secret_project_members (tenant_id, project, subject, role, environments, granted_by, granted_at, event_sequence, granted_via, grant_reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (tenant_id, project, subject) DO UPDATE
 		   SET role = EXCLUDED.role, environments = EXCLUDED.environments, granted_by = EXCLUDED.granted_by,
-		       granted_at = EXCLUDED.granted_at, event_sequence = EXCLUDED.event_sequence
+		       granted_at = EXCLUDED.granted_at, event_sequence = EXCLUDED.event_sequence,
+		       granted_via = EXCLUDED.granted_via, grant_reason = EXCLUDED.grant_reason
 		 WHERE secret_project_members.event_sequence < EXCLUDED.event_sequence`,
-		tenantID, m.Project, m.Subject, m.Role, envs, m.GrantedBy, m.GrantedAt.UTC(), seq)
+		tenantID, m.Project, m.Subject, m.Role, envs, m.GrantedBy, m.GrantedAt.UTC(), seq, m.GrantedVia, m.GrantReason)
 	return err
 }
 
@@ -211,15 +225,16 @@ func (s *Store) GetSecretProject(ctx context.Context, tenantID, slug string) (Se
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT project, subject, role, environments, granted_by, granted_at FROM secret_project_members
-			WHERE tenant_id = $1 AND project = $2 ORDER BY subject`, tenantID, slug)
+		rows, err = tx.Query(ctx, `SELECT project, subject, role, environments, granted_by, granted_at, granted_via, grant_reason,
+			       EXISTS (SELECT 1 FROM tenant_members left_tenant WHERE left_tenant.tenant_id = $1 AND left_tenant.subject = secret_project_members.subject AND left_tenant.status = 'offboarded')
+			  FROM secret_project_members WHERE tenant_id = $1 AND project = $2 ORDER BY subject`, tenantID, slug)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var m SecretProjectMember
-			if err := rows.Scan(&m.Project, &m.Subject, &m.Role, &m.Environments, &m.GrantedBy, &m.GrantedAt); err != nil {
+			if err := rows.Scan(&m.Project, &m.Subject, &m.Role, &m.Environments, &m.GrantedBy, &m.GrantedAt, &m.GrantedVia, &m.GrantReason, &m.Offboarded); err != nil {
 				return err
 			}
 			members = append(members, m)
@@ -294,6 +309,31 @@ func (s *Store) SecretScopeFor(ctx context.Context, tenantID, name, subject stri
 		return nil
 	})
 	return scope, err
+}
+
+// SecretProjectEnvironmentSlugs maps each project of the tenant to the set of its
+// environments, so a name can be placed in one without a query per name.
+func (s *Store) SecretProjectEnvironmentSlugs(ctx context.Context, tenantID string) (map[string]map[string]bool, error) {
+	out := map[string]map[string]bool{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT project, slug FROM secret_project_environments WHERE tenant_id = $1`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var project, slug string
+			if err := rows.Scan(&project, &slug); err != nil {
+				return err
+			}
+			if out[project] == nil {
+				out[project] = map[string]bool{}
+			}
+			out[project][slug] = true
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // RestrictedSecretPrefixes lists "<project>/<environment>/" for every restricted
@@ -465,4 +505,18 @@ func scanOwnerInventory(rows pgx.Rows) ([]OwnerInventoryItem, error) {
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+// SecretProjectsOfMember names the projects that grant subject a membership.
+func (s *Store) SecretProjectsOfMember(ctx context.Context, tenantID, subject string) ([]string, error) {
+	var out []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT project FROM secret_project_members WHERE tenant_id = $1 AND subject = $2 ORDER BY project`, tenantID, subject)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return out, err
 }

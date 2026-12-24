@@ -658,6 +658,14 @@ again from the durable fair cursor. A typed partial `503` keeps that tick's fres
 receipt visible; a generic or malformed error clears older receipt and limit text
 so stale success cannot look current.
 
+**Access keys** (People and roles, Sessions and access keys) are made for the person who is
+signed in, with scopes that person holds; the form lists them, and a refusal names the
+reason (a scope you do not hold, or a subject that is not yours). A key for a machine is
+not made here for another subject. Give the machine its own sign-in under **Machine
+access** (`/secrets/access`), or have an administrator of the host run
+`trstctl token create --subject <name> --scopes ...`. A key for another person is made by
+that person when they sign in.
+
 **Machine access** (`/secrets/access`) is the machine-auth console: grant a
 workload a scoped credential (standing token or TTL-bound ephemeral key) with a
 reveal-once display and a list-and-revoke ledger; inspect the configured auth

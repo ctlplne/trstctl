@@ -127,6 +127,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   second column**; a script that reads the names takes the first.
 - Upgrade: migrations 0643 to 0647 add columns, two indexes, one kind of Kubernetes report
   and texts that a schedule and an emergency grant may end with. The indexes are built while writes go on.
+- **Only a project's own administrators decide who joins a secrets project.** `access:write`,
+  which every Operator holds, no longer lets a person add themselves, or anyone, to a project: the
+  member commands, change sets, the grants that a migration stages and the assistant's tools all
+  refuse (`403`, code `project_admin_required`). The members you have keep their access. For a
+  project without an administrator, which is every project made before this change unless one of
+  its members holds the role `admin`, a tenant administrator names the first one with a `reason`;
+  the grant shows `granted_via: tenant_admin_exception`. Name the administrators of a new project
+  with `admins` when you create it.
 
 ### Certificates and renewals
 
@@ -809,6 +817,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   approval, and the reviewer reads the certificates that most endpoints serve first.
 - A rebuild of the read model keeps what an only operator's own approval of a certificate request
   confirmed, whatever the workspace's approval settings are later.
+- An access key that is refused says why in the console (a scope that you do not hold, a subject
+  that is not yours), and the form lists the scopes that you may give.
 
 ### Secrets and connectors
 
@@ -866,6 +876,21 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A host destination's connector test no longer fails because the listener still
   serves a placeholder for another name before the first install. It says so and
   passes; the deploy still requires a certificate valid for `verify_server_name`.
+- Two new roles, `secrets-developer` and `secrets-reader`, hold the rights on secrets and manage
+  no access. The invitation, the list of roles and `--list-scopes` name them; the secrets page has
+  a section "Two teams in one tenant".
+- `secrets store history` and the console list each version of a secret with when it was written,
+  by whom and by what, and `recover` takes a `version` as well as a time.
+- A rotation proves the new credential before it publishes it where the provider keeps the old one
+  working meanwhile, so readers never get a value that does not work. A provider with one phase
+  still publishes first, and the preview says so.
+- A person's change of a secret and a rotation of it wait for their own reviews side by side; one
+  no longer ends the other's.
+- A lease whose revocation waits shows how often it was tried, why the last try failed and when
+  the next one is. A key of a scoped sync whose source has a newer version, or whose delivery
+  failed, reads `not_delivered`. The list of secrets shows the environment of the project.
+- The console turns a one-time share into a link that carries its token after the `#`, which a
+  browser never sends to a server.
 
 ### Privileged access, SSH and code signing
 
@@ -919,6 +944,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   two-person approval as other key changes. A key that is off refuses to sign (`key_disabled`) before anybody is asked to
   approve, and again when the worker signs, which now also checks the key's certificate again. `code-signing keys list` and a
   table on the Software Trust page show every key with its state, where it is held, its certificate and when it last signed.
+- Offboarding a person ends their memberships of secrets projects too, and says how many.
 
 ### Risk, compliance and audit
 
@@ -1367,6 +1393,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   agent port.
 - The first-run guide's key-backup commands show both ways of starting the stack, with `-T` and
   the passphrase file that the container needs.
+- `--check-config` prints the approval policy, the settings for secrets and the machine logins
+  that are on. The Gitleaks installer script is in the source repository and not in the release
+  archive, and the pages say what to download instead.
 
 ### Fixes that fit nowhere else
 

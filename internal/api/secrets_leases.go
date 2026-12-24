@@ -58,6 +58,11 @@ type dynamicLeaseResponse struct {
 	// closed set target_unreachable, target_certificate_untrusted,
 	// target_refused_sign_in and target_refused_change.
 	LastFailureCause string `json:"last_failure_cause,omitempty"`
+	// While a revocation waits for the provider: how often it was tried, why
+	// the last try failed (the same closed set) and when the next try is.
+	RevocationAttempts      int        `json:"revocation_attempts,omitempty"`
+	RevocationLastCause     string     `json:"revocation_last_cause,omitempty"`
+	RevocationNextAttemptAt *time.Time `json:"revocation_next_attempt_at,omitempty"`
 }
 
 // ---- dynamic secret leases (dynsecret, F65) --------------------------------
@@ -282,6 +287,11 @@ func (a *API) getDynamicLease(w http.ResponseWriter, r *http.Request) {
 	if lease.State == dynsecret.LeasePending {
 		if cause, err := a.store.DynamicLeaseIssueFailureCause(r.Context(), tenantID, lease.ID); err == nil {
 			view.LastFailureCause = cause
+		}
+	}
+	if lease.RevocationStatus == string(store.DynamicSecretRevocationPending) {
+		if progress, err := a.store.DynamicLeaseRevocationProgressOf(r.Context(), tenantID, lease.ID); err == nil && progress.NextAttemptAt != nil {
+			view.RevocationAttempts, view.RevocationLastCause, view.RevocationNextAttemptAt = progress.Attempts, progress.LastCause, progress.NextAttemptAt
 		}
 	}
 	a.writeJSON(w, http.StatusOK, view)

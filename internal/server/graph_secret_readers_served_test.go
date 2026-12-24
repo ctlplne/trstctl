@@ -34,7 +34,7 @@ func TestServedGraphShowsWhoMayReadSecretsG1L4(t *testing.T) {
 			t.Fatalf("%s %s: HTTP %d %s, want %d", method, path, status, raw, want)
 		}
 	}
-	call(http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "g1l4", "environments": []any{
+	call(http.MethodPost, "/api/v1/secrets/projects", map[string]any{"admins": []string{"g1l4-admin"}, "slug": "g1l4", "environments": []any{
 		map[string]any{"slug": "dev"}, map[string]any{"slug": "prod", "restricted": true},
 	}}, http.StatusCreated)
 	call(http.MethodPut, "/api/v1/secrets/projects/g1l4/members/g1l4-member", map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)

@@ -4356,7 +4356,7 @@ describe("secrets surface", () => {
         expect.any(String),
       ),
     );
-    expect(await screen.findByText("SHARE-TOKEN-1")).toBeInTheDocument();
+    expect(await screen.findByText(/\/secrets\/sharing#share=SHARE-TOKEN-1$/)).toBeInTheDocument();
     expect(screen.queryByText("share-this-once")).not.toBeInTheDocument();
 
     const redeemForm = within(screen.getByRole("form", { name: "Redeem one-time share" }));
@@ -4417,7 +4417,7 @@ describe("secrets surface", () => {
       ttl_seconds: 300,
       preview_fingerprint: "sha256:reviewed-share",
     });
-    expect(await screen.findByText("SHARE-TOKEN-RECOVERED")).toBeInTheDocument();
+    expect(await screen.findByText(/\/secrets\/sharing#share=SHARE-TOKEN-RECOVERED$/)).toBeInTheDocument();
     expect(screen.queryByText("recover-this-without-leaking")).not.toBeInTheDocument();
     expect(screen.getByText("Secret-change approvals")).toBeInTheDocument();
     expect(localStorage.length).toBe(0);

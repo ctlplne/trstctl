@@ -60,6 +60,20 @@ func grantedApprovalBlocksReplacement(active []store.OperationApprovalRequest, r
 	return "", false
 }
 
+// approvalCommandSurface is the surface a command came in on ("native", "vault",
+// "rotation", "static-rotation"), or empty for a request that names none. A
+// newer request supersedes an older one only for the same kind of command: a
+// person's change to a secret and a rotation of it are different commands, each
+// with its own request, and one does not end the other.
+func approvalCommandSurface(refs []string) string {
+	for _, ref := range refs {
+		if surface, ok := strings.CutPrefix(ref, "surface:"); ok {
+			return surface
+		}
+	}
+	return ""
+}
+
 // evidenceWithoutKey is the sorted evidence of a command without the digest of its key.
 func evidenceWithoutKey(refs []string) []string {
 	out := make([]string, 0, len(refs))
@@ -111,8 +125,9 @@ type OperationApprovalDecision struct {
 
 // EnsureOperationApprovalRequest returns the one event-sourced request for an
 // exact intent. It never creates authority from a reviewer decision. An earlier
-// live request over the same requester/resource/action is superseded before the
-// replacement becomes visible, so two digests cannot authorize concurrently.
+// live request over the same requester/resource/action and kind of command is
+// superseded before the replacement becomes visible, so two digests cannot
+// authorize concurrently. Requests of different kinds of command wait side by side.
 func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenantID string, intent OperationApprovalIntent) (store.OperationApprovalRequest, error) {
 	intent = canonicalApprovalIntent(intent)
 	if strings.TrimSpace(tenantID) == "" || intent.ResourceKind == "" || intent.ResourceID == "" ||
@@ -186,7 +201,7 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 			}
 		}
 		for _, current := range active {
-			if current.ID == requestID {
+			if current.ID == requestID || approvalCommandSurface(current.EvidenceRefs) != approvalCommandSurface(intent.EvidenceRefs) {
 				continue
 			}
 			if err := o.changeOperationApprovalStatusTx(ctx, tx, tenantID, current,
