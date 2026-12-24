@@ -59,11 +59,7 @@ func (o *Orchestrator) RecordEndpointContainmentFailure(ctx context.Context,
 		if err := o.proj.ApplyTx(ctx, tx, retained); err != nil {
 			return err
 		}
-		entry, err := endpointContainmentFailureAlertEntry(tenantID, pl)
-		if err != nil {
-			return err
-		}
-		_, err = o.outbox.EnqueueIfAbsent(ctx, tx, entry)
+		_, err = o.enqueueContainmentFailureAlert(ctx, tx, tenantID, eventID, pl)
 		return err
 	})
 	if err != nil {
@@ -72,6 +68,34 @@ func (o *Orchestrator) RecordEndpointContainmentFailure(ctx context.Context,
 	r.TenantID, r.EventSequence = tenantID, retained.Sequence
 	r.CreatedAt, r.UpdatedAt = retained.Time, retained.Time
 	return r, nil
+}
+
+// enqueueContainmentFailureAlert queues the alert of one failed try and reports whether it was new.
+// The tries of one containment share a receipt. The first raises its alert under the receipt's key;
+// a later one that ends differently is another message and takes the key of its own event. Were it
+// refused as a conflict, the host's report would never be taken, and the agent, which repeats a
+// report until it is, would do no other work.
+func (o *Orchestrator) enqueueContainmentFailureAlert(ctx context.Context, tx pgx.Tx, tenantID, eventID string,
+	pl projections.ConnectorDeliveryRecorded) (bool, error) {
+	entry, err := endpointContainmentFailureAlertEntry(tenantID, pl)
+	if err != nil {
+		return false, err
+	}
+	inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, entry)
+	var taken *OutboxCommandConflictError
+	if !errors.As(err, &taken) {
+		return inserted, err
+	}
+	var alert notify.Alert
+	if err := json.Unmarshal(entry.Payload, &alert); err != nil {
+		return false, err
+	}
+	entry.IdempotencyKey += ":" + eventID
+	alert.OperationID = entry.IdempotencyKey
+	if entry.Payload, err = json.Marshal(alert); err != nil {
+		return false, err
+	}
+	return o.outbox.EnqueueIfAbsent(ctx, tx, entry)
 }
 
 func endpointContainmentFailureAlertEntry(tenantID string, pl projections.ConnectorDeliveryRecorded) (Entry, error) {
@@ -107,14 +131,10 @@ func (o *Orchestrator) reconcileEndpointContainmentFailureAlert(ctx context.Cont
 	if pl.Destination != DestinationEndpointContainment || !containmentNeedsAlert(pl.Status) {
 		return 0, nil
 	}
-	entry, err := endpointContainmentFailureAlertEntry(ev.TenantID, pl)
-	if err != nil {
-		return 0, err
-	}
 	var inserted bool
-	err = o.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
+	err := o.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
 		var err error
-		inserted, err = o.outbox.EnqueueIfAbsent(ctx, tx, entry)
+		inserted, err = o.enqueueContainmentFailureAlert(ctx, tx, ev.TenantID, ev.ID, pl)
 		return err
 	})
 	if inserted {

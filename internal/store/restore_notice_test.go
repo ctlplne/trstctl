@@ -114,6 +114,10 @@ func TestRestoringTheSameBackupAgainOpensTheNoticeAgain(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
 	seedTenant(t, s, noticeTenantA)
+	// A restore leaves a notice for every organization of the deployment.
+	if _, err := s.SystemPool().Exec(ctx, `INSERT INTO tenants (tenant_id, name) VALUES ($1, 'restored') ON CONFLICT DO NOTHING`, noticeTenantA); err != nil {
+		t.Fatal(err)
+	}
 	cut := time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC)
 	restore := func() {
 		t.Helper()

@@ -277,6 +277,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Hosts and agents
 
+- A key-compromise response that is tried again no longer blocks the host's agent. When the second try to stop a listener ended
+  differently from the first, the control plane refused the host's report for good, the agent repeated it and did no other work,
+  and the server got no replacement.
 - An agent whose certificate has ended comes back. When a host was off for more than a
   day, its agent was lost for good: it could not renew the certificate, it ignored a new
   token, and its name could not be used again. **Enroll again** on the Agents page now
