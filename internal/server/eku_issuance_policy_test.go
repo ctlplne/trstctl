@@ -167,8 +167,9 @@ func TestPlatformTimeStampingIsRefusedByTheProfileDecisionCR052(t *testing.T) {
 }
 
 // A platform timeStamping refusal on the lifecycle path is a definite
-// no-effect profile refusal: it never counts toward the tenant's issuance
-// circuit, so the tenant's next ordinary issuance goes through at once.
+// no-effect profile refusal: the request hears it at once and queues nothing, so it
+// never counts toward the tenant's issuance circuit, and the tenant's next ordinary
+// issuance goes through at once.
 func TestServedPlatformTimeStampingRefusalLeavesTheIssuanceCircuitClosedCR052(t *testing.T) {
 	ctx := context.Background()
 	h := newOperatingServedHarness(t, config.Protocols{})
@@ -191,7 +192,7 @@ func TestServedPlatformTimeStampingRefusalLeavesTheIssuanceCircuitClosedCR052(t 
 	if err := json.Unmarshal(body, &owner); err != nil {
 		t.Fatal(err)
 	}
-	issue := func(profileName, name string) bool {
+	issue := func(profileName, name string) (issued bool, status int, answer string) {
 		t.Helper()
 		code, body := secretsReq(t, h, http.MethodPost, "/api/v1/identities", tok, map[string]any{
 			"owner_id": owner.ID, "kind": "x509", "name": name, "attributes": map[string]any{"profile": profileName},
@@ -206,7 +207,7 @@ func TestServedPlatformTimeStampingRefusalLeavesTheIssuanceCircuitClosedCR052(t 
 			t.Fatal(err)
 		}
 		csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: ekuCSR(t, name)})
-		_, _ = secretsReq(t, h, http.MethodPost, "/api/v1/identities/"+ident.ID+"/transitions", tok, map[string]any{
+		code, body = secretsReq(t, h, http.MethodPost, "/api/v1/identities/"+ident.ID+"/transitions", tok, map[string]any{
 			"to": "issued", "reason": "cr052", "subject_csr_pem": string(csrPEM),
 		})
 		drainCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -218,14 +219,15 @@ func TestServedPlatformTimeStampingRefusalLeavesTheIssuanceCircuitClosedCR052(t 
 		}
 		for _, c := range certs {
 			if info, err := certinfo.Inspect(c.CertificateDER); err == nil && info.CommonName == name {
-				return true
+				return true, code, string(body)
 			}
 		}
-		return false
+		return false, code, string(body)
 	}
 	for i := 0; i < 3; i++ {
-		if issue("cr052-circuit-stamp", fmt.Sprintf("stamp%d.corp.cr052.test", i)) {
-			t.Fatal("the platform issuing CA issued a timeStamping leaf")
+		issued, code, answer := issue("cr052-circuit-stamp", fmt.Sprintf("stamp%d.corp.cr052.test", i))
+		if issued || code != http.StatusConflict || !strings.Contains(answer, `"code":"profile_refused"`) {
+			t.Fatalf("a timeStamping leaf of the platform issuing CA: issued=%t, answer %d %s; want 409 with the profile's refusal", issued, code, answer)
 		}
 	}
 	for _, c := range h.srv.outbox.CircuitStates() {
@@ -233,22 +235,17 @@ func TestServedPlatformTimeStampingRefusalLeavesTheIssuanceCircuitClosedCR052(t 
 			t.Fatalf("refused timeStamping issuances counted toward circuit %s: state %v, %d failures (%s)", c.Destination, c.State, c.Failures, c.LastError)
 		}
 	}
-	// B4-03: each refused job ended on its first attempt with the profile
-	// refusal recorded, rather than spending its retry budget.
-	var ended, retried int
+	var jobs int
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT
-		    count(*) FILTER (WHERE status = 'failed' AND last_error = 'certificate_profile_refused' AND attempts = 1),
-		    count(*) FILTER (WHERE status <> 'failed' OR attempts <> 1)
-		  FROM outbox WHERE tenant_id = $1 AND destination = 'ca.issue'`, h.tenant).Scan(&ended, &retried)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = 'ca.issue'`, h.tenant).Scan(&jobs)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ended != 3 || retried != 0 {
-		t.Fatalf("refused issuance jobs: %d ended at once, %d still retrying; want 3 and 0", ended, retried)
+	if jobs != 0 {
+		t.Fatalf("the refused requests queued %d issuance jobs, want none", jobs)
 	}
-	if !issue("cr052-circuit-empty", "ordinary.corp.cr052.test") {
-		t.Fatal("the tenant's next ordinary issuance was held back")
+	if issued, code, answer := issue("cr052-circuit-empty", "ordinary.corp.cr052.test"); !issued {
+		t.Fatalf("the tenant's next ordinary issuance was held back: %d %s", code, answer)
 	}
 }
 

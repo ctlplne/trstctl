@@ -64,7 +64,7 @@ func (e *Engine) readCertificates(ctx context.Context, tenant string, eq map[Fie
 		if byOwner && row.Columns["owner_id"] != wantOwner {
 			continue
 		}
-		if bySerial && c.Serial != wantSerial {
+		if bySerial && store.StoredSerial(c.Serial) != store.StoredSerial(wantSerial) {
 			continue
 		}
 		if !add(row) {

@@ -19,3 +19,13 @@ func DisplaySerial(serial string) string {
 	}
 	return strings.ToLower("0" + serial)
 }
+
+// StoredSerial writes a serial that somebody copied from trstctl, openssl or a browser the
+// way the store keeps it: lower-case hex without separators and leading zeros.
+func StoredSerial(serial string) string {
+	digits := strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(serial))
+	if stripped := strings.TrimLeft(digits, "0"); stripped != "" || digits == "" {
+		return stripped
+	}
+	return "0"
+}

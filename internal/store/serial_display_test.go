@@ -18,3 +18,13 @@ func TestDisplaySerialKeepsWholeBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredSerialFindsWhatPeopleCopy(t *testing.T) {
+	for in, want := range map[string]string{
+		"0a1b2c": "a1b2c", "0A:1B:2C": "a1b2c", "a1b2c": "a1b2c", "00": "0", "": "",
+	} {
+		if got := StoredSerial(in); got != want {
+			t.Errorf("StoredSerial(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

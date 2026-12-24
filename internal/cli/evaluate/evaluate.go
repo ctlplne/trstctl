@@ -626,7 +626,7 @@ func (j *journey) awaitIssuance(ctx context.Context, key, what string) (certific
 				return false, errors.New("the issuance result carries no certificate")
 			}
 			info, err := certinfo.Inspect(chain[0])
-			if err != nil || result.Certificate.ID == "" || info.SHA256Fingerprint != result.Certificate.Fingerprint || info.SerialNumber != result.Certificate.Serial {
+			if err != nil || result.Certificate.ID == "" || info.SHA256Fingerprint != result.Certificate.Fingerprint || !sameSerial(info.SerialNumber, result.Certificate.Serial) {
 				return false, errors.New("the signed certificate does not match the recorded issuance")
 			}
 			cert = certificate{ID: result.Certificate.ID, Fingerprint: result.Certificate.Fingerprint, KeyOrigin: result.Certificate.KeyOrigin,
@@ -1005,11 +1005,17 @@ func firstNonEmpty(values ...string) string {
 // ocspClockSkew is how far a responder's clock may differ from this one.
 const ocspClockSkew = 5 * time.Minute
 
+// sameSerial compares two serial numbers in hex. The server's answers have whole bytes, as
+// openssl prints them, so one serial in sixteen starts with a zero that a parsed certificate lacks.
+func sameSerial(a, b string) bool {
+	return strings.EqualFold(strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0"))
+}
+
 // checkOCSPAnswerAbout requires a verified OCSP answer to be about the queried
 // certificate and to be current. A signed answer from the right CA about another
 // serial, or a stale one, must not be recorded as an observation (N0128).
 func checkOCSPAnswerAbout(status crypto.OCSPStatusInfo, leafSerial string, now time.Time) error {
-	if !strings.EqualFold(strings.TrimLeft(status.Serial, "0"), strings.TrimLeft(leafSerial, "0")) {
+	if !sameSerial(status.Serial, leafSerial) {
 		return errors.New("the OCSP answer is about a different certificate serial than the one asked about")
 	}
 	if status.ThisUpdate.IsZero() || status.ThisUpdate.After(now.Add(ocspClockSkew)) {

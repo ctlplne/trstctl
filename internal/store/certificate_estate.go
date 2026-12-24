@@ -71,12 +71,13 @@ const managedServedSQL = `managed AS MATERIALIZED (
 // renews is such when its client has not renewed it, see clientRenewalSQL. Any other has
 // expired, its renewal failed, or nothing renews it and it ends within 30 days. A shorter life
 // than 90 days leaves a person its last third, so a certificate that was just issued for 30
-// days is no work yet. now is the position of the time among the parameters.
+// days is no work yet. One whose end nobody recorded has no date to act by. now is the
+// position of the time among the parameters.
 func certificateNeedsActionSQL(now int) string {
-	return fmt.Sprintf(`(CASE WHEN %[2]s AND %[3]s THEN late.id IS NOT NULL
+	return fmt.Sprintf(`coalesce(CASE WHEN %[2]s AND %[3]s THEN late.id IS NOT NULL
 	  ELSE c.not_after < $%[1]d::timestamptz OR coalesce(served.failed, false)
 	       OR (served.fingerprint IS NULL AND c.not_after < $%[1]d::timestamptz
-	           + CASE WHEN %[3]s THEN least(interval '30 days', (c.not_after - %[4]s) / 3) ELSE interval '30 days' END) END)`,
+	           + CASE WHEN %[3]s THEN least(interval '30 days', (c.not_after - %[4]s) / 3) ELSE interval '30 days' END) END, false)`,
 		now, clientRenewedSQL, certificateMeasured("c"), certificateBegan("c"))
 }
 

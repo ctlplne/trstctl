@@ -316,6 +316,22 @@ func (g MutationGate) checkWithApprovalScope(ctx context.Context, p authz.Princi
 	return g.checkWithApprovalScopeAttrs(ctx, p, tenantID, identityID, to, resource, intent, target, nil)
 }
 
+// separationRefusal is the RA separation check: certs:issue is required to issue and
+// certs:revoke (which certs:issue includes) to revoke. The requester scope (certs:request) is
+// deliberately insufficient — a requester cannot self-issue (SEC-002, RED-004).
+func separationRefusal(p authz.Principal, to orchestrator.State, target authz.Scope) *gateError {
+	action, privileged, ok := privilegedActionFor(to)
+	if !ok || !privileged {
+		return nil
+	}
+	required := privilegedPermission(action)
+	if p.Can(required, target) {
+		return nil
+	}
+	return &gateError{status: http.StatusForbidden,
+		detail: "forbidden: a privileged " + string(action) + " requires the " + string(required) + " authority (the requester scope cannot self-issue)"}
+}
+
 func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, resource map[string]string, intent *ApprovalIntent, target authz.Scope, attrs map[string]any) (*ApprovalAuthority, error) {
 	action, privileged, ok := privilegedActionFor(to)
 	if !ok {
@@ -326,13 +342,9 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 
 	permission := permissionForPolicyAction(action)
 
-	// (1) RA separation: certs:issue is required to issue and certs:revoke
-	// (which certs:issue includes) to revoke. The requester scope
-	// (certs:request) is deliberately insufficient — a requester cannot
-	// self-issue (SEC-002, RED-004).
-	if required := privilegedPermission(action); privileged && !p.Can(required, target) {
-		return nil, &gateError{status: http.StatusForbidden,
-			detail: "forbidden: a privileged " + string(action) + " requires the " + string(required) + " authority (the requester scope cannot self-issue)"}
+	// (1) RA separation.
+	if refusal := separationRefusal(p, to, target); refusal != nil {
+		return nil, refusal
 	}
 
 	// (2) ABAC deny overlay. RBAC has allowed the principal; ABAC can only narrow

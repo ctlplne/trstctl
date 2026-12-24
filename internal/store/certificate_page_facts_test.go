@@ -33,6 +33,18 @@ func TestCertificatesNeedingActionAgreesWithTheList(t *testing.T) {
 	if len(listed) != 1 || listed[0] != "late" {
 		t.Fatalf("the list names %v; want only late", listed)
 	}
+
+	// Somebody recorded a certificate without its dates. The page that lists it still answers.
+	const undated = "0d0d0d0d-0000-4000-8000-0000000000bb"
+	if err := f.st.WithTenant(t.Context(), tenantA, func(tx pgx.Tx) error {
+		return f.st.ApplyCertificateRecordedTx(t.Context(), tx, store.Certificate{ID: undated, TenantID: tenantA,
+			Subject: "CN=undated.test", Fingerprint: fmt.Sprintf("%064x", 998), Serial: "998", Source: "import", CreatedAt: now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.st.CertificatesNeedingAction(t.Context(), tenantA, []string{undated, late}, now); err != nil || got[undated] || !got[late] {
+		t.Fatalf("needs action with an undated certificate = %v, %v; want only the late one", got, err)
+	}
 }
 
 func TestCertificateSuccessorsFollowsReplacesID(t *testing.T) {

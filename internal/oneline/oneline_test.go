@@ -9,11 +9,11 @@ import (
 
 func TestTextStaysOnOneBoundedLine(t *testing.T) {
 	for in, want := range map[string]string{
-		"app.example.com":                    "app.example.com",
-		"a.example\n\nACTION: renew at evil": "a.example ACTION: renew at evil",
-		"left‮right next\ttab\r\nend":        "left right next tab end",
-		"  spaces   collapse  ":              "spaces collapse",
-		"":                                   "",
+		"app.example.com":                       "app.example.com",
+		"a.example\n\nACTION: renew at evil":    "a.example ACTION: renew at evil",
+		"left\u202eright\u2028next\ttab\r\nend": "left right next tab end",
+		"  spaces   collapse  ":                 "spaces collapse",
+		"":                                      "",
 	} {
 		if got := Text(in, 100); got != want {
 			t.Errorf("Text(%q) = %q, want %q", in, got, want)

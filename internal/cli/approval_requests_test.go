@@ -291,7 +291,7 @@ func TestApprovalMemoryForgetsAKeyWhoseRequestWasWithdrawn(t *testing.T) {
 	if !strings.Contains(stderr, "ended") || strings.Contains(stderr, "second person must approve") {
 		t.Fatalf("stderr = %q; want the hint that the request ended", stderr)
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "approval-keys.json")); err == nil && strings.Contains(string(raw), "key") {
+	if raw, err := os.ReadFile(filepath.Join(dir, "approval-keys.json")); err == nil && strings.Contains(string(raw), "key") { // #nosec G304 -- the test's own temp directory (CWE-22)
 		t.Fatalf("the key of the withdrawn request is still remembered: %s", raw)
 	}
 }

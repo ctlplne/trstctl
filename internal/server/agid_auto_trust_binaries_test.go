@@ -269,7 +269,7 @@ func TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a changed verdict key was accepted\n%s", output)
 	}
-	for _, want := range []string{"bound to another authority", "from a backup of the signer key store", "What replicas share"} {
+	for _, want := range []string{"bound to another authority", "put it back from the full backup that holds it", "or from a replica that runs"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("refusal does not say %q\n%s", want, output)
 		}

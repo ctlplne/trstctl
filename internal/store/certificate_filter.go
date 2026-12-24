@@ -128,7 +128,8 @@ func (f CertificateFilter) predicates(tenantID string) (string, []any, error) {
 		b.WriteString(" AND owner_id IS NULL")
 	}
 	if f.Serial != "" {
-		add("lower(serial) = lower($%d)", f.Serial)
+		// Another source can have written its separators and leading zeros with it.
+		add("coalesce(nullif(ltrim(replace(lower(serial), ':', ''), '0'), ''), '0') = $%d", StoredSerial(f.Serial))
 	}
 	if f.Fingerprint != "" {
 		add("lower(fingerprint) = lower($%d)", f.Fingerprint)

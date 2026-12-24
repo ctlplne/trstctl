@@ -18,7 +18,7 @@ func TestSecretRotationAndPromotionProjectWithTheDeploymentProjector(t *testing.
 	for _, file := range []string{
 		"secrets_static_rotation.go", "secrets_static_reference.go", "service_account_prepared_rotation.go", "secret_promotion.go",
 	} {
-		source, err := os.ReadFile(file)
+		source, err := os.ReadFile(file) // #nosec G304 -- this package's own source files (CWE-22)
 		if err != nil {
 			t.Fatal(err)
 		}

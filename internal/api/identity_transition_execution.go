@@ -129,6 +129,11 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 		selected = plan.SelectedRenewal
 		req.reviewedIdentity = &identity
 	}
+	// Whether the caller may do this at all comes before what the certificate profile and
+	// the CA say about it.
+	if refusal := separationRefusal(principal, state, authz.Scope{TenantID: tenantID}); refusal != nil {
+		return 0, nil, errStatus(refusal.status, refusal.detail)
+	}
 	var profileReq orchestrator.ProfileApprovalRequirement
 	if (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) && a.orch != nil {
 		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
