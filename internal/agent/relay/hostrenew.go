@@ -115,11 +115,11 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 	}
-	// Go's TLS client cannot authenticate a pure ML-DSA server leaf. Require
+	// Go's TLS client cannot authenticate a server leaf with an ML-DSA key. Require
 	// the operator-pinned native probe before taking custody of the predecessor
 	// or changing the listener; otherwise a real successful deploy is reported
 	// as failed and the original files may already have been replaced.
-	if intent.PQCRunID != "" && strings.HasPrefix(intent.SubjectKeyAlgorithm, "ML-DSA-") && profile.TLSProbeOpenSSL == "" {
+	if (intent.PQCRunID != "" || intent.VerifyAddress != "") && postQuantumSubject(intent) && profile.TLSProbeOpenSSL == "" {
 		report(ctx, ch, job, OutcomeFailed, transport.RenewRefusedNoPQCProbe)
 		return false
 	}
@@ -449,6 +449,12 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	return outcome != OutcomeFailed
 }
 
+// postQuantumSubject reports whether the job asks for an ML-DSA key, alone or in a composite.
+func postQuantumSubject(intent DeployIntent) bool {
+	algorithm := strings.TrimSpace(intent.SubjectKeyAlgorithm)
+	return strings.HasPrefix(algorithm, "ML-DSA-") || crypto.IsComposite(crypto.Algorithm(algorithm))
+}
+
 // expiredCertificate reports whether the leaf's validity has ended, and when. A
 // leaf that cannot be read is left to the checks that install and verify it.
 func expiredCertificate(certPEM []byte, now time.Time) (time.Time, bool) {
@@ -541,7 +547,10 @@ func hostInstallFailurePhrase(err error) string {
 	// Apache and HAProxy say "not reloading" when validation failed.
 	// A path or a preflight message can also contain the word "reload".
 	message := err.Error()
+	var material *hostMaterialError
 	switch {
+	case errors.As(err, &material):
+		return transport.RenewInstallRefusedMaterial
 	case errors.Is(err, connector.ErrDenied):
 		return transport.RenewInstallRefusedWrite
 	case strings.Contains(message, "nginx: configuration test failed, not reloading:"),

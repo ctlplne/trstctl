@@ -27,6 +27,7 @@ type renewalFleet struct {
 	t     *testing.T
 	st    *store.Store
 	n     int
+	seq   uint64            // the sequence of the last report of the cluster
 	ids   map[string]string // label to certificate id
 	clock time.Time         // the time of the next recording event
 }
@@ -89,12 +90,12 @@ func (f *renewalFleet) add(c renewalCert) string {
 // reportFromCluster projects that the cluster holds the certificate for one of its objects.
 func (f *renewalFleet) reportFromCluster(tenant, fingerprint, request, object string) {
 	f.t.Helper()
-	f.n++
+	f.seq++
 	if err := f.st.WithTenant(f.t.Context(), tenant, func(tx pgx.Tx) error {
 		return f.st.ApplyKubernetesCertificateProvenanceTx(f.t.Context(), tx, store.KubernetesCertificateProvenance{
 			TenantID: tenant, ClusterID: renewalCluster, Namespace: "default", RequestName: "request-" + request,
 			RequestUID: "uid-" + request, CertificateName: object, CertificateUID: object, Fingerprint: fingerprint,
-			ControllerID: "0c0c0c0c-0000-4000-8000-00000000c001", ReportID: "0c0c0c0c-0000-4000-8000-00000000c002", ObservedAt: f.clock, EventSequence: uint64(f.n),
+			ControllerID: "0c0c0c0c-0000-4000-8000-00000000c001", ReportID: "0c0c0c0c-0000-4000-8000-00000000c002", ObservedAt: f.clock, EventSequence: f.seq,
 		})
 	}); err != nil {
 		f.t.Fatal(err)
@@ -106,7 +107,7 @@ func (f *renewalFleet) reportFromCluster(tenant, fingerprint, request, object st
 // projected with reportFromCluster.
 func (f *renewalFleet) reconcile(at time.Time, complete bool, objects ...string) {
 	f.t.Helper()
-	f.n++
+	f.seq++
 	failure := ""
 	if !complete {
 		failure = "not_reconciled"
@@ -120,7 +121,7 @@ func (f *renewalFleet) reconcile(at time.Time, complete bool, objects ...string)
 		return f.st.ApplyKubernetesControllerPostureTx(f.t.Context(), tx, store.KubernetesControllerPosture{
 			TenantID: tenantA, ControllerID: "0c0c0c0c-0000-4000-8000-00000000c001", ClusterID: renewalCluster,
 			Capability: store.KubernetesPostureCertManagerRequests, ReportID: "0c0c0c0c-0000-4000-8000-00000000c003",
-			ReconcileComplete: complete, FailureCode: failure, ReconcileIntervalSeconds: 60, Resources: resources, ReportedAt: at, EventSequence: uint64(f.n),
+			ReconcileComplete: complete, FailureCode: failure, ReconcileIntervalSeconds: 60, Resources: resources, ReportedAt: at, EventSequence: f.seq,
 		})
 	}); err != nil {
 		f.t.Fatal(err)
@@ -350,9 +351,9 @@ func TestCertificateOfADeletedKubernetesObjectIsNotLate(t *testing.T) {
 func TestKubernetesObjectSupersedesWhatIsRecordedAfterItsReport(t *testing.T) {
 	f := newRenewalFleet(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	// The next two certificates get the fingerprints 3 and 4.
-	f.reportFromCluster(tenantA, fmt.Sprintf("%064x", 3), "older", "object-app")
-	f.reportFromCluster(tenantA, fmt.Sprintf("%064x", 4), "newer", "object-app")
+	// The next two certificates get the fingerprints 1 and 2.
+	f.reportFromCluster(tenantA, fmt.Sprintf("%064x", 1), "older", "object-app")
+	f.reportFromCluster(tenantA, fmt.Sprintf("%064x", 2), "newer", "object-app")
 	f.add(renewalCert{label: "older", name: "app.example.test", source: "discovery:network", start: now.Add(-40 * time.Hour)})
 	f.wantStatus("older", "active")
 	f.add(renewalCert{label: "newer", name: "app.example.test", source: "discovery:network", start: now.Add(-10 * time.Hour)})

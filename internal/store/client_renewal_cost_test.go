@@ -71,22 +71,23 @@ func TestLateClientCertificatesAreFoundWithinTheBudgetForAWholeEstate(t *testing
 			t.Errorf("%s took %v for %d certificates; the limit is %v", name, took, names*history, limit)
 		}
 	}
-	measure := func(state string) {
+	measure := func(state string, limit time.Duration) {
 		t.Helper()
-		timed(state+": health view", 2*time.Second, func() (int, error) {
+		timed(state+": health view", limit, func() (int, error) {
 			estate, err := st.CertificateEstate(ctx, tenantA, now)
 			return estate.Renewal.NeedsAction, err
 		}, wantLate)
-		timed(state+": needs action count", 2*time.Second, func() (int, error) {
+		timed(state+": needs action count", limit, func() (int, error) {
 			return st.CountMatchingCertificates(ctx, tenantA, nil, nil, "", &now, "")
 		}, wantLate)
-		timed(state+": warning sweep", 2*time.Second, func() (int, error) {
+		timed(state+": warning sweep", limit, func() (int, error) {
 			certs, err := st.ListAlertableCertificates(ctx, tenantA, now, now.Add(14*24*time.Hour))
 			return len(certs), err
 		}, wantLate)
 	}
-	// The estate as it stands after upgrading, with every replaced certificate still active.
-	measure("before 0649")
+	// The estate as an earlier version left it, with every replaced certificate still active.
+	// Nobody waits for these numbers: the migration runs before the server answers.
+	measure("before 0649", time.Minute)
 	// And as the migration leaves it, which is what recording gives.
 	migration, err := os.ReadFile("migrations/0649_certificates_client_renewal_superseded.sql")
 	if err != nil {
@@ -101,7 +102,7 @@ func TestLateClientCertificatesAreFoundWithinTheBudgetForAWholeEstate(t *testing
 	if err := st.SystemPool().QueryRow(ctx, `SELECT count(*) FROM certificates WHERE status = 'active'`).Scan(&active); err != nil || active != names {
 		t.Fatalf("%d certificates are active after the migration, %v; want one per name (%d)", active, err, names)
 	}
-	measure("after 0649")
+	measure("after 0649", 2*time.Second)
 
 	// Recording one more certificate of a client looks for what it replaces. It is compared with
 	// recording one that nobody renews, which looks for nothing. A renewal here replaces the

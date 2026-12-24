@@ -39,6 +39,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   than 90 days, no longer from the moment it is issued.
 - The inventory records every name of a certificate that an external authority signed, also IP
   addresses, mail addresses and URIs, so a search for an address finds it.
+- Host agents install ML-DSA certificates again. In 0.7.5 the check before an installation does not know
+  the keys that the agent makes for them, and the deployment ends with "Installation failed".
+- An installation that the agent refuses before it changes a file says why: which part of the
+  certificate or key it could not accept, and that nothing was changed on the host.
 - A refused issuer token no longer fails silently on Kubernetes. When the control plane answers
   the controller's token with 401 or 403, the `ClusterIssuer` or `Issuer` is `Ready=False` with
   reason `TokenRefused` and a message that names the Secret and the command that makes a new

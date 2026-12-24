@@ -288,7 +288,7 @@ func discoveryKubernetesDeliveryStage(detail string) string {
 		_, detail, _ = strings.Cut(detail, "; delivery is not confirmed: ")
 	}
 	switch detail {
-	case transport.RenewInstallFailed, transport.RenewInstallRefusedWrite, transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload,
+	case transport.RenewInstallFailed, transport.RenewInstallRefusedMaterial, transport.RenewInstallRefusedWrite, transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload,
 		k8stls.SigningValidityRefused, k8stls.SigningResultUnavailable, transport.RenewRefusedNoPQCProbe:
 		return detail
 	default:

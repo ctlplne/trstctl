@@ -3,12 +3,14 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/pem"
 	"math/big"
 	"runtime"
@@ -149,5 +151,71 @@ func TestInspectPrivateKeyNamesEverySizeAndRatesWeakKeys(t *testing.T) {
 	}
 	if info := inspect(soundEC); len(info.WeakReasons) != 0 {
 		t.Fatalf("a random P-384 key was rated weak: %+v", info)
+	}
+}
+
+// ML-DSA keys come in the three forms of RFC 9881, and OpenSSL writes the seed together with the
+// expanded key. Each names the same public key; a damaged or mixed one names none.
+func TestInspectPrivateKeyReadsPostQuantumKeys(t *testing.T) {
+	for _, algorithm := range []Algorithm{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"} {
+		oid := mldsaX509OIDs[algorithm]
+		seed, other := bytes.Repeat([]byte{7}, compositeSeedSize), bytes.Repeat([]byte{8}, compositeSeedSize)
+		scheme, _ := mldsaScheme(algorithm)
+		public, private := scheme.DeriveKey(seed)
+		expanded, err := private.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		publicBytes, err := public.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spki, err := MarshalOpaqueSubjectPublicKeyInfo(oid.String(), publicBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkcs8 := func(choice any) []byte {
+			t.Helper()
+			raw, err := asn1.Marshal(choice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			der, err := MarshalOpaquePKCS8(oid.String(), raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return der
+		}
+		type both struct{ Seed, Expanded []byte }
+		for form, der := range map[string][]byte{
+			"seed":     pkcs8(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, Bytes: seed}),
+			"expanded": pkcs8(expanded),
+			"both":     pkcs8(both{seed, expanded}),
+		} {
+			info, err := InspectPrivateKey(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+			if err != nil || info.Algorithm != algorithm || info.FingerprintSHA256 != SHA256Hex(spki) {
+				t.Errorf("%s in the form %q: %+v, %v", algorithm, form, info, err)
+			}
+			if _, err := InspectPrivateKey(der[:len(der)-1]); err == nil {
+				t.Errorf("%s in the form %q is accepted without its last byte", algorithm, form)
+			}
+		}
+		if _, err := InspectPrivateKey(pkcs8(both{other, expanded})); err == nil {
+			t.Errorf("%s: a seed is accepted with the expanded key of another", algorithm)
+		}
+	}
+	composite, err := CompositePKCS8(CompositeMLDSA65Ed25519, bytes.Repeat([]byte{9}, 2*compositeSeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := InspectPrivateKey(composite); err != nil || info.Algorithm != CompositeMLDSA65Ed25519 || info.FingerprintSHA256 == "" {
+		t.Errorf("composite key: %+v, %v", info, err)
+	}
+	unknown, err := MarshalOpaquePKCS8("1.3.6.1.4.1.99999.1", []byte("some key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectPrivateKey(unknown); err == nil {
+		t.Error("a key of an unknown algorithm is accepted")
 	}
 }

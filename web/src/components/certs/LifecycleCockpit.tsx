@@ -673,7 +673,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         </div>
         <ScrollableTableRegion label={t("certificateCockpit.queue.title")} className="rounded-none border-0">
           <table id="certificate-action-queue" aria-label={t("certificateCockpit.queue.title")} className="w-full min-w-272 text-left text-sm">
-            <thead className="bg-muted/50 text-caption text-muted-foreground">
+            <thead className="bg-muted text-caption text-muted-foreground">
               <tr>
                 <th className="px-4 py-2 font-medium" scope="col">
                   {t("search.kind.certificate")}
@@ -693,7 +693,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                 <th className="px-3 py-2 font-medium" scope="col">
                   {t("certificateCockpit.queue.reason")}
                 </th>
-                <th className="sticky end-0 bg-muted px-4 py-2 font-medium" scope="col">
+                <th className="sticky end-0 border-s border-border bg-muted px-4 py-2 font-medium" scope="col">
                   {t("pageHeader.operate")}
                 </th>
               </tr>
@@ -722,7 +722,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                     )}
                   </td>
                   <td className="max-w-sm px-3 py-3 text-muted-foreground">{row.reason}</td>
-                  <td className="sticky end-0 bg-card px-4 py-3">
+                  <td className="sticky end-0 border-s border-border bg-card px-4 py-3">
                     <Link to={row.actionTo} className="font-semibold text-brand-accent hover:underline">
                       {row.actionLabel}
                     </Link>

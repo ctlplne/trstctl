@@ -269,6 +269,7 @@ const RenewRefusedNoPQCProbe = "PQC host migration requires tls_probe_openssl in
 // underlying error; these receipts carry only the step.
 const (
 	RenewInstallFailed           = "a certificate was issued for this host but could not be installed"
+	RenewInstallRefusedMaterial  = "a certificate was issued for this host, but its agent refused the certificate or the key before it changed a file; the agent's log names the reason"
 	RenewInstallRefusedWrite     = "a certificate was issued for this host but the host sandbox refused writing it to the target's paths"
 	RenewInstallFailedConfigTest = "a certificate was issued for this host but the connector's configuration test refused it"
 	RenewInstallFailedReload     = "a certificate was issued for this host but the reload action failed"

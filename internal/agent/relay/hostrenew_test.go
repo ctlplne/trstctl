@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
 )
 
@@ -395,18 +396,21 @@ func TestEveryHostRenewalConnectorHasCompleteTruthfulCustodyAUD25(t *testing.T) 
 	}
 }
 
-// Every ML-DSA parameter set needs the native readback before files change (A37).
+// Every ML-DSA parameter set, alone or in a composite, needs the native readback before files
+// change (A37), in a migration and wherever a listener is to be verified.
 func TestPQCHostRefusesMissingNativeProbeForEveryMLDSASet(t *testing.T) {
 	t.Parallel()
-	for _, algorithm := range []string{"ML-DSA-44", "ML-DSA-87"} {
+	migration := relay.DeployIntent{PQCRunID: "run-a", PQCAssetID: "asset-a", PQCPredecessorFingerprint: "predecessor"}
+	binding := relay.DeployIntent{VerifyAddress: "127.0.0.1:9", VerifyServerName: "apache.example.test"}
+	for algorithm, intent := range map[string]relay.DeployIntent{
+		"ML-DSA-44": migration, "ML-DSA-87": migration, "ML-DSA-65": binding, string(crypto.CompositeMLDSA65ECDSAP256): binding,
+	} {
 		dir := t.TempDir()
 		ch := &renewChannel{}
-		ch.jobs = []relay.Job{renewJob(t, relay.DeployIntent{
-			Connector: "apache", Target: "lab", TargetID: "target-a",
-			SubjectCommonName: "apache.example.test", SubjectKeyAlgorithm: algorithm,
-			PQCRunID: "run-a", PQCAssetID: "asset-a", PQCPredecessorFingerprint: "predecessor",
-			TargetConfig: renewTargetConfig(t, filepath.Join(dir, "apache.crt"), filepath.Join(dir, "apache.key")),
-		})}
+		intent.Connector, intent.Target, intent.TargetID = "apache", "lab", "target-a"
+		intent.SubjectCommonName, intent.SubjectKeyAlgorithm = "apache.example.test", algorithm
+		intent.TargetConfig = renewTargetConfig(t, filepath.Join(dir, "apache.crt"), filepath.Join(dir, "apache.key"))
+		ch.jobs = []relay.Job{renewJob(t, intent)}
 		if _, err := relay.RunOnceWithHost(context.Background(), ch, http.DefaultClient,
 			connector.LocalOpsConfig{AllowedRoots: []string{dir}}, 4, 60); err != nil {
 			t.Fatal(err)

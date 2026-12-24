@@ -98,6 +98,9 @@ func inspectDERPrivateKey(der []byte) (PrivateKeyInfo, error) {
 func inspectPKCS8PrivateKey(der []byte, format string) (PrivateKeyInfo, error) {
 	key, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
+		if info, opaqueErr := inspectOpaquePKCS8(der, format); opaqueErr == nil {
+			return info, nil
+		}
 		return PrivateKeyInfo{}, err
 	}
 	defer wipeStdlibKey(key)

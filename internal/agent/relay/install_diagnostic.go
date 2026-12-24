@@ -17,6 +17,16 @@ import (
 // Do not copy a command line, path, arbitrary connector error or child output
 // into a renewal record. The control plane still receives the original phrase.
 func recordHostInstallFailure(job Job, intent DeployIntent, cause error) {
+	step, reason := hostInstallFailureReason(intent, cause)
+	recordDeployFailure(job, intent, step, reason)
+}
+
+// hostInstallFailureReason says which step failed and why, in fixed sentences only.
+func hostInstallFailureReason(intent DeployIntent, cause error) (string, string) {
+	var material *hostMaterialError
+	if errors.As(cause, &material) {
+		return DeployStepMaterial, "Nothing was changed on this host: " + material.reason + "."
+	}
 	step := DeployStepConnector
 	reason := "Installation failed."
 	switch hostInstallFailurePhrase(cause) {
@@ -48,7 +58,7 @@ func recordHostInstallFailure(job Job, intent DeployIntent, cause error) {
 	if hint := connector.LocalActivationHint(cause); hint != "" {
 		reason += " " + hint
 	}
-	recordDeployFailure(job, intent, step, reason)
+	return step, reason
 }
 
 // Do not infer success from an earlier attempt or a successful reload.
@@ -111,7 +121,9 @@ func deployRecoveryHint(service, step, reason string) string {
 		next = "Check the approved host profile and destination. Ask the administrator to review any mismatch."
 	case DeployStepIntent:
 		next = "Review the job and destination settings before requesting another deployment."
-	case DeployStepMaterial, DeployStepRedeem:
+	case DeployStepMaterial:
+		next = "Check that this agent is not older than the control plane, then the certificate_trust and TPM settings in its host profile, and start the deployment again."
+	case DeployStepRedeem:
 		next = "Check the job claim and credential references for this attempt."
 	default:
 		next = "Check the destination settings, service logs and active certificate before retrying."
