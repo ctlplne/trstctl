@@ -1149,6 +1149,10 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 	); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sso_people WHERE tenant_id = $1 AND subject_ref = $2`,
+		e.TenantID, e.SubjectRef); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE tenant_members
 		    SET subject = $3,

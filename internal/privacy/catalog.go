@@ -64,6 +64,15 @@ func Catalog() []CatalogEntry {
 			Owner:          "access control",
 		},
 		{
+			ID:             "sso_people.subject",
+			Location:       "sso_people.subject/display_name/email",
+			Category:       "subject, name and mail address of a person who signed in through an identity provider",
+			Purpose:        "listing the people who hold access without a member record, and ending it",
+			RetentionClass: "operational:last-sign-in-until-erased",
+			Erasure:        "privacy.subject.erased deletes the person's row; the sign-in event fields are pseudonymized like a member's",
+			Owner:          "access control",
+		},
+		{
 			ID:             "api_tokens.subject",
 			Location:       "api_tokens.subject",
 			Category:       "API-token principal subject",
@@ -416,11 +425,11 @@ func Catalog() []CatalogEntry {
 		},
 		{
 			ID:             "oidc_prelogin.client-metadata",
-			Location:       "oidcPreLoginEntry.ClientIP/UserAgentDigest",
+			Location:       "oidc_prelogin_states.client_ip/user_agent_digest",
 			Category:       "short-lived authentication client IP and user agent metadata",
 			Purpose:        "OIDC login continuity and replay protection during the pre-login redirect",
 			RetentionClass: "ephemeral:oidc-prelogin-ttl-10m",
-			Erasure:        "TTL pruning deletes the in-memory entry on consume or expiry; no durable read model or event stores the client IP/user-agent pre-login metadata",
+			Erasure:        "TTL expiry or consuming the row deletes it, and the next sign-in start prunes expired rows; no read model or event stores the client IP/user-agent pre-login metadata",
 			Owner:          "access control",
 		},
 	}

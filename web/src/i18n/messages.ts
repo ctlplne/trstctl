@@ -10837,6 +10837,149 @@ export const messages = {
     defaultMessage: "People loaded",
     description: "Search and page through the current workspace member roster.",
   },
+  "admin.access.sso.title": {
+    defaultMessage: "People who sign in through your identity provider",
+    description: "Heading of the list of people who signed in through single sign-on or a directory.",
+  },
+  "admin.access.sso.body": {
+    defaultMessage:
+      "These people have no member record. The roles come from your group rules, or from a member record if you add one. Each row shows the last sign-in.",
+    description: "Explains the list of people who signed in through single sign-on.",
+  },
+  "admin.access.sso.none": {
+    defaultMessage: "Nobody has signed in through an identity provider yet.",
+    description: "Empty list of people who signed in through single sign-on.",
+  },
+  "admin.access.sso.region": {
+    defaultMessage: "People who signed in through an identity provider",
+    description: "Accessible name of the scrolling table of people who signed in through single sign-on.",
+  },
+  "admin.access.sso.person": {
+    defaultMessage: "Person",
+    description: "Column heading: the person.",
+  },
+  "admin.access.sso.signsInWith": {
+    defaultMessage: "Signs in with",
+    description: "Column heading: the way the person signs in.",
+  },
+  "admin.access.sso.roles": {
+    defaultMessage: "Roles at last sign-in",
+    description: "Column heading: the roles the person held at the last sign-in.",
+  },
+  "admin.access.sso.lastSignIn": {
+    defaultMessage: "Last sign-in",
+    description: "Column heading: when the person last signed in.",
+  },
+  "admin.access.sso.session": {
+    defaultMessage: "Session",
+    description: "Column heading: whether a browser session is open.",
+  },
+  "admin.access.sso.sessionOpen": {
+    defaultMessage: "Open",
+    description: "The person has a browser session that is still open.",
+  },
+  "admin.access.sso.sessionNone": {
+    defaultMessage: "None open",
+    description: "The person has no open browser session.",
+  },
+  "admin.access.sso.method.oidc": {
+    defaultMessage: "Single sign-on (OIDC)",
+    description: "The person signs in through OpenID Connect.",
+  },
+  "admin.access.sso.method.saml": {
+    defaultMessage: "Single sign-on (SAML)",
+    description: "The person signs in through SAML.",
+  },
+  "admin.access.sso.method.ldap": {
+    defaultMessage: "Directory (LDAP)",
+    description: "The person signs in through a directory.",
+  },
+  "admin.access.sso.method.windows": {
+    defaultMessage: "Windows sign-in",
+    description: "The person signs in with a Windows method.",
+  },
+  "admin.access.sso.method.other": {
+    defaultMessage: "Other",
+    description: "The person signs in another way.",
+  },
+  "admin.access.sso.fromGroup": {
+    defaultMessage: "From a group rule",
+    description: "The roles came from a group rule.",
+  },
+  "admin.access.sso.fromMember": {
+    defaultMessage: "From a member record",
+    description: "The roles came from a member record.",
+  },
+  "admin.access.sso.removed": {
+    defaultMessage: "Access removed",
+    description: "An administrator removed the person's access.",
+  },
+  "admin.access.sso.endSessions": {
+    defaultMessage: "End sessions",
+    description: "Button: end the browser sessions of a person.",
+  },
+  "admin.access.sso.endSessionsFor": {
+    defaultMessage: "End sessions of {person}",
+    description: "Accessible name of the button that ends the browser sessions of one person.",
+  },
+  "admin.access.sso.removeAccess": {
+    defaultMessage: "Remove access",
+    description: "Button: remove the access of a person.",
+  },
+  "admin.access.sso.removeAccessFor": {
+    defaultMessage: "Remove access of {person}",
+    description: "Accessible name of the button that removes the access of one person.",
+  },
+  "admin.access.sso.endTitle": {
+    defaultMessage: "End the sessions of {person}",
+    description: "Dialog title: end every browser session of a person.",
+  },
+  "admin.access.sso.endBody": {
+    defaultMessage:
+      "Every open browser session of this person ends now. They can sign in again as long as your identity provider and a group rule allow it. Their API tokens keep working. To end those too, remove their access.",
+    description: "Dialog text: what ending sessions does and does not do.",
+  },
+  "admin.access.sso.removeTitle": {
+    defaultMessage: "Remove the access of {person}",
+    description: "Dialog title: remove the access of a person.",
+  },
+  "admin.access.sso.removeBody": {
+    defaultMessage:
+      "This ends their browser sessions and their API tokens now, and gives them no roles. They can still sign in as long as your identity provider and a group rule allow it, but they hold no roles until you add them as a member again. To stop them for good, also remove them at your identity provider or from the group that grants access.",
+    description: "Dialog text: what removing access does and what else to do.",
+  },
+  "admin.access.sso.reason": {
+    defaultMessage: "Reason (optional)",
+    description: "Field label: why access is removed.",
+  },
+  "admin.access.sso.cancel": {
+    defaultMessage: "Cancel",
+    description: "Button: close the dialog without acting.",
+  },
+  "admin.access.sso.sessionsEnded": {
+    defaultMessage: "The sessions of {person} ended.",
+    description: "Notice after ending sessions.",
+  },
+  "admin.access.sso.accessRemoved": {
+    defaultMessage: "The access of {person} was removed.",
+    description: "Notice after removing access.",
+  },
+  "admin.access.sso.loading": {
+    defaultMessage: "Loading people…",
+    description: "Status while the list loads.",
+  },
+  "admin.access.sso.more": {
+    defaultMessage: "Load more people",
+    description: "Button: load the next page of the list.",
+  },
+  "admin.access.sso.loadFailed": {
+    defaultMessage: "The people who signed in through an identity provider could not be loaded. Try again.",
+    description: "Error loading the list.",
+  },
+  "admin.access.sso.actionFailed": {
+    defaultMessage: "That did not work. Try again.",
+    description: "Error after an action on a person.",
+  },
   "admin.access.morePeople": {
     defaultMessage: "Load more people",
     description: "Search and page through the current workspace member roster.",

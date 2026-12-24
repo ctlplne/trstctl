@@ -81,3 +81,7 @@ matching sessions.
   document's `issuer` value. Do not add or remove a trailing slash.
 
 See the shared [OIDC runbook index](index.md) for the common hardening model.
+
+## When a person leaves
+
+Removing a person here does not end their trstctl session. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

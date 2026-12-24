@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,16 +13,20 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/store"
 )
 
 const defaultOIDCPreLoginTTL = 10 * time.Minute
 
 var errOIDCPreLoginNotFound = errors.New("oidc pre-login state not found")
 
+// oidcPreLoginEntry holds digests only. The browser keeps the pre-login ID,
+// state, nonce and PKCE verifier in its cookies; the callback compares them
+// with these digests, so a copy of the record finishes no sign-in.
 type oidcPreLoginEntry struct {
-	State           string
-	Nonce           string
-	PKCEVerifier    string
+	StateDigest     []byte
+	NonceDigest     []byte
+	VerifierDigest  []byte
 	ReturnTo        string
 	ClientIP        string
 	UserAgentDigest []byte
@@ -33,7 +38,11 @@ type oidcPreLoginEntry struct {
 	StartedAt time.Time
 }
 
+// oidcPreLoginStore keeps started sign-ins in PostgreSQL, so the callback may
+// reach any replica. Without a database (an assembly with no store) it keeps
+// them in this process.
 type oidcPreLoginStore struct {
+	db           *store.Store
 	mu           sync.Mutex
 	now          func() time.Time
 	ttl          time.Duration
@@ -55,7 +64,7 @@ func (e oidcPreLoginCapacityError) Error() string {
 	return "OIDC pre-login store is over capacity"
 }
 
-func newOIDCPreLoginStore(ttl time.Duration, limits oidcPreLoginLimits) *oidcPreLoginStore {
+func newOIDCPreLoginStore(db *store.Store, ttl time.Duration, limits oidcPreLoginLimits) *oidcPreLoginStore {
 	if ttl <= 0 {
 		ttl = defaultOIDCPreLoginTTL
 	}
@@ -66,6 +75,7 @@ func newOIDCPreLoginStore(ttl time.Duration, limits oidcPreLoginLimits) *oidcPre
 		limits.MaxPerSource = defaultOIDCPreLoginMaxEntriesPerSource
 	}
 	return &oidcPreLoginStore{
+		db:           db,
 		now:          time.Now,
 		ttl:          ttl,
 		limits:       limits,
@@ -74,12 +84,36 @@ func newOIDCPreLoginStore(ttl time.Duration, limits oidcPreLoginLimits) *oidcPre
 	}
 }
 
-func (s *oidcPreLoginStore) create(state, nonce, verifier, clientIP, userAgent, returnTo string, reauth ...bool) (string, error) {
+func preLoginDigest(value string) []byte {
+	return crypto.SHA256Sum([]byte(value))
+}
+
+func (s *oidcPreLoginStore) create(ctx context.Context, state, nonce, verifier, clientIP, userAgent, returnTo string, reauth ...bool) (string, error) {
 	id, err := auth.RandomState()
 	if err != nil {
 		return "", err
 	}
 	source := normalizePreLoginSource(clientIP)
+	var userAgentDigest []byte
+	if userAgent != "" {
+		userAgentDigest = preLoginDigest(userAgent)
+	}
+	wantReauth := len(reauth) > 0 && reauth[0]
+	if s.db != nil {
+		err := s.db.CreateOIDCPreLogin(ctx, store.OIDCPreLogin{
+			IDDigest: preLoginDigest(id), StateDigest: preLoginDigest(state),
+			NonceDigest: preLoginDigest(nonce), VerifierDigest: preLoginDigest(verifier),
+			UserAgentDigest: userAgentDigest, ClientIP: source, ReturnTo: returnTo, Reauth: wantReauth,
+		}, s.ttl, s.limits.MaxEntries, s.limits.MaxPerSource)
+		var capacity store.OIDCPreLoginCapacityError
+		if errors.As(err, &capacity) {
+			return "", oidcPreLoginCapacityError{retryAfter: capacity.RetryAfter}
+		}
+		if err != nil {
+			return "", err
+		}
+		return id, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -87,32 +121,44 @@ func (s *oidcPreLoginStore) create(state, nonce, verifier, clientIP, userAgent, 
 	if retryAfter, over := s.capacityRetryAfterLocked(now, source); over {
 		return "", oidcPreLoginCapacityError{retryAfter: retryAfter}
 	}
-	if old, ok := s.entries[id]; ok {
+	key := string(preLoginDigest(id))
+	if old, ok := s.entries[key]; ok {
 		s.decrementSourceLocked(old.ClientIP)
 	}
-	var userAgentDigest []byte
-	if userAgent != "" {
-		userAgentDigest = crypto.SHA256Sum([]byte(userAgent))
-	}
-	s.entries[id] = oidcPreLoginEntry{
-		State: state, Nonce: nonce, PKCEVerifier: verifier, ReturnTo: returnTo,
-		ClientIP: source, UserAgentDigest: userAgentDigest, ExpiresAt: now.Add(s.ttl),
-		Reauth: len(reauth) > 0 && reauth[0], StartedAt: now,
+	s.entries[key] = oidcPreLoginEntry{
+		StateDigest: preLoginDigest(state), NonceDigest: preLoginDigest(nonce), VerifierDigest: preLoginDigest(verifier),
+		ReturnTo: returnTo, ClientIP: source, UserAgentDigest: userAgentDigest, ExpiresAt: now.Add(s.ttl),
+		Reauth: wantReauth, StartedAt: now,
 	}
 	s.sourceCounts[source]++
 	return id, nil
 }
 
-func (s *oidcPreLoginStore) consume(id string) (oidcPreLoginEntry, error) {
+func (s *oidcPreLoginStore) consume(ctx context.Context, id string) (oidcPreLoginEntry, error) {
 	if id == "" {
 		return oidcPreLoginEntry{}, errOIDCPreLoginNotFound
+	}
+	if s.db != nil {
+		p, err := s.db.ConsumeOIDCPreLogin(ctx, preLoginDigest(id))
+		if errors.Is(err, store.ErrOIDCPreLoginNotFound) {
+			return oidcPreLoginEntry{}, errOIDCPreLoginNotFound
+		}
+		if err != nil {
+			return oidcPreLoginEntry{}, err
+		}
+		return oidcPreLoginEntry{
+			StateDigest: p.StateDigest, NonceDigest: p.NonceDigest, VerifierDigest: p.VerifierDigest,
+			ReturnTo: p.ReturnTo, ClientIP: p.ClientIP, UserAgentDigest: p.UserAgentDigest,
+			ExpiresAt: p.ExpiresAt, Reauth: p.Reauth, StartedAt: p.StartedAt,
+		}, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	entry, ok := s.entries[id]
+	key := string(preLoginDigest(id))
+	entry, ok := s.entries[key]
 	if ok {
-		delete(s.entries, id)
+		delete(s.entries, key)
 		s.decrementSourceLocked(entry.ClientIP)
 	}
 	s.pruneLocked(now)

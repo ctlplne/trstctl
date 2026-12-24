@@ -6926,6 +6926,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyLocalSignInTx(ctx, tx, e); handled {
 		return err
 	}
+	if handled, err := p.applySSOSignInTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyDiscoverySecretMoveTx(ctx, tx, e); handled {
 		return err
 	}

@@ -371,6 +371,9 @@ var Ephemeral = []string{
 	// Locators name only live browser cookies. Restored cookies are invalidated,
 	// so these are cleared with the browser-session authority on restore.
 	"oidc_session_locators",
+	// Ten-minute sign-in starts. A restore that drops them only makes a
+	// browser start its sign-in again.
+	"oidc_prelogin_states",
 	// This durable deployment-local red light is recreated by migration and then
 	// managed by the restore coordinator. Copying it from the source PostgreSQL
 	// artifact would be wrong in both directions: an event-only target must remain

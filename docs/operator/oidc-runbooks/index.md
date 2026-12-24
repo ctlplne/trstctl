@@ -200,3 +200,7 @@ whose subject is that person's exact user ID at the provider, often an opaque st
 The person reads it in their own account menu after signing in. The server log also
 names it, both when a sign-in is refused and when somebody without a member record
 signs in.
+
+## When a person leaves
+
+Removing a person at the provider does not end their trstctl session or API tokens. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves). For several replicas behind a load balancer, see [Several replicas behind a load balancer](../../features/platform-and-api.md#several-replicas-behind-a-load-balancer).

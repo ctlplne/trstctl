@@ -12502,6 +12502,28 @@ export interface SSHTrustRolloutRequest {
   target_hosts: string[];
 }
 
+export interface SSOPerson {
+  access_removed: boolean;
+  display_name: string;
+  email: string;
+  first_signed_in_at: string;
+  has_open_session: boolean;
+  last_signed_in_at: string;
+  method: string;
+  roles: string[];
+  roles_from: "group_rule" | "member_record";
+  subject: string;
+}
+
+export interface SSOPersonList {
+  items: SSOPerson[];
+  next_cursor?: string;
+}
+
+export interface SSOPersonSessionsEnded {
+  subject: string;
+}
+
 export interface ScaleBackpressureRule {
   applies_to: string;
   id: string;

@@ -63,6 +63,7 @@ import { PAMRecordingSearchPanel } from "@/pages/PAMRecordingSearchPanel";
 import { PAMAccountFlagsPanel } from "@/pages/PAMAccountFlagsPanel";
 import { CustomRoleDialog } from "@/pages/access/CustomRoleDialog";
 import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
+import { SSOPeoplePanel } from "@/pages/access/SSOPeoplePanel";
 import type { StatusTone } from "@/lib/statusVocab";
 
 // Every session type a request may name: the browser opens SSH, PostgreSQL
@@ -1266,6 +1267,7 @@ function AccessWorkspace() {
                 </tbody>
               </table>
             </div>
+            <SSOPeoplePanel canManage={canWriteAccess} formatPolicy={formatPolicy} onChanged={() => void loadOverview()} />
           </section>
         </AccessDisclosure>
 

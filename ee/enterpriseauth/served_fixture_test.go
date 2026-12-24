@@ -24,7 +24,9 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secrettext"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
@@ -154,6 +156,24 @@ func openAuthEventSource(t *testing.T, deps *server.Deps) {
 	t.Helper()
 	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
 	serving.NewLocalSource(t, deps.Store, nats).OpenForServer(t, deps)
+}
+
+// registerSignInTenants provisions the organizations that a sign-in mapping names. The
+// mapping alone gives nobody a service: a sign-in is recorded in the organization's history.
+func registerSignInTenants(t *testing.T, deps server.Deps, tenantIDs ...string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, tenantID := range tenantIDs {
+		if _, err := deps.Log.Append(ctx, events.Event{
+			Type: projections.EventTenantRegistered, TenantID: tenantID,
+			Time: time.Now(), Data: []byte(`{"name":"served sign-in tenant"}`),
+		}); err != nil {
+			t.Fatalf("append tenant registration: %v", err)
+		}
+	}
+	if err := projections.New(deps.Store).Project(ctx, deps.Log); err != nil {
+		t.Fatalf("project tenant registration: %v", err)
+	}
 }
 
 func newServerTestStore(t *testing.T) *store.Store {

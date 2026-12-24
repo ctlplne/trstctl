@@ -459,6 +459,7 @@ var TenantScopedTables = []string{
 	"adcs_enrollment_service_posture",
 	"policy_bindings",
 	"tenant_members",
+	"sso_people",
 	"api_tokens",
 	"api_token_revocation_commands",
 	"ca_ceremony_cancel_commands",
@@ -543,6 +544,9 @@ var TenantScopedTables = []string{
 	// are provider-bound replay/cutoff authority and outlive one customer.
 	"oidc_session_locators",
 	"oidc_logout_receipts",
+	// Short-lived sign-in starts in the same fixed partition; a customer
+	// offboard finds none of them, and they expire in minutes.
+	"oidc_prelogin_states",
 	// Fixed signer-claim partition: customer ownership is scrubbed under the
 	// lifecycle fence, while handle digests remain as denial tombstones.
 	"ca_signer_handle_claims",

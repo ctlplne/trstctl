@@ -1759,6 +1759,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access/sso-people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List people who signed in through an identity provider, most recent first */
+        get: operations["listSSOPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/sso-people/{subject}/end-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End every open browser session of a person who signed in through an identity provider */
+        post: operations["endSSOPersonSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/access/targets": {
         parameters: {
             query?: never;
@@ -30191,6 +30225,35 @@ export interface components {
             status: "planned" | "validating" | "health_passed" | "rolled_back" | "failed";
             target_hosts: string[];
         };
+        SSOPerson: {
+            /** @description Whether an administrator removed the person's access; they then hold no roles when they sign in again. */
+            access_removed: boolean;
+            display_name: string;
+            email: string;
+            /** Format: date-time */
+            first_signed_in_at: string;
+            /** @description Whether the person has a browser session that is still open. */
+            has_open_session: boolean;
+            /** Format: date-time */
+            last_signed_in_at: string;
+            /** @description How the person signed in: oidc, saml, ldap, kerberos or ntlm. */
+            method: string;
+            /** @description The roles of the last sign-in. */
+            roles: string[];
+            /**
+             * @description Whether the roles came from a group rule or from a member record.
+             * @enum {string}
+             */
+            roles_from: "group_rule" | "member_record";
+            subject: string;
+        };
+        SSOPersonList: {
+            items: components["schemas"]["SSOPerson"][];
+            next_cursor?: string;
+        };
+        SSOPersonSessionsEnded: {
+            subject: string;
+        };
         ScaleBackpressureRule: {
             applies_to: string;
             id: string;
@@ -38405,6 +38468,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PAMSignInList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSSOPeople: {
+        parameters: {
+            query?: {
+                /** @description maximum items per page (1-100, default 20) */
+                limit?: number;
+                /** @description opaque cursor from a prior page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOPersonList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endSSOPersonSessions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description tenant member subject */
+                subject: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOPersonSessionsEnded"];
                 };
             };
             /** @description client error */

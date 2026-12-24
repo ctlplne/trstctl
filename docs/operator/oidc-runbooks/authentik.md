@@ -77,3 +77,7 @@ session TTL short and rely on `/auth/logout` for user-initiated logout.
   setting out.
 
 See the shared [OIDC runbook index](index.md) for the common hardening model.
+
+## When a person leaves
+
+Removing a person here does not end their trstctl session. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

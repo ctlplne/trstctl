@@ -20,8 +20,6 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/config"
-	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -224,17 +222,7 @@ func buildLDAPServer(t *testing.T, ctx context.Context, dsn, tenantID string, ld
 	t.Cleanup(phaseStore.Close)
 	deps := server.Deps{TenantAuthFactory: Build, Store: phaseStore, LDAP: ldapCfg}
 	openAuthEventSource(t, &deps)
-	// Authentication maps directory membership to an already provisioned tenant;
-	// a directory mapping alone must not create tenant service authority.
-	if _, err := deps.Log.Append(ctx, events.Event{
-		Type: projections.EventTenantRegistered, TenantID: tenantID,
-		Time: time.Now(), Data: []byte(`{"name":"served LDAP tenant"}`),
-	}); err != nil {
-		t.Fatalf("append tenant registration: %v", err)
-	}
-	if err := projections.New(phaseStore).Project(ctx, deps.Log); err != nil {
-		t.Fatalf("project tenant registration: %v", err)
-	}
+	registerSignInTenants(t, deps, tenantID)
 	srv, err := server.Build(ctx, deps)
 	if err != nil {
 		t.Fatalf("build control plane: %v", err)

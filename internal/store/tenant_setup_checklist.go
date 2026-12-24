@@ -31,8 +31,9 @@ type TenantSetupChecklist struct {
 var setupNonApproverRoles = append([]string{"ra-officer"}, singleOperatorObserverRoles...)
 
 // TenantSetupChecklistFor reads the setup facts. SecondAdministrator is true when independent
-// approvals are arranged: the tenant chose single-operator mode, or at least two active members
-// can administer or approve.
+// approvals are arranged: the tenant chose single-operator mode, or at least two people can
+// administer or approve: active members, and people whose last sign-in through an identity
+// provider gave them such a role.
 func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (TenantSetupChecklist, error) {
 	var c TenantSetupChecklist
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -56,8 +57,14 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 			EXISTS (SELECT 1 FROM ca_authorities WHERE tenant_id=$1 AND status='active')
 				OR EXISTS (SELECT 1 FROM issuers WHERE tenant_id=$1 AND kind='x509_ca' AND NOT internal),
 			EXISTS (SELECT 1 FROM tenant_single_operator WHERE tenant_id=$1 AND enabled)
-				OR EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id=$1 AND status='active'
-				AND EXISTS (SELECT 1 FROM unnest(roles) AS r WHERE r <> ALL($2::text[])) OFFSET 1)
+				OR (SELECT count(*) FROM (
+				    SELECT subject FROM tenant_members WHERE tenant_id=$1 AND status='active'
+				      AND EXISTS (SELECT 1 FROM unnest(roles) AS r WHERE r <> ALL($2::text[]))
+				    UNION
+				    SELECT p.subject FROM sso_people p WHERE p.tenant_id=$1 AND p.roles_from='group_rule'
+				      AND EXISTS (SELECT 1 FROM unnest(p.roles) AS r WHERE r <> ALL($2::text[]))
+				      AND NOT EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id=$1 AND m.subject=p.subject AND m.status='offboarded')
+				) AS approvers) >= 2
 			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID, setupNonApproverRoles).
 			Scan(&c.OrganizationName, &c.OrganizationNamed, &c.GuideComplete, &c.KeyBackupConfirmed, &c.SetupIssuerSource, &c.SetupIssuerID, &c.FirstWorkloadCertificate, &c.AgentSeen, &c.CAConfigured, &c.SecondAdministrator)
 	})

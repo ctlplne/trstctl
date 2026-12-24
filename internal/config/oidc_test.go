@@ -39,14 +39,15 @@ func TestOIDCEnabledFailsClosed(t *testing.T) {
 	cases := map[string]func(o *OIDC){
 		"missing issuer":    func(o *OIDC) { o.Issuer = "" },
 		"missing client_id": func(o *OIDC) { o.ClientID = "" },
-		"no auth_endpoint and an issuer without https":  func(o *OIDC) { o.AuthEndpoint, o.Issuer = "", "http://idp.example.com" },
-		"no token_endpoint and an issuer without https": func(o *OIDC) { o.TokenEndpoint, o.Issuer = "", "http://idp.example.com" },
-		"no keys and an issuer that is no URL":          func(o *OIDC) { o.JWKSJSON, o.Issuer = "", "idp.example.com" },
-		"pinned and published keys":                     func(o *OIDC) { o.JWKSURL = "https://idp.example.com/keys" },
-		"published keys without https":                  func(o *OIDC) { o.JWKSJSON, o.JWKSURL = "", "http://idp.example.com/keys" },
-		"missing redirect_uri":                          func(o *OIDC) { o.RedirectURI = "" },
-		"missing session secret":                        func(o *OIDC) { o.SessionSecretFile = "" },
-		"non-https endpoint":                            func(o *OIDC) { o.AuthEndpoint = "http://idp.example.com/authorize" },
+		"no auth_endpoint and an issuer without https":          func(o *OIDC) { o.AuthEndpoint, o.Issuer = "", "http://idp.example.com" },
+		"no token_endpoint and an issuer without https":         func(o *OIDC) { o.TokenEndpoint, o.Issuer = "", "http://idp.example.com" },
+		"explicit endpoints and an http issuer on another host": func(o *OIDC) { o.Issuer = "http://idp.example.com" },
+		"no keys and an issuer that is no URL":                  func(o *OIDC) { o.JWKSJSON, o.Issuer = "", "idp.example.com" },
+		"pinned and published keys":                             func(o *OIDC) { o.JWKSURL = "https://idp.example.com/keys" },
+		"published keys without https":                          func(o *OIDC) { o.JWKSJSON, o.JWKSURL = "", "http://idp.example.com/keys" },
+		"missing redirect_uri":                                  func(o *OIDC) { o.RedirectURI = "" },
+		"missing session secret":                                func(o *OIDC) { o.SessionSecretFile = "" },
+		"non-https endpoint":                                    func(o *OIDC) { o.AuthEndpoint = "http://idp.example.com/authorize" },
 		"secret and secret ref both set": func(o *OIDC) {
 			o.ClientSecret = []byte("legacy-secret")
 			o.ClientSecretTenant = "tenant-a"

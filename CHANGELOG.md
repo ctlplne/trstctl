@@ -21,6 +21,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `rekor_connection_failed`, `rekor_answer_refused`, `rekor_receipt_not_matched`). `code-signing identities` and the Software Trust
   page show key, artifact type, who asked and who approved. The new permission `keys:sign` signs and changes no key;
   `keys:write` includes it. A profile accepts `ecdsa-p256` as well as `ECDSA-P256`, and Rego examples in the documentation compile.
+- Single sign-on works behind a round-robin load balancer. A sign-in that starts on one replica can
+  finish on another: its state is kept in PostgreSQL (migration 0650) and an answer is accepted once. The
+  console, `GET /api/v1/access/sso-people` and `trstctl-cli access members signed-in` list people who signed in through OIDC, SAML or
+  LDAP, with their last sign-in, roles and whether a session is open (migration 0651); each sign-in is
+  an `auth.sso.signin_succeeded` audit event. An administrator can end their sessions
+  (`POST /api/v1/access/sso-people/{subject}/end-sessions`, `access members end-sessions`) or remove their
+  access (`access members offboard`), which ends sessions and API tokens on every replica. The setup
+  checklist counts an administrator who signs in through a provider as the second administrator. The sign-in page
+  mentions passkeys and server names only where a passkey is the way in. `auth.oidc.issuer` with `http://` on another
+  host than this machine is refused at start. See [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves).
 - Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
   before and takes about a fifth less time. Reads that a request will need travel together,
   an event's locks and proofs travel with the start of its transaction, and the durable start

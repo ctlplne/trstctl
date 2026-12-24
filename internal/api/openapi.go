@@ -5091,6 +5091,16 @@ func componentSchemas() map[string]*Schema {
 	memberProfileReq := object(map[string]*Schema{
 		"display_name": str(), "email": {Type: "string", Description: "one plain mail address, or empty to remove it"},
 	}, "display_name", "email")
+	ssoPerson := object(map[string]*Schema{
+		"subject": str(), "display_name": str(), "email": str(),
+		"method":             {Type: "string", Description: "How the person signed in: oidc, saml, ldap, kerberos or ntlm."},
+		"roles":              {Type: "array", Items: str(), Description: "The roles of the last sign-in."},
+		"roles_from":         {Type: "string", Enum: []string{"group_rule", "member_record"}, Description: "Whether the roles came from a group rule or from a member record."},
+		"first_signed_in_at": timestamp(), "last_signed_in_at": timestamp(),
+		"has_open_session": {Type: "boolean", Description: "Whether the person has a browser session that is still open."},
+		"access_removed":   {Type: "boolean", Description: "Whether an administrator removed the person's access; they then hold no roles when they sign in again."},
+	}, "subject", "display_name", "email", "method", "roles", "roles_from", "first_signed_in_at", "last_signed_in_at", "has_open_session", "access_removed")
+	ssoSessionsEnded := object(map[string]*Schema{"subject": str()}, "subject")
 	offboardMemberReq := object(map[string]*Schema{"reason": str()})
 	offboardMemberResp := object(map[string]*Schema{
 		"member": ref("Member"), "revoked_token_count": {Type: "integer"}, "rotation_evidence": str(),
@@ -9679,6 +9689,9 @@ func componentSchemas() map[string]*Schema {
 		"MemberRequest":                            memberReq,
 		"MemberProfileRequest":                     memberProfileReq,
 		"MemberList":                               list("Member"),
+		"SSOPerson":                                ssoPerson,
+		"SSOPersonList":                            list("SSOPerson"),
+		"SSOPersonSessionsEnded":                   ssoSessionsEnded,
 		"OffboardMemberRequest":                    offboardMemberReq,
 		"OffboardMemberResponse":                   offboardMemberResp,
 		"APIToken":                                 apiToken,

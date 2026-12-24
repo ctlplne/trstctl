@@ -83,3 +83,7 @@ revocation. If your Auth0 tenant does not support back-channel logout, rely on
   `TRSTCTL_AUTH_OIDC_ISSUER`; Auth0 emits it in the `iss` claim.
 
 See the shared [OIDC runbook index](index.md) for the common hardening model.
+
+## When a person leaves
+
+Removing a person here does not end their trstctl session. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

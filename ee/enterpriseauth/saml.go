@@ -68,6 +68,7 @@ func (v SAMLVerifier) Verify(r *http.Request, possibleRequestIDs []string) (auth
 		return auth.Claims{}, auth.ErrReservedSubject
 	}
 	email := firstAttribute(assertion.Attributes, v.EmailAttribute, "email", "mail", "urn:oid:0.9.2342.19200300.100.1.3")
+	name := firstAttribute(assertion.Attributes, "displayName", "name", "urn:oid:2.16.840.1.113730.3.1.241")
 	// A277-O1: the sign-in is as fresh as the IdP's authentication of the
 	// person, which a reused IdP session does not renew.
 	var authTime int64
@@ -78,6 +79,7 @@ func (v SAMLVerifier) Verify(r *http.Request, possibleRequestIDs []string) (auth
 		AuthTime:         authTime,
 		Subject:          subject,
 		Email:            email,
+		Name:             name,
 		Issuer:           assertion.Issuer,
 		Method:           "saml",
 		Tenant:           firstAttribute(assertion.Attributes, v.TenantClaim),

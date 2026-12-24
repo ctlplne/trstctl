@@ -20357,6 +20357,8 @@
                 "getTenantLocalSignin",
                 "setTenantLocalSignin",
                 "offboardMember",
+                "listSSOPeople",
+                "endSSOPersonSessions",
                 "listCapabilities",
                 "createAccessBundle",
                 "listAccessBundles",
@@ -20436,6 +20438,8 @@
                 "access members upsert",
                 "access profile set",
                 "access members offboard",
+                "access members signed-in",
+                "access members end-sessions",
                 "capabilities list",
                 "access bundles list",
                 "access bundles create",
@@ -20491,6 +20495,8 @@
                         "CLI command: access members upsert",
                         "CLI command: access profile set",
                         "CLI command: access members offboard",
+                        "CLI command: access members signed-in",
+                        "CLI command: access members end-sessions",
                         "CLI command: capabilities list"
                     ],
                     "refs": [
@@ -20708,6 +20714,8 @@
                             "CLI command: access members upsert",
                             "CLI command: access profile set",
                             "CLI command: access members offboard",
+                            "CLI command: access members signed-in",
+                            "CLI command: access members end-sessions",
                             "CLI command: capabilities list"
                         ]
                     }

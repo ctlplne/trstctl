@@ -17340,6 +17340,40 @@ SSHTrustRolloutRequest = TypedDict(
     total=False,
 )
 
+SSOPerson = TypedDict(
+    'SSOPerson',
+    {
+        'access_removed': bool,
+        'display_name': str,
+        'email': str,
+        'first_signed_in_at': str,
+        'has_open_session': bool,
+        'last_signed_in_at': str,
+        'method': str,
+        'roles': list[str],
+        'roles_from': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+SSOPersonList = TypedDict(
+    'SSOPersonList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+SSOPersonSessionsEnded = TypedDict(
+    'SSOPersonSessionsEnded',
+    {
+        'subject': str,
+    },
+    total=False,
+)
+
 ScaleBackpressureRule = TypedDict(
     'ScaleBackpressureRule',
     {

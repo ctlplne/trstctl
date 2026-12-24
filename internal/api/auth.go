@@ -402,7 +402,7 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 	// A277: reauth=1 asks the provider for a fresh sign-in, which the
 	// callback then proves from the id_token's auth_time.
 	reauth := r.URL.Query().Get("reauth") == "1"
-	preLoginID, err := a.oidcPreLogin.create(state, nonce, pkceVerifier, requestClientIP(r), r.UserAgent(), returnTo, reauth)
+	preLoginID, err := a.oidcPreLogin.create(r.Context(), state, nonce, pkceVerifier, requestClientIP(r), r.UserAgent(), returnTo, reauth)
 	if err != nil {
 		var capacityErr oidcPreLoginCapacityError
 		if errors.As(err, &capacityErr) {
@@ -437,7 +437,7 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 		a.refuseOIDCSignIn(w, r, http.StatusBadRequest, "invalid OIDC pre-login state", errors.New("this browser started no sign-in, or it finished already"), "")
 		return
 	}
-	preLogin, err := a.oidcPreLogin.consume(preLoginCookie.Value)
+	preLogin, err := a.oidcPreLogin.consume(r.Context(), preLoginCookie.Value)
 	if err != nil {
 		a.refuseOIDCSignIn(w, r, http.StatusBadRequest, "invalid OIDC pre-login state", errors.New("the sign-in took too long, or its answer was already used"), "")
 		return
@@ -448,7 +448,7 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	stateCookie, err := r.Cookie(stateCookieName)
 	if err != nil || stateCookie.Value == "" ||
 		!crypto.ConstantTimeEqual([]byte(stateCookie.Value), []byte(q.Get("state"))) ||
-		!crypto.ConstantTimeEqual([]byte(preLogin.State), []byte(q.Get("state"))) {
+		!crypto.ConstantTimeEqual(preLogin.StateDigest, preLoginDigest(q.Get("state"))) {
 		refuse(http.StatusBadRequest, "invalid OIDC state", nil)
 		return
 	}
@@ -477,11 +477,11 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "missing OIDC PKCE verifier", nil)
 		return
 	}
-	if !crypto.ConstantTimeEqual([]byte(pkceCookie.Value), []byte(preLogin.PKCEVerifier)) {
+	if !crypto.ConstantTimeEqual(preLoginDigest(pkceCookie.Value), preLogin.VerifierDigest) {
 		refuse(http.StatusBadRequest, "invalid OIDC PKCE verifier", nil)
 		return
 	}
-	idToken, err := a.auth.Exchange(r.Context(), code, preLogin.PKCEVerifier)
+	idToken, err := a.auth.Exchange(r.Context(), code, pkceCookie.Value)
 	if err != nil {
 		refuse(http.StatusBadGateway, "token exchange failed", err)
 		return
@@ -490,11 +490,11 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	// id_token to this login attempt, so reject rather than proceed with an empty
 	// (skipped) nonce (closing the replay window).
 	nonceCookie, err := r.Cookie(nonceCookieName)
-	if err != nil || nonceCookie.Value == "" || !crypto.ConstantTimeEqual([]byte(nonceCookie.Value), []byte(preLogin.Nonce)) {
+	if err != nil || nonceCookie.Value == "" || !crypto.ConstantTimeEqual(preLoginDigest(nonceCookie.Value), preLogin.NonceDigest) {
 		refuse(http.StatusBadRequest, "missing OIDC nonce", nil)
 		return
 	}
-	claims, err := a.auth.VerifyIDToken(idToken, preLogin.Nonce)
+	claims, err := a.auth.VerifyIDToken(idToken, nonceCookie.Value)
 	if err != nil {
 		refuse(http.StatusUnauthorized, "id_token verification failed", err)
 		return
@@ -1046,6 +1046,10 @@ func (a *API) issueLoginSessionWithBindings(w http.ResponseWriter, r *http.Reque
 		err = errStatus(http.StatusUnauthorized, "identity provider session has signed out; start a new sign-in")
 	}
 	if err != nil {
+		refuse(err)
+		return
+	}
+	if err := a.recordSSOSignIn(r.Context(), claims, tenantID, roles, source); err != nil {
 		refuse(err)
 		return
 	}

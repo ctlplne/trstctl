@@ -7466,6 +7466,10 @@ func (o OIDC) validate() []error {
 		errs = append(errs, fmt.Errorf("auth.oidc.issuer %q must be an absolute https URL, because the provider's discovery document is read from it "+
 			"(http is allowed only for a loopback host); or set auth_endpoint, token_endpoint and jwks_url, jwks_file or jwks_json", o.Issuer))
 	}
+	if u, err := url.Parse(strings.TrimSpace(o.Issuer)); err == nil && u.Scheme == "http" && !netsec.IsLoopbackHost(u.Hostname()) {
+		errs = append(errs, fmt.Errorf("auth.oidc.issuer %q uses http, which sends sign-in traffic in the clear; use the provider's https address "+
+			"(http is allowed only for a loopback host)", o.Issuer))
+	}
 	// bytes.TrimSpace, not strings.TrimSpace(string(...)): converting the secret to
 	// a string here would reintroduce exactly the unwipeable copy this field's type
 	// exists to prevent (AN-8). Trimming preserves the previous semantics, where a

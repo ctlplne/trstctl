@@ -476,9 +476,10 @@ func TestServedSecondTenantNeverChangesOrCrossesLocalSignIn(t *testing.T) {
 	if _, ok, _ := c.h.store.LocalCredentialFor(t.Context(), other, claimUser); ok {
 		t.Fatal("the credential is visible in the second tenant")
 	}
-	// With two tenants there is no sole tenant to claim: the setup surface is closed (404).
-	if st, _, _ := c.claim(t, []byte("ABCDE-FGHJK-MNPQR-STVWX-YZ0123"), "someone.else", claimPass, postOpts{}); st != http.StatusNotFound {
-		t.Fatalf("claim with two tenants = %d, want 404", st)
+	// The installation is claimed and has no sole tenant, so no code can claim it: every
+	// attempt is answered like a wrong code.
+	if st, _, _ := c.claim(t, []byte("ABCDE-FGHJK-MNPQR-STVWX-YZ0123"), "someone.else", claimPass, postOpts{}); st != http.StatusUnauthorized {
+		t.Fatalf("claim with two tenants = %d, want 401", st)
 	}
 }
 

@@ -865,7 +865,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.admitTenant = cfg.admitTenant
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
-		a.oidcPreLogin = newOIDCPreLoginStore(a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())
+		a.oidcPreLogin = newOIDCPreLoginStore(a.store, a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())
 		a.samlReplay = newSAMLReplayCache()
 	}
 	// The default is the authenticated, fail-closed resolver (bearer token or OIDC
@@ -1454,6 +1454,10 @@ func (a *API) routes() []route {
 		{name: "cursor", typ: "string", desc: "opaque subject cursor from a prior page"},
 		{name: "include_offboarded", typ: "boolean", desc: "include offboarded member tombstones"},
 	}
+	ssoPeopleQuery := []param{
+		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
+		{name: "cursor", typ: "string", desc: "opaque cursor from a prior page"},
+	}
 	apiTokenQuery := []param{
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque token cursor from a prior page"},
@@ -1750,6 +1754,8 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/provider-access/consents/{id}", opID: "consentProviderAccess", summary: "Record this subject's approval or denial of one Provider emergency grant", handler: a.consentProviderAccess, pathParams: []param{pathString("id", "Provider grant id")}, reqSchema: "ProviderAccessConsentInput", resSchema: "ProviderAccessConsent", successCode: "201", mutation: true, approval: true, perm: authz.AccessWrite},
 		{method: "PUT", path: "/api/v1/access/members/{subject}", opID: "upsertMember", summary: "Onboard or update a tenant member", handler: a.upsertMember, pathParams: memberSubjectPath, reqSchema: "MemberRequest", resSchema: "Member", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "PUT", path: "/api/v1/access/profile", opID: "updateOwnProfile", summary: "Set your own display name and mail address without changing your roles", handler: a.updateOwnProfile, reqSchema: "MemberProfileRequest", resSchema: "Member", successCode: "200", mutation: true, perm: authz.CapabilitiesRead},
+		{method: "GET", path: "/api/v1/access/sso-people", opID: "listSSOPeople", summary: "List people who signed in through an identity provider, most recent first", handler: a.listSSOPeople, query: ssoPeopleQuery, resSchema: "SSOPersonList", successCode: "200", perm: authz.AccessRead},
+		{method: "POST", path: "/api/v1/access/sso-people/{subject}/end-sessions", opID: "endSSOPersonSessions", summary: "End every open browser session of a person who signed in through an identity provider", handler: a.endSSOPersonSessions, pathParams: memberSubjectPath, resSchema: "SSOPersonSessionsEnded", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "POST", path: "/api/v1/access/members/{subject}/offboard", opID: "offboardMember", summary: "Offboard a tenant member and revoke their API tokens", handler: a.offboardMember, pathParams: memberSubjectPath, reqSchema: "OffboardMemberRequest", resSchema: "OffboardMemberResponse", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/access/api-tokens", opID: "listAPITokens", summary: "List API token metadata", handler: a.listAPITokens, query: apiTokenQuery, resSchema: "APITokenList", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/access/api-tokens", opID: "createAPIToken", summary: "Mint an attenuated tenant-scoped API token for your authenticated subject", handler: a.createAPIToken, reqSchema: "APITokenCreateRequest", resSchema: "APITokenCreateResponse", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.AccessWrite},

@@ -21,6 +21,8 @@ import (
 type Claims struct {
 	Subject string
 	SID     string
+	// Name is the person's display name as the provider gave it, or "".
+	Name string
 	// SAMLNameID and SAMLSessionIndex come only from a verified SAML assertion
 	// (A78): the NameID even when subject_attribute overrides Subject, and the
 	// AuthnStatement's SessionIndex, so sign-out can name the IdP session.
@@ -63,9 +65,12 @@ type idTokenClaims struct {
 	Sub   string `json:"sub"`
 	SID   string `json:"sid"`
 	Email string `json:"email"`
-	Nonce string `json:"nonce"`
-	Exp   int64  `json:"exp"`
-	Iat   int64  `json:"iat"`
+	Name  string `json:"name"`
+	// PreferredUsername names the person when the provider sends no name.
+	PreferredUsername string `json:"preferred_username"`
+	Nonce             string `json:"nonce"`
+	Exp               int64  `json:"exp"`
+	Iat               int64  `json:"iat"`
 	// Nbf/Jti are validated (GAP-002/003) when present; not surfaced in Claims.
 	Nbf int64  `json:"nbf"`
 	Jti string `json:"jti"`
@@ -165,7 +170,7 @@ func (v OIDCVerifier) Verify(rawIDToken, expectedNonce string) (Claims, error) {
 		return Claims{}, ErrReservedSubject
 	}
 	out := Claims{
-		Subject: c.Sub, SID: c.SID, Email: c.Email, Issuer: c.Iss, Audience: v.ClientID, Method: "oidc",
+		Subject: c.Sub, SID: c.SID, Email: c.Email, Name: displayName(c.Name, c.PreferredUsername), Issuer: c.Iss, Audience: v.ClientID, Method: "oidc",
 		Nonce: c.Nonce, ExpiresAt: c.Exp, IssuedAt: c.Iat, AuthTime: c.AuthTime,
 	}
 	// Per-user → tenant mapping inputs (TENANT-004): extract the configured tenant /
@@ -279,4 +284,11 @@ var ErrReservedSubject = fmt.Errorf("auth: subject starts with the reserved %q p
 // system-actor namespace.
 func ReservedSubject(subject string) bool {
 	return strings.HasPrefix(strings.TrimSpace(subject), ReservedSubjectPrefix)
+}
+
+func displayName(name, preferred string) string {
+	if name != "" {
+		return name
+	}
+	return preferred
 }

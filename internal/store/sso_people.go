@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// SSOPerson is a person who signed in through an identity provider or a
+// directory, as of the last completed sign-in.
+type SSOPerson struct {
+	Subject         string
+	DisplayName     string
+	Email           string
+	Method          string
+	Roles           []string
+	RolesFrom       string
+	FirstSignedInAt time.Time
+	LastSignedInAt  time.Time
+	HasOpenSession  bool
+	AccessRemoved   bool
+}
+
+// ApplySSOSignInTx records one completed sign-in. An older event never
+// replaces a newer one.
+func (s *Store) ApplySSOSignInTx(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, subject, displayName, email, method string, roles []string, rolesFrom string, at time.Time, sequence uint64) error {
+	if roles == nil {
+		roles = []string{}
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO sso_people
+		(tenant_id, subject, subject_ref, display_name, email, method, roles, roles_from,
+		 first_signed_in_at, last_signed_in_at, last_event_sequence)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
+		ON CONFLICT (tenant_id, subject) DO UPDATE SET
+		  display_name = EXCLUDED.display_name, email = EXCLUDED.email, method = EXCLUDED.method,
+		  roles = EXCLUDED.roles, roles_from = EXCLUDED.roles_from,
+		  first_signed_in_at = LEAST(sso_people.first_signed_in_at, EXCLUDED.first_signed_in_at),
+		  last_signed_in_at = EXCLUDED.last_signed_in_at, last_event_sequence = EXCLUDED.last_event_sequence
+		WHERE sso_people.last_event_sequence < EXCLUDED.last_event_sequence`,
+		tenantID, subject, subjectRef, displayName, email, method, roles, rolesFrom, at, int64(sequence)) // #nosec G115 -- an event sequence fits a bigint
+	return err
+}
+
+// ListSSOPeople returns people most recently signed in first. afterAt and
+// afterSubject continue a previous page; a zero afterAt starts at the top.
+func (s *Store) ListSSOPeople(ctx context.Context, tenantID string, afterAt time.Time, afterSubject string, limit int) ([]SSOPerson, error) {
+	var out []SSOPerson
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT p.subject, p.display_name, p.email, p.method, p.roles, p.roles_from,
+			p.first_signed_in_at, p.last_signed_in_at,
+			EXISTS (SELECT 1 FROM browser_sessions b WHERE b.tenant_id = p.tenant_id AND b.subject_hash = p.subject_ref
+			        AND b.revoked_at IS NULL AND b.expires_at > statement_timestamp()),
+			EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = p.tenant_id AND m.subject = p.subject
+			        AND m.status = 'offboarded')
+			FROM sso_people p
+			WHERE p.tenant_id = $1
+			  AND ($2::timestamptz IS NULL OR (p.last_signed_in_at, p.subject) < ($2, $3))
+			ORDER BY p.last_signed_in_at DESC, p.subject DESC LIMIT $4`,
+			tenantID, nullTime(afterAt), afterSubject, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p SSOPerson
+			if err := rows.Scan(&p.Subject, &p.DisplayName, &p.Email, &p.Method, &p.Roles, &p.RolesFrom,
+				&p.FirstSignedInAt, &p.LastSignedInAt, &p.HasOpenSession, &p.AccessRemoved); err != nil {
+				return err
+			}
+			out = append(out, p)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func nullTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// SSOPersonKnown reports whether the person has a recorded sign-in.
+func (s *Store) SSOPersonKnown(ctx context.Context, tenantID, subject string) (bool, error) {
+	var known bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sso_people WHERE tenant_id = $1 AND subject = $2)`,
+			tenantID, subject).Scan(&known)
+	})
+	return known, err
+}

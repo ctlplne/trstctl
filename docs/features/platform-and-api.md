@@ -165,6 +165,41 @@ provider replaces them; an installation that must not fetch them can pin both. E
 sign-in uses PKCE S256, and a refused one returns to the sign-in page with the reason in
 the server log.
 
+#### When a person leaves
+
+Removing a person only at your identity provider does not end their access to trstctl.
+Their browser session lasts until it ends (12 hours by default; set `auth.oidc.session_ttl`, or
+`TRSTCTL_AUTH_OIDC_SESSION_TTL`), and their API tokens last until they expire or you revoke them.
+Do these in this order:
+
+1. **Remove their access in trstctl.** In **People and roles**, find the person under
+   **People who sign in through your identity provider** and choose **Remove access**, or run
+   `trstctl-cli access members offboard <subject> --force`. Their sessions and API tokens end at once
+   on every replica, and they hold no roles. They can still sign in while your identity provider and a
+   group rule allow it, but they get no access until you add them as a member again. The same list
+   shows each person's last sign-in and whether a session is open; **End sessions**
+   (`trstctl-cli access members end-sessions <subject>`) ends only the sessions.
+   `trstctl-cli access members signed-in` lists these people.
+2. **End their provider session.** Use the provider's own sign-out of all sessions for the person.
+   If the provider sends back-channel logout to `/auth/oidc/back-channel-logout`, trstctl ends the
+   person's sessions within seconds. The provider must be able to reach that address and trust its
+   certificate. In our test, Keycloak sent it when a session was signed out by an administrator, but
+   did not send it when the person's account was deleted or disabled. Check what yours does before you rely on it.
+3. **Provision with SCIM (Enterprise).** A provider that speaks SCIM can set the person inactive,
+   which ends their sessions within seconds. See [SCIM 2.0 provisioning](#scim-20-provisioning).
+4. **Stop them signing in again.** Remove them at the provider or from the group that grants access.
+
+#### Several replicas behind a load balancer
+
+A sign-in may start on one replica and finish on another. The load balancer must send the callback
+to any healthy replica (check `/readyz`), keep one public address as the redirect URI, and, when it
+terminates the connection, be listed in `server.trusted_proxies` so that the browser keeps one client
+address from the start to the end of the sign-in. Every replica must use the same session secret
+(`auth.session_secret_file`). It need not use sticky sessions or cookie affinity. Sign-in state is kept in
+PostgreSQL, and an answer from the provider is accepted once, by whichever replica gets it first.
+
+One method needs affinity: an NTLM sign-in is three requests on one connection, and the replica that got the first keeps the directory helper session. Keep the connection to one replica for that method (most load balancers do this for a kept-alive connection). Kerberos, OIDC, SAML, LDAP and passphrase sign-in need none.
+
 ### SCIM 2.0 provisioning
 
 Directory provisioning requires Enterprise SSO and is served under `/scim/v2` when `auth.scim.enabled` is on.

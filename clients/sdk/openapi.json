@@ -61689,6 +61689,95 @@
         ],
         "type": "object"
       },
+      "SSOPerson": {
+        "properties": {
+          "access_removed": {
+            "description": "Whether an administrator removed the person's access; they then hold no roles when they sign in again.",
+            "type": "boolean"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "first_signed_in_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "has_open_session": {
+            "description": "Whether the person has a browser session that is still open.",
+            "type": "boolean"
+          },
+          "last_signed_in_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "method": {
+            "description": "How the person signed in: oidc, saml, ldap, kerberos or ntlm.",
+            "type": "string"
+          },
+          "roles": {
+            "description": "The roles of the last sign-in.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roles_from": {
+            "description": "Whether the roles came from a group rule or from a member record.",
+            "enum": [
+              "group_rule",
+              "member_record"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "display_name",
+          "email",
+          "method",
+          "roles",
+          "roles_from",
+          "first_signed_in_at",
+          "last_signed_in_at",
+          "has_open_session",
+          "access_removed"
+        ],
+        "type": "object"
+      },
+      "SSOPersonList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SSOPerson"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SSOPersonSessionsEnded": {
+        "properties": {
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
       "ScaleBackpressureRule": {
         "properties": {
           "applies_to": {
@@ -80138,6 +80227,138 @@
         ],
         "summary": "List the sign-ins bypass detection read for managed accounts, newest first, with what explained each (an unexplained one also raised a compromised-credential finding)",
         "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/access/sso-people": {
+      "get": {
+        "operationId": "listSSOPeople",
+        "parameters": [
+          {
+            "description": "maximum items per page (1-100, default 20)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "opaque cursor from a prior page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SSOPersonList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List people who signed in through an identity provider, most recent first",
+        "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/access/sso-people/{subject}/end-sessions": {
+      "post": {
+        "operationId": "endSSOPersonSessions",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "tenant member subject",
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SSOPersonSessionsEnded"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End every open browser session of a person who signed in through an identity provider",
+        "x-trstctl-permission": "access:write"
       }
     },
     "/api/v1/access/targets": {

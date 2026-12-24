@@ -49,6 +49,8 @@ export function Login() {
   const showKerberos = kerberosAvailable && !reauth;
   const showNTLM = ntlmAvailable && !reauth;
   const showLocal = localAvailable && (!reauth || !!localSession);
+  // A passkey is the way in only where no single sign-on is offered beside the passphrase.
+  const otherMethodOffered = showOIDC || showSAML || showLDAP || showKerberos || showNTLM;
   const browserLoginAvailable = showOIDC || showSAML || showLDAP || showKerberos || showNTLM || showLocal;
   const freshSignInMessage = showLocal
     ? "auth.login.reauthLocal"
@@ -179,14 +181,12 @@ export function Login() {
                 }
               >
                 {localPasskeyAvailable && <LocalPasskeyAction purpose="login" prior={localSession} returnTo={searchParams.get("return_to") ?? undefined} />}
-                {!localPasskeyAvailable && (/^\d+(?:\.\d+){3}$/.test(window.location.hostname) || window.location.hostname.startsWith("[")) && (
-                  <p className="text-caption text-muted-foreground">{translateNow("auth.passkey.nameRequired")}</p>
-                )}
-                <LocalLoginForm
-                  prior={localSession}
-                  returnTo={searchParams.get("return_to") ?? undefined}
-                  secondary={showOIDC || showSAML || showKerberos || showNTLM || showLDAP}
-                />
+                {!localPasskeyAvailable &&
+                  !otherMethodOffered &&
+                  (/^\d+(?:\.\d+){3}$/.test(window.location.hostname) || window.location.hostname.startsWith("[")) && (
+                    <p className="text-caption text-muted-foreground">{translateNow("auth.passkey.nameRequired")}</p>
+                  )}
+                <LocalLoginForm prior={localSession} returnTo={searchParams.get("return_to") ?? undefined} secondary={otherMethodOffered} />
               </Suspense>
             )}
             {localSetupAvailable && !browserLoginAvailable && <p className="mt-4 text-body">{translateNow("auth.local.setupPending")}</p>}

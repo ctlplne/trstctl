@@ -373,6 +373,9 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 	for t, p := range localSignInPrivacyPolicies() {
 		policies[privacyEventPolicyKey{t, 1}] = p
 	}
+	for t, p := range ssoSignInPrivacyPolicies() {
+		policies[privacyEventPolicyKey{t, 1}] = p
+	}
 	for _, v := range []int{LocalCredentialSetSealedSchemaVersion, LocalCredentialSetEventBoundSchemaVersion} {
 		policies[privacyEventPolicyKey{EventLocalCredentialSet, v}] = localSignInPrivacyPoliciesFor(v)[EventLocalCredentialSet]
 	}
@@ -413,4 +416,6 @@ func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privacy
 	shapes[privacyEventPolicyKey{EventLocalCredentialRemoved, 1}] = privacyPayloadShape[LocalCredentialRemoved]()
 	shapes[privacyEventPolicyKey{EventLocalSignInSucceeded, 1}] = privacyPayloadShape[LocalSignInSucceeded]()
 	shapes[privacyEventPolicyKey{EventLocalSignInFailuresSummary, 1}] = privacyPayloadShape[LocalSignInFailuresSummary]()
+	shapes[privacyEventPolicyKey{EventSSOSignInSucceeded, 1}] = privacyPayloadShape[SSOSignInSucceeded]()
+	shapes[privacyEventPolicyKey{EventSSOSessionsEnded, 1}] = privacyPayloadShape[SSOSessionsEnded]()
 }
