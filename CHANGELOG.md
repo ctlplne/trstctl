@@ -18,6 +18,20 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `failed_count`), the crypto upgrade card counts each asset once (`needs_attention_assets`), and the ownerless
   credential cards use the server's totals. The list of your own privileged-access requests and the operations ledger have a Load more
   button, and the source pickers on Integrate, Posture and Risk read all sources.
+- A certificate that its own client renews (EST, SCEP, CMP, ACME, a Kubernetes `Certificate`, a
+  cert-manager request through the issuer) is marked superseded when the client's next one is
+  recorded, so it no longer counts as expired or needs action, and no longer warns when it is issued.
+  trstctl tells you when a client stops: in the last quarter of its certificate's life it warns once
+  that the client has not asked for a new certificate, and the certificate needs action for one
+  more lifetime (30 days at most). Nobody is warned about a Kubernetes `Certificate` that was
+  deleted. Upgrading brings the existing certificates to the same state.
+- Certificates that workloads get by attestation and the credentials of brokered agents are meant to
+  end, like just-in-time certificates. They no longer count as expiring, expired, without an owner or
+  in need of action, and they never warn; the health view counts them as `expected_ephemeral`.
+- A certificate that nothing renews needs action in the last third of its life when it lives for less
+  than 90 days, no longer from the moment it is issued.
+- The inventory records every name of a certificate that an external authority signed, also IP
+  addresses, mail addresses and URIs, so a search for an address finds it.
 - A refused issuer token no longer fails silently on Kubernetes. When the control plane answers
   the controller's token with 401 or 403, the `ClusterIssuer` or `Issuer` is `Ready=False` with
   reason `TokenRefused` and a message that names the Secret and the command that makes a new

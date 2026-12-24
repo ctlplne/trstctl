@@ -1632,14 +1632,7 @@ func ApprovedCertificateSemanticDigest(event events.Event, payload CertificateRe
 	return cryptoboundary.SHA256Hex(append([]byte("trstctl:approved-certificate-event:v1\x00"), raw...)), nil
 }
 
-func certificateInfoSANs(info certinfo.Info) []string {
-	sans := make([]string, 0, len(info.DNSNames)+len(info.IPAddresses)+len(info.EmailAddresses)+len(info.URIs))
-	sans = append(sans, info.DNSNames...)
-	sans = append(sans, info.IPAddresses...)
-	sans = append(sans, info.EmailAddresses...)
-	sans = append(sans, info.URIs...)
-	return sans
-}
+func certificateInfoSANs(info certinfo.Info) []string { return info.Names() }
 
 func (p *Projector) validateApprovedCertificateTx(ctx context.Context, tx pgx.Tx, event events.Event, payload CertificateRecorded) error {
 	if err := ValidateApprovedCertificatePayload(event, payload); err != nil {

@@ -677,7 +677,7 @@ func TestServedAIQueryPlansQuestionsBeyondExpiry(t *testing.T) {
 		{"Which RSA certificates are unowned?", []string{"certificates"}, []string{"serial=other-rsa", "with no owner", "1 shown"}, []string{"acme-rsa", "acme-ec"}},
 		{"Which certificates have expired?", []string{"certificates"}, []string{"serial=other-rsa", "validity ended before"}, []string{"acme-rsa", "acme-ec"}},
 		{"which certificates are owned by payments-team", []string{"certificates", "owners"}, []string{"serial=acme-rsa", "1 shown"}, []string{"acme-ec", "other-rsa"}},
-		{"Who owns acme-rsa.example.test?", []string{"certificates", "owners"}, []string{"serial=acme-rsa", "owner=[owners#" + owner.ID + "] payments-team"}, []string{"acme-ec"}},
+		{"Who owns acme-rsa.example.test?", []string{"certificates", "owners"}, []string{"serial=acme-rsa", "owner=[owners#" + owner.ID + `] \"payments-team\"`}, []string{"acme-ec"}},
 		{"which crypto assets are quantum-vulnerable and use RSA keys smaller than 2048 bits", []string{"cbom"}, []string{"key_bits=1024", "1 shown"}, nil},
 		{"Which workloads exist?", []string{"graph"}, []string{"kind=workload", "payments-team"}, nil},
 	} {

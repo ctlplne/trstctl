@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +112,76 @@ func TestExpiryWarningForAnAutomaticallyRenewedShortCertificateWaitsForAnOverdue
 	}
 	if c := countOutbox(t, s, tenantA, notify.DestinationExpiry); c != 3 {
 		t.Fatalf("%s outbox entries = %d, want 3", notify.DestinationExpiry, c)
+	}
+}
+
+// A device that renews its own certificate is warned about only when it has not asked for a
+// new one; the warning says so. An attested workload is never warned about, and a certificate
+// that nobody renews keeps its warning.
+func TestExpiryWarningForAClientThatStoppedRenewingSaysSo(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	m, svc, log := newLifecycleManagerWithLog(t, s, lifecycle.Config{RenewBefore: 30 * 24 * time.Hour, AlertBefore: 14 * 24 * time.Hour, TTL: 90 * 24 * time.Hour})
+	orch := orchestrator.NewOrchestrator(log, s, orchestrator.NewOutbox(s))
+	issue := func(name, source, key string) store.Certificate {
+		t.Helper()
+		issued, err := svc.Issue(ctx, ca.IssueRequest{TenantID: tenantA, CSR: lifecycleCSR(t, name), DNSNames: []string{name}, TTL: 72 * time.Hour}, "issue:"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := certinfo.Inspect(issued.CertificatePEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nb, na := info.NotBefore, info.NotAfter
+		c, err := orch.RecordCertificate(ctx, tenantA, store.Certificate{
+			Subject: info.Subject, SANs: info.DNSNames, Issuer: info.Issuer,
+			Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint, KeyAlgorithm: info.KeyAlgorithm,
+			NotBefore: &nb, NotAfter: &na, Source: source, IssuanceIdempotencyKey: key,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	device := issue("pump.example.test", "protocol:est", "protocol-issue:est:pump")
+	workload := issue("pod.example.test", "attested:spiffe", "attested-issue:pod")
+	manual := issue("manual.example.test", "issued", "manual-key")
+
+	// Just issued: only the certificate that nobody renews is inside its alert window.
+	issuedAt := time.Now().UTC()
+	if n, err := m.AlertExpiringAt(ctx, tenantA, issuedAt); err != nil || n != 1 {
+		t.Fatalf("alerted %d certificates at issuance, %v; want only the manual one", n, err)
+	}
+	// In the last quarter of its lifetime the device has not asked again.
+	late := device.NotAfter.Add(-10 * time.Hour)
+	if n, err := m.AlertExpiringAt(ctx, tenantA, late); err != nil || n != 1 {
+		t.Fatalf("alerted %d certificates when the device was late, %v; want the device", n, err)
+	}
+	for name, want := range map[string]bool{"device": true, "workload": false, "manual": true} {
+		id := map[string]string{"device": device.ID, "workload": workload.ID, "manual": manual.ID}[name]
+		got, err := s.GetCertificate(ctx, tenantA, id)
+		if err != nil || (got.AlertedAt != nil) != want {
+			t.Errorf("%s certificate warned = %v, %v; want %v", name, got.AlertedAt != nil, err, want)
+		}
+	}
+	pending, err := orchestrator.NewOutbox(s).Pending(ctx, tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range pending {
+		var alert notify.Alert
+		if e.Destination == notify.DestinationExpiry && json.Unmarshal(e.Payload, &alert) == nil && alert.CertificateID == device.ID {
+			found = true
+			for _, part := range []string{"has not asked for a new certificate", "pump.example.test", "EST enrollment"} {
+				if !strings.Contains(alert.Detail, part) {
+					t.Errorf("the warning says %q; want it to contain %q", alert.Detail, part)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("no warning names the device")
 	}
 }

@@ -160,6 +160,7 @@ func (s *Store) MigrateWithProgress(ctx context.Context, applied func(version in
 	}
 
 	led.onApplied = applied
+	firstInstall := len(led.applied) == 0
 
 	coreNames, err := migrationNames()
 	if err != nil {
@@ -195,6 +196,12 @@ func (s *Store) MigrateWithProgress(ctx context.Context, applied func(version in
 	// complete generation.
 	if err := purgeLegacyReadModelSnapshots(ctx, conn); err != nil {
 		return err
+	}
+	if firstInstall {
+		// A new schema leaves a few hundred megabytes to write. Until they are on the disk,
+		// every flush of the first requests waits behind them, so have them written now.
+		// A role on somebody else's server may not ask for that; its server writes them in time.
+		_, _ = conn.Exec(ctx, "CHECKPOINT")
 	}
 	return nil
 }

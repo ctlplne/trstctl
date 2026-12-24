@@ -17872,7 +17872,7 @@ export interface components {
             der_recovery?: components["schemas"]["CertificateDERRecoveryRecord"];
             /** @description The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded */
             enrollment_protocol?: string;
-            /** @description True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work. */
+            /** @description True for a certificate that is meant to end, by its immutable issuance command: a just-in-time certificate, one that a workload got by attestation, or a brokered agent's credential. Inventory and audit retain it, but it is not actionable renewal or owner-gap work. */
             expected_ephemeral_expiry?: boolean;
             fingerprint: string;
             /** Format: uuid */
@@ -18028,7 +18028,7 @@ export interface components {
                 manual: number;
                 /** @description those of the manual ones that expire within 47 days */
                 manual_expiring_47d: number;
-                /** @description certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true */
+                /** @description certificates that a person has to look at: expired, with a failed renewal, ending within 30 days (or in the last third of a shorter life) with nothing that renews them, or late because the device or client that renews them has not asked for a new one. List them with needs_action=true */
                 needs_action: number;
             };
             /** @description the newest revoked identities whose certificate a site still serves; nothing replaces those certificates by itself */

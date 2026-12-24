@@ -669,7 +669,13 @@ the issued validity, `status.renewalTime` when the replacement is due, and
 algorithm or Secret) is reissued at once, and a deleted Secret is reissued at
 the next re-check. The issuer's `ttlSeconds` and the CA profile bound the
 lifetime; without either, a certificate lasts 24 hours and is renewed after
-about 16.
+about 16. trstctl does not renew these certificates; the controller does, and the controller's
+report of the new certificate marks the one it replaced as superseded. When it stops
+(it is down, its token is refused, or the cluster lost its connection), trstctl warns once
+that the client has not asked for a new certificate, in the last quarter of the
+certificate's life, and lists the certificate as needing action. The warning names the
+certificate's names and points to the controller. When you delete a `Certificate`, the
+cluster's next complete report no longer names it, and nobody is warned.
 
 `ttlSeconds` must be 600 or more. A certificate is renewed when a third of its life is
 left, so 600 seconds leaves 200 for Kubernetes to bring the changed Secret into a running

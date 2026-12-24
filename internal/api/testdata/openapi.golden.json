@@ -17445,7 +17445,7 @@
             "type": "string"
           },
           "expected_ephemeral_expiry": {
-            "description": "True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work.",
+            "description": "True for a certificate that is meant to end, by its immutable issuance command: a just-in-time certificate, one that a workload got by attestation, or a brokered agent's credential. Inventory and audit retain it, but it is not actionable renewal or owner-gap work.",
             "type": "boolean"
           },
           "fingerprint": {
@@ -17932,7 +17932,7 @@
                 "type": "integer"
               },
               "needs_action": {
-                "description": "certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true",
+                "description": "certificates that a person has to look at: expired, with a failed renewal, ending within 30 days (or in the last third of a shorter life) with nothing that renews them, or late because the device or client that renews them has not asked for a new one. List them with needs_action=true",
                 "type": "integer"
               }
             },

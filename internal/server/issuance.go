@@ -2192,14 +2192,7 @@ func nonempty(v, fallback string) string {
 }
 
 // sansOf collects the subject alternative names from a parsed certificate.
-func sansOf(info certinfo.Info) []string {
-	sans := make([]string, 0, len(info.DNSNames)+len(info.IPAddresses)+len(info.EmailAddresses)+len(info.URIs))
-	sans = append(sans, info.DNSNames...)
-	sans = append(sans, info.IPAddresses...)
-	sans = append(sans, info.EmailAddresses...)
-	sans = append(sans, info.URIs...)
-	return sans
-}
+func sansOf(info certinfo.Info) []string { return info.Names() }
 
 // relayPresence answers whether a tenant runs a network relay (epic E1).
 //

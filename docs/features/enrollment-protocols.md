@@ -80,6 +80,16 @@ SCEP, telecom and industrial systems speak CMP. Supporting all three lets trstct
 become the issuing authority for an existing fleet on day one, instead of being
 limited to greenfield ACME-aware workloads.
 
+The device, not trstctl, asks for each new certificate. When it does, trstctl marks the
+certificate that the new one replaces as superseded. When a device has not asked for a new
+one by the last quarter of its certificate's life, trstctl warns once, says that the client
+has not asked for a new certificate and names the protocol and the names. Check on the
+device that it is running, that it can reach trstctl and that its renewal job succeeds. If the
+device is gone for good, revoke its certificate with the reason **Cessation of operation**.
+Otherwise the certificate stays on the needs-action list for one more lifetime, 30 days at
+most. When several devices hold a certificate for one name, a renewal by one of them counts
+for the name. See [Lifecycle](lifecycle-and-pqc.md#how-it-works) for the rule.
+
 ## How it works
 
 All three protocol servers share the same trstctl spine: each parses its protocol's

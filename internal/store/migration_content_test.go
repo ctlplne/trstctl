@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	649: true, // TestMigration0649SupersedesWhatItsClientReplaced
 	647: true, // TestMigrationDataContentBackfills/0647_secret_rotation_value_form
 	643: true, // TestMigrationDataContentBackfills/0643_outbox_outage_attempts
 	636: true, // TestMigrationDataContentBackfills/0636_expiry_interim

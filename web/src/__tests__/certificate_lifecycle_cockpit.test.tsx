@@ -1113,6 +1113,32 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(cockpit).queryByText("Manual renewal")).not.toBeInTheDocument();
     const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
     expect(within(inventory).getByText(/ephemeral\/ns\/qa\/sa\/requester/)).toBeInTheDocument();
+    expect(within(inventory).getByText("JIT · expires as designed")).toBeInTheDocument();
+  });
+
+  it("says that a workload proves itself again for the certificate that it got by attestation", async () => {
+    const attested = {
+      id: "attested-cert",
+      tenant_id: "tenant-1",
+      subject: "CN=build-job",
+      fingerprint: "attested-fingerprint",
+      status: "active",
+      source: "attested:github_oidc",
+      enrollment_protocol: "attested",
+      expected_ephemeral_expiry: true,
+      not_after: "2026-08-24T12:10:00Z",
+    };
+    apiMock.certificatePage.mockResolvedValue({
+      items: [attested, { ...attested, id: "brokered-cert", subject: "CN=ops-agent", enrollment_protocol: "broker" }],
+    });
+    apiMock.getCertificate.mockResolvedValue(attested);
+    renderPage();
+    const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
+    expect(within(inventory).getAllByText("Short-lived · ends as designed")).toHaveLength(2);
+    expect(within(inventory).queryByText(/JIT/)).not.toBeInTheDocument();
+    await userEvent.setup().click(within(inventory).getAllByRole("button", { name: "View" })[0]!);
+    expect(await screen.findByRole("link", { name: "See how workloads get the next one →" })).toHaveAttribute("href", "/workloads");
+    expect(screen.getAllByText("Its workload proves itself for each one; no standing owner record").length).toBeGreaterThan(0);
   });
 
   it("uses exact enrolled-controller provenance for cert-manager renewal without claiming deployment", async () => {
@@ -1277,6 +1303,28 @@ describe("Certificate Lifecycle cockpit", () => {
       const link = within(row).getByRole("link", { name: "Assign owner" });
       expect(link).toHaveAttribute("href", "/owners?status=orphaned&certificate=" + encodeURIComponent(id));
     }
+  });
+
+  it("gives the reason for a device certificate that the server lists as needing action", async () => {
+    apiMock.certificatePage.mockResolvedValue({
+      items: [
+        {
+          id: "late-device",
+          tenant_id: "tenant-1",
+          subject: "CN=late.devices.example.test",
+          source: "protocol:est",
+          enrollment_protocol: "est",
+          issuer: "CN=Device CA",
+          fingerprint: "fingerprint-late",
+          status: "active",
+          not_after: "2026-09-04T12:00:00Z",
+        },
+      ],
+    });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const row = (await queue.findByText("certificate/late-device")).closest("tr")!;
+    expect(within(row).getByText(/^Its device has not renewed it/)).toBeInTheDocument();
   });
 
   it("puts the whole urgent answer, evidence, and next actions in the default first view", async () => {
@@ -1895,7 +1943,7 @@ describe("Certificate Lifecycle cockpit", () => {
     const devices = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
     expect(
       await devices.findByText(
-        "No certificate needs action. 9 came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself.",
+        "No certificate needs action. 9 came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself. trstctl tells you when one is late.",
       ),
     ).toBeInTheDocument();
     devicesView.unmount();

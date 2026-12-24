@@ -3,6 +3,7 @@
 package lifecycle
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -60,5 +61,31 @@ func TestAutomaticRenewalWarningWaitsForAnOverdueRenewalOfAShortCertificate(t *t
 	// Missing validity keeps the configured warning.
 	if !automaticRenewalWarningDue(store.Certificate{NotAfter: &notAfter}, issued, alertBefore, renewBefore) {
 		t.Fatal("a certificate without a start lost its warning")
+	}
+}
+
+func TestExpiryDetailSaysWhichClientDidNotRenew(t *testing.T) {
+	cert := store.Certificate{Subject: "CN=pump-7", SANs: []string{"pump-7.plant.example.test"}}
+	for _, tc := range []struct {
+		client string
+		want   []string
+	}{
+		{"", []string{"certificate expiring within the alert window"}},
+		{"EST", []string{"has not asked for a new certificate", "pump-7.plant.example.test", "EST enrollment", "device is running"}},
+		{store.KubernetesClient, []string{"has not asked for a new certificate", "pump-7.plant.example.test", "Kubernetes cluster", "controller"}},
+	} {
+		got := expiryDetail(cert, tc.client)
+		for _, part := range tc.want {
+			if !strings.Contains(got, part) {
+				t.Errorf("detail for %q is %q; want it to contain %q", tc.client, got, part)
+			}
+		}
+	}
+	many := store.Certificate{SANs: []string{"a.test", "b.test", "c.test", "d.test", "e.test"}}
+	if got := certificateNames(many); got != "a.test, b.test, c.test and 2 more" {
+		t.Errorf("names %q", got)
+	}
+	if got := certificateNames(store.Certificate{Subject: "CN=only-subject"}); got != "CN=only-subject" {
+		t.Errorf("names %q", got)
 	}
 }

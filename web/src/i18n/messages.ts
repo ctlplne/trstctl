@@ -12534,6 +12534,7 @@ export const messages = {
     description: "Progressive-disclosure boundary for Plan and license.",
   },
   "admin.editions.addLicense": { defaultMessage: "Add license", description: "Open the safe offline-license installation guide." },
+  "admin.editions.replaceLicense": { defaultMessage: "Replace license", description: "Open the same guide when a signed license is installed already." },
   "admin.editions.loading": { defaultMessage: "Reading the signed license…", description: "Loading state for the default license read." },
   "admin.editions.readFailed": {
     defaultMessage: "Plan and license could not be read. No license state was assumed.",
@@ -17727,7 +17728,8 @@ export const messages = {
     description: "Certificate summary when the whole inventory was checked, nothing needs a person, and trstctl renews none of it.",
   },
   "certificateCockpit.answer.clientRenewed": {
-    defaultMessage: "{count} came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself.",
+    defaultMessage:
+      "{count} came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself. trstctl tells you when one is late.",
     description: "Certificate summary: the count of certificates that their own client has to renew.",
   },
   "certificateCockpit.answer.clear": {
@@ -17865,8 +17867,9 @@ export const messages = {
   "certificateCockpit.automation.unknown": { defaultMessage: "Automation not checked", description: "Unavailable certificate automation evidence." },
   "certificateCockpit.owner.missing": { defaultMessage: "No accountable owner", description: "Certificate has no owner reference." },
   "certificateCockpit.metric.expectedJIT": {
-    defaultMessage: "Expected JIT expiry",
-    description: "Active certificates issued through the attested JIT path, whose short expiry is intentional and does not create renewal work.",
+    defaultMessage: "Short-lived by design",
+    description:
+      "Active certificates that are meant to end and create no renewal work: just-in-time ones, those that workloads got by attestation, and credentials of brokered agents.",
   },
   "certificates.jit.expectedExpiry": {
     defaultMessage: "JIT · expires as designed",
@@ -17875,6 +17878,18 @@ export const messages = {
   "certificates.jit.requestNew": {
     defaultMessage: "Request a fresh JIT certificate →",
     description: "Issue a new independently attested JIT credential after the current one expires.",
+  },
+  "certificates.workload.expectedExpiry": {
+    defaultMessage: "Short-lived · ends as designed",
+    description: "Expiry band of a certificate that a workload got by attestation or a brokered agent holds; its end is expected.",
+  },
+  "certificates.workload.next": {
+    defaultMessage: "See how workloads get the next one →",
+    description: "Link to Workloads for a certificate that a workload got by attestation or a brokered agent holds.",
+  },
+  "certificates.workload.noStandingOwner": {
+    defaultMessage: "Its workload proves itself for each one; no standing owner record",
+    description: "Owner of a certificate that a workload got by attestation or a brokered agent holds.",
   },
   "certificates.jit.noStandingOwner": {
     defaultMessage: "JIT requester; no standing owner record",
@@ -18177,6 +18192,10 @@ export const messages = {
   "certificateCockpit.expiry.notYetValid": {
     defaultMessage: "Not yet valid",
     description: "Expiry band for a certificate whose validity has not started; it must not read as healthy.",
+  },
+  "certificateCockpit.reason.clientNotRenewed": {
+    defaultMessage: "Its device has not renewed it",
+    description: "Queue reason: the device or client that renews this certificate has not asked for a new one.",
   },
   "certificateCockpit.reason.sevenDays": { defaultMessage: "Expires within 7 days", description: "Seven-day certificate queue reason." },
   "certificateCockpit.reason.thirtyDays": { defaultMessage: "Expires within 30 days", description: "Thirty-day certificate queue reason." },
@@ -48782,7 +48801,7 @@ export const messages = {
   "identities.automation.alertConfigured": { defaultMessage: "Alert lead time: {duration}.", description: "Fallback alert lead time." },
   "identities.automation.shortLived": {
     defaultMessage:
-      "A certificate that lives for less than this renews in the last third of its lifetime, and warns only if that renewal is late. A certificate that trstctl does not renew, such as one a device got over EST, warns as soon as it is issued when it lives for less than the alert lead time.",
+      "A certificate that lives for less than this renews in the last third of its lifetime, and warns only if that renewal is late. A certificate that a device or cluster renews itself, such as one a device got over EST, warns only when its client has not asked for a new one in the last quarter of its life.",
     description: "How the lead times apply to certificates shorter than they are.",
   },
   "identities.automation.ariFirst": {

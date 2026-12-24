@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -49,7 +50,8 @@ func kubernetesProvenanceSource(requestUID, certificateUID string) string {
 // ApplyKubernetesCertificateProvenanceTx only runs while projecting the
 // authenticated immutable controller event, never from an API read/write path.
 func (s *Store) ApplyKubernetesCertificateProvenanceTx(ctx context.Context, tx pgx.Tx, p KubernetesCertificateProvenance) error {
-	_, err := tx.Exec(ctx, `INSERT INTO kubernetes_certificate_provenance
+	var inserted bool
+	err := tx.QueryRow(ctx, `INSERT INTO kubernetes_certificate_provenance
 	    (tenant_id, cluster_id, namespace, request_name, request_uid,
 	     certificate_name, certificate_uid, fingerprint, controller_id, report_id,
 	     observed_at, event_sequence)
@@ -59,10 +61,19 @@ func (s *Store) ApplyKubernetesCertificateProvenanceTx(ctx context.Context, tx p
 	        certificate_name = EXCLUDED.certificate_name, certificate_uid = EXCLUDED.certificate_uid,
 	        controller_id = EXCLUDED.controller_id, report_id = EXCLUDED.report_id,
 	        observed_at = EXCLUDED.observed_at, event_sequence = EXCLUDED.event_sequence
-	  WHERE EXCLUDED.event_sequence >= kubernetes_certificate_provenance.event_sequence`,
+	  WHERE EXCLUDED.event_sequence >= kubernetes_certificate_provenance.event_sequence
+	  RETURNING xmax = 0`,
 		p.TenantID, p.ClusterID, p.Namespace, p.RequestName, p.RequestUID,
 		p.CertificateName, p.CertificateUID, p.Fingerprint, p.ControllerID, p.ReportID,
-		p.ObservedAt, p.EventSequence)
+		p.ObservedAt, p.EventSequence).Scan(&inserted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil || !inserted {
+		return err
+	}
+	// A report that repeats a certificate already known changes nothing about which are replaced.
+	_, err = tx.Exec(ctx, supersedeInClusterSQL, p.TenantID, p.Fingerprint)
 	return err
 }
 

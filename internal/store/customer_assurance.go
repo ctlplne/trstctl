@@ -111,7 +111,7 @@ func (s *Store) CustomerAssuranceFacts(ctx context.Context, tenantID string, at,
 			        count(*) FILTER (WHERE renewed_at >= $4 AND renewed_at < $5),
 			        count(*) FILTER (WHERE revoked_at >= $4 AND revoked_at < $5)
 			   FROM certificates
-			  WHERE tenant_id = $1 AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'`,
+			  WHERE tenant_id = $1 AND `+lastingSQL("certificates"),
 			tenantID, at, at.Add(expiringWithin), from, through,
 		).Scan(&f.ActiveCertificates, &f.OwnedCertificates, &f.ExpiredActive, &f.Expiring,
 			&f.AddedInPeriod, &f.RenewedInPeriod, &f.RevokedInPeriod); err != nil {
@@ -169,7 +169,7 @@ func assuranceCertificates(ctx context.Context, tx pgx.Tx, tenantID, where strin
 		   FROM certificates c
 		   LEFT JOIN owners o ON o.tenant_id = c.tenant_id AND o.id = c.owner_id
 		  WHERE c.tenant_id = $1 AND c.status = 'active'
-		    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND `+where+`
+		    AND `+lastingSQL("c")+` AND `+where+`
 		  ORDER BY c.not_after NULLS LAST, c.id
 		  LIMIT `+strconv.Itoa(CustomerAssuranceListLimit), append([]any{tenantID}, args...)...)
 	if err != nil {

@@ -224,6 +224,8 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(screen.getByText("Which features are enabled and when the signed license expires.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add license" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Enterprise plan is active" })).toBeInTheDocument();
+    // With a license in place there is nothing to add; the same guide replaces it.
+    expect(screen.queryByRole("button", { name: "Add license" })).not.toBeInTheDocument();
     expect(screen.getByText("Signed license verified at startup")).toBeInTheDocument();
     expect(screen.getByText("Signature verification", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("Feature table", { exact: true })).toBeInTheDocument();
@@ -236,14 +238,14 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     await user.click(screen.getByText("Signature verification", { exact: true }));
     expect(screen.getByText(/The UI cannot bypass it/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Add license" }));
-    const guide = await screen.findByRole("dialog", { name: "Add license" });
+    await user.click(screen.getByRole("button", { name: "Replace license" }));
+    const guide = await screen.findByRole("dialog", { name: "Replace license" });
     expect(within(guide).getByText(/trstctl verifies the Ed25519 signature before startup completes/i)).toBeInTheDocument();
     expect(within(guide).getByText(/The browser never uploads or stores the license file/i)).toBeInTheDocument();
     expect(within(guide).getByText("TRSTCTL_LICENSE_FILE", { exact: true })).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Add license" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add license" })).toHaveFocus();
+    expect(screen.queryByRole("dialog", { name: "Replace license" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Replace license" })).toHaveFocus();
 
     const featureSummary = screen.getByText("Feature table", { exact: true });
     expect(featureSummary.closest("details")).toHaveClass("min-w-0");

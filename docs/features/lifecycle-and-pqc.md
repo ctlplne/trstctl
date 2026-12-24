@@ -143,13 +143,33 @@ three signals, tenant-isolated at the database layer:
   and again for every successor. Its warning waits until its renewal is
   overdue: the end of its renewal window, in the last sixth of its signed
   lifetime. A failed renewal, a rollback hold, or a certificate a person renews
-  warns at `alert_before` as set. This includes a certificate that a device or client
-  got over EST, SCEP, CMP or ACME and renews itself: trstctl does not renew it, so a
-  72-hour certificate with the default `alert_before` of 14 days (`336h`) warns when it
-  is issued. Set `lifecycle.alert_before` below the shortest lifetime that you expect
-  from those clients, such as `24h`. The warning is about the certificate in service. When
-  a new one was signed and never installed, or an operator rolled it back, the endpoint
-  still serves the old one, and that is the one you hear about.
+  warns at `alert_before` as set. A certificate that its own client renews is
+  different: a device that got it over EST, SCEP or CMP, an ACME client, a
+  Kubernetes `Certificate` or a cert-manager request through the trstctl issuer.
+  Such a client asks for a new certificate before the old one ends, so a warning
+  at `alert_before` would arrive the moment a 72-hour certificate is issued.
+  trstctl instead watches the clients.
+  When a certificate of such a client is recorded, trstctl marks as superseded
+  every active certificate of the same tenant, protocol, subject and names whose
+  half-life had passed when the new one began. A newer certificate of a Kubernetes
+  `Certificate` object replaces the older ones of that object at once. A replaced
+  certificate never counts as expired or as work. A certificate is late when it is in
+  the last quarter of its lifetime (or within `alert_before` of its end, if that is
+  shorter), or has ended, and no newer active certificate exists for its names. A late
+  certificate warns once, says that its client has not asked for a new certificate, and
+  stays in the needs-action list for one more lifetime, 30 days at most. If the device
+  is gone for good, revoke its certificate with the reason **Cessation of operation**;
+  that takes it off the list. A certificate whose Kubernetes object was deleted is not
+  late once the cluster's next complete report no longer names it. When several hosts
+  hold a certificate for one name, a renewal by one of them counts for the name; watch
+  the listeners, or use a name per host.
+  A just-in-time certificate, one that a workload got by attestation, and the
+  credential of a brokered agent are meant to end: whoever needs the next one proves
+  itself again. They never warn, are never work, and the health view counts them apart
+  as `expected_ephemeral`, not as expiring or expired.
+  The warning is about the certificate in service. When a new one was signed and
+  never installed, or an operator rolled it back, the endpoint still serves the
+  old one, and that is the one you hear about.
 - **Alert when a renewal attempt fails.** A transition into `renewal_failed` queues
   one warning for the affected identity and owner. It preserves the standing
   deployment and points the operator to rotation history, retry status, and the

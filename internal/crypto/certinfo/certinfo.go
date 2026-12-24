@@ -105,6 +105,16 @@ func parsePublicCertificate(raw []byte) (*x509.Certificate, error) {
 	return cert, nil
 }
 
+// Names lists every alternative name of the certificate: DNS names, IP addresses, mail
+// addresses and URIs, in this order, which is that of the inventory.
+func (i Info) Names() []string {
+	names := make([]string, 0, len(i.DNSNames)+len(i.IPAddresses)+len(i.EmailAddresses)+len(i.URIs))
+	names = append(names, i.DNSNames...)
+	names = append(names, i.IPAddresses...)
+	names = append(names, i.EmailAddresses...)
+	return append(names, i.URIs...)
+}
+
 // Inspect parses a certificate (PEM or DER) and returns its inventory metadata.
 func Inspect(raw []byte) (Info, error) {
 	cert, err := parsePublicCertificate(raw)

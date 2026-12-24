@@ -15,7 +15,7 @@ const ValidityReadinessLimit = 5000
 
 // ListValidityReadinessCertificates returns the tenant's active, unexpired
 // certificates in expiry order, at most ValidityReadinessLimit, and whether
-// there were more. Ephemeral certificates, issued per use and never renewed,
+// there were more. Certificates that are meant to end (endingIssuance)
 // are left out as the expiry views leave them out. Tenant-scoped under RLS
 // (AN-1).
 func (s *Store) ListValidityReadinessCertificates(ctx context.Context, tenantID string, now time.Time) ([]Certificate, bool, error) {
@@ -25,7 +25,7 @@ func (s *Store) ListValidityReadinessCertificates(ctx context.Context, tenantID 
 			`SELECT `+certificateColumns+`
 			   FROM certificates
 			  WHERE tenant_id = $1 AND status = 'active' AND not_after > $2
-			    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+			    AND `+lastingSQL("certificates")+`
 			  ORDER BY not_after, id LIMIT $3`,
 			tenantID, now, ValidityReadinessLimit+1)
 		if err != nil {

@@ -4,6 +4,8 @@ package lifecycle
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -63,4 +65,33 @@ func (m *Manager) renewedAutomatically(ctx context.Context, tenantID string, c s
 		}
 	}
 	return false, nil
+}
+
+// expiryDetail says why a certificate raises a warning. The store lists a certificate that
+// its own client renews only when that client did not ask for a new one, and client names
+// how it enrolled.
+func expiryDetail(c store.Certificate, client string) string {
+	if client == "" {
+		return "certificate expiring within the alert window"
+	}
+	names := certificateNames(c)
+	if client == store.KubernetesClient {
+		return fmt.Sprintf("Its client has not asked for a new certificate. This certificate for %s came from a Kubernetes cluster. "+
+			"Check that the trstctl or cert-manager controller in the cluster is running and that its Certificate is ready", names)
+	}
+	return fmt.Sprintf("Its client has not asked for a new certificate. This certificate for %s came from %s enrollment. "+
+		"Check that the device is running, that it can reach trstctl, and that its enrollment or renewal job succeeds", names, client)
+}
+
+// certificateNames lists the names a certificate was issued for, a few at most.
+func certificateNames(c store.Certificate) string {
+	names := c.SANs
+	if len(names) == 0 {
+		return c.Subject
+	}
+	const shown = 3
+	if len(names) > shown {
+		return fmt.Sprintf("%s and %d more", strings.Join(names[:shown], ", "), len(names)-shown)
+	}
+	return strings.Join(names, ", ")
 }

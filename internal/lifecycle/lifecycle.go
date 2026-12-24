@@ -229,9 +229,14 @@ func (m *Manager) AlertExpiringAt(ctx context.Context, tenantID string, now time
 	if err != nil {
 		return 0, err
 	}
+	clients, err := m.store.ClientRenewalProtocols(ctx, tenantID, certs)
+	if err != nil {
+		return 0, err
+	}
 	alerted := 0
 	for _, c := range certs {
-		if !automaticRenewalWarningDue(c, now, m.cfg.AlertBefore, m.cfg.RenewBefore) {
+		client, lateClient := clients[c.ID]
+		if !lateClient && !automaticRenewalWarningDue(c, now, m.cfg.AlertBefore, m.cfg.RenewBefore) {
 			automatic, err := m.renewedAutomatically(ctx, tenantID, c)
 			if err != nil {
 				return alerted, err
@@ -263,7 +268,7 @@ func (m *Manager) AlertExpiringAt(ctx context.Context, tenantID string, now time
 		alert := notify.Alert{
 			Kind: notify.KindCertificateExpiry, TenantID: tenantID, CertificateID: c.ID,
 			Subject: c.Subject, Serial: c.Serial, NotAfter: na,
-			Detail:               "certificate expiring within the alert window",
+			Detail:               expiryDetail(c, client),
 			Severity:             expirySeverity(thresholdDays),
 			ThresholdDays:        &thresholdDays,
 			EscalationRecipients: alertRecipients(alertContext),

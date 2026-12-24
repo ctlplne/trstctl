@@ -129,8 +129,9 @@ type CertificateHealthSnapshot struct {
 type CertificateHealthSummary struct {
 	Total  int
 	Active int
-	// ExpectedEphemeral counts active lifecycle records whose immutable JIT
-	// issuance key marks expiry as the intended outcome, not renewal work.
+	// ExpectedEphemeral counts active lifecycle records whose immutable
+	// issuance key marks expiry as the intended outcome, not renewal work
+	// (CertificateExpectedEphemeralExpiry).
 	ExpectedEphemeral int
 	Revoked           int
 	Superseded        int
@@ -282,27 +283,28 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 			{Name: "expected_ephemeral"},
 		},
 	}
+	lasting := lastingSQL("certificates")
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
 			`SELECT
 			    COUNT(*),
 			    COUNT(*) FILTER (WHERE status = 'active'),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key LIKE 'ephemeral-issue:%'),
+			    COUNT(*) FILTER (WHERE status = 'active' AND NOT `+lasting+`),
 			    COUNT(*) FILTER (WHERE status = 'revoked'),
 			    COUNT(*) FILTER (WHERE status = 'superseded'),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after < $2),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $4),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $5),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after < $2),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $4),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $5),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') <> 'issued'),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') IN ('import', 'manual', 'manual-ui') OR source LIKE 'switching:%'),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') LIKE 'discovery:%'),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NULL),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $6),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $7),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $8),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $9),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $9)
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NULL),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $6),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $7),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $8),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $9),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $9)
 			   FROM certificates
 			  WHERE tenant_id = $1`,
 			tenantID, now, soon7, soon30, soon90, soon180, soon1y, soon2y, soon3y).
@@ -350,8 +352,8 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 		rows, err := tx.Query(ctx,
 			`SELECT COALESCE(NULLIF(source, ''), 'unknown') AS source,
 			        COUNT(*),
-			        COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after < $2),
-			        COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3)
+			        COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after < $2),
+			        COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3)
 			   FROM certificates
 			  WHERE tenant_id = $1
 			  GROUP BY COALESCE(NULLIF(source, ''), 'unknown')
@@ -377,7 +379,7 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 			`SELECT `+certificateColumns+`
 			   FROM certificates
 			  WHERE tenant_id = $1 AND status = 'active'
-			    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+			    AND `+lasting+`
 			    AND not_after IS NOT NULL AND not_after < $2
 			  ORDER BY not_after, certificates.id LIMIT $3`,
 			tenantID, soon90, expiringLimit)
@@ -402,12 +404,14 @@ func certificateSourceExternal(source string) bool {
 	return source == "" || source != "issued"
 }
 
-// CertificateExpectedEphemeralExpiry follows the issuance command rather than
+// CertificateExpectedEphemeralExpiry reports whether a certificate is meant to end: a
+// just-in-time one, one that a workload got after it proved itself, or a brokered agent's
+// credential (endingIssuance). It follows the issuance command rather than
 // mutable observation source. A later scan must not turn an intentionally
-// expiring JIT credential into renewal work, nor can a user-supplied source
+// expiring credential into renewal work, nor can a user-supplied source
 // label suppress a normal certificate's expiry alarm.
 func CertificateExpectedEphemeralExpiry(c Certificate) bool {
-	return strings.HasPrefix(c.IssuanceIdempotencyKey, "ephemeral-issue:")
+	return hasKeyPrefix(c.IssuanceIdempotencyKey, endingIssuance)
 }
 
 // ImportStart recovers the start of a CSV or JSON leaf from its exact public
@@ -734,17 +738,13 @@ func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, 
 	}
 	if expiringBefore != nil {
 		clauses += fmt.Sprintf(` AND status = 'active' AND not_after < $%d
-		 AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%%'
-		 AND not_after >= COALESCE($%d::timestamptz, '-infinity'::timestamptz)`, len(args)+1, len(args)+2)
+		 AND %s
+		 AND not_after >= COALESCE($%d::timestamptz, '-infinity'::timestamptz)`, len(args)+1, lastingSQL("certificates"), len(args)+2)
 		args = append(args, *expiringBefore, expiringFrom)
 	}
 	if needsActionAt != nil {
-		now := len(args) + 1
-		clauses += ` AND id IN (WITH ` + managedServedSQL + `
-		  SELECT c.id FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
-		   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-		     AND ` + certificateNeedsActionSQL(now, now+1) + `)`
-		args = append(args, *needsActionAt, clientRenewedPatterns())
+		clauses += needsActionClause(len(args) + 1)
+		args = append(args, *needsActionAt)
 	}
 	if query != "" {
 		args = append(args, query)
@@ -796,17 +796,13 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 			bounds := ""
 			if expiringBefore != nil {
 				bounds = ` AND status = 'active' AND not_after < $4
-             AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+             AND ` + lastingSQL("certificates") + `
              AND not_after >= COALESCE($5::timestamptz, '-infinity'::timestamptz)`
 				args = append(args, *expiringBefore, expiringFrom)
 			}
 			if needsActionAt != nil {
-				now := len(args) + 1
-				bounds += ` AND id IN (WITH ` + managedServedSQL + `
-				  SELECT c.id FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
-				   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-				     AND ` + certificateNeedsActionSQL(now, now+1) + `)`
-				args = append(args, *needsActionAt, clientRenewedPatterns())
+				bounds += needsActionClause(len(args) + 1)
+				args = append(args, *needsActionAt)
 			}
 			rows, qerr = tx.Query(ctx, `SELECT `+certificateColumns+`
      FROM certificates WHERE tenant_id = $1 AND `+seek+bounds+statusClause+searchClause(len(args)+1)+`
@@ -822,7 +818,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 				`SELECT `+certificateColumns+`
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
-				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+				    AND `+lastingSQL("certificates")+`
 				    AND not_after >= COALESCE($6::timestamptz, '-infinity'::timestamptz)
 				    AND (not_after, id) > ($3, $4)`+statusClause+searchClause(7)+`
 				  ORDER BY not_after, certificates.id LIMIT $5`,
@@ -834,7 +830,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 				`SELECT `+certificateColumns+`
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
-				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+				    AND `+lastingSQL("certificates")+`
 				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)`+statusClause+searchClause(5)+`
 				  ORDER BY not_after, certificates.id LIMIT $3`,
 				searchArgs(tenantID, *expiringBefore, limit, expiringFrom)...)

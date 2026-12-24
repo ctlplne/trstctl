@@ -1916,7 +1916,8 @@ function CertificateWorkspace() {
                 <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.effectiveOwnership")}</dt>
                 <dd>
                   {(() => {
-                    if (!detail.owner_id) return t(detail.expected_ephemeral_expiry ? "certificates.jit.noStandingOwner" : "certificateCockpit.owner.missing");
+                    if (!detail.owner_id)
+                      return t(detail.expected_ephemeral_expiry ? meantToEndText(detail, "noStandingOwner") : "certificateCockpit.owner.missing");
                     if (!canReadOwners)
                       return (
                         <>
@@ -1985,11 +1986,7 @@ function CertificateWorkspace() {
                       );
                     }
                     if (certificateLifecycleActive(detail) && detail.expected_ephemeral_expiry) {
-                      return (
-                        <CertificateLink to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
-                          {t("certificates.jit.requestNew")}
-                        </CertificateLink>
-                      );
+                      return <MeantToEndLink certificate={detail} />;
                     }
                     if (certificateLifecycleActive(detail)) {
                       return (
@@ -2177,11 +2174,7 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
         );
       }
       if (certificateLifecycleActive(c) && c.expected_ephemeral_expiry) {
-        return (
-          <CertificateLink to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
-            {translateNow("certificates.jit.requestNew")}
-          </CertificateLink>
-        );
+        return <MeantToEndLink certificate={c} />;
       }
       if (certificateLifecycleActive(c)) {
         return (
@@ -2260,7 +2253,7 @@ function certificateColumns(
                 c.owner_id
                   ? "identities.owner.unavailable"
                   : c.expected_ephemeral_expiry
-                    ? "certificates.jit.noStandingOwner"
+                    ? meantToEndText(c, "noStandingOwner")
                     : "certificateCockpit.owner.missing",
               )}
             </span>
@@ -2299,7 +2292,7 @@ function certificateColumns(
         c.revocation_pending ? (
           <StatusBadge value="pending" label={translateNow("certificates.revocation.authorityPendingLabel")} tone="warning" />
         ) : c.status === "active" && c.expected_ephemeral_expiry ? (
-          <span className="text-muted-foreground">{translateNow("certificates.jit.expectedExpiry")}</span>
+          <span className="text-muted-foreground">{translateNow(meantToEndText(c, "expectedExpiry"))}</span>
         ) : c.status === "active" ? (
           <StatusBadge vocabulary="expiry" value={validityBandForDates(c.not_before, c.not_after)} />
         ) : (
@@ -2324,6 +2317,28 @@ function certificateColumns(
     },
   ];
   return lifecycle ? [...base, lifecycle] : base;
+}
+
+// A certificate that is meant to end came from the just-in-time workflow, or a workload or a
+// brokered agent got it by proving itself, and gets the next one the same way.
+function fromWorkload(certificate: Certificate): boolean {
+  return /^(attested|broker)/.test(certificate.enrollment_protocol || certificate.source || "");
+}
+
+function meantToEndText<T extends "noStandingOwner" | "expectedExpiry">(certificate: Certificate, text: T) {
+  return fromWorkload(certificate) ? (`certificates.workload.${text}` as const) : (`certificates.jit.${text}` as const);
+}
+
+function MeantToEndLink({ certificate }: { certificate: Certificate }) {
+  const workload = fromWorkload(certificate);
+  return (
+    <CertificateLink
+      to={workload ? "/workloads" : "/workloads#ephemeral-credential-heading"}
+      className="text-caption font-medium text-brand-accent hover:underline"
+    >
+      {translateNow(workload ? "certificates.workload.next" : "certificates.jit.requestNew")}
+    </CertificateLink>
+  );
 }
 
 function certificateRowActionLabel(certificate: Certificate): string {

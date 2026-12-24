@@ -1053,6 +1053,8 @@ export function AdminEditions() {
   const planToken = humanizeToken(editions?.tier ?? "community");
   const planName = `${planToken.charAt(0).toUpperCase()}${planToken.slice(1)}`;
   const answer = editions ? licenseAnswer(editions, planName, t) : t("admin.editions.unavailableAnswer");
+  const licensed = editions != null && editions.state !== "community";
+  const guideTitle = t(licensed ? "admin.editions.replaceLicense" : "admin.editions.addLicense");
   const signatureSummary = editions?.state === "community" ? t("admin.editions.noSignedLicense") : t("admin.editions.signatureVerified");
 
   return (
@@ -1064,9 +1066,9 @@ export function AdminEditions() {
         technicalDetails={t("admin.editions.technical")}
         actions={
           <>
-            <Button ref={addLicenseRef} type="button" onClick={() => setGuideOpen(true)}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              {t("admin.editions.addLicense")}
+            <Button ref={addLicenseRef} type="button" variant={licensed ? "outline" : undefined} onClick={() => setGuideOpen(true)}>
+              {licensed ? null : <Plus className="h-4 w-4" aria-hidden="true" />}
+              {guideTitle}
             </Button>
             <AdminHeaderActions />
           </>
@@ -1322,7 +1324,7 @@ export function AdminEditions() {
         open={guideOpen}
         onClose={() => setGuideOpen(false)}
         returnFocusRef={addLicenseRef}
-        title={t("admin.editions.addLicense")}
+        title={guideTitle}
         description={t("admin.editions.guideVerify")}
       >
         <div className="grid gap-5 text-sm">

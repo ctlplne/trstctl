@@ -39,9 +39,8 @@ type NamedCount struct {
 type CertificateRenewalCounts struct {
 	// Automatic ones are served for a managed identity: trstctl renews them.
 	Automatic int
-	// ClientRenewed ones came through a protocol such as EST, SCEP, CMP or ACME, or from
-	// cert-manager or an attested workload. trstctl does not renew them; the device or
-	// client asks again, if it does.
+	// ClientRenewed ones came through a protocol such as EST, SCEP, CMP or ACME, or from a
+	// cluster. trstctl does not renew them; the device or client asks again, if it does.
 	ClientRenewed int
 	Manual        int
 	// ManualExpiring47d expire within the longest lifetime that public TLS will allow.
@@ -49,18 +48,6 @@ type CertificateRenewalCounts struct {
 	// NeedsAction are the certificates that a person has to look at; see
 	// certificateNeedsActionSQL.
 	NeedsAction int
-}
-
-// ClientRenewedIssuance are the issuance-key prefixes of certificates that their own client
-// renews: a protocol client, cert-manager, or an attested workload.
-var ClientRenewedIssuance = []string{"protocol-issue:", "k8s-auto:", "attested-issue:", "broker-issue:"}
-
-func clientRenewedPatterns() []string {
-	patterns := make([]string, 0, len(ClientRenewedIssuance))
-	for _, prefix := range ClientRenewedIssuance {
-		patterns = append(patterns, prefix+"%")
-	}
-	return patterns
 }
 
 // managedServedSQL lists, as served, the certificates of tenant $1 that managed identities
@@ -79,14 +66,30 @@ const managedServedSQL = `managed AS MATERIALIZED (
 	   GROUP BY fingerprint
 	)`
 
-// certificateNeedsActionSQL holds for an active certificate c, joined to served, that a
-// person has to look at: it has expired, its renewal failed, or it ends within 30 days and
-// nothing renews it. now and clients are the positions of the time and of the patterns of
-// client-renewed certificates among the parameters.
-func certificateNeedsActionSQL(now, clients int) string {
-	return fmt.Sprintf(`(c.not_after < $%[1]d::timestamptz OR coalesce(served.failed, false)
-	  OR (c.not_after < $%[1]d::timestamptz + interval '30 days' AND served.fingerprint IS NULL
-	      AND NOT c.issuance_idempotency_key LIKE ANY($%[2]d::text[])))`, now, clients)
+// certificateNeedsActionSQL holds for an active certificate c, joined to served and late
+// (certificateRenewalJoinSQL), that a person has to look at. One that its own client
+// renews is such when its client has not renewed it, see clientRenewalSQL. Any other has
+// expired, its renewal failed, or nothing renews it and it ends within 30 days. A shorter life
+// than 90 days leaves a person its last third, so a certificate that was just issued for 30
+// days is no work yet. now is the position of the time among the parameters.
+func certificateNeedsActionSQL(now int) string {
+	return fmt.Sprintf(`(CASE WHEN %[2]s AND %[3]s THEN late.id IS NOT NULL
+	  ELSE c.not_after < $%[1]d::timestamptz OR coalesce(served.failed, false)
+	       OR (served.fingerprint IS NULL AND c.not_after < $%[1]d::timestamptz
+	           + CASE WHEN %[3]s THEN least(interval '30 days', (c.not_after - %[4]s) / 3) ELSE interval '30 days' END) END)`,
+		now, clientRenewedSQL, certificateMeasured("c"), certificateBegan("c"))
+}
+
+// needsActionWithSQL are the expressions that certificateNeedsActionSQL reads, for tenant $1.
+func needsActionWithSQL(now int) string {
+	return managedServedSQL + ", " + clientRenewalSQL(now, "2592000")
+}
+
+// needsActionClause keeps the certificates that a person has to look at. now is the position
+// of the time among the parameters.
+func needsActionClause(now int) string {
+	const from = ` SELECT c.id FROM certificates c ` + certificateRenewalJoinSQL + ` WHERE c.tenant_id = $1 AND c.status = 'active' AND `
+	return ` AND id IN (WITH ` + needsActionWithSQL(now) + from + lastingSQL("c") + ` AND ` + certificateNeedsActionSQL(now) + `)`
 }
 
 // CertificateEstate counts a tenant's certificates for the charts of the console.
@@ -107,7 +110,7 @@ func (s *Store) CertificateEstate(ctx context.Context, tenantID string, now time
 				  FROM certificates WHERE tenant_id = $1 AND created_at >= $2 AND created_at <= $3
 				 GROUP BY 1 ORDER BY 1`, []any{tenantID, now.Add(-30 * day), now}},
 			{&estate.ExpiringByDay, `SELECT to_char(not_after AT TIME ZONE 'UTC', 'YYYY-MM-DD'), count(*)
-				  FROM certificates WHERE tenant_id = $1 AND status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+				  FROM certificates WHERE tenant_id = $1 AND status = 'active' AND ` + lastingSQL("certificates") + `
 				   AND not_after >= $2 AND not_after < $3
 				 GROUP BY 1 ORDER BY 1`, []any{tenantID, now, now.Add(90 * day)}},
 		} {
@@ -120,21 +123,21 @@ func (s *Store) CertificateEstate(ctx context.Context, tenantID string, now time
 			}
 		}
 		return tx.QueryRow(ctx, `
-			WITH `+managedServedSQL+`, active AS (
+			WITH `+needsActionWithSQL(2)+`, active AS (
 			  SELECT c.not_after, c.owner_id, served.fingerprint IS NOT NULL AS automatic,
-			         served.fingerprint IS NULL AND c.issuance_idempotency_key LIKE ANY($2::text[]) AS client,
-			         `+certificateNeedsActionSQL(3, 2)+` AS needs_action
-			    FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
-			   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+			         `+clientRenewedSQL+` AS client,
+			         `+certificateNeedsActionSQL(2)+` AS needs_action
+			    FROM certificates c `+certificateRenewalJoinSQL+`
+			   WHERE c.tenant_id = $1 AND c.status = 'active' AND `+lastingSQL("c")+`
 			)
 			SELECT count(*) FILTER (WHERE automatic), count(*) FILTER (WHERE client),
 			       count(*) FILTER (WHERE NOT automatic AND NOT client),
-			       count(*) FILTER (WHERE NOT automatic AND NOT client AND not_after >= $3 AND not_after < $4),
+			       count(*) FILTER (WHERE NOT automatic AND NOT client AND not_after >= $2 AND not_after < $3),
 			       count(*) FILTER (WHERE needs_action), count(*) FILTER (WHERE owner_id IS NULL),
 			       (SELECT array_agg((SELECT count(*) FROM active soon
-			                 WHERE soon.not_after >= $3::timestamptz + n * interval '15 days' AND soon.not_after < $3::timestamptz + (n + 1) * interval '15 days') ORDER BY n)
+			                 WHERE soon.not_after >= $2::timestamptz + n * interval '15 days' AND soon.not_after < $2::timestamptz + (n + 1) * interval '15 days') ORDER BY n)
 			          FROM generate_series(0, 5) n)
-			  FROM active`, tenantID, clientRenewedPatterns(), now, now.Add(47*day)).
+			  FROM active`, tenantID, now, now.Add(47*day)).
 			Scan(&estate.Renewal.Automatic, &estate.Renewal.ClientRenewed, &estate.Renewal.Manual, &estate.Renewal.ManualExpiring47d, &estate.Renewal.NeedsAction,
 				&estate.WithoutOwner, &estate.ExpiringBy15Days)
 	})

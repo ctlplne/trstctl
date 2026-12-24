@@ -148,13 +148,14 @@ expiry bands, source breakdown, and the soonest-expiring certificates. Total and
 source counts preserve revoked and superseded history. Expiry action counts, bands,
 and the soonest-expiring list include only active certificates, so a retired
 predecessor does not raise a new expiry warning. The expiry bands sum to the active
-count. A short-lived certificate issued through the approved JIT workflow remains in
-inventory and the separate `expected_ephemeral` band, even after a later discovery
-observation changes its source label. Its planned expiry is excluded from renewal
-alarms, the expiry worklist and alert delivery; request a fresh attested credential
-through **Workloads** instead. The `active` count is the retained lifecycle status,
-so it includes a JIT record until revocation or retirement even after its validity
-window closes. Issued, manually imported, and discovery-fed active certificates all
+count. A certificate that is meant to end remains in inventory and the separate
+`expected_ephemeral` band, even after a later discovery observation changes its source
+label: one issued through the approved JIT workflow, one that a workload got by
+attestation, and the credential of a brokered agent. Its planned expiry is excluded from
+renewal alarms, the expiry worklist and alert delivery; whoever needs the next one
+proves itself again, through **Workloads** for a JIT certificate. The `active` count is
+the retained lifecycle status, so it includes such a record until revocation or
+retirement even after its validity window closes. Issued, manually imported, and discovery-fed active certificates all
 count, including one found on a load balancer after a different CA issued it.
 
 In **Certificates → Inventory → Filters**, choose the next 7, 30, 60 or 90 days.
@@ -168,9 +169,11 @@ with every cursor so the window stays fixed while you page through the estate.
 ### See which certificates need you
 
 The top of **Certificates** says how many active certificates need a person, out of the
-whole inventory: those that have ended, those whose renewal failed, and those that end
-within 30 days and that neither trstctl nor a client of its own renews. A certificate that
-trstctl renews on time is not among them, however short its life is. The same list is
+whole inventory: those that have ended, those whose renewal failed, those that end
+within 30 days (or are in the last third of a shorter life) and that neither trstctl nor a
+client of its own renews, and those whose own client (a device over EST, SCEP or CMP, an ACME client, a cluster) has not asked for a
+new certificate when its end is near. A certificate that trstctl renews on time, or that its
+client replaced, is not among them, however short its life is. The same list is
 `GET /api/v1/certificates?needs_action=true` and
 `trstctl-cli certificates list --needs-action=true --all`. The page also counts the
 certificates that nobody is responsible for.

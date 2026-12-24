@@ -528,7 +528,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	// INSERT runs both metadata-order triggers and supplies all the scalar
 	// facts. Only a uniqueness conflict needs to merge into a retained row.
 	if tag.RowsAffected() == 1 {
-		return finishCertificateRecordingTx(ctx, tx, c)
+		return finishCertificateRecordingTx(ctx, tx, c, true)
 	}
 	tag, err = tx.Exec(ctx,
 		`UPDATE certificates
@@ -630,13 +630,16 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		}
 		return fmt.Errorf("certificate event reuses id %s outside tenant %s or references an unavailable row", c.ID, c.TenantID)
 	}
-	return finishCertificateRecordingTx(ctx, tx, c)
+	return finishCertificateRecordingTx(ctx, tx, c, false)
 }
 
 // Broker evidence and predecessor retirement share the recording transaction
-// for both a new certificate and a refreshed fingerprint.
-func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate) error {
+// for both a new certificate (added) and a refreshed fingerprint.
+func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate, added bool) error {
 	if err := applyBrokerIssuanceTx(ctx, tx, c); err != nil {
+		return err
+	}
+	if err := supersedeRenewedByClientTx(ctx, tx, c, added); err != nil {
 		return err
 	}
 	if c.ReplacesID == nil || *c.ReplacesID == "" {

@@ -463,7 +463,12 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 				return fmt.Errorf("migrate: %w; %s", err, failedUpgradeHint)
 			}
 			if len(pending) > 0 || applied > 0 {
-				logger.Info("database schema ready", "applied", applied)
+				// The count covers the files of every feature, so it is not the version.
+				attrs := []any{"applied", applied}
+				if plan, err := st.UpgradePlan(admitted); err == nil {
+					attrs = append(attrs, "schema_version", plan.SchemaVersion)
+				}
+				logger.Info("database schema ready", attrs...)
 			}
 			return nil
 		})

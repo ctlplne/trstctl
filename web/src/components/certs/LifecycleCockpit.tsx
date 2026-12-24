@@ -365,6 +365,8 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       const deadline = certificateDeadline(certificate.not_after, now, t);
 
       const reasons: string[] = [];
+      // The server lists a certificate that its own client renews only when that client did not ask for a new one.
+      if (attentionIDs.has(certificate.id) && renewedByItsClient(certificate)) reasons.push(t("certificateCockpit.reason.clientNotRenewed"));
       if (expired) reasons.push(t("certificateCockpit.reason.expired"));
       else if (expiresWithinDays(certificate.not_after, now, 7)) reasons.push(t("certificateCockpit.reason.sevenDays"));
       else if (expiresWithinDays(certificate.not_after, now, 30)) reasons.push(t("certificateCockpit.reason.thirtyDays"));
@@ -691,7 +693,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                 <th className="px-3 py-2 font-medium" scope="col">
                   {t("certificateCockpit.queue.reason")}
                 </th>
-                <th className="px-4 py-2 font-medium" scope="col">
+                <th className="sticky end-0 bg-muted px-4 py-2 font-medium" scope="col">
                   {t("pageHeader.operate")}
                 </th>
               </tr>
@@ -720,7 +722,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                     )}
                   </td>
                   <td className="max-w-sm px-3 py-3 text-muted-foreground">{row.reason}</td>
-                  <td className="px-4 py-3 whitespace-nowrap">
+                  <td className="sticky end-0 bg-card px-4 py-3">
                     <Link to={row.actionTo} className="font-semibold text-brand-accent hover:underline">
                       {row.actionLabel}
                     </Link>
@@ -903,5 +905,17 @@ function RotationEvidence({ certificate, rotation, now }: { certificate: Certifi
         {t("identities.backends.heading")}
       </Link>
     </div>
+  );
+}
+
+const clientRenewedProtocols = new Set(["acme", "est", "scep", "cmp"]);
+
+// A device or cluster asks for each new certificate itself. Attested and brokered credentials are not listed here:
+// they are never late.
+function renewedByItsClient(certificate: Pick<Certificate, "enrollment_protocol" | "source" | "kubernetes_provenance">): boolean {
+  return (
+    clientRenewedProtocols.has(certificate.enrollment_protocol ?? "") ||
+    Boolean(certificate.source?.startsWith("protocol:")) ||
+    Boolean(certificate.kubernetes_provenance?.length)
   );
 }

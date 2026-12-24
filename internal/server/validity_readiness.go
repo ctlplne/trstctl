@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -54,6 +53,10 @@ func (s *Server) ValidityReadiness(ctx context.Context, tenantID string, at time
 	if err != nil {
 		return tlsvalidity.Report{}, err
 	}
+	clients, err := s.store.ClientRenewalProtocols(ctx, tenantID, certs)
+	if err != nil {
+		return tlsvalidity.Report{}, err
+	}
 	shared, err := s.store.SharedTargets(ctx, tenantID)
 	if err != nil {
 		return tlsvalidity.Report{}, err
@@ -93,7 +96,7 @@ func (s *Server) ValidityReadiness(ctx context.Context, tenantID string, at time
 			f.Automation = tlsvalidity.AutomationScheduled
 			f.IdentityID, f.IdentityName, f.Deployment = identity.IdentityID, identity.IdentityName, identity.Deployment
 			f.Holds, f.ApprovalRequired, f.RenewalLifetime = identity.Holds, identity.ApprovalRequired, identity.RenewalLifetime
-		case clientRenewed(cert.IssuanceIdempotencyKey):
+		case clients[cert.ID] != "":
 			f.Automation = tlsvalidity.AutomationClient
 		}
 		facts = append(facts, f)
@@ -205,15 +208,6 @@ func renewableIdentity(certificateID string, served map[string]string, bound []s
 		}
 	}
 	return ""
-}
-
-func clientRenewed(issuanceKey string) bool {
-	for _, prefix := range store.ClientRenewedIssuance {
-		if strings.HasPrefix(issuanceKey, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // validityProfiles reads every active profile's public-TLS statement and

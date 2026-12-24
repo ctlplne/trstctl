@@ -1060,7 +1060,7 @@ func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBind
 		}
 		payload, err := json.Marshal(projections.CertificateRecorded{
 			ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00external-ca\x00"+key)).String(),
-			CAID: caID, Subject: info.Subject, SANs: append([]string(nil), info.DNSNames...),
+			CAID: caID, Subject: info.Subject, SANs: info.Names(),
 			Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,
 			Source: "external-ca:" + s.outboxAuthorityID, CertificateDER: leafDER,

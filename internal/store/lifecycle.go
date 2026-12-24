@@ -45,8 +45,8 @@ func (s *Store) MarkCertificateAlertedTx(ctx context.Context, tx pgx.Tx, tenantI
 }
 
 // ListExpiringActiveCertificates returns renewable active certificates whose
-// not_after is before the cutoff, oldest expiry first. JIT issuance needs a new
-// attested approval, so its expected short expiry is never renewal work.
+// not_after is before the cutoff, oldest expiry first. A certificate that is meant
+// to end (endingIssuance) is never renewal work.
 func (s *Store) ListExpiringActiveCertificates(ctx context.Context, tenantID string, before time.Time) ([]Certificate, error) {
 	var out []Certificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -54,7 +54,7 @@ func (s *Store) ListExpiringActiveCertificates(ctx context.Context, tenantID str
 			`SELECT `+certificateColumns+`
 			   FROM certificates
 			  WHERE tenant_id = $1 AND status = 'active'
-			    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+			    AND `+lastingSQL("certificates")+`
 			    AND not_after IS NOT NULL AND not_after < $2
 			  ORDER BY not_after`,
 			tenantID, before)
@@ -85,34 +85,42 @@ const servedEndpointSQL = `(i.kind = 'x509_certificate' AND i.status NOT IN ('re
 // does, unless it replaces, directly or through others that were never installed either, a
 // certificate that an endpoint still serves.
 //
-// It reads served, the certificates that the tenant's endpoints were last proved to serve,
+// It reads proved, the certificates that the tenant's endpoints were last proved to serve,
 // once: per certificate, row-level security keeps the name index out of use.
-const expiryAlertSQL = `(c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND c.alerted_at IS NULL AND CASE c.status
-		    WHEN 'superseded' THEN c.fingerprint IN (SELECT fingerprint FROM served)
-		    WHEN 'active' THEN c.fingerprint IN (SELECT fingerprint FROM served) OR NOT EXISTS (
+//
+// One that its own client renews, and that no endpoint of trstctl's serves, is a different
+// case: it is the client's job, and the warning is for the client that stopped, see
+// clientRenewalSQL. So the list that uses this reads managedServedSQL and clientRenewalSQL too.
+var expiryAlertSQL = `(` + lastingSQL("c") + ` AND c.alerted_at IS NULL AND CASE c.status
+		    WHEN 'superseded' THEN c.fingerprint IN (SELECT fingerprint FROM proved)
+		    WHEN 'active' THEN c.fingerprint IN (SELECT fingerprint FROM proved) OR NOT EXISTS (
 		      WITH RECURSIVE replaced (replaces_id, fingerprint, step) AS (
 		        SELECT p.replaces_id, p.fingerprint, 1 FROM certificates p WHERE p.tenant_id = c.tenant_id AND p.id = c.replaces_id
 		        UNION ALL
 		        SELECT p.replaces_id, p.fingerprint, r.step + 1 FROM replaced r
 		          JOIN certificates p ON p.tenant_id = c.tenant_id AND p.id = r.replaces_id WHERE r.step < 50)
-		      SELECT 1 FROM replaced WHERE fingerprint IN (SELECT fingerprint FROM served))
-		    ELSE false END)`
+		      SELECT 1 FROM replaced WHERE fingerprint IN (SELECT fingerprint FROM proved))
+		    ELSE false END)
+		  AND CASE WHEN c.fingerprint NOT IN (SELECT fingerprint FROM served UNION ALL SELECT fingerprint FROM proved) AND (` + asksAgainSQL("c") + ` OR c.fingerprint IN (SELECT fingerprint FROM provenance)) AND ` + certificateMeasured("c") + `
+		    THEN c.id IN (SELECT id FROM late) ELSE true END`
 
 // ListAlertableCertificates returns the certificates that end within the window
 // (now, before) and have not yet been alerted, see expiryAlertSQL. Already-expired certs
-// (not_after < now) are excluded: alerts fire before expiry.
+// (not_after < now) are excluded: alerts fire before expiry. before - now is the lead that
+// a certificate of a client that stopped renewing is measured against.
 func (s *Store) ListAlertableCertificates(ctx context.Context, tenantID string, now, before time.Time) ([]Certificate, error) {
 	var out []Certificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`WITH every AS MATERIALIZED (
 			   SELECT `+lastServedFingerprintSQL+` AS fingerprint FROM identities i WHERE i.tenant_id = $1 AND `+servedEndpointSQL+`),
-			 served AS MATERIALIZED (SELECT fingerprint FROM every WHERE fingerprint IS NOT NULL)
+			 proved AS MATERIALIZED (SELECT fingerprint FROM every WHERE fingerprint IS NOT NULL),
+			 `+managedServedSQL+`, `+clientRenewalSQL(2, "$4::float8")+`
 			 SELECT `+certificateColumns+`
 			   FROM certificates c
 			  WHERE c.tenant_id = $1 AND c.not_after >= $2 AND c.not_after < $3 AND `+expiryAlertSQL+`
 			  ORDER BY c.not_after`,
-			tenantID, now, before)
+			tenantID, now, before, before.Sub(now).Seconds())
 		if err != nil {
 			return err
 		}
@@ -137,11 +145,13 @@ func (s *Store) ListAlertableCertificates(ctx context.Context, tenantID string, 
 func (s *Store) TenantsWithAlertableCertificates(ctx context.Context, now, before time.Time) ([]string, error) {
 	rows, err := s.SystemPool().Query(ctx,
 		//trstctl:system-query — cross-tenant by design: the leader scheduler enumerates which tenants have expiry-alert work, then re-enters tenant-scoped RLS for the rows themselves.
-		// An active certificate is taken as it is; the tenant's own query looks closer.
+		// An active certificate is taken as it is; the tenant's own query looks closer. That
+		// includes one that its client renews: whether the client stopped needs the tenant's
+		// other certificates, so the tenant is looked at while one is in the window.
 		`SELECT DISTINCT c.tenant_id::text
 		   FROM certificates c
 		  WHERE c.not_after >= $1 AND c.not_after < $2 AND c.alerted_at IS NULL
-		    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+		    AND `+lastingSQL("c")+`
 		    AND (c.status = 'active' OR (c.status = 'superseded' AND EXISTS (
 		      SELECT 1 FROM identities i
 		       WHERE i.tenant_id = c.tenant_id AND `+servedEndpointSQL+`

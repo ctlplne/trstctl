@@ -15,8 +15,8 @@ import (
 // CertificateFilter is a typed certificate inventory question. Every field is
 // bound as a query parameter, so a question planner can turn an operator's
 // wording into a filter without any of that wording reaching statement text.
-// Zero fields do not filter. Expected ephemeral credentials are left out, as on
-// the expiry views.
+// Zero fields do not filter. Just-in-time credentials are left out. A question about an
+// end leaves out every certificate that is meant to end, as the expiry views do.
 type CertificateFilter struct {
 	// Status is "active", "revoked" or "superseded"; empty means any status.
 	Status string
@@ -91,7 +91,11 @@ func (f CertificateFilter) predicates(tenantID string) (string, []any, error) {
 		args = append(args, value)
 		fmt.Fprintf(&b, " AND "+format, len(args))
 	}
-	b.WriteString(" AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'")
+	if f.ExpiresAfter != nil || f.ExpiresBefore != nil {
+		b.WriteString(" AND " + lastingSQL("certificates"))
+	} else {
+		b.WriteString(" AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'")
+	}
 	switch f.Status {
 	case "":
 	case "active", "revoked", "superseded":
