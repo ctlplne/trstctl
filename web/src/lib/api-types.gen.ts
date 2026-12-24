@@ -1617,7 +1617,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1629,7 +1629,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -3855,6 +3855,30 @@ export interface CodeSigningKeyCertificateDetached {
   configured_chain_served: boolean;
   key_id: string;
   leaf_fingerprint: string;
+}
+
+export interface CodeSigningKeyList {
+  items: CodeSigningKeyStatus[];
+}
+
+export interface CodeSigningKeyStateRequest {
+  reason: string;
+}
+
+export interface CodeSigningKeyStatus {
+  algorithm: string;
+  certificate_fingerprint?: string;
+  certificate_issuer?: string;
+  certificate_not_after?: string;
+  certificate_source?: "attached" | "configured";
+  certificate_subject?: string;
+  disabled_at?: string;
+  disabled_by?: string;
+  disabled_reason?: string;
+  key_id: string;
+  last_used_at?: string;
+  location: string;
+  state: "active" | "disabled";
 }
 
 export interface CodeSigningKeylessRequest {
@@ -11010,7 +11034,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;

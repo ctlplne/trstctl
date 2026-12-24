@@ -5383,6 +5383,42 @@ CodeSigningKeyCertificateDetached = TypedDict(
     total=False,
 )
 
+CodeSigningKeyList = TypedDict(
+    'CodeSigningKeyList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+CodeSigningKeyStateRequest = TypedDict(
+    'CodeSigningKeyStateRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+CodeSigningKeyStatus = TypedDict(
+    'CodeSigningKeyStatus',
+    {
+        'algorithm': str,
+        'certificate_fingerprint': str,
+        'certificate_issuer': str,
+        'certificate_not_after': str,
+        'certificate_source': str,
+        'certificate_subject': str,
+        'disabled_at': str,
+        'disabled_by': str,
+        'disabled_reason': str,
+        'key_id': str,
+        'last_used_at': str,
+        'location': str,
+        'state': str,
+    },
+    total=False,
+)
+
 CodeSigningKeylessRequest = TypedDict(
     'CodeSigningKeylessRequest',
     {

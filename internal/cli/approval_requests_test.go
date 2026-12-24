@@ -4,8 +4,13 @@ package cli_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/cli"
@@ -82,5 +87,147 @@ func TestApprovalRequestsApproveBindsExactRequestIDAndIntentDigest(t *testing.T)
 	}
 	if captured.Header.Get("Idempotency-Key") == "" {
 		t.Fatal("approval mutation did not send an Idempotency-Key")
+	}
+}
+
+func approvalWaitingServer(t *testing.T, keys *[]string, status int, body string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*keys = append(*keys, r.Header.Get("Idempotency-Key"))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const waitingProblem = `{"status":403,"detail":"dual control: awaits 1 distinct approval","code":"approval_required:secret","approval_request_id":"r1","approval_status":"pending"}`
+
+func TestApprovalWaitingCommandKeepsItsKeyUntilItIsDone(t *testing.T) {
+	var keys []string
+	srv := approvalWaitingServer(t, &keys, http.StatusForbidden, waitingProblem)
+	dir := t.TempDir()
+	env := cli.Env{Server: srv.URL, Token: "t", Tenant: "tenant-1", HTTPClient: srv.Client(), ConfigDir: dir}
+	args := []string{"approval-requests", "deny", "r1", "sha256:aa", "no"}
+
+	_, _, first := run(t, args, env, "")
+	if !strings.Contains(first, "run the same command again") {
+		t.Fatalf("hint missing: %s", first)
+	}
+	_, _, second := run(t, args, env, "")
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("keys = %v, want the first key reused", keys)
+	}
+	if !strings.Contains(second, "Using the Idempotency-Key of the first attempt") {
+		t.Fatalf("the reuse was not announced: %s", second)
+	}
+	info, err := os.Stat(filepath.Join(dir, "approval-keys.json"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("memory file = (%v, %v), want mode 0600", info, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "approval-keys.json"))
+	for _, secret := range []string{"sha256:aa", "tenant-1"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("memory file holds %q: %s", secret, raw)
+		}
+	}
+
+	otherArgs := []string{"approval-requests", "deny", "r1", "sha256:aa", "another reason"}
+	run(t, otherArgs, env, "")
+	if keys[2] == keys[0] {
+		t.Fatal("another command reused the key")
+	}
+
+	run(t, append([]string{"--idempotency-key", "mine"}, args...), env, "")
+	if keys[3] != "mine" {
+		t.Fatalf("explicit key = %q, want mine", keys[3])
+	}
+}
+
+func TestApprovalMemoryEndsWithSuccessDenialOrOption(t *testing.T) {
+	args := []string{"approval-requests", "deny", "r1", "sha256:aa", "no"}
+	var keys []string
+	dir := t.TempDir()
+	envFor := func(srv *httptest.Server) cli.Env {
+		return cli.Env{Server: srv.URL, Token: "t", HTTPClient: srv.Client(), ConfigDir: dir}
+	}
+	waiting := approvalWaitingServer(t, &keys, http.StatusForbidden, waitingProblem)
+	run(t, args, envFor(waiting), "")
+
+	// The entry belongs to the server that was asked.
+	other := approvalWaitingServer(t, &keys, http.StatusForbidden, waitingProblem)
+	run(t, args, envFor(other), "")
+	if keys[1] == keys[0] {
+		t.Fatal("the key of a command on another server was reused")
+	}
+
+	for name, answer := range map[string]struct {
+		status int
+		body   string
+	}{
+		"done":    {http.StatusOK, `{}`},
+		"denied":  {http.StatusForbidden, `{"code":"approval_denied","approval_request_id":"r1","approval_status":"denied"}`},
+		"expired": {http.StatusForbidden, `{"code":"approval_required:secret","approval_request_id":"r1","approval_status":"expired"}`},
+	} {
+		status, body := http.StatusForbidden, waitingProblem
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		env := envFor(srv)
+		run(t, args, env, "")
+		status, body = answer.status, answer.body
+		run(t, args, env, "") // reuses the key and ends the command
+		reused := keys[len(keys)-1] == keys[len(keys)-2]
+		run(t, args, env, "")
+		if !reused || keys[len(keys)-1] == keys[len(keys)-2] {
+			t.Fatalf("%s: reused=%v, then the key must be fresh: %v", name, reused, keys)
+		}
+	}
+
+	off := envFor(waiting)
+	off.NoKeyMemory = true
+	run(t, args, off, "")
+	run(t, args, off, "")
+	if keys[len(keys)-1] == keys[len(keys)-2] {
+		t.Fatal("the memory was used although it is switched off")
+	}
+
+	broken := envFor(waiting)
+	broken.ConfigDir = filepath.Join(dir, "file")
+	if err := os.WriteFile(broken.ConfigDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := run(t, args, broken, "")
+	if code != 1 || !strings.Contains(stderr, "warning: could not remember") {
+		t.Fatalf("unwritable folder = (%d, %s), want a warning and the refusal's exit code", code, stderr)
+	}
+}
+
+// While one key holds the approval, the server refuses another. The refused key must not
+// replace the one that the CLI remembers.
+func TestApprovalAlreadyGrantedKeepsTheRememberedKey(t *testing.T) {
+	var keys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		if keys[len(keys)-1] == keys[0] {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, waitingProblem)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"status":409,"code":"approval_already_granted","approval_request_id":"r1","approval_status":"approved"}`)
+	}))
+	t.Cleanup(srv.Close)
+	env := cli.Env{Server: srv.URL, Token: "t", HTTPClient: srv.Client(), ConfigDir: t.TempDir()}
+	args := []string{"approval-requests", "deny", "r1", "sha256:aa", "no"}
+	run(t, args, env, "")
+	run(t, append([]string{"--idempotency-key", "wrong"}, args...), env, "")
+	run(t, args, env, "")
+	if len(keys) != 3 || keys[1] != "wrong" || keys[2] != keys[0] {
+		t.Fatalf("keys = %v, want the first key again after the refused one", keys)
 	}
 }

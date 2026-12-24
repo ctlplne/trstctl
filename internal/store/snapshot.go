@@ -441,7 +441,8 @@ import (
 // earlier snapshot can lack a failed service even though it has its old assets.
 // Version 165 preserves individual acceptance, handoff and unanswered expiry decisions.
 // Version 166 preserves the interim responder revision, including an explicit clear.
-// Version 167 keeps the people who signed in through a provider.
+// Version 167 keeps the people who signed in through a provider, and whether a code-signing
+// key was switched off.
 const SnapshotFormatVersion = 167
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
@@ -553,7 +554,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	// Format 119: N9-L2's MDM check-in waves.
 	"mdm_check_in_waves",
 	// Format 123: P9-L1's code-signing key chains attached through the API.
-	"code_signing_key_certificates", "code_signing_transparency_entries",
+	"code_signing_key_certificates", "code_signing_key_states", "code_signing_transparency_entries",
 	// Format 87: P12's factory batches and their birth certificates.
 	"factory_batches", "factory_birth_certificates",
 	// Format 88: P13's incident closures.
@@ -1031,6 +1032,7 @@ SELECT jsonb_build_object(
   'adcs_ca_pending_requests', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM adcs_ca_pending_requests t),
   'mdm_check_in_waves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM mdm_check_in_waves t),
   'code_signing_key_certificates', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_key_certificates t),
+  'code_signing_key_states', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_key_states t),
   'code_signing_transparency_entries', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_transparency_entries t),
   'ca_upstream_standing_approvals', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_upstream_standing_approvals t),
   'access_bundle_standing_approvals', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM access_bundle_standing_approvals t),

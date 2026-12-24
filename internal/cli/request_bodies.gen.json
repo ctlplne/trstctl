@@ -3890,6 +3890,28 @@
    }
   ]
  },
+ "POST /api/v1/code-signing/keys/{key_id}/disable": {
+  "schema": "CodeSigningKeyStateRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "why the key is switched off or on again, at most 500 characters"
+   }
+  ]
+ },
+ "POST /api/v1/code-signing/keys/{key_id}/enable": {
+  "schema": "CodeSigningKeyStateRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "why the key is switched off or on again, at most 500 characters"
+   }
+  ]
+ },
  "POST /api/v1/code-signing/preview": {
   "schema": "CodeSigningRequest",
   "fields": [

@@ -23,7 +23,6 @@ import (
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/codesign"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
@@ -602,8 +601,9 @@ func (s *servedCodeSigningService) validateRetainedCodeSigningApproval(
 }
 
 // refuseUnsignableCommand refuses, before anybody is asked to approve it, a
-// command that cannot succeed: the policy denies it now, or the certificate
-// that names the key has ended, has not begun, or is revoked in trstctl. A
+// command that cannot succeed: the policy denies it now, the key is switched
+// off, or the certificate that names the key has ended, has not begun, or is
+// revoked in trstctl. A
 // refusal that is not about the request itself, such as a store that cannot
 // answer, does not refuse: the worker checks the policy again when it signs.
 func (s *servedCodeSigningService) refuseUnsignableCommand(ctx context.Context, tenantID string, command codeSigningCommand) error {
@@ -616,38 +616,7 @@ func (s *servedCodeSigningService) refuseUnsignableCommand(ctx context.Context, 
 				". Ask the owner of the policy to allow this key, or sign with a key the policy allows."}
 		}
 	}
-	der, err := s.keyLeaf(ctx, tenantID, command.KeyID)
-	if err != nil || len(der) == 0 {
-		return nil
-	}
-	leaf, err := certinfo.Inspect(der)
-	if err != nil {
-		return nil
-	}
-	now := time.Now()
-	if s.now != nil {
-		now = s.now()
-	}
-	switch {
-	case now.After(leaf.NotAfter):
-		return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateExpired, Detail: fmt.Sprintf(
-			"the certificate of key %s ended on %s. Get a new certificate for the key and attach it with code-signing keys attach-certificate, then sign again.",
-			command.KeyID, leaf.NotAfter.UTC().Format(time.RFC3339))}
-	case now.Before(leaf.NotBefore):
-		return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateNotYetValid, Detail: fmt.Sprintf(
-			"the certificate of key %s is valid from %s. Sign again from then, or attach a certificate that is valid now.",
-			command.KeyID, leaf.NotBefore.UTC().Format(time.RFC3339))}
-	}
-	if s.store == nil {
-		return nil
-	}
-	found, err := s.store.CertificatesByFingerprints(ctx, tenantID, []string{leaf.SHA256Fingerprint})
-	if err == nil && found[leaf.SHA256Fingerprint].Status == "revoked" {
-		return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateRevoked, Detail: fmt.Sprintf(
-			"the certificate of key %s is revoked. Get a new certificate for the key, or move to a new key, and attach it with code-signing keys attach-certificate, then sign again.",
-			command.KeyID)}
-	}
-	return nil
+	return s.refuseUnusableKey(ctx, tenantID, command.KeyID)
 }
 
 // codeSigningApprovalDenied answers a command whose approval request a reviewer
@@ -1242,6 +1211,9 @@ func (s *servedCodeSigningService) executeCommand(ctx context.Context, op store.
 	}
 	switch command.Mode {
 	case "key":
+		if refusal := s.refuseUnusableKey(ctx, op.TenantID, command.KeyID); refusal != nil {
+			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", terminalCodeSigningDomainError(refusal)
+		}
 		sig, err := svc.Sign(ctx, codesign.SignRequest{
 			OperationID: op.OperationID, Principal: command.Principal,
 			KeyID: command.KeyID, ArtifactType: command.ArtifactType,

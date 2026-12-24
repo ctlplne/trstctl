@@ -27,6 +27,36 @@ import (
 
 const defaultOperationApprovalTTL = time.Hour
 
+// ApprovalAlreadyGrantedError says that the requester already holds an approved,
+// unused and unexpired request for the same change. A new request would replace
+// it, so the command has to be repeated with the key of the first attempt.
+type ApprovalAlreadyGrantedError struct {
+	RequestID string
+}
+
+// ApprovalAlreadyGrantedCode is the problem code of that refusal.
+const ApprovalAlreadyGrantedCode = "approval_already_granted"
+
+func (e *ApprovalAlreadyGrantedError) Error() string {
+	return ApprovalAlreadyGrantedCode + ": request " + e.RequestID +
+		" is already approved and has not been used. Repeat the command with the Idempotency-Key of the first attempt; a new key would ask for a second approval"
+}
+
+// grantedApprovalBlocksReplacement finds an approved, unused, unexpired request
+// that a request with another identity would replace. A request for another
+// target version or state is a different change and may replace it.
+func grantedApprovalBlocksReplacement(active []store.OperationApprovalRequest, requestID string, intent OperationApprovalIntent, now time.Time) (string, bool) {
+	for _, current := range active {
+		if current.ID != requestID && current.Status == store.ApprovalStatusApproved &&
+			current.ApprovalCount >= current.RequiredApprovals && now.Before(current.ExpiresAt) &&
+			current.TargetVersion == intent.TargetVersion && current.FromState == intent.FromState &&
+			current.ToState == intent.ToState {
+			return current.ID, true
+		}
+	}
+	return "", false
+}
+
 // OperationApprovalIntent is the exact immutable command reviewers see. A
 // caller must supply the current target state/version; otherwise an approval
 // could silently slide onto a later version of the same resource.
@@ -134,6 +164,11 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 			intent.ResourceKind, intent.ResourceID, intent.Action, intent.Requester)
 		if err != nil {
 			return err
+		}
+		if !retainedRequestFound {
+			if grantedID, blocked := grantedApprovalBlocksReplacement(active, requestID, intent, now); blocked {
+				return &ApprovalAlreadyGrantedError{RequestID: grantedID}
+			}
 		}
 		for _, current := range active {
 			if current.ID == requestID {

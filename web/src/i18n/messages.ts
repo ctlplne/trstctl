@@ -14461,6 +14461,40 @@ export const messages = {
   "codesign.transparency.failed": { defaultMessage: "Transparency failed", description: "Failed transparency state." },
   "codesign.transparency.notPublished": { defaultMessage: "Not published", description: "Not-published transparency state." },
   "codesign.workflow.title": { defaultMessage: "Sign an artifact safely", description: "F50 signing workflow title." },
+  "codesign.keys.title": { defaultMessage: "Signing keys", description: "Code signing: the list of signing keys." },
+  "codesign.keys.description": {
+    defaultMessage:
+      "Every signing key with its state, where it is held, its certificate and when it last signed. Switch a key off to stop it signing; switch it on again when it is safe.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.loading": { defaultMessage: "Loading the signing keys.", description: "Code signing: the list of signing keys." },
+  "codesign.keys.failed": { defaultMessage: "The signing keys could not be changed or read.", description: "Code signing: the list of signing keys." },
+  "codesign.keys.none": { defaultMessage: "No signing key is set up for this tenant yet.", description: "Code signing: the list of signing keys." },
+  "codesign.keys.table": { defaultMessage: "Signing keys", description: "Code signing: the list of signing keys." },
+  "codesign.keys.key": { defaultMessage: "Key", description: "Code signing: the list of signing keys." },
+  "codesign.keys.state": { defaultMessage: "State", description: "Code signing: the list of signing keys." },
+  "codesign.keys.heldIn": { defaultMessage: "Held in", description: "Code signing: the list of signing keys." },
+  "codesign.keys.certificate": { defaultMessage: "Certificate", description: "Code signing: the list of signing keys." },
+  "codesign.keys.lastUsed": { defaultMessage: "Last signed", description: "Code signing: the list of signing keys." },
+  "codesign.keys.actions": { defaultMessage: "Action", description: "Code signing: the list of signing keys." },
+  "codesign.keys.on": { defaultMessage: "On", description: "Code signing: the list of signing keys." },
+  "codesign.keys.off": { defaultMessage: "Switched off", description: "Code signing: the list of signing keys." },
+  "codesign.keys.signer": { defaultMessage: "The signer", description: "Code signing: the list of signing keys." },
+  "codesign.keys.issuedBy": { defaultMessage: "Issued by {issuer}", description: "Code signing: the list of signing keys." },
+  "codesign.keys.ends": { defaultMessage: "Ends {when}", description: "Code signing: the list of signing keys." },
+  "codesign.keys.noCertificate": { defaultMessage: "No certificate yet", description: "Code signing: the list of signing keys." },
+  "codesign.keys.neverUsed": { defaultMessage: "Not used yet", description: "Code signing: the list of signing keys." },
+  "codesign.keys.needsPermission": {
+    defaultMessage: "You may not switch keys. Ask an administrator for the permission to manage keys.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.reasonLabel": { defaultMessage: "Reason for key {key}", description: "Code signing: the list of signing keys." },
+  "codesign.keys.reason": { defaultMessage: "Why?", description: "Code signing: the list of signing keys." },
+  "codesign.keys.confirmOff": { defaultMessage: "Switch off", description: "Code signing: the list of signing keys." },
+  "codesign.keys.confirmOn": { defaultMessage: "Switch on", description: "Code signing: the list of signing keys." },
+  "codesign.keys.cancel": { defaultMessage: "Cancel", description: "Code signing: the list of signing keys." },
+  "codesign.keys.switchOff": { defaultMessage: "Switch off", description: "Code signing: the list of signing keys." },
+  "codesign.keys.switchOn": { defaultMessage: "Switch on", description: "Code signing: the list of signing keys." },
   "codesign.keyCertificate.title": { defaultMessage: "Key certificates", description: "P9-L1: code-signing key certificate panel title." },
   "codesign.keyCertificate.description": {
     defaultMessage:
@@ -26063,6 +26097,14 @@ export const messages = {
     defaultMessage: "Remove the certificate chain from code-signing key {resource}",
     description: "C0374: human-readable code-signing key detach action.",
   },
+  "approvals.design.action.codeSigningDisable": {
+    defaultMessage: "Switch off code-signing key {resource}",
+    description: "Approval title: a code-signing key stops signing.",
+  },
+  "approvals.design.action.codeSigningEnable": {
+    defaultMessage: "Switch on code-signing key {resource}",
+    description: "Approval title: a code-signing key signs again.",
+  },
   "approvals.design.consequence.codeSigningCSR": {
     defaultMessage: "This permits one certificate request signed by the key. A certificate authority that accepts it can issue a certificate for this key.",
     description: "C0374: certificate request approval consequence.",
@@ -26074,6 +26116,14 @@ export const messages = {
   "approvals.design.consequence.codeSigningDetach": {
     defaultMessage: "This permits removing the attached chain. Signing that needs a certificate stops until a chain is attached again.",
     description: "C0374: detach approval consequence.",
+  },
+  "approvals.design.consequence.codeSigningDisable": {
+    defaultMessage: "Nothing is signed with this key until somebody switches it on again. Signatures that exist stay valid.",
+    description: "Consequence of switching off a code-signing key.",
+  },
+  "approvals.design.consequence.codeSigningEnable": {
+    defaultMessage: "The key signs again for everybody who may use it.",
+    description: "Consequence of switching on a code-signing key.",
   },
   "approvals.design.consequence.managedKeyDelete": {
     defaultMessage: "A later deletion command can stop signing while cloud providers retain the key until their deadline.",

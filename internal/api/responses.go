@@ -28,6 +28,7 @@ import (
 func (a *API) writeError(w http.ResponseWriter, err error) {
 	var ae *apiError
 	var profileNotActive *orchestrator.ProfileNotActiveError
+	var alreadyGranted *orchestrator.ApprovalAlreadyGrantedError
 	var nameHeld *store.TenantNameHeldError
 	var scopeHeld *store.RoutingScopeHeldError
 	switch {
@@ -96,6 +97,11 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
 			"the event history index is catching up; retry the request (a change with the same Idempotency-Key)").
 			WithExtension("code", "history_index_catching_up"))
+	case errors.As(err, &alreadyGranted):
+		a.writeProblem(w, problem.New(http.StatusConflict, alreadyGranted.Error()).
+			WithExtension("code", orchestrator.ApprovalAlreadyGrantedCode).
+			WithExtension("approval_request_id", alreadyGranted.RequestID).
+			WithExtension("approval_status", string(ApprovalDispositionApproved)))
 	case errors.As(err, &ae):
 		p := problem.New(ae.status, ae.detail)
 		if secs, ok := ae.ext["retry_after_seconds"].(int); ok && secs > 0 {

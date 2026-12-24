@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -164,7 +165,8 @@ func (c storeApprovalChecker) AuthorizeApproval(ctx context.Context, intent api.
 	if err != nil {
 		// Keep the public denial generic. The operator log identifies the failed
 		// storage step without printing the request body, token, or key material.
-		if c.logger != nil {
+		var granted *orchestrator.ApprovalAlreadyGrantedError
+		if c.logger != nil && !errors.As(err, &granted) {
 			c.logger.Error("approval request persistence failed", slog.String("error", err.Error()))
 		}
 		return api.ApprovalAuthority{Failure: err}, false, "could not record the immutable approval request"

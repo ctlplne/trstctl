@@ -32,7 +32,7 @@ func (a *API) recoverStaticRotationAdvance(ctx context.Context, cmd store.Secret
 	if event.TenantID != cmd.TenantID || event.Type != projections.EventSecretStaticRotationAdvanced || json.Unmarshal(event.Data, &value) != nil || value.ID != cmd.ID || value.TenantEpoch != cmd.TenantEpoch || value.Phase != phase {
 		return false, errors.New("api: retained native rotation phase has a different binding")
 	}
-	if err := projections.New(a.store).Apply(ctx, event); err != nil {
+	if err := a.eventProjector().Apply(ctx, event); err != nil {
 		return false, err
 	}
 	return true, nil

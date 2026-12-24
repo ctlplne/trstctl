@@ -141,7 +141,8 @@ trstctl-cli --idempotency-key release-1.0.0 code-signing sign -f sign.json
 
 `artifact_name` (up to 256 bytes) and `reason` (up to 512 bytes) are optional, printable text. The person who approves sees both. The first call answers 403 with `approval_required` and a request ID. A second administrator approves it
 (`trstctl-cli approval-requests approve <request-id>`) or denies it with a reason. Run the same command
-with the same `--idempotency-key`: it signs once. A denied request answers `approval_denied` with the reason,
+again: the CLI remembers the key of the first attempt (a pipeline that does not keep a configuration folder passes the
+same `--idempotency-key` itself), and it signs once. A denied request answers `approval_denied` with the reason,
 and the pipeline stops. `code-signing identities` lists every signature with its key, artifact type, who asked,
 who approved and the state of its log entry.
 

@@ -503,6 +503,9 @@ func mockServer(t *testing.T, status int, respBody string, cap *capture) *httpte
 
 func run(t *testing.T, args []string, env cli.Env, stdin string) (code int, stdout, stderr string) {
 	t.Helper()
+	if env.ConfigDir == "" {
+		env.ConfigDir = t.TempDir()
+	}
 	var out, errBuf bytes.Buffer
 	code = cli.Run(context.Background(), args, env, strings.NewReader(stdin), &out, &errBuf)
 	return code, out.String(), errBuf.String()

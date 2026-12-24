@@ -8916,6 +8916,18 @@ func componentSchemas() map[string]*Schema {
 	codeSigningKeyCertificateDetached := object(map[string]*Schema{
 		"key_id": str(), "leaf_fingerprint": str(), "configured_chain_served": {Type: "boolean"},
 	}, "key_id", "leaf_fingerprint", "configured_chain_served")
+	codeSigningKeyStatus := object(map[string]*Schema{
+		"key_id": str(), "state": {Type: "string", Enum: []string{"active", "disabled"}}, "algorithm": str(),
+		"location":    {Type: "string", Description: "signer for a key held in the isolated signer, or the name of the HSM or KMS provider that holds it"},
+		"disabled_by": str(), "disabled_reason": str(), "disabled_at": timestamp(),
+		"certificate_source":  {Type: "string", Enum: []string{"attached", "configured"}},
+		"certificate_subject": str(), "certificate_issuer": str(), "certificate_fingerprint": str(),
+		"certificate_not_after": timestamp(), "last_used_at": timestamp(),
+	}, "key_id", "state", "algorithm", "location")
+	codeSigningKeyList := object(map[string]*Schema{
+		"items": {Type: "array", Items: &Schema{Ref: "#/components/schemas/CodeSigningKeyStatus"}},
+	}, "items")
+	codeSigningKeyStateRequest := object(map[string]*Schema{"reason": {Type: "string", Description: "why the key is switched off or on again, at most 500 characters"}}, "reason")
 	codeSigningKeyCSRRequest := object(map[string]*Schema{"common_name": str()}, "common_name")
 	codeSigningKeyCSR := object(map[string]*Schema{"key_id": str(), "csr_pem": str()}, "key_id", "csr_pem")
 	codeSigningSignature := object(map[string]*Schema{
@@ -10720,6 +10732,9 @@ func componentSchemas() map[string]*Schema {
 		"CodeSigningKeyCertificateAttach":    codeSigningKeyCertificateAttach,
 		"CodeSigningKeyCertificateDetached":  codeSigningKeyCertificateDetached,
 		"CodeSigningKeyCSRRequest":           codeSigningKeyCSRRequest,
+		"CodeSigningKeyStatus":               codeSigningKeyStatus,
+		"CodeSigningKeyList":                 codeSigningKeyList,
+		"CodeSigningKeyStateRequest":         codeSigningKeyStateRequest,
 		"CodeSigningKeyCSR":                  codeSigningKeyCSR,
 		"ManagedKeyCustodyRequirement":       managedKeyCustodyRequirement,
 		"ManagedKeyCustodyProvider":          managedKeyCustodyProvider,

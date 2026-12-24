@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -25,6 +26,38 @@ import (
 
 type tenantCodeSigningKeyResolver struct {
 	keys map[string]crypto.DigestSigner
+	// info says, per key, which tenant owns it and where the key is held.
+	info map[string]codeSigningKeyInfo
+}
+
+// codeSigningKeyInfo is what the configuration says about one key: no call to
+// the signer is needed to list it.
+type codeSigningKeyInfo struct {
+	ID        string
+	Algorithm string
+	// Provider names the HSM or cloud KMS that holds the key; empty means the
+	// isolated signer holds it.
+	Provider string
+}
+
+// codeSigningKeyLister enumerates a tenant's configured keys.
+type codeSigningKeyLister interface {
+	CodeSigningKeys(tenantID string) []codeSigningKeyInfo
+}
+
+// CodeSigningKeys returns the tenant's configured keys, ordered by ID.
+func (r *tenantCodeSigningKeyResolver) CodeSigningKeys(tenantID string) []codeSigningKeyInfo {
+	if r == nil {
+		return nil
+	}
+	var out []codeSigningKeyInfo
+	for identity, info := range r.info {
+		if strings.HasPrefix(identity, codeSigningKeyIdentity(tenantID, "")) {
+			out = append(out, info)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 var _ codesign.KeyResolver = (*tenantCodeSigningKeyResolver)(nil)
@@ -66,7 +99,7 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 		return CodeSigningConfig{}, fmt.Errorf("code-signing requires the isolated signing service")
 	}
 	client := signer.Client()
-	resolver := &tenantCodeSigningKeyResolver{keys: make(map[string]crypto.DigestSigner, len(cfg.Keys))}
+	resolver := &tenantCodeSigningKeyResolver{keys: make(map[string]crypto.DigestSigner, len(cfg.Keys)), info: map[string]codeSigningKeyInfo{}}
 	var certificates map[string][][]byte
 	var issuerPins map[string][]string
 	for _, keyCfg := range cfg.Keys {
@@ -95,6 +128,7 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 			return CodeSigningConfig{}, fmt.Errorf("code-signing key %s: %w", keyCfg.ID, err)
 		}
 		resolver.keys[identity] = remote
+		resolver.info[identity] = codeSigningKeyInfo{ID: keyCfg.ID, Algorithm: string(remote.Algorithm()), Provider: strings.TrimSpace(keyCfg.ManagedKeyProvider)}
 		if path := strings.TrimSpace(keyCfg.CertificateChainFile); path != "" {
 			raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured certificate chain path (CWE-22)
 			if err != nil {

@@ -579,7 +579,7 @@ var approvalOperations = [...]struct {
 	{"ephemeral", authz.CertsIssue, []string{"issue"}},
 	{"code_signing", authz.CertsIssue, []string{"sign"}},
 	// C0374: changes to the key's certificate belong to key reviewers.
-	{"code_signing", authz.KeysApprove, []string{"csr", "attach_certificate", "detach_certificate"}},
+	{"code_signing", authz.KeysApprove, []string{"csr", "attach_certificate", "detach_certificate", "disable_key", "enable_key"}},
 	{"ssh_trust_rollout", authz.CertsIssue, []string{"apply"}},
 	// C0463: adopting a revocation is permanent.
 	{"ssh_krl_adoption", authz.SSHKRLAdopt, []string{"adopt"}},

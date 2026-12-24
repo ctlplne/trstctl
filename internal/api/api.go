@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trstctl.com/trstctl/internal/projections"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/assurance"
@@ -195,6 +196,7 @@ type API struct {
 	// core workflows that do not depend on the optional native secret store.
 	// The key stays behind the crypto boundary; callers receive only its digest.
 	commandMAC                 func(domain, material []byte) ([]byte, error)
+	projector                  *projections.Projector
 	cloudChanges               CloudMachineChangeService
 	pam                        PAMService
 	managedKeys                ManagedKeyService // served BYOK/HSM key lifecycle (CRYPTO-005); nil = not enabled
@@ -407,6 +409,7 @@ type config struct {
 	broker                     BrokerService
 	ephemeral                  EphemeralIssuerService
 	commandMAC                 func(domain, material []byte) ([]byte, error)
+	projector                  *projections.Projector
 	cloudChanges               CloudMachineChangeService
 	pam                        PAMService
 	managedKeys                ManagedKeyService
@@ -766,6 +769,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		broker:                      cfg.broker,
 		ephemeral:                   cfg.ephemeral,
 		commandMAC:                  cfg.commandMAC,
+		projector:                   cfg.projector,
 		cloudChanges:                cfg.cloudChanges,
 		pam:                         cfg.pam,
 		managedKeys:                 cfg.managedKeys,
@@ -2485,4 +2489,17 @@ func noStoreResponse(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		next(w, r)
 	}
+}
+
+// eventProjector is the projector for an event that a handler has just
+// appended. It is the deployment's, which carries the protected receipt key;
+// a bare projector is only the fallback of an API assembled without one.
+func (a *API) eventProjector() *projections.Projector {
+	if a.projector != nil {
+		return a.projector
+	}
+	if a.secrets != nil && a.secrets.be.Projector != nil {
+		return a.secrets.be.Projector
+	}
+	return projections.New(a.store)
 }

@@ -284,7 +284,7 @@ func (a *API) appendAndProjectStaticRotation(ctx context.Context, tenantID, even
 	if err != nil {
 		return err
 	}
-	return projections.New(a.store).Apply(ctx, canonical)
+	return a.eventProjector().Apply(ctx, canonical)
 }
 
 func (a *API) advanceStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand, adv projections.SecretStaticRotationAdvanced) error {

@@ -86,6 +86,7 @@ environment form of `TRSTCTL_TOKEN` (or `--token-file`):
 | `--ca-file`         | `TRSTCTL_CA_FILE`         | PEM CA bundle used to verify the control plane.           |
 | `--idempotency-key` | `TRSTCTL_IDEMPOTENCY_KEY` | Stable key for safe retries; generated per call if unset. |
 | `--timeout`         | `TRSTCTL_TIMEOUT`         | How long to wait for an answer, such as `5m`; 2 minutes if unset. |
+| `--no-key-memory`   | `TRSTCTL_NO_KEY_MEMORY=1` | Do not remember the key of a command that waits for an approval. |
 
 `--token` puts the token in process arguments, where other local users can read it,
 so the CLI prints a warning when it is used. A trstctl API token carries its own tenant and scopes, so with a token you
@@ -101,6 +102,15 @@ A change does not stop when the CLI stops waiting, or when a browser is closed: 
 goes on for up to a minute and records the result. The CLI then prints the key it used.
 Repeat the same command with that `--idempotency-key` to get the result without doing the
 change twice.
+
+An approval belongs to the key of the command it was asked for. When a command is refused because it waits for an
+approval, the CLI keeps that key in `approval-keys.json` in your configuration folder (`trstctl` in
+`$XDG_CONFIG_HOME` or the platform's user configuration folder; the file is private to you). The same command run
+again, with the same server, tenant and body, uses the key and says so on stderr, so the approval still counts. The
+entry goes when the command succeeds, is denied, or is a day old. The file holds a digest, the key and the time, never
+a body, token or secret. `--idempotency-key` always wins. If the folder cannot be written, the CLI warns and goes on.
+If you run the same command with a new key while an approved request waits, the server refuses with
+`approval_already_granted` and names the request.
 
 For an evaluation server using its self-signed internal certificate, point
 `--ca-file` at the public certificate you inspected and chose to trust. Internal
@@ -464,7 +474,7 @@ exhaustive subcommand list:
 | `pqc pilots`                      | Staged post-quantum handshake pilots with a canary halt and a signer-signed readiness report (`create` · `list` · `get`)
 | `pqc campaigns`                   | Core PQC migration ownership and evidence workflow (`create` · `list` · `get` · `update` · `readiness` · `disposition` · `close` · `evidence`)                                                                                                                                                                      |
 | `certificates`                    | Certificate inventory: ingest, list, get, health, bulk-revoke, recovery of a historical PKI-secret or managed CA leaf, recovery of a row's certificate bytes, device-bound key evidence and its offline check (`ingest` · `list` · `get` · `health` · `bulk-revoke` · `inventory-pki-secret` · `inventory-managed-ca` · `recover-der` · `key-attestation` · `verify-key-attestation` · `new-request`)                                                                                                |
-| `code-signing`                    | Review and sign artifact digests with a managed key or a keyless Sigstore/Fulcio identity; read a key's certificate chain and get a CSR it signs (`identities` · `preview` · `sign` · `keyless-preview` · `keyless` · `keys certificate` · `keys csr`)                                                                                                                                                                               |
+| `code-signing`                    | Review and sign artifact digests with a managed key or a keyless Sigstore/Fulcio identity; read a key's certificate chain and get a CSR it signs (`identities` · `preview` · `sign` · `keyless-preview` · `keyless` · `keys certificate` · `keys csr` · `keys list` · `keys disable` · `keys enable`)                                                                                                                                                                               |
 | `compliance`                      | Compliance/inventory reporting, signed schedule runs, exact artifact download, recovery, and signed evidence-pack export (`inventory-report` · `nhi-report` · `report-schedules preview/create/list/pause/resume/runs` · `report-runs get/download/requeue/verify/legal-hold/release-hold` · `report-signing-key` · `evidence-pack`)                                                                                                                                                                           |
 | `connector target`                | Deployment connector targets: create, bind, test, deploy, roll back, exact host containment and its recovery check, material removal, verification address suggestions, installation checks of certificates you installed yourself, and combined CA/host key-compromise response (`create` · `list` · `get` · `update` · `delete` · `bind` · `test` · `deploy` · `rollback` · `contain-preview` · `contain` · `recovery-check` · `recovery-status` · `purge-preview` · `purge` · `verification-suggestions` · `confirm-verification-address` · `installation-preview` · `installation-check` · `installation-status`) |
 | `connectors`                      | Connector catalog, outbox circuit-breaker state, delivery receipts (`catalog` · `outbox-circuits` · `deliveries`)                                                                                                                                                                                                   |

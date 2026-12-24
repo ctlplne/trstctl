@@ -44,6 +44,140 @@ type CodeSigningKeyService interface {
 	KeyAdminApprovalEnforced() bool
 }
 
+// CodeSigningKeyStatus is one configured key as the list shows it.
+type CodeSigningKeyStatus struct {
+	KeyID     string `json:"key_id"`
+	State     string `json:"state"`
+	Algorithm string `json:"algorithm"`
+	// Location is "signer" or the name of the HSM or KMS provider that holds the key.
+	Location       string     `json:"location"`
+	DisabledBy     string     `json:"disabled_by,omitempty"`
+	DisabledReason string     `json:"disabled_reason,omitempty"`
+	DisabledAt     *time.Time `json:"disabled_at,omitempty"`
+	// CertificateSource is "attached" or "configured"; the other certificate
+	// fields are empty for a key that has no certificate.
+	CertificateSource      string     `json:"certificate_source,omitempty"`
+	CertificateSubject     string     `json:"certificate_subject,omitempty"`
+	CertificateIssuer      string     `json:"certificate_issuer,omitempty"`
+	CertificateFingerprint string     `json:"certificate_fingerprint,omitempty"`
+	CertificateNotAfter    *time.Time `json:"certificate_not_after,omitempty"`
+	LastUsedAt             *time.Time `json:"last_used_at,omitempty"`
+}
+
+// CodeSigningKeyList is the tenant's keys.
+type CodeSigningKeyList struct {
+	Items []CodeSigningKeyStatus `json:"items"`
+}
+
+// CodeSigningKeyStateRequest says why a key is switched off or on.
+type CodeSigningKeyStateRequest struct {
+	Reason string `json:"reason"`
+}
+
+// maxCodeSigningKeyReason bounds the reason of a switch.
+const maxCodeSigningKeyReason = 500
+
+// CodeSigningKeyOperations is implemented by a code-signing service that lists
+// keys and switches them off and on.
+type CodeSigningKeyOperations interface {
+	ListKeys(ctx context.Context, tenantID string) ([]CodeSigningKeyStatus, error)
+	// SetKeyDisabled switches a key off or on. Where two-person control is on,
+	// it consumes a single-use approval bound to the key and the action.
+	SetKeyDisabled(ctx context.Context, tenantID, principal, keyID string, disabled bool, reason, idempotencyKey string) (CodeSigningKeyStatus, error)
+}
+
+// CodeSigningKeyDisabledRefusal is the refusal of a key that is switched off.
+func CodeSigningKeyDisabledRefusal(keyID, reason string) *CodeSigningRefusal {
+	detail := "key " + keyID + " is switched off"
+	if reason != "" {
+		detail += " (" + reason + ")"
+	}
+	return &CodeSigningRefusal{Code: CodeSigningKeyDisabled, Detail: detail +
+		". Switch it on with code-signing keys enable, or sign with another key."}
+}
+
+func (a *API) codeSigningKeyOperations() (CodeSigningKeyOperations, bool) {
+	svc, ok := a.codeSigning.(CodeSigningKeyOperations)
+	return svc, ok && a.codeSigning != nil
+}
+
+func (a *API) listCodeSigningKeys(w http.ResponseWriter, r *http.Request) {
+	svc, ok := a.codeSigningKeyOperations()
+	if !ok {
+		a.writeError(w, codeSigningDisabledProblem())
+		return
+	}
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	items, err := svc.ListKeys(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if items == nil {
+		items = []CodeSigningKeyStatus{}
+	}
+	a.writeJSON(w, http.StatusOK, CodeSigningKeyList{Items: items})
+}
+
+func (a *API) disableCodeSigningKey(w http.ResponseWriter, r *http.Request) {
+	a.setCodeSigningKeyDisabled(w, r, true)
+}
+
+func (a *API) enableCodeSigningKey(w http.ResponseWriter, r *http.Request) {
+	a.setCodeSigningKeyDisabled(w, r, false)
+}
+
+func (a *API) setCodeSigningKeyDisabled(w http.ResponseWriter, r *http.Request, disabled bool) {
+	svc, ok := a.codeSigningKeyOperations()
+	if !ok {
+		a.writeError(w, codeSigningDisabledProblem())
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))
+		return
+	}
+	var req CodeSigningKeyStateRequest
+	if err := decodeJSON(r, &req); err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.Reason == "" || len(req.Reason) > maxCodeSigningKeyReason {
+		a.writeError(w, errStatus(http.StatusBadRequest, "a reason of 1 to 500 characters is required: say why the key is switched off or on"))
+		return
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	keyID := strings.TrimSpace(r.PathValue("key_id"))
+	action := "enable_key"
+	if disabled {
+		action = "disable_key"
+	}
+	if err := a.gateCodeSigningKeyAdmin(r, keyID, action, nil); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		status, err := svc.SetKeyDisabled(ctx, tenantID, principal, keyID, disabled, req.Reason, idempotencyKey)
+		switch {
+		case errors.Is(err, ErrCodeSigningKeyNotFound):
+			return 0, nil, errStatus(http.StatusNotFound, "no code-signing key with this id")
+		case err != nil:
+			return 0, nil, mapCodeSigningKeyAdminError(err)
+		}
+		return http.StatusOK, status, nil
+	})
+}
+
 // CodeSigningKeyCertificateDetached reports a removed attached chain.
 type CodeSigningKeyCertificateDetached struct {
 	KeyID string `json:"key_id"`

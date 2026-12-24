@@ -1587,3 +1587,52 @@ func signApprovedCertificateFixture(caDER []byte, caKey, leafKey crypto.DigestSi
 	}
 	return crypto.SignLeafFromCSRWithProfile(caDER, caKey, csr, ttl, crypto.LeafProfile{})
 }
+
+func TestOperationApprovalApprovedRequestIsNotReplacedByAnotherKey(t *testing.T) {
+	s := newStore(t)
+	resetOrchestratorOperationApprovals(t, s)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "granted"}); err != nil {
+		t.Fatal(err)
+	}
+	orch := orchestrator.NewOrchestrator(openLog(t), s, nil)
+	const identityID = "77200000-0000-4000-8000-000000000002"
+	seedLifecycleIdentity(t, s, tenantA, identityID, orchestrator.StateRequested)
+	intent := orchestrator.OperationApprovalIntent{
+		ResourceKind: "identity", ResourceID: identityID, ResourceName: "checkout",
+		Action: "issue", Requester: "alice", FromState: string(orchestrator.StateRequested),
+		ToState: string(orchestrator.StateIssued), TargetVersion: 0, RequiredApprovals: 1, TTL: time.Hour,
+		EvidenceRefs: []string{"idempotency-key-sha256:first"},
+	}
+	first, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, intent)
+	if err != nil {
+		t.Fatalf("ensure first request: %v", err)
+	}
+	if _, err := orch.RecordOperationApprovalDecision(ctx, tenantA, orchestrator.OperationApprovalDecision{
+		RequestID: first.ID, IntentDigest: first.IntentDigest,
+		Approver: "bob", Decision: store.ApprovalDecisionApprove,
+	}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	again, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, intent)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("same key = (%+v, %v), want the approved request", again, err)
+	}
+
+	other := intent
+	other.EvidenceRefs = []string{"idempotency-key-sha256:second"}
+	var granted *orchestrator.ApprovalAlreadyGrantedError
+	if _, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, other); !errors.As(err, &granted) || granted.RequestID != first.ID {
+		t.Fatalf("other key = %v, want ApprovalAlreadyGrantedError for %s", err, first.ID)
+	}
+	kept, err := s.GetOperationApproval(ctx, tenantA, first.ID)
+	if err != nil || kept.Status != store.ApprovalStatusApproved {
+		t.Fatalf("approved request after refusal = (%+v, %v), want approved", kept, err)
+	}
+
+	other.TargetVersion = 1
+	if _, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, other); err != nil {
+		t.Fatalf("a request for another target version must replace the approved one: %v", err)
+	}
+}

@@ -49,6 +49,7 @@ func main() {
 		Tenant:         os.Getenv("TRSTCTL_TENANT"),
 		CAFile:         os.Getenv("TRSTCTL_CA_FILE"),
 		IdempotencyKey: os.Getenv("TRSTCTL_IDEMPOTENCY_KEY"),
+		NoKeyMemory:    os.Getenv("TRSTCTL_NO_KEY_MEMORY") == "1",
 	}
 	os.Exit(cli.Run(ctx, os.Args[1:], env, os.Stdin, os.Stdout, os.Stderr))
 }

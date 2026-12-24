@@ -2105,6 +2105,9 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	if mac, ok := d.KEK.(secretCommandMAC); ok {
 		defaults = append(defaults, api.WithCommandMAC(mac.KeyedDigest))
 	}
+	if s.proj != nil {
+		defaults = append(defaults, api.WithProjector(s.proj))
+	}
 	if d.EnableSecretsAPI {
 		if d.KEK == nil {
 			return nil, nil, errors.New("server: secrets API enabled but no KEK provided (envelope encryption at rest is required)")

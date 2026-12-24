@@ -33,6 +33,10 @@ const (
 	// EventCodeSigningCertificateDetached removes a key's attached chain, so
 	// the configured one (if any) is served again (C0374).
 	EventCodeSigningCertificateDetached = "codesign.certificate_detached"
+	// EventCodeSigningKeyDisabled and EventCodeSigningKeyEnabled switch a key
+	// off and on again. A key that is off refuses to sign.
+	EventCodeSigningKeyDisabled = "codesign.key_disabled"
+	EventCodeSigningKeyEnabled  = "codesign.key_enabled"
 	// EventCodeSigningCSRAuthorized consumes the single-use approval for one
 	// certificate request of a key under dual control (C0374). It is recorded
 	// before the key signs the request.
@@ -90,6 +94,15 @@ type CodeSigningCertificateDetached struct {
 	Approval        *store.OperationApprovalUse `json:"approval,omitempty"`
 }
 
+// CodeSigningKeyStateChanged switches a key off or on. The reason is the
+// operator's, at most 500 characters.
+type CodeSigningKeyStateChanged struct {
+	KeyID     string                      `json:"key_id"`
+	Reason    string                      `json:"reason"`
+	ChangedBy string                      `json:"changed_by"`
+	Approval  *store.OperationApprovalUse `json:"approval,omitempty"`
+}
+
 // CodeSigningCSRAuthorized records the approval one certificate request of a
 // key consumed. SubjectSHA256 is the digest of the requested common name.
 type CodeSigningCSRAuthorized struct {
@@ -106,6 +119,8 @@ const (
 	CodeSigningKeyActionCSR         = "csr"
 	CodeSigningKeyActionAttach      = "attach_certificate"
 	CodeSigningKeyActionDetach      = "detach_certificate"
+	CodeSigningKeyActionDisable     = "disable_key"
+	CodeSigningKeyActionEnable      = "enable_key"
 )
 
 // consumeCodeSigningKeyApproval consumes a key-administration approval in the
@@ -298,6 +313,8 @@ func init() {
 		EventCodeSigningCertificateAttached,
 		EventCodeSigningCertificateDetached,
 		EventCodeSigningCSRAuthorized,
+		EventCodeSigningKeyDisabled,
+		EventCodeSigningKeyEnabled,
 		EventCodeSigningTransparencyRecorded,
 	} {
 		knownSchemaVersions[eventType] = map[int]bool{1: true}
@@ -542,6 +559,25 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 		}
 		return true, p.store.ApplyCodeSigningKeyCertificateDetachedTx(ctx, tx, event.TenantID, payload.KeyID,
 			strings.ToLower(payload.LeafFingerprint), payload.DetachedBy, event.Time, event.Sequence)
+	case EventCodeSigningKeyDisabled, EventCodeSigningKeyEnabled:
+		var payload CodeSigningKeyStateChanged
+		if err := decode(event, &payload); err != nil {
+			return true, err
+		}
+		if strings.TrimSpace(payload.KeyID) == "" || len(payload.Reason) > 500 {
+			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
+		}
+		action, disabled := CodeSigningKeyActionEnable, false
+		if event.Type == EventCodeSigningKeyDisabled {
+			action, disabled = CodeSigningKeyActionDisable, true
+		}
+		if err := p.consumeCodeSigningKeyApproval(ctx, tx, event, payload.Approval, action); err != nil {
+			return true, err
+		}
+		return true, p.store.ApplyCodeSigningKeyStateTx(ctx, tx, store.CodeSigningKeyState{
+			TenantID: event.TenantID, KeyID: payload.KeyID, Disabled: disabled, Reason: payload.Reason,
+			ChangedBy: payload.ChangedBy, ChangedAt: event.Time,
+		}, event.Sequence)
 	case EventCodeSigningCSRAuthorized:
 		var payload CodeSigningCSRAuthorized
 		if err := decode(event, &payload); err != nil {

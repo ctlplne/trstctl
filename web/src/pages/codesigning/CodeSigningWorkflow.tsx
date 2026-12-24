@@ -66,9 +66,35 @@ function normalizedInputKey(values: CodeSigningForm): string {
   });
 }
 
-function newCodeSigningIdempotencyKey(): string {
-  if (typeof globalThis.crypto?.randomUUID === "function") return `codesign-${globalThis.crypto.randomUUID()}`;
-  return `codesign-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+// The key follows the reviewed plan, so reviewing the same signing again after
+// an approval finishes the approved request instead of asking for a second one.
+// A request that was denied, has expired or was replaced needs a new key.
+const closedApprovals = new Map<string, number>();
+
+function codeSigningIdempotencyKey(fingerprint: string): string {
+  const closed = closedApprovals.get(fingerprint) ?? 0;
+  return `codesign-${fingerprint.replace(/^sha256:/, "")}${closed > 0 ? `-${closed}` : ""}`;
+}
+
+function closeApproval(fingerprint: string | undefined) {
+  if (fingerprint) closedApprovals.set(fingerprint, (closedApprovals.get(fingerprint) ?? 0) + 1);
+}
+
+function failureNamesApproval(failure: ApiError): boolean {
+  try {
+    return typeof (JSON.parse(failure.body) as { approval_request_id?: unknown }).approval_request_id === "string";
+  } catch {
+    return false;
+  }
+}
+
+function approvalIsClosed(failure: ApiError): boolean {
+  try {
+    const status = (JSON.parse(failure.body) as { approval_status?: unknown }).approval_status;
+    return status === "denied" || status === "expired" || status === "superseded" || status === "consumed";
+  } catch {
+    return false;
+  }
 }
 
 function actionIsRunnable(enabled: boolean, state: string): boolean {
@@ -214,7 +240,7 @@ export function CodeSigningWorkflow() {
     }
     if (next.plan.ready && !next.plan.request_fingerprint) throw new Error(t("codesign.workflow.previewMissingFingerprint"));
     setReview(next);
-    setIdempotencyKey(next.plan.ready ? newCodeSigningIdempotencyKey() : null);
+    setIdempotencyKey(next.plan.ready && next.plan.request_fingerprint ? codeSigningIdempotencyKey(next.plan.request_fingerprint) : null);
     setStep(1);
   }
 
@@ -233,7 +259,14 @@ export function CodeSigningWorkflow() {
       setSignature(result);
       setRetryable(false);
     } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 409) {
+      if (failure instanceof ApiError && approvalIsClosed(failure) && currentReview.plan.request_fingerprint) {
+        const fingerprint = currentReview.plan.request_fingerprint;
+        closeApproval(fingerprint);
+        setIdempotencyKey(codeSigningIdempotencyKey(fingerprint));
+        setRetryable(false);
+        setError(apiProblemMessage(failure, t("codesign.workflow.executeFailed")));
+      } else if (failure instanceof ApiError && failure.status === 409 && !failureNamesApproval(failure)) {
+        closeApproval(currentReview.plan.request_fingerprint);
         invalidateReview();
         setError(t("codesign.workflow.previewStale"));
       } else {

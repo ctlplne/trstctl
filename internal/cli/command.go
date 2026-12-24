@@ -23,6 +23,7 @@ const (
 	bodyChangeSetApply                     // that change set plus one positional plan digest, wrapped for apply
 	bodyEnabledFlag                        // --enabled=true|false wrapped as {"enabled": bool}
 	bodyTransition                         // lifecycle JSON from -f or issuance from a public --csr file
+	bodyReasonFlag                         // --reason wrapped as {"reason": text}
 	bodyUncertainRelease                   // --reason, --acknowledge and --approval-request-id wrapped as an uncertain-delivery release
 )
 
@@ -1082,6 +1083,9 @@ var coreCommandTable = []Command{
 	{Name: []string{"code-signing", "keys", "certificate"}, Method: "GET", Path: "/api/v1/code-signing/keys/{key_id}/certificate", Summary: "Show a managed code-signing key's certificate chain, attached or configured (for jarsigner, osslsigncode, Notation)"},
 	{Name: []string{"code-signing", "keys", "attach-certificate"}, Method: "PUT", Path: "/api/v1/code-signing/keys/{key_id}/certificate", Body: bodyFile, Summary: "Attach or rotate a managed code-signing key's certificate chain, checked against the key, without a restart"},
 	{Name: []string{"code-signing", "keys", "detach-certificate"}, Method: "DELETE", Path: "/api/v1/code-signing/keys/{key_id}/certificate", Summary: "Remove the certificate chain attached to a managed code-signing key; the configured chain, if any, is served again"},
+	{Name: []string{"code-signing", "keys", "list"}, Method: "GET", Path: "/api/v1/code-signing/keys", Summary: "List the code-signing keys: state, where each is held, the certificate that names it and when it last signed"},
+	{Name: []string{"code-signing", "keys", "disable"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/disable", Body: bodyReasonFlag, Summary: "Switch a code-signing key off: it refuses to sign until it is switched on again"},
+	{Name: []string{"code-signing", "keys", "enable"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/enable", Body: bodyReasonFlag, Summary: "Switch a code-signing key on again"},
 	{Name: []string{"code-signing", "keys", "csr"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/csr", Body: bodyFile, Summary: "Get a certificate request signed by a managed code-signing key inside the signer"},
 	{Name: []string{"code-signing", "keyless"}, Method: "POST", Path: "/api/v1/code-signing/keyless", Body: bodyFile, Summary: "Sign an artifact digest with a verified Sigstore/Fulcio identity"},
 	{Name: []string{"code-signing", "rekor-bundle"}, Method: "GET", Path: "/api/v1/code-signing/identities/{operation_id}/rekor-bundle", Summary: "Show a signing operation's recorded Rekor entry and its cosign bundle (for cosign attach signature --rekor-response)"},

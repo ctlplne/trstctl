@@ -9,6 +9,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { useApiQuery } from "@/lib/query";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { CodeSigningWorkflow } from "@/pages/codesigning/CodeSigningWorkflow";
+import { CodeSigningKeys } from "@/pages/codesigning/CodeSigningKeys";
 import { CodeSigningKeyCertificate } from "@/pages/codesigning/CodeSigningKeyCertificate";
 import { CodeSigningKeyCSRForm } from "@/pages/codesigning/CodeSigningKeyCSR";
 import { CodeSigningRekorEntry } from "@/pages/codesigning/CodeSigningRekorEntry";
@@ -157,6 +158,10 @@ export function CodeSigning() {
 
       <SectionCard title={t("codesign.workflow.title")} description={t("codesign.workflow.description")}>
         <CodeSigningWorkflow />
+      </SectionCard>
+
+      <SectionCard title={t("codesign.keys.title")} description={t("codesign.keys.description")}>
+        <CodeSigningKeys />
       </SectionCard>
 
       <SectionCard title={t("codesign.keyCertificate.title")} description={t("codesign.keyCertificate.description")}>

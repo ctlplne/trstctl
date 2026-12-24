@@ -69,7 +69,7 @@ func newCodeSigningApprovalFixture(t *testing.T, options ...func(*Deps)) codeSig
 	return codeSigningApprovalFixture{
 		h:        h,
 		signer:   seedServedAPIToken(t, ctx, h.store, h.tenant, "release-bot", []string{string(authz.KeysRead), string(authz.KeysWrite)}),
-		approver: seedServedAPIToken(t, ctx, h.store, h.tenant, "security-approver", []string{string(authz.CertsIssue)}),
+		approver: seedServedAPIToken(t, ctx, h.store, h.tenant, "security-approver", []string{string(authz.CertsIssue), string(authz.KeysApprove)}),
 		body:     map[string]any{"key_id": "release-key", "artifact_type": "file", "digest": crypto.SHA256Sum([]byte("release"))},
 		leaf:     chain[0],
 	}
@@ -89,7 +89,7 @@ func (f codeSigningApprovalFixture) decide(t *testing.T, decision string, body m
 		t.Fatalf("pending approvals = %d, %v", len(rows), err)
 	}
 	body["intent_digest"] = rows[0].IntentDigest
-	if status, out := doBearer(t, f.h.ts, http.MethodPost, "/api/v1/approval-requests/"+rows[0].ID+"/"+decision, f.approver, "decide-"+decision, body); status != http.StatusOK {
+	if status, out := doBearer(t, f.h.ts, http.MethodPost, "/api/v1/approval-requests/"+rows[0].ID+"/"+decision, f.approver, "decide-"+decision+"-"+rows[0].ID, body); status != http.StatusOK {
 		t.Fatalf("%s: HTTP %d %s", decision, status, out)
 	}
 	return rows[0]

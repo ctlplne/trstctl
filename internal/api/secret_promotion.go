@@ -847,7 +847,7 @@ func (a *API) executeApprovedSecretVersionBatch(
 			if err != nil {
 				return err
 			}
-			projector := projections.New(a.secrets.be.Store)
+			projector := a.eventProjector()
 			return a.secrets.be.Store.WithTenant(barrierCtx, tenantID, func(tx pgx.Tx) error {
 				return projector.ApplyTx(barrierCtx, tx, event)
 			})

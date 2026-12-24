@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"trstctl.com/trstctl/internal/projections"
 
 	"net"
 	"net/http"
@@ -229,6 +230,14 @@ func WithTenantKeyDomainPolicy(policy TenantKeyDomainPolicy) Option {
 // of the optional native secret store and never exposes the underlying key.
 func WithCommandMAC(fn func(domain, material []byte) ([]byte, error)) Option {
 	return func(c *config) { c.commandMAC = fn }
+}
+
+// WithProjector wires the deployment's projector, the one built with the
+// protected receipt key. An event with sealed values that the event ingress
+// staged under that key is recorded only by a projector that has it, so a
+// handler that records one asks eventProjector, never projections.New.
+func WithProjector(p *projections.Projector) Option {
+	return func(c *config) { c.projector = p }
 }
 
 // WithRateLimiter wires a per-tenant rate limiter onto the guarded routes. When

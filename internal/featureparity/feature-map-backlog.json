@@ -13371,6 +13371,9 @@
                 "getCodeSigningKeyCertificate",
                 "attachCodeSigningKeyCertificate",
                 "detachCodeSigningKeyCertificate",
+                "listCodeSigningKeys",
+                "disableCodeSigningKey",
+                "enableCodeSigningKey",
                 "createCodeSigningKeyCSR",
                 "getCodeSigningRekorBundle"
             ],
@@ -13384,6 +13387,9 @@
                 "code-signing keys certificate",
                 "code-signing keys attach-certificate",
                 "code-signing keys detach-certificate",
+                "code-signing keys list",
+                "code-signing keys disable",
+                "code-signing keys enable",
                 "code-signing keys csr",
                 "code-signing rekor-bundle"
             ],

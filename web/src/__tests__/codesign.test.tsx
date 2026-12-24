@@ -296,6 +296,40 @@ describe("code signing console", () => {
     expect(await screen.findByText("Signature receipt")).toBeInTheDocument();
   });
 
+  it("finishes an approved signing with the key of the first attempt and starts over after a denial", async () => {
+    const user = userEvent.setup();
+    const waiting = (status: string) =>
+      new ApiError(403, JSON.stringify({ code: "approval_required:codesign", detail: "waits", approval_request_id: "r1", approval_status: status }));
+    apiMock.signCode
+      .mockRejectedValueOnce(waiting("pending"))
+      .mockRejectedValueOnce(waiting("pending"))
+      .mockRejectedValueOnce(waiting("denied"))
+      .mockResolvedValueOnce({ algorithm: "ECDSA-P256", artifact_type: "container", key_id: "key-1", public_key_der: "D", signature: "S" });
+    renderPage();
+    await user.type(screen.getByLabelText("Artifact digest"), "0".repeat(64));
+    await user.type(screen.getByLabelText("Managed key id"), "key-1");
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(1));
+
+    // Reviewing again, as an operator does after the approval, keeps the key.
+    await user.click(await screen.findByRole("button", { name: "Previous" }));
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(2));
+    expect(apiMock.signCode.mock.calls[1]?.[1]).toBe(apiMock.signCode.mock.calls[0]?.[1]);
+
+    await user.click(await screen.findByRole("button", { name: "Previous" }));
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(3));
+    await user.click(await screen.findByRole("button", { name: "Previous" }));
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(4));
+    expect(apiMock.signCode.mock.calls[3]?.[1]).not.toBe(apiMock.signCode.mock.calls[2]?.[1]);
+  });
+
   it("binds a keyless identity proof in preview without rendering the proof", async () => {
     const user = userEvent.setup();
     renderPage();

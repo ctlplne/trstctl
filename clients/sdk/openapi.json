@@ -10180,6 +10180,8 @@
               "csr",
               "attach_certificate",
               "detach_certificate",
+              "disable_key",
+              "enable_key",
               "apply",
               "adopt",
               "release",
@@ -10266,6 +10268,8 @@
               "csr",
               "attach_certificate",
               "detach_certificate",
+              "disable_key",
+              "enable_key",
               "apply",
               "adopt",
               "release",
@@ -21337,6 +21341,94 @@
           "key_id",
           "leaf_fingerprint",
           "configured_chain_served"
+        ],
+        "type": "object"
+      },
+      "CodeSigningKeyList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CodeSigningKeyStatus"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CodeSigningKeyStateRequest": {
+        "properties": {
+          "reason": {
+            "description": "why the key is switched off or on again, at most 500 characters",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "CodeSigningKeyStatus": {
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "certificate_fingerprint": {
+            "type": "string"
+          },
+          "certificate_issuer": {
+            "type": "string"
+          },
+          "certificate_not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "certificate_source": {
+            "enum": [
+              "attached",
+              "configured"
+            ],
+            "type": "string"
+          },
+          "certificate_subject": {
+            "type": "string"
+          },
+          "disabled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "disabled_by": {
+            "type": "string"
+          },
+          "disabled_reason": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "location": {
+            "description": "signer for a key held in the isolated signer, or the name of the HSM or KMS provider that holds it",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "state",
+          "algorithm",
+          "location"
         ],
         "type": "object"
       },
@@ -54622,6 +54714,8 @@
               "csr",
               "attach_certificate",
               "detach_certificate",
+              "disable_key",
+              "enable_key",
               "apply",
               "adopt",
               "release",
@@ -54799,7 +54893,9 @@
             "sign",
             "csr",
             "attach_certificate",
-            "detach_certificate"
+            "detach_certificate",
+            "disable_key",
+            "enable_key"
           ],
           "ephemeral": [
             "issue"
@@ -91237,6 +91333,53 @@
         "x-trstctl-permission": "keys:sign"
       }
     },
+    "/api/v1/code-signing/keys": {
+      "get": {
+        "operationId": "listCodeSigningKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSigningKeyList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the code-signing keys with their state, where each is held, the certificate that names it and when it last signed",
+        "x-trstctl-permission": "keys:read"
+      }
+    },
     "/api/v1/code-signing/keys/{key_id}/certificate": {
       "delete": {
         "operationId": "detachCodeSigningKeyCertificate",
@@ -91509,6 +91652,160 @@
           }
         ],
         "summary": "Get a certificate request signed by a managed code-signing key inside the signer",
+        "x-trstctl-permission": "keys:write"
+      }
+    },
+    "/api/v1/code-signing/keys/{key_id}/disable": {
+      "post": {
+        "operationId": "disableCodeSigningKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Code-signing key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeSigningKeyStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSigningKeyStatus"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Switch a code-signing key off: it refuses to sign until it is switched on again",
+        "x-trstctl-permission": "keys:write"
+      }
+    },
+    "/api/v1/code-signing/keys/{key_id}/enable": {
+      "post": {
+        "operationId": "enableCodeSigningKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Code-signing key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeSigningKeyStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSigningKeyStatus"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Switch a code-signing key on again",
         "x-trstctl-permission": "keys:write"
       }
     },

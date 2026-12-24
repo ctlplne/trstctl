@@ -7,6 +7,9 @@ import type {
   ADCSDecisionStart,
   CodeSigningKeyCSR,
   CodeSigningKeyCSRRequest,
+  CodeSigningKeyList,
+  CodeSigningKeyStateRequest,
+  CodeSigningKeyStatus,
   CodeSigningRekorBundle,
   IncidentCloseRequest,
   IncidentClosure,
@@ -61,6 +64,11 @@ export const getCodeSigningRekorBundle = (operationID: string, signal?: AbortSig
 
 export const createCodeSigningKeyCSR = (keyID: string, body: CodeSigningKeyCSRRequest, idempotencyKey?: string) =>
   mutate<CodeSigningKeyCSR>("POST", `/api/v1/code-signing/keys/${enc(keyID)}/csr`, body, idempotencyKey);
+
+export const listCodeSigningKeys = (signal?: AbortSignal) => req<CodeSigningKeyList>("/api/v1/code-signing/keys", { signal });
+
+export const setCodeSigningKeyState = (keyID: string, disabled: boolean, body: CodeSigningKeyStateRequest, idempotencyKey?: string) =>
+  mutate<CodeSigningKeyStatus>("POST", `/api/v1/code-signing/keys/${enc(keyID)}/${disabled ? "disable" : "enable"}`, body, idempotencyKey);
 
 export const listSSHKRLAdoptions = (signal?: AbortSignal) => req<SSHKRLAdoptionList>("/api/v1/ssh/krl/adoptions", { signal });
 

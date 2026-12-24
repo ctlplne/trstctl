@@ -63,6 +63,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   with the failure code `too_many` and the number of objects, instead of the control plane refusing the whole
   report. The event log records only what changed in the lists of requests and certificates, so a large
   cluster that renews many certificates no longer grows it by the whole list every time.
+- An approval is no longer lost when the command is run again with a new key. The CLI keeps, for a command that waits for an
+  approval, the key of its first attempt in a file in your configuration folder (a digest of server, tenant, command and body,
+  the key and the time; no body, token or secret) and uses it for the same command until it is done, denied or a day old; it
+  says so on stderr. `--idempotency-key` wins, and `--no-key-memory` or `TRSTCTL_NO_KEY_MEMORY=1` turns the memory off. The
+  server no longer replaces an approved request that was not used by a new one: it answers `approval_already_granted` with the
+  request ID. The Software Trust page signs again with the key of the reviewed plan, so reviewing again after the approval
+  finishes the approved request.
+- A code-signing key can be switched off and on: `code-signing keys disable|enable <key> --reason ...`, with the same
+  two-person approval as other key changes. A key that is off refuses to sign (`key_disabled`) before anybody is asked to
+  approve, and again when the worker signs, which now also checks the key's certificate again. `code-signing keys list` and a
+  table on the Software Trust page show every key with its state, where it is held, its certificate and when it last signed.
+- A handler that records an event with sealed values now uses the deployment's projector, the one with the protected receipt
+  key. Promoting secrets between environments and rotating a secret answered `500` on the first call where that key is set.
 - Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
   before and takes about a fifth less time. Reads that a request will need travel together,
   an event's locks and proofs travel with the start of its transaction, and the durable start

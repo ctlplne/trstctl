@@ -965,7 +965,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 		        OR ($8 AND r.resource_kind = 'managed_key'
 		             AND r.action IN ('managedkey:rotate', 'managedkey:revoke', 'managedkey:zeroize'))
 		        OR ($8 AND r.resource_kind = 'code_signing'
-		             AND r.action IN ('csr', 'attach_certificate', 'detach_certificate'))
+		             AND r.action IN ('csr', 'attach_certificate', 'detach_certificate', 'disable_key', 'enable_key'))
 			        OR ($9 AND (
 			          (r.resource_kind = 'pam' AND r.action = 'activate')
 			          OR (r.resource_kind = 'pam_command' AND r.action = 'execute')

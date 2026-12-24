@@ -2429,6 +2429,8 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 		{EventCodeSigningCertificateAttached, 1}:                                   privacyPayloadShape[CodeSigningCertificateAttached](),
 		{EventCodeSigningCertificateDetached, 1}:                                   privacyPayloadShape[CodeSigningCertificateDetached](),
 		{EventCodeSigningCSRAuthorized, 1}:                                         privacyPayloadShape[CodeSigningCSRAuthorized](),
+		{EventCodeSigningKeyDisabled, 1}:                                           privacyPayloadShape[CodeSigningKeyStateChanged](),
+		{EventCodeSigningKeyEnabled, 1}:                                            privacyPayloadShape[CodeSigningKeyStateChanged](),
 		{EventCodeSigningTransparencyRecorded, 1}:                                  privacyPayloadShape[CodeSigningTransparencyRecorded](),
 		{EventManagedKeyCommandRequested, 1}:                                       privacyPayloadShape[privacyManagedKeyCommandV1](),
 		{EventManagedKeyCommandRequested, ManagedKeyApprovalLegacySchemaVersion}:   privacyPayloadShape[privacyManagedKeyCommandV2](),
@@ -2572,6 +2574,12 @@ func projectorRejectPrivacyRules() map[string][]events.PrivacyFieldRule {
 			privacyRule("/approval", opaque),
 		},
 		EventCodeSigningCSRAuthorized: {
+			privacyRule("/approval", opaque),
+		},
+		EventCodeSigningKeyDisabled: {
+			privacyRule("/approval", opaque),
+		},
+		EventCodeSigningKeyEnabled: {
 			privacyRule("/approval", opaque),
 		},
 		EventCodeSigningTransparencyRecorded: {

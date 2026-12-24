@@ -51,6 +51,11 @@ type Env struct {
 	// AllowInsecureHTTP permits a cleartext http:// server URL on a host that is
 	// not loopback (C0393). It is an explicit, named opt-in.
 	AllowInsecureHTTP bool
+	// ConfigDir is the folder for the CLI's own files; empty means trstctl in the
+	// user's configuration folder.
+	ConfigDir string
+	// NoKeyMemory turns off the memory of Idempotency-Keys of commands that wait for an approval.
+	NoKeyMemory bool
 	// Timeout is how long one request may take; zero means the default of its command. It
 	// does not shorten a command that needs longer, which only the flag does.
 	Timeout time.Duration
@@ -78,6 +83,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	idem := fs.String("idempotency-key", env.IdempotencyKey, "Idempotency-Key for a mutation (generated if unset)")
 	allowInsecure := fs.Bool("allow-insecure-http", env.AllowInsecureHTTP || os.Getenv("TRSTCTL_ALLOW_INSECURE_HTTP") == "1", "permit an http:// control-plane URL on a non-loopback host (the token then crosses the network in clear text; env TRSTCTL_ALLOW_INSECURE_HTTP)")
 	timeout := fs.Duration("timeout", 0, "how long to wait for the server's answer, for example 5m (env TRSTCTL_TIMEOUT; the default is 2m, and more for commands that take longer)")
+	noKeyMemory := fs.Bool("no-key-memory", env.NoKeyMemory, "do not remember the Idempotency-Key of a command that waits for an approval (env TRSTCTL_NO_KEY_MEMORY=1)")
 	globalForce := fs.Bool("force", false, "allow a destructive command")
 	showVersion := false
 	fs.BoolVar(&showVersion, "version", false, "print client version information and exit")
@@ -402,8 +408,17 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	// Mutations require an Idempotency-Key (AN-5); generate a fresh one per
 	// invocation unless the caller supplies a stable key for safe retries.
 	idemKey := ""
+	var memory *approvalMemory
 	if cmd.Method != http.MethodGet && !cmd.ReadOnly {
 		idemKey = mutationIdempotencyKey(*idem)
+		env.NoKeyMemory = *noKeyMemory
+		memory = openApprovalMemory(env, *server, *tenant, cmd.Method, path, query, body, cmd.ContentType)
+		if *idem == "" {
+			if key, ok := memory.recall(); ok {
+				idemKey = key
+				_, _ = fmt.Fprintln(stderr, "Using the Idempotency-Key of the first attempt of this command, which waited for an approval.")
+			}
+		}
 	}
 
 	client, err := httpClientForEnv(env, *caFile, cmd.RequestTimeout)
@@ -431,6 +446,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		return 1
 	}
 
+	rememberApprovalKey(memory, status, respBody, idemKey, stderr)
 	if status/100 == 2 && (certView.table || certView.relativeCutoff != "") {
 		if err := certView.writePage(stdout, stderr, respBody); err != nil {
 			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
@@ -451,7 +467,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if status/100 != 2 {
 		_, _ = fmt.Fprintf(stderr, "error: server returned status %d\n", status)
 		if status == http.StatusForbidden && idemKey != "" && approvalIsWaiting(respBody) {
-			_, _ = fmt.Fprintf(stderr, "hint: a second person must approve this request. When they have, run the same command again with --idempotency-key %s.\n", idemKey)
+			_, _ = fmt.Fprintf(stderr, "hint: a second person must approve this request. When they have, run the same command again.%s\n", sameKeyHint(memory, idemKey))
 		}
 		if status == http.StatusBadRequest && *tenant == "" && slices.Equal(cmd.Name, []string{"secrets", "login"}) {
 			_, _ = fmt.Fprintln(stderr, "hint: machine login needs a tenant; pass --tenant <tenant-id> or set TRSTCTL_TENANT")
@@ -716,6 +732,9 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	if cmd.Body == bodyUncertainRelease {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason", "acknowledge", "approval_request_id")
 	}
+	if cmd.Body == bodyReasonFlag {
+		queryNames = append(append([]string(nil), cmd.Query...), "reason")
+	}
 	if cmd.Body == bodyIntentDigest {
 		queryNames = append(append([]string(nil), queryNames...), "reason")
 	}
@@ -750,6 +769,17 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		query.Del("acknowledge")
 		query.Del("approval_request_id")
 		body, err = json.Marshal(release)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	}
+	if cmd.Body == bodyReasonFlag {
+		reason := strings.TrimSpace(query.Get("reason"))
+		if reason == "" {
+			return "", nil, nil, false, fmt.Errorf("%s requires --reason: say why", strings.Join(cmd.Name, " "))
+		}
+		query.Del("reason")
+		body, err = json.Marshal(map[string]string{"reason": reason})
 		if err != nil {
 			return "", nil, nil, false, err
 		}
@@ -991,7 +1021,7 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 				canonicalName = strings.ReplaceAll(name, "-", "_")
 			}
 			if !allowed[canonicalName] {
-				if slices.Contains([]string{"server", "token", "token-file", "tenant", "ca-file", "idempotency-key", "allow-insecure-http", "timeout"}, name) {
+				if slices.Contains([]string{"server", "token", "token-file", "tenant", "ca-file", "idempotency-key", "no-key-memory", "allow-insecure-http", "timeout"}, name) {
 					return nil, nil, "", false, fmt.Errorf("--%s goes before the command: trstctl-cli --%s ... <command>", name, name)
 				}
 				return nil, nil, "", false, fmt.Errorf("unknown flag --%s", name)
@@ -1328,4 +1358,31 @@ func approvalIsWaiting(body []byte) bool {
 		return false
 	}
 	return problem.ApprovalRequestID != "" || strings.Contains(problem.Detail, "approval_required:")
+}
+
+// rememberApprovalKey keeps the key of a command that waits for an approval and
+// drops it once the command is finished: done, denied, expired or used.
+func rememberApprovalKey(memory *approvalMemory, status int, body []byte, key string, warn io.Writer) {
+	if memory == nil {
+		return
+	}
+	switch {
+	case status/100 == 2:
+		memory.forget(warn)
+	case status/100 == 4:
+		switch classifyApprovalAnswer(body) {
+		case approvalWaiting:
+			memory.remember(key, warn)
+		case approvalFinished:
+			memory.forget(warn)
+		}
+	}
+}
+
+// sameKeyHint names the key when the CLI does not remember it for the operator.
+func sameKeyHint(memory *approvalMemory, key string) string {
+	if memory != nil {
+		return " It reuses the Idempotency-Key of this attempt, so the approval still counts."
+	}
+	return " Use --idempotency-key " + key + " so the approval still counts."
 }

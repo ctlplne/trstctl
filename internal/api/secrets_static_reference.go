@@ -568,7 +568,7 @@ func (a *API) recoverStaticRotationQueueSource(
 		source.IdempotencyKeyDigest != digest || source.RequestBinding != binding || source.ScheduleID != scheduleID {
 		return store.SecretStaticRotationCommand{}, true, store.ErrIdempotencyConflict
 	}
-	if err := projections.New(a.store).Apply(ctx, event); err != nil {
+	if err := a.eventProjector().Apply(ctx, event); err != nil {
 		return store.SecretStaticRotationCommand{}, true, err
 	}
 	command, err := a.store.GetSecretStaticRotationCommand(ctx, tenantID, id)
@@ -594,7 +594,7 @@ func (a *API) recoverHostedStaticStage(ctx context.Context, command store.Secret
 		stage.ProviderType != kind || stage.NewRef == "" || len(stage.SealedNew) == 0 {
 		return true, store.ErrIdempotencyConflict
 	}
-	return true, projections.New(a.store).Apply(ctx, event)
+	return true, a.eventProjector().Apply(ctx, event)
 }
 
 func (a *API) revokeStaticRotationReference(
