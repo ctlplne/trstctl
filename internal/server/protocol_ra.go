@@ -117,6 +117,11 @@ type protocolRAIssuer struct {
 	Unknown bool
 }
 
+// same reports whether other is the same CA in the same role.
+func (i protocolRAIssuer) same(other protocolRAIssuer) bool {
+	return i.CAID == other.CAID && i.Managed == other.Managed && i.Fallback == other.Fallback && bytes.Equal(i.CertDER, other.CertDER)
+}
+
 // Why a managed CA does not sign the RA certificates.
 const (
 	// protocolRAFallbackConstraints: the CA's own constraints (name, path
@@ -351,6 +356,9 @@ func (st *protocolRAState) adopt(ctx context.Context, id *protocolRAIdentity) bo
 	if current := st.current.Load(); current != nil && bytes.Equal(current.EncCertDER, id.EncCertDER) &&
 		bytes.Equal(current.SCEPSignCertDER, id.SCEPSignCertDER) && bytes.Equal(current.CMPSignCertDER, id.CMPSignCertDER) {
 		secret.Wipe(id.EncKeyPKCS8)
+		if current.scepIssuer.same(scep) && current.cmpIssuer.same(cmp) {
+			return true
+		}
 		refreshed := *current
 		refreshed.scepIssuer, refreshed.cmpIssuer = scep, cmp
 		st.swapKeepingRecord(current, &refreshed)
