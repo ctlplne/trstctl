@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // TenantSetupChecklist is a point-in-time read of the tenant's durable setup facts.
@@ -57,15 +59,8 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 			EXISTS (SELECT 1 FROM ca_authorities WHERE tenant_id=$1 AND status='active')
 				OR EXISTS (SELECT 1 FROM issuers WHERE tenant_id=$1 AND kind='x509_ca' AND NOT internal),
 			EXISTS (SELECT 1 FROM tenant_single_operator WHERE tenant_id=$1 AND enabled)
-				OR (SELECT count(*) FROM (
-				    SELECT subject FROM tenant_members WHERE tenant_id=$1 AND status='active'
-				      AND EXISTS (SELECT 1 FROM unnest(roles) AS r WHERE r <> ALL($2::text[]))
-				    UNION
-				    SELECT p.subject FROM sso_people p WHERE p.tenant_id=$1 AND p.roles_from='group_rule'
-				      AND EXISTS (SELECT 1 FROM unnest(p.roles) AS r WHERE r <> ALL($2::text[]))
-				      AND NOT EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id=$1 AND m.subject=p.subject AND m.status='offboarded')
-				) AS approvers) >= 2
-			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID, setupNonApproverRoles).
+				OR (SELECT count(*) FROM (`+operatorsSQL+`) AS approvers) >= 2
+			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID, setupNonApproverRoles, authz.ObserverPermissions()).
 			Scan(&c.OrganizationName, &c.OrganizationNamed, &c.GuideComplete, &c.KeyBackupConfirmed, &c.SetupIssuerSource, &c.SetupIssuerID, &c.FirstWorkloadCertificate, &c.AgentSeen, &c.CAConfigured, &c.SecondAdministrator)
 	})
 	return c, err

@@ -1322,8 +1322,12 @@ schedules, agent role grants and secrets projects, with a rollback for every app
 ### Single-operator mode
 
 Single-operator mode lets the only operator of this tenant approve their own
-requests. It applies only while no other member of this tenant can operate it
-(members with only the viewer or auditor role do not count). Each such approval is
+requests. It applies only while nobody else can operate this tenant. Two kinds of people do
+not count: those with only the viewer or auditor role, and those whose only roles are roles
+of your own that read, ask for certificates (`certs:request`), answer notices
+(`notifications:write`), open sessions (`access:sessions.open`), sign (`keys:sign`), export
+recordings or report a touched decoy, because they could not decide a request that waits. People whose
+sign-in through an identity provider gave them an operating role do count. Each such approval is
 recorded as a single-operator approval in this tenant's history. It is not
 available under regulated governance. The setting is off until an administrator
 turns it on, and each change is recorded as a `tenant.single_operator.set` event

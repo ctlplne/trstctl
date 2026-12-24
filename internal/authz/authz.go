@@ -409,6 +409,16 @@ type Grant struct {
 	Scope Scope
 }
 
+// ObserverPermissions are the permissions, besides those that only read, with which a person
+// asks, answers or uses what others allowed, and decides nothing: a certificate request, an
+// answer to a notice, a session or a signature that an approved rule covers, the export of a
+// recording that they may watch, the report of a touched decoy. A tenant's own role made of
+// these and of read permissions is no second operator.
+func ObserverPermissions() []string {
+	return []string{string(CertsRequest), string(NotificationsWrite), string(AccessSessionsOpen),
+		string(KeysSign), string(RecordingsExport), string(DecoyEventsReport)}
+}
+
 // BundleRunSubjectPrefix marks a bundle run's token subject.
 const BundleRunSubjectPrefix = "bundle-run:"
 

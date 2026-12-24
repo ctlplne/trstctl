@@ -16,8 +16,8 @@ import (
 
 // singleOperatorGuidance is the operator-facing description of the switch.
 const singleOperatorGuidance = "Single-operator mode lets the only operator of this tenant approve their own " +
-	"requests. It applies only while no other member of this tenant can operate it (members with only the viewer " +
-	"or auditor role do not count). Each such approval is recorded as a single-operator approval in this tenant's " +
+	"requests. It applies only while nobody else can operate this tenant (people who can only look, ask for " +
+	"certificates or answer notices do not count). Each such approval is recorded as a single-operator approval in this tenant's " +
 	"history. It is not available under regulated governance. This setting governs who may review a request. Each operation has its own approval policy."
 
 // singleOperatorRoutes serves the tenant's single-operator setting. Reading

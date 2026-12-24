@@ -156,9 +156,15 @@ func TestCR016LostEnrollmentProjectionDoesNotAdmitClone(t *testing.T) {
 	h := newRoleHarnessNamedWithEventOptions(t, name, []string{mtls.AgentRoleHost}, nil, nil, withIsolatedTenant)
 	agentID := agentRowID(h.tenant, name)
 	if err := h.store.WithTenant(context.Background(), h.tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(context.Background(),
-			`DELETE FROM agent_certificate_bindings WHERE tenant_id=$1 AND agent_id=$2`, h.tenant, agentID)
-		return err
+		for _, lost := range []string{
+			`DELETE FROM agent_certificate_bindings WHERE tenant_id=$1 AND agent_id=$2`,
+			`DELETE FROM agents WHERE tenant_id=$1 AND id=$2`,
+		} {
+			if _, err := tx.Exec(context.Background(), lost, h.tenant, agentID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

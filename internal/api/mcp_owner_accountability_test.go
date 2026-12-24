@@ -77,7 +77,7 @@ func TestMCPOwnerAttributionSummary(t *testing.T) {
 	if _, err := view.query(mcpCallRequest{Query: map[string]string{"owner_id": "unsupported"}}); err == nil {
 		t.Fatal("silently dropped owner filter")
 	}
-	snapshot := ownershipAttributionResponse{GeneratedAt: time.Now().UTC(), Coverage: ownershipAttributionCoverage, Summary: map[string]int{"total": 2, "user": 1, "human_owner": 1, "attributed": 1, "orphaned": 1},
+	snapshot := ownershipAttributionResponse{GeneratedAt: time.Now().UTC(), Coverage: ownershipAttributionCoverage, Complete: true, Summary: map[string]int{"total": 2, "user": 1, "human_owner": 1, "attributed": 1, "orphaned": 1},
 		Items: []ownershipAttributionItem{
 			{ID: "private-object", TenantID: "tenant", AttributionSource: "metadata_owner", AttributionStatus: "attributed", Owner: &ownershipAttributionOwner{ID: "private-id", TenantID: "tenant", Name: "private-name", Email: "private@example.test", Kind: "user"}},
 			{ID: "private-orphan", TenantID: "tenant", AttributionSource: "unresolved_owner_id", AttributionStatus: "orphaned"},

@@ -15,9 +15,31 @@ import (
 // is not a second operator.
 var singleOperatorObserverRoles = []string{"viewer", "auditor"}
 
+// operatorsSQL selects the people who can operate tenant $1: its members, and those whose last
+// sign-in through an identity provider gave them a role. $2 lists built-in roles that do not
+// count. A role of the tenant's own does not count while each of its permissions reads or is
+// one of $3 (authz.ObserverPermissions): somebody who asks for certificates or answers notices
+// could not decide a request that waits, so waiting for them would never end. A role that this
+// tenant does not define counts.
+var operatorsSQL = `
+	SELECT m.subject FROM tenant_members m
+	 WHERE m.tenant_id = $1 AND m.status <> 'offboarded' AND ` + rolesOperateSQL("m.roles") + `
+	UNION
+	SELECT p.subject FROM sso_people p
+	 WHERE p.tenant_id = $1 AND p.roles_from = 'group_rule' AND ` + rolesOperateSQL("p.roles") + `
+	   AND NOT EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.subject = p.subject)`
+
+func rolesOperateSQL(roles string) string {
+	return `EXISTS (SELECT 1 FROM unnest(` + roles + `) AS held WHERE held <> ALL($2::text[])
+	     AND NOT EXISTS (SELECT 1 FROM tenant_custom_roles own
+	           WHERE own.tenant_id = $1 AND own.name = held AND own.deleted_at IS NULL
+	             AND NOT EXISTS (SELECT 1 FROM unnest(own.permissions) AS allowed
+	                   WHERE allowed !~ '[:.]read$' AND allowed <> ALL($3::text[]))))`
+}
+
 // SingleOperatorStandingTx reports whether subject may approve their own
-// request: the tenant has turned single-operator mode on, and no other active
-// member holds a role that can operate the tenant, and the tenant does not
+// request: the tenant has turned single-operator mode on, and nobody else
+// holds a role that can operate the tenant (operatorsSQL), and the tenant does not
 // run zero-trust approval mode. A second operator ends the
 // standing by existing; nothing has to be switched off.
 func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) (bool, error) {
@@ -40,14 +62,10 @@ func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantI
 	return onlyOperatorTx(ctx, tx, tenantID, subject)
 }
 
-// onlyOperatorTx reports whether no other active member holds a role that can operate the
-// tenant, whatever its setting says.
+// onlyOperatorTx reports whether nobody else holds a role that can operate the tenant,
+// whatever its setting says.
 func onlyOperatorTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) (bool, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT subject FROM tenant_members
-		 WHERE tenant_id = $1 AND status <> 'offboarded'
-		   AND EXISTS (SELECT 1 FROM unnest(roles) AS r WHERE r <> ALL($2::text[]))
-		 ORDER BY subject LIMIT 3`, tenantID, singleOperatorObserverRoles)
+	rows, err := tx.Query(ctx, operatorsSQL+` ORDER BY subject LIMIT 3`, tenantID, singleOperatorObserverRoles, authz.ObserverPermissions())
 	if err != nil {
 		return false, err
 	}
@@ -112,11 +130,7 @@ func (s *Store) DiagnoseSingleOperator(ctx context.Context, tenantID, subject st
 		if err := tx.QueryRow(ctx, `SELECT enabled FROM tenant_single_operator WHERE tenant_id = $1`, tenantID).Scan(&d.Enabled); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		rows, err := tx.Query(ctx, `
-			SELECT subject FROM tenant_members
-			 WHERE tenant_id = $1 AND status <> 'offboarded'
-			   AND EXISTS (SELECT 1 FROM unnest(roles) AS r WHERE r <> ALL($2::text[]))
-			 ORDER BY subject LIMIT 4`, tenantID, singleOperatorObserverRoles)
+		rows, err := tx.Query(ctx, operatorsSQL+` ORDER BY subject LIMIT 4`, tenantID, singleOperatorObserverRoles, authz.ObserverPermissions())
 		if err != nil {
 			return err
 		}
