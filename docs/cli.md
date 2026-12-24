@@ -2334,6 +2334,50 @@ result schema with its tool list; the bridge gives it to the client as every too
 `outputSchema`, passes each tool's description, and returns each result as
 `structuredContent` alongside its JSON text.
 
+### Connect OpenCode to trstctl
+
+Use OpenCode to check whether a service account has gone stale.
+OpenCode starts the local trstctl CLI. The CLI asks your control plane which
+tools your account can use and sends each request over HTTPS.
+
+1. Install [trstctl-cli](https://github.com/ctlplne/trstctl/releases) on your
+   PATH and enable `ai.enable_api` on the control plane. Start with a read-only
+   account that has `nhi:read`. Leave MCP write tools disabled.
+2. In a trusted shell, set `TRSTCTL_SERVER` to your control plane's HTTPS URL.
+   If you use a private CA, set `TRSTCTL_CA_FILE` to the absolute path of its
+   PEM certificate. Supply `TRSTCTL_TOKEN` through your secret manager in the
+   same shell. Keep the token out of prompts and project files. Processes
+   started from this shell can inherit it, so use a trusted project and plugins.
+3. Run `trstctl-cli mcp tools`. Check which tools the account can see before
+   connecting a model. Only use a model approved to receive the results.
+4. In that project, create `opencode.json` or merge the `trstctl` entry into
+   its existing `mcp` object.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "trstctl": {
+      "type": "local",
+      "command": ["trstctl-cli", "mcp", "serve"],
+      "enabled": true
+    }
+  }
+}
+```
+
+Run `opencode mcp list` in the project from the same shell. Look for
+`trstctl` and `connected`. To check a result, run `trstctl-cli nhi posture stale`
+and pick a test account from the output. In OpenCode, ask the
+`posture_findings` tool to look up that inventory ID using the `subject`
+argument. Compare its stale finding with the CLI result. An empty list
+alone tells you nothing about whether a particular lookup works.
+
+If OpenCode cannot start the process, replace `trstctl-cli` with its absolute
+path in the command array. If the lookup is missing, check the account's
+permissions and run `trstctl-cli mcp tools` again. For a TLS trust error,
+check the server name and CA file. See [OpenCode's local MCP settings](https://opencode.ai/docs/mcp-servers/#local)
+and [trstctl's tool permissions](features/graph-query-ai.md#the-trstctl-mcp-server-f78).
 
 Account folders: `access folders list`, `access folders save <name> -f <body.json>`
 (`template_id`, optional `description`, and the read `revision` for an update), and
