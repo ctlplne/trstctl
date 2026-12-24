@@ -879,12 +879,12 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 						return err
 					}
 				}
-				pending, err := o.store.IdentityRenewalWorkPendingTx(ctx, tx, tenantID, identityID)
+				work, err := o.store.IdentityRenewalWorkTx(ctx, tx, tenantID, identityID, time.Now())
 				if err != nil {
 					return err
 				}
-				if pending {
-					return ErrRenewalWorkPending
+				if work.Pending {
+					return RenewalWorkPending(work)
 				}
 				replacement, err := o.store.ActiveEndpointReplacementTx(ctx, tx, tenantID, identityID)
 				if err != nil {

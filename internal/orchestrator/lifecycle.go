@@ -144,6 +144,11 @@ var ErrStaleLifecyclePreview = errors.New("orchestrator: stale lifecycle preview
 // an earlier attempt that can still run, including a retry after an agent error.
 var ErrRenewalWorkPending = errors.New("identity already has a renewal queued or running; follow its existing job and retry evidence before starting another renewal")
 
+// RenewalWorkPending is ErrRenewalWorkPending with how the renewal that has not ended stands.
+func RenewalWorkPending(work store.RenewalWork) error {
+	return fmt.Errorf("%w. %s", ErrRenewalWorkPending, work)
+}
+
 // RequesterKeyNewRequest is what to do with an identity whose requester holds the
 // private key. trstctl never has that key, so it cannot renew the identity in
 // place; a new request for the same name replaces it.

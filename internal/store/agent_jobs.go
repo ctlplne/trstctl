@@ -505,7 +505,9 @@ func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID strin
 // entry becomes claimable after a bounded delay, by this agent or another.
 // Retry delay doubles from 5 seconds to a 60-second ceiling, with jitter between
 // half and all of that delay. Transient outages remain recoverable without a
-// tight signing/failure loop. The deadline is independent of dispatcher deferral.
+// tight signing/failure loop. A renewal waits at most a tenth of what is left of the
+// certificate it replaces, so that a repair in the last minutes still comes in time; once that
+// certificate has ended, the ordinary pace holds. The deadline is independent of dispatcher deferral.
 //
 // The persisted reason is a closed-set marker, never the agent's own words. An
 // agent executes against systems that may echo the credential it was just given
@@ -521,7 +523,12 @@ func (s *Store) ReleaseAgentJob(ctx context.Context, tenantID, agentID string, j
 			        claim_expires_at    = NULL,
 			        attempts            = attempts + 1,
 			        agent_next_attempt_at = $6::timestamptz +
-			            interval '1 second' * LEAST(60, 5 * power(2, LEAST(GREATEST(claim_attempts - 1, 0), 4))) * (0.5 + random() * 0.5),
+			            interval '1 second' * LEAST(60, 5 * power(2, LEAST(GREATEST(claim_attempts - 1, 0), 4)), (
+			              SELECT GREATEST(5, extract(epoch FROM replaced.not_after - $6::timestamptz) / 10) FROM certificates replaced
+			               WHERE replaced.tenant_id = $1 AND replaced.not_after > $6::timestamptz
+			                 AND replaced.id::text = CASE WHEN outbox.destination = 'endpoint.renew'
+			                   THEN convert_from(outbox.payload, 'UTF8')::jsonb->>'predecessor_certificate_id' END
+			            )) * (0.5 + random() * 0.5),
 			        last_error          = $4
 			  WHERE tenant_id = $1
 			    AND id = $3

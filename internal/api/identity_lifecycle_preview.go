@@ -200,12 +200,13 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		}
 	}
 	if to == orchestrator.StateRenewing {
-		pending, err := a.store.IdentityRenewalWorkPending(ctx, tenantID, id)
+		retry := orchestrator.State(identity.Status) == orchestrator.StateRenewalFailed
+		work, err := a.store.IdentityRenewalWork(ctx, tenantID, id, retry, time.Now())
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
 		}
-		if pending {
-			return identityLifecyclePreviewResponse{}, orchestrator.ErrRenewalWorkPending
+		if work.Pending {
+			return identityLifecyclePreviewResponse{}, orchestrator.RenewalWorkPending(work)
 		}
 		replacement, err := a.store.ActiveEndpointReplacement(ctx, tenantID, id)
 		if err != nil {

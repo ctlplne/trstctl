@@ -28,6 +28,13 @@ const (
 // a person.
 const unattendedHostRenewalRestarts = 3
 
+// failedHostRenewalSQL holds for a host renewal job that already failed and that no agent holds
+// at now, the SQL of a time.
+func failedHostRenewalSQL(now string) string {
+	return `(status = 'pending' AND delivered_at IS NULL AND claim_completed_at IS NULL
+		    AND attempts >= 1 AND (claimed_by_agent_id IS NULL OR claim_expires_at <= ` + now + `))`
+}
+
 // SupersedeFailedHostRenewalTx ends, for a renewal retry, the identity's host
 // renewal jobs that already failed and that no agent holds right now. Each is
 // cancelled and recalled, so its claim, signing and result are refused from
@@ -42,9 +49,7 @@ func (s *Store) SupersedeFailedHostRenewalTx(ctx context.Context, tx pgx.Tx, ten
 	rows, err := tx.Query(ctx,
 		`SELECT id FROM outbox
 		  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
-		    AND status = 'pending' AND delivered_at IS NULL AND claim_completed_at IS NULL
-		    AND attempts >= 1
-		    AND (claimed_by_agent_id IS NULL OR claim_expires_at <= $3)
+		    AND `+failedHostRenewalSQL("$3")+`
 		    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
 		  ORDER BY id
 		    FOR UPDATE`, tenantID, identityID, at)

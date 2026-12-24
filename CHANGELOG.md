@@ -4,6 +4,9 @@ Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
 - A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
+- A host renewal that failed is tried again sooner when the certificate it replaces ends soon: after a tenth of the time that is
+  left, instead of up to a minute. The answer "already has a renewal queued or running" says whether an attempt runs now or when the
+  next one starts, and the preview of a manual retry no longer refuses what the retry itself accepts.
 - Single-operator mode counts the people who could decide a waiting request. Somebody whose own role only reads, asks for
   certificates, answers notices, opens sessions or signs no longer ends it, and a person whose identity provider gives them an
   operating role does. The setup list's "second administrator" follows the same rule.

@@ -33,17 +33,21 @@ func TestRenewalPreviewFollowsExactTenantJobUntilTerminal(t *testing.T) {
 	handler := api.New(s, nil, nil, api.WithInsecureHeaderResolver())
 	for i, tc := range []struct {
 		tenant, identity, destination, status string
+		attempts                              int
 		blocked                               bool
+		says                                  string
 	}{
-		{tenantB, identityID, "endpoint.renew", "pending", false},
-		{tenantA, "another-identity", "endpoint.renew", "pending", false},
-		{tenantA, identityID, "ca.renew", "pending", true},
-		{tenantA, identityID, "ca.renew", "processing", true},
-		{tenantA, identityID, "endpoint.renew", "pending", true},
-		{tenantA, identityID, "endpoint.renew", "processing", true},
-		{tenantA, identityID, "endpoint.renew", "delivered", false},
-		{tenantA, identityID, "endpoint.renew", "failed", false},
-		{tenantA, identityID, "notification.expiry", "pending", false},
+		{tenantB, identityID, "endpoint.renew", "pending", 0, false, ""},
+		{tenantA, "another-identity", "endpoint.renew", "pending", 0, false, ""},
+		{tenantA, identityID, "ca.renew", "pending", 0, true, "It has not started yet."},
+		{tenantA, identityID, "ca.renew", "pending", 2, true, "It was tried 2 times and is tried again by itself at 20"},
+		{tenantA, identityID, "ca.renew", "processing", 1, true, "Attempt 1 runs now."},
+		{tenantA, identityID, "endpoint.renew", "pending", 0, true, "It has not started yet."},
+		{tenantA, identityID, "endpoint.renew", "pending", 3, false, ""}, // a retry ends the job that failed
+		{tenantA, identityID, "endpoint.renew", "processing", 1, true, "Attempt 1 runs now."},
+		{tenantA, identityID, "endpoint.renew", "delivered", 1, false, ""},
+		{tenantA, identityID, "endpoint.renew", "failed", 1, false, ""},
+		{tenantA, identityID, "notification.expiry", "pending", 0, false, ""},
 	} {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			payload := []byte(fmt.Sprintf(`{"identity_id":%q}`, tc.identity))
@@ -51,9 +55,9 @@ func TestRenewalPreviewFollowsExactTenantJobUntilTerminal(t *testing.T) {
 				payload = []byte{0xff, 0x00} // Unrelated binary payloads must never be decoded.
 			}
 			if err := s.WithTenant(ctx, tc.tenant, func(tx pgx.Tx) error {
-				_, err := tx.Exec(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status)
-				VALUES($1,$2,$3,$4,$5)`, tc.tenant, tc.destination,
-					payload, fmt.Sprint(i), tc.status)
+				_, err := tx.Exec(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status,attempts)
+				VALUES($1,$2,$3,$4,$5,$6)`, tc.tenant, tc.destination,
+					payload, fmt.Sprint(i), tc.status, tc.attempts)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -70,8 +74,8 @@ func TestRenewalPreviewFollowsExactTenantJobUntilTerminal(t *testing.T) {
 			if rec.Code != want {
 				t.Fatalf("%+v: preview status=%d want=%d body=%s", tc, rec.Code, want, rec.Body.String())
 			}
-			if tc.blocked && !strings.Contains(rec.Body.String(), "already has a renewal queued or running") {
-				t.Fatalf("blocked preview lacks recovery guidance: %s", rec.Body.String())
+			if tc.blocked && (!strings.Contains(rec.Body.String(), "already has a renewal queued or running") || !strings.Contains(rec.Body.String(), tc.says)) {
+				t.Fatalf("blocked preview does not say %q: %s", tc.says, rec.Body.String())
 			}
 			// This fixture has exactly one row. Queue counts include host jobs,
 			// other identities in this tenant, and no work from another tenant.
