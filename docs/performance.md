@@ -172,6 +172,13 @@ measurements for diagnosis. CI checks the completed series against its
 requested window count and measured issuances per window before grading
 the trends.
 
+On Linux each window also has `host`: how much processor time the hypervisor
+took away, and how long work that was ready waited for a processor or for the
+disk while the requests were measured. No threshold reads it. A window in which
+the database, the event log and the signer are all slow, and the machine shows
+such waits, was slowed by the machine; run the job again. A slow window on a quiet
+machine is a finding.
+
 A separate database and stream keep a controlled backlog for the same workload
 windows. Its readings are in `controlled_backlog`. Both series include the
 rejections induced on the bounded pressure-test worker. The serving series also

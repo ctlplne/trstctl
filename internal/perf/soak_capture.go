@@ -200,6 +200,7 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 	var p95Path, p99Path string
 	var projectionLag, issuanceRequests int
 	var issuanceRate float64
+	hostBefore, hostReadable := readHostCounters(procRoot)
 	for _, slo := range HotPaths() {
 		op, ok := ops[slo.HotPath]
 		if !ok {
@@ -222,6 +223,7 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 			projectionLag = result.ProjectionLagEvents
 		}
 	}
+	host := hostPressureSince(procRoot, hostBefore, hostReadable)
 	rm := captureResourceMetrics(projectionLag)
 	rss, _, err := ProcessMemoryBytes(os.Getpid())
 	if err != nil || rss == 0 {
@@ -260,6 +262,7 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 		// Recorded only; no soak threshold reads them.
 		IssuanceRequests:      issuanceRequests,
 		IssuanceRatePerSecond: issuanceRate,
+		Host:                  host,
 	}
 	sample = sample.withSpineMetrics(metrics)
 	if normalizer, ok := sampler.(SoakSampleNormalizer); ok {
