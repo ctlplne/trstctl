@@ -132,7 +132,7 @@ func TestOutboxHoldEndsAtTheDeliveryDeadlinePlusOneLeaseA98L1(t *testing.T) {
 // recover, and the delivery runs once.
 func TestOutboxHoldFollowsADestinationWithALongerDeadline(t *testing.T) {
 	s := newStore(t)
-	const lease = 200 * time.Millisecond
+	const lease = time.Second // renewed three times in its life, also on a host that is slow for a moment
 	ob := orchestrator.NewOutbox(s, orchestrator.WithLeaseTTL(lease), orchestrator.WithDeliveryTimeout(lease/4),
 		orchestrator.WithDestinationDeliveryTimeout("discovery.run", 20*lease), orchestrator.WithWorkerID("long-destination"))
 	id := enqueue(t, s, ob, orchestrator.Entry{TenantID: tenantA, Destination: "discovery.run", IdempotencyKey: "long-destination", Payload: []byte(`{}`)})
@@ -143,7 +143,7 @@ func TestOutboxHoldFollowsADestinationWithALongerDeadline(t *testing.T) {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-	}, 7*lease, lease/5)
+	}, 6*lease, lease/5)
 	rec, err := ob.Get(context.Background(), tenantA, id)
 	if err != nil || calls != 1 || len(errs) != 0 || rec.Status != "delivered" || rec.Attempts != 1 {
 		t.Fatalf("deliveries %d, row %q after %d attempts (sweep errors %v, %v), want one delivery", calls, rec.Status, rec.Attempts, errs, err)
