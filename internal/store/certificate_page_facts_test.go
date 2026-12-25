@@ -125,12 +125,18 @@ func TestCertificateFactsOfAMixedPage(t *testing.T) {
 		t.Helper()
 		start, stop := now.Add(begin), now.Add(end)
 		c := store.Certificate{TenantID: tenant, Subject: "CN=" + label, SANs: sans, Fingerprint: "facts-" + label, IssuanceIdempotencyKey: key,
-			Source: source, Status: status, NotBefore: &start, NotAfter: &stop, CreatedAt: now}
+			Source: source, NotBefore: &start, NotAfter: &stop, CreatedAt: now}
 		if owner != "" {
 			c.OwnerID = &owner
 		}
 		got, err := s.UpsertCertificate(ctx, c)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE certificates SET status = $3 WHERE tenant_id = $1 AND id = $2`, tenant, got.ID, status)
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if tenant == tenantA {
