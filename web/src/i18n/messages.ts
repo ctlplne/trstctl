@@ -27804,18 +27804,25 @@ export const messages = {
     defaultMessage: "{target} ({kind}), role {role}: {state}. Approved by {approvers} on {date}.",
     description: "One account or host a person could open, with the people whose approval allowed it.",
   },
-  "policy.nhiReview.reach.noApprover": { defaultMessage: "nobody on record", description: "Names no approver for a reach line." },
+  "policy.nhiReview.reach.lineWithoutRole": {
+    defaultMessage: "{target} ({kind}): {state}. Approved by {approvers} on {date}.",
+    description: "One account whose password a person could be shown, with the people whose approval allowed it.",
+  },
+  "policy.nhiReview.reach.lineWithoutApproval": {
+    defaultMessage: "{target} ({kind}): {state}, on {date}.",
+    description: "One account or host that a person opened, or whose password they were shown, with no approval on record.",
+  },
   "policy.nhiReview.reach.emergency": {
     defaultMessage: "As an emergency responder this person may open any of the {count} accounts and hosts without review.",
     description: "Says what an emergency responder can reach.",
   },
   "policy.nhiReview.reach.more": { defaultMessage: "{count} more are not listed here.", description: "Counts reach lines that did not fit." },
   "policy.nhiReview.reach.person": {
-    defaultMessage: "{name}: {count, plural, one {# account or host} other {# accounts and hosts}} with approval.",
+    defaultMessage: "{name}: could open {count, plural, one {# account or host} other {# accounts and hosts}}.",
     description: "One person in the review item that names the people for whom the review had no room.",
   },
   "policy.nhiReview.reach.personEmergency": {
-    defaultMessage: "{name}: every account and host without review, as an emergency responder, and {count} with approval.",
+    defaultMessage: "{name}: every account and host without review, as an emergency responder; {count} on record.",
     description: "One emergency responder in the review item that names the people for whom the review had no room.",
   },
   "policy.nhiReview.reach.peoplePeriod": {

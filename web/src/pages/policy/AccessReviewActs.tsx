@@ -149,6 +149,11 @@ function parseReach(raw: string): ReachLine {
   return { kind, target, role, state, approvers: approvers.split(",").filter(Boolean).join(", "), approval, date };
 }
 
+function reachMessage(line: ReachLine) {
+  if (!line.approvers) return "policy.nhiReview.reach.lineWithoutApproval";
+  return line.role ? "policy.nhiReview.reach.line" : "policy.nhiReview.reach.lineWithoutRole";
+}
+
 function periodNote(raw: string, several: boolean, t: ReturnType<typeof useTranslation>["t"]): string {
   const [from = "", to = ""] = raw.split("/");
   return t(several ? "policy.nhiReview.reach.peoplePeriod" : "policy.nhiReview.reach.period", { from, to });
@@ -213,14 +218,7 @@ export function AccessReviewItemEvidence({ refs }: { refs: string[] }) {
             <ul className="grid gap-1">
               {reach.map((line) => (
                 <li key={`${line.approval}-${line.target}-${line.role}`} className="break-words">
-                  {t("policy.nhiReview.reach.line", {
-                    target: line.target,
-                    kind: line.kind,
-                    role: line.role || "-",
-                    state: line.state,
-                    approvers: line.approvers || t("policy.nhiReview.reach.noApprover"),
-                    date: line.date,
-                  })}
+                  {t(reachMessage(line), { ...line })}
                 </li>
               ))}
             </ul>

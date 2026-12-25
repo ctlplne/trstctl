@@ -14,7 +14,7 @@ import (
 
 // The reach list holds approved privileged-session requests only, with the
 // people who approved each, inside the period asked for.
-func TestListPAMReachApprovalsReturnsApprovedRequestsWithTheirApprovers(t *testing.T) {
+func TestListPAMReachReturnsApprovedRequestsWithTheirApprovers(t *testing.T) {
 	s := newStore(t)
 	resetOrchestratorOperationApprovals(t, s)
 	ctx := context.Background()
@@ -47,15 +47,15 @@ func TestListPAMReachApprovalsReturnsApprovedRequestsWithTheirApprovers(t *testi
 	}
 
 	now := time.Now()
-	rows, err := s.ListPAMReachApprovals(ctx, tenantA, now.Add(-time.Hour), now.Add(time.Hour), 100)
+	rows, err := s.ListPAMReach(ctx, tenantA, now.Add(-time.Hour), now.Add(time.Hour), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].ApprovalRequestID != approved.ID || rows[0].Requester != "bob" || rows[0].ResourceName != "ssh/web-1:user" ||
-		!slices.Equal(rows[0].Approvers, []string{"mira"}) || rows[0].SoleOperator {
+	if len(rows) != 1 || rows[0].ID != approved.ID || rows[0].Person != "bob" || rows[0].ResourceName != "ssh/web-1:user" ||
+		!slices.Equal(rows[0].Approvers, []string{"mira"}) || rows[0].SoleOperator || rows[0].Opened || rows[0].Checkout || rows[0].Emergency {
 		t.Fatalf("rows = %+v", rows)
 	}
-	earlier, err := s.ListPAMReachApprovals(ctx, tenantA, now.Add(-48*time.Hour), now.Add(-24*time.Hour), 100)
+	earlier, err := s.ListPAMReach(ctx, tenantA, now.Add(-48*time.Hour), now.Add(-24*time.Hour), 100)
 	if err != nil || len(earlier) != 0 {
 		t.Fatalf("a period before the request = %+v, %v", earlier, err)
 	}

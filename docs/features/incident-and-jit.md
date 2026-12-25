@@ -1239,7 +1239,10 @@ brokered account — its owner, roles or principals, template and quorum, and an
 `access:approve`) and quorum, the approvers of access without a template, and the emergency
 responders. It also lists each person, with the accounts and hosts they could open in the
 last 90 days and the approval behind each: who approved it, on which day, and whether the
-person opened it. An emergency responder's item says that they may open every account and
+person opened it. That includes the people who were shown a password by a check-out, and a
+request that was approved and then expired unused or was taken back, because the person could
+have opened it until then. What a person opened as an emergency, without an approval, is listed as that, with high
+risk. An emergency responder's item says that they may open every account and
 host without review. The people appear as items of kind `person_access` in the review's
 items (`evidence_refs` begin with `pam-reach`), on the review's page, and in the signed
 result. A review holds at most 100 items. When the people do not all fit, those with the

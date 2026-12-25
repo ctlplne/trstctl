@@ -99,8 +99,8 @@ describe("Q1 access reviews that act", () => {
       />,
     );
     expect(screen.getByText("People this review has no room to list one by one, from 2026-09-26 to 2026-12-25.")).toBeInTheDocument();
-    expect(screen.getByText("devon: 3 accounts and hosts with approval.")).toBeInTheDocument();
-    expect(screen.getByText("noor: every account and host without review, as an emergency responder, and 1 with approval.")).toBeInTheDocument();
+    expect(screen.getByText("devon: could open 3 accounts and hosts.")).toBeInTheDocument();
+    expect(screen.getByText("noor: every account and host without review, as an emergency responder; 1 on record.")).toBeInTheDocument();
     expect(screen.getByText("10 more are not listed here.")).toBeInTheDocument();
   });
 
@@ -110,7 +110,8 @@ describe("Q1 access reviews that act", () => {
         refs={[
           "pam-reach-period:2026-09-26/2026-12-25",
           "pam-reach:postgres|orders-db|reader|opened|mira.admin,noor.ops|7c1d|2026-12-03",
-          "pam-reach:ssh|web-1|user|approved, not opened||91ab|2026-12-04",
+          "pam-reach:account|esxi-ops||password shown|mira.admin|7c1e|2026-12-05",
+          "pam-reach:breakglass|root-safe||password shown without approval, as an emergency||91ab|2026-12-04",
           "pam-reach-more:3",
           "pam-reach-emergency:12",
         ]}
@@ -118,7 +119,8 @@ describe("Q1 access reviews that act", () => {
     );
     expect(screen.getByText(/Accounts and hosts this person could open from 2026-09-26 to 2026-12-25\./)).toBeInTheDocument();
     expect(screen.getByText("orders-db (postgres), role reader: opened. Approved by mira.admin, noor.ops on 2026-12-03.")).toBeInTheDocument();
-    expect(screen.getByText("web-1 (ssh), role user: approved, not opened. Approved by nobody on record on 2026-12-04.")).toBeInTheDocument();
+    expect(screen.getByText("esxi-ops (account): password shown. Approved by mira.admin on 2026-12-05.")).toBeInTheDocument();
+    expect(screen.getByText("root-safe (breakglass): password shown without approval, as an emergency, on 2026-12-04.")).toBeInTheDocument();
     expect(screen.getByText(/may open any of the 12 accounts and hosts without review/)).toBeInTheDocument();
     expect(screen.getByText(/3 more are not listed here\./)).toBeInTheDocument();
   });

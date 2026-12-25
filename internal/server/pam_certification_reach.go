@@ -23,7 +23,7 @@ import (
 const (
 	// PAMReachPeriod is how far back a campaign looks for approved access.
 	PAMReachPeriod = 90 * 24 * time.Hour
-	// PAMReachRefPrefix starts the reference of one approved account or host:
+	// PAMReachRefPrefix starts the reference of one account or host that a person could open:
 	// type, target, role, state, approvers, approval ID and day, joined by "|".
 	PAMReachRefPrefix = "pam-reach:"
 	// PAMReachEmergencyRefPrefix starts the reference of an emergency
@@ -50,6 +50,7 @@ type pamReachEntry struct {
 	approvers                         []string
 	approvalID                        string
 	at                                time.Time
+	emergency                         bool // opened without an approval
 }
 
 func (e pamReachEntry) ref() string {
@@ -60,18 +61,25 @@ func (e pamReachEntry) ref() string {
 // reachField keeps a value from breaking the reference's separators.
 func reachField(v string) string { return strings.ReplaceAll(v, "|", "/") }
 
-// reachState reads how a request ended: opened ("used") or still open.
-func reachState(status string, soleOperator bool) string {
+// reachState says what came of an approved request, in the words of the review.
+func reachState(r store.PAMReach) string {
+	state := "approved, not opened"
 	switch {
-	case soleOperator && status == store.ApprovalStatusConsumed:
-		return "opened, approved by the person themselves"
-	case soleOperator:
-		return "approved by the person themselves"
-	case status == store.ApprovalStatusConsumed:
-		return "opened"
-	default:
-		return "approved, not opened"
+	case r.Emergency && r.Checkout:
+		return "password shown without approval, as an emergency"
+	case r.Emergency:
+		return "opened without approval, as an emergency"
+	case r.Checkout && r.Opened:
+		state = "password shown"
+	case r.Checkout:
+		state = "approved, password not shown"
+	case r.Opened:
+		state = "opened"
 	}
+	if r.SoleOperator {
+		state += ", approved by the person themselves"
+	}
+	return state
 }
 
 func reachTarget(resourceName string) (targetType, targetID, role string) {
@@ -92,16 +100,17 @@ type pamReachPerson struct {
 	responder bool
 }
 
-// pamReachPeople reads who could open what in [from, to): everyone who held an approved request,
-// and every emergency responder, who may open any account or host without review. Those with the
-// widest reach come first.
+// pamReachPeople reads who could open what in [from, to): everyone who held an approved request
+// for a session or a password, everyone who opened something as an emergency, and every emergency
+// responder, who may open any account or host without review. Those with the widest reach come
+// first.
 func (s *pamService) pamReachPeople(ctx context.Context, tenantID string, from, to time.Time) ([]pamReachPerson, error) {
-	approvals, err := s.store.ListPAMReachApprovals(ctx, tenantID, from, to, pamReachPairs)
+	reach, err := s.store.ListPAMReach(ctx, tenantID, from, to, pamReachPairs)
 	if err != nil {
 		return nil, err
 	}
-	if len(approvals) > pamReachPairs {
-		return nil, fmt.Errorf("%w: more than %d pairs of a person and an account were approved in the period of the review", api.ErrPAMInvalid, pamReachPairs)
+	if len(reach) > pamReachPairs {
+		return nil, fmt.Errorf("%w: more than %d pairs of a person and an account could be opened in the period of the review", api.ErrPAMInvalid, pamReachPairs)
 	}
 	responders, err := s.store.ListPAMEmergencyResponders(ctx, tenantID)
 	if err != nil {
@@ -114,11 +123,11 @@ func (s *pamService) pamReachPeople(ctx context.Context, tenantID string, from, 
 		}
 		return bySubject[subject]
 	}
-	for _, a := range approvals {
-		kind, id, role := reachTarget(a.ResourceName)
-		p := person(a.Requester)
+	for _, r := range reach {
+		kind, id, role := reachTarget(r.ResourceName)
+		p := person(r.Person)
 		p.entries = append(p.entries, pamReachEntry{targetType: kind, targetID: id, role: role,
-			state: reachState(a.Status, a.SoleOperator), approvers: a.Approvers, approvalID: a.ApprovalRequestID, at: a.CreatedAt})
+			state: reachState(r), approvers: r.Approvers, approvalID: r.ID, at: r.At, emergency: r.Emergency})
 	}
 	for _, r := range responders {
 		person(r).responder = true
@@ -158,13 +167,16 @@ func pamReachItems(people []pamReachPerson, targets, room int, period string) []
 }
 
 func pamReachItem(p pamReachPerson, targets int, period string) orchestrator.NHIReviewItemRequest {
-	refs, names := []string{period}, make([]string, 0, pamReachNames)
+	refs, names, emergencies := []string{period}, make([]string, 0, pamReachNames), 0
 	for i, e := range p.entries {
 		if i < pamReachNames {
 			names = append(names, e.targetID)
 		}
 		if i < pamReachRefsPerPerson {
 			refs = append(refs, e.ref())
+		}
+		if e.emergency {
+			emergencies++
 		}
 	}
 	if extra := len(p.entries) - pamReachRefsPerPerson; extra > 0 {
@@ -177,7 +189,11 @@ func pamReachItem(p pamReachPerson, targets int, period string) orchestrator.NHI
 		refs = append(refs, PAMReachEmergencyRefPrefix+strconv.Itoa(targets))
 		entitlement = fmt.Sprintf("emergency access to all %d without review; ", targets)
 	}
-	entitlement += fmt.Sprintf("%d accounts and hosts with approval", len(p.entries))
+	if emergencies > 0 {
+		risk = "high"
+		entitlement += fmt.Sprintf("%d opened as an emergency; ", emergencies)
+	}
+	entitlement += fmt.Sprintf("%d accounts and hosts with approval", len(p.entries)-emergencies)
 	if len(names) > 0 {
 		entitlement += ": " + strings.Join(names, ", ")
 	}
