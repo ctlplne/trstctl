@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 // Package wallclock waits for a moment on the wall clock.
 //
 // A timer of the Go runtime counts only the time during which the machine is awake. After a
