@@ -157,5 +157,17 @@ with tempfile.TemporaryDirectory() as directory:
                 assert set(call.kwargs["env"]) == {"PATH", "HOME"}
             else:
                 client.assert_not_called()
+    # A page beside the three, such as the upgrade of a Compose stack, may not run an older installer.
+    page.write_text(original)
+    (base / "docs/runbooks").mkdir()
+    (base / "docs/runbooks/compose-upgrade.md").write_text(
+        f"https://raw.githubusercontent.com/ctlplne/trstctl/{'9' * 40}/scripts/install-standalone.sh")
+    with patch("subprocess.run") as client:
+        try:
+            check_guides(base, base)
+        except ValueError:
+            client.assert_not_called()
+        else:
+            raise AssertionError("an older installer on another page passed")
 
 print("Public installer verification fixtures passed")

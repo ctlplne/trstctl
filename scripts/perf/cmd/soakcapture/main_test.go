@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestSoakCaptureCommandWritesAnalyzerInput(t *testing.T) {
 		if err := json.Unmarshal(rows.Bytes(), &window); err != nil {
 			t.Fatal(err)
 		}
-		if window.Completed != i+1 || window.Total != 3 || window.Serving != sample {
+		if window.Completed != i+1 || window.Total != 3 || !reflect.DeepEqual(window.Serving, sample) {
 			t.Fatalf("log record %d differs from the completed measurement: %+v", i+1, window)
 		}
 	}

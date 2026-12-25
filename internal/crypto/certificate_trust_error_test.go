@@ -12,7 +12,7 @@ import (
 func TestIsCertificateTrustFailure(t *testing.T) {
 	for name, err := range map[string]error{
 		"unknown issuer": fmt.Errorf("connect: %w", x509.UnknownAuthorityError{}),
-		"wrong name":     fmt.Errorf("connect: %w", x509.HostnameError{Host: "db.example"}),
+		"wrong name":     fmt.Errorf("connect: %w", x509.HostnameError{Certificate: &x509.Certificate{DNSNames: []string{"other.example"}}, Host: "db.example"}),
 		"expired":        fmt.Errorf("connect: %w", x509.CertificateInvalidError{Reason: x509.Expired}),
 	} {
 		if !IsCertificateTrustFailure(err) {

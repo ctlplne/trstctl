@@ -247,7 +247,7 @@ TOKEN="$(run_bin "$A_CFG" token create --tenant "$TENANT" --tenant-name "DR rehe
 dr_secret_account() {
 	run_bin "$A_CFG" token create --tenant "$TENANT" --subject "$1" --scopes "$2" --expires-in 1h | tail -1
 }
-PROJECT_OPERATOR="$(dr_secret_account dr-project-operator access:write)"
+PROJECT_OPERATOR="$(dr_secret_account dr-project-operator access:write,secrets:read,secrets:write)"
 SECRET_MEMBER="$(dr_secret_account dr-secret-member secrets:read,secrets:write)"
 SECRET_OUTSIDER="$(dr_secret_account dr-secret-outsider secrets:read,secrets:write)"
 secret_access() {

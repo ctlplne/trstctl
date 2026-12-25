@@ -62,7 +62,7 @@ settings and data:
 
 ```bash
 mv compose.yaml compose.previous.yaml
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/4b95ecf28bd738c6c1c4a0d9eadfec657ef25d66/scripts/install-standalone.sh) && bash -c "$installer" -- --compose "$new"
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/9e0becd2b68052c1fa53d7fec7d29072ab9d81b0/scripts/install-standalone.sh) && bash -c "$installer" -- --compose "$new"
 ```
 
 Add `TRSTCTL_INSTALL_DIR` in front of `bash` when you chose another directory for the

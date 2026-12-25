@@ -148,6 +148,10 @@ def verify_guides(root, work):
             modes.append(match[2])
         if sorted(modes) != ["compose", "start"]:
             raise ValueError(f"{guide} needs one standalone and one Compose command")
+    # Another page, such as the upgrade of a Compose stack, may run the installer too.
+    named = re.compile(r"raw\.githubusercontent\.com/ctlplne/trstctl/([0-9a-f]{40})/scripts/install-standalone\.sh")
+    for page in sorted((root / "docs").rglob("*.md")):
+        pins.update(named.findall(page.read_text()))
     if len(pins) != 1:
         raise ValueError("public installation guides disagree on the installer revision")
     pin = pins.pop()

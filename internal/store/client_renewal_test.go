@@ -450,10 +450,11 @@ func TestClientRenewsThroughAnotherAuthority(t *testing.T) {
 	wantLabels(t, "warned", f.warned(tenantA, now))
 }
 
-// Nobody renews a certificate that was imported or issued by hand: it keeps warning
-// within the alert window and is work from 30 days before its end, or in the last third of
-// a shorter life. It does not replace a client's certificate for the same names, and is not
-// replaced by one.
+// Nobody renews a certificate that was imported or issued by hand: it keeps warning within
+// the alert window and is work from 30 days before its end. One that trstctl issued with a
+// shorter life leaves a person its last third instead, so that it is no work on its first
+// day. It does not replace a client's certificate for the same names, and is not replaced
+// by one.
 func TestManualCertificateKeepsItsWarningAndItsWork(t *testing.T) {
 	f := newRenewalFleet(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -462,10 +463,10 @@ func TestManualCertificateKeepsItsWarningAndItsWork(t *testing.T) {
 	f.add(renewalCert{label: "ended", name: "ended.example.test", source: "import", start: now.Add(-100 * 24 * time.Hour), life: 90 * 24 * time.Hour})
 	wantLabels(t, "warned", f.warned(tenantA, now), "soon")
 	wantLabels(t, "needs action", f.needingAction(tenantA, now), "soon", "ended")
-	f.add(renewalCert{label: "month", name: "month.example.test", source: "issued", start: now, life: 30 * 24 * time.Hour})
+	f.add(renewalCert{label: "month", name: "month.example.test", source: "issued", key: "issue:month", start: now, life: 30 * 24 * time.Hour})
 	wantLabels(t, "needs action when it was just issued", f.needingAction(tenantA, now), "soon", "ended")
-	wantLabels(t, "needs action after 19 days", f.needingAction(tenantA, now.Add(19*24*time.Hour)), "soon", "ended")
-	wantLabels(t, "needs action after 21 days", f.needingAction(tenantA, now.Add(21*24*time.Hour)), "soon", "ended", "month")
+	wantLabels(t, "needs action after 19 days", f.needingAction(tenantA, now.Add(19*24*time.Hour)), "soon", "ended", "later")
+	wantLabels(t, "needs action after 21 days", f.needingAction(tenantA, now.Add(21*24*time.Hour)), "soon", "ended", "later", "month")
 	f.add(renewalCert{label: "same-name", name: "soon.example.test", source: "import", key: estKey, start: now.Add(-1 * time.Hour)})
 	f.wantStatus("soon", "active")
 }

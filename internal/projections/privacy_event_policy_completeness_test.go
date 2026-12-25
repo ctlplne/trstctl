@@ -453,13 +453,12 @@ func TestCatalogedPersonalDataEventPathsRewriteAndStillDecode(t *testing.T) {
 			data:   completePrivacyFixture[OwnershipExceptionGranted](t, `{"reason":"approved for privacy-policy-subject","granted_by":"privacy-policy-subject"}`),
 			decode: decodePrivacyFixture[OwnershipExceptionGranted], wantPlaceholder: true,
 			want: []string{`"reason":""`}},
-		{name: "ownership role asked", eventType: EventOwnershipRoleAsked, version: 1,
-			data:   completePrivacyFixture[OwnershipRoleAsked](t, `{}`),
-			decode: decodePrivacyFixture[OwnershipRoleAsked], wantPlaceholder: true},
+		// The events of a role name people only by keyed references, so the free text of an
+		// answer is all that an erasure clears; a question holds nothing to clear.
 		{name: "ownership role answered", eventType: EventOwnershipRoleAnswered, version: 1,
 			data:   completePrivacyFixture[OwnershipRoleAnswered](t, `{"answer":"declined","reason":"declined by privacy-policy-subject"}`),
-			decode: decodePrivacyFixture[OwnershipRoleAnswered], wantPlaceholder: true,
-			want: []string{`"reason":""`}},
+			decode: decodePrivacyFixture[OwnershipRoleAnswered],
+			want:   []string{`"reason":""`}},
 		{name: "ownership exception revoke", eventType: EventOwnershipExceptionRevoked, version: 1,
 			data:   completePrivacyFixture[OwnershipExceptionRevoked](t, `{"reason":"revoked for privacy-policy-subject","revoked_by":"privacy-policy-subject"}`),
 			decode: decodePrivacyFixture[OwnershipExceptionRevoked], wantPlaceholder: true,
