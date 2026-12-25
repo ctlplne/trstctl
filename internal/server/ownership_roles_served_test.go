@@ -5,11 +5,13 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -279,5 +281,62 @@ func TestServedPeopleOfAnOwnerRecordAreAskedAtTheFirstSite(t *testing.T) {
 	}
 	if n, err := h.srv.runOwnerRoleRemindersOnce(t.Context(), time.Now().Add(8*24*time.Hour)); err != nil || n != 0 {
 		t.Fatalf("second reminders = %d, %v; want none", n, err)
+	}
+}
+
+// The mail that names a person responsible left, and its receipt was refused afterwards: the
+// message counted as failed and went out ten times.
+func TestServedPersonNamedInAnOwnerRecordGetsOneMail(t *testing.T) {
+	relay := startP15SMTPRelay(t)
+	channels, err := notificationChannelsFromConfig(config.Notifications{Email: config.NotificationEmail{Enabled: true, SMTPAddr: relay.addr,
+		From: "alerts@lab.example", To: []string{"team@lab.example"}, NamedRecipients: true, NamedRecipientDomains: []string{"lab.example"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.NotificationChannels = channels })
+	for _, m := range []store.TenantMember{
+		{Subject: "ana", DisplayName: "Ana", Email: "ana@lab.example", Roles: []string{"admin"}, Source: "test"},
+		{Subject: "ben", DisplayName: "Ben", Email: "ben@lab.example", Roles: []string{"admin"}, Source: "test"},
+		{Subject: "boss", DisplayName: "Boss", Email: "boss@lab.example", Roles: []string{"admin"}, Source: "test"},
+	} {
+		if _, err := h.srv.orch.UpsertTenantMember(t.Context(), h.tenant, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boss := seedScopedTokenSubject(t, h.store, h.tenant, "boss", "owners:read", "owners:write", "certs:read", "certs:write", "notifications:read")
+	owner := servedCreateID(t, h, boss, "booking", "/api/v1/owners", map[string]any{
+		"kind": "user", "name": "Booking", "email": "ana@lab.example", "escalation_chain": []string{"ben@lab.example"}})
+	cert := importOneCertificate(t, h, boss, "booking.trial.test", strings.Repeat("d5", 32))
+	if code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ownership/assignments", boss, "assign",
+		map[string]any{"owner_id": owner, "reason": "Booking runs it.", "inventory_ids": []string{"certificate/" + cert}}); code != http.StatusOK {
+		t.Fatalf("assignment HTTP %d: %s", code, body)
+	}
+	for range 3 {
+		if err := h.srv.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.store.SystemPool().Exec(t.Context(), `UPDATE outbox SET next_attempt_at = now() WHERE tenant_id = $1 AND status = 'pending'`, h.tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]int{}
+	for len(relay.mails) > 0 {
+		sent := <-relay.mails
+		msg, err := mail.ReadMessage(strings.NewReader(sent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[msg.Header.Get("To")]++
+		if msg.Header.Get("Subject") != "Responsibility: Boss named you responsible for booking.trial.test" || !strings.Contains(sent, "/notifications") {
+			t.Errorf("the mail does not say what it is about:\n%s", sent)
+		}
+	}
+	if len(got) != 2 || got["ana@lab.example"] != 1 || got["ben@lab.example"] != 1 {
+		t.Errorf("mails by recipient = %v, want one to each person", got)
+	}
+	var open int
+	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = $2 AND status <> 'delivered'`,
+		h.tenant, notify.DestinationOwnership).Scan(&open); err != nil || open != 0 {
+		t.Errorf("%d requests count as not delivered, %v", open, err)
 	}
 }

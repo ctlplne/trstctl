@@ -19,9 +19,15 @@ import (
 // body. Serial, owner, deadline and diagnostic prose belong in the full message.
 func messageSubject(alert notify.Alert) string {
 	subjectLine := alert.Subject
-	if alert.Kind == notify.KindApprovalRequest {
+	switch alert.Kind {
+	case notify.KindApprovalRequest:
 		// The first line of an approval's detail says who asks for what.
 		if first, _, found := strings.Cut(alert.Detail, "\n"); found {
+			subjectLine = first
+		}
+	case notify.KindOwnershipRoleRequest:
+		// So does the first sentence of a request to take a role.
+		if first, _, found := strings.Cut(alert.Detail, ". "); found {
 			subjectLine = first
 		}
 	}

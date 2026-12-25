@@ -941,6 +941,10 @@ func FormatMessage(a Alert) string {
 		// only the internal resource identifier the approval is bound to.
 		return "Approval requested: " + a.Detail
 	}
+	if a.Kind == KindOwnershipRoleRequest && a.Detail != "" {
+		// Whole sentences: who asks for what, and what to do.
+		return a.Detail
+	}
 	if a.Kind == KindUrgentRisk && strings.Contains(a.Detail, "\n") {
 		// A message that ends a scan lists its findings one to a line under its summary.
 		line := "Urgent risks: " + a.Subject
@@ -979,6 +983,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("The result of an agent job could not be recorded")
 	case KindApprovalRequest:
 		b.WriteString("Approval requested")
+	case KindOwnershipRoleRequest:
+		b.WriteString("Responsibility")
 	case KindEmergencyAccess:
 		b.WriteString("Emergency access opened without approval")
 	case KindEmergencyRespondersChanged:

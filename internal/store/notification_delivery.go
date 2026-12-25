@@ -226,7 +226,7 @@ func (s *Store) ApplyNotificationDeliveryRecordedTx(ctx context.Context, tx pgx.
 		rec.Channel == "" || rec.DeliveredAt.IsZero() {
 		return errors.New("store: notification delivery receipt is incomplete")
 	}
-	if err := validateNotificationDeliveryRouting(rec); err != nil {
+	if err := ValidateNotificationDeliveryRouting(rec); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx,
@@ -264,14 +264,16 @@ func (s *Store) ApplyNotificationDeliveryRecordedTx(ctx context.Context, tx pgx.
 	return nil
 }
 
-func validateNotificationDeliveryRouting(rec NotificationDeliveryReceipt) error {
+// ValidateNotificationDeliveryRouting refuses a receipt whose route is contradictory. The
+// sender asks before it sends: a message that went out and cannot be recorded goes out again.
+func ValidateNotificationDeliveryRouting(rec NotificationDeliveryReceipt) error {
 	switch rec.RoutingSource {
 	// A channel test and a scheduled report notice (A103) each name their one
 	// channel themselves; no routing policy chose it.
 	case "named_recipient":
 		// A personal email is an operator channel. It never represents a
 		// successful send through a tenant routing policy or a group webhook.
-		if rec.Channel != "email" || (rec.Destination != "notification.approval" && rec.Destination != "notification.expiry_owner") {
+		if rec.Channel != "email" || !strings.HasPrefix(rec.Destination, "notification.") {
 			break
 		}
 		fallthrough

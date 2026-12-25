@@ -393,10 +393,16 @@ func NewStoreDeliveryReceiptLedger(s *store.Store, log *events.Log) *StoreDelive
 }
 
 // HasNotificationDelivery returns true only when the deterministic receipt has
-// the exact receiver-command binding supplied by the current outbox message.
+// the exact receiver-command binding supplied by the current outbox message. It
+// fails when the receipt of this message could not be recorded after the send.
 func (l *StoreDeliveryReceiptLedger) HasNotificationDelivery(ctx context.Context, want NotificationDeliveryReceipt) (bool, error) {
 	if l == nil || l.store == nil {
 		return false, nil
+	}
+	if err := store.ValidateNotificationDeliveryRouting(store.NotificationDeliveryReceipt{Destination: want.Destination, Channel: want.Channel,
+		RoutingSource: want.RoutingSource, RoutingPolicyID: want.RoutingPolicyID, RoutingPolicyScope: want.RoutingPolicyScope,
+		RoutingPolicyDigest: want.RoutingPolicyDigest}); err != nil {
+		return false, err
 	}
 	got, err := l.store.GetNotificationDeliveryReceipt(ctx, want.TenantID, want.ID)
 	if errors.Is(err, pgx.ErrNoRows) {

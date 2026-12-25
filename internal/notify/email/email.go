@@ -323,6 +323,9 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 			}
 		}
 	}
+	if alert.Kind == notify.KindOwnershipRoleRequest {
+		body += "\n\nSign in to your usual trstctl console and open this path on that site.\n/notifications"
+	}
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's email carries the line in its header,
 		// ahead of the message.
