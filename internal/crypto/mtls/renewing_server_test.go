@@ -16,7 +16,7 @@ import (
 	"time"
 
 	boundary "trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/wallclock"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 )
 
 func renewingTestAuthority(t *testing.T) (*boundary.LockedSigner, []byte, []byte) {

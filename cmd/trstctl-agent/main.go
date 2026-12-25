@@ -46,12 +46,12 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/plugincensus"
 	"trstctl.com/trstctl/internal/revcacheposture"
 	"trstctl.com/trstctl/internal/sshkrlreceipt"
-	"trstctl.com/trstctl/internal/wallclock"
 )
 
 func main() {

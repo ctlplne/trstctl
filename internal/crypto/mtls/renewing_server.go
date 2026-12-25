@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	boundary "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
-	"trstctl.com/trstctl/internal/wallclock"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 )
 
 // RenewingServerCertificate renews a listener's public leaf without changing its

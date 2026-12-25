@@ -18,7 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
-	"trstctl.com/trstctl/internal/wallclock"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 )
 
 // shortLivedChannel is a control plane whose agent certificates end after a few seconds.

@@ -15,7 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/buildinfo"
-	"trstctl.com/trstctl/internal/wallclock"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 )
 
 // controllerChannel is the Kubernetes controller's connection to the control plane. The

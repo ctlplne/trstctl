@@ -17,7 +17,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
-	"trstctl.com/trstctl/internal/wallclock"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 )
 
 // roleGrantChannelService stands in for a control plane holding an operator's

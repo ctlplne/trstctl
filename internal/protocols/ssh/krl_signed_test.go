@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,9 +158,12 @@ func TestSSHDHonorsASignedKRL(t *testing.T) {
 		"\nPidFile " + filepath.Join(dir, "sshd.pid") + "\nTrustedUserCAKeys " + write("ca.pub", authority) +
 		"\nRevokedKeys " + write("signed.krl", signed) +
 		"\nUsePAM no\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthorizedKeysFile none\nLogLevel VERBOSE\n"
-	daemon := exec.CommandContext(t.Context(), sshd, "-D", "-e", "-f", write("sshd_config", []byte(config))) // #nosec G204 -- fixed reference daemon on a loopback test port
-	var daemonLog bytes.Buffer
-	daemon.Stderr = &daemonLog
+	logPath := write("sshd.log", nil)
+	daemonLog := func() string {
+		raw, _ := os.ReadFile(logPath) // #nosec G304 -- the test's own temp file (CWE-22)
+		return string(raw)
+	}
+	daemon := exec.CommandContext(t.Context(), sshd, "-D", "-E", logPath, "-f", write("sshd_config", []byte(config))) // #nosec G204 -- fixed reference daemon on a loopback test port
 	if err := daemon.Start(); err != nil {
 		t.Skipf("sshd cannot start here: %v", err)
 	}
@@ -172,7 +176,7 @@ func TestSSHDHonorsASignedKRL(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Skipf("sshd did not listen: %s", daemonLog.String())
+			t.Skipf("sshd did not listen: %s", daemonLog())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -182,12 +186,12 @@ func TestSSHDHonorsASignedKRL(t *testing.T) {
 			"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", me.Username+"@127.0.0.1", "true").Run()
 	}
 	if err := login(certPaths[1]); err != nil {
-		t.Fatalf("sshd refused a certificate the signed list does not revoke: %v\n%s", err, daemonLog.String())
+		t.Fatalf("sshd refused a certificate the signed list does not revoke: %v\n%s", err, daemonLog())
 	}
 	if err := login(certPaths[0]); err == nil {
-		t.Fatalf("sshd accepted a certificate the signed list revokes\n%s", daemonLog.String())
+		t.Fatalf("sshd accepted a certificate the signed list revokes\n%s", daemonLog())
 	}
-	if !bytes.Contains(daemonLog.Bytes(), []byte("revoked by file")) {
-		t.Fatalf("sshd did not name the revocation:\n%s", daemonLog.String())
+	if !strings.Contains(daemonLog(), "revoked by file") {
+		t.Fatalf("sshd did not name the revocation:\n%s", daemonLog())
 	}
 }
