@@ -471,7 +471,7 @@ func TestTLS13ReaderReadsOpenSSLMLDSAServer(t *testing.T) {
 	}
 	dir := t.TempDir()
 	keyPath, certPath := filepath.Join(dir, "k.pem"), filepath.Join(dir, "c.pem")
-	if out, err := exec.Command(path, "req", "-x509", "-newkey", "ML-DSA-65", "-keyout", keyPath, "-out", certPath, "-nodes", // #nosec G204 -- test-owned paths
+	if out, err := exec.Command(path, "req", "-x509", "-newkey", "ML-DSA-65", "-keyout", keyPath, "-out", certPath, "-nodes", // #nosec G204 -- the installed OpenSSL with fixed arguments and files in the directory of the test (CWE-78)
 		"-subj", "/CN=pq.test", "-days", "2", "-addext", "subjectAltName=DNS:pq.test").CombinedOutput(); err != nil {
 		t.Fatalf("openssl req: %v\n%s", err, out)
 	}
@@ -482,7 +482,7 @@ func TestTLS13ReaderReadsOpenSSLMLDSAServer(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	server := exec.CommandContext(ctx, path, "s_server", "-accept", itoa(port), "-cert", certPath, "-key", keyPath, "-tls1_3", "-www") // #nosec G204 -- test-owned paths
+	server := exec.CommandContext(ctx, path, "s_server", "-accept", itoa(port), "-cert", certPath, "-key", keyPath, "-tls1_3", "-www") // #nosec G204 -- the installed OpenSSL with fixed arguments and files in the directory of the test (CWE-78)
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
