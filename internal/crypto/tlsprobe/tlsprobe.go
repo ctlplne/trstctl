@@ -51,6 +51,10 @@ type Result struct {
 	// describe this handshake, not the listener's whole configured allowlist.
 	CipherSuite      uint16
 	KeyExchangeGroup string
+	// SignatureScheme names the algorithm the server proved its key with. It is
+	// set only when the built-in TLS 1.3 reader answered, because Go's own
+	// client does not report it.
+	SignatureScheme string
 	// NegotiatedProtocol is the ALPN protocol, if any.
 	NegotiatedProtocol string
 	// ACMEIdentifier is the 32-byte digest carried in the leaf's id-pe-acmeIdentifier
@@ -68,6 +72,15 @@ type config struct {
 	preHandshake        PreHandshake
 	requiredHybridGroup bool
 	maxVersion          uint16
+}
+
+// canReadPostQuantum reports whether a failed ordinary handshake may be
+// retried with the built-in TLS 1.3 reader: only for a direct TLS 1.3 read
+// that failed the way a missing signature algorithm looks, never after an
+// application-level upgrade and never for the ACME validation protocol.
+func (c *config) canReadPostQuantum(err error) bool {
+	return c.preHandshake == nil && (c.maxVersion == 0 || c.maxVersion >= tls.VersionTLS13) &&
+		!slices.Contains(c.alpn, ACMETLSALPNProto) && isMissingSignatureAlgorithm(err)
 }
 
 // WithDialControl sets the dialer's Control hook. It sees the exact address
@@ -198,6 +211,9 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Result, error) {
 	if err != nil {
 		return Result{}, &StageError{Stage: StageDial, Addr: addr, Err: err}
 	}
+	// The address actually connected to: the second attempt dials it again so
+	// that a name is never looked up twice.
+	remote := conn.RemoteAddr().String()
 	defer func() { _ = conn.Close() }()
 
 	if cfg.preHandshake != nil {
@@ -229,6 +245,11 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Result, error) {
 	}
 	tlsConn := tls.Client(conn, tlsConfig)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		if cfg.canReadPostQuantum(err) {
+			if res, tryErr := probeTLS13(ctx, cfg.dialer, remote, host, cfg.alpn); tryErr == nil && (!cfg.requiredHybridGroup || res.KeyExchangeGroup == "X25519MLKEM768") {
+				return res, nil
+			}
+		}
 		return Result{}, &StageError{Stage: StageHandshake, Addr: addr, Err: err}
 	}
 

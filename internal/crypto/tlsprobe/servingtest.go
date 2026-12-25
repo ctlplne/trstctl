@@ -13,6 +13,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,6 +35,9 @@ type ServingTestServer struct {
 	LeafPEM []byte
 	// Close stops the listener.
 	Close func()
+	// Exchange makes the listener present a fresh certificate at the same address, as somebody who
+	// replaces a certificate by hand does, and returns it in PEM.
+	Exchange func() ([]byte, error)
 }
 
 // NewServingTestServer starts a loopback TLS listener presenting a fresh
@@ -54,14 +58,14 @@ func NewServingTestServerWithValidity(notBefore, notAfter time.Time, dnsNames ..
 	return newServingTestServer(dnsNames, notBefore, notAfter)
 }
 
-func newServingTestServer(dnsNames []string, notBefore, notAfter time.Time) (*ServingTestServer, error) {
+func newServingTestCertificate(dnsNames []string, notBefore, notAfter time.Time) (tls.Certificate, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, err
+		return tls.Certificate{}, nil, err
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
-		return nil, err
+		return tls.Certificate{}, nil, err
 	}
 	cn := "trstctl-verify-test"
 	if len(dnsNames) > 0 {
@@ -79,15 +83,25 @@ func newServingTestServer(dnsNames []string, notBefore, notAfter time.Time) (*Se
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
+}
+
+func newServingTestServer(dnsNames []string, notBefore, notAfter time.Time) (*ServingTestServer, error) {
+	first, leafPEM, err := newServingTestCertificate(dnsNames, notBefore, notAfter)
+	if err != nil {
 		return nil, err
 	}
+	var served atomic.Pointer[tls.Certificate]
+	served.Store(&first)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	cfg := &tls.Config{
-		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
-		MinVersion:   tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return served.Load(), nil },
+		MinVersion:     tls.VersionTLS12,
 	}
 	go func() {
 		for {
@@ -104,8 +118,16 @@ func newServingTestServer(dnsNames []string, notBefore, notAfter time.Time) (*Se
 	}()
 	return &ServingTestServer{
 		Addr:    ln.Addr().String(),
-		LeafPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		LeafPEM: leafPEM,
 		Close:   func() { _ = ln.Close() },
+		Exchange: func() ([]byte, error) {
+			next, nextPEM, err := newServingTestCertificate(dnsNames, notBefore, notAfter)
+			if err != nil {
+				return nil, err
+			}
+			served.Store(&next)
+			return nextPEM, nil
+		},
 	}, nil
 }
 

@@ -341,3 +341,10 @@ func resignPureOCSPResponse(signer DigestSigner, der []byte) ([]byte, error) {
 	outer.Response.Response = basicDER
 	return asn1.Marshal(outer)
 }
+
+// CertificateMLDSAPublicKey returns the ML-DSA public key of a certificate, and
+// false when the certificate carries a different kind of key. A malformed
+// SubjectPublicKeyInfo is an error.
+func CertificateMLDSAPublicKey(cert *x509.Certificate) (PublicKey, bool, error) {
+	return purePublicKeyOfCertificate(cert)
+}

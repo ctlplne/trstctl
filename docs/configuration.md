@@ -7325,10 +7325,17 @@ control-plane container and configure its in-container path.
 Place only approved configuration files under these directories, and avoid
 approving broad directories that also hold credentials or other private data.
 
-A control plane that inventories endpoints with certificate algorithms unsupported
-by its Go TLS runtime can use an operator-installed OpenSSL build for discovery.
-This setting identifies public certificates; it does not establish application
-availability, issuer trust, revocation enforcement, or complete migration.
+A scan reads a server with a post-quantum (ML-DSA) certificate without OpenSSL.
+When the usual Go handshake fails because the server refuses the signature
+algorithms Go offers, the scan reconnects to the same address with a small
+built-in TLS 1.3 reader. It checks that the server holds the key its certificate
+shows and reports the certificate chain, the key exchange group, the cipher suite and the
+signature algorithm. It never does this after a STARTTLS-style upgrade, and it
+sends no application data. Like every scan read, it does not decide trust.
+
+An operator-installed OpenSSL build is optional and is used only for what the
+built-in reader cannot read. Both identify public certificates; neither establishes
+application availability, issuer trust, revocation enforcement, or complete migration.
 
 Set `cbom.tls_probe_openssl` in the local JSON configuration, or set
 `TRSTCTL_CBOM_TLS_PROBE_OPENSSL` to the absolute path of the actual executable.
@@ -7340,7 +7347,7 @@ its separately configured `tls_probe_openssl` setting.
 
 Discovery first tries the usual Go handshake. For a failed direct TLS handshake,
 it may try the configured native TLS 1.3 client within the same endpoint deadline.
-Scan preview reports at most two connections per normalized endpoint when this
+Scan preview reports at most three connections per normalized endpoint when this
 option is enabled; neither client sends application data. Native fallback does
 not bypass a database STARTTLS negotiation. A failed handshake or unreadable leaf
 remains a partial-scan failure, while successful observations remain available.

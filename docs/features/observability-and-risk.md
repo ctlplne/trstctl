@@ -1008,9 +1008,12 @@ glossary: [Certificate Transparency](../glossary.md), [drift](../glossary.md),
 
 **Covers:** F17, F18, F19, F52
 
-For algorithms unsupported by the Go TLS client, the deployment operator can
+A scan reads servers with ML-DSA certificates on its own; no OpenSSL is needed. It
+reconnects once to the same address with a built-in TLS 1.3 reader when the usual
+handshake fails because the server refuses Go's signature algorithms. For other
+algorithms unsupported by the Go TLS client, the deployment operator can
 configure [native TLS discovery](../configuration.md#native-tls-discovery-for-cryptographic-inventory).
-Its preview includes up to two connections per endpoint under the same deadline.
+Its preview includes up to three connections per endpoint under the same deadline.
 Certificate inspection failures count as partial failures; a completed handshake
 alone is insufficient to claim a complete certificate inventory.
 
