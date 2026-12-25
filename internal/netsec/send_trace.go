@@ -4,7 +4,6 @@ package netsec
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"net/http/httptrace"
 	"sync"
@@ -51,9 +50,10 @@ type SendTrace struct {
 	attempts atomic.Int64
 	written  atomic.Int64
 
-	mu     sync.Mutex
-	target string
-	step   SendStep
+	mu        sync.Mutex
+	target    string
+	step      SendStep
+	connected bool // the request has its connection, secure if it has to be
 }
 
 // Target is the host and port of the last connection the traced requests
@@ -94,7 +94,7 @@ func TraceSend(ctx context.Context) (context.Context, *SendTrace) {
 			t.attempts.Add(1)
 			t.mu.Lock()
 			t.target = hostPort
-			t.step = StepNone
+			t.step, t.connected = StepNone, false
 			t.mu.Unlock()
 		},
 		DNSDone: func(info httptrace.DNSDoneInfo) {
@@ -114,10 +114,19 @@ func TraceSend(ctx context.Context) (context.Context, *SendTrace) {
 			}
 			t.mu.Unlock()
 		},
-		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
-			if err != nil {
-				t.fail(StepTLS)
+		// A handshake that began and gave the request no connection did not finish, whether
+		// the other side refused it or never answered.
+		TLSHandshakeStart: func() {
+			t.mu.Lock()
+			if !t.connected {
+				t.step = StepTLS
 			}
+			t.mu.Unlock()
+		},
+		GotConn: func(httptrace.GotConnInfo) {
+			t.mu.Lock()
+			t.step, t.connected = StepNone, true
+			t.mu.Unlock()
 		},
 		WroteHeaderField:     func(string, []string) { mark() },
 		WroteHeaders:         mark,

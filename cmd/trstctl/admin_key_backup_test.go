@@ -269,10 +269,10 @@ func TestAdminKeyBackupMakesItsOwnPrivateFolder(t *testing.T) {
 
 	// A folder that others may write to is still refused: the check is not weakened.
 	open := filepath.Join(dir, "open")
-	if err := os.Mkdir(open, 0o777); err != nil {
+	if err := os.Mkdir(open, 0o777); err != nil { // #nosec G301 -- the open folder that the command has to refuse (CWE-276)
 		t.Fatal(err)
 	}
-	if err := os.Chmod(open, 0o777); err != nil {
+	if err := os.Chmod(open, 0o777); err != nil { // #nosec G302 -- the open folder that the command has to refuse (CWE-276)
 		t.Fatal(err)
 	}
 	err = run(t.Context(), []string{"admin", "key-backup", "create", "--kit", filepath.Join(open, "kit.jwe"), "--passphrase-file", passFile}, getenv, &output, &output)

@@ -43,7 +43,7 @@ type rotationLab struct {
 	lookup              *atClaimLookup
 }
 
-const rotationLabSecret = "shop/dev/db-password"
+const rotationLabSecret = "shop/dev/db-password" // #nosec G101 -- the name of a secret, not its value (CWE-798)
 
 func newRotationLab(t *testing.T) *rotationLab {
 	t.Helper()

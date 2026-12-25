@@ -17,8 +17,8 @@ import (
 )
 
 type failingChannel struct {
-	name, target string
-	err          error
+	name string
+	err  error
 }
 
 func (f failingChannel) Name() string                               { return f.name }

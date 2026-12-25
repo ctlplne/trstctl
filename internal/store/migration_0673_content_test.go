@@ -39,7 +39,7 @@ func TestMigration0673KeepsTokensWithoutALimit(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	const tokens = `SELECT (to_jsonb(t)-ARRAY['limit_authority_id','limit_profile_name'])::text FROM api_tokens t ORDER BY id`
+	const tokens = `SELECT (to_jsonb(t)-ARRAY['limit_authority_id','limit_profile_name'])::text FROM api_tokens t ORDER BY id` // #nosec G101 -- a statement that reads the test's own rows (CWE-798)
 	count, sum := checksumQuery(t, ctx, pool, tokens)
 	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
 	if n, after := checksumQuery(t, ctx, pool, tokens); count != 1 || n != count || after != sum {
