@@ -12505,7 +12505,7 @@ export const messages = {
     description: "Your own privileged access requests.",
   },
   "admin.access.myRequests.table": {
-    defaultMessage: "Your access requests",
+    defaultMessage: "Table of your access requests",
     description: "Your own privileged access requests.",
   },
   "admin.access.myRequests.role": {
