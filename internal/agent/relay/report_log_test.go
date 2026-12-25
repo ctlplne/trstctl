@@ -14,8 +14,9 @@ import (
 // renewal, so its log line says that nothing is wrong and what happens next.
 func TestLogReportOutcomeSaysWhatHappensNext(t *testing.T) {
 	var out bytes.Buffer
+	before := log.Writer()
 	log.SetOutput(&out)
-	t.Cleanup(func() { log.SetOutput(nil) })
+	t.Cleanup(func() { log.SetOutput(before) })
 	job := Job{JobID: 7, Attempt: 2}
 	logReportOutcome(job, OutcomeFailed, false, nil)
 	logReportOutcome(job, OutcomeFailed, false, errors.New("context deadline exceeded"))
