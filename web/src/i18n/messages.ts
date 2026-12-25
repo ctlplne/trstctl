@@ -7104,6 +7104,10 @@ export const messages = {
     defaultMessage: "{sources} sources · {findings} open findings",
     description: "Home Discover health summary.",
   },
+  "dashboard.expiring.renewsByItself": {
+    defaultMessage: "{count} more renew by themselves",
+    description: "Note under the count of certificates that end within 7 days and need a person: the ones that renew on time are counted apart.",
+  },
   "dashboard.workspaceHealth.certificates": { defaultMessage: "{count} expire within 7 days", description: "Home Certificate Lifecycle health summary." },
   "dashboard.workspaceHealth.machinesOne": {
     defaultMessage: "1 managed identity tracked",
@@ -32429,6 +32433,34 @@ export const messages = {
     defaultMessage: "The mail server refused the message. Check the sender address and the server's rules.",
     description: "Why a notification could not be delivered, and what to check.",
   },
+  "notifications.failure.channelUnreachable": {
+    defaultMessage: "The channel's address did not answer. Check its host and port, and that the control plane can reach it.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.channelNameNotFound": {
+    defaultMessage: "The channel's host name did not resolve. Check the name for typing mistakes and that DNS works for the control plane.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.channelTlsRefused": {
+    defaultMessage: "The secure connection to the channel failed. Check that its certificate is valid and that the control plane trusts it.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.channelSignInRefused": {
+    defaultMessage: "The channel refused the sign-in. Check its token or key.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.channelRefused": {
+    defaultMessage: "The channel refused the message. Check that the address still exists and what the receiver expects.",
+    description: "Why a notification could not be delivered, and what to check.",
+  },
+  "notifications.failure.where": {
+    defaultMessage: "Host and port: {target}.",
+    description: "The host and port a notification channel is set to use, after the reason it failed.",
+  },
+  "notifications.failure.code": {
+    defaultMessage: "The receiver answered {code}.",
+    description: "The short code the receiver of a notification answered with.",
+  },
   "notifications.failure.timeout": {
     defaultMessage: "The receiver did not answer in time. Check the network path and the receiver's load.",
     description: "Why a notification could not be delivered, and what to check.",
@@ -52257,6 +52289,78 @@ export const messages = {
   },
   "home.warnings.action": { defaultMessage: "Choose where they go", description: "Home reminder link." },
   "home.warnings.dismiss": { defaultMessage: "Not now", description: "Home reminder dismiss button." },
+  "home.channel.label": { defaultMessage: "Notification channels that deliver nothing", description: "List label on Home." },
+  "home.channel.failing": {
+    defaultMessage: "{channel} has not delivered since {date}. {count, plural, one {# notice waits} other {# notices wait}}. {reason}",
+    description: "Home line for a notification channel that failed three times in a row or has not delivered for five minutes.",
+  },
+  "home.channel.fix": { defaultMessage: "Fix the channel", description: "Link from the Home line to the channel's page." },
+  "notifications.channel.problem": {
+    defaultMessage: "This channel has not delivered since {date}. {count, plural, one {# notice waits} other {# notices wait}}. {reason}",
+    description: "Shown on a notification channel that fails.",
+  },
+  "notifications.channel.secondChannel": {
+    defaultMessage:
+      "A second channel makes a failure of this one visible. Without one, only Home and the log of the control plane say that this channel delivers nothing.",
+    description: "Hint on the notification channels page when only one channel is set up.",
+  },
+  "identities.attentionFilter.ended": { defaultMessage: "Showing the sites that serve a certificate that has ended.", description: "Home line." },
+  "identities.attentionFilter.failed": { defaultMessage: "Showing the sites whose renewal failed.", description: "Home line." },
+  "identities.attentionFilter.held": { defaultMessage: "Showing the sites whose renewal is on hold.", description: "Home line." },
+  "identities.attentionFilter.revoked": { defaultMessage: "Showing the sites that still serve a revoked certificate.", description: "Home line." },
+  "identities.attentionFilter.lapsed": { defaultMessage: "Showing the sites of owner records whose confirmation ended.", description: "Home line." },
+  "home.attention.ended": {
+    defaultMessage:
+      "{count, plural, one {# site serves a certificate that has ended} other {# sites serve a certificate that has ended}}. The first ended on {date}.",
+    description: "Home line.",
+  },
+  "home.attention.endedNoDate": {
+    defaultMessage: "{count, plural, one {# site serves a certificate that has ended} other {# sites serve a certificate that has ended}}.",
+    description: "Home line.",
+  },
+  "home.attention.failed": { defaultMessage: "{count, plural, one {# renewal failed} other {# renewals failed}}.", description: "Home line." },
+  "home.attention.held": { defaultMessage: "{count, plural, one {# renewal is on hold} other {# renewals are on hold}}.", description: "Home line." },
+  "home.attention.revoked": {
+    defaultMessage: "{count, plural, one {# site still serves a revoked certificate} other {# sites still serve a revoked certificate}}.",
+    description: "Home line.",
+  },
+  "home.attention.lapsedStop": {
+    defaultMessage:
+      "{owners, plural, one {# owner record was not confirmed in time. It stands} other {# owner records were not confirmed in time. They stand}} for {sites, plural, one {# site, which is} other {# sites, which are}} not renewed until someone confirms the record.",
+    description: "Home line.",
+  },
+  "home.attention.lapsedAsk": {
+    defaultMessage:
+      "{owners, plural, one {# owner record was not confirmed in time. It stands} other {# owner records were not confirmed in time. They stand}} for {sites, plural, one {# site, which still renews} other {# sites, which still renew}}. A person is asked every week to confirm.",
+    description: "Home line.",
+  },
+  "home.attention.show": { defaultMessage: "Show these sites", description: "Home line." },
+  "home.attention.label": { defaultMessage: "What needs you first", description: "Home line." },
+  "request.firstRule.title": { defaultMessage: "Make a rule for this authority", description: "First certificate request." },
+  "request.firstRule.body": {
+    defaultMessage:
+      "A rule says which names a certificate may have. This one allows names below the domains you type, for servers, for 90 days at most. You can change it later under Certificate rules.",
+    description: "First certificate request.",
+  },
+  "request.firstRule.domainsExample": {
+    defaultMessage: "example.com",
+    description: "Placeholder of the field for the domains that a first certificate rule allows.",
+  },
+  "request.firstRule.domains": { defaultMessage: "Domains (separate several with commas)", description: "First certificate request." },
+  "request.firstRule.needDomain": { defaultMessage: "Type at least one domain, such as example.test.", description: "First certificate request." },
+  "request.firstRule.make": { defaultMessage: "Make the rule and go on", description: "First certificate request." },
+  "request.firstRule.done": { defaultMessage: "The rule is ready. Choose it below and go on.", description: "First certificate request." },
+  "request.firstRule.pending": {
+    defaultMessage: "The rule waits for approval. Approve it under Approvals, then come back here.",
+    description: "First certificate request.",
+  },
+  "request.firstRule.failed": { defaultMessage: "The rule could not be made.", description: "First certificate request." },
+  "request.issueNow": { defaultMessage: "I work alone: approve and issue this request now", description: "First certificate request." },
+  "request.issuedNow": { defaultMessage: "Issued for {name}. The certificate is in the inventory.", description: "First certificate request." },
+  "request.issueNowFailed": {
+    defaultMessage: "The request is accepted, but issuing it did not finish. Open it under Approvals to go on.",
+    description: "First certificate request.",
+  },
   "home.hostOffline": {
     defaultMessage:
       "{agent} has been offline for {span}. It serves {count, plural, one {# site} other {# sites}}, and the first ends on {date} unless it is back by then.",

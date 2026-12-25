@@ -1356,6 +1356,31 @@ one of these classes. The relay's own text is never stored.
 | `notification_mail_refused` | The relay refused the sender or the message. |
 | `external_delivery_timeout` | The relay did not answer in time. |
 
+A notice for a chat, ticket, webhook or collector channel uses the same idea:
+`notification_channel_unreachable` (the address did not answer),
+`notification_channel_name_not_found` (the host name did not resolve),
+`notification_channel_tls_refused` (the secure connection failed),
+`notification_channel_sign_in_refused` (the receiver answered 401 or 403) and
+`notification_channel_refused` (any other error status).
+
+The log line `outbox delivery failed`, **Last error**, and the channel's card on
+**Notifications** also give the channel, the host and port that the installation is set to
+use, and the receiver's short code (`SMTP 550` or `HTTP 503`). They never show the address of
+a webhook, a token, a password or the body of an answer.
+
+### When a channel delivers nothing
+
+A channel counts as failing when it has failed three times in a row, or when a notice has
+waited for it for five minutes. Home then says so with the channel's name, since when, how many
+notices wait and a link to **Notifications**, and the card of the channel shows the reason.
+The line goes away with the first delivery. An address that the mail server refuses for one person
+does not count: the notice itself shows it. On the third failure the installation also reports
+the failure through any other channel it has: once for an outage, and once a day while it lasts.
+With only one channel, Home and the log are the only places that say so, so set up a second
+channel (for example Slack beside mail) to learn when the first one stops.
+
+**Test** on a channel shows the same reason, host and port as soon as the first attempt fails.
+
 ### Recover a blocked alert
 
 In **Alerts and delivery**, open **Review details** on the failed warning.

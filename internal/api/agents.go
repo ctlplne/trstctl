@@ -465,6 +465,21 @@ func AgentReportedPendingReportError(a store.Agent) string {
 	return strings.TrimSpace(census.PendingReportError)
 }
 
+// AgentReportedHostRoots reads the folders the agent says its host profile lets it write in.
+// An agent that reported none, because it is older or reported nothing yet, gives nil.
+func AgentReportedHostRoots(a store.Agent) []string {
+	if a.ExecutorsReportedAt == nil || len(a.Executors) == 0 {
+		return nil
+	}
+	var census struct {
+		HostRoots []string `json:"host_roots"`
+	}
+	if err := json.Unmarshal(a.Executors, &census); err != nil {
+		return nil
+	}
+	return census.HostRoots
+}
+
 // RequireHostAgentProfileUsable refuses work bound to a host agent whose
 // executor census says it claims no host work: its host execution profile
 // could not be loaded (B7), or it paused job claims over a pending report it

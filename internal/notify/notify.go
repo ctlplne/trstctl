@@ -201,6 +201,10 @@ const (
 	// KindPSATicketFailed (MSP-3): opening, noting or closing a customer's
 	// PSA ticket failed for good.
 	KindPSATicketFailed = "psa_ticket.failed"
+	// KindChannelFailing says that a notification channel has failed several times in a
+	// row. It goes out through the other channels of the installation, since the failing
+	// one cannot carry it.
+	KindChannelFailing = "notification.channel_failing"
 )
 
 // Alert severity tiers. Low is the safe fallback tier for unknown or missing

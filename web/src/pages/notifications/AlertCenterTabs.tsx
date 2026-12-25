@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
 import {
   canRetryDelivery,
+  channelReason,
   deliveryFailureKey,
   expiryResponseLabel,
   heldExpiry,
@@ -75,7 +76,8 @@ export function AlertCenterTabs({
 function DeliveryFailureFact({ notification }: { notification: Notification }) {
   const { t } = useTranslation();
   const key = deliveryFailureKey(notification.last_error);
-  return key ? <Fact label={t("notifications.failure.cause")} value={t(key)} /> : null;
+  const reason = channelReason(t, { class: notification.last_error ?? "", target: notification.failure_target, detail: notification.failure_detail });
+  return key ? <Fact label={t("notifications.failure.cause")} value={reason || t(key)} /> : null;
 }
 
 export function NeedsAttention({

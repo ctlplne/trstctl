@@ -559,6 +559,7 @@ import type {
   Notification,
   NotificationChannel,
   NotificationChannelList,
+  HomeAttention,
   NotificationChannelRequest,
   NotificationChannelTest,
   NotificationChannelTestRequest,
@@ -1770,6 +1771,7 @@ export type {
   Notification,
   NotificationChannel,
   NotificationChannelList,
+  HomeAttention,
   NotificationChannelRequest,
   NotificationChannelTest,
   NotificationChannelTestRequest,
@@ -2735,7 +2737,16 @@ export interface Api {
   caDiscoveryInventory(): Promise<CADiscovery>;
   identities(): Promise<Identity[]>;
   identityStatusSummary(): Promise<IdentityStatusCounts>;
-  identityPage(options?: { limit?: number; cursor?: string; query?: string; kind?: string; agent?: string; signal?: AbortSignal }): Promise<IdentityList>;
+  identityPage(options?: {
+    limit?: number;
+    cursor?: string;
+    query?: string;
+    kind?: string;
+    agent?: string;
+    attention?: string;
+    signal?: AbortSignal;
+  }): Promise<IdentityList>;
+  homeAttention(): Promise<HomeAttention>;
   /** AUD-77: real pending intents only; lifecycle inventory is not an approval queue. */
   approvalRequests(): Promise<PendingApprovalRequest[]>;
   /** One newest-first page across all statuses; a completed decision stays visible after it leaves the pending queue. */
@@ -3923,9 +3934,12 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     return { total: summary.total, by_status: byStatus };
   },
   identityPage: (options) =>
-    req<IdentityList>(`/api/v1/identities${pageQueryString(options, options?.agent, "agent")}`, {
-      signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
-    }),
+    req<IdentityList>(
+      `/api/v1/identities${options?.attention ? pageQueryString(options, options.attention, "attention") : pageQueryString(options, options?.agent, "agent")}`,
+      {
+        signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
+      },
+    ),
   approvalRequests: allPendingApprovalRequests,
   approvalsForAdministrators: () =>
     req<PendingApprovalRequestList>("/api/v1/approval-requests?status=pending&limit=1").then((page) => page.awaiting_administrator ?? 0),
@@ -5042,6 +5056,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   signTransit: (input) => mutate<TransitSignature>("POST", "/api/v1/transit/sign", input),
   verifyTransit: (input) => mutate<TransitVerify>("POST", "/api/v1/transit/verify", input),
   notificationChannels: () => req<NotificationChannelList>("/api/v1/notification-channels"),
+  homeAttention: () => req<HomeAttention>("/api/v1/home/attention"),
   createNotificationChannel: (input) => mutate<NotificationChannel>("POST", "/api/v1/notification-channels", input),
   getNotificationChannel: (id) => req<NotificationChannel>(`/api/v1/notification-channels/${encodeURIComponent(id)}`),
   updateNotificationChannel: (id, input) => mutate<NotificationChannel>("PUT", `/api/v1/notification-channels/${encodeURIComponent(id)}`, input),

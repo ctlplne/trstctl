@@ -6,9 +6,9 @@ import { IntlProvider } from "@/i18n/I18nProvider";
 import { AppQueryProvider } from "@/lib/query";
 import type { Agent } from "@/lib/api";
 import { formatSpan } from "@/i18n/format";
-import { OfflineHostLines, WarningsReminder, offlineHostsWithSites } from "@/pages/dashboard/HomeReminders";
+import { AttentionLines, ChannelProblemLines, OfflineHostLines, WarningsReminder, offlineHostsWithSites } from "@/pages/dashboard/HomeReminders";
 
-const { apiMock } = vi.hoisted(() => ({ apiMock: { agents: vi.fn(), notificationChannels: vi.fn() } }));
+const { apiMock } = vi.hoisted(() => ({ apiMock: { agents: vi.fn(), notificationChannels: vi.fn(), homeAttention: vi.fn() } }));
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
@@ -45,6 +45,7 @@ describe("what Home says about hosts", () => {
     window.localStorage.clear();
     apiMock.agents.mockReset();
     apiMock.notificationChannels.mockReset();
+    apiMock.homeAttention.mockReset();
   });
 
   it("names only an offline host agent that serves sites", () => {
@@ -86,5 +87,79 @@ describe("what Home says about hosts", () => {
     show(<WarningsReminder />);
     await waitFor(() => expect(apiMock.notificationChannels).toHaveBeenCalled());
     expect(screen.queryByText(/Warnings have nowhere to go yet/)).toBeNull();
+  });
+
+  it("names a channel that delivers nothing, with its host and port and the way to its page, and goes quiet after a delivery", async () => {
+    const problem = { class: "notification_mail_unreachable", target: "smtp.example.test:25", since: "2030-01-05T10:00:00Z", failures: 4, waiting: 3 };
+    apiMock.notificationChannels.mockResolvedValueOnce({
+      items: [
+        { id: "email", label: "Email", configured: true, enabled: true, delivery_problem: problem },
+        { id: "slack", label: "Slack", configured: true, enabled: true },
+      ],
+    });
+    const page = show(<ChannelProblemLines />);
+    const line = await screen.findByText(/Email has not delivered since Jan 5, 2030\. 3 notices wait\./);
+    expect(line).toHaveTextContent("Host and port: smtp.example.test:25.");
+    expect(screen.queryByText(/Slack has not delivered/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Fix the channel" })).toHaveAttribute("href", "/notifications?channel=email");
+    page.unmount();
+    apiMock.notificationChannels.mockResolvedValueOnce({ items: [{ id: "email", label: "Email", configured: true, enabled: true }] });
+    show(<ChannelProblemLines />);
+    await waitFor(() => expect(apiMock.notificationChannels).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/has not delivered since/)).toBeNull();
+  });
+
+  it("puts what ended first, then failed and held renewals, and last the owner records, each leading to its own list", async () => {
+    apiMock.homeAttention.mockResolvedValue({
+      ended_served: { count: 2, first_ends_at: "2030-01-05T00:00:00Z" },
+      renewals_failed: 3,
+      renewals_held: 1,
+      revoked_served: 1,
+      owners_lapsed: 2,
+      lapsed_sites: 5,
+      ownership_lapse_stops_renewal: true,
+    });
+    show(
+      <>
+        <AttentionLines lines={["ended", "renewals"]} />
+        <AttentionLines lines={["revoked"]} />
+        <AttentionLines lines={["owners"]} />
+      </>,
+    );
+    await screen.findByText(/2 sites serve a certificate that has ended\. The first ended on Jan 5, 2030\./);
+    const lines = screen.getAllByRole("listitem").map((item) => item.textContent ?? "");
+    expect(lines.map((line) => line.split(".")[0])).toEqual([
+      "2 sites serve a certificate that has ended",
+      "3 renewals failed",
+      "1 renewal is on hold",
+      "1 site still serves a revoked certificate",
+      "2 owner records were not confirmed in time",
+    ]);
+    expect(lines[4]).toContain("nothing of theirs is renewed until someone confirms it");
+    const hrefs = screen.getAllByRole("link", { name: "Show these sites" }).map((link) => link.getAttribute("href"));
+    expect(hrefs).toEqual([
+      "/identities?attention=ended",
+      "/identities?attention=failed",
+      "/identities?attention=held",
+      "/identities?attention=revoked",
+      "/identities?attention=lapsed",
+    ]);
+  });
+
+  it("leaves out a line whose part the reader may not see, and says which of the two happens to lapsed owners", async () => {
+    apiMock.homeAttention.mockResolvedValue({
+      ended_served: { count: 0 },
+      renewals_failed: 0,
+      renewals_held: 0,
+      revoked_served: 0,
+      ownership_lapse_stops_renewal: false,
+    });
+    const page = show(<AttentionLines lines={["ended", "renewals", "revoked", "owners"]} />);
+    await waitFor(() => expect(apiMock.homeAttention).toHaveBeenCalled());
+    expect(screen.queryByRole("listitem")).toBeNull();
+    page.unmount();
+    apiMock.homeAttention.mockResolvedValue({ owners_lapsed: 1, lapsed_sites: 2, ownership_lapse_stops_renewal: false });
+    show(<AttentionLines lines={["owners"]} />);
+    expect(await screen.findByText(/They renew, and a person is asked to confirm again\./)).toBeInTheDocument();
   });
 });

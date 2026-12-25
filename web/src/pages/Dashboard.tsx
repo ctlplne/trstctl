@@ -18,7 +18,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useApiQuery } from "@/lib/query";
 import type { MessageKey } from "@/i18n/messages";
-import { OfflineHostLines, WarningsReminder } from "@/pages/dashboard/HomeReminders";
+import { AttentionLines, ChannelProblemLines, OfflineHostLines, WarningsReminder } from "@/pages/dashboard/HomeReminders";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { effectiveOwnerForRisk, type EffectiveOwner } from "@/lib/effectiveOwnership";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -452,7 +452,8 @@ function DashboardOverview() {
     identities: dashboardSourceReady(nhiInventory) ? (recordSummary?.managed_identity_records ?? "—") : "—",
     secrets: secretsList.runnable && dashboardSourceReady(secretsCount) && secretsCount.data ? countTile(secretsCount.data) : "—",
     agentRecords: dashboardSourceReady(nhiInventory) ? (recordSummary?.agent_records ?? "—") : "—",
-    expiring7d: estate?.summary.expiring_7d ?? "—",
+    // A certificate that is close to its end but renews by itself on time is not a problem: it is counted apart.
+    expiring7d: estate ? Math.max(0, estate.summary.expiring_7d - (estate.summary.expiring_7d_renewing ?? 0)) : "—",
     urgentRisk: urgentValue,
     openIncidents: incidentList.runnable && dashboardSourceReady(openIncidents) && openIncidents.data ? countTile(openIncidents.data) : "—",
     pqcReady: estate ? pqcReadyCount(estate) : "—",
@@ -552,7 +553,11 @@ function DashboardOverview() {
       />
       <OwnerRoleRequests />
 
+      <AttentionLines lines={["ended", "renewals"]} />
       <OfflineHostLines />
+      <AttentionLines lines={["revoked"]} />
+      <ChannelProblemLines />
+      <AttentionLines lines={["owners"]} />
       <WarningsReminder />
 
       {showOnboarding && (
@@ -846,7 +851,7 @@ function DashboardOverview() {
               icon={<AlertTriangle className="h-4 w-4" />}
               label="Expiring ≤7d"
               value={kpis.expiring7d}
-              sub={sourceMessage(health) ?? t("certificateCockpit.metric.renewing", { count: estate?.summary.expiring_7d_renewing ?? 0 })}
+              sub={sourceMessage(health) ?? t("dashboard.expiring.renewsByItself", { count: estate?.summary.expiring_7d_renewing ?? 0 })}
               tone={typeof kpis.expiring7d === "number" ? "warn" : undefined}
               to="/certificates?expiry=7d"
             />

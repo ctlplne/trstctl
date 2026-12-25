@@ -5,6 +5,7 @@ package orchestrator
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1067,6 +1068,17 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		if cause := ownDeliveryCause(deliverErr); cause != "" {
 			attrs = append(attrs, "cause", cause)
 		}
+		if facts, ok := notify.ChannelFailureFacts(deliverErr); ok {
+			// The host and port the installation is set to use, and the code the receiver answered
+			// with. The address of a webhook, a token and the answer's body never get here.
+			attrs = append(attrs, "channel", facts.Channel)
+			if facts.Target != "" {
+				attrs = append(attrs, "target", facts.Target)
+			}
+			if facts.Detail != "" {
+				attrs = append(attrs, "detail", facts.Detail)
+			}
+		}
 		switch {
 		case class == "notification_receiver_not_configured":
 			// Nothing is broken: the tenant simply has no notification channel yet.
@@ -1469,6 +1481,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			          THEN last_error
 			          ELSE $4
 			        END,
+			        last_error_facts = $10::jsonb,
 			        next_attempt_at = $5,
 			        status = $6,
 			        worker_id = NULL,
@@ -1477,7 +1490,8 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			    AND tenant_id = $2
 			    AND status = 'processing'
 			    AND worker_id = $3`,
-			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits},
+			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits,
+				failureFactsJSON(deliverErr)},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1758,10 +1772,12 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 		case "external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed", "external_ca_protocol_failed",
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
-			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive,
+			"external_ca_dns01_unconfigured", "external_delivery_timeout", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive,
 			"postgres_session_termination_denied",
 			store.NotificationMailUnreachable, store.NotificationMailNameNotFound, store.NotificationMailTLSRefused,
 			store.NotificationMailSignInRefused, store.NotificationMailRecipientRefused, store.NotificationMailRefused,
+			store.NotificationChannelUnreachable, store.NotificationChannelNameNotFound, store.NotificationChannelTLSRefused,
+			store.NotificationChannelSignInRefused, store.NotificationChannelRefused,
 			store.StaticRotationClassUnreachable, store.StaticRotationClassUntrusted, store.StaticRotationClassRefusedSignIn, store.StaticRotationClassRefusedChange, store.StaticRotationClassAwaitingApproval,
 			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed",
 			"rekor_address_private", "rekor_connection_failed", "rekor_answer_refused", "rekor_receipt_not_matched":
@@ -2140,4 +2156,25 @@ func (o *Outbox) capTenantCircuitsLocked() {
 			delete(o.circuits, evictable[i])
 		}
 	}
+}
+
+// failureFactsJSON is the list of channels that failed, each with the host and port it is set to
+// use and the receiver's short code. It is nil, and so NULL, when the error names no channel.
+func failureFactsJSON(err error) []byte {
+	all := notify.AllChannelFailureFacts(err)
+	if len(all) == 0 {
+		return nil
+	}
+	type fact struct {
+		Channel string `json:"channel"`
+		Class   string `json:"class,omitempty"`
+		Target  string `json:"target,omitempty"`
+		Detail  string `json:"detail,omitempty"`
+	}
+	out := make([]fact, 0, len(all))
+	for _, f := range all {
+		out = append(out, fact{Channel: f.Channel, Class: f.Class, Target: f.Target, Detail: f.Detail})
+	}
+	raw, _ := json.Marshal(out)
+	return raw
 }

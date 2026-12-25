@@ -4,9 +4,26 @@ package netsec
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http/httptrace"
+	"sync"
 	"sync/atomic"
+)
+
+// SendStep names the step of an HTTP exchange at which a failure stopped. It
+// is the closed set a person can act on; the error text never leaves the trace.
+type SendStep string
+
+const (
+	// StepNone means the trace saw no failing step.
+	StepNone SendStep = ""
+	// StepLookup is a name that did not resolve.
+	StepLookup SendStep = "lookup"
+	// StepConnect is an address that did not answer.
+	StepConnect SendStep = "connect"
+	// StepTLS is a secure handshake that did not finish.
+	StepTLS SendStep = "tls"
 )
 
 // ErrHTTPPolicyBlocked marks a local HTTP destination refusal. Callers can
@@ -33,6 +50,38 @@ var ErrHTTPPolicyBlocked = errors.New("outbound HTTP policy refused the destinat
 type SendTrace struct {
 	attempts atomic.Int64
 	written  atomic.Int64
+
+	mu     sync.Mutex
+	target string
+	step   SendStep
+}
+
+// Target is the host and port of the last connection the traced requests
+// asked for, never the path or query of the address. It is empty before any
+// request started.
+func (t *SendTrace) Target() string {
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.target
+}
+
+// FailedStep is the step of the exchange that failed, or StepNone.
+func (t *SendTrace) FailedStep() SendStep {
+	if t == nil {
+		return StepNone
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.step
+}
+
+func (t *SendTrace) fail(step SendStep) {
+	t.mu.Lock()
+	t.step = step
+	t.mu.Unlock()
 }
 
 // TraceSend returns ctx extended with a SendTrace. An existing client trace on
@@ -41,7 +90,35 @@ func TraceSend(ctx context.Context) (context.Context, *SendTrace) {
 	t := &SendTrace{}
 	mark := func() { t.written.Add(1) }
 	ct := &httptrace.ClientTrace{
-		GetConn:              func(string) { t.attempts.Add(1) },
+		GetConn: func(hostPort string) {
+			t.attempts.Add(1)
+			t.mu.Lock()
+			t.target = hostPort
+			t.step = StepNone
+			t.mu.Unlock()
+		},
+		DNSDone: func(info httptrace.DNSDoneInfo) {
+			if info.Err != nil {
+				t.fail(StepLookup)
+			}
+		},
+		ConnectDone: func(_, _ string, err error) {
+			if err != nil {
+				t.fail(StepConnect)
+				return
+			}
+			// A later address of the same name answered: the earlier refusal no longer matters.
+			t.mu.Lock()
+			if t.step == StepConnect {
+				t.step = StepNone
+			}
+			t.mu.Unlock()
+		},
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err != nil {
+				t.fail(StepTLS)
+			}
+		},
 		WroteHeaderField:     func(string, []string) { mark() },
 		WroteHeaders:         mark,
 		WroteRequest:         func(httptrace.WroteRequestInfo) { mark() },

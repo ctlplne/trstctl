@@ -23,15 +23,20 @@ var (
 // The delivery attempt state is read from outbox (AN-6); ReadAt is the
 // event-sourced operator read receipt projection.
 type NotificationOutboxRecord struct {
-	ID                int64
-	TenantID          string
-	Destination       string
-	Payload           []byte
-	IdempotencyKey    string
-	Status            string
-	OutboxStatus      string
-	Attempts          int
-	LastError         string
+	ID             int64
+	TenantID       string
+	Destination    string
+	Payload        []byte
+	IdempotencyKey string
+	Status         string
+	OutboxStatus   string
+	Attempts       int
+	LastError      string
+	// FailureChannel, FailureTarget and FailureDetail say which channel failed, the host and port
+	// it was set to reach and the short code the receiver answered with.
+	FailureChannel    string
+	FailureTarget     string
+	FailureDetail     string
 	HasRetryHistory   bool
 	CreatedAt         time.Time
 	DeliveredAt       *time.Time
@@ -161,7 +166,7 @@ type notificationOutboxScanner interface {
 func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRecord, error) {
 	var r NotificationOutboxRecord
 	err := row.Scan(&r.ID, &r.TenantID, &r.Destination, &r.Payload, &r.IdempotencyKey,
-		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery, &r.CertificateRenewed, &r.IncidentEnded)
+		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.FailureChannel, &r.FailureTarget, &r.FailureDetail, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery, &r.CertificateRenewed, &r.IncidentEnded)
 	return r, err
 }
 
@@ -195,6 +200,9 @@ func notificationOutboxSelectSQL(where string) string {
 	              o.status,
 	              o.attempts,
 	              COALESCE(o.last_error, ''),
+	              CASE WHEN o.last_error IS NULL THEN '' ELSE COALESCE(o.last_error_facts->0->>'channel', '') END,
+	              CASE WHEN o.last_error IS NULL THEN '' ELSE COALESCE(o.last_error_facts->0->>'target', '') END,
+	              CASE WHEN o.last_error IS NULL THEN '' ELSE COALESCE(o.last_error_facts->0->>'detail', '') END,
 	              o.notification_retry_id IS NOT NULL,
 	              o.created_at,
 	              o.delivered_at,

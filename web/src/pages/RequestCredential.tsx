@@ -17,6 +17,9 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Lifetime, useLifetimeText } from "@/components/issuance/Lifetime";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
+import { FirstRule } from "@/pages/request/FirstRule";
+import { fulfillApprovedRequest } from "@/lib/fulfillIssuance";
+import { useSingleOperatorKinds } from "@/components/SingleOperatorApproval";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { signingNeedsAttention } from "@/components/IssuanceRequestsPanel";
 import {
@@ -198,6 +201,9 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { aloneFor } = useSingleOperatorKinds(true);
+  const alone = aloneFor({ kind: "certificates" });
+  const [issueNow, setIssueNow] = useState(true);
   const [preview, setPreview] = useState<IssuanceRequestPreview | null>(null);
   const [previewFor, setPreviewFor] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -306,6 +312,7 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
 
   const selectedProfile = activeProfiles.find((profile) => profileKey(profile) === selectedProfileKey) ?? null;
   const selectedIssuer = (issuers ?? []).find((issuer) => issuerKey(issuer) === (setupIssuer || selectedIssuerKey) && issuerAvailable(issuer)) ?? null;
+  const firstRuleIssuer = (issuers ?? []).find((issuer) => issuerAvailable(issuer) && (!setupIssuer || issuerKey(issuer) === setupIssuer)) ?? null;
   const selectedOwner = (owners ?? []).find((owner) => owner.id === ownerId) ?? null;
   const matchingOwners = useMemo(() => {
     const query = ownerQuery.trim().toLocaleLowerCase();
@@ -453,6 +460,17 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
         return [created, ...rows.filter((request) => request.id !== created.id)];
       });
       setNotice(`Request accepted for ${created.subject}. It is awaiting approval; no certificate has been minted yet.`);
+      if (alone && issueNow) {
+        // A person who works alone approves and issues here, with the same steps the queue offers.
+        try {
+          const approved = await api.approveIssuanceRequest(created.id, { singleOperator: true });
+          const done = await fulfillApprovedRequest(approved);
+          setRequests((current) => [done, ...(current ?? []).filter((request) => request.id !== done.id)]);
+          setNotice(t("request.issuedNow", { name: created.subject }));
+        } catch {
+          setNotice(t("request.issueNowFailed"));
+        }
+      }
       reset({ profileKey: values.profileKey, issuerKey: setupIssuer, ownerId: values.ownerId, name: "", purpose: "", subjectCSRPEM: "" });
       setStep(0);
     } catch (err) {
@@ -518,9 +536,20 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
                   {profileError && <ErrorState title={translateNow("source.profile.list.unavailable.3759c2905e")}>{profileError}</ErrorState>}
                   {profiles == null && !profileError && <LoadingState>{translateNow("source.loading.profiles.12a7541833")}</LoadingState>}
                   {profiles && activeProfiles.length === 0 && (
-                    <EmptyState title={translateNow("source.no.active.profiles.d3f9395f41")}>
-                      {translateNow("source.create.or.activate.a.certificate.profile.b.246493dc15")}
-                    </EmptyState>
+                    <>
+                      <EmptyState title={translateNow("source.no.active.profiles.d3f9395f41")}>
+                        {translateNow("source.create.or.activate.a.certificate.profile.b.246493dc15")}
+                      </EmptyState>
+                      <FirstRule
+                        issuer={firstRuleIssuer}
+                        owners={owners ?? []}
+                        onDone={(note) => {
+                          setNotice(note);
+                          void loadProfiles();
+                          void loadOwners();
+                        }}
+                      />
+                    </>
                   )}
                   <Field className="max-w-xl" label={translateNow("source.profile.d696a35bdd")} required>
                     {(control) => (
@@ -683,6 +712,12 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
 
               {step === 2 && (
                 <div className="grid max-w-xl gap-4">
+                  {alone && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={issueNow} onChange={(event) => setIssueNow(event.target.checked)} />
+                      {t("request.issueNow")}
+                    </label>
+                  )}
                   <dl className="grid gap-2 rounded-panel border border-border bg-muted/40 p-3 text-body">
                     <div className="flex items-center justify-between gap-3">
                       <dt className="text-caption text-muted-foreground">{translateNow("source.profile.d696a35bdd")}</dt>

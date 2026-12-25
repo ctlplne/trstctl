@@ -611,6 +611,10 @@ Migration 0673 adds `limit_authority_id` and `limit_profile_name` to `api_tokens
 authority and the one rule that a token may issue under, projected from the `api_token.created` event. Both are
 empty for every token that exists at the upgrade, and such a token keeps what it had.
 
+Migration 0674 adds the nullable column `last_error_facts` to `outbox`: which channels failed at the last
+attempt, with the host and port in use and the receiver's short code. It holds nothing for the rows that
+exist at the upgrade. Migration 0675 adds a partial index for them, built concurrently.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

@@ -64,6 +64,9 @@ type notificationResponse struct {
 	Attempts               int                     `json:"attempts"`
 	WaitingForChannel      bool                    `json:"waiting_for_channel,omitempty"`
 	LastError              string                  `json:"last_error,omitempty"`
+	FailureChannel         string                  `json:"failure_channel,omitempty"`
+	FailureTarget          string                  `json:"failure_target,omitempty"`
+	FailureDetail          string                  `json:"failure_detail,omitempty"`
 	HasRetryHistory        bool                    `json:"has_retry_history,omitempty"`
 	IdempotencyKey         string                  `json:"idempotency_key,omitempty"`
 	CreatedAt              time.Time               `json:"created_at"`
@@ -105,6 +108,22 @@ type notificationChannelResponse struct {
 	ServerFallbackConfigured *bool  `json:"server_fallback_configured,omitempty"`
 	CredentialRef            string `json:"credential_ref,omitempty"`
 	SecretHandling           string `json:"secret_handling,omitempty"`
+	// DeliveryProblem is set while the channel has failed three times in a row or has had a
+	// notice waiting for five minutes. It leaves with the first delivery.
+	DeliveryProblem *notificationChannelProblem `json:"delivery_problem,omitempty"`
+}
+
+// notificationChannelProblem says why a channel does not deliver: the failing step as a closed
+// class, the host and port it is set to reach, the receiver's short code, since when, and how many
+// notices wait. It never holds an address with its path, a token or an answer body.
+type notificationChannelProblem struct {
+	Class           string     `json:"class"`
+	Target          string     `json:"target,omitempty"`
+	Detail          string     `json:"detail,omitempty"`
+	Since           time.Time  `json:"since"`
+	Failures        int        `json:"failures"`
+	Waiting         int        `json:"waiting"`
+	LastDeliveredAt *time.Time `json:"last_delivered_at,omitempty"`
 }
 
 type notificationChannelList struct {
@@ -1435,6 +1454,45 @@ func (a *API) appendNotificationRoutingPolicyUpsert(ctx context.Context, tenantI
 }
 
 func (a *API) notificationChannelsForTenant(ctx context.Context, tenantID string) ([]notificationChannelResponse, error) {
+	items, err := a.notificationChannelsWithRows(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if a.store == nil {
+		return items, nil
+	}
+	health, err := a.store.NotificationChannelHealth(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return withChannelProblems(items, health, time.Now()), nil
+}
+
+// Notifications wait at most this long for a channel before Home says the channel delivers nothing.
+const (
+	channelProblemFailures = 3
+	channelProblemWait     = 5 * time.Minute
+)
+
+// withChannelProblems marks the channels that have failed three times in a row or that have had a
+// notice waiting for five minutes.
+func withChannelProblems(items []notificationChannelResponse, health []store.NotificationChannelHealth, now time.Time) []notificationChannelResponse {
+	for _, h := range health {
+		if h.Failures < channelProblemFailures && now.Sub(h.Since) < channelProblemWait {
+			continue
+		}
+		for i := range items {
+			if items[i].ID != canonicalNotificationChannelID(h.Channel) {
+				continue
+			}
+			items[i].DeliveryProblem = &notificationChannelProblem{Class: store.NotificationFailureClass(h.Class), Target: h.Target, Detail: h.Detail,
+				Since: h.Since, Failures: h.Failures, Waiting: h.Waiting, LastDeliveredAt: h.LastDeliveredAt}
+		}
+	}
+	return items
+}
+
+func (a *API) notificationChannelsWithRows(ctx context.Context, tenantID string) ([]notificationChannelResponse, error) {
 	items := notificationChannelCatalog(a.notificationChannels)
 	if a.store == nil {
 		return items, nil
@@ -1789,6 +1847,9 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		Attempts:               attempts,
 		WaitingForChannel:      waiting,
 		LastError:              row.LastError,
+		FailureChannel:         row.FailureChannel,
+		FailureTarget:          row.FailureTarget,
+		FailureDetail:          row.FailureDetail,
 		HasRetryHistory:        row.HasRetryHistory,
 		IdempotencyKey:         row.IdempotencyKey,
 		CreatedAt:              row.CreatedAt,

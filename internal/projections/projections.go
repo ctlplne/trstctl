@@ -2786,7 +2786,7 @@ const AgentHeartbeatClockSchemaVersion = 6
 // validateAgentHeartbeatClock binds the clock reading to the schema version
 // that introduced it.
 func validateAgentHeartbeatClock(schemaVersion int, heartbeat AgentHeartbeat) error {
-	if schemaVersion == AgentHeartbeatSSHTrustSchemaVersion || schemaVersion == AgentHeartbeatRelayEgressSchemaVersion {
+	if schemaVersion == AgentHeartbeatSSHTrustSchemaVersion || schemaVersion == AgentHeartbeatRelayEgressSchemaVersion || schemaVersion == AgentHeartbeatHostRootsSchemaVersion {
 		if heartbeat.AgentTimeUnixMilli < 0 {
 			return errors.New("agent clock reading cannot be negative")
 		}
@@ -2835,7 +2835,7 @@ func validateAgentHeartbeatSSHKRL(schemaVersion int, tenantID string, heartbeat 
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v5 requires an SSH KRL receipt")
 		}
-	case AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
+	case AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
 		// A v6 heartbeat is introduced by the agent's clock reading; the KRL
 		// receipt stays independently optional.
 		if report == nil {
@@ -2874,6 +2874,9 @@ type AgentExecutorCensus struct {
 	// HostProfileError: why the host exec profile could not be loaded (B7);
 	// empty when it loaded.
 	HostProfileError string `json:"host_profile_error,omitempty"`
+	// HostRoots: the folders the host exec profile lets the agent write in, as a fact about the
+	// host. Older agents report none.
+	HostRoots []string `json:"host_roots,omitempty"`
 	// PendingReportError: why the agent has paused job claims over a pending
 	// report it cannot send under its current registration (B13-R1); empty
 	// while claims run.
@@ -2928,7 +2931,7 @@ func validateAgentHeartbeatExecutors(schemaVersion int, heartbeat AgentHeartbeat
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v4 requires an executor census")
 		}
-	case AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
+	case AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
 		// A v5 heartbeat is introduced by an SSH KRL receipt and a v6 by the
 		// agent's clock reading; the executor census stays independently
 		// optional (a v8 one carries it, which validateAgentHeartbeatRelayEgress
@@ -3004,7 +3007,7 @@ func validateAgentHeartbeatPluginCensus(schemaVersion int, tenantID string, hear
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v2 requires relay plugin census")
 		}
-	case AgentHeartbeatRevocationCacheSchemaVersion, AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
+	case AgentHeartbeatRevocationCacheSchemaVersion, AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
 		// A v3 heartbeat is introduced by revocation-cache posture, a v4 by
 		// the executor census, a v5 by an SSH KRL receipt and a v6 by the
 		// agent's clock reading. Plugin census
@@ -3045,7 +3048,7 @@ func validateAgentHeartbeatRevocationCaches(schemaVersion int, tenantID string, 
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v3 requires revocation cache posture")
 		}
-	case AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
+	case AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
 		// A v4 heartbeat is introduced by the executor census, a v5 by an SSH
 		// KRL receipt and a v6 by the agent's clock reading; cache posture stays
 		// independently optional.
@@ -3093,7 +3096,10 @@ func ValidateAgentHeartbeat(schemaVersion int, tenantID string, heartbeat AgentH
 	if err := validateAgentHeartbeatClock(schemaVersion, heartbeat); err != nil {
 		return err
 	}
-	return validateAgentHeartbeatRelayEgress(schemaVersion, heartbeat)
+	if err := validateAgentHeartbeatRelayEgress(schemaVersion, heartbeat); err != nil {
+		return err
+	}
+	return validateAgentHeartbeatHostRoots(schemaVersion, heartbeat)
 }
 
 // EnrollmentProxyReport is the durable, replayable topology/health evidence
@@ -6641,7 +6647,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventBreakglassCACrossSigned:                  {1: true},
 	EventCRLPublished:                             {1: true, 2: true, 3: true},
 	EventOCSPResponderRotated:                     {1: true},
-	EventAgentHeartbeat:                           {1: true, AgentHeartbeatPluginCensusSchemaVersion: true, AgentHeartbeatRevocationCacheSchemaVersion: true, AgentHeartbeatExecutorCensusSchemaVersion: true, AgentHeartbeatSSHKRLSchemaVersion: true, AgentHeartbeatClockSchemaVersion: true, AgentHeartbeatSSHTrustSchemaVersion: true, AgentHeartbeatRelayEgressSchemaVersion: true},
+	EventAgentHeartbeat:                           {1: true, AgentHeartbeatPluginCensusSchemaVersion: true, AgentHeartbeatRevocationCacheSchemaVersion: true, AgentHeartbeatExecutorCensusSchemaVersion: true, AgentHeartbeatSSHKRLSchemaVersion: true, AgentHeartbeatClockSchemaVersion: true, AgentHeartbeatSSHTrustSchemaVersion: true, AgentHeartbeatRelayEgressSchemaVersion: true, AgentHeartbeatHostRootsSchemaVersion: true},
 	EventAgentCertEnrolled:                        {1: true, AgentCertEnrolledPublicIDsSchemaVersion: true},
 	EventAgentCertLegacyBound:                     {1: true},
 	EventAgentCertRenewed:                         {1: true, AgentCertRenewedRolesSchemaVersion: true, AgentCertRenewedBindingSchemaVersion: true},

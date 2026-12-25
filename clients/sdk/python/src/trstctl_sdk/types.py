@@ -8966,6 +8966,29 @@ GraphTrustStores = TypedDict(
     total=False,
 )
 
+HomeAttention = TypedDict(
+    'HomeAttention',
+    {
+        'ended_served': dict[str, Any],
+        'lapsed_sites': int,
+        'owners_lapsed': int,
+        'ownership_lapse_stops_renewal': bool,
+        'renewals_failed': int,
+        'renewals_held': int,
+        'revoked_served': int,
+    },
+    total=False,
+)
+
+HomeCount = TypedDict(
+    'HomeCount',
+    {
+        'count': int,
+        'first_ends_at': str,
+    },
+    total=False,
+)
+
 HoneyToken = TypedDict(
     'HoneyToken',
     {
@@ -12466,6 +12489,9 @@ Notification = TypedDict(
         'destination': str,
         'detail': str,
         'escalation_recipients': list[dict[str, Any]],
+        'failure_channel': str,
+        'failure_detail': str,
+        'failure_target': str,
         'has_retry_history': bool,
         'id': str,
         'idempotency_key': str,
@@ -12503,6 +12529,7 @@ NotificationChannel = TypedDict(
         'configured': bool,
         'credential_ref': str,
         'delivery': str,
+        'delivery_problem': dict[str, Any],
         'description': str,
         'enabled': bool,
         'endpoint_configured': bool,

@@ -633,6 +633,8 @@ public final class OpenApiSchemas {
       "GraphReachers",
       "GraphResponse",
       "GraphTrustStores",
+      "HomeAttention",
+      "HomeCount",
       "HoneyToken",
       "HoneyTokenCreateRequest",
       "HoneyTokenCreateResponse",

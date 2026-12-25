@@ -96,6 +96,11 @@ const mailFailureKeys: Record<string, MessageKey> = {
   notification_mail_sign_in_refused: "notifications.failure.mailSignInRefused",
   notification_mail_recipient_refused: "notifications.failure.mailRecipientRefused",
   notification_mail_refused: "notifications.failure.mailRefused",
+  notification_channel_unreachable: "notifications.failure.channelUnreachable",
+  notification_channel_name_not_found: "notifications.failure.channelNameNotFound",
+  notification_channel_tls_refused: "notifications.failure.channelTlsRefused",
+  notification_channel_sign_in_refused: "notifications.failure.channelSignInRefused",
+  notification_channel_refused: "notifications.failure.channelRefused",
   external_delivery_timeout: "notifications.failure.timeout",
 };
 
@@ -202,4 +207,18 @@ function priority(notification: Notification): number {
   if (notification.severity === "critical") return 3;
   if (notification.severity === "warning") return 2;
   return 1;
+}
+
+type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
+
+/** What stopped a channel, what to check, the host and port it is set to use, and the receiver's code. */
+export function channelReason(say: Say, problem: { class: string; target?: string; detail?: string }): string {
+  const key = mailFailureKey(problem.class);
+  return [
+    key ? say(key) : "",
+    problem.target ? say("notifications.failure.where", { target: problem.target }) : "",
+    problem.detail ? say("notifications.failure.code", { code: problem.detail }) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

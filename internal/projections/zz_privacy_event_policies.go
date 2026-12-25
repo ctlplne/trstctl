@@ -1538,6 +1538,9 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	relayEgress := current
 	relayEgress.Rules = append(append([]events.PrivacyFieldRule{}, current.Rules...), privacyRule("/executors/relay_egress/restricted", opaque), privacyRule("/executors/relay_egress/allow/*", opaque), privacyRule("/executors/relay_egress/truncated", opaque))
 	policies[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = relayEgress
+	hostRoots := relayEgress
+	hostRoots.Rules = append(append([]events.PrivacyFieldRule{}, relayEgress.Rules...), privacyRule("/executors/host_roots/*", opaque))
+	policies[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatHostRootsSchemaVersion}] = hostRoots
 	copyOutboxRefPolicies(policies)
 	copyCertificateAgentCSRPolicies(policies)
 	copyCertificateReprotectionCutoverPolicies(policies)
@@ -2198,7 +2201,8 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	shapes[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyPayloadShape[store.ApplicationRecheck]()
 	shapes[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyPayloadShape[ApplicationBackendsReviewed]()
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatSSHTrustSchemaVersion}] = privacyPayloadShape[agentHeartbeatBeforeRelayEgress]()
-	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()
+	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[agentHeartbeatBeforeHostRoots]()
+	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatHostRootsSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()
 	copyOutboxRefPolicies(shapes)
 	copyCertificateAgentCSRPolicies(shapes)
 	copyCertificateReprotectionCutoverPolicies(shapes)

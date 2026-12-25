@@ -1935,9 +1935,9 @@ type channelAdapter struct {
 // and reports whether it pins the native TLS probe and, when it cannot be
 // loaded, the bounded reason (B7), so a deploy bound to this host is refused
 // by name instead of waiting on a claim the relay will never make.
-func hostProfileCensus(o agentOptions) (pinsProbe bool, loadError string) {
+func hostProfileCensus(o agentOptions) (pinsProbe bool, loadError string, roots []string) {
 	if o.hostExecProfile == "" {
-		return false, ""
+		return false, "", nil
 	}
 	loaded, err := relay.LoadHostProfile(o.hostExecProfile)
 	if err != nil {
@@ -1945,9 +1945,9 @@ func hostProfileCensus(o agentOptions) (pinsProbe bool, loadError string) {
 		if len(reason) > hostProfileErrorLimit {
 			reason = reason[:hostProfileErrorLimit]
 		}
-		return false, reason
+		return false, reason, nil
 	}
-	return loaded.TLSProbeOpenSSL != "", ""
+	return loaded.TLSProbeOpenSSL != "", "", loaded.AllowedRoots
 }
 
 const hostProfileErrorLimit = 512
@@ -1966,8 +1966,8 @@ func executorCensus(o agentOptions, relayCAStatus func() *transport.RelayCABundl
 		// Without the flag the store is beside the agent's key, so nothing is missing.
 		"--host-rollback-dir": true,
 	}
-	pinsProbe, profileError := hostProfileCensus(o)
-	report := &transport.ExecutorReport{Version: buildinfo.Version(), Kinds: []transport.ExecutorKind{}, HostTLSProbe: pinsProbe, HostProfileError: profileError}
+	pinsProbe, profileError, roots := hostProfileCensus(o)
+	report := &transport.ExecutorReport{Version: buildinfo.Version(), Kinds: []transport.ExecutorKind{}, HostTLSProbe: pinsProbe, HostProfileError: profileError, HostRoots: roots}
 	if relayCAStatus != nil {
 		report.RelayCABundle = relayCAStatus()
 	}

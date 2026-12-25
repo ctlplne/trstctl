@@ -139,6 +139,10 @@ func TestRenewalQueriesGrowWithTheFleetAndNotWithItsSquare(t *testing.T) {
 			found, err := reader.DestinationsAwaitingVerification(ctx, tenantA, 25)
 			return len(found), err
 		}, func() int { return 25 }},
+		{"what Home puts first", func() (int, error) {
+			found, err := reader.HomeAttention(ctx, tenantA, now, 90*24*time.Hour, false)
+			return found.EndedServed.Count + found.RenewalsFailed + found.RenewalsHeld + found.RevokedServed, err
+		}, func() int { return 0 }},
 		{"certificates of one identity", func() (int, error) {
 			var identity string
 			if err := s.SystemPool().QueryRow(ctx, `SELECT md5('fleet-77')::uuid::text`).Scan(&identity); err != nil {

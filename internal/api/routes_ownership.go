@@ -113,6 +113,7 @@ func (a *API) brandingRoutes() []route {
 func (a *API) extractedRouteGroups() []route {
 	var out []route
 	out = append(out, a.ownershipDataQualityRoutes()...)
+	out = append(out, a.homeRoutes()...)
 	out = append(out, a.issuanceRequestRoutes()...)
 	out = append(out, a.mdmDeviceRoutes()...)
 	out = append(out, a.agentUpgradeRoutes()...)

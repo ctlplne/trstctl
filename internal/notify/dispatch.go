@@ -310,6 +310,7 @@ type Dispatcher struct {
 	defaultPolicy RoutingPolicy
 	dedup         ThresholdDedupLedger
 	deliveries    DeliveryReceiptLedger
+	outages       channelOutages
 }
 
 // NewDispatcher builds a Dispatcher over the given channels.
@@ -432,10 +433,6 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	}
 	failed := make([]string, 0)
 	var receiptBindingConflict bool
-	type deliveryAttempt struct {
-		notifier Notifier
-		receipt  NotificationDeliveryReceipt
-	}
 	ready := make([]deliveryAttempt, 0, len(channels))
 	seenChannels := make(map[string]bool, len(channels))
 	for _, ch := range channels {
@@ -496,6 +493,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		err        error
 		settled    bool
 		beforeSend bool
+		trace      *netsec.SendTrace
 	}
 	results := make(chan channelResult, len(ready))
 	jobs := make(chan int)
@@ -522,7 +520,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 				// An error status, a refusal before the request was written, or a
 				// connect-phase failure leaves nothing pending on the receiver.
 				before := sent.BeforeSend(err)
-				results <- channelResult{index: index, err: err, settled: IsSettled(err) || before, beforeSend: before}
+				results <- channelResult{index: index, err: err, settled: IsSettled(err) || before, beforeSend: before, trace: sent}
 			}
 		}()
 	}
@@ -536,17 +534,21 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	close(results)
 
 	byIndex := make([]error, len(ready))
+	traces := make([]*netsec.SendTrace, len(ready))
 	unsettled := false
 	allBeforeSend := len(ready) > 0
 	for result := range results {
 		allBeforeSend = allBeforeSend && result.beforeSend
 		byIndex[result.index] = result.err
+		traces[result.index] = result.trace
 		if result.err != nil && !result.settled {
 			unsettled = true
 		}
 	}
 	blocked := 0
 	blockedHint := ""
+	var firstFacts FailureFacts
+	var allFacts []FailureFacts
 	now := time.Now()
 	for index, attempt := range ready {
 		ch := attempt.notifier
@@ -560,8 +562,14 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 				continue
 			}
 			failed = append(failed, ch.Name()+": "+err.Error())
+			facts := classifyChannelFailure(ch.Name(), err, traces[index])
+			allFacts = append(allFacts, facts)
+			if firstFacts.Channel == "" || (firstFacts.Class == "" && facts.Class != "") {
+				firstFacts = facts
+			}
 			continue
 		}
+		d.outages.ended(message.TenantID, normalizeChannelName(ch.Name()))
 		attempt.receipt.DeliveredAt = now
 		if err := d.recordDelivery(ctx, attempt.receipt); err != nil {
 			failed = append(failed, ch.Name()+": delivery receipt: "+err.Error())
@@ -582,7 +590,10 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 			// investigation. Do not label a mixed failure as a policy rejection.
 			out = destinationBlockedError{beforeSend: allBeforeSend, hint: blockedHint}
 		} else {
-			out = fmt.Errorf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; "))
+			out = newChannelFailure(fmt.Sprintf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; ")), firstFacts, allFacts)
+			for _, facts := range allFacts {
+				d.reportFailingChannel(ctx, message, alert, deliveredNotifiers(ready, byIndex), facts)
+			}
 		}
 		if !unsettled {
 			return Settled(out)
@@ -590,6 +601,22 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		return out
 	}
 	return nil
+}
+
+type deliveryAttempt struct {
+	notifier Notifier
+	receipt  NotificationDeliveryReceipt
+}
+
+// deliveredNotifiers are the channels of this fan-out that accepted the alert.
+func deliveredNotifiers(ready []deliveryAttempt, byIndex []error) []Notifier {
+	var out []Notifier
+	for index, attempt := range ready {
+		if byIndex[index] == nil {
+			out = append(out, attempt.notifier)
+		}
+	}
+	return out
 }
 
 func notificationDeliveryReceipt(message DeliveryMessage, channel string) NotificationDeliveryReceipt {

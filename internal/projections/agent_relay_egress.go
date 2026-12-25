@@ -58,13 +58,17 @@ func validateAgentHeartbeatRelayEgress(schemaVersion int, heartbeat AgentHeartbe
 	if heartbeat.Executors != nil {
 		report = heartbeat.Executors.RelayEgress
 	}
-	if schemaVersion != AgentHeartbeatRelayEgressSchemaVersion {
+	if schemaVersion != AgentHeartbeatRelayEgressSchemaVersion && schemaVersion != AgentHeartbeatHostRootsSchemaVersion {
 		if report != nil {
 			return fmt.Errorf("projections: agent.heartbeat v%d cannot carry a relay egress policy", schemaVersion)
 		}
 		return nil
 	}
 	if report == nil {
+		if schemaVersion == AgentHeartbeatHostRootsSchemaVersion {
+			// A v9 heartbeat is introduced by the host's folders; the relay's egress policy stays optional.
+			return nil
+		}
 		return errors.New("projections: agent.heartbeat v8 requires the relay's egress policy")
 	}
 	if len(report.Allow) > AgentRelayEgressMaxEntries {

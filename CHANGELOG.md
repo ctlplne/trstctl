@@ -542,6 +542,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The Linux agent package ships a drop-in that runs the agent as root for a web server that runs
   as root: `sudo /usr/lib/trstctl-agent/enable-root` switches it on, and `--off` switches it off.
   `User=root` alone could not read the agent's own state or reload the web server.
+- A destination whose path lies outside the folders that the host's agent may write in is refused
+  when you preview it, with the allowed folders and how to add one. The agent reports its folders
+  with its heartbeat; an older agent changes nothing.
 
 ### Discovery and inventory
 
@@ -863,6 +866,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Certificates that ended while the control plane was off are announced soon after it starts, in
   one notice for each owner.
 - The start no longer warns that no notification channel is set when one was added in the console.
+- A channel that does not deliver says why. The log line, **Last error**, the channel's card and
+  **Test** name the step that failed (name lookup, connection, secure connection, sign-in, or the
+  receiver's refusal with its code) and the host and port in use. They never show the address of a
+  webhook, a token or the body of an answer.
+- Home names a channel that delivers nothing, since when, and how many notices wait: after three
+  failures in a row, or when a notice has waited for five minutes. With a second channel, the
+  outage of the first is also reported through it, once, and once a day while it lasts.
 
 ### Approvals and access control
 
@@ -1413,6 +1423,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `/identities/<id>`).
 - The chart of renewal outcomes reads up to 1,000 jobs and 1,000 deployment checks, not the first
   100 and 50, and says when there are more.
+- Home lists what will hurt first, and only what is true now: sites that serve a certificate that
+  ended, renewals that failed or are on hold, hosts that are offline, a revoked certificate that a
+  site still serves, a channel that delivers nothing, and owner records whose confirmation ended.
+  Each line leads to the list of exactly these sites, and a line that the reader may not see is
+  left out. A certificate that is close to its end but renews by itself is counted apart.
+- The first certificate is one way: **Request credential** offers to make a rule for the chosen
+  authority and an owner record for you, and a person who works alone approves and issues on the
+  same page.
 
 ### Command line
 

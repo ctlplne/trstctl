@@ -389,6 +389,11 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 	// have queued the message.
 	var live *smtpSession
 	defer func() {
+		if err != nil {
+			err = &relayError{err: err, target: s.addr}
+		}
+	}()
+	defer func() {
 		var reply *textproto.Error
 		if err != nil && (live == nil || !live.bodyStarted || errors.As(err, &reply)) {
 			err = notify.Settled(err)
@@ -467,6 +472,26 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 		return classedReply(store.NotificationMailRefused, err)
 	}
 	return session.quit()
+}
+
+// relayError names the relay the installation tried to reach and, when the relay
+// answered with a reply code, that code. Neither is secret: the address is the
+// operator's own setting and the reply text is never kept.
+type relayError struct {
+	err    error
+	target string
+}
+
+func (e *relayError) Error() string          { return e.err.Error() }
+func (e *relayError) Unwrap() error          { return e.err }
+func (e *relayError) DeliveryTarget() string { return e.target }
+
+func (e *relayError) DeliveryDetail() string {
+	var reply *textproto.Error
+	if errors.As(e.err, &reply) {
+		return fmt.Sprintf("SMTP %d", reply.Code)
+	}
+	return ""
 }
 
 // classedError carries one closed delivery class. The class is the only part

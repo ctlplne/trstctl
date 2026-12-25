@@ -7,6 +7,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type Agent } from "@/lib/api";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { channelReason } from "@/lib/notificationAttention";
 import { dismissWarningsReminder, warningChannelReady, warningsReminderDismissed } from "@/lib/warningsReminder";
 
 /** A host agent that serves sites and has stopped reporting. An agent that serves nothing, one that
@@ -84,5 +85,92 @@ export function WarningsReminder() {
         {t("home.warnings.dismiss")}
       </Button>
     </p>
+  );
+}
+
+/** One line per notification channel that delivers nothing: it failed three times in a row or has had a notice waiting for five minutes. The line leaves with the first delivery. */
+export function ChannelProblemLines() {
+  const { user, preview } = useAuth();
+  const { t, formatDate } = useTranslation();
+  const channels = useApiQuery(["home-channels"], () => api.notificationChannels(), {
+    enabled: !preview && hasPermission(user, "notifications:read"),
+    live: { intervalMs: 30_000 },
+    retry: false,
+  });
+  const failing = (channels.data?.items ?? []).filter((channel) => channel.delivery_problem);
+  if (failing.length === 0) return null;
+  return (
+    <ul className="grid gap-2" aria-label={t("home.channel.label")}>
+      {failing.map((channel) => {
+        const problem = channel.delivery_problem!;
+        return (
+          <li key={channel.id} className="ui-panel flex flex-wrap items-center gap-x-3 gap-y-1 border-status-warning/40 p-comfortable text-sm">
+            <span>
+              {t("home.channel.failing", {
+                channel: channel.label,
+                date: formatDate(problem.since),
+                count: problem.waiting,
+                reason: channelReason(t, problem),
+              })}
+            </span>
+            <Link to={`/notifications?channel=${encodeURIComponent(channel.id)}`} className="font-semibold text-brand-accent underline">
+              {t("home.channel.fix")}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+type AttentionLine = "ended" | "renewals" | "revoked" | "owners";
+
+/** The lines of Home that come from the server's one read of what will hurt first. A part that the reader may not read is not in the answer, and its line is left out. */
+export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
+  const { user, preview } = useAuth();
+  const { t, formatDate } = useTranslation();
+  const read = useApiQuery(["home-attention"], () => api.homeAttention(), {
+    enabled: !preview && hasPermission(user, "identities:read"),
+    live: { intervalMs: 30_000 },
+    retry: false,
+  });
+  const data = read.data;
+  if (!data) return null;
+  const rows: Array<{ key: string; text: string; to: string }> = [];
+  if (lines.includes("ended") && data.ended_served && data.ended_served.count > 0) {
+    const first = data.ended_served.first_ends_at;
+    rows.push({
+      key: "ended",
+      to: "/identities?attention=ended",
+      text: first
+        ? t("home.attention.ended", { count: data.ended_served.count, date: formatDate(first) })
+        : t("home.attention.endedNoDate", { count: data.ended_served.count }),
+    });
+  }
+  if (lines.includes("renewals")) {
+    if ((data.renewals_failed ?? 0) > 0)
+      rows.push({ key: "failed", to: "/identities?attention=failed", text: t("home.attention.failed", { count: data.renewals_failed ?? 0 }) });
+    if ((data.renewals_held ?? 0) > 0)
+      rows.push({ key: "held", to: "/identities?attention=held", text: t("home.attention.held", { count: data.renewals_held ?? 0 }) });
+  }
+  if (lines.includes("revoked") && (data.revoked_served ?? 0) > 0) {
+    rows.push({ key: "revoked", to: "/identities?attention=revoked", text: t("home.attention.revoked", { count: data.revoked_served ?? 0 }) });
+  }
+  if (lines.includes("owners") && (data.owners_lapsed ?? 0) > 0) {
+    const key = data.ownership_lapse_stops_renewal ? "home.attention.lapsedStop" : "home.attention.lapsedAsk";
+    rows.push({ key: "owners", to: "/identities?attention=lapsed", text: t(key, { owners: data.owners_lapsed ?? 0, sites: data.lapsed_sites ?? 0 }) });
+  }
+  if (rows.length === 0) return null;
+  return (
+    <ul className="grid gap-2" aria-label={t("home.attention.label")}>
+      {rows.map((row) => (
+        <li key={row.key} className="ui-panel flex flex-wrap items-center gap-x-3 gap-y-1 border-status-warning/40 p-comfortable text-sm">
+          <span>{row.text}</span>
+          <Link to={row.to} className="font-semibold text-brand-accent underline">
+            {t("home.attention.show")}
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

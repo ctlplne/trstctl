@@ -153,7 +153,7 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 			q.known[e.TenantID] = true
 			return true, nil
 		}
-		if e.Type == EventAgentHeartbeat && schemaVersionOf(e) <= AgentHeartbeatRelayEgressSchemaVersion {
+		if e.Type == EventAgentHeartbeat && schemaVersionOf(e) <= AgentHeartbeatHostRootsSchemaVersion {
 			var heartbeat AgentHeartbeat
 			if err := json.Unmarshal(e.Data, &heartbeat); err == nil &&
 				ValidateAgentHeartbeat(schemaVersionOf(e), e.TenantID, heartbeat) != nil {

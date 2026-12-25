@@ -5,6 +5,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Link, useSearchParams } from "react-router-dom";
+import type { MessageKey } from "@/i18n/messages";
 import {
   api,
   ApiError,
@@ -470,6 +471,9 @@ export function Identities() {
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [pageCursors, setPageCursors] = useState<string[]>([""]);
   const agentFilter = searchParams.get("agent") ?? "";
+  const attentionFilter = ["ended", "failed", "held", "revoked", "lapsed"].includes(searchParams.get("attention") ?? "")
+    ? (searchParams.get("attention") ?? "")
+    : "";
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [closingSites, setClosingSites] = useState<SiteToClose[] | null>(null);
@@ -509,13 +513,27 @@ export function Identities() {
   const searchWaiting = query.trim() !== settledQuery;
   const searchCursor = pageCursors[pageCursors.length - 1] ?? "";
   const searchPage = useApiQuery(
-    ["identity-search", user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), settledQuery, kindFilter, searchCursor, agentFilter],
+    [
+      "identity-search",
+      user?.tenant_id,
+      user?.subject,
+      (user?.permissions ?? []).join("|"),
+      settledQuery,
+      kindFilter,
+      searchCursor,
+      agentFilter,
+      attentionFilter,
+    ],
     ({ signal }) =>
       api.identityPage({
         limit: 50,
         cursor: searchCursor || undefined,
         // The server answers a list by agent alone, without a search or a kind.
-        ...(agentFilter ? { agent: agentFilter } : { query: settledQuery || undefined, kind: kindFilter === "all" ? undefined : kindFilter }),
+        ...(attentionFilter
+          ? { attention: attentionFilter }
+          : agentFilter
+            ? { agent: agentFilter }
+            : { query: settledQuery || undefined, kind: kindFilter === "all" ? undefined : kindFilter }),
         signal,
       }),
     { enabled: !searchWaiting, live: { intervalMs: 10_000 } },
@@ -1126,6 +1144,14 @@ export function Identities() {
 
       {items && items.length > 0 && (
         <div id="manual-lifecycle-transitions" className="space-y-3">
+          {attentionFilter && (
+            <p role="status" className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+              <span>{t(`identities.attentionFilter.${attentionFilter}` as MessageKey)}</span>
+              <Link to="/identities" className="font-medium text-brand-accent underline">
+                {t("identities.agentFilter.clear")}
+              </Link>
+            </p>
+          )}
           {agentFilter && (
             <p role="status" className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
               <span>{t("identities.agentFilter", { agent: agentFilter })}</span>

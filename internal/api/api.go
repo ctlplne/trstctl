@@ -308,6 +308,7 @@ type API struct {
 	// duration — never tenant or credential data. nil disables per-feature telemetry.
 	featureObserver             func(feature, action, outcome string, seconds float64)
 	ownershipAttestationCadence time.Duration
+	ownershipLapseStopsRenewal  bool
 	mux                         *http.ServeMux
 	spec                        *Document
 	// nhiReviewReconcileBudget bounds one tenant's access review reconcile
@@ -511,6 +512,7 @@ type config struct {
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
 	ownershipAttestationCadence time.Duration
+	ownershipLapseStopsRenewal  bool
 }
 
 // WithAuth wires browser login methods and the session bridge used by the web
@@ -863,6 +865,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		acmeDeactivateAccount:       cfg.acmeDeactivateAccount,
 		featureObserver:             cfg.featureObserver,
 		ownershipAttestationCadence: cfg.ownershipAttestationCadence,
+		ownershipLapseStopsRenewal:  cfg.ownershipLapseStopsRenewal,
 		privacyRetentionPolicy:      policy.WithDefaults(),
 		privacyRetentionSource:      cfg.privacyRetentionSource,
 		kubernetesCSRPosture:        cfg.kubernetesCSRPosture,
@@ -1395,6 +1398,7 @@ func (a *API) routes() []route {
 	identityQuery := append([]param{
 		{name: "q", typ: "string", desc: "Case-insensitive literal substring of identity name, kind, status, owner name or environment; also matches an exact identity UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; retain the same search and kind on subsequent pages."},
 		{name: "kind", typ: "string", desc: "Optional exact identity kind: x509_certificate, ssh_certificate, ssh_key, secret, api_key or workload_identity."},
+		{name: "attention", typ: "string", desc: "Optional line of Home: ended, failed, held, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent."},
 		{name: "agent", typ: "string", desc: "Optional name or ID of a host agent: only the identities whose destination that agent serves. It needs agents:read as well, and it cannot be combined with q or kind."},
 		{name: "include_summary", typ: "boolean", desc: "When true, include complete authenticated-tenant lifecycle status counts and total, independent of q, kind, cursor and page limit. Omitted by default."},
 	}, wholePage...)

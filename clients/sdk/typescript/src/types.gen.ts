@@ -6280,6 +6280,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read what will hurt first, as the counts behind the lines of Home; a part the reader may not read is left out */
+        get: operations["getHomeAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities": {
         parameters: {
             query?: never;
@@ -22845,6 +22862,26 @@ export interface components {
             store_count: number;
             stores: components["schemas"]["GraphNode"][];
         };
+        HomeAttention: {
+            ended_served?: components["schemas"]["HomeCount"];
+            /** @description Sites in service that those owner records stand for. */
+            lapsed_sites?: number;
+            /** @description Owner records whose confirmation ended. Left out when the reader may not read owners. */
+            owners_lapsed?: number;
+            /** @description Whether nothing of a lapsed owner record's sites is renewed, or they renew and a person is asked again. */
+            ownership_lapse_stops_renewal: boolean;
+            /** @description Sites whose renewal failed. */
+            renewals_failed?: number;
+            /** @description Sites whose renewal is on hold. */
+            renewals_held?: number;
+            /** @description Sites that still serve a revoked certificate that needs replacing. */
+            revoked_served?: number;
+        };
+        HomeCount: {
+            count: number;
+            /** Format: date-time */
+            first_ends_at?: string;
+        };
         HoneyToken: {
             /** Format: date-time */
             created_at: string;
@@ -26274,6 +26311,12 @@ export interface components {
             destination: string;
             detail?: string;
             escalation_recipients?: components["schemas"]["AlertRecipient"][];
+            /** @description The channel that failed on the last attempt. */
+            failure_channel?: string;
+            /** @description The short code the receiver answered with, such as SMTP 550 or HTTP 503. */
+            failure_detail?: string;
+            /** @description The host and port the installation is set to use for that channel. Never an address with a path, a token or an answer body. */
+            failure_target?: string;
             /** @description A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery. */
             has_retry_history?: boolean;
             id: string;
@@ -26319,6 +26362,22 @@ export interface components {
             configured: boolean;
             credential_ref?: string;
             delivery: string;
+            delivery_problem?: {
+                /** @description Where the exchange stopped: a closed class such as notification_mail_unreachable. */
+                class: string;
+                /** @description The short code the receiver answered with, such as SMTP 550 or HTTP 503. */
+                detail?: string;
+                /** @description The most attempts any waiting notice has had. */
+                failures: number;
+                /** Format: date-time */
+                last_delivered_at?: string;
+                /** Format: date-time */
+                since: string;
+                /** @description The host and port the installation is set to use. Never an address with a path, a token or an answer body. */
+                target?: string;
+                /** @description How many notices wait for this channel. */
+                waiting: number;
+            };
             description?: string;
             enabled: boolean;
             endpoint_configured?: boolean;
@@ -52582,6 +52641,44 @@ export interface operations {
             };
         };
     };
+    getHomeAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeAttention"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listIdentities: {
         parameters: {
             query?: {
@@ -52589,6 +52686,8 @@ export interface operations {
                 q?: string;
                 /** @description Optional exact identity kind: x509_certificate, ssh_certificate, ssh_key, secret, api_key or workload_identity. */
                 kind?: string;
+                /** @description Optional line of Home: ended, failed, held, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent. */
+                attention?: string;
                 /** @description Optional name or ID of a host agent: only the identities whose destination that agent serves. It needs agents:read as well, and it cannot be combined with q or kind. */
                 agent?: string;
                 /** @description When true, include complete authenticated-tenant lifecycle status counts and total, independent of q, kind, cursor and page limit. Omitted by default. */

@@ -65,6 +65,14 @@ func TestSMTPFailureHasAClosedClass(t *testing.T) {
 			if got := deliveryClass(err); got != tc.want {
 				t.Fatalf("class %q, want %q (err=%v)", got, tc.want, err)
 			}
+			var target interface{ DeliveryTarget() string }
+			if !errors.As(err, &target) || target.DeliveryTarget() == "" {
+				t.Fatalf("the failure does not name the relay's host and port: %v", err)
+			}
+			var detail interface{ DeliveryDetail() string }
+			if tc.want == store.NotificationMailRecipientRefused && (!errors.As(err, &detail) || detail.DeliveryDetail() != "SMTP 550") {
+				t.Fatalf("the relay's reply code is not carried: %v", err)
+			}
 		})
 	}
 }

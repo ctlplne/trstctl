@@ -51,6 +51,17 @@ const (
 	NotificationMailRefused          = "notification_mail_refused"
 )
 
+// The closed classes of a notice that did not reach a chat, ticket, webhook or
+// collector channel. Like the mail classes they say where the exchange stopped;
+// the receiver's address, credential and answer never become one.
+const (
+	NotificationChannelUnreachable   = "notification_channel_unreachable"
+	NotificationChannelNameNotFound  = "notification_channel_name_not_found"
+	NotificationChannelTLSRefused    = "notification_channel_tls_refused"
+	NotificationChannelSignInRefused = "notification_channel_sign_in_refused"
+	NotificationChannelRefused       = "notification_channel_refused"
+)
+
 // NotificationFailureClass limits provider errors to known delivery categories
 // before they enter audit or MCP evidence. Older rows can contain private text.
 func NotificationFailureClass(raw string) string {
@@ -60,7 +71,9 @@ func NotificationFailureClass(raw string) string {
 		"notification_receipt_binding_conflict", "notification_approval_inactive", "external_delivery_timeout",
 		"external_delivery_canceled", "delivery_deferred",
 		NotificationMailUnreachable, NotificationMailNameNotFound, NotificationMailTLSRefused,
-		NotificationMailSignInRefused, NotificationMailRecipientRefused, NotificationMailRefused:
+		NotificationMailSignInRefused, NotificationMailRecipientRefused, NotificationMailRefused,
+		NotificationChannelUnreachable, NotificationChannelNameNotFound, NotificationChannelTLSRefused,
+		NotificationChannelSignInRefused, NotificationChannelRefused:
 		return raw
 	default:
 		return "external_delivery_failed"

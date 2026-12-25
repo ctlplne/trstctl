@@ -1256,6 +1256,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if err := a.validateEndpointExecutionReady(ctx, tenantID, target); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
+	if err := a.requireTargetPathsAllowed(ctx, tenantID, target); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
 	if err := validateEndpointBindingVerificationName(req.IdentityName, target.Config); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}

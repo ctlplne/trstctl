@@ -942,6 +942,12 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 		// the projector so a heartbeat cannot carry arbitrary bulk.
 		census := &projections.AgentExecutorCensus{Version: strings.TrimSpace(req.Executors.Version), Kinds: []projections.AgentExecutorKind{}, HostTLSProbe: req.Executors.HostTLSProbe, HostProfileError: strings.TrimSpace(req.Executors.HostProfileError),
 			PendingReportError: strings.TrimSpace(req.Executors.PendingReportError)}
+		for _, root := range req.Executors.HostRoots {
+			// Bounded like every other self-reported field; a list cut short stays a list of facts.
+			if root = strings.TrimSpace(root); root != "" && len(root) <= projections.AgentHostRootMaxBytes && len(census.HostRoots) < projections.AgentHostRootsMax {
+				census.HostRoots = append(census.HostRoots, root)
+			}
+		}
 		if len(census.PendingReportError) > 512 {
 			// B13-R1: bounded like the relay CA bundle's reload error below.
 			census.PendingReportError = census.PendingReportError[:512]
@@ -1021,6 +1027,9 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 	}
 	if beatPayload.Executors != nil && beatPayload.Executors.RelayEgress != nil {
 		eventSchemaVersion = projections.AgentHeartbeatRelayEgressSchemaVersion
+	}
+	if beatPayload.Executors != nil && len(beatPayload.Executors.HostRoots) > 0 {
+		eventSchemaVersion = projections.AgentHeartbeatHostRootsSchemaVersion
 	}
 	payload, err := json.Marshal(beatPayload)
 	if err != nil {

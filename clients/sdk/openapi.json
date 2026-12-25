@@ -33671,6 +33671,56 @@
         ],
         "type": "object"
       },
+      "HomeAttention": {
+        "properties": {
+          "ended_served": {
+            "$ref": "#/components/schemas/HomeCount"
+          },
+          "lapsed_sites": {
+            "description": "Sites in service that those owner records stand for.",
+            "type": "integer"
+          },
+          "owners_lapsed": {
+            "description": "Owner records whose confirmation ended. Left out when the reader may not read owners.",
+            "type": "integer"
+          },
+          "ownership_lapse_stops_renewal": {
+            "description": "Whether nothing of a lapsed owner record's sites is renewed, or they renew and a person is asked again.",
+            "type": "boolean"
+          },
+          "renewals_failed": {
+            "description": "Sites whose renewal failed.",
+            "type": "integer"
+          },
+          "renewals_held": {
+            "description": "Sites whose renewal is on hold.",
+            "type": "integer"
+          },
+          "revoked_served": {
+            "description": "Sites that still serve a revoked certificate that needs replacing.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ownership_lapse_stops_renewal"
+        ],
+        "type": "object"
+      },
+      "HomeCount": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "first_ends_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
       "HoneyToken": {
         "properties": {
           "created_at": {
@@ -45610,6 +45660,18 @@
             },
             "type": "array"
           },
+          "failure_channel": {
+            "description": "The channel that failed on the last attempt.",
+            "type": "string"
+          },
+          "failure_detail": {
+            "description": "The short code the receiver answered with, such as SMTP 550 or HTTP 503.",
+            "type": "string"
+          },
+          "failure_target": {
+            "description": "The host and port the installation is set to use for that channel. Never an address with a path, a token or an answer body.",
+            "type": "string"
+          },
           "has_retry_history": {
             "description": "A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery.",
             "type": "boolean"
@@ -45735,6 +45797,45 @@
           },
           "delivery": {
             "type": "string"
+          },
+          "delivery_problem": {
+            "properties": {
+              "class": {
+                "description": "Where the exchange stopped: a closed class such as notification_mail_unreachable.",
+                "type": "string"
+              },
+              "detail": {
+                "description": "The short code the receiver answered with, such as SMTP 550 or HTTP 503.",
+                "type": "string"
+              },
+              "failures": {
+                "description": "The most attempts any waiting notice has had.",
+                "type": "integer"
+              },
+              "last_delivered_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "since": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "target": {
+                "description": "The host and port the installation is set to use. Never an address with a path, a token or an answer body.",
+                "type": "string"
+              },
+              "waiting": {
+                "description": "How many notices wait for this channel.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "class",
+              "since",
+              "failures",
+              "waiting"
+            ],
+            "type": "object"
           },
           "description": {
             "type": "string"
@@ -102155,6 +102256,53 @@
         "x-trstctl-permission": "graph:read"
       }
     },
+    "/api/v1/home/attention": {
+      "get": {
+        "operationId": "getHomeAttention",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeAttention"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read what will hurt first, as the counts behind the lines of Home; a part the reader may not read is left out",
+        "x-trstctl-permission": "identities:read"
+      }
+    },
     "/api/v1/identities": {
       "get": {
         "operationId": "listIdentities",
@@ -102171,6 +102319,14 @@
             "description": "Optional exact identity kind: x509_certificate, ssh_certificate, ssh_key, secret, api_key or workload_identity.",
             "in": "query",
             "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional line of Home: ended, failed, held, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent.",
+            "in": "query",
+            "name": "attention",
             "schema": {
               "type": "string"
             }

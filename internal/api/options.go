@@ -277,6 +277,12 @@ func WithOwnershipAttestationCadence(d time.Duration) Option {
 	return func(c *config) { c.ownershipAttestationCadence = d }
 }
 
+// WithOwnershipLapseStopsRenewal tells Home which of the two happens when an owner record's
+// confirmation ends: nothing of its sites renews, or they renew and a person is asked again.
+func WithOwnershipLapseStopsRenewal(stops bool) Option {
+	return func(c *config) { c.ownershipLapseStopsRenewal = stops }
+}
+
 // WithSSHFleet wires the standing-SSH-key fleet inventory (B-2): the hosts
 // whose access does not run through the SSH CA.
 func WithSSHFleet(fn SSHFleetProvider) Option {

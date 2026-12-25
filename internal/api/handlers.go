@@ -796,7 +796,17 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var idents []store.Identity
-	if agent := strings.TrimSpace(r.URL.Query().Get("agent")); agent != "" {
+	if line := strings.TrimSpace(r.URL.Query().Get("attention")); line != "" {
+		if !store.HomeAttentionKnown(line) || query != "" || kind != "" {
+			a.writeError(w, errStatus(http.StatusBadRequest, "attention must name a line of Home and cannot be combined with q or kind"))
+			return
+		}
+		if line == store.HomeLapsed && !applicationSectionAllowed(r.Context(), tenantID, authz.OwnersRead) {
+			a.writeError(w, errStatus(http.StatusForbidden, "listing the sites of lapsed owner records requires "+string(authz.OwnersRead)))
+			return
+		}
+		idents, err = a.store.ListIdentitiesPageForAttention(r.Context(), tenantID, line, time.Now().UTC(), a.ownerAttestationCadence(), after, limit+1)
+	} else if agent := strings.TrimSpace(r.URL.Query().Get("agent")); agent != "" {
 		if query != "" || kind != "" {
 			a.writeError(w, errStatus(http.StatusBadRequest, "agent cannot be combined with q or kind"))
 			return

@@ -6,7 +6,8 @@ import { VaultRecovery } from "@/components/issuance/VaultRecovery";
 import { CertificateReview } from "@/components/issuance/CertificateReview";
 import { Card } from "@/components/ui/card";
 import { issuanceRequestRecovery, type IssuanceRequestRecovery } from "@/lib/issuanceRequestRecovery";
-import { api, ApiError, type IssuanceRequest, type IssuanceRequestList } from "@/lib/api";
+import { api, type IssuanceRequest, type IssuanceRequestList } from "@/lib/api";
+import { fulfillApprovedRequest } from "@/lib/fulfillIssuance";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { hasPermission } from "@/lib/access";
@@ -139,34 +140,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
         setDecisionNotice(translateNow("source.issuance.requests.issued.i3req00023", { value1: item.subject }));
         return;
       }
-      const prepared = await api.prepareIssuanceRequest(item.id);
-      if (prepared.identity.status === "issuance_failed" || prepared.identity.status === "issuance_unconfirmed") {
-        throw new Error(
-          translateNow(prepared.identity.status === "issuance_failed" ? "identities.application.state.failed" : "identities.application.state.unconfirmed"),
-        );
-      }
-      if (prepared.identity.status !== "issued" && prepared.identity.status !== "issuing") {
-        await api.transitionIdentity(
-          prepared.identity.id,
-          "issued",
-          `fulfill approved issuance request ${item.id}`,
-          prepared.csr_pem,
-          prepared.issue_idempotency_key,
-        );
-      }
-
-      let completed: IssuanceRequest | null = null;
-      let lastError: unknown = null;
-      for (let attempt = 0; attempt < 8 && !completed; attempt += 1) {
-        try {
-          completed = await api.completeIssuanceRequest(item.id);
-        } catch (err) {
-          lastError = err;
-          if (!(err instanceof ApiError) || err.status !== 409 || attempt === 7) throw err;
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
-        }
-      }
-      if (!completed) throw lastError ?? new Error("certificate evidence did not arrive");
+      const completed = await fulfillApprovedRequest(item);
       retainDecision(completed);
       setRecovery((current) => {
         const next = { ...current };

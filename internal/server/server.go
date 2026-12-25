@@ -2366,6 +2366,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithDeploymentKEK(s.deploymentKEKAPI(d)),
 		api.WithTenantCrypto(d.TenantCrypto),
 		api.WithOwnershipAttestationCadence(d.OwnershipAttestationCadence),
+		api.WithOwnershipLapseStopsRenewal(d.OwnershipLapseStopsRenewal),
 		api.WithAPITokenMaxLifetime(apiTokenMaxLifetime(d)),
 	}
 }

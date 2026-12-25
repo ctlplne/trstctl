@@ -8,14 +8,25 @@ inventory record.
    private setup link and claim the first administrator account.
    [Verified installers and first sign-in](../getting-started.md#shortest-safe-path).
 2. In the setup wizard, save the organization, check signer health and choose
-   **Decide later — use the setup issuer**. Continue to **Issue your first
-   certificate**. On the workstation that will keep the private key, generate
-   the public signing request.
+   the authority for your first certificate (or **Decide later — use the setup
+   issuer**). On the workstation that will keep the private key, generate the
+   public signing request.
    [OpenSSL command](../getting-started.md#make-the-public-request).
-3. Enter the service name, application, environment and contact. Confirm
-   ownership, paste the complete public CSR and choose **Issue certificate**.
-   Keep `payments.key` on the workstation. When the download appears, save
-   the public leaf as `payments.crt`.
+3. If you chose an authority, the wizard's step opens **Request credential**.
+   A new installation has no certificate rule yet, so the page offers **Make a
+   rule for this authority**. Type the domains your names live under. The rule
+   allows names below them, for servers, for 90 days at most, and the page
+   makes an owner record for you when there is none. You can change the rule
+   later under **Certificate rules**. Choose **Make the rule and go on**, pick the rule,
+   name the certificate, choose the owner and paste the public CSR. Keep
+   `payments.key` on the workstation.
+   - **Working alone:** on the review step, leave **I work alone: approve and
+     issue this request now** checked. The page approves the request as the
+     only operator and issues the certificate in the same place. See
+     [single-operator approval](../features/policy-and-governance.md).
+   - **Two people:** submit the request. A second person approves it under
+     **Approvals**, and then **Issue** there finishes it.
+   When the request is issued, save the public leaf as `payments.crt`.
 4. Run `openssl x509 -in payments.crt -noout -subject -issuer -dates -fingerprint -sha256`.
    Open **Certificates**, find `payments.svc` and select **Review**. Match the
    displayed SHA-256 fingerprint to the downloaded leaf. The **Change history**

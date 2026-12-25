@@ -8,7 +8,7 @@ const AgentHeartbeatSSHTrustSchemaVersion = 7
 
 func validateAgentHeartbeatSSHTrust(schemaVersion int, heartbeat AgentHeartbeat) error {
 	present := heartbeat.Executors != nil && heartbeat.Executors.SSHTrust != nil
-	if schemaVersion == AgentHeartbeatRelayEgressSchemaVersion {
+	if schemaVersion == AgentHeartbeatRelayEgressSchemaVersion || schemaVersion == AgentHeartbeatHostRootsSchemaVersion {
 		// A v8 heartbeat is introduced by the relay's egress policy (A190-L1);
 		// SSH fleet readiness stays independently optional.
 		if !present {

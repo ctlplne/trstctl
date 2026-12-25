@@ -62,7 +62,7 @@ var heartbeatSays = []string{
 	"executors.ssh_trust.enabled", "executors.ssh_trust.confirmed", "executors.ssh_trust.ca_fingerprint",
 	"executors.ssh_trust.policy_digest", "executors.ssh_trust.issue_code",
 	"executors.version", "executors.kinds.kind", "executors.kinds.connectors", "executors.kinds.missing_flags",
-	"executors.host_tls_probe", "executors.host_profile_error", "executors.pending_report_error",
+	"executors.host_tls_probe", "executors.host_profile_error", "executors.host_roots", "executors.pending_report_error",
 	"executors.relay_ca_bundle.sha256", "executors.relay_ca_bundle.loaded_at", "executors.relay_ca_bundle.error",
 	"executors.relay_egress.restricted", "executors.relay_egress.allow", "executors.relay_egress.truncated",
 	"ssh_krl.receipt.krl_tenant_id", "ssh_krl.receipt.installed_version", "ssh_krl.receipt.installed_sha256",
@@ -84,7 +84,7 @@ func fullHeartbeat() AgentHeartbeat {
 		RevocationCaches: &AgentRevocationCachePosture{Entries: []revcacheposture.Entry{{}}, Signature: []byte("s")},
 		Executors: &AgentExecutorCensus{
 			SSHTrust: &sshtrustrollout.Readiness{}, Kinds: []AgentExecutorKind{{Connectors: []string{"nginx"}, MissingFlags: []string{"f"}}},
-			RelayCABundle: &AgentRelayCABundle{LoadedAt: forwarded}, RelayEgress: &AgentRelayEgress{Allow: []string{"10.0.0.0/8"}},
+			RelayCABundle: &AgentRelayCABundle{LoadedAt: forwarded}, RelayEgress: &AgentRelayEgress{Allow: []string{"10.0.0.0/8"}}, HostRoots: []string{"/etc/ssl"},
 		},
 		SSHKRL:             &AgentSSHKRLReceipt{Signature: []byte("s")},
 		AgentTimeUnixMilli: 1,

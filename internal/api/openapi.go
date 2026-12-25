@@ -4386,7 +4386,10 @@ func componentSchemas() map[string]*Schema {
 		"attempts":              {Type: "integer", Description: "Delivery attempts. A notice that waits for a channel shows 0: nothing was tried."},
 		"waiting_for_channel":   {Type: "boolean", Description: "The notice is pending because this installation has no notification channel. It goes out once a channel is set up under Notifications."},
 		"last_error":            str(), "idempotency_key": str(),
-		"created_at": timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),
+		"failure_channel": {Type: "string", Description: "The channel that failed on the last attempt."},
+		"failure_target":  {Type: "string", Description: "The host and port the installation is set to use for that channel. Never an address with a path, a token or an answer body."},
+		"failure_detail":  {Type: "string", Description: "The short code the receiver answered with, such as SMTP 550 or HTTP 503."},
+		"created_at":      timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),
 		"certificate_renewed": {Type: "boolean", Description: "An expiry notice whose certificate a newer certificate has replaced. It no longer needs attention."},
 		"recovered":           {Type: "boolean", Description: "A renewal-failure notice whose identity was deployed again after it. The incident ended: it no longer needs attention and stays in the history."},
 		"deliveries":          {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
@@ -4405,7 +4408,29 @@ func componentSchemas() map[string]*Schema {
 		"server_fallback_configured": {Type: "boolean", Description: "For workspace channels, whether deleting this override would restore a server-configured destination of the same family. No destination address is disclosed."},
 		"credential_ref":             str(),
 		"secret_handling":            str(),
+		"delivery_problem": object(map[string]*Schema{
+			"class":             {Type: "string", Description: "Where the exchange stopped: a closed class such as notification_mail_unreachable."},
+			"target":            {Type: "string", Description: "The host and port the installation is set to use. Never an address with a path, a token or an answer body."},
+			"detail":            {Type: "string", Description: "The short code the receiver answered with, such as SMTP 550 or HTTP 503."},
+			"since":             timestamp(),
+			"failures":          {Type: "integer", Description: "The most attempts any waiting notice has had."},
+			"waiting":           {Type: "integer", Description: "How many notices wait for this channel."},
+			"last_delivered_at": timestamp(),
+		}, "class", "since", "failures", "waiting"),
 	}, "id", "label", "category", "configured", "enabled", "delivery")
+	homeCount := object(map[string]*Schema{
+		"count":         {Type: "integer"},
+		"first_ends_at": timestamp(),
+	}, "count")
+	homeAttention := object(map[string]*Schema{
+		"ended_served":                  ref("HomeCount"),
+		"renewals_failed":               {Type: "integer", Description: "Sites whose renewal failed."},
+		"renewals_held":                 {Type: "integer", Description: "Sites whose renewal is on hold."},
+		"revoked_served":                {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
+		"owners_lapsed":                 {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
+		"lapsed_sites":                  {Type: "integer", Description: "Sites in service that those owner records stand for."},
+		"ownership_lapse_stops_renewal": {Type: "boolean", Description: "Whether nothing of a lapsed owner record's sites is renewed, or they renew and a person is asked again."},
+	}, "ownership_lapse_stops_renewal")
 	notificationChannelReq := object(map[string]*Schema{
 		"id":             {Type: "string", Enum: tenantFamilies(), Description: "The channel's family. A tenant has one channel per family, so the id is the family and equals channel_type."},
 		"channel_type":   {Type: "string", Enum: tenantFamilies(), Description: "The channel's family. It equals id."},
@@ -9853,6 +9878,8 @@ func componentSchemas() map[string]*Schema {
 		"KeyCompromiseRetryRequest":                keyCompromiseRetryRequest,
 		"KeyCompromiseRevocationAttempt":           keyCompromiseRevocationAttempt,
 		"AlertRecipient":                           alertRecipient,
+		"HomeCount":                                homeCount,
+		"HomeAttention":                            homeAttention,
 		"NotificationChannel":                      notificationChannel,
 		"NotificationChannelList":                  list("NotificationChannel"),
 		"NotificationChannelRequest":               notificationChannelReq,

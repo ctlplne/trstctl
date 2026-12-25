@@ -6484,6 +6484,21 @@ export interface GraphTrustStores {
   stores: GraphNode[];
 }
 
+export interface HomeAttention {
+  ended_served?: HomeCount;
+  lapsed_sites?: number;
+  owners_lapsed?: number;
+  ownership_lapse_stops_renewal: boolean;
+  renewals_failed?: number;
+  renewals_held?: number;
+  revoked_served?: number;
+}
+
+export interface HomeCount {
+  count: number;
+  first_ends_at?: string;
+}
+
 export interface HoneyToken {
   created_at: string;
   id: string;
@@ -9038,6 +9053,9 @@ export interface Notification {
   destination: string;
   detail?: string;
   escalation_recipients?: AlertRecipient[];
+  failure_channel?: string;
+  failure_detail?: string;
+  failure_target?: string;
   has_retry_history?: boolean;
   id: string;
   idempotency_key?: string;
@@ -9071,6 +9089,7 @@ export interface NotificationChannel {
   configured: boolean;
   credential_ref?: string;
   delivery: string;
+  delivery_problem?: { class: string; detail?: string; failures: number; last_delivered_at?: string; since: string; target?: string; waiting: number };
   description?: string;
   enabled: boolean;
   endpoint_configured?: boolean;

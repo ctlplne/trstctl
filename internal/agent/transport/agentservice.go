@@ -144,6 +144,10 @@ type ExecutorReport struct {
 	// them wait on a claim that never comes. Empty when the profile loaded or
 	// none was configured.
 	HostProfileError string `json:"host_profile_error,omitempty"`
+	// HostRoots are the folders this host's exec profile lets the agent write in. They are a fact
+	// about the host that the control plane shows and checks a destination against; they grant
+	// nothing, and the host's own profile still decides every write.
+	HostRoots []string `json:"host_roots,omitempty"`
 	// PendingReportError is why this agent has paused job claims (B13-R1): it
 	// holds a pending job report it cannot send under its current registration
 	// (sealed under another registration or server trust, without its sealing

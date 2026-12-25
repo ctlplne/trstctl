@@ -40,6 +40,7 @@ import { useApiQuery, useQueryClient } from "@/lib/query";
 import {
   canRetryDelivery,
   deliveryFailureKey,
+  channelReason,
   mailFailureKey,
   deliveryProblem,
   inactiveExpiryReminder,
@@ -1070,7 +1071,9 @@ export function Notifications() {
                         <span>{t(stoppedDetail)}</span>
                       ) : (
                         <span className="wrap-break-word font-medium text-risk-critical">
-                          {mailFailureKey(detail.last_error) ? t(mailFailureKey(detail.last_error)!) : detail.last_error}
+                          {mailFailureKey(detail.last_error)
+                            ? channelReason(t, { class: detail.last_error, target: detail.failure_target, detail: detail.failure_detail })
+                            : detail.last_error}
                         </span>
                       )}
                       <NotificationFailureHelp alert={detail} />
@@ -1237,10 +1240,11 @@ function ChannelCatalog({
   onEdit: (channel: NotificationChannel) => void;
   onDelete: (channel: NotificationChannel) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, formatDate } = useTranslation();
   const canWrite = useCan("notifications:write");
   if (error) return <ErrorState title={t("notifications.channels.unavailableTitle")}>{error}</ErrorState>;
   if (channels.length === 0) return null;
+  const alone = channels.filter(channelReady).length === 1;
   const configuredLabel = t("notifications.channels.configured");
   const unconfiguredLabel = t("notifications.channels.unconfigured");
   const disabledLabel = t("notifications.channels.disabled");
@@ -1250,6 +1254,7 @@ function ChannelCatalog({
         <h2 className="text-base font-semibold">{t("notifications.channels.heading")}</h2>
         <span className="text-sm text-muted-foreground">{t("notifications.channels.configuredCount", { count: channels.filter(channelReady).length })}</span>
       </div>
+      {alone && <p className="text-sm text-muted-foreground">{t("notifications.channel.secondChannel")}</p>}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {channels.map((channel) => {
           const ready = channelReady(channel);
@@ -1269,6 +1274,15 @@ function ChannelCatalog({
                 {channel.delivery}
               </p>
               {savedOff && <p className="mt-2 text-xs">{t("notifications.channels.savedOff")}</p>}
+              {channel.delivery_problem && (
+                <p className="mt-2 text-xs text-status-warning" role="alert">
+                  {t("notifications.channel.problem", {
+                    date: formatDate(channel.delivery_problem.since),
+                    count: channel.delivery_problem.waiting,
+                    reason: channelReason(t, channel.delivery_problem),
+                  })}
+                </p>
+              )}
               {canWrite && channel.source === "tenant" ? (
                 <div className="mt-3 flex gap-2">
                   <Button
@@ -1535,8 +1549,9 @@ function TestReceipt({ result }: { result: NotificationChannelTest }) {
     if (read.error || (!read.loading && !exact)) return t("notifications.test.unknown");
     if (row?.last_error === "notification_test_destination_changed") return t("notifications.failure.changedHelp");
     const why = mailFailureKey(row?.last_error);
-    if (row?.status === "dead") return why ? t("notifications.test.failedWhy", { reason: t(why) }) : t("notifications.test.failed");
-    if (row?.last_error) return why ? t("notifications.test.retryingWhy", { reason: t(why) }) : t("notifications.test.retrying");
+    const reason = row?.last_error ? channelReason(t, { class: row.last_error, target: row.failure_target, detail: row.failure_detail }) : "";
+    if (row?.status === "dead") return why ? t("notifications.test.failedWhy", { reason }) : t("notifications.test.failed");
+    if (row?.last_error) return why ? t("notifications.test.retryingWhy", { reason }) : t("notifications.test.retrying");
     if (row?.status === "sent" || row?.status === "read") {
       return receipt
         ? t("notifications.test.accepted", { channel: result.channel_id, time: formatDateTime(receipt.delivered_at) })
@@ -2054,7 +2069,9 @@ function NotificationsTable({
         const key = deliveryFailureKey(notification.last_error);
         return (
           <span className="max-w-[18rem] truncate text-risk-critical" title={notification.last_error}>
-            {key ? t(key) : notification.last_error}
+            {key
+              ? channelReason(t, { class: notification.last_error, target: notification.failure_target, detail: notification.failure_detail }) || t(key)
+              : notification.last_error}
           </span>
         );
       },

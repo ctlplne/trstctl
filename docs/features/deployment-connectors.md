@@ -472,6 +472,12 @@ can accept the same Caddyfile and keep the previous certificate in memory.
 Pin the configuration file on the host. For example, use this action with
 the directory containing the certificate and key in `allowed_roots`.
 
+The agent reports these folders with its heartbeat, as a fact about the host. When you preview a
+destination, a `cert_path` or `key_path` outside them is refused at once, with the allowed folders
+and the step to add one: add the folder to `allowed_roots` in the host's execution profile and
+restart the agent. An older agent that reports no folders changes nothing; the host still decides
+when the job runs.
+
 ```json
 {
   "logical_name": "caddy",
