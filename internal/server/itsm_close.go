@@ -32,7 +32,7 @@ func (d *issuanceDispatcher) handleServiceNowClose(ctx context.Context, m orches
 	}
 	incident := p.IncidentID != "" && p.CorrelationID == orchestrator.IncidentCorrelationID(p.IncidentID)
 	ticket := p.IncidentID == "" && p.TicketID != "" && p.CorrelationID != ""
-	if !(incident || ticket) || p.CloseNotes == "" {
+	if (!incident && !ticket) || p.CloseNotes == "" {
 		return orchestrator.DefiniteNoEffect(errors.New("server: the ServiceNow close names no incident or ticket correlation"))
 	}
 	table, ok := orchestrator.NormalizeServiceNowTable(p.Table)

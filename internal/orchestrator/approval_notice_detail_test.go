@@ -37,6 +37,7 @@ func renderApprovalMail(t *testing.T, request projections.ApprovalRequested) (st
 	if err := json.Unmarshal(entry.Payload, &alert); err != nil {
 		t.Fatal(err)
 	}
+	alert.LinkBase = "https://trstctl.example.test" // the dispatcher sets the installation's public address
 	sender := &captureSender{}
 	if err := email.New("unused:25", "alerts@example.test", []string{"oncall@example.test"}, email.WithSender(sender)).Notify(t.Context(), alert); err != nil {
 		t.Fatal(err)
@@ -79,7 +80,7 @@ func TestApprovalMailSaysWhoAsksForWhat(t *testing.T) {
 			want: []string{
 				"bob asks for a privileged session", "Target: ssh tr24-ssh-direct", "Role: user", "Account: deploy",
 				"Reason: INC-4712 check deploy host logs", "Lasts: 5 minutes", "Can be approved until: 2026-12-21 11:30 UTC",
-				"/approvals?request=" + id,
+				"https://trstctl.example.test/approvals?request=" + id,
 			},
 			subject: "Approval requested: bob asks for a privileged session",
 		},

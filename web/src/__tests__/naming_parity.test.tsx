@@ -30,6 +30,7 @@ const { bootstrapFixture } = vi.hoisted(() => {
     "identities:read",
     "incidents:read",
     "issuers:read",
+    "issuers:write",
     "keys:write",
     "lifecycle:read",
     "notifications:read",

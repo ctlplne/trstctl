@@ -2007,9 +2007,10 @@ func TestApplicationSecretRestartIsolatesTenantCustodyAndRetries(t *testing.T) {
 		t.Fatalf("approval-required tenant A command bypassed after custody recovery: %+v err=%v", currentA, err)
 	}
 
-	// A non-custody recovery failure must remain observable too. Corrupt only the
-	// fence's integrity digest, run one pass, and prove readiness exposes a generic
-	// degraded bit without tenant/name/raw-error contents. A later clean pass clears it.
+	// A command that contradicts its record must be seen, and it holds only its own secret.
+	// Corrupt the fence's integrity digest, run one pass, and prove that the metrics show it,
+	// without tenant, name or raw error, while the installation stays ready for everybody
+	// else. A later clean pass clears it.
 	goodPayloadDigest := crypto.SHA256Hex(fenceA.Payload)
 	if err := h.store.WithTenant(context.Background(), h.tenant, func(tx pgx.Tx) error {
 		_, err := tx.Exec(context.Background(),
@@ -2020,17 +2021,23 @@ func TestApplicationSecretRestartIsolatesTenantCustodyAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted.reconcileApplicationSecretMutationsOnce(context.Background())
-	healthErr := restarted.api.ApplicationSecretMutationReconcileHealth(context.Background())
-	if healthErr == nil || strings.Contains(healthErr.Error(), h.tenant) || strings.Contains(healthErr.Error(), "custody-a") ||
-		strings.Contains(healthErr.Error(), "digest") {
-		t.Fatalf("structural recovery health was green or leaked raw detail: %v", healthErr)
+	if err := restarted.api.ApplicationSecretMutationReconcileHealth(context.Background()); err != nil {
+		t.Fatalf("one contradictory command took the installation out of service: %v", err)
 	}
-	ready, checks = restarted.readiness.Evaluate(context.Background())
-	if ready || checks["application_secret_reconciliation"] != healthErr.Error() {
-		t.Fatalf("structural recovery failure did not degrade readiness generically: %v", checks)
+	if ready, checks = restarted.readiness.Evaluate(context.Background()); !ready {
+		t.Fatalf("one contradictory command took the installation out of service: %v", checks)
+	}
+	if n := restarted.api.ApplicationSecretMutationReconcileBlockedCount(); n != 1 {
+		t.Fatalf("commands shown as waiting = %d, want the contradictory one", n)
+	}
+	for _, line := range strings.Split(servedApplicationSecretMetrics(t, restarted), "\n") {
+		if strings.HasPrefix(line, "trstctl_application_secret_reconcile_") &&
+			(strings.Contains(line, h.tenant) || strings.Contains(line, "custody-a") || strings.HasSuffix(line, " 0")) {
+			t.Fatalf("the metric hides the contradictory command, or names it: %q", line)
+		}
 	}
 	if !restarted.api.ApplicationSecretMutationReconcileDegraded() {
-		t.Fatal("structural recovery failure left degraded metric bit clear")
+		t.Fatal("a contradictory command left the degraded metric clear")
 	}
 	if err := h.store.WithTenant(context.Background(), h.tenant, func(tx pgx.Tx) error {
 		_, err := tx.Exec(context.Background(),

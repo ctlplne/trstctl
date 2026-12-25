@@ -62,7 +62,7 @@ func TestOneContradictingCommandHoldsOnlyItself(t *testing.T) {
 	const storedValue = "value-that-no-log-may-show"
 	drifted := strings.Repeat("0", 64)
 	// Each row is pending, and its digest or its content is not what was recorded.
-	bad := map[string]string{
+	bad := map[string]string{ // #nosec G101 -- SQL statements with made-up values, no credential (CWE-798)
 		"agent_removals": `INSERT INTO agent_removal_commands (tenant_id,agent_id,kind,event_id,event_time,event_payload,payload_sha256)
 			VALUES ($1,gen_random_uuid(),'offboard',gen_random_uuid(),now(),$2,$3)`,
 		"api_token_revocations": `INSERT INTO api_token_revocation_commands (tenant_id,token_id,event_id,event_time,event_payload,payload_sha256)

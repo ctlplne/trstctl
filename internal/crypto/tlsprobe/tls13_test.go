@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"math/big"
@@ -87,7 +88,6 @@ type testServerOptions struct {
 	alpn       string
 	badSig     bool // corrupt the CertificateVerify signature
 	otherKey   bool // sign with a key other than the certificate's
-	requireSig uint16
 	cert       []byte
 	key        *ecdsa.PrivateKey
 }
@@ -195,11 +195,11 @@ func testServerHello(random, sessionID []byte, suite, group uint16, share, cooki
 			w.extension(extCookie, func(w *wireBuilder) { w.vec16(func(w *wireBuilder) { w.raw(cookie) }) })
 		}
 	})
-	return append([]byte{hsServerHello, 0, byte(len(b.b) >> 8), byte(len(b.b))}, b.b...)
+	return append([]byte{hsServerHello, 0, low8(len(b.b) >> 8), low8(len(b.b))}, b.b...)
 }
 
 func handshakeMessage(typ uint8, body []byte) []byte {
-	return append([]byte{typ, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
+	return append([]byte{typ, low8(len(body) >> 16), low8(len(body) >> 8), low8(len(body))}, body...)
 }
 
 // serveTLS13 answers one connection. wantMLDSA, when true, makes it refuse a
@@ -229,7 +229,7 @@ func serveTLS13(t testing.TB, c net.Conn, o testServerOptions, wantMLDSA bool) {
 			asked, shares = 0, 2
 		}
 		hrr := testServerHello(helloRetryRequestRandom, hello.sessionID, suite, asked, nil, cookie, true)
-		transcript = slices.Concat([]byte{hsMessageHash, 0, 0, byte(sp.hash().Size())}, transcriptHash(sp.hash, transcript), hrr)
+		transcript = slices.Concat([]byte{hsMessageHash, 0, 0, low8(sp.hash().Size())}, transcriptHash(sp.hash, transcript), hrr)
 		_ = writeRecord(c, recHandshake, hrr)
 		var second []byte
 		for {
@@ -277,12 +277,12 @@ func serveTLS13(t testing.TB, c net.Conn, o testServerOptions, wantMLDSA bool) {
 	seq := uint64(0)
 	send := func(msg []byte) {
 		nonce := slices.Clone(iv)
-		for i := 0; i < 8; i++ {
-			nonce[4+i] ^= byte(seq >> (56 - 8*i))
+		for i, b := range binary.BigEndian.AppendUint64(nil, seq) {
+			nonce[4+i] ^= b
 		}
 		seq++
 		plain := append(slices.Clone(msg), recHandshake)
-		header := []byte{recApplicationData, 3, 3, byte((len(plain) + aead.Overhead()) >> 8), byte(len(plain) + aead.Overhead())}
+		header := []byte{recApplicationData, 3, 3, low8((len(plain) + aead.Overhead()) >> 8), low8(len(plain) + aead.Overhead())}
 		_, _ = c.Write(append(header, aead.Seal(nil, nonce, plain, header)...))
 		transcript = append(transcript, msg...)
 	}

@@ -294,6 +294,7 @@ func TestServedPersonNamedInAnOwnerRecordGetsOneMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.NotificationChannels = channels })
+	h.srv.notifications.SetPublicOrigin("https://trstctl.example.test")
 	for _, m := range []store.TenantMember{
 		{Subject: "ana", DisplayName: "Ana", Email: "ana@lab.example", Roles: []string{"admin"}, Source: "test"},
 		{Subject: "ben", DisplayName: "Ben", Email: "ben@lab.example", Roles: []string{"admin"}, Source: "test"},
@@ -327,7 +328,7 @@ func TestServedPersonNamedInAnOwnerRecordGetsOneMail(t *testing.T) {
 			t.Fatal(err)
 		}
 		got[msg.Header.Get("To")]++
-		if msg.Header.Get("Subject") != "Responsibility: Boss named you responsible for booking.trial.test" || !strings.Contains(sent, "/notifications") {
+		if msg.Header.Get("Subject") != "Responsibility: Boss named you responsible for booking.trial.test" || !strings.Contains(sent, "https://trstctl.example.test/notifications") {
 			t.Errorf("the mail does not say what it is about:\n%s", sent)
 		}
 	}

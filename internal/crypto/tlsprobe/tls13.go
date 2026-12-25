@@ -120,11 +120,16 @@ func isMissingSignatureAlgorithm(err error) bool {
 
 // ---- wire helpers ----
 
+// low8 and low16 take the low bits of a length. Every block that this file writes is
+// far shorter than the field of its length.
+func low8(v int) byte    { return byte(v & 0xff) }
+func low16(v int) uint16 { return uint16(v & 0xffff) }
+
 type wireBuilder struct{ b []byte }
 
 func (w *wireBuilder) u8(v uint8)   { w.b = append(w.b, v) }
 func (w *wireBuilder) u16(v uint16) { w.b = binary.BigEndian.AppendUint16(w.b, v) }
-func (w *wireBuilder) u24(v int)    { w.b = append(w.b, byte(v>>16), byte(v>>8), byte(v)) }
+func (w *wireBuilder) u24(v int)    { w.b = append(w.b, low8(v>>16), low8(v>>8), low8(v)) }
 func (w *wireBuilder) raw(p []byte) { w.b = append(w.b, p...) }
 
 // vec16 appends a block with a two byte length prefix filled in by fn.
@@ -132,14 +137,14 @@ func (w *wireBuilder) vec16(fn func(*wireBuilder)) {
 	at := len(w.b)
 	w.b = append(w.b, 0, 0)
 	fn(w)
-	binary.BigEndian.PutUint16(w.b[at:], uint16(len(w.b)-at-2))
+	binary.BigEndian.PutUint16(w.b[at:], low16(len(w.b)-at-2))
 }
 
 func (w *wireBuilder) vec8(fn func(*wireBuilder)) {
 	at := len(w.b)
 	w.b = append(w.b, 0)
 	fn(w)
-	w.b[at] = byte(len(w.b) - at - 1)
+	w.b[at] = low8(len(w.b) - at - 1)
 }
 
 func (w *wireBuilder) extension(typ uint16, fn func(*wireBuilder)) {
@@ -378,7 +383,7 @@ func suiteFor(id uint16) (suiteParams, error) {
 
 func expandLabel(h func() hash.Hash, secret []byte, label string, context []byte, length int) ([]byte, error) {
 	var info wireBuilder
-	info.u16(uint16(length))
+	info.u16(low16(length))
 	info.vec8(func(w *wireBuilder) { w.raw([]byte("tls13 " + label)) })
 	info.vec8(func(w *wireBuilder) { w.raw(context) })
 	return hkdf.Expand(h, secret, string(info.b), length)
@@ -682,9 +687,8 @@ func alertError(body []byte) error {
 // ---- the probe ----
 
 type tls13Params struct {
-	host     string
-	alpn     []string
-	hybridOK bool
+	host string
+	alpn []string
 }
 
 // readTLS13 performs the reader's exchange on an open connection. The caller
@@ -729,7 +733,7 @@ func readTLS13(conn io.ReadWriter, p tls13Params) (Result, error) {
 		if !bytes.Equal(sh.sessionID, hello.sessionID) {
 			return Result{}, errTLS13Malformed
 		}
-		transcript = slices.Concat([]byte{hsMessageHash, 0, 0, byte(sp.hash().Size())}, transcriptHash(sp.hash, transcript), shMsg)
+		transcript = slices.Concat([]byte{hsMessageHash, 0, 0, low8(sp.hash().Size())}, transcriptHash(sp.hash, transcript), shMsg)
 		hello.cookie = sh.cookie
 		ch = buildClientHello(hello, shares)
 		if err := writeRecord(conn, recChangeCipherSpec, []byte{1}); err != nil {
@@ -786,7 +790,7 @@ func readTLS13(conn io.ReadWriter, p tls13Params) (Result, error) {
 }
 
 func writeRecord(w io.Writer, typ uint8, body []byte) error {
-	rec := append([]byte{typ, 3, 3, byte(len(body) >> 8), byte(len(body))}, body...)
+	rec := append([]byte{typ, 3, 3, low8(len(body) >> 8), low8(len(body))}, body...)
 	if typ == recHandshake {
 		rec[1], rec[2] = 3, 1
 	}

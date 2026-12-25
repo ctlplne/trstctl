@@ -20,6 +20,8 @@ import (
 // refer to one certificate, but only the named responder can accept the second.
 func TestServedExpiryMailSelectsExactTenantReceipt(t *testing.T) {
 	f := setupWritableResponder(t)
+	const console = "https://trstctl.example.test"
+	f.h.srv.notifications.SetPublicOrigin(console) // server.public_origin
 	f.run(t)
 	if len(f.relay.envelopes) != 2 {
 		t.Fatalf("expected the team and the responder to receive mail, got %d", len(f.relay.envelopes))
@@ -63,7 +65,7 @@ func TestServedExpiryMailSelectsExactTenantReceipt(t *testing.T) {
 			t.Fatal("expected one email receipt")
 		}
 		digest, ok := strings.CutPrefix(notice.Deliveries[0].ID, "notification.delivery:")
-		path := "/notifications?expiry=" + shown + "&certificate=" + f.cert.ID + "&delivery=" + digest
+		path := console + "/notifications?expiry=" + shown + "&certificate=" + f.cert.ID + "&delivery=" + digest
 		if !ok || len(digest) != 64 || !strings.Contains(string(body), path) || strings.Count(string(body), "/notifications?") != 1 || !strings.Contains(string(body), notify.TimeText(*f.cert.NotAfter)) {
 			t.Fatalf("email did not select the signed-in tenant's %s warning and exact expiry", row.Destination)
 		}

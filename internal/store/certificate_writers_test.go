@@ -41,6 +41,8 @@ var certificateWriters = map[string]string{
 	"internal/store/projection.go:SetCertificateRevokedTx":                             "certificate.revoked and certificate.revocation_batch.applied",
 	"internal/store/projection.go:SetCertificateSupersededTx":                          "certificate.superseded",
 	"internal/store/projection.go:finishCertificateRecordingTx":                        "part of recording a certificate",
+	"internal/store/projection.go:retireUnusedCertificatesTx":                          "part of recording a certificate",
+	"internal/store/projection.go:supersedePredecessorTx":                              "part of recording a certificate",
 }
 
 func TestEveryWriterOfCertificatesIsKnown(t *testing.T) {

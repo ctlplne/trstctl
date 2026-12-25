@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4195 annotated sites across 36 rules. Each row is
+4197 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1023 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1024 sites)
 
 | Location | Reason |
 |---|---|
@@ -889,6 +889,7 @@ not this file.
 | `internal/server/provider_rmm_kaseya_served_test.go:25` | test-only values (CWE-798) |
 | `internal/server/provider_rmm_ncentral_served_test.go:22` | a test-only value (CWE-798) |
 | `internal/server/provider_rmm_ninjaone_served_test.go:36` | test-only values (CWE-798) |
+| `internal/server/recovery_bad_rows_served_test.go:65` | SQL statements with made-up values, no credential (CWE-798) |
 | `internal/server/redfish_mockup_served_test.go:191` | fabricated test-only password for the mockup (CWE-798) |
 | `internal/server/registry_annotation_collect_served_test.go:61` | an env: reference to a test-only token, no credential value (CWE-798) |
 | `internal/server/repository_code_scanning_served_test.go:31` | fabricated fixture credential (CWE-798) |
@@ -993,7 +994,7 @@ not this file.
 | `internal/server/secret_validity_served_test.go:88` | an env: reference to a test-only value (CWE-798) |
 | `internal/server/secrets_scan_served_test.go:260` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/secrets_served_test.go:580` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/secrets_served_test.go:2595` | fabricated STS exchange fixture; no real credential (CWE-798) |
+| `internal/server/secrets_served_test.go:2602` | fabricated STS exchange fixture; no real credential (CWE-798) |
 | `internal/server/secrets_sync_served_test.go:589` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/secrets_sync_served_test.go:601` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/secrets_sync_served_test.go:612` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -2253,8 +2254,8 @@ not this file.
 | `internal/agent/relay/hostexec_iis_windows_test.go:54` | fixed Windows tools and test-owned identifiers |
 | `internal/agent/relay/hostexec_iis_windows_test.go:189` | host-only test listener with a loopback address from net.Listen |
 | `internal/agent/relay/hostrenew_tpm_test.go:192` | fixed Go tool compiles this test's owned source and output (CWE-78) |
-| `internal/agent/relay/native_probe_host_test.go:34` | local stock test executable, fixed arguments. |
-| `internal/agent/relay/native_probe_host_test.go:81` | fixed stock command against owned loopback fixtures. |
+| `internal/agent/relay/native_probe_host_test.go:35` | local stock test executable, fixed arguments. |
+| `internal/agent/relay/native_probe_host_test.go:82` | fixed stock command against owned loopback fixtures. |
 | `internal/agent/relay/swtpm_host_key_journey_test.go:198` | fixed tool and arguments (CWE-78) |
 | `internal/agent/relay/swtpm_host_key_journey_test.go:289` | the stock init script with a fixed action (CWE-78) |
 | `internal/agent/relay/swtpm_host_key_journey_test.go:306` | the stock init script with a fixed action (CWE-78) |
@@ -2879,7 +2880,7 @@ not this file.
 | `cmd/trstctl-agent/inventory_hostcrypto.go:89` | operator-configured keystore password file (CWE-22) |
 | `cmd/trstctl-agent/main.go:888` | configured public enrollment trust (CWE-22) |
 | `cmd/trstctl-agent/main.go:1514` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2305` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:2307` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -3841,7 +3842,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (168 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (169 sites)
 
 | Location | Reason |
 |---|---|
@@ -3887,6 +3888,7 @@ not this file.
 | `internal/agent/relay/adcsdecide_test.go:47` | a test-owned executable stand-in (CWE-276). |
 | `internal/agent/relay/adcsrevoke_test.go:46` | a test-owned executable stand-in (CWE-276). |
 | `internal/agent/relay/hostexec_iis_test.go:133` | executable preflight fixtures |
+| `internal/agent/relay/native_probe_host_test.go:172` | fixture program that must not be run by this test (CWE-276) |
 | `internal/agent/relay/recovery_check_test.go:31` | the fixture IS an executable; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/selfupgrade_test.go:35` | the fixture IS an executable; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_journey_test.go:284` | the container's stock nginx config path, as the package installs it (CWE-276) |
