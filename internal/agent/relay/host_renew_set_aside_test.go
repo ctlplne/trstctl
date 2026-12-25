@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,9 @@ func TestPendingHostKeyNoJobCanUseIsSetAsideNotLost(t *testing.T) {
 	t.Run("a fault of the moment is not a record that cannot be decoded", func(t *testing.T) {
 		if os.Getuid() == 0 {
 			t.Skip("root reads every file")
+		}
+		if runtime.GOOS == "windows" {
+			t.Skip("a file mode does not keep the owner from reading a file on Windows")
 		}
 		for _, which := range []string{"the record", "the sealing key"} {
 			store, record := setUp(t)
