@@ -659,6 +659,14 @@ func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate,
 			return err
 		}
 	}
+	if err := supersedePredecessorTx(ctx, tx, c); err != nil {
+		return err
+	}
+	return retireUnusedCertificatesTx(ctx, tx, c)
+}
+
+// supersedePredecessorTx retires the certificate that c replaces, if it names one.
+func supersedePredecessorTx(ctx context.Context, tx pgx.Tx, c Certificate) error {
 	if c.ReplacesID == nil || *c.ReplacesID == "" {
 		return nil
 	}
@@ -686,6 +694,22 @@ func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate,
 		return nil
 	}
 	return fmt.Errorf("certificate successor %s did not supersede predecessor %s in status %q", c.ID, *c.ReplacesID, status)
+}
+
+// retireUnusedCertificatesTx supersedes the certificates that the recording names as
+// signed for a host and never installed. It touches only this tenant's certificates
+// that are still active, so a revoked one stays revoked and a certificate that is
+// already superseded keeps its renewal time.
+func retireUnusedCertificatesTx(ctx context.Context, tx pgx.Tx, c Certificate) error {
+	if len(c.RetiresIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE certificates
+		    SET status = 'superseded', renewed_at = $3
+		  WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND id <> $4 AND status = 'active'`,
+		c.TenantID, c.RetiresIDs, c.CreatedAt, c.ID)
+	return err
 }
 
 // ApplyCertificateCustodyAttestedTx projects a verified agent receipt onto the

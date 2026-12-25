@@ -231,7 +231,7 @@ func digestOwner(f store.DigestFinding) string {
 
 // digestPlace is where a finding was seen: the endpoint, or the file with its path.
 func digestPlace(f store.DiscoveryFinding) string {
-	if place := oneline.Text(f.Ref, digestText); place != "" {
+	if place := oneline.Ends(f.Ref, digestText); place != "" {
 		return place
 	}
 	return f.ID

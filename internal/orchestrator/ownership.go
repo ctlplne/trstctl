@@ -128,7 +128,7 @@ func (o *Orchestrator) AttestOwnership(ctx context.Context, tenantID, ownerID, a
 			return err
 		}
 		if !owner.OwnershipComplete() {
-			return errors.New("orchestrator: ownership attestation requires application_id and environment")
+			return errors.New("orchestrator: ownership attestation requires application_id and environment; set both with owners update (it replaces the whole record, so start from owners get), then attest again")
 		}
 		digest, err := store.OwnerModelDigest(owner)
 		if err != nil {

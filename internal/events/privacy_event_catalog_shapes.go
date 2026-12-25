@@ -416,6 +416,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 				"/description", "/category", "/urgency", "/impact", "/correlation_id",
 				"/allow_private_endpoint", "/private_egress_cidrs", "/requested_by",
 			}}), true
+	case "itsm.ticket.close_requested":
+		return shape(`{"ticket_id":"","instance_url":"","table":"","token_ref":"","correlation_id":"","close_notes":"","allow_private_endpoint":true,"private_egress_cidrs":[""]}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/correlation_id", "/allow_private_endpoint", "/private_egress_cidrs"}}), true
 	case "lifecycle.renewal.deferred":
 		return shape(`{"reason":"","deferred_at":"","window_open":""}`), true
 	case "mcp.tool.call":

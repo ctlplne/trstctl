@@ -34,5 +34,9 @@ func expiryReview(alert notify.Alert, delivery notify.NotificationDeliveryReceip
 	if shown == 0 {
 		return ""
 	}
-	return fmt.Sprintf("\n\nCertificate ID %s\nSign in to your usual trstctl console and open this path on that site. Opening the warning leaves responsibility unchanged.\n/notifications?expiry=%d&certificate=%s&delivery=%s", id, shown, id, digest)
+	path := fmt.Sprintf("/notifications?expiry=%d&certificate=%s&delivery=%s", shown, id, digest)
+	if alert.LinkBase != "" {
+		return fmt.Sprintf("\n\nCertificate ID %s\nOpen the warning here. Opening it leaves responsibility unchanged.\n%s%s", id, alert.LinkBase, path)
+	}
+	return fmt.Sprintf("\n\nCertificate ID %s\nSign in to your usual trstctl console, open Notifications and look for the warning about this certificate ID. Opening it leaves responsibility unchanged.", id)
 }

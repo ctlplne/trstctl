@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -479,6 +480,41 @@ func (o *Orchestrator) FailRenewalAttempt(ctx context.Context, tenantID, identit
 }
 
 func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID string, to State, reason string, sideEffectPayload []byte, idempotencyKey, subjectCSRPEM string, transform SideEffectPayloadTransform, approval *store.OperationApprovalUse, issuance *store.OperationApprovalIssuanceBinding, expectedVersion *uint64, completedDestination string, options ...transitionOptions) error {
+	if err := o.applyTransition(ctx, tenantID, identityID, to, reason, sideEffectPayload, idempotencyKey, subjectCSRPEM, transform, approval, issuance, expectedVersion, completedDestination, options...); err != nil {
+		return err
+	}
+	if to == StateRevoked || to == StateRetired {
+		// The site has left service by now. An error here must not tell the caller that it has not.
+		if err := o.retireUnusedSiteCertificates(ctx, tenantID, identityID); err != nil {
+			slog.Default().WarnContext(ctx, "certificates that no host installed stay active for a site that left service; revoke or retire them in the inventory",
+				slog.String("tenant_id", tenantID), slog.String("identity_id", identityID), slog.String("error", err.Error()))
+		}
+	}
+	return nil
+}
+
+// retireUnusedSiteCertificates supersedes the certificates that were signed for a site
+// that has now left service and that no host ever installed. No renewal will follow to
+// retire them, so they would stay active beside nothing.
+func (o *Orchestrator) retireUnusedSiteCertificates(ctx context.Context, tenantID, identityID string) error {
+	ids, err := o.store.UnusedSignedCertificateIDsOfClosedSite(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, id := range ids {
+		cert, err := o.store.GetCertificate(ctx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := o.SupersedeCertificate(ctx, tenantID, cert.Fingerprint, cert.Serial, "", now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID string, to State, reason string, sideEffectPayload []byte, idempotencyKey, subjectCSRPEM string, transform SideEffectPayloadTransform, approval *store.OperationApprovalUse, issuance *store.OperationApprovalIssuanceBinding, expectedVersion *uint64, completedDestination string, options ...transitionOptions) error {
 	if to == StateRevoked {
 		reason = strings.TrimSpace(reason)
 		if reason == "" {
@@ -496,7 +532,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 
 	if (to == StateRevoked || to == StateRetired) && !o.store.IdentityIssuanceFenceHeld(ctx, tenantID, identityID) {
 		return o.store.WithIdentityIssuanceFence(ctx, tenantID, identityID, func(fenced context.Context) error {
-			return o.transition(fenced, tenantID, identityID, to, reason, sideEffectPayload, idempotencyKey, subjectCSRPEM, transform, approval, issuance, expectedVersion, completedDestination, options...)
+			return o.applyTransition(fenced, tenantID, identityID, to, reason, sideEffectPayload, idempotencyKey, subjectCSRPEM, transform, approval, issuance, expectedVersion, completedDestination, options...)
 		})
 	}
 	var option transitionOptions
@@ -1854,6 +1890,30 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			}
 			if inserted {
 				healed++
+			}
+			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
+		}
+		if ev.Type == EventITSMTicketCloseRequested {
+			if err := o.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
+				var request ServiceNowCloseRequest
+				if err := json.Unmarshal(ev.Data, &request); err != nil {
+					return err
+				}
+				inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
+					TenantID:       ev.TenantID,
+					Destination:    DestinationITSMServiceNowClose,
+					IdempotencyKey: ServiceNowTicketCloseKey(request.TicketID),
+					Payload:        ev.Data,
+				})
+				if err != nil {
+					return err
+				}
+				if inserted {
+					healed++
+				}
+				return nil
+			}); err != nil {
+				return err
 			}
 			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 		}

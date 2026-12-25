@@ -306,6 +306,12 @@ fingerprint and the endpoints where trstctl saw it in use, each with address, se
 and whether it is managed. In **Identities**, a line under each name says where that
 identity is installed, so three rows with one name can be told apart.
 
+The preview says which key the site has now and which it gets (`current_key` and `new_key`, and a
+line under `changes` when the type differs). A host key is ECDSA P-256 or ML-DSA, so a site that
+has an RSA key now gets an ECDSA P-256 key; read that line before you create the binding. To move
+every site that one CA issued, preview and create one binding for each, as in the loop above;
+`trstctl-cli discovery findings list --distrust-entry "<name>"` lists the sites.
+
 For another CA, name it in `issuer`: `private` with the ID of a CA created in trstctl
 (`trstctl-cli ca authorities list`), or `external` with a registered CA's ID. To apply an
 issuance profile, add `profile_name` next to `owner_id`.

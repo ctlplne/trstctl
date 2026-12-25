@@ -73,6 +73,12 @@ func NormalizeServiceNowTable(table string) (string, bool) {
 	}
 }
 
+// serviceNowTicketEventID is the event that opened a ticket, derived from the ticket's own id, so
+// that closing it finds the request after the delivered queue row is gone.
+func serviceNowTicketEventID(tenantID, ticketID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("itsm-ticket-request\x00"+tenantID+"\x00"+ticketID)).String()
+}
+
 // RequestServiceNowTicket records the ticket request as an immutable event and
 // enqueues the ServiceNow call in the same tenant-scoped transaction. A crash
 // after append but before enqueue is healed by ReconcileOutbox, keyed by event ID.
@@ -115,7 +121,7 @@ func (o *Orchestrator) RequestServiceNowTicket(ctx context.Context, tenantID str
 	var outboxID int64
 	if err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		ev, err = o.log.Append(ctx, events.Event{Type: EventITSMTicketRequested, TenantID: tenantID, Data: payload})
+		ev, err = o.log.Append(ctx, events.Event{ID: serviceNowTicketEventID(tenantID, req.ID), Type: EventITSMTicketRequested, TenantID: tenantID, Data: payload})
 		if err != nil {
 			return err
 		}

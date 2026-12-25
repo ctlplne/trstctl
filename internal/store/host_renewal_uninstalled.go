@@ -53,7 +53,7 @@ type UninstalledRenewal struct {
 func (s *Store) UninstalledRenewalForIdentity(ctx context.Context, tenantID, identityID string) (UninstalledRenewal, bool, error) {
 	var out UninstalledRenewal
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		ended, err := unchangedHostRenewalsTx(ctx, tx, tenantID, identityID)
+		ended, err := unchangedHostRenewalsTx(ctx, tx, tenantID, identityID, 0)
 		if err != nil {
 			return err
 		}
@@ -87,15 +87,17 @@ func (s *Store) UninstalledRenewalForIdentity(ctx context.Context, tenantID, ide
 
 // unchangedHostRenewalsTx lists the identity's newest host renewal jobs, newest
 // first, up to the first one that did not end before its host changed, and at
-// most uninstalledRenewalLookback of them.
-func unchangedHostRenewalsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) ([]int64, error) {
+// most uninstalledRenewalLookback of them. A beforeJob above zero skips the jobs
+// from that one on, so the job that is signing now does not end the walk.
+func unchangedHostRenewalsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string, beforeJob int64) ([]int64, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT id, (status = 'failed' AND COALESCE(last_error, '') = ANY($3::text[])) OR status = 'cancelled' FROM outbox
 		  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
 		    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
+		    AND ($5::bigint = 0 OR id < $5)
 		  ORDER BY id DESC LIMIT $4`, tenantID, identityID,
 		[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired, OutboxLastErrorHostRefused},
-		uninstalledRenewalLookback)
+		uninstalledRenewalLookback, beforeJob)
 	if err != nil {
 		return nil, err
 	}
@@ -114,4 +116,70 @@ func unchangedHostRenewalsTx(ctx context.Context, tx pgx.Tx, tenantID, identityI
 	}
 	rows.Close()
 	return ended, rows.Err()
+}
+
+// UnusedSignedCertificateIDs lists the identity's certificates that were signed for
+// host renewal jobs older than beforeJob and never installed: the jobs ended before
+// their host changed, the certificate is still active, and no receipt proves it was
+// ever in service. The certificates in keep, such as the predecessor of the
+// renewal that asks, are left out. The list is ordered, so the same history gives the
+// same list.
+func (s *Store) UnusedSignedCertificateIDs(ctx context.Context, tenantID, identityID string, beforeJob int64, keep []string) ([]string, error) {
+	var ids []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		ended, err := unchangedHostRenewalsTx(ctx, tx, tenantID, identityID, beforeJob)
+		if err != nil || len(ended) == 0 {
+			return err
+		}
+		ids, err = unusedSignedCertificatesTx(ctx, tx, tenantID, ended, keep)
+		return err
+	})
+	return ids, err
+}
+
+// UnusedSignedCertificateIDsOfClosedSite lists the same certificates for an identity
+// that left service: no host may install anything for it any more, so every job counts,
+// whatever state it ended in.
+func (s *Store) UnusedSignedCertificateIDsOfClosedSite(ctx context.Context, tenantID, identityID string) ([]string, error) {
+	var ids []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT id FROM outbox
+			  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
+			    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
+			  ORDER BY id DESC LIMIT $3`, tenantID, identityID, uninstalledRenewalLookback)
+		if err != nil {
+			return err
+		}
+		jobs, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil || len(jobs) == 0 {
+			return err
+		}
+		ids, err = unusedSignedCertificatesTx(ctx, tx, tenantID, jobs, nil)
+		return err
+	})
+	return ids, err
+}
+
+func unusedSignedCertificatesTx(ctx context.Context, tx pgx.Tx, tenantID string, jobs []int64, keep []string) ([]string, error) {
+	legacySegments, refSegments := agentCSRJobsKeyArgs(tenantID, jobs)
+	if keep == nil {
+		keep = []string{}
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT c.id::text FROM certificates c
+		  WHERE c.tenant_id = $1 AND c.status = 'active'
+		    AND split_part(c.issuance_idempotency_key, ':', 1) = 'agentcsr'
+		    AND (split_part(c.issuance_idempotency_key, ':', 2) = ANY($2::text[])
+		      OR (split_part(c.issuance_idempotency_key, ':', 2) = 'v2'
+		          AND split_part(c.issuance_idempotency_key, ':', 3) = ANY($3::text[])))
+		    AND c.id::text <> ALL($4::text[])
+		    AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts r
+		      WHERE r.tenant_id = c.tenant_id AND r.fingerprint = c.fingerprint AND `+confirmedServeSQL+`)
+		  ORDER BY c.created_at, c.id LIMIT $5`,
+		tenantID, legacySegments, refSegments, keep, uninstalledRenewalLookback)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

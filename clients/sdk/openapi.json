@@ -18855,6 +18855,11 @@
             "description": "Lifetime of a certificate when the request names none, as a duration such as 8760h. Empty keeps 30 days, or max_validity when that is shorter. It must not exceed max_validity.",
             "type": "string"
           },
+          "ends_at": {
+            "description": "When the rule stops. From then on it issues nothing and says so with this date. Empty means it stands until somebody changes it. Setting or lengthening it needs the same approval as any other change of the rule. Renewal plans and Home warn 14 days before it ends, with the identities that follow the rule.",
+            "format": "date-time",
+            "type": "string"
+          },
           "host_key_attestation": {
             "$ref": "#/components/schemas/HostKeyAttestationPolicy"
           },
@@ -29325,6 +29330,89 @@
         ],
         "type": "object"
       },
+      "EndpointBindingBatchPreview": {
+        "properties": {
+          "blocked": {
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "agent_name": {
+                  "type": "string"
+                },
+                "cert_path": {
+                  "type": "string"
+                },
+                "current_key": {
+                  "description": "The key the site has now, when the inventory knows it.",
+                  "type": "string"
+                },
+                "identity_name": {
+                  "type": "string"
+                },
+                "index": {
+                  "type": "integer"
+                },
+                "key_path": {
+                  "type": "string"
+                },
+                "key_type_changes": {
+                  "description": "True when the new key is of another type than the current one.",
+                  "type": "boolean"
+                },
+                "movable": {
+                  "type": "boolean"
+                },
+                "new_key": {
+                  "description": "The key the site gets.",
+                  "type": "string"
+                },
+                "preview": {
+                  "$ref": "#/components/schemas/EndpointBindingPreview"
+                },
+                "reason": {
+                  "description": "Why the site cannot be moved, when movable is false.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "movable"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "movable": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "movable",
+          "blocked"
+        ],
+        "type": "object"
+      },
+      "EndpointBindingBatchRequest": {
+        "properties": {
+          "sites": {
+            "description": "One endpoint binding request for each site, 1 to 100. Each is reviewed exactly like a single preview.",
+            "items": {
+              "$ref": "#/components/schemas/EndpointBindingPlanRequest"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sites"
+        ],
+        "type": "object"
+      },
       "EndpointBindingCustody": {
         "properties": {
           "detail": {
@@ -29411,6 +29499,10 @@
             },
             "type": "array"
           },
+          "current_key": {
+            "description": "The key the site has now, such as RSA 2048, when the inventory holds the certificate that the destination serves.",
+            "type": "string"
+          },
           "custody": {
             "$ref": "#/components/schemas/EndpointBindingCustody"
           },
@@ -29456,6 +29548,10 @@
           },
           "issuer": {
             "$ref": "#/components/schemas/EndpointIssuer"
+          },
+          "new_key": {
+            "description": "The key the site gets, such as ECDSA P-256. When its type differs from current_key, the changes say so.",
+            "type": "string"
           },
           "owner_id": {
             "format": "uuid",
@@ -33713,6 +33809,30 @@
           "revoked_served": {
             "description": "Sites that still serve a revoked certificate that needs replacing.",
             "type": "integer"
+          },
+          "rules_ending": {
+            "description": "Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules.",
+            "items": {
+              "properties": {
+                "ends_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "identities": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "ends_at",
+                "identities"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -45895,12 +46015,14 @@
             },
             "type": "array"
           },
-          "next_cursor": {
-            "type": "string"
+          "links_work": {
+            "description": "True when the installation knows its public address (server.public_origin), so links in mails and chat messages are whole addresses. When false they name the page and what to look for in words.",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "links_work"
         ],
         "type": "object"
       },
@@ -48010,6 +48132,7 @@
       "OwnerRequest": {
         "properties": {
           "application_id": {
+            "description": "The application this owner answers for. Needed, with environment, before the owner can be confirmed with owners attest.",
             "type": "string"
           },
           "business_unit": {
@@ -48019,6 +48142,7 @@
             "type": "string"
           },
           "environment": {
+            "description": "The environment this owner answers for, such as production. Needed, with application_id, before the owner can be confirmed with owners attest.",
             "type": "string"
           },
           "escalation_chain": {
@@ -57901,6 +58025,15 @@
             "type": "boolean"
           },
           "created_by": {
+            "type": "string"
+          },
+          "ended": {
+            "description": "True when the active rule has reached its end date and issues nothing.",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "description": "When the rule stops, from its spec.",
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -68527,6 +68660,18 @@
           "workload_change",
           "secret_handling",
           "capabilities"
+        ],
+        "type": "object"
+      },
+      "ServiceNowTicketCloseRequest": {
+        "properties": {
+          "close_notes": {
+            "description": "What to write on the ticket when it is resolved. The instance, table and credential are those the ticket was opened with.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "close_notes"
         ],
         "type": "object"
       },
@@ -107431,6 +107576,83 @@
         "x-trstctl-permission": "incidents:write"
       }
     },
+    "/api/v1/itsm/servicenow/tickets/{id}/close": {
+      "post": {
+        "operationId": "closeServiceNowTicket",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "ticket id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceNowTicketCloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ITSMTicket"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Resolve a ServiceNow ticket that trstctl opened, through the outbox",
+        "x-trstctl-permission": "incidents:write"
+      }
+    },
     "/api/v1/kmip/clients": {
       "get": {
         "operationId": "listKMIPClients",
@@ -108278,6 +108500,69 @@
           }
         ],
         "summary": "Create a preview-bound automated enrollment-to-endpoint binding",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/lifecycle/endpoint-bindings/batch-preview": {
+      "post": {
+        "operationId": "previewEndpointBindingBatch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndpointBindingBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointBindingBatchPreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Review up to 100 endpoint bindings at once: for each site its agent, paths, current and new key, or why it cannot be moved",
         "x-trstctl-also-requires": [
           {
             "permission": "certs:issue",

@@ -18901,6 +18901,10 @@ export const messages = {
   },
   "profiles.names.column": { defaultMessage: "Allowed names", description: "Column of the certificate rules list: the name suffixes a rule allows." },
   "profiles.names.any": { defaultMessage: "Any name", description: "Shown when a certificate rule limits no names." },
+  "profiles.ends.column": { defaultMessage: "Ends", description: "Column of the certificate rules list: when a rule stops issuing." },
+  "profiles.ends.none": { defaultMessage: "Stands until changed", description: "Shown when a certificate rule has no end date." },
+  "profiles.ends.on": { defaultMessage: "Ends {date}", description: "A certificate rule that has an end date in the future." },
+  "profiles.ends.ended": { defaultMessage: "Ended {date}. It issues nothing.", description: "A certificate rule that reached its end date." },
   "profiles.usedBy.column": { defaultMessage: "Used by", description: "Column of the certificate rules list: where a rule applies." },
   "profiles.usedBy.none": {
     defaultMessage: "Nothing names it; only requests that ask for it",
@@ -52358,6 +52362,17 @@ export const messages = {
       "{owners, plural, one {# owner record was not confirmed in time. It stands} other {# owner records were not confirmed in time. They stand}} for {sites, plural, one {# site, which still renews} other {# sites, which still renew}}. A person is asked every week to confirm.",
     description: "Home line.",
   },
+  "home.attention.rulesEnding": {
+    defaultMessage:
+      "{count, plural, one {Rule {names} ends on {date}, within 14 days.} other {# rules end within 14 days; the first ends on {date}.}} {sites, plural, one {# identity follows} other {# identities follow}} {count, plural, one {it} other {them}} and can get no new certificate after that.",
+    description: "Home line about certificate rules that are about to end.",
+  },
+  "notifications.links.notSet": {
+    defaultMessage:
+      "Links in mails and chat messages do not lead anywhere yet, because this installation does not know its public address. They name the page and what to look for instead. Set server.public_origin to the address people use for this console to turn them into links.",
+    description: "Shown once on Home and on the notifications page while the installation does not know its public address.",
+  },
+  "home.attention.rulesShow": { defaultMessage: "Show the rules", description: "Home line." },
   "home.attention.show": { defaultMessage: "Show these sites", description: "Home line." },
   "home.attention.label": { defaultMessage: "What needs you first", description: "Home line." },
   "request.firstRule.title": { defaultMessage: "Make a rule for this authority", description: "First certificate request." },

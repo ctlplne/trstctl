@@ -3,8 +3,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
+
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
@@ -58,4 +62,45 @@ func endpointSubjectChoice(requested string, existing, replaced *identityRespons
 		return "", errWithStatus(http.StatusConflict, err)
 	}
 	return algorithm, nil
+}
+
+// endpointKeyChange says which key a site has now and which it will get, and, when the two
+// differ in type, writes that down as a change. A host key is ECDSA P-256 or ML-DSA, so a site
+// that has an RSA key now gets another type, and the person must see that before confirming.
+func (a *API) endpointKeyChange(ctx context.Context, tenantID string, target endpointBindingTargetSummary, algorithm string) (current, next, change string) {
+	next = "ECDSA P-256"
+	if algorithm != "" && algorithm != "ECDSA-P256" {
+		next = algorithm
+	}
+	var cfg struct {
+		VerifyAddress string `json:"verify_address"`
+	}
+	if json.Unmarshal(target.Config, &cfg) != nil || a.store == nil {
+		return "", next, ""
+	}
+	kind, bits, found, err := a.store.ActiveCertificateKeyAt(ctx, tenantID, cfg.VerifyAddress)
+	if err != nil || !found || kind == "" {
+		return "", next, ""
+	}
+	current = kind
+	if bits > 0 {
+		current = fmt.Sprintf("%s %d", kind, bits)
+	}
+	if strings.EqualFold(kind, "ECDSA") && strings.HasPrefix(next, "ECDSA") {
+		return current, next, ""
+	}
+	return current, next, "The key type changes: " + cfg.VerifyAddress + " uses " + current + " now, and the new key is " + next +
+		". A host key is ECDSA P-256 or ML-DSA; trstctl does not offer " + kind + " here. Choose subject_key_algorithm to pick the new type yourself."
+}
+
+// endpointKeyTypeChanges reports whether the key a site gets is of another type than the one it has.
+func endpointKeyTypeChanges(current, next string) bool {
+	family := func(key string) string {
+		key = strings.ToUpper(key)
+		if i := strings.IndexAny(key, " -"); i > 0 {
+			return key[:i]
+		}
+		return key
+	}
+	return family(current) != family(next)
 }

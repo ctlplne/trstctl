@@ -319,12 +319,13 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 	if alert.Kind == notify.KindApprovalRequest && alert.TenantID != "" && alert.RequestBinding != "" {
 		if raw, ok := strings.CutPrefix(alert.OperationID, "approval-"); ok {
 			if id, err := uuid.Parse(raw); err == nil && id != uuid.Nil && id.String() == raw {
-				body += "\n\nTo review this request, sign in to your usual trstctl console and open this path on that site. Check the action, target and current decision before responding.\n/approvals?request=" + raw
+				body += "\n\nCheck the action, target and current decision before responding.\n" +
+					consoleLink(alert.LinkBase, "/approvals?request="+raw, "Approvals", "this request")
 			}
 		}
 	}
-	if path := consolePath(alert.Kind); path != "" {
-		body += "\n\nSign in to your usual trstctl console and open this path on that site.\n" + path
+	if path, page := consolePath(alert.Kind); path != "" {
+		body += "\n\n" + consoleLink(alert.LinkBase, path, page, "this message")
 	}
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's email carries the line in its header,
@@ -531,12 +532,22 @@ func classedDialError(err error) error {
 }
 
 // consolePath is the console page where the reader of an ownership mail acts on it.
-func consolePath(kind string) string {
+func consolePath(kind string) (path, page string) {
 	switch kind {
 	case notify.KindOwnershipRoleRequest:
-		return "/notifications"
+		return "/notifications", "Notifications"
 	case notify.KindOwnershipReattestation:
-		return "/owners"
+		return "/owners", "Owners"
 	}
-	return ""
+	return "", ""
+}
+
+// consoleLink gives the whole address of a console page when the installation knows its
+// public address. Without it, a path leads nowhere from a mail, so the text names the page
+// and what to look for. Home and the notifications page tell the operator which setting is missing.
+func consoleLink(origin, path, page, lookFor string) string {
+	if origin != "" {
+		return "Open " + origin + path
+	}
+	return "Sign in to your trstctl console, open " + page + " and look for " + lookFor + "."
 }

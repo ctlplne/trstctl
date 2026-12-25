@@ -1457,24 +1457,28 @@ type IdentityCreated struct {
 // backward-compatible — older v1 events without it decode to nil — so the schema
 // version is unchanged.
 type CertificateRecorded struct {
-	ID                     string                `json:"id"`
-	CAID                   string                `json:"ca_id,omitempty"`
-	OwnerID                *string               `json:"owner_id"`
-	Subject                string                `json:"subject"`
-	SANs                   []string              `json:"sans"`
-	Issuer                 string                `json:"issuer"`
-	Serial                 string                `json:"serial"`
-	Fingerprint            string                `json:"fingerprint"`
-	KeyAlgorithm           string                `json:"key_algorithm"`
-	KeyBits                int                   `json:"key_bits,omitempty"`
-	SignatureAlgorithm     string                `json:"signature_algorithm,omitempty"`
-	NotBefore              *time.Time            `json:"not_before"`
-	NotAfter               *time.Time            `json:"not_after"`
-	ValidityAnchor         *time.Time            `json:"validity_anchor,omitempty"`
-	DeploymentLocation     string                `json:"deployment_location"`
-	Source                 string                `json:"source"`
-	ObservationOnly        bool                  `json:"observation_only,omitempty"`
-	ReplacesID             *string               `json:"replaces_id,omitempty"`
+	ID                 string     `json:"id"`
+	CAID               string     `json:"ca_id,omitempty"`
+	OwnerID            *string    `json:"owner_id"`
+	Subject            string     `json:"subject"`
+	SANs               []string   `json:"sans"`
+	Issuer             string     `json:"issuer"`
+	Serial             string     `json:"serial"`
+	Fingerprint        string     `json:"fingerprint"`
+	KeyAlgorithm       string     `json:"key_algorithm"`
+	KeyBits            int        `json:"key_bits,omitempty"`
+	SignatureAlgorithm string     `json:"signature_algorithm,omitempty"`
+	NotBefore          *time.Time `json:"not_before"`
+	NotAfter           *time.Time `json:"not_after"`
+	ValidityAnchor     *time.Time `json:"validity_anchor,omitempty"`
+	DeploymentLocation string     `json:"deployment_location"`
+	Source             string     `json:"source"`
+	ObservationOnly    bool       `json:"observation_only,omitempty"`
+	ReplacesID         *string    `json:"replaces_id,omitempty"`
+	// RetiresIDs names earlier certificates of the same host site that were signed
+	// and never installed. The projection supersedes those that are still active, in
+	// the transaction that supersedes the predecessor. Schema versions 1, 4 and 6 carry it.
+	RetiresIDs             []string              `json:"retires_ids,omitempty"`
 	CertificateDER         []byte                `json:"certificate_der,omitempty"`
 	CertificatePEM         []byte                `json:"certificate_pem,omitempty"`
 	IssuanceResponse       []byte                `json:"issuance_response,omitempty"`
@@ -7953,6 +7957,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := validateCertificateAgentCSRKeySchema(e, pl); err != nil {
 			return err
 		}
+		if len(pl.RetiresIDs) > 0 && (schemaVersionOf(e) == CertificateApprovalEventSchemaVersion ||
+			schemaVersionOf(e) == CertificateObservationEventSchemaVersion) {
+			return fmt.Errorf("projections: %s schema version %d cannot retire certificates", e.Type, schemaVersionOf(e))
+		}
 		approvedSchema := schemaVersionOf(e) == CertificateApprovalEventSchemaVersion
 		if (pl.Approval != nil) != approvedSchema || (pl.ApprovalBinding != nil) != approvedSchema {
 			return fmt.Errorf("projections: %s approval payload/schema mismatch", e.Type)
@@ -7997,7 +8005,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			IssuanceResponse:       pl.IssuanceResponse,
 			IssuanceIdempotencyKey: pl.IssuanceIdempotencyKey, IssuanceRequestBinding: pl.IssuanceRequestBinding,
 			BrokerIssuance: broker,
-			ReplacesID:     pl.ReplacesID, CreatedAt: e.Time,
+			ReplacesID:     pl.ReplacesID, RetiresIDs: pl.RetiresIDs, CreatedAt: e.Time,
 			// B5/B2: the custody claim is projected like any other field, so a
 			// Rebuild() reproduces it. Without this the column stayed empty no
 			// matter what the issuing path recorded.

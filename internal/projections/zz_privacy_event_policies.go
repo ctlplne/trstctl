@@ -401,10 +401,14 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/broker_issuance/requested_ttl_seconds", opaque),
 		privacyRule("/broker_issuance/effective_ttl_seconds", opaque), privacyRule("/broker_issuance/requested_by", exact),
 	)
+	// Only the versions that an agent's signing can record carry the list of retired
+	// certificates: the first, the anchored and the reference version that copies it.
+	retiringCertificate := certificateRecorded
+	retiringCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/retires_ids/*", opaque))
 	anchoredCertificate := certificateRecorded
-	anchoredCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/validity_anchor", opaque))
+	anchoredCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/validity_anchor", opaque), privacyRule("/retires_ids/*", opaque))
 	observedCertificate := certificateRecorded
-	observedCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/observation_only", opaque))
+	observedCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/observation_only", opaque), privacyRule("/retires_ids/*", opaque))
 	certificateCustodyAttested := privacyRules(
 		privacyRule("/fingerprint", opaque), privacyRule("/key_origin", opaque),
 		privacyRule("/key_storage", opaque), privacyRule("/key_exportable", opaque),
@@ -1439,7 +1443,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventKeyCompromiseEffectRetried, 1}:                                                 keyCompromiseEffectRetriedPrivacyPolicy(),
 		{EventCertificateRevocationBatchApplied, 1}:                                          revocationBatchPrivacyPolicy(),
 		{EventCertificateRevocationBatchApplied, CertificateExternalRevocationSchemaVersion}: revocationBatchPrivacyPolicy(),
-		{EventCertificateRecorded, 1}:                                                        certificateRecorded,
+		{EventCertificateRecorded, 1}:                                                        retiringCertificate,
 		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}:                          managedLeafV3,
 		{EventCAEndEntityIssued, CAEndEntityApprovedInventorySchemaVersion}:                  managedLeafV4,
 		{EventCAIntermediateCSRIssued, CAIntermediateSignedSchemaVersion}:                    caIntermediateSigned,
@@ -1657,6 +1661,7 @@ type privacyCertificateRecordedV1 struct {
 	DeploymentLocation     string                `json:"deployment_location"`
 	Source                 string                `json:"source"`
 	ReplacesID             *string               `json:"replaces_id,omitempty"`
+	RetiresIDs             []string              `json:"retires_ids,omitempty"`
 	CertificateDER         []byte                `json:"certificate_der,omitempty"`
 	CertificatePEM         []byte                `json:"certificate_pem,omitempty"`
 	IssuanceResponse       []byte                `json:"issuance_response,omitempty"`
@@ -1689,6 +1694,7 @@ type privacyCertificateRecordedV4 struct {
 	DeploymentLocation     string                `json:"deployment_location"`
 	Source                 string                `json:"source"`
 	ReplacesID             *string               `json:"replaces_id,omitempty"`
+	RetiresIDs             []string              `json:"retires_ids,omitempty"`
 	CertificateDER         []byte                `json:"certificate_der,omitempty"`
 	CertificatePEM         []byte                `json:"certificate_pem,omitempty"`
 	IssuanceResponse       []byte                `json:"issuance_response,omitempty"`

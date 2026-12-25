@@ -4,8 +4,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -91,6 +93,31 @@ func (a *API) validatePurgeExecutionReady() error {
 	if a.agentJobClaimable == nil || !a.agentJobClaimable("endpoint.purge") {
 		return errStatus(http.StatusServiceUnavailable,
 			"host material removal requires an assembled agent channel with endpoint.purge enabled in agent_channel.claimable_job_kinds; ask the control-plane operator to enable that exact job kind, then preview again")
+	}
+	return nil
+}
+
+// requireHostProbeForPostQuantum refuses to preview a post-quantum binding for a host whose
+// profile reports no OpenSSL to verify the served certificate with. The host would refuse the job
+// after the control plane queued it; saying so now saves an identity that cannot issue.
+func (a *API) requireHostProbeForPostQuantum(ctx context.Context, tenantID, algorithm string, target endpointBindingTargetSummary) error {
+	if !strings.HasPrefix(algorithm, "ML-DSA") || !custody.TargetGeneratesKeyOnHost(target.Connector, target.Config) {
+		return nil
+	}
+	var cfg struct {
+		RequiredAgentID string `json:"required_agent_id"`
+	}
+	if json.Unmarshal(target.Config, &cfg) != nil || cfg.RequiredAgentID == "" {
+		return nil
+	}
+	agent, err := a.store.GetAgent(ctx, tenantID, cfg.RequiredAgentID)
+	if err != nil {
+		return nil
+	}
+	if probe := agentReportedHostTLSProbe(agent); probe != nil && !*probe {
+		return errStatus(http.StatusUnprocessableEntity,
+			"the host profile of agent "+agent.Name+" has no tls_probe_openssl, which the host needs to verify a "+algorithm+
+				" certificate. Set it to the absolute path of an OpenSSL that supports ML-DSA, restart the agent, then preview again")
 	}
 	return nil
 }

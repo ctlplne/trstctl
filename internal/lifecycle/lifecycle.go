@@ -268,7 +268,7 @@ func (m *Manager) AlertExpiringAt(ctx context.Context, tenantID string, now time
 		thresholdDays := expiryThresholdDays(now, na)
 		alert := notify.Alert{
 			Kind: notify.KindCertificateExpiry, TenantID: tenantID, CertificateID: c.ID,
-			Subject: c.Subject, Serial: c.Serial, NotAfter: na,
+			Subject: c.Subject, Serial: c.Serial, NotAfter: na, Place: c.DeploymentLocation,
 			Detail:               expiryDetail(c, client),
 			Severity:             expirySeverity(thresholdDays),
 			ThresholdDays:        &thresholdDays,

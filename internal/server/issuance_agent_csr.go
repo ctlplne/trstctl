@@ -320,7 +320,7 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		if responder != nil {
 			material.Certificate.OwnerID = responder
 		}
-		recorded, err := d.recordAgentCSRMaterial(ctx, tenantID, agentName, idemKey, intent, material)
+		recorded, err := d.recordAgentCSRMaterial(ctx, tenantID, agentName, idemKey, jobID, intent, material)
 		if err != nil || keyEvidence == nil {
 			return recorded, err
 		}
@@ -428,7 +428,7 @@ func agentCSRKeyOrigin(intent RelayDeployIntent) custody.KeyOrigin {
 	return custody.OriginHostAgent
 }
 
-func (d *issuanceDispatcher) recordAgentCSRMaterial(ctx context.Context, tenantID, agentName, idemKey string,
+func (d *issuanceDispatcher) recordAgentCSRMaterial(ctx context.Context, tenantID, agentName, idemKey string, jobID int64,
 	intent RelayDeployIntent, material issuedLeafMaterial) ([]byte, error) {
 	cert := material.publicRecord()
 	cert.IssuanceIdempotencyKey = idemKey
@@ -449,6 +449,14 @@ func (d *issuanceDispatcher) recordAgentCSRMaterial(ctx context.Context, tenantI
 		usage.Record(tenantID, usage.MeterCertificatesIssued, 1)
 		return marshalAgentCSRResult(recorded.Fingerprint, material)
 	}
+	// Certificates that earlier jobs of this site signed and that no host ever
+	// installed end with this one; they would stay active beside the one in service.
+	retires, err := d.store.UnusedSignedCertificateIDs(ctx, tenantID, strings.TrimSpace(intent.IdentityID), jobID,
+		[]string{strings.TrimSpace(intent.PredecessorCertificateID)})
+	if err != nil {
+		return nil, err
+	}
+	cert.RetiresIDs = retires
 	if predecessor := strings.TrimSpace(intent.PredecessorCertificateID); predecessor != "" {
 		// RecordSuccessorCertificate, not RecordCertificate. The difference
 		// is ReplacesID, and without it the projector never runs the

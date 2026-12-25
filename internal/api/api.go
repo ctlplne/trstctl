@@ -312,8 +312,10 @@ type API struct {
 	featureObserver             func(feature, action, outcome string, seconds float64)
 	ownershipAttestationCadence time.Duration
 	ownershipLapseStopsRenewal  bool
-	mux                         *http.ServeMux
-	spec                        *Document
+	// consoleOrigin is server.public_origin; empty when the installation does not know its address.
+	consoleOrigin string
+	mux           *http.ServeMux
+	spec          *Document
 	// nhiReviewReconcileBudget bounds one tenant's access review reconcile
 	// pass, and nhiReviewResume keeps where a pass that ran out stopped
 	// (Q1-L4).
@@ -516,6 +518,7 @@ type config struct {
 	featureObserver             func(feature, action, outcome string, seconds float64)
 	ownershipAttestationCadence time.Duration
 	ownershipLapseStopsRenewal  bool
+	consoleOrigin               string
 }
 
 // WithAuth wires browser login methods and the session bridge used by the web
@@ -868,6 +871,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		acmeDeactivateAccount:       cfg.acmeDeactivateAccount,
 		featureObserver:             cfg.featureObserver,
 		ownershipAttestationCadence: cfg.ownershipAttestationCadence,
+		consoleOrigin:               cfg.consoleOrigin,
 		ownershipLapseStopsRenewal:  cfg.ownershipLapseStopsRenewal,
 		privacyRetentionPolicy:      policy.WithDefaults(),
 		privacyRetentionSource:      cfg.privacyRetentionSource,
@@ -1756,6 +1760,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/connectors/deliveries/{id}/retry", opID: "retryHostDelivery", summary: "Retry an unverified deployment with the original host key and certificate", handler: a.retryHostDelivery, pathParams: idPath, reqSchema: "HostDeliveryRetry", resSchema: "HostDeliveryRetryAccepted", successCode: "202", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "GET", path: "/api/v1/connectors/deliveries/{id}", opID: "getConnectorDelivery", summary: "Get a connector delivery receipt", handler: a.getConnectorDelivery, pathParams: idPath, resSchema: "ConnectorDelivery", successCode: "200", perm: authz.ConnectorsRead},
 		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/preview", opID: "previewEndpointBinding", summary: "Review the exact issuer, custody, destination, and effects without changing state", handler: a.previewEndpointBinding, reqSchema: "EndpointBindingPlanRequest", resSchema: "EndpointBindingPreview", successCode: "200", perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/batch-preview", opID: "previewEndpointBindingBatch", summary: "Review up to 100 endpoint bindings at once: for each site its agent, paths, current and new key, or why it cannot be moved", handler: a.previewEndpointBindingBatch, reqSchema: "EndpointBindingBatchRequest", resSchema: "EndpointBindingBatchPreview", successCode: "200", perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings", opID: "createEndpointBinding", summary: "Create a preview-bound automated enrollment-to-endpoint binding", handler: a.createEndpointBinding, reqSchema: "EndpointBindingRequest", resSchema: "EndpointBinding", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/lifecycle/automation-plan", opID: "getLifecycleAutomationPlan", summary: "Preview scheduler timing, due work, safe controls, and recovery evidence without effects", handler: a.getLifecycleAutomationPlan, resSchema: "LifecycleAutomationPlan", successCode: "200", perm: authz.LifecycleRead},
 		{method: "GET", path: "/api/v1/lifecycle/rotation-runs", opID: "listRotationRuns", summary: "List lifecycle rotation runs", handler: a.listRotationRuns, query: rotationRunPage, resSchema: "RotationRunList", successCode: "200", perm: authz.LifecycleRead},
@@ -1764,6 +1769,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/incidents/executions", opID: "executeIncident", summary: "Refuse retired single-identity incident execution with H2 guidance", handler: a.executeIncident, reqSchema: "IncidentExecutionRequest", resSchema: "IncidentExecution", successCode: "201", mutation: true, perm: authz.IncidentsWrite},
 		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/preview", opID: "previewFleetReissuance", summary: "Review exact-H1 trust and signed-gate H2 cohort prerequisites without effects", handler: a.previewFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuancePreview", successCode: "200", readOnly: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs", opID: "startFleetReissuance", summary: "Run exact-H1, signed-gate compromised-issuer H2 cohorts", handler: a.startFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuanceRun", successCode: "201", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/itsm/servicenow/tickets/{id}/close", opID: "closeServiceNowTicket", summary: "Resolve a ServiceNow ticket that trstctl opened, through the outbox", handler: a.closeServiceNowTicket, pathParams: []param{pathString("id", "ticket id")}, reqSchema: "ServiceNowTicketCloseRequest", resSchema: "ITSMTicket", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "POST", path: "/api/v1/itsm/servicenow/tickets", opID: "createServiceNowTicket", summary: "Queue a ServiceNow ITSM ticket through the outbox", handler: a.createServiceNowTicket, reqSchema: "ServiceNowTicketRequest", resSchema: "ITSMTicket", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "POST", path: "/api/v1/incidents/response-integrations/dispatch", opID: "dispatchResponseIntegrations", summary: "Dispatch an incident response packet to SIEM, SOAR, chat, and ITSM integrations", handler: a.dispatchResponseIntegrations, reqSchema: "ResponseIntegrationDispatchRequest", resSchema: "ResponseIntegrationDispatch", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "GET", path: "/api/v1/incidents/executions", opID: "listIncidentExecutions", summary: "List incident execution evidence packs", handler: a.listIncidentExecutions, query: incidentScopedPage, resSchema: "IncidentExecutionList", successCode: "200", perm: authz.IncidentsRead},

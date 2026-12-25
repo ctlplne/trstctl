@@ -15,7 +15,7 @@ func TestOwnerConfirmationMailNamesTheRecordAndThePage(t *testing.T) {
 	if want := "An owner record needs a confirmation: payments production"; subject != want {
 		t.Errorf("subject = %q, want %q", subject, want)
 	}
-	if path := consolePath(notify.KindOwnershipReattestation); path != "/owners" {
+	if path, _ := consolePath(notify.KindOwnershipReattestation); path != "/owners" {
 		t.Errorf("the mail opens %q, want the Owners page", path)
 	}
 }

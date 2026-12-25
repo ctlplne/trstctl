@@ -167,6 +167,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Certificates and renewals
 
+- A certificate that was signed for a host and never installed no longer stays active. When a host
+  refused a renewal and a later one succeeded, the first certificate stayed beside the one in
+  service, counted in stock and drew an expiry warning; a site that kept refusing could collect
+  thirty. The next signing for the site now retires the ones that no host installed, and a site
+  that leaves service retires its own. A certificate that another site holds is left alone.
+- A certificate rule can have an end date (`ends_at`). After it the rule issues nothing and says
+  so with the date, Home warns 14 days before, and `profiles list` and the Profiles page show it.
+  It takes the same approval as any change of a rule.
 - A host renewal that failed is tried again sooner when the certificate it replaces ends soon: after a tenth of the time that is
   left, instead of up to a minute. The answer "already has a renewal queued or running" says whether an attempt runs now or when the
   next one starts, and the preview of a manual retry no longer refuses what the retry itself accepts.
@@ -410,6 +418,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Hosts and agents
 
+- The preview of an endpoint binding says which key the site has now and which it gets
+  (`current_key`, `new_key`). A site with an RSA key gets an ECDSA P-256 key, because a host key
+  is ECDSA P-256 or ML-DSA, and the preview now says so before you confirm.
+- A post-quantum binding for a host whose profile has no `tls_probe_openssl` is refused in the
+  preview, with the setting to add. If the host refuses the job anyway, the job ends at once with
+  the reason and the advice instead of retrying in silence.
 - A key-compromise response that is tried again no longer blocks the host's agent. When the second try to stop a listener ended
   differently from the first, the control plane refused the host's report for good, the agent repeated it and did no other work,
   and the server got no replacement.
@@ -800,6 +814,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Notifications and ownership
 
+- A ServiceNow ticket that trstctl opened can be closed from trstctl: `trstctl-cli itsm
+  servicenow tickets close <id>` (or `POST /api/v1/itsm/servicenow/tickets/{id}/close`) resolves it
+  at the instance it was opened at, through the outbox. The documentation now says which tickets
+  open and close by themselves: a ConnectWise target does, ServiceNow does not.
+- Expiry mails and chat messages name the certificate (name, place, end, serial number) and carry
+  a link. With `server.public_origin` set the link is the whole address; without it the message
+  says which page to open and what to look for. A long file path in a scan mail keeps its
+  beginning and its file name.
 - When a server refuses its new certificate, the owner of the old one is asked by name before it ends. Until now only the
   team heard of it, with the wrong hint to check the contacts. The request says that a server did not take the replacement, passes to the
   backup like any other, and ends when the server serves the new certificate. The time to answer is shared equally between the owner,

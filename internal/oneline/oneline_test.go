@@ -23,3 +23,14 @@ func TestTextStaysOnOneBoundedLine(t *testing.T) {
 		t.Errorf("a long value became %q", got)
 	}
 }
+
+func TestEndsKeepsTheFileName(t *testing.T) {
+	path := "/Users/someone/work/a-long-directory/another-long-directory/yet-another/keys/s09-pay-caB.key"
+	got := Ends(path, 40)
+	if len([]rune(got)) != 40 || !strings.HasPrefix(got, "/Users/someo") || !strings.HasSuffix(got, "keys/s09-pay-caB.key") || !strings.Contains(got, "…") {
+		t.Fatalf("Ends = %q", got)
+	}
+	if got := Ends("short.key", 40); got != "short.key" {
+		t.Fatalf("a short value changed: %q", got)
+	}
+}

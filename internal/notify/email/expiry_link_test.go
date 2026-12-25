@@ -41,12 +41,21 @@ func TestExpiryMailNamesTheExactDeliveredWarning(t *testing.T) {
 			a.Recipient = &notify.AlertRecipient{Kind: "user", Subject: "operator", Email: "person@example.test"}
 			r.Destination = notify.DestinationExpiryOwner
 		}
-		got := send(t, a, r)
-		if !strings.HasSuffix(strings.TrimSpace(got), path) || !strings.Contains(got, "2027-01-19 19:36:06 UTC") || !strings.Contains(got, "Certificate ID "+cert) {
+		// The installation knows its public address: the mail ends with the whole link.
+		linked := a
+		linked.LinkBase = "https://trstctl.example.test"
+		got := send(t, linked, r)
+		if !strings.HasSuffix(strings.TrimSpace(got), "https://trstctl.example.test"+path) || !strings.Contains(got, "2027-01-19 19:36:06 UTC") || !strings.Contains(got, "Certificate ID "+cert) {
 			t.Errorf("named=%v: missing exact reference or UTC expiry in %q", named, got)
 		}
-		if strings.Contains(got, "https://") || strings.Contains(got, "http://") || strings.Contains(got, "expiry=516787491721&") || strings.Contains(got, r.PayloadDigest) {
-			t.Error("unexpected host, internal row number or payload digest")
+		if strings.Contains(got, "expiry=516787491721&") || strings.Contains(got, r.PayloadDigest) {
+			t.Error("unexpected internal row number or payload digest")
+		}
+		// It does not: a relative path leads nowhere, so the mail says where to look.
+		got = send(t, a, r)
+		if strings.Contains(got, "/notifications?") || strings.Contains(got, "http") || strings.Contains(got, "public_origin") ||
+			!strings.Contains(got, "open Certificates and search for serial number 42") || !strings.Contains(got, "Certificate ID "+cert) {
+			t.Errorf("named=%v: no usable words instead of a link in %q", named, got)
 		}
 	}
 	for _, change := range []string{"other kind", "different tenant", "empty tenant", "bad id", "nil id", "other destination", "not email", "missing receipt", "bad receipt", "noncanonical receipt", "no row", "invalid row"} {

@@ -123,7 +123,7 @@ function approvalSetting(profile: Profile) {
 }
 
 export function Profiles() {
-  const { t } = useTranslation();
+  const { t, formatDate } = useTranslation();
   const [items, setItems] = useState<Profile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ name: string; id: string } | null>(null);
@@ -236,6 +236,15 @@ export function Profiles() {
       cell: (group) => {
         const suffixes = textList(group.active.spec?.allowed_dns_suffixes);
         return suffixes.length ? suffixes.join(", ") : t("profiles.names.any");
+      },
+    },
+    {
+      id: "ends",
+      header: t("profiles.ends.column"),
+      cell: (group) => {
+        const end = group.active.ends_at;
+        if (!end) return t("profiles.ends.none");
+        return t(group.active.ended ? "profiles.ends.ended" : "profiles.ends.on", { date: formatDate(end) });
       },
     },
     { id: "used-by", header: t("profiles.usedBy.column"), cell: (group) => usedByText(group.active) },

@@ -196,21 +196,29 @@ func TestApprovalEmailIdentifiesExactReviewWithoutGrantingAuthority(t *testing.T
 		{"nil", notify.KindApprovalRequest, "approval-00000000-0000-0000-0000-000000000000", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeSender{}
-			alert := notify.Alert{Kind: tc.kind, TenantID: "tenant-1", OperationID: tc.op, RequestBinding: "private-binding", Subject: "mcp:opaque"}
-			sender := email.New("unused:25", "alerts@example.test", []string{"oncall@example.test"}, email.WithSender(fake))
-			if err := sender.Notify(t.Context(), alert); err != nil {
-				t.Fatal(err)
-			}
-			_, subject, body := readNotificationMail(t, fake.Message())
-			if strings.Contains(subject, id) || strings.Contains(body, alert.RequestBinding) || strings.Contains(body, "&extra=") {
-				t.Fatal("review routing included a private or untrusted field")
-			}
-			if strings.Contains(body, "/approvals?request=") != tc.linked {
-				t.Fatal("unexpected review link state")
-			}
-			if tc.linked && (!strings.Contains(body, "/approvals?request="+id) || !strings.Contains(body, "sign in")) {
-				t.Fatal("reviewer cannot find the exact request after sign-in")
+			for _, origin := range []string{"", "https://trstctl.example.test"} {
+				fake := &fakeSender{}
+				alert := notify.Alert{Kind: tc.kind, TenantID: "tenant-1", OperationID: tc.op, RequestBinding: "private-binding", Subject: "mcp:opaque", LinkBase: origin}
+				sender := email.New("unused:25", "alerts@example.test", []string{"oncall@example.test"}, email.WithSender(fake))
+				if err := sender.Notify(t.Context(), alert); err != nil {
+					t.Fatal(err)
+				}
+				_, subject, body := readNotificationMail(t, fake.Message())
+				if strings.Contains(subject, id) || strings.Contains(body, alert.RequestBinding) || strings.Contains(body, "&extra=") {
+					t.Fatal("review routing included a private or untrusted field")
+				}
+				// Only a whole address leads anywhere from a mail. Without one, the mail names the
+				// page. The missing setting is the operator's business and shown in the console.
+				linked := tc.linked && origin != ""
+				if strings.Contains(body, "/approvals?request=") != linked {
+					t.Fatalf("origin %q: unexpected review link state in %q", origin, body)
+				}
+				if linked && !strings.Contains(body, origin+"/approvals?request="+id) {
+					t.Fatal("reviewer cannot find the exact request")
+				}
+				if tc.linked && origin == "" && (!strings.Contains(body, "open Approvals") || strings.Contains(body, "public_origin")) {
+					t.Fatalf("no words in place of the link: %q", body)
+				}
 			}
 		})
 	}

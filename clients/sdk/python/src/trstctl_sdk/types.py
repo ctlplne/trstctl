@@ -5060,6 +5060,7 @@ CertificateProfileSpec = TypedDict(
         'allowed_uri_prefixes': list[str],
         'default_owner_id': str,
         'default_validity': str,
+        'ends_at': str,
         'host_key_attestation': dict[str, Any],
         'managed_ca_id': str,
         'max_validity': str,
@@ -7639,6 +7640,24 @@ EndpointBinding = TypedDict(
     total=False,
 )
 
+EndpointBindingBatchPreview = TypedDict(
+    'EndpointBindingBatchPreview',
+    {
+        'blocked': int,
+        'items': list[dict[str, Any]],
+        'movable': int,
+    },
+    total=False,
+)
+
+EndpointBindingBatchRequest = TypedDict(
+    'EndpointBindingBatchRequest',
+    {
+        'sites': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 EndpointBindingCustody = TypedDict(
     'EndpointBindingCustody',
     {
@@ -7672,6 +7691,7 @@ EndpointBindingPreview = TypedDict(
         'approval_required': bool,
         'capability': str,
         'changes': list[str],
+        'current_key': str,
         'custody': dict[str, Any],
         'effect_free': bool,
         'existing_identity': dict[str, Any],
@@ -7679,6 +7699,7 @@ EndpointBindingPreview = TypedDict(
         'identity_name': str,
         'issuance': dict[str, Any],
         'issuer': dict[str, Any],
+        'new_key': str,
         'owner_id': str,
         'pool_identity_id': str,
         'preview_external_effects': list[str],
@@ -8979,6 +9000,7 @@ HomeAttention = TypedDict(
         'renewals_failed': int,
         'renewals_held': int,
         'revoked_served': int,
+        'rules_ending': list[dict[str, Any]],
     },
     total=False,
 )
@@ -12549,7 +12571,7 @@ NotificationChannelList = TypedDict(
     'NotificationChannelList',
     {
         'items': list[dict[str, Any]],
-        'next_cursor': str,
+        'links_work': bool,
     },
     total=False,
 )
@@ -16165,6 +16187,8 @@ Profile = TypedDict(
     {
         'active': bool,
         'created_by': str,
+        'ended': bool,
+        'ends_at': str,
         'id': str,
         'issuing_ca': str,
         'name': str,
@@ -19194,6 +19218,14 @@ SecretWorkloadInjectionMode = TypedDict(
         'name': str,
         'secret_handling': str,
         'workload_change': str,
+    },
+    total=False,
+)
+
+ServiceNowTicketCloseRequest = TypedDict(
+    'ServiceNowTicketCloseRequest',
+    {
+        'close_notes': str,
     },
     total=False,
 )

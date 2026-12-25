@@ -2379,6 +2379,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithDeploymentKEK(s.deploymentKEKAPI(d)),
 		api.WithTenantCrypto(d.TenantCrypto),
 		api.WithOwnershipAttestationCadence(d.OwnershipAttestationCadence),
+		api.WithPublicOrigin(d.PublicOrigin),
 		api.WithOwnershipLapseStopsRenewal(d.OwnershipLapseStopsRenewal),
 		api.WithAPITokenMaxLifetime(apiTokenMaxLifetime(d)),
 	}
@@ -2802,6 +2803,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	if len(d.NotificationChannels) > 0 || d.Store != nil {
 		s.channelInSettings = len(d.NotificationChannels) > 0
 		s.notifications = notify.NewDispatcher(d.NotificationChannels...)
+		s.notifications.SetPublicOrigin(d.PublicOrigin)
 		s.notifications.SetChannelTestBindings(d.notificationTestBindings)
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))

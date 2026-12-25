@@ -116,8 +116,12 @@ type Certificate struct {
 	// Lifecycle bookkeeping (S4.5). Status is one of active, superseded,
 	// revoked. ReplacesID links a rotation's successor to the credential it
 	// supersedes. The timestamps make renewal and alerting idempotent.
-	Status           string
-	ReplacesID       *string
+	Status     string
+	ReplacesID *string
+	// RetiresIDs names earlier certificates that this recording retires with its
+	// predecessor: ones signed for a host that never installed them. The event carries
+	// them, not the row, so a replay retires the same certificates.
+	RetiresIDs       []string
 	RevokedAt        *time.Time
 	RevocationReason string
 	RenewedAt        *time.Time

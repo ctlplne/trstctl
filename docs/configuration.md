@@ -1831,6 +1831,15 @@ That binding cannot authorize a control-plane ticket or response dispatch.
 The control plane never polls the CMDB directly. The legacy `env:` default
 above is for ticket dispatch and cannot activate CMDB reconciliation.
 
+To resolve a ticket that trstctl opened, run `trstctl-cli itsm servicenow tickets close <id> -f
+close.json` with `{"close_notes":"..."}`, where `<id>` is the `id` that creating the ticket
+returned. The close goes through the outbox with the idempotency key of the request, to the
+instance, table and credential that the ticket was opened with. Closing a ticket again with the
+same notes changes nothing. ServiceNow does not open a ticket by itself when a certificate nears
+its end: a notification channel does not include it. A ConnectWise target with `tickets` does:
+it opens one ticket for the alert, notes later alerts on it and closes it when the alert's
+condition clears (see the ConnectWise target below).
+
 Each binding serves the tenant it names and no other: a second tenant that
 tickets into the same instance needs its own binding. A queued ticket or incident
 closure is matched again against the current bindings when it is delivered, as the
@@ -3035,7 +3044,7 @@ The routes and what they answer:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY` | `false` | `true`: `POST /setup/claim` accepts only a request whose TCP peer is a loopback address and that carries no `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header, or the headers `X-Forwarded-Host` and `X-Forwarded-Proto`, and refuses others with `403`. A forwarded header is never believed, and the server rejects proxy requests carrying any of those headers. A same-host proxy that strips all forwarding headers has the same TCP peer as a browser on the host. Exclude `/setup/claim` from that proxy and open the setup link directly on the host. |
-| `TRSTCTL_SERVER_PUBLIC_ORIGIN` | empty | `server.public_origin`: the one origin browsers use, `scheme://host[:port]` with no path. When set, the claim, the sign-in and the reset accept only requests whose `Origin` and `Host` are exactly it, and the setup link names it. When empty over plain HTTP, those routes accept only a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which defeats DNS rebinding. Plain HTTP is itself a loopback-only development mode (`TRSTCTL_DEV_ALLOW_PLAINTEXT`). |
+| `TRSTCTL_SERVER_PUBLIC_ORIGIN` | empty | `server.public_origin`: the one origin browsers use, `scheme://host[:port]` with no path. When set, the claim, the sign-in and the reset accept only requests whose `Origin` and `Host` are exactly it, and the setup link names it. When empty over plain HTTP, those routes accept only a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which defeats DNS rebinding. Plain HTTP is itself a loopback-only development mode (`TRSTCTL_DEV_ALLOW_PLAINTEXT`). It also makes the links in mails and chat messages whole addresses; without it they name the page and what to look for, and Home and the Notifications page say so once. |
 | `TRSTCTL_SERVER_PUBLISHED_PORT` | empty | `server.published_port`: the port under which people reach the control plane when it is not the one it listens on, such as the published port of a container. Only the setup link uses it. The Compose stack sets it from `TRSTCTL_CONSOLE_PORT`. |
 
 **Tenant local sign-in policy.** Read the current setting with `trstctl-cli tenant local-signin show`. After claiming the installation, the local

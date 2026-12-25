@@ -1895,6 +1895,21 @@ func (o *Orchestrator) recordCertificateCommand(ctx context.Context, tenantID st
 	}
 	material := certificateRecordedPayload(id, in, nil, nil)
 	material.ReplacesID = replacesID
+	if earlier, current := store.AgentCSRKeyShape(in.IssuanceIdempotencyKey); eventID != "" && (earlier || current) {
+		// A retry of the same signing for a host records the same event: the certificates
+		// it retires are the ones the first try named, not whatever is unused now. Only
+		// such a signing retires any, so no other issuance pays for the lookup.
+		retained, found, err := o.log.EventByID(ctx, eventID)
+		if err != nil {
+			return store.Certificate{}, err
+		}
+		if found {
+			var prior projections.CertificateRecorded
+			if json.Unmarshal(retained.Data, &prior) == nil {
+				material.RetiresIDs = prior.RetiresIDs
+			}
+		}
+	}
 	payload, err := json.Marshal(material)
 	if err != nil {
 		return store.Certificate{}, err
@@ -2436,6 +2451,7 @@ func certificateRecordedPayload(id string, in store.Certificate, approval *store
 		IssuanceIdempotencyKey: in.IssuanceIdempotencyKey,
 		IssuanceRequestBinding: in.IssuanceRequestBinding,
 		BrokerIssuance:         in.BrokerIssuance,
+		RetiresIDs:             in.RetiresIDs,
 		KeyOrigin:              in.KeyOrigin,
 		KeyStorage:             in.KeyStorage,
 		KeyExportable:          in.KeyExportable,

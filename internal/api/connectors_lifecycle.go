@@ -283,15 +283,18 @@ type endpointBindingPreviewResponse struct {
 	ExistingIdentityVersion uint64                                  `json:"existing_identity_version,omitempty"`
 	Issuance                *store.OperationApprovalIssuanceBinding `json:"issuance"`
 	ApprovalRequired        bool                                    `json:"approval_required"`
-	Capability              string                                  `json:"capability"`
-	Ready                   bool                                    `json:"ready"`
-	EffectFree              bool                                    `json:"effect_free"`
-	RequestFingerprint      string                                  `json:"request_fingerprint"`
-	OwnerID                 string                                  `json:"owner_id"`
-	IdentityName            string                                  `json:"identity_name"`
-	ExistingIdentity        *identityResponse                       `json:"existing_identity,omitempty"`
-	ReplacedIdentity        *identityResponse                       `json:"replaced_identity,omitempty"`
-	ReplacedIdentityVersion uint64                                  `json:"replaced_identity_version,omitempty"`
+	// CurrentKey is the key the site has now, when the inventory knows it, and NewKey the key it gets.
+	CurrentKey              string            `json:"current_key,omitempty"`
+	NewKey                  string            `json:"new_key"`
+	Capability              string            `json:"capability"`
+	Ready                   bool              `json:"ready"`
+	EffectFree              bool              `json:"effect_free"`
+	RequestFingerprint      string            `json:"request_fingerprint"`
+	OwnerID                 string            `json:"owner_id"`
+	IdentityName            string            `json:"identity_name"`
+	ExistingIdentity        *identityResponse `json:"existing_identity,omitempty"`
+	ReplacedIdentity        *identityResponse `json:"replaced_identity,omitempty"`
+	ReplacedIdentityVersion uint64            `json:"replaced_identity_version,omitempty"`
 	replacementSource       store.Identity
 	Issuer                  endpointIssuerSummary        `json:"issuer"`
 	Target                  endpointBindingTargetSummary `json:"target"`
@@ -1259,6 +1262,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if err := a.requireTargetPathsAllowed(ctx, tenantID, target); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
+	if err := a.requireHostProbeForPostQuantum(ctx, tenantID, req.SubjectKeyAlgorithm, target); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
 	if err := validateEndpointBindingVerificationName(req.IdentityName, target.Config); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
@@ -1411,6 +1417,18 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 			return endpointBindingPreviewResponse{}, err
 		}
 	}
+	currentKey, newKey, keyChange := a.endpointKeyChange(ctx, tenantID, target, subjectAlgorithm)
+	changes := []string{
+		identityChange,
+		"Pin issuance and renewal to " + issuer.Name + " (" + issuer.Source + ":" + issuer.ID + ").",
+		"Bind the identity to " + target.Name + " through the " + target.Connector + " connector.",
+		"Replace the certificate and key now at this destination's paths with the new ones once the install succeeds. If the host refuses the new files, it keeps serving what it has now.",
+		"The certificate it replaces is not revoked. It stays valid at its own CA until it ends or somebody revokes it there.",
+		"Every server makes its own key. Servers that share a name each need their own destination and their own certificate.",
+	}
+	if keyChange != "" {
+		changes = append(changes[:1], append([]string{keyChange}, changes[1:]...)...)
+	}
 	agentKeygen := custody.TargetGeneratesKeyOnHost(target.Connector, target.Config)
 	custodySummary := endpointBindingCustody{
 		KeyOrigin:              "control_plane",
@@ -1443,14 +1461,8 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		Issuer:             issuer,
 		Target:             target,
 		Custody:            custodySummary,
-		Changes: []string{
-			identityChange,
-			"Pin issuance and renewal to " + issuer.Name + " (" + issuer.Source + ":" + issuer.ID + ").",
-			"Bind the identity to " + target.Name + " through the " + target.Connector + " connector.",
-			"Replace the certificate and key now at this destination's paths with the new ones once the install succeeds. If the host refuses the new files, it keeps serving what it has now.",
-			"The certificate it replaces is not revoked. It stays valid at its own CA until it ends or somebody revokes it there.",
-			"Every server makes its own key. Servers that share a name each need their own destination and their own certificate.",
-		},
+		Changes:            changes,
+		CurrentKey:         currentKey, NewKey: newKey,
 		QueuedLifecycleIntents: []string{"ca.issue", "connector.deploy"},
 		RecoverySteps: []string{
 			"Stop or disable the destination before retrying if deployment is unsafe.",
@@ -1798,6 +1810,12 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 	if err := decodeJSON(r, &raw); err != nil {
 		return endpointBindingRequest{}, errWithStatus(http.StatusBadRequest, err)
 	}
+	return parseEndpointBindingRequest(raw)
+}
+
+// parseEndpointBindingRequest checks one endpoint binding request, as a single request or as a
+// site of a batch.
+func parseEndpointBindingRequest(raw json.RawMessage) (endpointBindingRequest, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "request body must be a JSON object")

@@ -98,9 +98,15 @@ export function ChannelProblemLines() {
     retry: false,
   });
   const failing = (channels.data?.items ?? []).filter((channel) => channel.delivery_problem);
-  if (failing.length === 0) return null;
+  const linksUnknown = channels.data?.links_work === false && (channels.data.items ?? []).some((channel) => channel.configured);
+  if (failing.length === 0 && !linksUnknown) return null;
   return (
     <ul className="grid gap-2" aria-label={t("home.channel.label")}>
+      {linksUnknown ? (
+        <li className="ui-panel flex flex-wrap items-center gap-x-3 gap-y-1 border-status-warning/40 p-comfortable text-sm">
+          <span>{t("notifications.links.notSet")}</span>
+        </li>
+      ) : null}
       {failing.map((channel) => {
         const problem = channel.delivery_problem!;
         return (
@@ -123,7 +129,7 @@ export function ChannelProblemLines() {
   );
 }
 
-type AttentionLine = "ended" | "renewals" | "revoked" | "owners";
+type AttentionLine = "ended" | "renewals" | "revoked" | "owners" | "rules";
 
 /** The lines of Home that come from the server's one read of what will hurt first. A part that the reader may not read is not in the answer, and its line is left out. */
 export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
@@ -136,7 +142,7 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
   });
   const data = read.data;
   if (!data) return null;
-  const rows: Array<{ key: string; text: string; to: string }> = [];
+  const rows: Array<{ key: string; text: string; to: string; show?: string }> = [];
   if (lines.includes("ended") && data.ended_served && data.ended_served.count > 0) {
     const first = data.ended_served.first_ends_at;
     rows.push({
@@ -160,6 +166,20 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
     const key = data.ownership_lapse_stops_renewal ? "home.attention.lapsedStop" : "home.attention.lapsedAsk";
     rows.push({ key: "owners", to: "/identities?attention=lapsed", text: t(key, { owners: data.owners_lapsed ?? 0, sites: data.lapsed_sites ?? 0 }) });
   }
+  if (lines.includes("rules") && data.rules_ending && data.rules_ending.length > 0) {
+    const rules = data.rules_ending;
+    rows.push({
+      key: "rules",
+      to: "/profiles",
+      show: t("home.attention.rulesShow"),
+      text: t("home.attention.rulesEnding", {
+        count: rules.length,
+        names: rules[0].name,
+        date: formatDate(rules[0].ends_at),
+        sites: rules.reduce((total, rule) => total + rule.identities, 0),
+      }),
+    });
+  }
   if (rows.length === 0) return null;
   return (
     <ul className="grid gap-2" aria-label={t("home.attention.label")}>
@@ -167,7 +187,7 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
         <li key={row.key} className="ui-panel flex flex-wrap items-center gap-x-3 gap-y-1 border-status-warning/40 p-comfortable text-sm">
           <span>{row.text}</span>
           <Link to={row.to} className="font-semibold text-brand-accent underline">
-            {t("home.attention.show")}
+            {row.show ?? t("home.attention.show")}
           </Link>
         </li>
       ))}

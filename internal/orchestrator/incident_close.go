@@ -30,7 +30,9 @@ var ErrIncidentAlreadyClosed = errors.New("orchestrator: the incident is already
 
 // ServiceNowCloseRequest is metadata and references only, like ticket creation.
 type ServiceNowCloseRequest struct {
-	IncidentID           string   `json:"incident_id"`
+	IncidentID string `json:"incident_id,omitempty"`
+	// TicketID names a ticket that trstctl opened on request, in place of an incident.
+	TicketID             string   `json:"ticket_id,omitempty"`
 	InstanceURL          string   `json:"instance_url"`
 	Table                string   `json:"table"`
 	TokenRef             string   `json:"token_ref"`

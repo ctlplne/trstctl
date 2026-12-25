@@ -273,6 +273,12 @@ func WithCALeafValidity(d time.Duration) Option {
 
 // WithOwnershipAttestationCadence keeps the owner read model and the lifecycle
 // admission wall on the same clock. A non-positive value uses the core default.
+// WithPublicOrigin tells the API the address people reach the console at (server.public_origin),
+// so the pages can say whether the links in mails and chat messages lead anywhere.
+func WithPublicOrigin(origin string) Option {
+	return func(c *config) { c.consoleOrigin = strings.TrimSpace(origin) }
+}
+
 func WithOwnershipAttestationCadence(d time.Duration) Option {
 	return func(c *config) { c.ownershipAttestationCadence = d }
 }

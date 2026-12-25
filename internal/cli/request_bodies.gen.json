@@ -6130,6 +6130,17 @@
    }
   ]
  },
+ "POST /api/v1/itsm/servicenow/tickets/{id}/close": {
+  "schema": "ServiceNowTicketCloseRequest",
+  "fields": [
+   {
+    "name": "close_notes",
+    "type": "string",
+    "required": true,
+    "description": "What to write on the ticket when it is resolved"
+   }
+  ]
+ },
  "POST /api/v1/kmip/clients": {
   "schema": "KMIPClientRegisterRequest",
   "fields": [
@@ -6288,6 +6299,17 @@
    {
     "name": "target_id",
     "type": "string (uuid)"
+   }
+  ]
+ },
+ "POST /api/v1/lifecycle/endpoint-bindings/batch-preview": {
+  "schema": "EndpointBindingBatchRequest",
+  "fields": [
+   {
+    "name": "sites",
+    "type": "array of EndpointBindingPlanRequest",
+    "required": true,
+    "description": "One endpoint binding request for each site, 1 to 100"
    }
   ]
  },
@@ -7363,7 +7385,8 @@
   "fields": [
    {
     "name": "application_id",
-    "type": "string"
+    "type": "string",
+    "description": "The application this owner answers for"
    },
    {
     "name": "business_unit",
@@ -7375,7 +7398,8 @@
    },
    {
     "name": "environment",
-    "type": "string"
+    "type": "string",
+    "description": "The environment this owner answers for, such as production"
    },
    {
     "name": "escalation_chain",
@@ -8040,6 +8064,11 @@
       "name": "default_validity",
       "type": "string",
       "description": "Lifetime of a certificate when the request names none, as a duration such as 8760h"
+     },
+     {
+      "name": "ends_at",
+      "type": "string (date-time)",
+      "description": "When the rule stops"
      },
      {
       "name": "host_key_attestation",
@@ -11882,7 +11911,8 @@
   "fields": [
    {
     "name": "application_id",
-    "type": "string"
+    "type": "string",
+    "description": "The application this owner answers for"
    },
    {
     "name": "business_unit",
@@ -11894,7 +11924,8 @@
    },
    {
     "name": "environment",
-    "type": "string"
+    "type": "string",
+    "description": "The environment this owner answers for, such as production"
    },
    {
     "name": "escalation_chain",

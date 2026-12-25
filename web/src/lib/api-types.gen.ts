@@ -3624,6 +3624,7 @@ export interface CertificateProfileSpec {
   allowed_uri_prefixes?: string[];
   default_owner_id?: string;
   default_validity?: string;
+  ends_at?: string;
   host_key_attestation?: HostKeyAttestationPolicy;
   managed_ca_id?: string;
   max_validity?: string;
@@ -5521,6 +5522,16 @@ export interface EndpointBinding {
   target: DeploymentTarget;
 }
 
+export interface EndpointBindingBatchPreview {
+  blocked: number;
+  items: { agent_id?: string; agent_name?: string; cert_path?: string; current_key?: string; identity_name?: string; index: number; key_path?: string; key_type_changes?: boolean; movable: boolean; new_key?: string; preview?: EndpointBindingPreview; reason?: string }[];
+  movable: number;
+}
+
+export interface EndpointBindingBatchRequest {
+  sites: EndpointBindingPlanRequest[];
+}
+
 export interface EndpointBindingCustody {
   detail: string;
   key_origin: string;
@@ -5544,6 +5555,7 @@ export interface EndpointBindingPreview {
   approval_required: boolean;
   capability: string;
   changes: string[];
+  current_key?: string;
   custody: EndpointBindingCustody;
   effect_free: boolean;
   existing_identity?: Identity;
@@ -5551,6 +5563,7 @@ export interface EndpointBindingPreview {
   identity_name: string;
   issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number };
   issuer: EndpointIssuer;
+  new_key?: string;
   owner_id: string;
   pool_identity_id?: string;
   preview_external_effects: string[];
@@ -6495,6 +6508,7 @@ export interface HomeAttention {
   renewals_failed?: number;
   renewals_held?: number;
   revoked_served?: number;
+  rules_ending?: { ends_at: string; identities: number; name: string }[];
 }
 
 export interface HomeCount {
@@ -9105,7 +9119,7 @@ export interface NotificationChannel {
 
 export interface NotificationChannelList {
   items: NotificationChannel[];
-  next_cursor?: string;
+  links_work: boolean;
 }
 
 export interface NotificationChannelRequest {
@@ -11653,6 +11667,8 @@ export interface Problem {
 export interface Profile {
   active?: boolean;
   created_by?: string;
+  ended?: boolean;
+  ends_at?: string;
   id: string;
   issuing_ca?: string;
   name: string;
@@ -13850,6 +13866,10 @@ export interface SecretWorkloadInjectionMode {
   name: string;
   secret_handling: string;
   workload_change: string;
+}
+
+export interface ServiceNowTicketCloseRequest {
+  close_notes: string;
 }
 
 export interface ServiceNowTicketRequest {

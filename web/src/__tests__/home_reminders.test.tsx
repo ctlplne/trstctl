@@ -162,4 +162,14 @@ describe("what Home says about hosts", () => {
     show(<AttentionLines lines={["owners"]} />);
     expect(await screen.findByText(/It stands for 2 sites, which still renew\. A person is asked every week to confirm\./)).toBeInTheDocument();
   });
+
+  it("warns of a certificate rule that ends soon, with the identities that follow it", async () => {
+    apiMock.homeAttention.mockResolvedValue({
+      ownership_lapse_stops_renewal: false,
+      rules_ending: [{ name: "legacy-2048", ends_at: "2030-01-05T00:00:00Z", identities: 3 }],
+    });
+    show(<AttentionLines lines={["rules"]} />);
+    expect(await screen.findByText(/Rule legacy-2048 ends on Jan 5, 2030, within 14 days\. 3 identities follow it/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Show the rules" })).toHaveAttribute("href", "/profiles");
+  });
 });

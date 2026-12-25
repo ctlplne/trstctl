@@ -247,13 +247,18 @@ type Alert struct {
 	RotationRunID          string     `json:"rotation_run_id,omitempty"`
 	// SessionID and RecordingPath name a privileged session and the console
 	// page that opens its recording (A275).
-	SessionID            string           `json:"session_id,omitempty"`
-	RecordingPath        string           `json:"recording_path,omitempty"`
-	FinalReceived        *bool            `json:"final_received,omitempty"`
-	RenewalJobID         int64            `json:"renewal_job_id,omitempty"`
-	RenewalAttempt       int              `json:"renewal_attempt,omitempty"`
-	Subject              string           `json:"subject,omitempty"`
-	Serial               string           `json:"serial,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	RecordingPath  string `json:"recording_path,omitempty"`
+	FinalReceived  *bool  `json:"final_received,omitempty"`
+	RenewalJobID   int64  `json:"renewal_job_id,omitempty"`
+	RenewalAttempt int    `json:"renewal_attempt,omitempty"`
+	Subject        string `json:"subject,omitempty"`
+	Serial         string `json:"serial,omitempty"`
+	// Place is where the certificate is deployed, when trstctl knows.
+	Place string `json:"place,omitempty"`
+	// LinkBase is the public address of the console, set by the dispatcher for one
+	// delivery. It is never stored or sent on.
+	LinkBase             string           `json:"-"`
 	NotAfter             time.Time        `json:"not_after,omitempty"`
 	Detail               string           `json:"detail,omitempty"`
 	Severity             string           `json:"severity,omitempty"`

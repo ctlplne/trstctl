@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -121,6 +122,39 @@ func (a *API) createServiceNowTicket(w http.ResponseWriter, r *http.Request) {
 			AllowPrivateEndpoint: req.AllowPrivateEndpoint,
 			PrivateEgressCIDRs:   append([]string(nil), binding.PrivateEgressCIDRs...),
 		})
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusAccepted, toITSMTicketResponse(queued), nil
+	})
+}
+
+type serviceNowTicketCloseRequest struct {
+	CloseNotes string `json:"close_notes"`
+}
+
+//trstctl:mutation
+func (a *API) closeServiceNowTicket(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req serviceNowTicketCloseRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		req.CloseNotes = strings.TrimSpace(req.CloseNotes)
+		if req.CloseNotes == "" || len(req.CloseNotes) > 1000 {
+			return 0, nil, errStatus(http.StatusBadRequest, "close_notes is required (at most 1000 characters)")
+		}
+		if a.orch == nil {
+			return 0, nil, errStatus(http.StatusServiceUnavailable, "ServiceNow ITSM integration is not configured")
+		}
+		queued, err := a.orch.CloseServiceNowTicket(ctx, tenantID, r.PathValue("id"), req.CloseNotes)
+		if errors.Is(err, orchestrator.ErrTicketNotOpenedHere) {
+			return 0, nil, errStatus(http.StatusNotFound, "no ServiceNow ticket was opened from trstctl with this id; use the id that creating the ticket returned")
+		}
+		if errors.Is(err, orchestrator.ErrTicketCloseConflict) {
+			return 0, nil, errStatus(http.StatusConflict, "this ticket is already being closed with other notes")
+		}
 		if err != nil {
 			return 0, nil, err
 		}

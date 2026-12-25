@@ -284,6 +284,8 @@ func HostRefusalAdvice(text string) string {
 		return "Add the directory of the target's certificate and key files to allowed_roots in the host profile of the agent, check that no part of the path is a symlink and that the agent may write there, then retry the renewal of the identity."
 	case strings.HasSuffix(text, RenewInstallRefusedMaterial):
 		return "Read the agent's log for the reason, correct it on the host, then retry the renewal of the identity."
+	case strings.HasSuffix(text, RenewRefusedNoPQCProbe):
+		return "Set tls_probe_openssl in the host profile of the agent to the absolute path of an OpenSSL that supports ML-DSA (the path itself, not a symbolic link), restart the agent, then retry the renewal of the identity."
 	}
 	return ""
 }

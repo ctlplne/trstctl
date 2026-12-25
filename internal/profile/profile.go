@@ -89,6 +89,19 @@ type CertificateProfile struct {
 	// DefaultOwnerID is the team that answers for the certificates this profile issues to
 	// clients that enroll by themselves. It applies when nothing else names an owner.
 	DefaultOwnerID string `json:"default_owner_id,omitempty"`
+	// EndsAt is when the rule stops: from then on it issues nothing. Empty means it stands
+	// until somebody changes it. An exception that allows one weak key for a while sets it.
+	EndsAt *time.Time `json:"ends_at,omitempty"`
+}
+
+// EndedAt reports whether the rule has ended at the given time.
+func (p CertificateProfile) EndedAt(now time.Time) bool {
+	return p.EndsAt != nil && !now.Before(*p.EndsAt)
+}
+
+// EndsWithin reports whether the rule ends in the window that starts now, and has not ended.
+func (p CertificateProfile) EndsWithin(now time.Time, window time.Duration) bool {
+	return p.EndsAt != nil && !p.EndedAt(now) && p.EndsAt.Sub(now) <= window
 }
 
 // DefaultEKUs are the extended key usages a profile that lists none allows:
@@ -281,6 +294,9 @@ func (p CertificateProfile) ValidateDefinition() error {
 	}
 	if p.MinRSABits < 0 || p.MinECDSABits < 0 {
 		return fmt.Errorf("%s: min_rsa_bits and min_ecdsa_bits must not be negative", id)
+	}
+	if p.EndsAt != nil && p.EndsAt.IsZero() {
+		return fmt.Errorf("%s: ends_at must be a date", id)
 	}
 	if err := p.validateDefaultValidity(id); err != nil {
 		return err
@@ -479,6 +495,8 @@ type Request struct {
 	EmailAddresses []string      // SAN rfc822Names
 	URIs           []string      // SAN uniformResourceIdentifiers
 	Protocol       string        // "api" | "acme" | "est" | "scep" | "cmp" | ...
+	// Now is the time the request is judged at; zero means the present.
+	Now time.Time
 }
 
 // DefaultLifetime is the lifetime of a certificate when neither the request nor
@@ -618,6 +636,14 @@ func refuse(identifier bool, format string, args ...any) error {
 // construction, never "best effort".
 func (p CertificateProfile) Validate(r Request) error {
 	id := p.label()
+
+	now := r.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if p.EndedAt(now) {
+		return refuse(false, "%s ended on %s and issues nothing now. Ask for a new rule, or have its end date moved", id, p.EndsAt.UTC().Format("2006-01-02"))
+	}
 
 	if err := p.ValidateRequestMetadata(r); err != nil {
 		return err

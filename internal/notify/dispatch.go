@@ -302,6 +302,7 @@ type DeliveryReceiptLedger interface {
 // failing channel does not suppress the others; a returned error tells the outbox to
 // retry (at-least-once).
 type Dispatcher struct {
+	linkBase      string
 	expiryOwners  *ExpiryOwners
 	channels      []Notifier
 	resolver      PolicyResolver
@@ -320,6 +321,9 @@ func NewDispatcher(channels ...Notifier) *Dispatcher {
 
 // Register adds a channel.
 func (d *Dispatcher) Register(n Notifier) { d.channels = append(d.channels, n) }
+
+// SetPublicOrigin gives the messages the address of the console, so that their links lead there.
+func (d *Dispatcher) SetPublicOrigin(origin string) { d.linkBase = strings.TrimRight(origin, "/") }
 
 // SetPolicyResolver installs the tenant-scoped routing-policy resolver.
 func (d *Dispatcher) SetPolicyResolver(r PolicyResolver) { d.resolver = r }
@@ -408,6 +412,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	// MSP-1: a white-labeled tenant's notifications say "Powered by trstctl".
 	// The line comes from the tenant's brand, never from the payload.
 	alert.PoweredBy = branding.PoweredByLine(ctx, alert.TenantID)
+	alert.LinkBase = d.linkBase
 	// The failed host job is shown as the tenant's own number, whichever shape
 	// the retained alert was written in (C0543).
 	alert = alert.ForTenant(alert.TenantID).WithoutUnassignedContacts()
@@ -1052,6 +1057,9 @@ func FormatMessage(a Alert) string {
 	if a.Subject != "" {
 		b.WriteString(": " + a.Subject)
 	}
+	if a.Place != "" {
+		b.WriteString(" at " + flattenText(a.Place))
+	}
 	if a.Serial != "" {
 		b.WriteString(" [serial " + a.Serial + "]")
 	}
@@ -1093,7 +1101,28 @@ func FormatMessage(a Alert) string {
 	if a.RecordingPath != "" {
 		b.WriteString(" — recording: " + a.RecordingPath)
 	}
+	if a.Kind == KindCertificateExpiry {
+		if link := CertificateLink(a); link != "" {
+			b.WriteString(" — " + link)
+		}
+	}
 	return b.String()
+}
+
+// CertificateLink says where a person finds the certificate of an alert in the console: the
+// whole address when the installation knows its public address, otherwise the page and what
+// to look for in words, because a path alone leads nowhere from a mail or a chat.
+func CertificateLink(a Alert) string {
+	if a.CertificateID == "" {
+		return ""
+	}
+	if a.LinkBase != "" {
+		return "open " + a.LinkBase + "/certificates/" + a.CertificateID
+	}
+	if a.Serial != "" {
+		return "in the console, open Certificates and search for serial number " + a.Serial
+	}
+	return "in the console, open Certificates and search for its name"
 }
 
 func ownerLabel(a Alert) string {

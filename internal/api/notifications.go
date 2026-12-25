@@ -128,6 +128,9 @@ type notificationChannelProblem struct {
 
 type notificationChannelList struct {
 	Items []notificationChannelResponse `json:"items"`
+	// LinksWork says whether the installation knows its public address, so that the links in
+	// mails and chat messages are whole addresses. Without it they name the page in words.
+	LinksWork bool `json:"links_work"`
 }
 
 type notificationChannelRequest struct {
@@ -242,7 +245,7 @@ func (a *API) listNotificationChannels(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, notificationChannelList{Items: items})
+	a.writeJSON(w, http.StatusOK, notificationChannelList{Items: items, LinksWork: a.consoleOrigin != ""})
 }
 
 func (a *API) getNotificationChannel(w http.ResponseWriter, r *http.Request) {

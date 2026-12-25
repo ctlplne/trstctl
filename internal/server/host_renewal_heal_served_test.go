@@ -512,6 +512,56 @@ func TestServedRenewalRetryReplacesAJobWhoseCertificateWasSigned(t *testing.T) {
 	host.reload = regularHostCommand(t, "/usr/bin/true")
 	host.startRenewal("retry-after-the-repair")
 	host.healed("retry after the repair", fingerprint)
+
+	// The certificate that the refused attempt signed was never installed. Only the
+	// one in service stays in stock.
+	var active int
+	if err := host.store.WithTenant(t.Context(), host.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT count(*) FROM certificates
+			WHERE tenant_id = $1 AND status = 'active' AND issuance_idempotency_key LIKE 'agentcsr:%'`, host.tenant).Scan(&active)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if active != 1 {
+		t.Fatalf("%d certificates signed for the site are active, want the one in service", active)
+	}
+}
+
+// A site that leaves service while its host never installed the certificate signed for it
+// keeps no unused certificate in stock: no renewal will follow to retire it.
+func TestServedClosedSiteRetiresTheCertificateNoHostInstalled(t *testing.T) {
+	host := newHealingHost(t, "heal-closed.test", "720h", nil)
+	fingerprint := host.issueFirst()
+	host.reload = regularHostCommand(t, "/usr/bin/false")
+	host.startRenewal("refused-before-closing")
+	host.pass("service refuses it")
+	active := func() []string {
+		t.Helper()
+		var out []string
+		if err := host.store.WithTenant(t.Context(), host.tenant, func(tx pgx.Tx) error {
+			rows, err := tx.Query(t.Context(), `SELECT fingerprint FROM certificates
+				WHERE tenant_id = $1 AND status = 'active' AND issuance_idempotency_key LIKE 'agentcsr:%'`, host.tenant)
+			if err != nil {
+				return err
+			}
+			out, err = pgx.CollectRows(rows, pgx.RowTo[string])
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// Signing superseded the served certificate in the inventory, so the only active one
+	// is the one that no host has.
+	if got := active(); len(got) != 1 || got[0] == fingerprint {
+		t.Fatalf("after the refusal the active certificates are %v, want only the unused one", got)
+	}
+	if err := host.srv.orch.Transition(t.Context(), host.tenant, host.identityID, orchestrator.StateRevoked, "superseded"); err != nil {
+		t.Fatal(err)
+	}
+	if got := active(); len(got) != 0 {
+		t.Fatalf("after the site closed %v are still active, want none", got)
+	}
 }
 
 // A host renewal that ended before it changed anything on its host leaves the

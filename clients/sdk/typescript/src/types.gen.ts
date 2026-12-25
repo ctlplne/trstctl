@@ -7413,6 +7413,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/itsm/servicenow/tickets/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve a ServiceNow ticket that trstctl opened, through the outbox */
+        post: operations["closeServiceNowTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kmip/clients": {
         parameters: {
             query?: never;
@@ -7630,6 +7647,23 @@ export interface paths {
         put?: never;
         /** Create a preview-bound automated enrollment-to-endpoint binding */
         post: operations["createEndpointBinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/endpoint-bindings/batch-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review up to 100 endpoint bindings at once: for each site its agent, paths, current and new key, or why it cannot be moved */
+        post: operations["previewEndpointBindingBatch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18775,6 +18809,11 @@ export interface components {
             default_owner_id?: string;
             /** @description Lifetime of a certificate when the request names none, as a duration such as 8760h. Empty keeps 30 days, or max_validity when that is shorter. It must not exceed max_validity. */
             default_validity?: string;
+            /**
+             * Format: date-time
+             * @description When the rule stops. From then on it issues nothing and says so with this date. Empty means it stands until somebody changes it. Setting or lengthening it needs the same approval as any other change of the rule. Renewal plans and Home warn 14 days before it ends, with the identities that follow the rule.
+             */
+            ends_at?: string;
             host_key_attestation?: components["schemas"]["HostKeyAttestationPolicy"];
             /**
              * Format: uuid
@@ -21690,6 +21729,32 @@ export interface components {
             replaced_identity_id?: string;
             target: components["schemas"]["DeploymentTarget"];
         };
+        EndpointBindingBatchPreview: {
+            blocked: number;
+            items: {
+                agent_id?: string;
+                agent_name?: string;
+                cert_path?: string;
+                /** @description The key the site has now, when the inventory knows it. */
+                current_key?: string;
+                identity_name?: string;
+                index: number;
+                key_path?: string;
+                /** @description True when the new key is of another type than the current one. */
+                key_type_changes?: boolean;
+                movable: boolean;
+                /** @description The key the site gets. */
+                new_key?: string;
+                preview?: components["schemas"]["EndpointBindingPreview"];
+                /** @description Why the site cannot be moved, when movable is false. */
+                reason?: string;
+            }[];
+            movable: number;
+        };
+        EndpointBindingBatchRequest: {
+            /** @description One endpoint binding request for each site, 1 to 100. Each is reviewed exactly like a single preview. */
+            sites: components["schemas"]["EndpointBindingPlanRequest"][];
+        };
         EndpointBindingCustody: {
             detail: string;
             key_origin: string;
@@ -21723,6 +21788,8 @@ export interface components {
             approval_required: boolean;
             capability: string;
             changes: string[];
+            /** @description The key the site has now, such as RSA 2048, when the inventory holds the certificate that the destination serves. */
+            current_key?: string;
             custody: components["schemas"]["EndpointBindingCustody"];
             effect_free: boolean;
             existing_identity?: components["schemas"]["Identity"];
@@ -21738,6 +21805,8 @@ export interface components {
                 requested_ttl_seconds: number;
             };
             issuer: components["schemas"]["EndpointIssuer"];
+            /** @description The key the site gets, such as ECDSA P-256. When its type differs from current_key, the changes say so. */
+            new_key?: string;
             /** Format: uuid */
             owner_id: string;
             /** Format: uuid */
@@ -22888,6 +22957,13 @@ export interface components {
             renewals_held?: number;
             /** @description Sites that still serve a revoked certificate that needs replacing. */
             revoked_served?: number;
+            /** @description Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules. */
+            rules_ending?: {
+                /** Format: date-time */
+                ends_at: string;
+                identities: number;
+                name: string;
+            }[];
         };
         HomeCount: {
             count: number;
@@ -26402,7 +26478,8 @@ export interface components {
         };
         NotificationChannelList: {
             items: components["schemas"]["NotificationChannel"][];
-            next_cursor?: string;
+            /** @description True when the installation knows its public address (server.public_origin), so links in mails and chat messages are whole addresses. When false they name the page and what to look for in words. */
+            links_work: boolean;
         };
         NotificationChannelRequest: {
             /**
@@ -26989,9 +27066,11 @@ export interface components {
             total: number;
         };
         OwnerRequest: {
+            /** @description The application this owner answers for. Needed, with environment, before the owner can be confirmed with owners attest. */
             application_id?: string;
             business_unit?: string;
             email?: string;
+            /** @description The environment this owner answers for, such as production. Needed, with application_id, before the owner can be confirmed with owners attest. */
             environment?: string;
             escalation_chain?: string[];
             /** @enum {string} */
@@ -29694,6 +29773,13 @@ export interface components {
         Profile: {
             active?: boolean;
             created_by?: string;
+            /** @description True when the active rule has reached its end date and issues nothing. */
+            ended?: boolean;
+            /**
+             * Format: date-time
+             * @description When the rule stops, from its spec.
+             */
+            ends_at?: string;
             /** Format: uuid */
             id: string;
             /** @description Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it. */
@@ -32664,6 +32750,10 @@ export interface components {
             name: string;
             secret_handling: string;
             workload_change: string;
+        };
+        ServiceNowTicketCloseRequest: {
+            /** @description What to write on the ticket when it is resolved. The instance, table and credential are those the ticket was opened with. */
+            close_notes: string;
         };
         ServiceNowTicketRequest: {
             allow_private_endpoint?: boolean;
@@ -56002,6 +56092,54 @@ export interface operations {
             };
         };
     };
+    closeServiceNowTicket: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description ticket id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceNowTicketCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ITSMTicket"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listKMIPClients: {
         parameters: {
             query?: never;
@@ -56591,6 +56729,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EndpointBinding"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewEndpointBindingBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndpointBindingBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndpointBindingBatchPreview"];
                 };
             };
             /** @description client error */

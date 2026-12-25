@@ -36,6 +36,10 @@ type profileResponse struct {
 	Active    bool            `json:"active"`
 	CreatedBy string          `json:"created_by"`
 	Spec      json.RawMessage `json:"spec"`
+	// EndsAt and Ended say when the rule stops and whether it already has. They are read from
+	// the spec, so the list shows them without opening the rule.
+	EndsAt *time.Time `json:"ends_at,omitempty"`
+	Ended  bool       `json:"ended,omitempty"`
 	// UsedBy and IssuingCA are filled in the list for the active version only.
 	UsedBy    []profileUse `json:"used_by,omitempty"`
 	IssuingCA string       `json:"issuing_ca,omitempty"`
@@ -67,7 +71,13 @@ type profileRestoreRequest struct {
 }
 
 func toProfileResponse(r store.ProfileRecord) profileResponse {
-	return profileResponse{ID: r.ID, Name: r.Name, Version: r.Version, Active: r.Active, CreatedBy: r.CreatedBy, Spec: r.Spec}
+	out := profileResponse{ID: r.ID, Name: r.Name, Version: r.Version, Active: r.Active, CreatedBy: r.CreatedBy, Spec: r.Spec}
+	var spec profile.CertificateProfile
+	if json.Unmarshal(r.Spec, &spec) == nil && spec.EndsAt != nil {
+		out.EndsAt = spec.EndsAt
+		out.Ended = r.Active && spec.EndedAt(time.Now())
+	}
+	return out
 }
 
 //trstctl:mutation

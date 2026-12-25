@@ -558,6 +558,7 @@ function DashboardOverview() {
       <AttentionLines lines={["revoked"]} />
       <ChannelProblemLines />
       <AttentionLines lines={["owners"]} />
+      <AttentionLines lines={["rules"]} />
       <WarningsReminder />
 
       {showOnboarding && (

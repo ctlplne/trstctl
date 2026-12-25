@@ -3,11 +3,17 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"sort"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/profile"
 )
+
+// ruleEndWarning is how long before a certificate rule ends that Home and the renewal plan say so.
+const ruleEndWarning = 14 * 24 * time.Hour
 
 func (a *API) homeRoutes() []route {
 	return []route{
@@ -29,9 +35,47 @@ type homeAttentionResponse struct {
 	RevokedServed  *int               `json:"revoked_served,omitempty"`
 	OwnersLapsed   *int               `json:"owners_lapsed,omitempty"`
 	LapsedSites    *int               `json:"lapsed_sites,omitempty"`
+	// RulesEnding lists the certificate rules that end within two weeks, with the identities that
+	// follow each. Left out when the reader may not read rules.
+	RulesEnding []homeRuleEnding `json:"rules_ending,omitempty"`
 	// OwnershipLapseStopsRenewal says which of the two happens to the sites of a lapsed owner
 	// record: nothing of theirs is renewed, or they renew and a person is asked again.
 	OwnershipLapseStopsRenewal bool `json:"ownership_lapse_stops_renewal"`
+}
+
+type homeRuleEnding struct {
+	Name       string    `json:"name"`
+	EndsAt     time.Time `json:"ends_at"`
+	Identities int       `json:"identities"`
+}
+
+// rulesEnding lists the active certificate rules that end within the warning window, the
+// soonest first, with how many identities in service name each.
+func (a *API) rulesEnding(r *http.Request, tenantID string, now time.Time) ([]homeRuleEnding, error) {
+	records, err := a.store.ListProfiles(r.Context(), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []homeRuleEnding
+	for _, rec := range records {
+		var spec profile.CertificateProfile
+		if json.Unmarshal(rec.Spec, &spec) != nil || !spec.EndsWithin(now, ruleEndWarning) {
+			continue
+		}
+		out = append(out, homeRuleEnding{Name: rec.Name, EndsAt: spec.EndsAt.UTC()})
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	following, err := a.store.IdentitiesFollowingProfiles(r.Context(), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Identities = following[out[i].Name]
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].EndsAt.Before(out[j].EndsAt) })
+	return out, nil
 }
 
 func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +108,12 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 	}
 	if withOwners {
 		out.OwnersLapsed, out.LapsedSites = &counts.OwnersLapsed, &counts.LapsedSites
+	}
+	if a.approvalPermissionAuthorized(r, principal, tenantID, authz.ProfilesRead) {
+		if out.RulesEnding, err = a.rulesEnding(r, tenantID, time.Now().UTC()); err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	a.writeJSON(w, http.StatusOK, out)
 }

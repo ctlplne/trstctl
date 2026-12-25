@@ -30,8 +30,10 @@ func (d *issuanceDispatcher) handleServiceNowClose(ctx context.Context, m orches
 	if err := json.Unmarshal(m.Payload, &p); err != nil {
 		return orchestrator.DefiniteNoEffect(fmt.Errorf("server: decode ServiceNow close payload: %w", err))
 	}
-	if p.IncidentID == "" || p.CorrelationID != orchestrator.IncidentCorrelationID(p.IncidentID) || p.CloseNotes == "" {
-		return orchestrator.DefiniteNoEffect(errors.New("server: the ServiceNow close names no incident correlation"))
+	incident := p.IncidentID != "" && p.CorrelationID == orchestrator.IncidentCorrelationID(p.IncidentID)
+	ticket := p.IncidentID == "" && p.TicketID != "" && p.CorrelationID != ""
+	if !(incident || ticket) || p.CloseNotes == "" {
+		return orchestrator.DefiniteNoEffect(errors.New("server: the ServiceNow close names no incident or ticket correlation"))
 	}
 	table, ok := orchestrator.NormalizeServiceNowTable(p.Table)
 	if !ok {

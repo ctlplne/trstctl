@@ -590,6 +590,11 @@ export function Notifications() {
         }
       />
       <OwnerRoleRequests />
+      {channelQuery.data && channelQuery.data.links_work === false && channels.some((channel) => channel.configured) ? (
+        <p className="ui-panel border-status-warning/40 p-comfortable text-sm" role="note">
+          {t("notifications.links.notSet")}
+        </p>
+      ) : null}
 
       {fromMail && !selectedDetail ? (
         reference && detailQuery.loading ? (
