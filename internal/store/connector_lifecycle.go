@@ -665,7 +665,8 @@ func (s *Store) HasConnectorDeliveryHistoryForIdentity(ctx context.Context, tena
 //
 // A host renewal that ended before it changed anything on its host is not such
 // a deployment: the host still serves the certificate it served. The scheduler
-// may start the next one itself, until several in a row have ended that way.
+// starts the next one itself, however many ended that way, and waits longer
+// after each (failedRenewalWait).
 func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Context, tenantID, identityID string) (bool, error) {
 	var blocked bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -686,7 +687,8 @@ func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Co
 		), failures AS (
 		  SELECT failed.status = 'failed' AND EXISTS (SELECT 1 FROM outbox job
 		           WHERE job.tenant_id = failed.tenant_id AND job.id = failed.outbox_id
-		             AND job.destination = 'endpoint.renew' AND job.last_error = ANY($3::text[])) AS host_unchanged
+		             AND job.destination = 'endpoint.renew'
+		             AND (job.last_error = ANY($3::text[]) OR job.status = 'cancelled')) AS host_unchanged
 		    FROM connector_delivery_receipts failed
 		    LEFT JOIN proved ON true
 		    WHERE failed.tenant_id = $1 AND failed.identity_id = $2
@@ -698,10 +700,9 @@ func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Co
 		        OR (coalesce(failed.latest_event_sequence, 0) > 0 AND proved.sequence = 0)
 		        OR (coalesce(failed.latest_event_sequence, 0) = 0 AND proved.sequence = 0
 		          AND failed.updated_at >= proved.at))
-		) SELECT coalesce(bool_or(NOT host_unchanged), false) OR count(*) >= $4 FROM failures`,
+		) SELECT coalesce(bool_or(NOT host_unchanged), false) FROM failures`,
 			tenantID, identityID,
-			[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired, OutboxLastErrorHostRefused},
-			unattendedHostRenewalRestarts).Scan(&blocked)
+			[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired, OutboxLastErrorHostRefused}).Scan(&blocked)
 	})
 	return blocked, err
 }

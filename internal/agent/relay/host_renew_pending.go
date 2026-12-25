@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/fsatomic"
@@ -51,6 +53,10 @@ func (s *HostRollbackStore) hostRenewAAD(connectorName, targetID string) []byte 
 	return []byte("trstctl.host.renew.v1\x00" + s.tenantID + "\x00" + connectorName + "\x00" + targetID)
 }
 
+// errHostRenewUndecodable marks a record whose bytes were read, with a sealing key that was
+// read, and that do not open or decode. Any other failure to load a record is a passing fault.
+var errHostRenewUndecodable = errors.New("relay: pending host renewal cannot be decoded")
+
 func (s *HostRollbackStore) loadHostRenew(connectorName, targetID string) (*hostRenewPending, error) {
 	ciphertext, err := secretfile.Load(s.hostRenewPath(connectorName, targetID))
 	if err != nil {
@@ -58,21 +64,24 @@ func (s *HostRollbackStore) loadHostRenew(connectorName, targetID string) (*host
 	}
 	defer secret.Wipe(ciphertext)
 	var plaintext []byte
+	var openErr error
 	if err := s.withKey(func(key []byte) error {
-		var openErr error
 		plaintext, openErr = trstcrypto.AESGCMOpen(key, ciphertext, s.hostRenewAAD(connectorName, targetID))
-		return openErr
+		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("relay: open pending host renewal: %w", err)
+		return nil, err
+	}
+	if openErr != nil {
+		return nil, fmt.Errorf("%w: open: %v", errHostRenewUndecodable, openErr)
 	}
 	defer secret.Wipe(plaintext)
 	var pending hostRenewPending
 	if err := json.Unmarshal(plaintext, &pending); err != nil {
-		return nil, fmt.Errorf("relay: decode pending host renewal: %w", err)
+		return nil, fmt.Errorf("%w: %v", errHostRenewUndecodable, err)
 	}
 	if pending.JobID <= 0 || len(pending.Binding) != 64 || len(pending.CSRDER) == 0 || len(pending.KeyPEM) == 0 {
 		wipeHostRenewPending(&pending)
-		return nil, ErrHostRollbackStateMismatch
+		return nil, fmt.Errorf("%w: %v", errHostRenewUndecodable, ErrHostRollbackStateMismatch)
 	}
 	return &pending, nil
 }
@@ -332,3 +341,94 @@ func (s *HostRollbackStore) ReleaseRetiredHostRenewPending(connectorName, target
 // syncHostRenewDirectory makes a pending record's create, replace or removal
 // durable (a no-op on Windows; the record file is flushed before its rename).
 func syncHostRenewDirectory(root string) error { return fsatomic.SyncDirectory(root) }
+
+// hostRenewSlotStaleAfter is how long a key that no certificate was signed for keeps
+// the target's slot against another job. Any job that could resume it has been
+// claimed again long before.
+const hostRenewSlotStaleAfter = time.Hour
+
+// hostRenewSetAsideKeepFor is how long a record that was set aside stays on disk.
+const hostRenewSetAsideKeepFor = 30 * 24 * time.Hour
+
+const hostRenewSetAsideInfix = ".set-aside-"
+
+// SetAsideRecord says which pending record SetAsideHostRenewPending moved away, and why.
+type SetAsideRecord struct {
+	JobID  int64  // zero when the record could not be read
+	Reason string // "unreadable", "expired" or "stale"
+	Path   string
+}
+
+// SetAsideHostRenewPending moves the target's pending record out of the slot when
+// no job can use it, so that the current job is not refused for it. It is
+// moved, not deleted: the key stays on this host under a name that says so.
+//
+// The record is set aside when it cannot be read (the sealing key was replaced, or
+// the file is damaged), when the certificate signed for another job has ended and so
+// can never be installed, or when it holds a key that no certificate was signed
+// for and that has waited for over an hour. A record whose certificate can still
+// be installed stays, and so does the current job's own.
+func (s *HostRollbackStore) SetAsideHostRenewPending(connectorName, targetID string, currentJobID int64, now time.Time) (*SetAsideRecord, error) {
+	if connectorName == "" || targetID == "" {
+		return nil, nil
+	}
+	lock := s.targetLock(connectorName, targetID)
+	lock.Lock()
+	defer lock.Unlock()
+	path := s.hostRenewPath(connectorName, targetID)
+	p, err := s.loadHostRenew(connectorName, targetID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil && !errors.Is(err, errHostRenewUndecodable) {
+		return nil, err
+	}
+	record := SetAsideRecord{Reason: "unreadable"}
+	if err == nil {
+		defer wipeHostRenewPending(p)
+		reason, aside := hostRenewSetAsideReason(p, currentJobID, path, now)
+		if !aside {
+			return nil, nil
+		}
+		record.JobID, record.Reason = p.JobID, reason
+	}
+	record.Path = path + hostRenewSetAsideInfix + record.Reason + "-" + strconv.FormatInt(now.UTC().UnixNano(), 10)
+	if err := os.Rename(path, record.Path); err != nil { // #nosec G703 -- both paths are agent-owned state paths
+		return nil, err
+	}
+	return &record, syncHostRenewDirectory(s.root)
+}
+
+func hostRenewSetAsideReason(p *hostRenewPending, currentJobID int64, path string, now time.Time) (string, bool) {
+	if p.JobID == currentJobID {
+		return "", false
+	}
+	if len(p.CertPEM) != 0 {
+		_, expired := expiredCertificate(p.CertPEM, now)
+		return "expired", expired
+	}
+	info, err := os.Stat(path)
+	return "stale", err == nil && now.Sub(info.ModTime()) > hostRenewSlotStaleAfter
+}
+
+// PruneSetAsideHostRenewPending removes records that were set aside long ago.
+func (s *HostRollbackStore) PruneSetAsideHostRenewPending(now time.Time) error {
+	entries, err := os.ReadDir(s.root)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if !strings.Contains(entry.Name(), ".renew"+hostRenewSetAsideInfix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || now.Sub(info.ModTime()) <= hostRenewSetAsideKeepFor {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.root, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}

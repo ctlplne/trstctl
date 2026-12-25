@@ -65,13 +65,16 @@ func TestHostRenewalSurvivesAJobThatEnded(t *testing.T) {
 		age        time.Duration
 		reload     connector.LocalAction
 		wantDetail string
+		// setAside is true when the first job's key belongs to a certificate that ended, so the
+		// next job sets it aside by itself instead of waiting to hear that the job ended.
+		setAside bool
 	}{
 		// The signer or the network was away for longer than the certificate
 		// lives, and the job's retried request brought back an expired one.
-		{"its certificate expired before it could be installed", 2 * time.Hour, trueAction("nginx", false), transport.HostRenewCertificateExpiredDetail},
+		{"its certificate expired before it could be installed", 2 * time.Hour, trueAction("nginx", false), transport.HostRenewCertificateExpiredDetail, true},
 		// The service refused the new certificate, and an operator started the
 		// renewal again instead of waiting for the next attempt.
-		{"the service refused its certificate", 0, falseAction("nginx"), transport.RenewInstallFailedConfigTest},
+		{"the service refused its certificate", 0, falseAction("nginx"), transport.RenewInstallFailedConfigTest, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -121,11 +124,21 @@ func TestHostRenewalSurvivesAJobThatEnded(t *testing.T) {
 				t.Fatal("the failed renewal replaced the certificate the host was serving")
 			}
 
-			// The next job, before the control plane says the first one ended,
-			// still may not take its key.
+			// The next job, before the control plane says the first one ended, may not take
+			// the key of a certificate that can still be installed. It sets the key of one
+			// that ended aside, kept, and goes on.
 			next := renewJob(t, intent)
 			next.JobID = 78
 			ch.age, ch.jobs = 0, []relay.Job{next}
+			if tc.setAside {
+				if got := run(ch, trueAction("nginx", false)); got.outcome == relay.OutcomeFailed {
+					t.Fatalf("the next job = %s %q, want it to set the ended certificate's key aside and install", got.outcome, got.detail)
+				}
+				if kept, _ := filepath.Glob(filepath.Join(root, "state", "*.renew.set-aside-expired-*")); len(kept) != 1 {
+					t.Fatalf("%d set-aside records, want the ended certificate's key kept", len(kept))
+				}
+				return
+			}
 			if got := run(ch, trueAction("nginx", false)); got.outcome != relay.OutcomeFailed || got.detail != transport.HostRenewSlotBusyDetail {
 				t.Fatalf("a job that names nothing ended = %s %q, want the slot busy", got.outcome, got.detail)
 			}

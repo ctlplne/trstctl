@@ -26,6 +26,13 @@ pages in the order you will use them and links the full journey for each step.
 | An owner with a current attestation | **Ownership → Add owner** attests on create; from the command line, run `owners attest` after `owners create`. An owner without a current attestation is refused at the endpoint preview |
 | Your CA registered (or the built-in evaluation CA) | [Keep your existing CA](../journeys/preserve-existing-ca.md#operator-prerequisites): for ACME CAs, a DNS-01 provider configuration that covers the listener's zone |
 
+## What people still have to do
+
+Renewal runs by itself. A few things around it need a person: each owner is asked to confirm
+every 90 days, API tokens end, an agent that was off for more than a day needs a new token, and
+outside CA credentials and the license end. [What an installation needs from people](../operations.md#what-an-installation-needs-from-people)
+says how often, who is told, what stops and the command for each.
+
 ## Who answers for the certificate
 
 Name a responsible person and a deputy in the owner record, and give each an account of

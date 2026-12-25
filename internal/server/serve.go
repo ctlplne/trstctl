@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 )
 
@@ -97,12 +98,26 @@ func publishedInternalServerCert(tlsCfg config.TLS, warn io.Writer) (*mtls.Serve
 		if len(sc.AddedNames) > 0 {
 			reason = "it lacked the names " + strings.Join(sc.AddedNames, ", ")
 		}
-		_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate was renewed because %s; browsers, agents and command lines that trust a copy of it need the new %s\n", reason, trustFile)
+		_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate was renewed because %s. Its new SHA-256 fingerprint is %s. A client that trusts a copy of the old file refuses the new certificate: give browsers, command lines (--cacert) and agents (--ca-bundle) the new %s; trstctl agent-trust-bundle prints it with the agent CA\n",
+			reason, publishedCertificateFingerprint(sc.TrustPEM), trustFile)
+	}
+	if len(sc.DeferredNames) > 0 {
+		_, _ = fmt.Fprintf(warn, "the built-in HTTPS certificate does not name %s yet; it gets them when it is renewed in its last month, so that copies of it stay valid until then\n", strings.Join(sc.DeferredNames, ", "))
 	}
 	if sc.RenewalError != nil {
 		_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate ends soon and was not renewed: %v\n", sc.RenewalError)
 	}
 	return sc, nil
+}
+
+// publishedCertificateFingerprint is the SHA-256 fingerprint of the certificate in a public
+// trust file, as the console and the command line show it.
+func publishedCertificateFingerprint(certPEM []byte) string {
+	info, err := certinfo.Inspect(certPEM)
+	if err != nil {
+		return "(unreadable)"
+	}
+	return info.SHA256Fingerprint
 }
 
 // serverHosts are the SAN hosts for the internal self-signed certificate:

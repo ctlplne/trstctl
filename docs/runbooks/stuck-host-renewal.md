@@ -37,8 +37,15 @@ destination*. Choose **Retry renewal** on the identity (or transition it to
 `renewing`): trstctl ends the stuck job and the new job tells the agent which
 records it may release.
 
-A record keeps the slot only when the control plane cannot name its job, or the
-agent cannot read it: the job was queued after the backup the control plane was
+The agent also sets a record aside by itself, without a list from the control plane, when
+no job can use it: it cannot be read, the certificate signed for it has ended, or it holds a
+key that no certificate was signed for and that has waited for over an hour. The record is
+moved, not deleted: it stays in the host rollback directory under its own name followed
+by `.set-aside-<reason>-<time>` for 30 days, and the agent's log says which job it belonged
+to. A record whose certificate can still be installed stays in the slot.
+
+A record keeps the slot only when the control plane cannot name its job, the agent cannot
+read it, or its certificate can still be installed: the job was queued after the backup the control plane was
 later restored from, or the agent's sealing key was replaced. An agent older than
 the control plane also keeps the record of an ended job whose certificate was
 signed; upgrade the agent. The key inside a record is encrypted for this agent.

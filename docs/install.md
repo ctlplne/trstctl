@@ -1117,8 +1117,24 @@ sudo systemctl enable --now trstctl-agent
 The agent unit makes the operating system read-only to the agent except its own
 state directory. To let it deploy certificates into other directories, add
 them with `sudo systemctl edit trstctl-agent` and
-`[Service]` / `ReadWritePaths=/etc/nginx/tls`. To run it as root, add
-`User=root` and `Group=root` in the same drop-in.
+`[Service]` / `ReadWritePaths=/etc/nginx/tls`.
+
+A web server that runs as root needs the agent to run as root too. `User=root`
+alone does not work: the unit gives the agent no capabilities, so root cannot read the
+state folder that belongs to `trstctl-agent`, bind port 443 for `nginx -t`, or signal
+nginx. The package ships a drop-in that fixes this. Switch it on with one command:
+
+```bash
+sudo /usr/lib/trstctl-agent/enable-root
+```
+
+It moves the state folder to root, installs the drop-in
+(`/etc/systemd/system/trstctl-agent.service.d/root.conf`, from
+`/usr/share/trstctl-agent/root.conf`) and restarts the agent. The drop-in opens
+`/etc/nginx/tls`, `/var/log/nginx`, `/var/lib/nginx` (those that exist) and `/run` for writing and
+gives the agent only `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`, `CAP_FOWNER`,
+`CAP_KILL` and `CAP_NET_BIND_SERVICE`. Add the folders your certificates go to
+with another drop-in. `sudo /usr/lib/trstctl-agent/enable-root --off` undoes it.
 
 Remove with `sudo apt remove trstctl-agent` or `sudo dnf remove trstctl-agent`
 (`apt purge` also deletes the settings file). Neither touches state.

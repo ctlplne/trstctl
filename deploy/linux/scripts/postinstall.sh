@@ -60,5 +60,10 @@ fi
 if [ "$upgrade" = 0 ]; then
 	echo "trstctl $kind installed and enabled, not started. Configure $conf, then:"
 	echo "  sudo systemctl start $unit"
+	# Only the control plane with the evaluation database downloads anything.
+	if [ "$kind" != agent ] && ! grep -Eq '^TRSTCTL_POSTGRES_MODE=external' "$conf" 2>/dev/null; then
+		echo "The first start downloads the bundled PostgreSQL (once) and keeps it in /var/cache/$user."
+		echo "Without internet, put the pinned archive in /var/cache/$user/trstctl-pg-bin first: see \"Offline bundled PostgreSQL\" in docs/configuration.md."
+	fi
 fi
 exit 0

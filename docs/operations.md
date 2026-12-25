@@ -12,6 +12,27 @@ down the rest: each subsystem runs in its own bounded lane and rejects fast when
 full. This page covers the resilience controls in the live path: bulkheads, the
 per-tenant rate limiter, graceful drain, and the fail-closed signer timeout.
 
+## What an installation needs from people
+
+Almost everything in a deployment keeps itself going: the control plane's own
+certificates renew (see [the certificates trstctl signs for itself](#the-certificates-trstctl-signs-for-itself)),
+and so do the certificates it renews for your servers. A few things need a person. Each
+row says how often, who is told and how, what stops when nobody acts, and the command.
+
+| What | How often | Who is told, and how | What stops when nobody acts | What to run |
+| --- | --- | --- | --- | --- |
+| **Confirm each owner** (the application and environment it stands for) | Every 90 days: `TRSTCTL_LIFECYCLE_OWNERSHIP_ATTESTATION_CADENCE`, from `1h` to `8760h` | The owner is asked two weeks before the confirmation ends, when it ends and then every week, as a notification (`ownership.reattestation_requested`) on your channels, and the console shows it | Certificates in service go on being renewed, and each renewal event says that the confirmation was missing. The first deployment of a new certificate for that owner waits. Under `ca.governance_mode=regulated`, or with `TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE=stop`, renewals wait too, and the renewal alerts carry the cause | `trstctl-cli owners attest <owner-id>` |
+| **API tokens** | Each token ends at the latest 90 days after it was made (`TRSTCTL_AUTH_API_TOKEN_MAX_LIFETIME`) | `trstctl-cli` prints a note on its error output in the last 14 days; the metric `trstctl_api_tokens_ending` and the alert `TrstctlAPITokensEnding` count tokens to replace | Scripts that use the token get `401` | A person: `trstctl-cli access tokens create`. A machine: sign in with its machine login. On the host of the control plane: `trstctl token create --claimed --subject <name> --expires-in 2160h`, which needs no earlier token. Replace the token wherever it is used, then revoke the old one |
+| **Agents that were off for longer than their certificate lasts** (24 hours) | When it happens | A notice names the agent, how many sites wait for it, which ends first, and what to do. It comes when the agent has been quiet for longer than the shortest renewal lead of its sites, and never earlier than one hour. The Agents page shows the same | The sites that only this agent renews run to their end | **Agents → Enroll again**, or the commands in [An agent stays offline after its machine was off](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off). `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` (off by default, at most `720h`) lets agents renew a certificate that ended during an outage |
+| **Accounts and credentials at outside CAs** | When the CA says so | The certificate trstctl shows to an outside CA: the alert `TrstctlExternalCAClientCertificateExpiring` 30 days ahead. Other credentials of the CA are not watched: a refused renewal fails with the cause in its alert | Issuance and renewal at that CA fail | Get the new credential from the CA and replace the file that the `external_cas` setting names; the next request uses it |
+| **The license** (paid editions) | Before its end | The alert `TrstctlLicenseEnding`, 30 days ahead | After its end the license works 30 more days; then commercial features become read-only. The free core keeps working | Install the new file at `TRSTCTL_LICENSE_FILE` and restart the control plane |
+| **A backup you have restored** | The scheduled drill restores every 24 hours (`TRSTCTL_BACKUP_DRILL_INTERVAL`); you decide how often a person restores for real | A failed, skipped or too slow drill sends a notification (`notification.restore_drill`) | Nothing stops. A backup that was never restored may not restore | `trstctl-cli platform dr-posture` shows the last result; [disaster recovery](disaster-recovery.md) |
+| **The built-in CA's own end** | Every 10 years; 0.7.5 and earlier: 90 days after the first start | `trstctl_own_certificate_expiry_timestamp_seconds` and the alert `TrstctlOwnCertificateExpiring`, 60 days ahead | When it ends, the certificates that it signed are no longer trusted | Restart the control plane (it renews the CA for the same key), then give the new `issuing-ca.crt` to systems that verify its certificates |
+| **Software updates** | With each release; nothing updates itself | The release notes | Nothing stops. A release older than the fix you need keeps its faults | Install the package, then read [what behaves differently](runbooks/upgrade-rollback.md#what-behaves-differently-after-075). Upgrade agents too |
+
+While the control plane is off nothing renews and no warning goes out. A certificate that
+ended in that time is reported shortly after the next start, in one notice for each owner.
+
 ## Notification delivery evidence
 
 Open an alert in **Alerts and delivery** to see which channels accepted it and

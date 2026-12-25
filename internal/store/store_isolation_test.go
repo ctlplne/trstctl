@@ -361,6 +361,14 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// when the next short-lived certificate is due. It reads identifiers and one time
 		// only, and acts on each renewal under its tenant's own RLS context.
 		"internal/store/unfinished_renewal.go": 2,
+		// The lifecycle sweep's reminders: which tenants have a renewal that keeps failing,
+		// and which have an agent that went quiet. Tenant identifiers only; every row is
+		// then read under that tenant's own RLS context.
+		"internal/store/failed_renewal_reminder.go": 1,
+		"internal/store/offline_agent_sites.go":     1,
+		// The start asks one boolean: does any tenant have a channel, before it says that
+		// warnings reach no one. No tenant, label or address leaves the query.
+		"internal/store/notification_channel.go": 1,
 		// A1: two process-wide reads of the signed receipt ledger for the same
 		// operations surface. "Is the evidence on this control plane intact" is
 		// a question about the deployment, not about one tenant's certificates —

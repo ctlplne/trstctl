@@ -217,6 +217,20 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 				return false
 			}
 		}
+		// A record that no job can use must not refuse this one, whatever the
+		// control plane could or could not name. It is kept, set aside, and said so.
+		setAside, err := hostRollback.SetAsideHostRenewPending(intent.Connector, intent.TargetID, job.JobID, time.Now())
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, transport.HostRenewSlotBusyDetail)
+			return false
+		}
+		if setAside != nil {
+			log.Printf("trstctl-agent: job %d attempt %d: the pending host key of another job for target %s cannot be used (%s). It is kept, set aside, at %s; this job makes a new key",
+				job.JobID, job.Attempt, intent.TargetID, setAside.Reason, setAside.Path)
+		}
+		if err := hostRollback.PruneSetAsideHostRenewPending(time.Now()); err != nil {
+			log.Printf("trstctl-agent: job %d attempt %d: old set-aside host keys could not be removed: %v", job.JobID, job.Attempt, err)
+		}
 		ordinaryPending, err = hostRollback.LoadHostRenewPending(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding)
 		if err != nil {
 			report(ctx, ch, job, OutcomeFailed, transport.HostRenewSlotBusyDetail)

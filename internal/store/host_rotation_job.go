@@ -17,17 +17,19 @@ import (
 type HostRotationJob struct {
 	ID                                  int64
 	Destination, IdempotencyKey, Status string
-	Payload                             []byte
-	Attempt                             int
-	CompletedAt                         *time.Time
+	// LastError is the closed reason the queue holds for the job's last failure or end.
+	LastError   string
+	Payload     []byte
+	Attempt     int
+	CompletedAt *time.Time
 }
 
 func (s *Store) GetHostRotationJob(ctx context.Context, tenantID string, jobID int64) (HostRotationJob, error) {
 	var job HostRotationJob
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id, destination, idempotency_key, status, payload,
+		return tx.QueryRow(ctx, `SELECT id, destination, idempotency_key, status, COALESCE(last_error, ''), payload,
 		    claim_attempts, claim_completed_at FROM outbox WHERE tenant_id = $1 AND id = $2`, tenantID, jobID).
-			Scan(&job.ID, &job.Destination, &job.IdempotencyKey, &job.Status, &job.Payload, &job.Attempt, &job.CompletedAt)
+			Scan(&job.ID, &job.Destination, &job.IdempotencyKey, &job.Status, &job.LastError, &job.Payload, &job.Attempt, &job.CompletedAt)
 	})
 	return job, err
 }
@@ -77,7 +79,7 @@ func (s *Store) RotationRunHostJob(ctx context.Context, tenantID string, run Rot
 	return &job, nil
 }
 
-// PendingHostRotationResults returns a bounded page of retired host jobs whose
+// PendingHostRotationResults returns a bounded page of retired or cancelled host jobs whose
 // run still lacks terminal evidence. Payloads remain behind the tenant's RLS.
 func (s *Store) PendingHostRotationResults(ctx context.Context, tenantID string, afterID int64) ([]int64, error) {
 	var ids []int64
@@ -86,7 +88,7 @@ func (s *Store) PendingHostRotationResults(ctx context.Context, tenantID string,
 		    JOIN lifecycle_rotation_runs AS run ON run.tenant_id = job.tenant_id
 		      AND job.idempotency_key = 'host-renew:renew:' || run.idempotency_key
 		    WHERE job.tenant_id = $1 AND job.id > $2 AND job.destination = 'endpoint.renew'
-		      AND job.status IN ('delivered', 'failed') AND job.claim_completed_at IS NOT NULL
+		      AND ((job.status IN ('delivered', 'failed') AND job.claim_completed_at IS NOT NULL) OR job.status = 'cancelled')
 		      AND run.status = 'running' ORDER BY job.id LIMIT 1`, tenantID, afterID)
 		if err != nil {
 			return err

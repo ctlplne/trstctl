@@ -77,9 +77,38 @@ func TestUnitsAreHardenedAndRunUnprivileged(t *testing.T) {
 		}
 	}
 	server := read(t, "systemd/trstctl.service")
+	// The bundled PostgreSQL's archive must outlive the private temporary folder, or every
+	// start downloads it and a start without internet fails.
+	requireAll(t, "systemd/trstctl.service", server, "CacheDirectory=trstctl", "TRSTCTL_BUNDLED_PG_CACHE_ROOT=/var/cache/trstctl")
+	if strings.Index(server, "TRSTCTL_BUNDLED_PG_CACHE_ROOT") > strings.Index(server, "EnvironmentFile=") {
+		t.Error("the configuration file must be read after the cache folder is set, so that it can name another")
+	}
+	post := read(t, "scripts/postinstall.sh")
+	requireAll(t, "scripts/postinstall.sh", post, "downloads the bundled PostgreSQL", "trstctl-pg-bin")
 	if strings.Contains(server, "trstctl-signer") && strings.Contains(server, "ExecStart=/usr/bin/trstctl-signer") {
 		t.Error("the signer is the control plane's supervised child, not a second unit, in the packaged single-node shape")
 	}
+}
+
+// The documented way to run the agent as root: the drop-in gives root the capabilities that
+// the strict unit takes away, and a command switches it on.
+func TestRootDropInRestoresWhatRootNeedsAndKeepsTheUnitStrict(t *testing.T) {
+	dropin := read(t, "systemd/trstctl-agent-root.conf")
+	requireAll(t, "trstctl-agent-root.conf", dropin, "User=root", "Group=root", "ReadWritePaths=", "/var/log/nginx", "/run",
+		"CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_KILL", "CAP_NET_BIND_SERVICE")
+	for _, widened := range []string{"CAP_SYS_ADMIN", "NoNewPrivileges=no", "ProtectSystem=no", "PrivateTmp=no"} {
+		if strings.Contains(dropin, widened) {
+			t.Errorf("the root drop-in must not widen the unit with %s", widened)
+		}
+	}
+	script := read(t, "scripts/agent-enable-root.sh")
+	requireAll(t, "agent-enable-root.sh", script, "chown -R root:root", "root.conf", "daemon-reload", "--off")
+	def := read(t, "nfpm-agent.yaml")
+	requireAll(t, "nfpm-agent.yaml", def, "dst: /usr/share/trstctl-agent/root.conf", "dst: /usr/lib/trstctl-agent/enable-root")
+	build := read(t, "../../scripts/release/os-packages.sh")
+	requireAll(t, "os-packages.sh", build, "trstctl-agent-root.conf", "agent-enable-root.sh")
+	unit := read(t, "systemd/trstctl-agent.service")
+	requireAll(t, "trstctl-agent.service", unit, "User=trstctl-agent", "CapabilityBoundingSet=\n")
 }
 
 func TestPackagesNeverOverwriteConfigOrDeleteState(t *testing.T) {

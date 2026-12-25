@@ -60,3 +60,20 @@ describe("what decides a certificate's lifetime", () => {
     expect(screen.queryByText(/waits for a second operator/i)).not.toBeInTheDocument();
   });
 });
+
+describe("the lifetime a request without one gets", () => {
+  it("is the maximum when the rule sets no default and its maximum is under 30 days", async () => {
+    apiMock.owners.mockReset().mockResolvedValue([]);
+    apiMock.singleOperator.mockReset().mockResolvedValue({ enabled: true, available: true, configured: true });
+    apiMock.profiles.mockReset().mockResolvedValue([
+      { name: "short-max", version: 1, active: true, created_by: "alice", spec: { max_validity: "168h", allowed_protocols: ["acme"] } },
+      { name: "long-max", version: 1, active: true, created_by: "alice", spec: { max_validity: "2160h0m0s", allowed_protocols: ["acme"] } },
+    ]);
+    renderPage();
+    const grid = await screen.findByRole("table", { name: "Certificate rule versions" });
+    const short = within(grid).getByText("short-max").closest("tr") as HTMLElement;
+    expect(within(short).getByText("168h, the maximum, because no default is set")).toBeInTheDocument();
+    const long = within(grid).getByText("long-max").closest("tr") as HTMLElement;
+    expect(within(long).getByText("30 days")).toBeInTheDocument();
+  });
+});

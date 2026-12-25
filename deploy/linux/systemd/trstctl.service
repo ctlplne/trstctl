@@ -12,6 +12,12 @@ Wants=network-online.target
 Type=simple
 User=trstctl
 Group=trstctl
+# The bundled PostgreSQL's archive is downloaded once and kept here, outside the
+# private temporary folder that is gone at every stop. The configuration file below
+# may name another folder.
+CacheDirectory=trstctl
+CacheDirectoryMode=0700
+Environment=TRSTCTL_BUNDLED_PG_CACHE_ROOT=/var/cache/trstctl
 # /etc/trstctl/trstctl.env is a configuration file that upgrades never
 # overwrite. Every setting is a TRSTCTL_* environment variable.
 EnvironmentFile=-/etc/trstctl/trstctl.env

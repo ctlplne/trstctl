@@ -28,6 +28,14 @@ contents:
     dst: /usr/lib/systemd/system/trstctl-agent.service
     file_info:
       mode: 0644
+  - src: ${PKG_STAGE}/trstctl-agent-root.conf
+    dst: /usr/share/trstctl-agent/root.conf
+    file_info:
+      mode: 0644
+  - src: ${PKG_STAGE}/agent-enable-root.sh
+    dst: /usr/lib/trstctl-agent/enable-root
+    file_info:
+      mode: 0755
   - dst: /etc/trstctl-agent
     type: dir
     file_info:

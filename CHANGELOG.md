@@ -296,6 +296,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The host agent asks for work more often when it holds very short certificates: every 5 seconds
   for one of six minutes. The usual interval of 15 seconds took a large part of the time that such
   a renewal has.
+- A renewal on a host is tried again for as long as its certificate is needed, with waits that
+  grow from ten minutes to six hours. The scheduler used to stop for good after three attempts
+  that ended before they reached the host, or after one that a retry replaced, and the site ran to
+  its end after one alert. Every attempt has a certificate signed, so after the third one that the
+  host refused an attempt comes once a day. With an outside CA no more than four are signed for
+  one identity in seven days, unless the certificate in service ends within two days.
+- A renewal that keeps failing is announced again, with its cause and the time of the next
+  attempt: when half and when a quarter of the time is left that was left at its first failure,
+  and when the certificate ends.
+- The run of a host renewal that a retry replaced no longer reads "running" for ever.
+- A rule that names no default lifetime gives a request without one 30 days, or its maximum when
+  that is shorter. The Rules page and the preview of a request now say which, and warn when the
+  maximum is longer than the 30 days that a request gets.
 
 ### Certificate authorities
 
@@ -523,6 +536,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the earliest, and not from the heartbeat that the backup holds.
 - Two lines in the agent's log about a report that the control plane did not take say what happens
   next: the job is offered again.
+- A pending host key that no job can use no longer refuses every renewal of its target. The agent
+  sets it aside, keeps it on the host for 30 days and says so in its log. A key whose certificate
+  can still be installed stays.
+- The Linux agent package ships a drop-in that runs the agent as root for a web server that runs
+  as root: `sudo /usr/lib/trstctl-agent/enable-root` switches it on, and `--off` switches it off.
+  `User=root` alone could not read the agent's own state or reload the web server.
 
 ### Discovery and inventory
 
@@ -838,6 +857,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   give away the certificate alone.
 - The list of notifications shows a failed mail to another person only to people who may read the
   owner directory (`owners:read`), because it names whom trstctl tried to reach.
+- An agent that renews certificates and has been quiet for longer than its sites can wait, and
+  never less than an hour, is announced once: with the number of its sites, the one that ends
+  first, and what to do.
+- Certificates that ended while the control plane was off are announced soon after it starts, in
+  one notice for each owner.
+- The start no longer warns that no notification channel is set when one was added in the console.
 
 ### Approvals and access control
 
@@ -1689,6 +1714,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - `trstctl admin key-backup create` makes the folder of the kit, owner-only, when it does not
   exist. The wizard and the pages show `/run/trstctl/backup/trstctl-deployment-key.jwe` for
   Kubernetes, because `/data` is writable by the pod's group there.
+- The packaged control plane keeps the download of the bundled PostgreSQL in `/var/cache/trstctl`
+  and starts again without internet. It downloaded it at every start, because its private
+  temporary folder was gone.
+- A start that renewed the built-in HTTPS certificate says why, names the new fingerprint, and
+  says what to give to browsers, command lines and agents.
+- The page [Operations](docs/operations.md#what-an-installation-needs-from-people) lists what an
+  installation needs from people, how often, who is told and what stops when nobody acts.
 
 ### Fixes that fit nowhere else
 

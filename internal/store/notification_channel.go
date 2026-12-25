@@ -146,3 +146,13 @@ func sealedOrEmpty(b []byte) []byte {
 	}
 	return b
 }
+
+// AnyNotificationChannelEnabled reports whether any tenant has an enabled
+// notification channel that it added in the console.
+func (s *Store) AnyNotificationChannelEnabled(ctx context.Context) (bool, error) {
+	var found bool
+	err := s.SystemPool().QueryRow(ctx,
+		//trstctl:system-query — cross-tenant by design: the start asks whether any tenant has a channel before it says that warnings reach no one; it reads one boolean and no tenant, label or address.
+		`SELECT EXISTS (SELECT 1 FROM notification_channels WHERE enabled)`).Scan(&found)
+	return found, err
+}

@@ -90,6 +90,21 @@ function lifetimeText(value: unknown, none: string): string {
   return typeof value === "string" && value && value !== "0s" ? value : none;
 }
 
+const platformDefaultLifetimeSeconds = 30 * 24 * 3600;
+
+// The lifetime a request without one gets under a rule: its default, else its maximum when that
+// is shorter than the installation's 30 days, else the 30 days.
+function defaultLifetimeText(spec: { default_validity?: unknown; max_validity?: unknown } | undefined): string {
+  const named = lifetimeText(spec?.default_validity, "");
+  if (named) return named;
+  const maximum = lifetimeText(spec?.max_validity, "");
+  const seconds = maximum ? durationSeconds(maximum) : null;
+  if (maximum && seconds !== null && seconds > 0 && seconds < platformDefaultLifetimeSeconds) {
+    return translateNow("profiles.defaultLifetime.maximum", { value: maximum });
+  }
+  return translateNow("profiles.defaultLifetime.platform");
+}
+
 function usedByText(profile: Profile): string {
   const uses = profile.used_by ?? [];
   if (uses.length === 0) return translateNow("profiles.usedBy.none");
@@ -195,7 +210,7 @@ export function Profiles() {
     {
       id: "default-lifetime",
       header: t("profiles.defaultLifetime.label"),
-      cell: (group) => lifetimeText(group.active.spec?.default_validity, translateNow("profiles.defaultLifetime.platform")),
+      cell: (group) => defaultLifetimeText(group.active.spec),
     },
     {
       id: "max-lifetime",
@@ -1016,11 +1031,7 @@ function ProfileVersionDetail({
           {profile.spec && (
             <>
               <dt>{translateNow("profiles.defaultLifetime.label")}</dt>
-              <dd className="font-medium">
-                {typeof profile.spec.default_validity === "string" && profile.spec.default_validity
-                  ? profile.spec.default_validity
-                  : translateNow("profiles.defaultLifetime.platform")}
-              </dd>
+              <dd className="font-medium">{defaultLifetimeText(profile.spec)}</dd>
               <dt>{translateNow("profiles.edit.lifetime")}</dt>
               <dd className="font-medium">
                 {typeof profile.spec.max_validity === "string" && profile.spec.max_validity && profile.spec.max_validity !== "0s"
@@ -1395,8 +1406,11 @@ function toggleValue(values: string[], value: string): string[] {
 const durationUnitSeconds: Record<string, number> = { ns: 1e-9, us: 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
 
 function durationSeconds(text: string): number | null {
-  const match = /^(\d+)(ns|us|ms|s|m|h)$/.exec(text.trim());
-  return match ? Number(match[1]) * durationUnitSeconds[match[2]] : null;
+  const trimmed = text.trim();
+  if (!/^(\d+(ns|us|ms|s|m|h))+$/.test(trimmed)) return null;
+  let total = 0;
+  for (const part of trimmed.matchAll(/(\d+)(ns|us|ms|s|m|h)/g)) total += Number(part[1]) * durationUnitSeconds[part[2]];
+  return total;
 }
 
 // The default lifetime is a duration, positive, and not longer than the maximum.

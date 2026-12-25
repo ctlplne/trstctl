@@ -102,3 +102,47 @@ func (s *Store) NextShortRenewalDue(ctx context.Context, now time.Time, within, 
 	}
 	return *due, true, nil
 }
+
+// HostSignatures says when certificates were signed for an identity's host renewals.
+type HostSignatures struct {
+	// Times holds every signature since the identity was last deployed or within the window
+	// before now, whichever reaches back further, oldest first.
+	Times []time.Time
+	// SinceDeployed counts those after the identity was last deployed.
+	SinceDeployed int
+}
+
+// HostRenewalSignatures returns when a CA signed a certificate for a key that a host made
+// for this identity, whether or not the host installed it.
+func (s *Store) HostRenewalSignatures(ctx context.Context, tenantID, identityID string, now time.Time, window time.Duration) (HostSignatures, error) {
+	var out HostSignatures
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`WITH last AS (SELECT COALESCE((SELECT max(d.occurred_at) FROM identity_transitions d
+			                     WHERE d.tenant_id = $1 AND d.identity_id = $2 AND d.to_state = 'deployed'), 'epoch'::timestamptz) AS deployed)
+			 SELECT c.created_at, c.created_at > last.deployed
+			   FROM identities i CROSS JOIN last
+			   JOIN certificates c ON c.tenant_id = i.tenant_id AND c.owner_id = i.owner_id AND i.name = ANY(c.sans)
+			  WHERE i.tenant_id = $1 AND i.id = $2
+			    AND split_part(c.issuance_idempotency_key, ':', 1) = 'agentcsr'
+			    AND c.created_at > LEAST($3::timestamptz - make_interval(secs => $4), last.deployed)
+			  ORDER BY c.created_at`, tenantID, identityID, now, window.Seconds())
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var at time.Time
+			var since bool
+			if err := rows.Scan(&at, &since); err != nil {
+				return err
+			}
+			out.Times = append(out.Times, at)
+			if since {
+				out.SinceDeployed++
+			}
+		}
+		return rows.Err()
+	})
+	return out, err
+}

@@ -22,17 +22,22 @@ const confirmedServeSQL = `((r.destination = 'connector.deploy' AND r.status IN 
 
 // supersededButServedSQL holds for an identity i and a superseded certificate c
 // that i's endpoint still serves, because the renewal that superseded it ended
-// before its host changed. The inventory records the new certificate when it is
+// before its host changed, whatever ended it: a refusal, a retry that replaced it,
+// or an operator. The inventory records the new certificate when it is
 // signed, so without this the scheduler would see no certificate due while the
 // one in service runs out.
 const supersededButServedSQL = `(i.status = 'renewal_failed' AND c.status = 'superseded'
          AND EXISTS (SELECT 1 FROM outbox job
-               WHERE job.tenant_id = i.tenant_id AND job.destination = 'endpoint.renew' AND job.status = 'failed'
-                 AND job.last_error IN ('` + OutboxLastErrorHostKeyNotRetained + `', '` + OutboxLastErrorHostSlotBusy + `', '` + OutboxLastErrorHostCertificateExpired + `', '` + OutboxLastErrorHostRefused + `')
+               WHERE job.tenant_id = i.tenant_id AND job.destination = 'endpoint.renew' AND job.status IN ('failed', 'cancelled')
                  AND convert_from(job.payload, 'UTF8')::jsonb ->> 'identity_id' = i.id::text)
          AND c.fingerprint = (SELECT r.fingerprint FROM connector_delivery_receipts r
                WHERE r.tenant_id = i.tenant_id AND r.identity_id = i.id AND ` + confirmedServeSQL + `
                ORDER BY coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC LIMIT 1))`
+
+// uninstalledRenewalLookback bounds how many of an identity's newest host renewal jobs are
+// searched for a certificate that was signed and never installed. Jobs that ended before they
+// reached the host may follow it in any number, and the certificate in service still ends.
+const uninstalledRenewalLookback = 200
 
 // UninstalledRenewal is an identity whose last host renewal ended before its
 // host changed, although the new certificate was signed.
@@ -81,16 +86,16 @@ func (s *Store) UninstalledRenewalForIdentity(ctx context.Context, tenantID, ide
 }
 
 // unchangedHostRenewalsTx lists the identity's newest host renewal jobs, newest
-// first, up to the first one that did not end before its host changed. The
-// scheduler starts at most unattendedHostRenewalRestarts of them in a row.
+// first, up to the first one that did not end before its host changed, and at
+// most uninstalledRenewalLookback of them.
 func unchangedHostRenewalsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) ([]int64, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT id, status = 'failed' AND COALESCE(last_error, '') = ANY($3::text[]) FROM outbox
+		`SELECT id, (status = 'failed' AND COALESCE(last_error, '') = ANY($3::text[])) OR status = 'cancelled' FROM outbox
 		  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
 		    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
 		  ORDER BY id DESC LIMIT $4`, tenantID, identityID,
 		[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired, OutboxLastErrorHostRefused},
-		unattendedHostRenewalRestarts)
+		uninstalledRenewalLookback)
 	if err != nil {
 		return nil, err
 	}

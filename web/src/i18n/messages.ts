@@ -18946,7 +18946,7 @@ export const messages = {
   },
   "profiles.defaultLifetime.hint": {
     defaultMessage:
-      "How long a certificate lives when the request names no lifetime. Use a duration such as 8760h for one year. Leave it empty for 30 days, or the maximum when that is shorter. It cannot be longer than the maximum.",
+      "How long a certificate lives when the request names no lifetime. Use a duration such as 8760h for one year. Leave it empty for 30 days, or the maximum when that is shorter. A maximum longer than 30 days does not lengthen it: set this to get more. It cannot be longer than the maximum.",
     description: "Help for the default lifetime field of a certificate rule.",
   },
   "profiles.defaultLifetime.example": { defaultMessage: "8760h", description: "Example duration shown in the empty default lifetime field." },
@@ -18955,6 +18955,10 @@ export const messages = {
     description: "Validation message for the default lifetime field.",
   },
   "profiles.defaultLifetime.platform": { defaultMessage: "30 days", description: "Shown when a certificate rule sets no default lifetime." },
+  "profiles.defaultLifetime.maximum": {
+    defaultMessage: "{value}, the maximum, because no default is set",
+    description: "Shown when a certificate rule sets no default lifetime and its maximum is shorter than 30 days.",
+  },
   "profiles.maxLifetime.none": { defaultMessage: "No maximum", description: "Shown when a certificate rule sets no maximum lifetime." },
   "request.preview.lifetime": { defaultMessage: "Certificate lifetime", description: "Lifetime the certificate will get under the chosen rule." },
   "request.preview.lifetimeShortened": {

@@ -1284,14 +1284,16 @@ type Server struct {
 	revokedInServiceUntil atomic.Int64
 	// expiredInServiceUntil is the same for certificates that expired in service.
 	expiredInServiceUntil atomic.Int64
-	mLifecycleFailures    *observ.Counter
-	mLifecycleLastOK      *observ.Gauge
-	mRenewalsFailing      *observ.Gauge
-	mTokensEnding         *observ.Gauge
-	mCAClientExpiry       *observ.GaugeVec
-	caClientCerts         map[string]string // files of the certificates shown to external CAs, by CA
-	mRenewalsOverdue      *observ.Gauge
-	mServedExpired        *observ.Gauge
+	// endedInServiceUntil is the same for certificates in service that ended unannounced.
+	endedInServiceUntil atomic.Int64
+	mLifecycleFailures  *observ.Counter
+	mLifecycleLastOK    *observ.Gauge
+	mRenewalsFailing    *observ.Gauge
+	mTokensEnding       *observ.Gauge
+	mCAClientExpiry     *observ.GaugeVec
+	caClientCerts       map[string]string // files of the certificates shown to external CAs, by CA
+	mRenewalsOverdue    *observ.Gauge
+	mServedExpired      *observ.Gauge
 
 	// Fleet-health telemetry (OPS-002): aggregate, low-cardinality gauges/counters
 	// for enrollment, heartbeat, and missed-heartbeat thresholds.
@@ -5110,6 +5112,21 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		sweepErrors = append(sweepErrors, fmt.Errorf("renewal recovery notices: %w", err))
 	}
 	alerted += recovered
+	reminded, err := s.runFailingRenewalRemindersAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("failing renewal reminders: %w", err))
+	}
+	alerted += reminded
+	offline, err := s.runOfflineAgentNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("offline agent notices: %w", err))
+	}
+	alerted += offline
+	ended, err := s.runEndedInServiceNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("ended certificates: %w", err))
+	}
+	alerted += ended
 	served, err := s.runRevokedInServiceNoticesAt(ctx, time.Now().UTC())
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("revoked certificates in service: %w", err))

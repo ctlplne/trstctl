@@ -773,7 +773,7 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 func routingSelectorForAlert(alert Alert) RoutingSelector {
 	selector := RoutingSelector{}
 	switch alert.Kind {
-	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered, KindRevokedInService:
+	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered, KindRevokedInService, KindAgentOffline, KindCertificateEnded:
 		selector.Workspace = "certificate-lifecycle"
 	default:
 		selector.Workspace = "trust-operations"
@@ -981,6 +981,10 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Emergency endpoint containment failed")
 	case KindAgentResultNotRecorded:
 		b.WriteString("The result of an agent job could not be recorded")
+	case KindAgentOffline:
+		b.WriteString("An agent that renews certificates is offline")
+	case KindCertificateEnded:
+		b.WriteString("Certificates ended while nobody was warned")
 	case KindApprovalRequest:
 		b.WriteString("Approval requested")
 	case KindOwnershipRoleRequest:

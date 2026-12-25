@@ -4,6 +4,7 @@ package mtls
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/pem"
 	"os"
 	"path/filepath"
@@ -137,5 +138,62 @@ func TestAConfiguredNameRenewsTheServersOwnCertificate(t *testing.T) {
 	again, err := LoadOrCreateSelfSignedServerCert(state, []string{"localhost", "pod-3"}, time.Hour, service, "10.0.0.7")
 	if err != nil || !bytes.Equal(again.TrustPEM, named.TrustPEM) || len(again.AddedNames) != 0 {
 		t.Fatalf("a certificate with all configured names was made again: %v", err)
+	}
+}
+
+// A client that trusts the file it was given before the certificate was made again, for a
+// new name or because it neared its end, refuses the new certificate although the key is
+// the same: the certificate is self-signed and not a CA, so an earlier copy cannot vouch for
+// it. This is why the start names the new fingerprint, and the upgrade page says to give
+// clients the new file.
+func TestAClientTrustingTheEarlierFileRefusesTheRenewedCertificate(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "tls", "server.pem")
+	first, err := LoadOrCreateSelfSignedServerCert(state, []string{"localhost"}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := LoadOrCreateSelfSignedServerCert(state, []string{"localhost"}, 24*time.Hour, "added.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(first.TrustPEM, named.TrustPEM) || !bytes.Equal(first.cert.Leaf.RawSubjectPublicKeyInfo, named.cert.Leaf.RawSubjectPublicKeyInfo) {
+		t.Fatal("the certificate was not made again for the same key")
+	}
+	earlier := x509.NewCertPool()
+	if !earlier.AppendCertsFromPEM(first.TrustPEM) {
+		t.Fatal("the earlier file holds no certificate")
+	}
+	if _, err := named.cert.Leaf.Verify(x509.VerifyOptions{Roots: earlier, DNSName: "added.example.test"}); err == nil {
+		t.Fatal("a client that trusts the earlier file accepts the renewed certificate: the start no longer needs to tell clients to replace it")
+	}
+	current := x509.NewCertPool()
+	current.AppendCertsFromPEM(named.TrustPEM)
+	if _, err := named.cert.Leaf.Verify(x509.VerifyOptions{Roots: current, DNSName: "added.example.test"}); err != nil {
+		t.Fatalf("the new file does not verify the new certificate: %v", err)
+	}
+}
+
+// A certificate made by 0.7.5 keeps its file when only the machine's own names changed:
+// a pin made on it survives the upgrade. A name the operator asks for, or an end that is
+// near, still renews it.
+func TestACertificateOfAnEarlierReleaseKeepsItsFileUntilItsOrdinaryRenewal(t *testing.T) {
+	const ttl = 365 * 24 * time.Hour
+	state := filepath.Join(t.TempDir(), "tls", "server.pem")
+	oldNames := []string{"localhost", "127.0.0.1", "::1", "trstctl", "old-host"}
+	first, err := LoadOrCreateSelfSignedServerCert(state, oldNames, ttl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newNames := append(slices.Clone(oldNames[:4]), "new-host")
+	kept, err := LoadOrCreateSelfSignedServerCert(state, newNames, ttl)
+	if err != nil || !bytes.Equal(kept.TrustPEM, first.TrustPEM) || !kept.RenewedFrom.IsZero() {
+		t.Fatalf("a changed host name replaced the certificate (%v)", err)
+	}
+	if !slices.Equal(kept.DeferredNames, []string{"new-host"}) {
+		t.Fatalf("deferred names = %v, want the new host name said to wait", kept.DeferredNames)
+	}
+	named, err := LoadOrCreateSelfSignedServerCert(state, newNames, ttl, "operator.example.test")
+	if err != nil || bytes.Equal(named.TrustPEM, first.TrustPEM) || !slices.Equal(named.AddedNames, []string{"operator.example.test"}) {
+		t.Fatalf("a name the operator asked for did not renew the certificate (%v)", err)
 	}
 }

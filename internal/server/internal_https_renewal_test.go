@@ -43,5 +43,13 @@ func TestTheRenewedHTTPSCertificateIsPublishedAndAnnounced(t *testing.T) {
 		if got := strings.Count(log.String(), "was renewed because the previous one ends"); got != want {
 			t.Fatalf("run %d: %d announcements, want %d:\n%s", run, got, want, log.String())
 		}
+		if want == 1 {
+			fingerprint := publishedCertificateFingerprint(sc.TrustPEM)
+			for _, say := range []string{fingerprint, "--cacert", "--ca-bundle"} {
+				if len(fingerprint) < 32 || !strings.Contains(log.String(), say) {
+					t.Fatalf("the announcement does not say %q:\n%s", say, log.String())
+				}
+			}
+		}
 	}
 }

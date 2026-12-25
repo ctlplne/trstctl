@@ -46,8 +46,14 @@ pipelines on a test installation first.
 - **Certificates renew where nothing happened before**: the ones trstctl signs for itself,
   and one that was revoked while its site still serves it.
 - **Copies of the built-in HTTPS certificate can become old.** The first start renews it when
-  it ends soon or lacks a name. Whoever keeps a copy needs the new one (`trstctl
-  server-certificate`).
+  it ends soon or lacks a name that the settings now ask for (`server.tls.internal_names`).
+  The key stays, but the certificate is a new file with a new fingerprint, and a client that
+  trusts the old file refuses it (`x509: certificate signed by unknown authority`). The log
+  of that start says why, and names the new SHA-256 fingerprint. Give the new file
+  (`trstctl server-certificate`) to browsers, to command lines (`--cacert`) and to agents
+  (`--ca-bundle`; `trstctl agent-trust-bundle` prints it with the agent CA). To avoid the change,
+  leave `server.tls.internal_names` unset before the upgrade and set it after you have
+  distributed the new file.
 - **Approvals take one other person by default** at every gate, also for managed keys, which
   took two. Regulated governance keeps two. A request made with a token that somebody
   created counts as theirs.

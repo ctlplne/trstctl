@@ -1512,6 +1512,9 @@ Read the import until its status is `completed`. Then open **Certificates** to i
 
 ## Next steps
 
+- [What an installation needs from people](operations.md#what-an-installation-needs-from-people):
+  the 90-day confirmation of owners, API tokens, agents that were off, outside CA credentials,
+  the license, a restored backup and updates, with the command for each.
 - [Automate TLS across your fleet](journeys/automate-fleet-tls.md) or
   [give Kubernetes workloads an identity](journeys/kubernetes-workload-identity.md).
 - Harden the deployment: [Configuration](configuration.md).

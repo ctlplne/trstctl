@@ -428,6 +428,30 @@ func TestServedHostRenewalHealsAfterAnOutageA36(t *testing.T) {
 	if superseded < 1 {
 		t.Fatal("the retry did not end the stuck job")
 	}
+	// The run of the job that the retry ended is ended too, with the cause, not left "running".
+	var cursor hostRotationRecoveryCursor
+	for i := 0; i < 6; i++ {
+		if err := host.srv.reconcileHostRotationResults(ctx, &cursor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var open int
+	var cause string
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM lifecycle_rotation_runs r JOIN outbox j ON j.tenant_id = r.tenant_id
+			AND j.idempotency_key = 'host-renew:renew:' || r.idempotency_key
+			WHERE r.tenant_id = $1 AND r.status = 'running' AND j.status = 'cancelled'`, h.tenant).Scan(&open); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT coalesce(max(r.error), '') FROM lifecycle_rotation_runs r JOIN outbox j ON j.tenant_id = r.tenant_id
+			AND j.idempotency_key = 'host-renew:renew:' || r.idempotency_key
+			WHERE r.tenant_id = $1 AND r.status = 'failed' AND j.status = 'cancelled'`, h.tenant).Scan(&cause)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if open != 0 || !strings.Contains(cause, "replaced this host renewal") {
+		t.Fatalf("%d runs of ended jobs still read running; the cause of the ended one is %q", open, cause)
+	}
 	fingerprint = host.healed("one retry", fingerprint)
 
 	// 3. The A36 lead: an operator cancels a job that failed before signing,
@@ -492,8 +516,7 @@ func TestServedRenewalRetryReplacesAJobWhoseCertificateWasSigned(t *testing.T) {
 
 // A host renewal that ended before it changed anything on its host leaves the
 // current certificate serving and close to expiry. The scheduler starts the next
-// one without an operator. It stops after a few in a row, because a host that
-// refuses every job needs a person.
+// one without an operator, however many ended that way.
 func TestServedSchedulerRestartsARenewalThatNeverReachedItsHost(t *testing.T) {
 	host := newHealingHost(t, "heal-unattended.test", "720h", nil, func(d *Deps) { d.LifecycleRenewBefore = 24 * time.Hour })
 	ctx := t.Context()
@@ -556,14 +579,21 @@ func TestServedSchedulerRestartsARenewalThatNeverReachedItsHost(t *testing.T) {
 		// refused it; its end changes the cause the identity shows.
 		host.causeIs(end.detail, end.cause, !end.signed)
 	}
-	if queued := sweep(); queued != 0 {
-		t.Fatalf("a fourth sweep queued %d renewals, want it to wait for an operator", queued)
+	// A host that keeps refusing is tried again for as long as its certificate is
+	// needed; the waits between the attempts grow (failedRenewalWait).
+	for i := 4; i <= 6; i++ {
+		if queued := sweep(); queued != 1 {
+			t.Fatalf("sweep %d queued %d renewals, want the scheduler to go on trying", i, queued)
+		}
+		endWithoutInstalling(transport.HostRenewSlotBusyDetail)
 	}
 	if host.served() != fingerprint {
 		t.Fatal("a renewal that never reached the host changed what it serves")
 	}
-	host.startRenewal("operator-retry")
-	host.healed("operator retry", fingerprint)
+	if queued := sweep(); queued != 1 {
+		t.Fatalf("a later sweep queued %d renewals, want 1", queued)
+	}
+	host.healed("scheduled retry after the repair", fingerprint)
 }
 
 // A seven-day certificate is inside the fourteen-day alert window all its life,

@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // recordHostRotationResult derives completion only after the exact host claim
@@ -51,6 +52,9 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 	if json.Unmarshal(job.Payload, &intent) != nil || intent.RotationRunID == "" {
 		// First issuance and legacy jobs have no run binding. Never guess one.
 		return nil
+	}
+	if job.Status == "cancelled" {
+		return a.endCancelledHostRotation(ctx, tenantID, job, intent)
 	}
 	if job.CompletedAt == nil || (job.Status != "delivered" && job.Status != "failed") {
 		// A failed attempt returned to the queue is still ongoing work.
@@ -171,4 +175,37 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 		eventID = evidence.Terminal.ID
 	}
 	return a.orch.RecordRotationResultWithEventID(ctx, tenantID, eventID, run, evidence.Terminal)
+}
+
+// endCancelledHostRotation ends the run of a host job that the queue cancelled: a retry
+// replaced it, or an operator cancelled it. No agent will report on it, so without this
+// the run reads "running" for ever. The run ends with the cause and no successor.
+func (a *agentService) endCancelledHostRotation(ctx context.Context, tenantID string, job store.HostRotationJob, intent RelayDeployIntent) error {
+	if a.orch == nil {
+		return errors.New("host rotation result receiver is not configured")
+	}
+	run, err := a.store.GetRotationRun(ctx, tenantID, intent.RotationRunID)
+	if err != nil {
+		return err
+	}
+	if run.Status != "running" {
+		return nil
+	}
+	if run.IdentityID != intent.IdentityID || job.IdempotencyKey != "host-renew:renew:"+run.IdempotencyKey {
+		return errors.New("host rotation differs from its queued run binding")
+	}
+	run.Status, run.Error = "failed", hostRotationCancelledError(job.LastError)
+	run.SuccessorFingerprint, run.RollbackRef = "", ""
+	// The run's own last change is the one time that a repeat of this call reproduces.
+	ended := run.UpdatedAt.UTC()
+	run.CompletedAt = &ended
+	return a.orch.RecordRotationResultWithEventID(ctx, tenantID,
+		evidenceID("host-rotation-cancelled", tenantID, job.IdempotencyKey, job.ID), run, nil)
+}
+
+func hostRotationCancelledError(lastError string) string {
+	if lastError == store.OutboxLastErrorSupersededByRetry {
+		return "a newer renewal replaced this host renewal before it delivered a certificate"
+	}
+	return "this host renewal was cancelled before it delivered a certificate"
 }

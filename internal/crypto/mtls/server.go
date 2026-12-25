@@ -51,6 +51,9 @@ type ServerCert struct {
 	// the previous one ends then. RenewalError says why one near its end was kept.
 	RenewedFrom  time.Time
 	RenewalError error
+	// DeferredNames are default names that the certificate lacks and that it gets at its
+	// ordinary renewal.
+	DeferredNames []string
 	// AddedNames are the required names the previous certificate lacked, when that is
 	// why it was renewed.
 	AddedNames []string
@@ -163,6 +166,9 @@ func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time
 		}
 		added := slices.DeleteFunc(slices.Clone(required), func(name string) bool { return namesHost(current.cert.Leaf, name) })
 		if len(added) == 0 && time.Until(current.cert.Leaf.NotAfter) > ttl/12 {
+			// A name that only the machine's defaults add waits for the ordinary renewal, so
+			// that clients which pin this certificate keep working until then.
+			current.DeferredNames = slices.DeleteFunc(slices.Clone(hosts), func(name string) bool { return namesHost(current.cert.Leaf, name) })
 			return current, nil
 		}
 		renewed, err := renewSelfSignedServerState(stateFile, current, hosts, ttl)

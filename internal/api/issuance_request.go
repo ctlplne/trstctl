@@ -440,6 +440,8 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 				preview.Blockers = append(preview.Blockers, ttlErr.Error())
 			} else if lifetime.Reason != "" {
 				preview.Warnings = append(preview.Warnings, "The selected rule limits the certificate lifetime to "+lifetimeText(ttl)+". Check the validity dates on the signed certificate.")
+			} else if note := unnamedDefaultLifetimeNote(time.Duration(policy.DefaultValidity), maximum, ttl); note != "" {
+				preview.Warnings = append(preview.Warnings, note)
 			}
 			if csrPEM != "" {
 				_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csrPEM), a.inspectSubjectCSR())
@@ -897,6 +899,17 @@ func matchesSigningCSR(req store.IssuanceRequest, refs []string) bool {
 
 // lifetimeText writes a lifetime the way an operator reads it: whole days when
 // it is a whole number of days, else hours or the exact duration.
+// unnamedDefaultLifetimeNote says which lifetime a request without one gets when its
+// rule names no default and allows more than the installation's default: the rule's
+// maximum does not lengthen it.
+func unnamedDefaultLifetimeNote(defaultValidity, maximum, ttl time.Duration) string {
+	if defaultValidity != 0 || maximum <= profile.DefaultLifetime {
+		return ""
+	}
+	return "The selected rule names no default lifetime, so this certificate gets " + lifetimeText(ttl) +
+		", although the rule allows up to " + lifetimeText(maximum) + ". Set a default lifetime on the rule to change that."
+}
+
 func lifetimeText(ttl time.Duration) string {
 	switch {
 	case ttl >= 24*time.Hour && ttl%(24*time.Hour) == 0:

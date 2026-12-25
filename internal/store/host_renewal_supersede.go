@@ -31,12 +31,6 @@ const (
 // repetition repairs, or "" for any other text.
 func HostRefusalAdvice(text string) string { return transport.HostRefusalAdvice(text) }
 
-// unattendedHostRenewalRestarts is how many renewals the scheduler may start in
-// a row for an identity whose last ones all ended before they changed the host.
-// One new job normally clears each cause; a host that keeps refusing them needs
-// a person.
-const unattendedHostRenewalRestarts = 3
-
 // failedHostRenewalSQL holds for a host renewal job that already failed and that no agent holds
 // at now, the SQL of a time.
 func failedHostRenewalSQL(now string) string {
@@ -135,21 +129,17 @@ func (s *Store) HostRenewalRetiredJobsTx(ctx context.Context, tx pgx.Tx, tenantI
 const HostRenewalEndedJobsLimit = 256
 
 // HostRenewalEndedJobsTx lists the host renewal jobs for the target that have
-// ended (completed, failed or cancelled) and are older than the oldest job
-// still pending or processing, newest first, at most
-// HostRenewalEndedJobsLimit. It stops below the oldest open job, so a key an
-// open job holds is never released. A new job carries the list so its agent
-// may wipe a key one of those jobs left unsigned, including a target stuck
-// behind an older job before this check existed.
+// ended (completed, failed or cancelled), newest first, at most
+// HostRenewalEndedJobsLimit. A job that is still open is never in the list, so a
+// key an open job holds is never released. A new job carries the list so its
+// agent may wipe a key one of those jobs left unsigned, however old the oldest
+// open job of the target is.
 func (s *Store) HostRenewalEndedJobsTx(ctx context.Context, tx pgx.Tx, tenantID, targetID string) ([]int64, error) {
 	rows, err := tx.Query(ctx,
-		`WITH target_jobs AS (
-		   SELECT id, status FROM outbox
-		    WHERE tenant_id = $1 AND destination = 'endpoint.renew'
-		      AND convert_from(payload, 'UTF8')::jsonb ->> 'target_id' = $2)
-		 SELECT id FROM target_jobs
-		  WHERE status IN ('delivered', 'failed', 'cancelled')
-		    AND id < COALESCE((SELECT MIN(id) FROM target_jobs WHERE status IN ('pending', 'processing')), 9223372036854775807)
+		`SELECT id FROM outbox
+		  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
+		    AND convert_from(payload, 'UTF8')::jsonb ->> 'target_id' = $2
+		    AND status IN ('delivered', 'failed', 'cancelled')
 		  ORDER BY id DESC LIMIT $3`,
 		tenantID, targetID, HostRenewalEndedJobsLimit)
 	if err != nil {

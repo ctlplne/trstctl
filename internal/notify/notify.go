@@ -22,6 +22,12 @@ const (
 	DestinationExpiryOwner = "notification.expiry_owner"
 	// DestinationRenewalFailure carries a failed lifecycle renewal attempt.
 	DestinationRenewalFailure = "notification.renewal_failure"
+	// DestinationAgentOffline carries the news that an agent that renews certificates
+	// has been quiet for longer than its sites can wait.
+	DestinationAgentOffline = "notification.agent_offline"
+	// DestinationCertificateEnded carries the end of certificates that nobody was told
+	// about before they ended, such as while the control plane was off.
+	DestinationCertificateEnded = "notification.certificate_ended"
 	// DestinationRenewalRecovered carries the end of a renewal incident: the
 	// identity is deployed again after a failed renewal.
 	DestinationRenewalRecovered = "notification.renewal_recovered"
@@ -179,6 +185,11 @@ const (
 	// KindAgentResultNotRecorded means a host finished a job and the control
 	// plane could not record its result, so the job was ended.
 	KindAgentResultNotRecorded = "agent.result_not_recorded"
+	// KindAgentOffline means an agent that renews certificates has been quiet for longer
+	// than its sites can wait.
+	KindAgentOffline = "agent.offline"
+	// KindCertificateEnded means certificates in service ended without a warning before.
+	KindCertificateEnded = "certificate.ended"
 	// KindScopedSyncDeliveryFailed (A237-L4): a scoped secret sync could not
 	// write or delete a destination key it manages.
 	KindScopedSyncDeliveryFailed = "secret.scoped_sync.delivery_failed" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)

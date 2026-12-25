@@ -113,7 +113,7 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	for _, unknown := range cfg.UnknownSettings {
 		logger.Warn("this name in the settings file is not a setting of this release and has no effect", slog.String("name", unknown.Name), slog.String("did_you_mean", unknown.Meant))
 	}
-	for _, notice := range append(cfg.RevocationNotices(), cfg.AlertNotices()...) {
+	for _, notice := range cfg.RevocationNotices() {
 		logger.Warn(notice)
 	}
 	stacksettings.Record(cfg, func(msg string) { logger.Warn(msg) }, func(msg string, err error) {
@@ -161,6 +161,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			}
 		}
 	}()
+	for _, notice := range startupAlertNotices(ctx, cfg, st.AnyNotificationChannelEnabled, logger) {
+		logger.Warn(notice)
+	}
 	// The license is bound to this installation's ID, which lives in the
 	// database, so it loads only now (C0432).
 	lic, stopLicenseClock, err := loadInstallationLicense(ctx, cfg, st, license.TrustedKeys(), logger)

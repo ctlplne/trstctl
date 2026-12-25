@@ -104,6 +104,9 @@ for arch in $arches; do
 					go build -trimpath -buildvcs=false -ldflags "$ldflags" \
 					-o "${stage}/trstctl-agent" ./cmd/trstctl-agent
 				cp deploy/linux/systemd/trstctl-agent.service "${stage}/trstctl-agent.service"
+				cp deploy/linux/systemd/trstctl-agent-root.conf "${stage}/trstctl-agent-root.conf"
+				cp deploy/linux/scripts/agent-enable-root.sh "${stage}/agent-enable-root.sh"
+				chmod 0755 "${stage}/agent-enable-root.sh"
 				stage_conf deploy/linux/etc/agent.env "${stage}/agent.env"
 				render_scripts "$stage" agent trstctl-agent trstctl-agent.service \
 					/etc/trstctl-agent/agent.env /etc/trstctl-agent
