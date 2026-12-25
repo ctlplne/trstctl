@@ -447,7 +447,9 @@ import (
 // covers a signing request.
 // Version 169 keeps the answers of the people named in an owner record.
 // Version 170 keeps who made a rotation schedule.
-const SnapshotFormatVersion = 170
+// Version 171 keeps the authority and the rule that an API token is limited to; an earlier
+// snapshot would restore such a token without its limit.
+const SnapshotFormatVersion = 171
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
