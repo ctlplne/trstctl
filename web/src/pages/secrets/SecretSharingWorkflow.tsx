@@ -7,6 +7,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { ApiError, api, type SharePreview, type ShareToken, type ShareValue } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { RevealPanel, SecretApprovalQueue, type SecretApprovalQueueItem } from "./SecretsPageParts";
+import { shareLink, shareTokenFrom } from "./shareLink";
 
 function newShareIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -25,26 +26,6 @@ const shareExpiryOptions: Intl.DateTimeFormatOptions = {
   timeZoneName: "short",
 };
 
-// The page the link opens. The token follows the "#", which the browser never
-// sends to a server, so it stays out of every request line and access log.
-const shareLinkPath = "/secrets/sharing";
-const shareLinkKey = "share=";
-
-export function shareLink(token: string): string {
-  return `${window.location.origin}${shareLinkPath}#${shareLinkKey}${encodeURIComponent(token)}`;
-}
-
-// shareTokenFrom takes the token out of a pasted link, or returns what was pasted.
-export function shareTokenFrom(input: string): string {
-  const at = input.indexOf(`#${shareLinkKey}`);
-  if (at < 0) return input.trim();
-  try {
-    return decodeURIComponent(input.slice(at + 1 + shareLinkKey.length)).trim();
-  } catch {
-    return input.trim();
-  }
-}
-
 export default function SecretSharingWorkflow({
   approvalItems,
   approvalBusyKey,
@@ -52,6 +33,7 @@ export default function SecretSharingWorkflow({
   onApprove,
   onRetryApproval,
   blocked,
+  linkToken = "",
 }: {
   approvalItems: SecretApprovalQueueItem[];
   approvalBusyKey: string | null;
@@ -59,6 +41,8 @@ export default function SecretSharingWorkflow({
   onApprove: (item: SecretApprovalQueueItem) => void;
   onRetryApproval: (item: SecretApprovalQueueItem) => void;
   blocked: boolean;
+  /** The token of the share link that opened this form. */
+  linkToken?: string;
 }) {
   const { t, locale, timeZone } = useTranslation();
   const [shareValueInput, setShareValueInput] = useState("");
@@ -72,24 +56,18 @@ export default function SecretSharingWorkflow({
   const [shareBusy, setShareBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [shareToken, setShareToken] = useState<ShareToken | null>(null);
-  const [redeemToken, setRedeemToken] = useState("");
+  const [redeemToken, setRedeemToken] = useState(linkToken);
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [redeemError, setRedeemError] = useState<string | null>(null);
   const [redeemed, setRedeemed] = useState<ShareValue | null>(null);
   const [redeemAmbiguous, setRedeemAmbiguous] = useState(false);
   const redeemRequest = useRef<{ token: string; key: string } | null>(null);
   const shareValueRef = useRef<HTMLInputElement>(null);
+  const redeemTokenRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // A link carries the token in its fragment. Take it into the form and remove
-    // it from the address, so the history does not keep it.
-    if (window.location.hash.startsWith(`#${shareLinkKey}`)) {
-      setRedeemToken(shareTokenFrom(window.location.hash));
-      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
-      return;
-    }
-    shareValueRef.current?.focus();
-  }, []);
+    (linkToken ? redeemTokenRef : shareValueRef).current?.focus();
+  }, [linkToken]);
 
   function invalidateSharePreview() {
     setSharePreview((current) => {
@@ -289,6 +267,7 @@ export default function SecretSharingWorkflow({
           <label className="grid gap-1 text-sm">
             <span className="font-medium">{translateNow("source.share.token.f3310a3b89")}</span>
             <input
+              ref={redeemTokenRef}
               className="rounded-md border border-border bg-background px-3 py-2"
               value={redeemToken}
               onChange={(event) => {

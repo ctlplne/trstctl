@@ -1,7 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { lazy, Suspense, type ComponentType, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, useRef, type ComponentType, type ReactElement } from "react";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider, useAuth } from "@/auth/AuthProvider";
+import { forgetFragment, keepFragment, keptFragment } from "@/auth/keptFragment";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { ToastProvider } from "@/components/ToastProvider";
 import { IntlProvider, useTranslation } from "@/i18n/I18nProvider";
@@ -77,6 +78,19 @@ function RequireAuth({ children }: { children: ReactElement }) {
   const location = useLocation();
   const { user, loading } = useAuth();
   const { t } = useTranslation();
+  const { hash } = location;
+  const page = location.pathname + location.search;
+  const opened = useRef(false);
+  useEffect(() => {
+    if (loading) return;
+    if (user) {
+      opened.current = true;
+      forgetFragment();
+    } else if (hash && !opened.current) {
+      // Not after a sign-out: the next person in this tab must not find it.
+      keepFragment(page, hash);
+    }
+  }, [loading, user, page, hash]);
   if (loading) {
     return (
       <p role="status" className="p-6">
@@ -85,9 +99,11 @@ function RequireAuth({ children }: { children: ReactElement }) {
     );
   }
   if (!user) {
-    const query = new URLSearchParams({ return_to: location.pathname + location.search + location.hash });
+    const query = new URLSearchParams({ return_to: page });
     return <Navigate to={`/login?${query}`} replace />;
   }
+  const kept = hash ? "" : keptFragment(page);
+  if (kept) return <Navigate to={page + kept} replace />;
   return (
     <Suspense
       fallback={

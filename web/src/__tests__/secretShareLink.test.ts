@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shareLink, shareTokenFrom } from "@/pages/secrets/SecretSharingWorkflow";
+import { shareLink, shareTokenFrom } from "@/pages/secrets/shareLink";
 
 describe("one-time share link", () => {
   it("carries the token after the hash, so no request line holds it", () => {

@@ -77,6 +77,7 @@ import { PKISecretWorkflow } from "./secrets/PKISecretWorkflow";
 import { MachineAuthWorkflow } from "./secrets/MachineAuthWorkflow";
 import { SecretScanningWorkflow } from "./secrets/SecretScanningWorkflow";
 import { DynamicSecretWorkflow } from "./secrets/DynamicSecretWorkflow";
+import { hasShareToken, shareTokenFrom } from "./secrets/shareLink";
 
 const SecretImport = lazy(() => import("@/components/secrets/SecretImport").then((module) => ({ default: module.SecretImport })));
 const SecretRotationScheduleTable = lazy(() =>
@@ -342,6 +343,7 @@ function SecretsWorkspace() {
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   const [sharingTask, setSharingTask] = useState<"share" | "machine" | null>(null);
+  const [shareLinkToken, setShareLinkToken] = useState("");
   const [sourceSetup, setSourceSetup] = useState(0);
   const [engineTask, setEngineTask] = useState<"dynamic" | "honeytokens" | "transit" | "pki" | null>(null);
 
@@ -1442,11 +1444,14 @@ function SecretsWorkspace() {
     }
   }
 
+  // A share link carries the token in its fragment. Open the form with it and remove it
+  // from the address, so that the history does not keep it.
   useEffect(() => {
-    if (tab === "sharing" && sharingTask === "share") {
-      document.getElementById("share-value")?.focus();
-    }
-  }, [sharingTask, tab]);
+    if (tab !== "sharing" || !hasShareToken(window.location.hash)) return;
+    setShareLinkToken(shareTokenFrom(window.location.hash));
+    setSharingTask("share");
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }, [tab, location]);
 
   // C-A1 precedent: historical /secrets?tab=<id> deep links redirect
   // permanently to the sub-routes; any other query params survive the hop.
@@ -2758,6 +2763,8 @@ function SecretsWorkspace() {
           {sharingTask === "share" && (
             <Suspense fallback={<div className="min-h-24 animate-pulse rounded-md bg-muted" aria-hidden="true" />}>
               <SecretSharingWorkflow
+                key={shareLinkToken}
+                linkToken={shareLinkToken}
                 approvalItems={approvalQueue}
                 approvalBusyKey={approvalBusy}
                 canRetryApproval={canRetryApproval}
