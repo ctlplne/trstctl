@@ -2299,8 +2299,9 @@ jobs:
     if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     # The checked archive cannot start uploading until validation succeeds.
-    # Reserve 45 minutes for the build, 10 for transfer and 5 for setup and packing.
-    timeout-minutes: 60
+    # The build takes 37 to 45 minutes, by the runner. Reserve 65 for it, 10 for transfer and
+    # 5 for setup and packing.
+    timeout-minutes: 80
     outputs:
       artifact-id: ${{ steps.checked-transfer.outputs.artifact-id }}
       tree-sha256: ${{ steps.checked-tree.outputs.sha256 }}
@@ -2313,7 +2314,7 @@ jobs:
 
       - name: Build ClusterFuzzLite fuzzers (address)
         id: cflite-build
-        timeout-minutes: 45
+        timeout-minutes: 65
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           # A PR uses the image's original entrypoint. On a publishing run the
