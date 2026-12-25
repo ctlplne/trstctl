@@ -105,9 +105,9 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 			d.CertificateOwnerNotices = true
 		}
 		// A renewal lead shorter than the 30-day leaf keeps the fixed renewal
-		// window, which runLifecycleOnceAt reaches 12 hours before expiry, and
-		// keeps this operator's 96-day warning at issuance. A lead covering the
-		// whole lifetime would defer that warning until renewal is overdue.
+		// window, which runLifecycleOnceAt reaches 12 hours before expiry. The
+		// warning about a certificate that renews by itself comes when its
+		// renewal is late: when half of this lead is left.
 		d.LifecycleRenewBefore = 7 * 24 * time.Hour
 		d.EndpointVerificationInterval = time.Second
 		d.AuditSigningKey = signer
@@ -314,7 +314,10 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 	readAfterDelivery(old.Fingerprint, "replace", 3, "verified")
 	var observe func(store.Certificate, cbom.ApplicationVerification)
 	if personal {
-		if total, err := h.srv.runLifecycleAlertsOnce(ctx); err != nil || total < 1 {
+		if total, err := h.srv.runLifecycleAlertsOnce(ctx); err != nil || total != 0 {
+			t.Fatalf("a certificate whose renewal is on time was warned about: count=%d err=%v", total, err)
+		}
+		if total, err := h.srv.runLifecycleAlertsAt(ctx, old.NotAfter.Add(-3*24*time.Hour)); err != nil || total < 1 {
 			t.Fatalf("scheduler expiry alerts count=%d err=%v", total, err)
 		}
 		if err := h.srv.Drain(ctx); err != nil {
