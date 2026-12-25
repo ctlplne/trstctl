@@ -111,7 +111,11 @@ func (p *Projector) applyCertificateRevocationBatchTx(ctx context.Context, tx pg
 		return errors.New("projections: revocation requires the canonical event identity and time")
 	}
 	if batch.Approval != nil {
-		if err := p.consumeRevocationSetApproval(ctx, tx, event, *batch.Approval, RevocationSetActionCertificates); err != nil {
+		action := batch.Approval.Action
+		if action != RevocationSetActionCertificates && action != RevocationSetActionCACertificates {
+			action = RevocationSetActionCertificates
+		}
+		if err := p.consumeRevocationSetApproval(ctx, tx, event, *batch.Approval, action); err != nil {
 			return err
 		}
 	}

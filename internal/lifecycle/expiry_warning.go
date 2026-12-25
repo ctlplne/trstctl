@@ -72,6 +72,11 @@ func (m *Manager) renewedAutomatically(ctx context.Context, tenantID string, c s
 // its own client renews only when that client did not ask for a new one, and client names
 // how it enrolled.
 func expiryDetail(c store.Certificate, client string) string {
+	if c.Source == store.CertificateSourceCASigned {
+		return "This CA certificate was signed for a key that trstctl does not hold. When it ends, every certificate " +
+			"below it stops validating. Ask the key's owner for a new request, sign it before then, and install " +
+			"the new certificate in that product"
+	}
 	if c.Status == "superseded" {
 		// The list holds a replaced certificate only while an endpoint still serves it.
 		return notify.ReplacementNotInstalled

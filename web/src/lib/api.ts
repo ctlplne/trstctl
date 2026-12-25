@@ -233,6 +233,7 @@ import type {
   CAOfflineRootRekeyRequest,
   CAOfflineCrossSignImportRequest,
   CAKeyCeremony,
+  CASignedIntermediateList,
   CAUpstreamStandingApproval,
   CAUpstreamStandingApprovalGrantRequest,
   CBOMAsset as GenCBOMAsset,
@@ -1533,6 +1534,7 @@ export type {
   CAOfflineRootRekeyRequest,
   CAOfflineCrossSignImportRequest,
   CAKeyCeremony,
+  CASignedIntermediateList,
   CAUpstreamStandingApproval,
   CAUpstreamStandingApprovalGrantRequest,
   CBOMImport,
@@ -3245,6 +3247,7 @@ export interface Api {
   createRootCA(input: CACreateRootRequest, idempotencyKey?: string): Promise<CAAuthority>;
   createIntermediateCA(input: CACreateIntermediateRequest): Promise<CAAuthority>;
   signIntermediateCSR(id: string, input: CAIssueIntermediateRequest): Promise<CAIssuedIntermediate>;
+  listCASignedIntermediates(id: string, cursor?: string): Promise<CASignedIntermediateList>;
   listUpstreamStandingApprovals(id: string): Promise<CAUpstreamStandingApproval[]>;
   grantUpstreamStandingApproval(id: string, input: CAUpstreamStandingApprovalGrantRequest): Promise<CAUpstreamStandingApproval>;
   revokeUpstreamStandingApproval(id: string, approvalID: string, reason: string): Promise<CAUpstreamStandingApproval>;
@@ -4661,6 +4664,10 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   createRootCA: (input, key) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/roots", input, key),
   createIntermediateCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/intermediates", input),
   signIntermediateCSR: (id, input) => mutate<CAIssuedIntermediate>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/intermediates/csr`, input),
+  listCASignedIntermediates: (id, cursor) =>
+    req<CASignedIntermediateList>(
+      `/api/v1/ca/authorities/${encodeURIComponent(id)}/signed-intermediates?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    ),
   listUpstreamStandingApprovals: async (id) =>
     (await req<{ items: CAUpstreamStandingApproval[] }>(`/api/v1/ca/authorities/${encodeURIComponent(id)}/upstream-standing-approvals`)).items ?? [],
   grantUpstreamStandingApproval: (id, input) =>

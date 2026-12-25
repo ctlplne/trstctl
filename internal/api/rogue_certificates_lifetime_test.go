@@ -50,3 +50,22 @@ func TestRogueLifetimeFollowsTheDatedMaximumForPublicTLS(t *testing.T) {
 		t.Fatalf("a private 500-day certificate: ok=%v %+v", ok, f)
 	}
 }
+
+// The lifetime ceiling is for the certificates that servers present. A CA certificate that
+// trstctl signed for a key held elsewhere lives as long as its CA allows, and a certificate
+// of any other source keeps the ceiling.
+func TestRogueLifetimeDoesNotHoldACASignedCertificateToTheServerCeiling(t *testing.T) {
+	now := time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC)
+	notBefore := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	notAfter := notBefore.Add(5 * 365 * 24 * time.Hour)
+	owner := "owner-1"
+	ca := roguePostureCert("mesh-ca", "CN=Issuer", "ECDSA", nil)
+	ca.NotBefore, ca.NotAfter, ca.OwnerID, ca.Source = &notBefore, &notAfter, &owner, store.CertificateSourceCASigned
+	if f, ok := rogueCertificateFindingForCertificate(ca, now, nil); ok && hasType(f, "lifetime_exceeds_policy") {
+		t.Fatalf("a five-year CA certificate was held to the server ceiling: %+v", f)
+	}
+	ca.Source = "issued"
+	if f, ok := rogueCertificateFindingForCertificate(ca, now, nil); !ok || !hasType(f, "lifetime_exceeds_policy") {
+		t.Fatalf("a five-year certificate of another source lost its ceiling: ok=%v %+v", ok, f)
+	}
+}

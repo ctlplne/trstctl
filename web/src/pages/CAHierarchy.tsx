@@ -44,6 +44,7 @@ import { IssuerSetupDialog } from "./cahierarchy/CAIssuerSetupParts";
 import { CAHorizonBadge, CAHorizonRenewBy, CALineageTree, isOfflineRoot } from "./cahierarchy/CAHierarchyPageParts";
 import { CARolloverDraft } from "./cahierarchy/CARolloverDraft";
 import { ExternalCAHeldIssuesPanel } from "./cahierarchy/CAHierarchyHeldIssuesPart";
+import { SignedIntermediatesDialog } from "./cahierarchy/CAHierarchySignedIntermediatesPart";
 import { StandingApprovalsDialog } from "./cahierarchy/CAHierarchyStandingApprovalsPart";
 import {
   CACeremonyReviewDialog,
@@ -241,6 +242,7 @@ export function CAHierarchy() {
   const [leafTarget, setLeafTarget] = useState<CAAuthority | null>(null);
   const [signTarget, setSignTarget] = useState<CAAuthority | null>(null);
   const [standingTarget, setStandingTarget] = useState<CAAuthority | null>(null);
+  const [signedTarget, setSignedTarget] = useState<CAAuthority | null>(null);
   const [ceremonyDetail, setCeremonyDetail] = useState<CAKeyCeremony | null>(null);
   const [cancelTarget, setCancelTarget] = useState<CAKeyCeremony | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
@@ -1135,6 +1137,7 @@ export function CAHierarchy() {
       )}
       {signTarget && <SignIntermediateCSRDialog authority={signTarget} onClose={() => setSignTarget(null)} />}
       {standingTarget && <StandingApprovalsDialog authority={standingTarget} onClose={() => setStandingTarget(null)} />}
+      {signedTarget && <SignedIntermediatesDialog authority={signedTarget} onClose={() => setSignedTarget(null)} />}
       {authorityDetail && (
         <AuthorityDetailDialog
           authority={authorityDetail}
@@ -1155,6 +1158,10 @@ export function CAHierarchy() {
           onStandingApprovals={() => {
             setAuthorityDetail(null);
             setStandingTarget(authorityDetail);
+          }}
+          onSignedIntermediates={() => {
+            setAuthorityDetail(null);
+            setSignedTarget(authorityDetail);
           }}
         />
       )}
@@ -2487,6 +2494,7 @@ function AuthorityDetailDialog({
   onIssueLeaf,
   onSignCSR,
   onStandingApprovals,
+  onSignedIntermediates,
 }: {
   authority: CAAuthority;
   onClose: () => void;
@@ -2494,6 +2502,7 @@ function AuthorityDetailDialog({
   onIssueLeaf: () => void;
   onSignCSR: () => void;
   onStandingApprovals: () => void;
+  onSignedIntermediates: () => void;
 }) {
   const { t } = useTranslation();
   const titleId = "authority-detail-heading";
@@ -2541,6 +2550,9 @@ function AuthorityDetailDialog({
             <>
               <Button type="button" variant="outline" onClick={onSignCSR}>
                 {t("parity.signIntermediateCsr_cf1361")}
+              </Button>
+              <Button type="button" variant="outline" onClick={onSignedIntermediates}>
+                {t("caHierarchy.signed.openButton")}
               </Button>
               <Button type="button" variant="outline" onClick={onStandingApprovals}>
                 {t("caHierarchy.standingApprovals.openButton")}

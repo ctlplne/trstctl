@@ -2089,10 +2089,11 @@ func (a *API) routes() []route {
 	// the split the budget asks for rather than a waiver.
 	routes = append(routes, a.extractedRouteGroups()...)    // see routes_ownership.go
 	routes = append(routes, a.caHierarchyRoutes(idPath)...) // see routes_ca_hierarchy.go
-	routes = append(routes, a.kmipClientRoutes(idPath)...)  // see kmip_clients.go
-	routes = append(routes, a.oidcIssuerRoutes()...)        // see oidc_issuer.go
-	routes = append(routes, a.workloadJWTKeyRoutes()...)    // see workload_jwt_keys.go
-	routes = append(routes, a.slackAppRoutes()...)          // see slack_app.go
+	routes = append(routes, a.caSignedIntermediateRoutes()...)
+	routes = append(routes, a.kmipClientRoutes(idPath)...) // see kmip_clients.go
+	routes = append(routes, a.oidcIssuerRoutes()...)       // see oidc_issuer.go
+	routes = append(routes, a.workloadJWTKeyRoutes()...)   // see workload_jwt_keys.go
+	routes = append(routes, a.slackAppRoutes()...)         // see slack_app.go
 	routes = append(routes, a.codeSigningRoutes()...)
 	routes = append(routes, a.accessBundleRoutes()...)        // see access_bundles.go
 	routes = append(routes, a.pamTemplateRoutes()...)         // see pam_templates.go

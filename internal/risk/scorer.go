@@ -205,7 +205,7 @@ func scoreCertificate(g reacher, c store.Certificate, now time.Time, ownCA bool)
 }
 
 func managedIssuanceSource(source string) bool {
-	return source == "issued" || source == "lifecycle" || strings.HasPrefix(source, "protocol:") || strings.HasPrefix(source, "broker:") || strings.HasPrefix(source, "attested:")
+	return source == "issued" || source == store.CertificateSourceCASigned || source == "lifecycle" || strings.HasPrefix(source, "protocol:") || strings.HasPrefix(source, "broker:") || strings.HasPrefix(source, "attested:")
 }
 
 // credentialExposure counts the resources reachable from a credential node in
@@ -241,7 +241,8 @@ func (r *reachOnce) Reach(id string) graph.Impact {
 // reaches many resources grants the most; a broadly-scoped one is standard.
 func inferPrivilege(c store.Certificate, exposure int) PrivilegeClass {
 	switch {
-	case isWildcard(c) || exposure >= 8:
+	// Everything below a CA certificate stops validating with it.
+	case c.Source == store.CertificateSourceCASigned || isWildcard(c) || exposure >= 8:
 		return PrivilegeHigh
 	case len(c.SANs) > 3 || exposure >= 2:
 		return PrivilegeStandard
@@ -254,7 +255,7 @@ func inferPrivilege(c store.Certificate, exposure int) PrivilegeClass {
 // covers a whole namespace (high); several names is medium.
 func inferSensitivity(c store.Certificate) Sensitivity {
 	switch {
-	case isWildcard(c):
+	case c.Source == store.CertificateSourceCASigned || isWildcard(c):
 		return SensitivityHigh
 	case len(c.SANs) > 1:
 		return SensitivityMedium

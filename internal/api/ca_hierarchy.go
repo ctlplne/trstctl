@@ -516,6 +516,8 @@ type CAIssuedIntermediate struct {
 	CertificatePEM string    `json:"certificate_pem"`
 	Serial         string    `json:"serial"`
 	NotAfter       time.Time `json:"not_after"`
+	// CertificateID is the certificate's record in the inventory, where it can be found and revoked.
+	CertificateID string `json:"certificate_id"`
 }
 
 func (a *API) previewCACeremony(w http.ResponseWriter, r *http.Request) {

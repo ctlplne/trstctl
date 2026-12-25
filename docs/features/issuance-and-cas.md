@@ -451,6 +451,39 @@ authority name together, using the tenant's successor CA record. A warm restart
 repairs names projected by older builds from the retained cutover events without
 changing a later CA selection or recreating an offboarded identity.
 
+### Signing a CA certificate for another product
+
+A CA of yours can sign a CA certificate for a key that lives elsewhere: another PKI product,
+a service mesh, an appliance. Send the product's request to
+`POST /api/v1/ca/authorities/{id}/intermediates/csr` with a ceremony that two custodians
+approved, or with the standing approval of a SPIRE server. You get the certificate once, and
+the answer names its `certificate_id`.
+
+trstctl keeps it from then on. The CA's ledger holds its serial, so the CA's CRL and OCSP
+answer for it, and the inventory holds the certificate, marked **CA certificate, key held
+outside trstctl**. Reports count it as they count any certificate, and the expiry warning says
+that everything below the certificate stops validating when it ends. trstctl never renews it:
+it does not hold the key. The retirement of the signing CA's key counts it as a dependent.
+
+To find it again, open the authority in **Certificate authorities** and choose **Signed for
+other products**, or run `trstctl-cli ca authorities signed <authority-id>` (`GET
+/api/v1/ca/authorities/{id}/signed-intermediates`, paged). Each row has the subject, the
+serial, the end date, the levels it may have below it, its name limits, who opened and who
+approved the ceremony or which standing approval signed it, its state, and the certificate to
+download. A CA certificate signed before this was kept has no certificate to show: the page
+counts those and says from which date the list is complete.
+
+To take one back, revoke the certificate as you revoke any other
+(`trstctl-cli certificates bulk-revoke`, with `caCompromise`, `keyCompromise`,
+`cessationOfOperation`, `superseded` or another reason of RFC 5280). A second person who
+decides a CA's own work must approve it, also when the workspace does not ask for approvals
+otherwise; in single-operator mode the only operator of the workspace approves their own
+request. The request says that every certificate below the CA certificate stops being valid
+where clients check revocation, and how many of those trstctl knows: only the certificates it
+issued, imported or found, so the real number can be larger. Revoking publishes the
+CA's CRL and OCSP answers; a client that does not check revocation still trusts the chain, so
+also remove the CA certificate from the product that holds the key.
+
 ### Preparing independent CA retirement approvals
 
 For a signer-backed, superseded or revoked CA, open **Certificate authorities**

@@ -53,7 +53,7 @@ func (s *Store) ListExpiringActiveCertificates(ctx context.Context, tenantID str
 		rows, err := tx.Query(ctx,
 			`SELECT `+certificateColumns+`
 			   FROM certificates
-			  WHERE tenant_id = $1 AND status = 'active'
+			  WHERE tenant_id = $1 AND status = 'active' AND source <> 'ca-signed'
 			    AND `+lastingSQL("certificates")+`
 			    AND not_after IS NOT NULL AND not_after < $2
 			  ORDER BY not_after`,

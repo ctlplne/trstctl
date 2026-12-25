@@ -457,6 +457,12 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/approval/reason", opaque), privacyRule("/approval/evidence_refs", opaque),
 		privacyRule("/approval/issuance", opaque),
 	)
+	caIntermediateSigned := privacyRules(
+		privacyRule("/id", opaque), privacyRule("/ca_id", opaque), privacyRule("/serial", opaque),
+		privacyRule("/subject", token), privacyRule("/ceremony_id", opaque), privacyRule("/csr_sha256", opaque),
+		privacyRule("/fingerprint", opaque), privacyRule("/certificate_der", opaque),
+		privacyRule("/standing_approval_id", opaque),
+	)
 	issuanceRequestOpened := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/subject", token),
 		privacyRule("/owner_id", opaque),
@@ -1428,6 +1434,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventCertificateRecorded, 1}:                                                        certificateRecorded,
 		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}:                          managedLeafV3,
 		{EventCAEndEntityIssued, CAEndEntityApprovedInventorySchemaVersion}:                  managedLeafV4,
+		{EventCAIntermediateCSRIssued, CAIntermediateSignedSchemaVersion}:                    caIntermediateSigned,
 		{EventCertificateRecorded, CertificateApprovalEventSchemaVersion}:                    approvedCertificate,
 		{EventCertificateRecorded, CertificateValidityEventSchemaVersion}:                    anchoredCertificate,
 		{EventCertificateRecorded, CertificateObservationEventSchemaVersion}:                 observedCertificate,
@@ -2115,6 +2122,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventCertificateRecorded, 1}:                                                        privacyPayloadShape[privacyCertificateRecordedV1](),
 		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}:                          privacyPayloadShape[privacyHierarchyInventoriedLeafV3](),
 		{EventCAEndEntityIssued, CAEndEntityApprovedInventorySchemaVersion}:                  privacyPayloadShape[privacyHierarchyInventoriedLeafV4](),
+		{EventCAIntermediateCSRIssued, CAIntermediateSignedSchemaVersion}:                    privacyPayloadShape[CAIntermediateSigned](),
 		{EventCertificateRecorded, CertificateApprovalEventSchemaVersion}:                    privacyPayloadShape[privacyCertificateRecordedV3](),
 		{EventCertificateRecorded, CertificateValidityEventSchemaVersion}:                    privacyPayloadShape[privacyCertificateRecordedV4](),
 		{EventCertificateRecorded, CertificateObservationEventSchemaVersion}:                 privacyPayloadShape[privacyCertificateObservedV5](),

@@ -705,6 +705,29 @@ func componentSchemas() map[string]*Schema {
 		"signings":       {Type: "integer", Description: "How many CA CSRs were signed under the approval; each is in the audit trail."},
 		"last_signed_at": timestamp(),
 	}, "id", "ca_id", "principal", "trust_domain", "spec", "ceremony_id", "granted_by", "granted_at", "expires_at", "status", "signings")
+	caSignedIntermediate := object(map[string]*Schema{
+		"certificate_id": uuid(), "serial": str(), "subject": str(), "fingerprint": str(),
+		"status":    {Type: "string", Enum: []string{"active", "ended", "revoked"}},
+		"signed_at": timestamp(), "not_before": timestamp(), "not_after": timestamp(),
+		"max_path_len":          {Type: "integer", Description: "How many CA levels may follow this certificate; -1 says it states no limit."},
+		"permitted_dns_domains": {Type: "array", Items: str()}, "excluded_dns_domains": {Type: "array", Items: str()},
+		"permitted_uri_domains": {Type: "array", Items: str()},
+		"ceremony_id":           str(), "ceremony_opened_by": str(), "ceremony_approved_by": {Type: "array", Items: str()},
+		"standing_approval_id": str(), "standing_approval_principal": str(),
+		"revoked_at": timestamp(), "revocation_reason": str(),
+		"certificate_pem": str(),
+	}, "certificate_id", "serial", "subject", "fingerprint", "status", "signed_at", "not_before", "not_after", "max_path_len",
+		"permitted_dns_domains", "excluded_dns_domains", "permitted_uri_domains", "ceremony_id", "ceremony_opened_by",
+		"ceremony_approved_by", "certificate_pem")
+	caSignedIntermediateBefore := object(map[string]*Schema{
+		"count":         {Type: "integer", Description: "CA certificates signed before trstctl kept the certificate; they are not on the list and cannot be revoked here."},
+		"oldest_serial": str(), "oldest_signed_at": timestamp(),
+		"complete_since": {Type: "string", Format: "date-time", Description: "The date of the newest of them. Every CA certificate signed after it is on the list."},
+	}, "count")
+	caSignedIntermediateList := object(map[string]*Schema{
+		"items": {Type: "array", Items: ref("CASignedIntermediate")}, "next_cursor": str(),
+		"before": ref("CASignedIntermediatesBefore"),
+	}, "items", "next_cursor", "before")
 	caStandingApprovalGrantReq := object(map[string]*Schema{
 		"ceremony_id": uuid(), "principal": str(), "trust_domain": str(), "valid_for_seconds": {Type: "integer"}, "spec": ref("CASpec"),
 	}, "ceremony_id", "principal", "trust_domain", "valid_for_seconds", "spec")
@@ -1244,7 +1267,8 @@ func componentSchemas() map[string]*Schema {
 	}, "certificate_pem", "serial", "not_after")
 	caIssuedIntermediate := object(map[string]*Schema{
 		"certificate_pem": str(), "serial": str(), "not_after": timestamp(),
-	}, "certificate_pem", "serial", "not_after")
+		"certificate_id": {Type: "string", Format: "uuid", Description: "The certificate's record in the inventory, where it can be found and revoked."},
+	}, "certificate_pem", "serial", "not_after", "certificate_id")
 	externalCA := object(map[string]*Schema{
 		"id": str(), "type": str(), "name": str(), "status": str(),
 		"revokes_managed_certificates": {Type: "boolean", Description: "Whether this configured account can revoke a managed inventory certificate through trstctl. Includes the selected account protocol and any configured AD CS revocation relay."},
@@ -2287,6 +2311,7 @@ func componentSchemas() map[string]*Schema {
 		"enrollment_protocol":       {Type: "string", Description: "The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded"},
 		"profile_name":              {Type: "string", Description: "The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known"},
 		"issued_by_trstctl":         {Type: "boolean", Description: "True when trstctl issued the certificate, over a protocol or by request, and not only found it"},
+		"ca_signed_for_outside_key": {Type: "boolean", Description: "True for a CA certificate that a served CA signed for a key held outside trstctl. trstctl cannot renew it; revoking it ends everything below it."},
 		"client_renewal":            {Type: "string", Description: "The client that renews the certificate itself: ACME, EST, SCEP, CMP or Kubernetes. Omitted when trstctl or a person renews it"},
 		"needs_action":              {Type: "boolean", Description: "Whether a person has to look at this active certificate. The health counts and the alerts use the same rule"},
 		"replaces_id":               {Type: "string", Format: "uuid", Description: "The certificate that this one replaced, when the renewal is known"},
@@ -10640,6 +10665,9 @@ func componentSchemas() map[string]*Schema {
 		"CASpec":                                  caSpec,
 		"CACeremonyStartRequest":                  caCeremonyStartReq,
 		"CAUpstreamStandingApproval":              caStandingApproval,
+		"CASignedIntermediate":                    caSignedIntermediate,
+		"CASignedIntermediatesBefore":             caSignedIntermediateBefore,
+		"CASignedIntermediateList":                caSignedIntermediateList,
 		"CAUpstreamStandingApprovalGrantRequest":  caStandingApprovalGrantReq,
 		"CAUpstreamStandingApprovalRevokeRequest": caStandingApprovalRevokeReq,
 		"CAKeyCeremony":                           caCeremony,

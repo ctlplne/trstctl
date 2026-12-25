@@ -1542,6 +1542,9 @@ trstctl-cli ca authorities standing-approvals list <ca-authority-id>
 echo '{"reason":"SPIRE server retired"}' > spire-standing-revoke.json
 trstctl-cli --idempotency-key spire-standing-revoke-1 ca authorities standing-approvals revoke <ca-authority-id> <approval-id> -f spire-standing-revoke.json --force
 
+# List the CA certificates this authority signed for keys held outside trstctl, with who allowed each.
+trstctl-cli ca authorities signed <ca-authority-id>
+
 # Review a zero-downtime rotation first. The preview applies the same eligibility
 # rules but changes neither CA; use the exact same body for activation.
 cat > ca-rotation.json <<'JSON'

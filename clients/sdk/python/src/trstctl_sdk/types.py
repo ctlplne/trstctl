@@ -3916,6 +3916,7 @@ CAIssueLeafRequest = TypedDict(
 CAIssuedIntermediate = TypedDict(
     'CAIssuedIntermediate',
     {
+        'certificate_id': str,
         'certificate_pem': str,
         'not_after': str,
         'serial': str,
@@ -4085,6 +4086,54 @@ CARolloverDraft = TypedDict(
         'reason': str,
         'threshold': int,
         'ttl_seconds': int,
+    },
+    total=False,
+)
+
+CASignedIntermediate = TypedDict(
+    'CASignedIntermediate',
+    {
+        'ceremony_approved_by': list[str],
+        'ceremony_id': str,
+        'ceremony_opened_by': str,
+        'certificate_id': str,
+        'certificate_pem': str,
+        'excluded_dns_domains': list[str],
+        'fingerprint': str,
+        'max_path_len': int,
+        'not_after': str,
+        'not_before': str,
+        'permitted_dns_domains': list[str],
+        'permitted_uri_domains': list[str],
+        'revocation_reason': str,
+        'revoked_at': str,
+        'serial': str,
+        'signed_at': str,
+        'standing_approval_id': str,
+        'standing_approval_principal': str,
+        'status': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+CASignedIntermediateList = TypedDict(
+    'CASignedIntermediateList',
+    {
+        'before': dict[str, Any],
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+CASignedIntermediatesBefore = TypedDict(
+    'CASignedIntermediatesBefore',
+    {
+        'complete_since': str,
+        'count': int,
+        'oldest_serial': str,
+        'oldest_signed_at': str,
     },
     total=False,
 )
@@ -4726,6 +4775,7 @@ Certificate = TypedDict(
     'Certificate',
     {
         'already_known': bool,
+        'ca_signed_for_outside_key': bool,
         'certificate_bytes_held': bool,
         'certificate_pem': str,
         'client_renewal': str,

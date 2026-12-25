@@ -596,6 +596,12 @@ and answered, and the reason of a decline. The immutable `ownership.role_asked` 
 owner records that exist at the upgrade: nobody is asked until an administrator chooses
 **Ask everybody who has not answered**.
 
+Migration 0670 lets a CA's ledger (`ca_issued_certs`) name `ca.intermediate_csr.issued` as the event
+that wrote a serial, and migration 0671 adds two partial indexes for the CA certificates a CA signed
+for keys held outside trstctl, built concurrently. They create no table. Certificates signed before the
+upgrade stay as they were: their event never kept the certificate, so they get no ledger row and no
+inventory row.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

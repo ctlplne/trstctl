@@ -71,6 +71,25 @@ type Info struct {
 	KeyUsageEncipher   bool   // keyEncipherment bit
 	KeyUsageCertSign   bool   // keyCertSign bit
 	BasicConstraints   bool   // whether basicConstraints is present/valid
+
+	// MaxPathLen is the basicConstraints path length: -1 when the certificate
+	// states none, 0 and up when it does. The name constraints are those the
+	// certificate puts on every certificate below it.
+	MaxPathLen          int
+	PermittedDNSDomains []string
+	ExcludedDNSDomains  []string
+	PermittedURIDomains []string
+}
+
+// fillCAConstraints reads what a CA certificate limits below it.
+func (i *Info) fillCAConstraints(cert *x509.Certificate) {
+	i.MaxPathLen = cert.MaxPathLen
+	if cert.MaxPathLen == 0 && !cert.MaxPathLenZero {
+		i.MaxPathLen = -1
+	}
+	i.PermittedDNSDomains = append([]string(nil), cert.PermittedDNSDomains...)
+	i.ExcludedDNSDomains = append([]string(nil), cert.ExcludedDNSDomains...)
+	i.PermittedURIDomains = append([]string(nil), cert.PermittedURIDomains...)
 }
 
 // LeafDER returns a copy of the first certificate's canonical DER bytes from a
@@ -182,6 +201,7 @@ func Inspect(raw []byte) (Info, error) {
 	info.KeyUsageEncipher = cert.KeyUsage&x509.KeyUsageKeyEncipherment != 0
 	info.KeyUsageCertSign = cert.KeyUsage&x509.KeyUsageCertSign != 0
 	info.BasicConstraints = cert.BasicConstraintsValid
+	info.fillCAConstraints(cert)
 	return info, nil
 }
 
@@ -336,6 +356,7 @@ func InspectDER(der []byte) (Info, error) {
 	info.KeyUsageEncipher = cert.KeyUsage&x509.KeyUsageKeyEncipherment != 0
 	info.KeyUsageCertSign = cert.KeyUsage&x509.KeyUsageCertSign != 0
 	info.BasicConstraints = cert.BasicConstraintsValid
+	info.fillCAConstraints(cert)
 	return info, nil
 }
 

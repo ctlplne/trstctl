@@ -78,6 +78,9 @@ func (s *Server) certificateRevocationAuthority(ctx context.Context, certificate
 				return authority, err
 			}
 		}
+		if found && event.Type == projections.EventCAIntermediateCSRIssued {
+			return s.signedIntermediateRevocationAuthority(ctx, certificate, event)
+		}
 		managed, err := projections.LegacyManagedCALeafEvidence(event)
 		if err != nil {
 			return "", orchestrator.ErrCertificateRevocationUnsupported
@@ -187,6 +190,27 @@ func (s *Server) certificateRevocationAuthority(ctx context.Context, certificate
 		return "", orchestrator.ErrCertificateRevocationUnsupported
 	}
 	return s.revoc.caID, nil
+}
+
+// signedIntermediateRevocationAuthority resolves a CA certificate that a managed CA signed
+// for a key held outside trstctl. Its signing event must hold exactly this certificate, it
+// must be a CA certificate, and the CA must still answer for it: the same checks as for a leaf
+// of that CA, with the CA flag required where a leaf must not have it.
+func (s *Server) signedIntermediateRevocationAuthority(ctx context.Context, certificate store.Certificate, event events.Event) (string, error) {
+	if event.TenantID != certificate.TenantID || event.SchemaVersion != caevent.CAIntermediateSignedSchemaVersion {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	var origin projections.CAIntermediateSigned
+	if json.Unmarshal(event.Data, &origin) != nil || origin.ID != certificate.ID ||
+		origin.Fingerprint != certificate.Fingerprint || origin.Serial != certificate.Serial ||
+		!bytes.Equal(origin.CertificateDER, certificate.CertificateDER) {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	info, err := certinfo.Inspect(origin.CertificateDER)
+	if err != nil || !info.IsCA || info.SHA256Fingerprint != origin.Fingerprint || info.SerialNumber != origin.Serial {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	return s.managedLeafRevocationAuthority(ctx, certificate.TenantID, origin.CAID, origin.CertificateDER, origin.Serial)
 }
 
 // recoveredLeafRevocationAuthority resolves a recovered historical leaf

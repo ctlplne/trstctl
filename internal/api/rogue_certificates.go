@@ -475,7 +475,9 @@ func rogueCertificateFindingForCertificate(cert store.Certificate, now time.Time
 	lifetimeDays, policyMaxDays := 0, longLifetimeDays
 	if cert.NotBefore != nil && cert.NotAfter != nil && cert.NotAfter.After(*cert.NotBefore) {
 		lifetimeDays, policyMaxDays = lifetimePolicy(cert)
-		if lifetimeDays > policyMaxDays {
+		// The ceiling is for certificates that servers present; a CA certificate that
+		// trstctl signed lives as long as the CA that signed it allows.
+		if lifetimeDays > policyMaxDays && cert.Source != store.CertificateSourceCASigned {
 			types = append(types, "lifetime_exceeds_policy")
 			risk = maxInt(risk, 65)
 		}

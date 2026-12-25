@@ -3506,6 +3506,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ca/authorities/{id}/signed-intermediates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the CA certificates that a CA signed for keys held outside trstctl, newest first */
+        get: operations["listCASignedIntermediates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ca/authorities/{id}/upstream-standing-approvals": {
         parameters: {
             query?: never;
@@ -16199,7 +16216,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -16213,7 +16230,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -17543,6 +17560,11 @@ export interface components {
             usages?: string[];
         };
         CAIssuedIntermediate: {
+            /**
+             * Format: uuid
+             * @description The certificate's record in the inventory, where it can be found and revoked.
+             */
+            certificate_id: string;
             certificate_pem: string;
             /** Format: date-time */
             not_after: string;
@@ -17716,6 +17738,52 @@ export interface components {
             threshold: number;
             /** Format: int64 */
             ttl_seconds?: number;
+        };
+        CASignedIntermediate: {
+            ceremony_approved_by: string[];
+            ceremony_id: string;
+            ceremony_opened_by: string;
+            /** Format: uuid */
+            certificate_id: string;
+            certificate_pem: string;
+            excluded_dns_domains: string[];
+            fingerprint: string;
+            /** @description How many CA levels may follow this certificate; -1 says it states no limit. */
+            max_path_len: number;
+            /** Format: date-time */
+            not_after: string;
+            /** Format: date-time */
+            not_before: string;
+            permitted_dns_domains: string[];
+            permitted_uri_domains: string[];
+            revocation_reason?: string;
+            /** Format: date-time */
+            revoked_at?: string;
+            serial: string;
+            /** Format: date-time */
+            signed_at: string;
+            standing_approval_id?: string;
+            standing_approval_principal?: string;
+            /** @enum {string} */
+            status: "active" | "ended" | "revoked";
+            subject: string;
+        };
+        CASignedIntermediateList: {
+            before: components["schemas"]["CASignedIntermediatesBefore"];
+            items: components["schemas"]["CASignedIntermediate"][];
+            next_cursor: string;
+        };
+        CASignedIntermediatesBefore: {
+            /**
+             * Format: date-time
+             * @description The date of the newest of them. Every CA certificate signed after it is on the list.
+             */
+            complete_since?: string;
+            /** @description CA certificates signed before trstctl kept the certificate; they are not on the list and cannot be revoked here. */
+            count: number;
+            oldest_serial?: string;
+            /** Format: date-time */
+            oldest_signed_at?: string;
         };
         CASpec: {
             common_name: string;
@@ -18256,6 +18324,8 @@ export interface components {
         Certificate: {
             /** @description Set only on the answer to an import of a certificate the inventory already held. The import is an observation and never replaces the recorded owner. */
             already_known?: boolean;
+            /** @description True for a CA certificate that a served CA signed for a key held outside trstctl. trstctl cannot renew it; revoking it ends everything below it. */
+            ca_signed_for_outside_key?: boolean;
             /** @description Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered. */
             certificate_bytes_held?: boolean;
             /** @description Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key. */
@@ -29094,7 +29164,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -44536,6 +44606,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CAAuthorityRotationPlanPreview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listCASignedIntermediates: {
+        parameters: {
+            query?: {
+                /** @description page size (1-100) */
+                limit?: number;
+                /** @description opaque cursor from the previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CASignedIntermediateList"];
                 };
             };
             /** @description client error */

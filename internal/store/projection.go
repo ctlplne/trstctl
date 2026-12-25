@@ -551,7 +551,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		        -- location but never moves a recorded one.
 		        deployment_location = CASE WHEN $28::boolean AND issuance_idempotency_key <> '' AND deployment_location <> ''
 		          THEN deployment_location ELSE $11 END,
-		        source = CASE WHEN $28::boolean THEN source ELSE $12 END,
+		        source = CASE WHEN $28::boolean OR source = 'ca-signed' THEN source ELSE $12 END,
 		        certificate_der = CASE WHEN octet_length($13::bytea) > 0 THEN $13 ELSE certificate_der END,
 		        certificate_pem = CASE WHEN octet_length($14::bytea) > 0 THEN $14 ELSE certificate_pem END,
 		        issuance_response = CASE WHEN octet_length($15::bytea) > 0 THEN $15 ELSE issuance_response END,

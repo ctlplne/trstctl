@@ -176,6 +176,15 @@ export const apiWorkflowCoverage = [
     rationale: "Each served authority row offers a sign-intermediate-CSR dialog with ceremony id, CSR validation, and an in-dialog issued-certificate result.",
   },
   {
+    path: "/api/v1/ca/authorities/{id}/signed-intermediates",
+    route: "/ca-hierarchy",
+    owner: "SURFACE/ca",
+    kind: "console-flow",
+    workflow: "CA certificates signed for keys held outside trstctl",
+    rationale:
+      "Each authority's detail opens the CA certificates it signed for other products: subject, serial, end date, path length, name limits, who opened and approved the ceremony or which standing approval signed it, its state, and a download of the certificate.",
+  },
+  {
     path: "/api/v1/ca/authorities/{id}/upstream-standing-approvals",
     route: "/ca-hierarchy",
     owner: "SURFACE/ca",

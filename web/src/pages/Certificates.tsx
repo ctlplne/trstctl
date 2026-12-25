@@ -1965,7 +1965,8 @@ function CertificateWorkspace() {
               <CertificateBytesRecovery key={detail.id} detail={detail} onRecovered={(updated) => queryClient.setQueryData(inspectionKey, updated)} />
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.source.0e570ca6fa")}</dt>
-                <dd>{detail.source || "-"}</dd>
+                <dd>{detail.ca_signed_for_outside_key ? t("certificates.caSignedForOutsideKey") : detail.source || "-"}</dd>
+                {detail.ca_signed_for_outside_key && <dd className="text-xs text-muted-foreground">{t("certificates.caSignedForOutsideKey.detail")}</dd>}
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.deployment.location.5a9f62f9fc")}</dt>
@@ -2282,9 +2283,14 @@ function certificateColumns(
       sortable: true,
       className: "min-w-64 align-middle",
       cell: (c) => (
-        <span title={certificateDisplayName(c)} className="block max-w-80 truncate font-medium">
-          {c.subject.trim() ? subjectName(c.subject.trim()) : certificateDisplayName(c)}
-        </span>
+        <>
+          <span title={certificateDisplayName(c)} className="block max-w-80 truncate font-medium">
+            {c.subject.trim() ? subjectName(c.subject.trim()) : certificateDisplayName(c)}
+          </span>
+          {c.ca_signed_for_outside_key && (
+            <span className="block max-w-80 truncate text-caption text-muted-foreground">{translateNow("certificates.caSignedForOutsideKey")}</span>
+          )}
+        </>
       ),
     },
     {

@@ -10290,6 +10290,7 @@
               "sign",
               "revoke_certificates",
               "revoke_identities",
+              "revoke_ca_certificates",
               "csr",
               "issue_certificate",
               "attach_certificate",
@@ -10381,6 +10382,7 @@
               "sign",
               "revoke_certificates",
               "revoke_identities",
+              "revoke_ca_certificates",
               "csr",
               "issue_certificate",
               "attach_certificate",
@@ -15113,6 +15115,11 @@
       },
       "CAIssuedIntermediate": {
         "properties": {
+          "certificate_id": {
+            "description": "The certificate's record in the inventory, where it can be found and revoked.",
+            "format": "uuid",
+            "type": "string"
+          },
           "certificate_pem": {
             "type": "string"
           },
@@ -15127,7 +15134,8 @@
         "required": [
           "certificate_pem",
           "serial",
-          "not_after"
+          "not_after",
+          "certificate_id"
         ],
         "type": "object"
       },
@@ -15573,6 +15581,158 @@
           "approvals",
           "threshold",
           "drafted_at"
+        ],
+        "type": "object"
+      },
+      "CASignedIntermediate": {
+        "properties": {
+          "ceremony_approved_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ceremony_id": {
+            "type": "string"
+          },
+          "ceremony_opened_by": {
+            "type": "string"
+          },
+          "certificate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "certificate_pem": {
+            "type": "string"
+          },
+          "excluded_dns_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "max_path_len": {
+            "description": "How many CA levels may follow this certificate; -1 says it states no limit.",
+            "type": "integer"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "not_before": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "permitted_dns_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "permitted_uri_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revocation_reason": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "signed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "standing_approval_id": {
+            "type": "string"
+          },
+          "standing_approval_principal": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "ended",
+              "revoked"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificate_id",
+          "serial",
+          "subject",
+          "fingerprint",
+          "status",
+          "signed_at",
+          "not_before",
+          "not_after",
+          "max_path_len",
+          "permitted_dns_domains",
+          "excluded_dns_domains",
+          "permitted_uri_domains",
+          "ceremony_id",
+          "ceremony_opened_by",
+          "ceremony_approved_by",
+          "certificate_pem"
+        ],
+        "type": "object"
+      },
+      "CASignedIntermediateList": {
+        "properties": {
+          "before": {
+            "$ref": "#/components/schemas/CASignedIntermediatesBefore"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CASignedIntermediate"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "before"
+        ],
+        "type": "object"
+      },
+      "CASignedIntermediatesBefore": {
+        "properties": {
+          "complete_since": {
+            "description": "The date of the newest of them. Every CA certificate signed after it is on the list.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "count": {
+            "description": "CA certificates signed before trstctl kept the certificate; they are not on the list and cannot be revoked here.",
+            "type": "integer"
+          },
+          "oldest_serial": {
+            "type": "string"
+          },
+          "oldest_signed_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count"
         ],
         "type": "object"
       },
@@ -17520,6 +17680,10 @@
         "properties": {
           "already_known": {
             "description": "Set only on the answer to an import of a certificate the inventory already held. The import is an observation and never replaces the recorded owner.",
+            "type": "boolean"
+          },
+          "ca_signed_for_outside_key": {
+            "description": "True for a CA certificate that a served CA signed for a key held outside trstctl. trstctl cannot renew it; revoking it ends everything below it.",
             "type": "boolean"
           },
           "certificate_bytes_held": {
@@ -55863,6 +56027,7 @@
               "sign",
               "revoke_certificates",
               "revoke_identities",
+              "revoke_ca_certificates",
               "csr",
               "issue_certificate",
               "attach_certificate",
@@ -56109,7 +56274,8 @@
           ],
           "revocation_set": [
             "revoke_certificates",
-            "revoke_identities"
+            "revoke_identities",
+            "revoke_ca_certificates"
           ],
           "secret": [
             "create",
@@ -89881,6 +90047,80 @@
         ],
         "summary": "Validate and explain a CA rotation without changing authority state",
         "x-trstctl-permission": "issuers:write"
+      }
+    },
+    "/api/v1/ca/authorities/{id}/signed-intermediates": {
+      "get": {
+        "operationId": "listCASignedIntermediates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "page size (1-100)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "opaque cursor from the previous page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CASignedIntermediateList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the CA certificates that a CA signed for keys held outside trstctl, newest first",
+        "x-trstctl-permission": "issuers:read"
       }
     },
     "/api/v1/ca/authorities/{id}/upstream-standing-approvals": {

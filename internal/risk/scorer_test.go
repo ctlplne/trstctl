@@ -129,3 +129,19 @@ func TestFilterApply(t *testing.T) {
 		t.Errorf("owner-active filter kept %d, want 2", len(got))
 	}
 }
+
+// A CA certificate signed for a key held elsewhere carries everything below it, so it is
+// never scored as a plain single-name certificate, and trstctl counts its first issuance
+// as the start of the credential it signed.
+func TestCASignedCertificateIsRatedByWhatItCarries(t *testing.T) {
+	ca := store.Certificate{Subject: "CN=mesh issuing ca", Source: store.CertificateSourceCASigned}
+	if got := inferPrivilege(ca, 0); got != PrivilegeHigh {
+		t.Errorf("CA certificate privilege = %v, want High", got)
+	}
+	if got := inferSensitivity(ca); got != SensitivityHigh {
+		t.Errorf("CA certificate sensitivity = %v, want High", got)
+	}
+	if !managedIssuanceSource(store.CertificateSourceCASigned) {
+		t.Error("a CA certificate that trstctl signed was scored as never rotated")
+	}
+}

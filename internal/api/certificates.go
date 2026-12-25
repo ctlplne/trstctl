@@ -121,6 +121,9 @@ type certificateResponse struct {
 	// IssuedByTrstctl says that trstctl issued the certificate, over EnrollmentProtocol or otherwise,
 	// and not only found it.
 	IssuedByTrstctl bool `json:"issued_by_trstctl"`
+	// CASignedForOutsideKey says that this is a CA certificate that a served CA signed for a key
+	// held outside trstctl. trstctl cannot renew it; it can revoke it, and that ends what is below it.
+	CASignedForOutsideKey bool `json:"ca_signed_for_outside_key,omitempty"`
 	// ClientRenewal names the client that renews the certificate itself (EST, SCEP, CMP, ACME or
 	// Kubernetes); empty when trstctl or a person renews it.
 	ClientRenewal string `json:"client_renewal,omitempty"`
@@ -312,6 +315,7 @@ func toCertificateResponseAt(c store.Certificate, at time.Time) certificateRespo
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
 		Source: c.Source, EnrollmentProtocol: c.EnrollmentProtocol, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
 		ProfileName: c.IssuanceProfile, IssuedByTrstctl: c.IssuedByTrstctl(), ReplacesID: c.ReplacesID,
+		CASignedForOutsideKey:   c.Source == store.CertificateSourceCASigned,
 		ExpectedEphemeralExpiry: store.CertificateExpectedEphemeralExpiry(c),
 		Status:                  inventoryStatus(c, at), LifecycleStatus: c.Status, RevokedAt: c.RevokedAt, RevocationReason: certificateRevocationReason(c.RevocationReason),
 		KeyOrigin: c.KeyOrigin, KeyStorage: c.KeyStorage,

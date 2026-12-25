@@ -89,3 +89,16 @@ func TestExpiryDetailSaysWhichClientDidNotRenew(t *testing.T) {
 		t.Errorf("names %q", got)
 	}
 }
+
+func TestExpiryDetailForACACertificateSaysWhatEndsWithIt(t *testing.T) {
+	cert := store.Certificate{Subject: "CN=mesh issuing ca", Source: store.CertificateSourceCASigned}
+	got := expiryDetail(cert, "")
+	for _, part := range []string{"CA certificate", "does not hold", "every certificate below it stops validating", "sign it before then"} {
+		if !strings.Contains(got, part) {
+			t.Errorf("detail %q does not say %q", got, part)
+		}
+	}
+	if strings.Contains(got, "alert window") || strings.Contains(got, "renew") {
+		t.Errorf("detail %q speaks of a renewal that trstctl cannot make", got)
+	}
+}

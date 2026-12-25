@@ -19839,6 +19839,86 @@ export const messages = {
     defaultMessage: "Held issuances unavailable",
     description: "N1-L1: error title for the held issuances section.",
   },
+  "caHierarchy.signed.openButton": {
+    defaultMessage: "Signed for other products",
+    description: "The authority detail's button that lists the CA certificates this authority signed for keys held outside trstctl.",
+  },
+  "caHierarchy.signed.title": {
+    defaultMessage: "CA certificates signed by {authority} for other products",
+    description: "Heading of the dialog that lists the CA certificates an authority signed for keys held outside trstctl.",
+  },
+  "caHierarchy.signed.description": {
+    defaultMessage:
+      "These CA certificates belong to keys that another product holds, such as a service mesh or an appliance. trstctl cannot renew them. It can end one: revoke it from Certificates, and everything below it stops validating where clients check revocation.",
+    description: "What the list of CA certificates signed for outside keys is.",
+  },
+  "caHierarchy.signed.close": {
+    defaultMessage: "Close signed CA certificates",
+    description: "Close button label of the dialog.",
+  },
+  "caHierarchy.signed.closeButton": {
+    defaultMessage: "Close",
+    description: "Footer close button of the dialog.",
+  },
+  "caHierarchy.signed.loadFailed": {
+    defaultMessage: "Could not load the signed CA certificates.",
+    description: "Fallback when the list cannot be read.",
+  },
+  "caHierarchy.signed.errorTitle": {
+    defaultMessage: "Signed CA certificates unavailable",
+    description: "Error title of the dialog.",
+  },
+  "caHierarchy.signed.none": {
+    defaultMessage: "This authority has signed no CA certificate for a key held outside trstctl since certificates were kept.",
+    description: "Empty state of the list.",
+  },
+  "caHierarchy.signed.before": {
+    defaultMessage:
+      "{count, plural, one {One CA certificate was} other {# CA certificates were}} signed before trstctl kept the certificate, so {count, plural, one {it is} other {they are}} not listed and cannot be revoked here. The oldest has serial {serial} and was signed {oldest}. Every CA certificate signed after {since} is listed.",
+    description: "Says what the list leaves out and since when it is complete.",
+  },
+  "caHierarchy.signed.tableLabel": {
+    defaultMessage: "CA certificates signed for keys held outside trstctl",
+    description: "Accessible name of the table.",
+  },
+  "caHierarchy.signed.subject": { defaultMessage: "Subject", description: "Column heading." },
+  "caHierarchy.signed.serial": { defaultMessage: "Serial", description: "Column heading." },
+  "caHierarchy.signed.ends": { defaultMessage: "Ends", description: "Column heading: when the certificate expires." },
+  "caHierarchy.signed.pathLength": { defaultMessage: "Levels below", description: "Column heading: the path length constraint." },
+  "caHierarchy.signed.nameLimits": { defaultMessage: "Name limits", description: "Column heading: the name constraints." },
+  "caHierarchy.signed.allowedBy": { defaultMessage: "Allowed by", description: "Column heading: the ceremony or standing approval." },
+  "caHierarchy.signed.state": { defaultMessage: "State", description: "Column heading." },
+  "caHierarchy.signed.actions": { defaultMessage: "Actions", description: "Screen reader heading of the action column." },
+  "caHierarchy.signed.download": { defaultMessage: "Download", description: "Button that saves the certificate as a file." },
+  "caHierarchy.signed.more": { defaultMessage: "Show more", description: "Button that loads the next page." },
+  "caHierarchy.signed.pathNone": { defaultMessage: "No limit stated", description: "The certificate states no path length." },
+  "caHierarchy.signed.noLimits": { defaultMessage: "None", description: "The certificate states no name limits." },
+  "caHierarchy.signed.permits": { defaultMessage: "only {name}", description: "A permitted name subtree." },
+  "caHierarchy.signed.excludes": { defaultMessage: "not {name}", description: "An excluded name subtree." },
+  "caHierarchy.signed.byCeremony": {
+    defaultMessage: "Ceremony opened by {opener}, approved by {approvers}",
+    description: "Who allowed a signing by ceremony.",
+  },
+  "caHierarchy.signed.byStandingApproval": {
+    defaultMessage: "Standing approval of {principal}",
+    description: "Which standing approval signed it.",
+  },
+  "caHierarchy.signed.status.active": { defaultMessage: "In force", description: "State of a certificate that has not ended or been revoked." },
+  "caHierarchy.signed.status.ended": { defaultMessage: "Ended", description: "State of a certificate past its end date." },
+  "caHierarchy.signed.status.revoked": { defaultMessage: "Revoked", description: "State of a revoked certificate." },
+  "caHierarchy.signed.status.revokedAt": {
+    defaultMessage: "Revoked {time} ({reason})",
+    description: "State of a revoked certificate, with when and why.",
+  },
+  "certificates.caSignedForOutsideKey": {
+    defaultMessage: "CA certificate, key held outside trstctl",
+    description: "Marks a certificate that a trstctl CA signed for a CA key that another product holds.",
+  },
+  "certificates.caSignedForOutsideKey.detail": {
+    defaultMessage:
+      "trstctl signed this CA certificate for a key that another product holds, so it cannot renew it. Revoking it needs a second person and ends every certificate below it where clients check revocation.",
+    description: "Explains a CA certificate signed for an outside key in the certificate detail.",
+  },
   "caHierarchy.standingApprovals.openButton": {
     defaultMessage: "Standing approvals",
     description: "OD-8: the authority detail's button that opens its standing approvals.",

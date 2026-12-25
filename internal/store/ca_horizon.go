@@ -159,6 +159,7 @@ func (s *Store) ListTruncatedLeavesForAuthority(ctx context.Context, tenantID, a
 			   FROM ca_issued_certs i
 			   JOIN certificates c ON c.tenant_id = i.tenant_id AND c.serial = i.serial
 			  WHERE i.tenant_id = $1 AND i.ca_id = $2 AND i.revoked_at IS NULL
+			    AND i.issuance_event_type IS DISTINCT FROM 'ca.intermediate_csr.issued'
 			    AND c.status = 'active' AND c.not_before IS NOT NULL AND c.not_after IS NOT NULL
 			    AND abs(extract(epoch FROM (c.not_after - $3::timestamptz))) < 1
 			    AND (c.not_after - c.not_before) < $4::interval`,
@@ -170,6 +171,7 @@ func (s *Store) ListTruncatedLeavesForAuthority(ctx context.Context, tenantID, a
 			   FROM ca_issued_certs i
 			   JOIN certificates c ON c.tenant_id = i.tenant_id AND c.serial = i.serial
 			  WHERE i.tenant_id = $1 AND i.ca_id = $2 AND i.revoked_at IS NULL
+			    AND i.issuance_event_type IS DISTINCT FROM 'ca.intermediate_csr.issued'
 			    AND c.status = 'active' AND c.not_before IS NOT NULL AND c.not_after IS NOT NULL
 			    AND abs(extract(epoch FROM (c.not_after - $3::timestamptz))) < 1
 			    AND (c.not_after - c.not_before) < $4::interval

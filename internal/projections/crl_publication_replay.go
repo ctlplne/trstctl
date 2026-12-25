@@ -78,6 +78,21 @@ func (r *crlPublicationReplay) observe(e events.Event) error {
 				tenantID: e.TenantID, caID: issued.CAID, sequence: e.Sequence,
 			}
 		}
+	case EventCAIntermediateCSRIssued:
+		if schemaVersionOf(e) != CAIntermediateSignedSchemaVersion {
+			return nil
+		}
+		var signed struct {
+			CAID string `json:"ca_id"`
+		}
+		if err := json.Unmarshal(e.Data, &signed); err != nil {
+			return fmt.Errorf("projections: decode CRL signed CA certificate source: %w", err)
+		}
+		if signed.CAID != "" {
+			r.sources[crlPublicationKey(e.TenantID, e.ID, signed.CAID)] = crlPublicationSource{
+				tenantID: e.TenantID, caID: signed.CAID, sequence: e.Sequence,
+			}
+		}
 	case EventEdgeDelegationIssued:
 		var issued EdgeDelegationIssued
 		if err := json.Unmarshal(e.Data, &issued); err != nil {

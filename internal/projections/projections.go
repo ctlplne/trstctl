@@ -2282,6 +2282,10 @@ const CASecretInventorySchemaVersion = caevent.CASecretInventorySchemaVersion
 const CAEndEntityInventorySchemaVersion = caevent.CAEndEntityInventorySchemaVersion
 const CAEndEntityApprovedInventorySchemaVersion = caevent.CAEndEntityApprovedInventorySchemaVersion
 
+// CAIntermediateSignedSchemaVersion keeps the public CA certificate that a managed
+// CA signed for a key held outside trstctl, as one event for ledger and inventory.
+const CAIntermediateSignedSchemaVersion = caevent.CAIntermediateSignedSchemaVersion
+
 type CAEndEntityInventoried struct {
 	ID                      string                      `json:"id"`
 	CAID                    string                      `json:"ca_id"`
@@ -6599,6 +6603,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCAAuthorityImported:                      {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAIntermediateCreated:                    {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAEndEntityIssued:                        {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CAEndEntityInventorySchemaVersion: true, CAEndEntityApprovedInventorySchemaVersion: true},
+	EventCAIntermediateCSRIssued:                  {1: true, CAIntermediateSignedSchemaVersion: true},
 	EventCAAuthorityRotated:                       {1: true},
 	EventCAAuthorityRekeyed:                       {1: true},
 	EventCAAuthorityRevoked:                       {1: true},
@@ -8312,6 +8317,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			issuedAt = e.Time
 		}
 		return p.store.RecordIssuedCertEventTx(ctx, tx, e, pl.CAID, pl.Serial, issuedAt)
+	case EventCAIntermediateCSRIssued:
+		return p.applyCAIntermediateCSRIssuedTx(ctx, tx, e)
 	case EventCACertificateRevoked:
 		var pl CACertificateRevoked
 		if err := decode(e, &pl); err != nil {

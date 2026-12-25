@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -109,6 +110,18 @@ func CertificateRecordingMaterial(e events.Event) (store.Certificate, bool, erro
 		}
 		return store.Certificate{Fingerprint: p.Fingerprint, Source: "issued",
 			CertificateDER: p.CertificateDER, CertificatePEM: p.CertificatePEM}, true, nil
+	case EventCAIntermediateCSRIssued:
+		if schemaVersionOf(e) != CAIntermediateSignedSchemaVersion {
+			return store.Certificate{}, false, nil
+		}
+		var p CAIntermediateSigned
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return store.Certificate{}, true, err
+		}
+		return store.Certificate{Fingerprint: p.Fingerprint, Source: store.CertificateSourceCASigned,
+			CertificateDER: p.CertificateDER,
+			CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.CertificateDER}),
+			KeyOrigin:      string(custody.OriginRequester)}, true, nil
 	case EventCACertificateInventoryRecovered:
 		var p CACertificateInventoryRecovered
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -319,13 +332,16 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 	if err := p.applyCoreEventTx(ctx, tx, e); err != nil {
 		return err
 	}
-	issued := material.Source == "issued" && len(material.CertificateDER) > 0 && len(material.CertificatePEM) > 0 &&
-		((e.Type == EventCertificateRecorded && (strings.HasPrefix(material.IssuanceIdempotencyKey, "issue:transition:") ||
-			agentSigningReceipt(e, material))) ||
-			(e.Type == EventCAIssuedCertificate && schemaVersionOf(e) == CASecretInventorySchemaVersion) ||
-			e.Type == EventCACertificateInventoryRecovered ||
-			(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
-				caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))
+	issued := len(material.CertificateDER) > 0 && len(material.CertificatePEM) > 0 &&
+		((material.Source == "issued" &&
+			((e.Type == EventCertificateRecorded && (strings.HasPrefix(material.IssuanceIdempotencyKey, "issue:transition:") ||
+				agentSigningReceipt(e, material))) ||
+				(e.Type == EventCAIssuedCertificate && schemaVersionOf(e) == CASecretInventorySchemaVersion) ||
+				e.Type == EventCACertificateInventoryRecovered ||
+				(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
+					caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))) ||
+			(material.Source == store.CertificateSourceCASigned && e.Type == EventCAIntermediateCSRIssued &&
+				schemaVersionOf(e) == CAIntermediateSignedSchemaVersion))
 	return p.store.ApplyCertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint, e.ID, e.Sequence, issued)
 }
 
@@ -354,7 +370,7 @@ func LifecycleCertificateEventID(tenantID, fingerprint, key string) string {
 // this fence at command entry. Unrelated events keep their own domain ordering.
 var certificateMetadataEventTypes = [...]string{
 	EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered,
-	EventEdgeIssuanceReconciled,
+	EventCAIntermediateCSRIssued, EventEdgeIssuanceReconciled,
 	EventCertificateCustodyAttested, EventCertificateCustodyDeviceAttested, EventCertificateRevoked, EventCertificateSuperseded,
 	EventCertificateReprotectionCutover,
 	EventCertificateRevocationBatchApplied, EventMigrationRunRecorded,
@@ -385,6 +401,8 @@ func CertificateMetadataEvent(e events.Event) (bool, error) {
 		return caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)), nil
 	case EventCAIssuedCertificate:
 		return schemaVersionOf(e) == CASecretInventorySchemaVersion, nil
+	case EventCAIntermediateCSRIssued:
+		return schemaVersionOf(e) == CAIntermediateSignedSchemaVersion, nil
 	case EventOwnershipAssigned:
 		var assignment OwnershipAssigned
 		if err := decode(e, &assignment); err != nil {

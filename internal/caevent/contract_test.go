@@ -19,7 +19,7 @@ func TestCADependencyEventVersionsFailClosed(t *testing.T) {
 		{EventCAAuthorityImported, []int{0, 1, 2}},
 		{EventCAIntermediateCreated, []int{0, 1, 2}},
 		{EventCAAuthorityRekeyed, []int{0, 1}},
-		{EventCAIntermediateCSRIssued, []int{0, 1}},
+		{EventCAIntermediateCSRIssued, []int{0, 1, 2}},
 		{EventCACrossSigned, []int{0, 1}},
 		{EventEdgeDelegationIssued, []int{0, 1, 2}}, // N0123
 	}

@@ -1086,7 +1086,13 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 	}
 	var issued crypto.IssuedHierarchyCA
 	var info certinfo.Info
+	var recorded projections.CAIntermediateSigned
 	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		// The signing becomes a certificate record. Its order comes before every row lock, as in
+		// the other commands that record one, so that two of them never wait for each other.
+		if err := h.store.LockCertificateMetadataOrderTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		// C0373: the issuing authority must still be active when it signs.
 		lockedCA, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
 		if err != nil {
@@ -1111,17 +1117,47 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 		if err != nil {
 			return err
 		}
-		return h.emit(ctx, tenantID, projections.EventCAIntermediateCSRIssued, map[string]any{
-			"ca_id": caID, "serial": info.SerialNumber, "subject": info.Subject, "ceremony_id": req.CeremonyID,
-			"csr_sha256": crypto.SHA256Hex(req.CSRDER),
-		})
+		recorded = signedIntermediate(caID, req.CeremonyID, "", req.CSRDER, issued.CertificateDER, info)
+		return h.recordSignedIntermediate(ctx, tx, tenantID, recorded)
 	})
 	if err != nil {
 		return api.CAIssuedIntermediate{}, caHierarchyConflict(err)
 	}
 	out := append([]byte{}, issued.CertificatePEM...)
 	out = append(out, []byte(ca.CertificatePEM)...)
-	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: store.DisplaySerial(info.SerialNumber), NotAfter: info.NotAfter}, nil
+	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: store.DisplaySerial(info.SerialNumber), NotAfter: info.NotAfter, CertificateID: recorded.ID}, nil
+}
+
+// signedIntermediate is the record of a CA certificate that caID signed for a key
+// held outside trstctl.
+func signedIntermediate(caID, ceremonyID, standingApprovalID string, csrDER, certDER []byte, info certinfo.Info) projections.CAIntermediateSigned {
+	return projections.CAIntermediateSigned{
+		ID: uuid.NewString(), CAID: caID, Serial: info.SerialNumber, Subject: info.Subject,
+		CeremonyID: ceremonyID, CSRSHA256: crypto.SHA256Hex(csrDER), Fingerprint: info.SHA256Fingerprint,
+		CertificateDER: certDER, StandingApprovalID: standingApprovalID,
+	}
+}
+
+// recordSignedIntermediate keeps the certificate that was just signed: the event
+// and its projection, which writes the CA's ledger and the inventory, join the
+// transaction that consumed the ceremony. The certificate is returned to the
+// caller only if all of them commit.
+func (h *caHierarchyService) recordSignedIntermediate(ctx context.Context, tx pgx.Tx, tenantID string, signed projections.CAIntermediateSigned) error {
+	payload, err := json.Marshal(signed)
+	if err != nil {
+		return err
+	}
+	if err := h.store.LockCertificateRecordingTx(ctx, tx, tenantID, signed.Fingerprint); err != nil {
+		return err
+	}
+	appended, err := h.log.Append(ctx, events.Event{
+		Type: projections.EventCAIntermediateCSRIssued, TenantID: tenantID,
+		SchemaVersion: projections.CAIntermediateSignedSchemaVersion, Data: payload,
+	})
+	if err != nil {
+		return err
+	}
+	return projections.New(h.store).ApplyTx(ctx, tx, appended)
 }
 
 func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID string, req api.CAIssueLeafRequest) (api.CAIssuedLeaf, error) {

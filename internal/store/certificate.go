@@ -18,6 +18,12 @@ import (
 // CMP registration-authority certificates. trstctl owns and rotates them.
 const CertificateSourceProtocolRA = "protocol-ra"
 
+// CertificateSourceCASigned is the Source of a CA certificate that a managed CA
+// signed for a key held outside trstctl. Every query that treats Source "issued" as
+// a certificate that trstctl renews and delivers must not take it: trstctl cannot
+// do either for a key it does not hold.
+const CertificateSourceCASigned = "ca-signed"
+
 // Certificate is an inventoried certificate's metadata (F1). It is keyed within a
 // tenant by its fingerprint, so re-ingesting the same certificate refreshes the
 // existing row rather than duplicating it.

@@ -94,6 +94,8 @@ var approvalOperations = []ApprovalOperation{
 	{"ca_authority", []string{"issue"}, ApprovalCertificates},
 	// One approval covers one named set of certificates or identities that a command revokes.
 	{"revocation_set", []string{"revoke_certificates", "revoke_identities"}, ApprovalCertificates},
+	// A CA certificate signed for a key held outside trstctl: the CA's own work.
+	{"revocation_set", []string{"revoke_ca_certificates"}, ApprovalCACeremonies},
 	{"ephemeral", []string{"issue"}, ApprovalCertificates},
 	{"code_signing", []string{"sign"}, ApprovalCodeSigning},
 	// C0374: changes to the key's certificate belong to key reviewers.

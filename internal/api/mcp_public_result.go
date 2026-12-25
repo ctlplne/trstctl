@@ -20,7 +20,7 @@ const mcpPublicResultLimit = 64 << 10
 // public name of its signer handle. All of it is public. A field is passed on only if it is
 // one of those kinds of value, so that a key or a secret never reaches the answer.
 var mcpPublicResults = map[string][]string{
-	"issueIntermediateCAFromCSR":   {"certificate_pem", "serial", "not_after"},
+	"issueIntermediateCAFromCSR":   {"certificate_pem", "serial", "not_after", "certificate_id"},
 	"createCodeSigningKeyCSR":      {"key_id", "csr_pem"},
 	"prepareExistingImportCSR":     {"ceremony_id", "parent_id", "issuer_sha256", "csr_pem", "signer_handle"},
 	"createOfflineIntermediateCSR": {"ceremony_id", "parent_id", "csr_pem", "signer_handle"},

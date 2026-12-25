@@ -94,7 +94,19 @@ func (a *API) certificateSetApproval(ctx context.Context, tenantID, commandKey s
 		found = append(found, certificate)
 		members = append(members, projections.RevocationSetMember{ID: id, State: certificate.Fingerprint})
 	}
-	required := a.gate.RequireApproval
+	ids := make([]string, 0, len(found))
+	for _, certificate := range found {
+		ids = append(ids, certificate.ID)
+	}
+	signed, err := a.store.CASignedCertificateIDs(ctx, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	// Two-person control is not optional for a CA certificate: what is below it stops validating with it.
+	required, action := a.gate.RequireApproval || len(signed) > 0, projections.RevocationSetActionCertificates
+	if len(signed) > 0 {
+		action = projections.RevocationSetActionCACertificates
+	}
 	for _, certificate := range found {
 		if required {
 			break
@@ -117,8 +129,14 @@ func (a *API) certificateSetApproval(ctx context.Context, tenantID, commandKey s
 	if err != nil {
 		return nil, err
 	}
-	return a.requireSetApproval(ctx, tenantID, commandKey, principal, projections.RevocationSetActionCertificates,
-		request.Reason, name, members)
+	if len(signed) > 0 {
+		caReview, err := a.caCertificateReview(ctx, tenantID, found, signed)
+		if err != nil {
+			return nil, err
+		}
+		name += " " + caReview + "."
+	}
+	return a.requireSetApproval(ctx, tenantID, commandKey, principal, action, request.Reason, name, members)
 }
 
 // certificateSetReview is the line reviewers read: how many certificates, the

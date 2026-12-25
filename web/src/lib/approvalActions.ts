@@ -124,6 +124,9 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   revoke_certificates: {
     revocation_set: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
   },
+  revoke_ca_certificates: {
+    revocation_set: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
+  },
   revoke_identities: {
     revocation_set: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
   },

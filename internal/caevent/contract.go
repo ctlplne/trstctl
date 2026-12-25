@@ -37,6 +37,10 @@ const (
 	CASecretInventorySchemaVersion            = 3
 	CAEndEntityInventorySchemaVersion         = 3
 	CAEndEntityApprovedInventorySchemaVersion = 4
+	// CAIntermediateSignedSchemaVersion is the shape of ca.intermediate_csr.issued
+	// that keeps the public CA certificate signed for a key held outside trstctl.
+	// Version 1 kept only its subject, serial and the digest of the request.
+	CAIntermediateSignedSchemaVersion = 2
 )
 
 // ManagedLeafInventoryVersion recognizes both inventory-bearing managed-leaf
@@ -100,7 +104,9 @@ func ValidateSchemaVersion(e eventspec.Event) error {
 			ManagedLeafInventoryVersion(version)
 	case EventCAAuthorityImported, EventCAIntermediateCreated:
 		accepted = version == 1 || version == CAAuthorityCreatedEventSchemaVersion
-	case EventCAAuthorityRekeyed, EventCAIntermediateCSRIssued, EventCACrossSigned:
+	case EventCAIntermediateCSRIssued:
+		accepted = version == 1 || version == CAIntermediateSignedSchemaVersion
+	case EventCAAuthorityRekeyed, EventCACrossSigned:
 		accepted = version == 1
 	case EventEdgeDelegationIssued:
 		accepted = version == 1 || version == EdgeDelegationEventSchemaVersion

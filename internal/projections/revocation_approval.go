@@ -23,7 +23,12 @@ import (
 const (
 	RevocationSetApprovalKind       = "revocation_set"
 	RevocationSetActionCertificates = "revoke_certificates"
-	RevocationSetActionIdentities   = "revoke_identities"
+	// RevocationSetActionCACertificates is the approval of a set that holds a CA
+	// certificate signed for a key held outside trstctl. Everything below such a
+	// certificate stops validating with it, so the people who decide a CA's own
+	// work decide it.
+	RevocationSetActionCACertificates = "revoke_ca_certificates"
+	RevocationSetActionIdentities     = "revoke_identities"
 
 	// EventIdentityRevocationBatchAuthorized records that the approval of a set of
 	// identities was used. The identities' own transitions follow it.

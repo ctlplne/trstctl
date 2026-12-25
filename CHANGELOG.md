@@ -320,6 +320,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   waits. The answer to the retirement of a CA key says at once when something still depends on
   the key, and names it; the signer's signed refusal follows in the checklist. A refused re-key
   names the field of `spec` and the value that it needs.
+- A CA certificate that a CA of yours signed for a key held elsewhere (another PKI product, a
+  service mesh, an appliance) is kept. It is in the CA's ledger and in the inventory, **Signed for
+  other products** on the authority's page and `trstctl-cli ca authorities signed` list it with
+  who allowed it, and a warning says what stops when it ends. You can revoke it for any reason of
+  RFC 5280, always with a second person's approval unless the workspace has a single operator; the
+  request says how many certificates below it trstctl knows. The list says from which date it is
+  complete.
 
 ### Hosts and agents
 
