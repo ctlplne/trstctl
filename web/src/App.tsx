@@ -2,7 +2,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "
 import { lazy, Suspense, useEffect, useRef, type ComponentType, type ReactElement } from "react";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider, useAuth } from "@/auth/AuthProvider";
-import { forgetFragment, keepFragment, keptFragment } from "@/auth/keptFragment";
+import { forgetFragment, keepFragment, keptFragment, withLostMark, withoutLostMark } from "@/auth/keptFragment";
+import { hasShareToken } from "@/pages/secrets/shareLink";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { ToastProvider } from "@/components/ToastProvider";
 import { IntlProvider, useTranslation } from "@/i18n/I18nProvider";
@@ -99,11 +100,11 @@ function RequireAuth({ children }: { children: ReactElement }) {
     );
   }
   if (!user) {
-    const query = new URLSearchParams({ return_to: page });
+    const query = new URLSearchParams({ return_to: hasShareToken(hash) ? withLostMark(page) : page });
     return <Navigate to={`/login?${query}`} replace />;
   }
   const kept = hash ? "" : keptFragment(page);
-  if (kept) return <Navigate to={page + kept} replace />;
+  if (kept) return <Navigate to={withoutLostMark(page) + kept} replace />;
   return (
     <Suspense
       fallback={

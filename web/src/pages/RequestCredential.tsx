@@ -16,6 +16,7 @@ import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Lifetime, useLifetimeText } from "@/components/issuance/Lifetime";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardTitle } from "@/components/ui/card";
 import { FirstRule } from "@/pages/request/FirstRule";
 import { fulfillApprovedRequest } from "@/lib/fulfillIssuance";
@@ -714,7 +715,7 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
                 <div className="grid max-w-xl gap-4">
                   {alone && (
                     <label className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={issueNow} onChange={(event) => setIssueNow(event.target.checked)} />
+                      <Checkbox checked={issueNow} onChange={(event) => setIssueNow(event.target.checked)} />
                       {t("request.issueNow")}
                     </label>
                   )}

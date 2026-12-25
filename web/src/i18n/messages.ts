@@ -36848,6 +36848,10 @@ export const messages = {
       "Expires {expiresAt}. Send this link only to the person who may read the value. They must sign in to the same workspace with secrets:read access; the link opens this page with the token filled in. It works once. Copy it now, then dismiss it.",
     description: "Expiry and custody guidance shown beside a newly created one-time-share link.",
   },
+  "secrets.share.openLinkAgain": {
+    defaultMessage: "You are signed in now. Open the link again: its secret part stays out of every sign-in, so this page does not have it.",
+    description: "Shown on the page of a one-time share link when the person signed in at another site first, which drops the token of the link.",
+  },
   "secrets.share.linkTitle": { defaultMessage: "One-time share link", description: "Title of the panel that shows a new one-time-share link." },
   "secrets.share.ambiguousFailure": {
     defaultMessage:

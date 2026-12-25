@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type IdentityProfileResult } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
@@ -57,12 +59,12 @@ export function ChangeProfileDialog({ identity, onClose, onChanged }: { identity
       <p className="mt-1 text-muted-foreground">{t("identityProfile.intro")}</p>
       <label className="mt-3 grid gap-1 font-medium" htmlFor="identity-profile-name">
         {t("identityProfile.profile")}
-        <input
+        <Input
           id="identity-profile-name"
           ref={profileRef}
           list="identity-profile-choices"
           autoComplete="off"
-          className="ui-input font-normal"
+          className="font-normal"
           value={profile}
           disabled={done}
           onChange={(event) => {
@@ -78,9 +80,9 @@ export function ChangeProfileDialog({ identity, onClose, onChanged }: { identity
       </datalist>
       <label className="mt-3 grid gap-1 font-medium" htmlFor="identity-profile-reason">
         {t("identityProfile.reason")}
-        <textarea
+        <Textarea
           id="identity-profile-reason"
-          className="ui-input min-h-20 font-normal"
+          className="min-h-20 font-normal"
           value={reason}
           disabled={done}
           onChange={(event) => setReason(event.target.value)}

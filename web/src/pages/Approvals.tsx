@@ -17,16 +17,9 @@ import { Eyebrow, Num } from "@/components/typography";
 import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { approvalActionText } from "@/lib/approvalActions";
-import {
-  ApiError,
-  UnauthorizedError,
-  api,
-  type EphemeralApproval,
-  type IssuanceRequest,
-  type PendingApprovalRequest,
-  type ProfileEditApprovalRecord,
-} from "@/lib/api";
+import { ApiError, api, type EphemeralApproval, type IssuanceRequest, type PendingApprovalRequest, type ProfileEditApprovalRecord } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { isAccessDenied } from "@/lib/apiTransport";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import {
   approvalAuditHref,
@@ -1355,7 +1348,7 @@ function ApprovalQuorum({ have, need }: { have: number; need: number }) {
 }
 
 function noticeForError(err: unknown): Notice {
-  if (err instanceof UnauthorizedError) {
+  if (isAccessDenied(err)) {
     return { kind: "permission", message: translateNow("source.your.session.cannot.read.tenant.approval.r.220db554b4") };
   }
   return { kind: "error", message: apiProblemMessage(err, "Could not load approvals") };

@@ -1092,11 +1092,18 @@ describe("dedicated approvals inbox", () => {
     expect(loading.container.querySelector('[data-state-primitive="loading"]')).toBeInTheDocument();
     loading.unmount();
 
-    apiMock.approvalRequests.mockRejectedValue(new UnauthorizedError());
+    apiMock.approvalRequests.mockRejectedValue(new ApiError(403, JSON.stringify({ title: "Forbidden", detail: "missing required permission" })));
     const denied = renderAt("/approvals");
     expect(await screen.findByText("Permission denied", {}, { timeout: 3_000 })).toBeInTheDocument();
     expect(denied.container.querySelector('[data-state-primitive="permission-denied"]')).toBeInTheDocument();
     denied.unmount();
+
+    // A session that ended is no missing right: the person signs in again and comes back.
+    apiMock.approvalRequests.mockRejectedValue(new UnauthorizedError());
+    const ended = renderAt("/approvals");
+    expect(await screen.findByTestId("brand-mark", {}, { timeout: 3_000 })).toBeInTheDocument();
+    expect(screen.queryByText("Permission denied")).toBeNull();
+    ended.unmount();
 
     apiMock.approvalRequests.mockReset();
     apiMock.approvalRequests.mockRejectedValue(new ApiError(503, JSON.stringify({ title: "Bulkhead shed", detail: "approval queue is shedding" })));

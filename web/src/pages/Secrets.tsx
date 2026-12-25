@@ -78,6 +78,7 @@ import { MachineAuthWorkflow } from "./secrets/MachineAuthWorkflow";
 import { SecretScanningWorkflow } from "./secrets/SecretScanningWorkflow";
 import { DynamicSecretWorkflow } from "./secrets/DynamicSecretWorkflow";
 import { hasShareToken, shareTokenFrom } from "./secrets/shareLink";
+import { fragmentWasLost } from "@/auth/keptFragment";
 
 const SecretImport = lazy(() => import("@/components/secrets/SecretImport").then((module) => ({ default: module.SecretImport })));
 const SecretRotationScheduleTable = lazy(() =>
@@ -1444,6 +1445,12 @@ function SecretsWorkspace() {
     }
   }
 
+  // A sign-in at another site brings the person back without the token of the link.
+  const shareLinkLost = tab === "sharing" && !shareLinkToken && fragmentWasLost(searchParams);
+  useEffect(() => {
+    if (shareLinkLost) setSharingTask("share");
+  }, [shareLinkLost]);
+
   // A share link carries the token in its fragment. Open the form with it and remove it
   // from the address, so that the history does not keep it.
   useEffect(() => {
@@ -2759,6 +2766,12 @@ function SecretsWorkspace() {
               },
             ]}
           />
+
+          {shareLinkLost && (
+            <p role="status" className="rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+              {t("secrets.share.openLinkAgain")}
+            </p>
+          )}
 
           {sharingTask === "share" && (
             <Suspense fallback={<div className="min-h-24 animate-pulse rounded-md bg-muted" aria-hidden="true" />}>

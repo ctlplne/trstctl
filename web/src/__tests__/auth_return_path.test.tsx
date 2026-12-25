@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { AppRoutes } from "@/App";
 import { AuthProvider } from "@/auth/AuthProvider";
+import { forgetFragment, keptFragment } from "@/auth/keptFragment";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { UnauthorizedError } from "@/lib/apiTransport";
 
@@ -43,9 +44,9 @@ describe("SSO return destination", () => {
 });
 
 // A share link carries its token after the "#", which no server may see. The sign-in names the
-// page to the server; the token has to wait in the tab.
+// page to the server; the token waits in memory, and never in the browser's storage.
 describe("a page address with a fragment", () => {
-  beforeEach(() => window.sessionStorage.clear());
+  beforeEach(() => forgetFragment());
 
   const open = () =>
     render(
@@ -57,34 +58,45 @@ describe("a page address with a fragment", () => {
         </AuthProvider>
       </ThemeProvider>,
     );
-
-  it("keeps the token of a share link out of the sign-in request, and fills it in afterwards", async () => {
+  const signedIn = () => bootstrapMock.me.mockResolvedValue({ subject: "devon", tenant_id: "t1", display_name: "Devon", permissions: ["*"], roles: [] });
+  const stored = () => JSON.stringify({ ...window.sessionStorage }) + JSON.stringify({ ...window.localStorage });
+  const openLinkSignedOut = async () => {
     window.history.replaceState(null, "", "/secrets/sharing#share=one-time-token");
-    const first = open();
+    const page = open();
     await screen.findByRole("button", { name: "Continue with SSO" });
     // This address is what a reload would ask the server for.
-    expect(window.location.pathname + window.location.search).toBe("/login?return_to=%2Fsecrets%2Fsharing");
+    expect(window.location.pathname + window.location.search).toBe("/login?return_to=%2Fsecrets%2Fsharing%3Flink%3Dagain");
     expect(window.location.hash).toBe("");
-    first.unmount();
+    expect(stored()).not.toContain("one-time-token");
+    page.unmount();
+  };
 
-    // Back from the identity provider, which knows the path only.
-    bootstrapMock.me.mockResolvedValue({ subject: "devon", tenant_id: "t1", display_name: "Devon", permissions: ["*"], roles: [] });
-    window.history.replaceState(null, "", "/secrets/sharing");
+  it("keeps the token of a share link out of the sign-in request, and fills it in after a sign-in on this page", async () => {
+    await openLinkSignedOut();
+    signedIn();
+    window.history.replaceState(null, "", "/secrets/sharing?link=again");
     open();
-    expect(await screen.findByDisplayValue("one-time-token", {}, { timeout: 10_000 })).toBeInTheDocument();
-    expect(window.location.hash).toBe("");
-    expect(window.sessionStorage.length).toBe(0);
+    expect(await screen.findByDisplayValue("one-time-token", {}, { timeout: 20_000 })).toBeInTheDocument();
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe("/secrets/sharing");
+    expect(stored()).not.toContain("one-time-token");
+  });
+
+  it("asks for the link again after a sign-in at another site, which leaves the page", async () => {
+    await openLinkSignedOut();
+    forgetFragment(); // the browser loads the console anew
+    signedIn();
+    window.history.replaceState(null, "", "/secrets/sharing?link=again");
+    open();
+    expect(await screen.findByText(/Open the link again/, {}, { timeout: 20_000 })).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("one-time-token")).toBeNull();
   });
 
   it("drops the token when the person signs in on another page", async () => {
-    window.history.replaceState(null, "", "/secrets/sharing#share=one-time-token");
-    const first = open();
-    await screen.findByRole("button", { name: "Continue with SSO" });
-    expect(window.sessionStorage.length).toBe(1);
-    first.unmount();
-    bootstrapMock.me.mockResolvedValue({ subject: "devon", tenant_id: "t1", display_name: "Devon", permissions: ["*"], roles: [] });
+    await openLinkSignedOut();
+    expect(keptFragment("/secrets/sharing")).toBe("#share=one-time-token");
+    signedIn();
     window.history.replaceState(null, "", "/policy");
     open();
-    await waitFor(() => expect(window.sessionStorage.length).toBe(0));
+    await waitFor(() => expect(keptFragment("/secrets/sharing")).toBe(""));
   });
 });

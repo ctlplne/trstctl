@@ -4246,7 +4246,9 @@ cancellation before consumption or expiry is not currently served.
 The create answer is a **token**. The console turns it into a **link** that opens the
 share page with the token filled in; the token follows the `#` in the link, which a browser never sends to a
 server, so it appears in no request line and no access log. That holds too when the recipient has to sign in
-first: the sign-in is told the page only, and the token waits in the browser tab. Send the link, or the token, to the
+first: the sign-in is told the page only. After a sign-in in the console itself the page fills the token
+in. After a sign-in at an identity provider it asks the recipient to open the link once more, because the
+browser keeps the token nowhere. Send the link, or the token, to the
 recipient over a channel you trust. The recipient signs in as themselves (a person or an API token with
 `secrets:read` in the same tenant), puts the token in a file, and redeems it with a new
 `Idempotency-Key` of their own, never the key used to create the share:
