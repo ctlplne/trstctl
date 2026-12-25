@@ -51,8 +51,18 @@ func TestOneSiteThatCannotRenewDoesNotStopTheOthers(t *testing.T) {
 		if err := h.orch.Transition(ctx, h.tenant, ident.ID, orchestrator.StateIssued, "initial issue"); err != nil {
 			t.Fatal(err)
 		}
-		dispatchOutbox(t, h, 1)
-		dispatchOutbox(t, h, 1)
+		for {
+			n, err := h.outbox.Dispatch(ctx, h.handler)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n == 0 {
+				break
+			}
+		}
+		if current, err := h.store.GetIdentity(ctx, h.tenant, ident.ID); err != nil || current.Status != string(orchestrator.StateDeployed) {
+			t.Fatalf("%s did not reach its host: %q %v", ident.Name, current.Status, err)
+		}
 		if err := h.store.UpsertDeploymentTarget(ctx, target); err != nil {
 			t.Fatal(err)
 		}
