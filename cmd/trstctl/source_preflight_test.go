@@ -106,7 +106,7 @@ func TestCheckConfigRefusesAConnectionStringTheServerCannotUse(t *testing.T) {
 	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
 		t.Fatal(err)
 	}
-	const base = "postgres://admin:pw-value@127.0.0.1:5432/orders"
+	const base = "postgres://admin:pw-value@127.0.0.1:5432/orders" // #nosec G101 -- the example address of this test, for no real server (CWE-798)
 	for _, tc := range []struct {
 		name, dsn, tlsCARef, root, want string
 	}{

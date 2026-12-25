@@ -73,7 +73,7 @@ func verifyRestoredEvents(ctx context.Context, cfg *config.Config, log *events.L
 		return 0, err
 	}
 	defer secret.Wipe(key)
-	f, err := os.Open(path) // #nosec G304 -- the restored backup set's own event log, under the isolated target (CWE-22)
+	f, err := os.Open(path) // #nosec G304 G703 -- the restored backup set's own event log, under the isolated target (CWE-22)
 	if err != nil {
 		return 0, fmt.Errorf("open the backup's event log: %w", err)
 	}

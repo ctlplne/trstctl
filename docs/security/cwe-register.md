@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4181 annotated sites across 36 rules. Each row is
+4184 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1018 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1019 sites)
 
 | Location | Reason |
 |---|---|
@@ -74,6 +74,7 @@ not this file.
 | `cmd/trstctl/reconcile_cloudkms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:18` | credential file paths only, no credential value (CWE-798) |
+| `cmd/trstctl/source_preflight_test.go:109` | the example address of this test, for no real server (CWE-798) |
 | `deploy/demo/demo_test.go:330` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/demo/demo_test.go:482` | fixture paths name files; no credential value is embedded. |
 | `deploy/demo/demo_test.go:2053` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
@@ -1248,7 +1249,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (671 sites)
+### G115 — CWE-190 Integer overflow or wraparound (672 sites)
 
 | Location | Reason |
 |---|---|
@@ -1404,6 +1405,7 @@ not this file.
 | `internal/backup/backup.go:1019` | record counts bounded by the event log; fits both int and uint64 (CWE-190) |
 | `internal/backup/postgres_state.go:360` | records starts at zero and advances only for exported rows; it cannot be negative (CWE-190) |
 | `internal/cli/doctor/doctor_test.go:41` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `internal/cli/ssh_krl_host_job_test.go:50` | this test uses small version numbers only (CWE-190) |
 | `internal/clusterfuzz/internal_discovery_adcs_adcs/fuzz_test.go:26` | test SID inputs have at most 255 sub-authorities (CWE-190). |
 | `internal/clusterfuzz/internal_discovery_adcs_adcs/fuzz_test.go:28` | ParseUint limits authority to 48 bits and this loop emits one byte at a time (CWE-190). |
 | `internal/clusterfuzz/internal_discovery_adcs_adcs/fuzz_test.go:33` | deterministic test SIDs keep the object ACE below MaxUint16 (CWE-190). |
@@ -4236,7 +4238,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1451` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:1036` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (209 sites)
+### G703 — CWE-22 Path traversal (taint) (212 sites)
 
 | Location | Reason |
 |---|---|
@@ -4346,6 +4348,8 @@ not this file.
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:29` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:33` | the runner's lab client certificate and key (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:82` | the runner's lab output file (CWE-22) |
+| `internal/server/backup.go:764` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1159` | the private folder that this restore has just made for itself (CWE-22) |
 | `internal/server/backup.go:1219` | a fixed name inside the private restore stage that this call made (CWE-22) |
 | `internal/server/backup_reports.go:117` | the staging tree is this backup's own temp directory (CWE-22) |
 | `internal/server/backup_reports_test.go:158` | test restores its own backup fixture |
@@ -4390,6 +4394,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:783` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
+| `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/run.go:1596` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/secret_dynamic_lease_rotation_served_test.go:59` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |

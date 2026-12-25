@@ -761,7 +761,7 @@ func restoreEventLog(
 				return store.RestoreActivityNoEffect(ErrEventOnlyRestoreRequiresPairedState)
 			})
 	}
-	f, err := os.Open(path) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+	f, err := os.Open(path) // #nosec G304 G703 -- operator-invoked backup/restore over its own configured directory (CWE-22)
 	if err != nil {
 		return 0, fmt.Errorf("open backup file: %w", err)
 	}
@@ -1156,7 +1156,7 @@ func runFullRestore(
 	if err != nil {
 		return result, err
 	}
-	defer func() { _ = os.RemoveAll(stagedFiles) }()
+	defer func() { _ = os.RemoveAll(stagedFiles) }() // #nosec G703 -- the private folder that this restore has just made for itself (CWE-22)
 	result.Notes = append(olderBackupNote(manifest, cfg), httpsIdentityNote(manifest, cfg)...)
 	toWrite, alreadyThere := restoreFilesToWrite(manifest, restoreFileTargets(manifest, cfg))
 	if err := refuseRestoreOverRunningSigner(ctx, cfg, toWrite); err != nil {

@@ -47,7 +47,7 @@ func TestSSHKRLSyncInstallsOnlyASignedListThatIsNotOlder(t *testing.T) {
 		for _, serial := range serials {
 			krl.RevokeSerial(serial)
 		}
-		return krl.DistributeKRLAt(version, time.Unix(1_800_000_000+int64(version), 0))
+		return krl.DistributeKRLAt(version, time.Unix(1_800_000_000+int64(version), 0)) // #nosec G115 -- this test uses small version numbers only (CWE-190)
 	}
 	sign := func(signer crypto.DigestSigner, raw []byte) []byte {
 		signed, err := crypto.SignSSHKRL(signer, raw)
