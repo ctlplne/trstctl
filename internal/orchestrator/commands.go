@@ -3047,13 +3047,17 @@ func (o *Orchestrator) ExpireAPITokens(ctx context.Context, now time.Time, limit
 		return 0, err
 	}
 	count := 0
+	// One token that cannot be revoked must not keep the tokens after it, of
+	// this tenant or another, from expiring.
+	var failures []error
 	for _, rec := range expired {
 		if err := o.RevokeAPIToken(ctx, rec.TenantID, rec.ID, "expired"); err != nil {
-			return count, err
+			failures = append(failures, err)
+			continue
 		}
 		count++
 	}
-	return count, nil
+	return count, errors.Join(failures...)
 }
 
 // RecordConnectorDelivery records a connector delivery receipt as event-sourced

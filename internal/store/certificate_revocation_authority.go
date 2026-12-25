@@ -63,8 +63,7 @@ type CertificateRevocationAuthorityCommand struct {
 const certificateRevocationAuthorityColumns = `tenant_id::text,event_id,event_type,
 	event_time,event_schema_version,event_payload,payload_sha256,request_binding,status,projected_sequence`
 
-func scanCertificateRevocationAuthorityCommand(row pgx.Row) (CertificateRevocationAuthorityCommand, error) {
-	var command CertificateRevocationAuthorityCommand
+func scanCertificateRevocationAuthorityCommand(row pgx.Row) (command CertificateRevocationAuthorityCommand, failed error) {
 	var digest *string
 	var sequence *int64
 	if err := row.Scan(&command.Event.TenantID, &command.Event.ID, &command.Event.Type,
@@ -72,6 +71,7 @@ func scanCertificateRevocationAuthorityCommand(row pgx.Row) (CertificateRevocati
 		&digest, &command.RequestBinding, &command.Status, &sequence); err != nil {
 		return command, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	switch command.Status {
 	case "pending":
 		if digest == nil || len(command.Event.Data) == 0 || sequence != nil ||

@@ -356,15 +356,23 @@ func sameApplicationSecretImportEvent(a, b events.Event) bool {
 // append is completed from the exact sealed command and actor saved before it.
 func (a *API) reconcileApplicationSecretImportBatches(ctx context.Context, tenants []store.Tenant) (int, error) {
 	completed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		after := ""
 		for {
 			batches, err := a.secrets.be.Store.ListApplicationSecretImportBatchesPage(
 				ctx, tenant.TenantID, after, 100)
+			known := len(pass.Commands(tenant.TenantID))
+			unreadable, err := pass.Absorb(err)
 			if err != nil {
 				return completed, err
 			}
+			page := len(batches) + unreadable
+			for _, id := range pass.Commands(tenant.TenantID)[known:] {
+				after = max(after, id)
+			}
 			for _, batch := range batches {
+				after = max(after, batch.EventID)
 				// A promotion or restore (A236) is the same reservation with its
 				// own event wire.
 				eventType, schemaVersion := projections.EventApplicationSecretBatchImported,
@@ -392,15 +400,17 @@ func (a *API) reconcileApplicationSecretImportBatches(ctx context.Context, tenan
 							func(tx pgx.Tx) error { return projector.ApplyTx(barrierCtx, tx, event) })
 					})
 				if err != nil {
-					return completed, err
+					if err := pass.Keep(tenant.TenantID, batch.EventID, err); err != nil {
+						return completed, err
+					}
+					continue
 				}
 				completed++
 			}
-			if len(batches) < 100 {
+			if page < 100 {
 				break
 			}
-			after = batches[len(batches)-1].EventID
 		}
 	}
-	return completed, nil
+	return completed, pass.Err()
 }

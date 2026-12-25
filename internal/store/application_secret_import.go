@@ -141,6 +141,9 @@ func (s *Store) claimApplicationSecretImportBatchUnbarriered(
 				return err
 			}
 		}
+		if err := requireUnsettledApplicationSecretImportTx(ctx, tx, batch.TenantID, batch.EventID); err != nil {
+			return err
+		}
 		for _, name := range batch.Names {
 			var occupied bool
 			if err := tx.QueryRow(ctx, `
@@ -181,6 +184,22 @@ func (s *Store) claimApplicationSecretImportBatchUnbarriered(
 	return canonical, err
 }
 
+// requireUnsettledApplicationSecretImportTx runs under the locks of the batch's
+// names, which the projection of its receipt holds too: a request that looked for
+// the receipt before an earlier try was finished learns it here.
+func requireUnsettledApplicationSecretImportTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string) error {
+	var settled bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM application_secret_import_receipts WHERE tenant_id = $1 AND event_id = $2)`,
+		tenantID, eventID).Scan(&settled); err != nil {
+		return err
+	}
+	if settled {
+		return ErrApplicationSecretMutationSettled
+	}
+	return nil
+}
+
 func lockApplicationSecretImportNameTx(ctx context.Context, tx pgx.Tx, tenantID, name string) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 		applicationSecretMutationLockKey(tenantID, name))
@@ -202,6 +221,10 @@ func getApplicationSecretImportBatchTx(ctx context.Context, tx pgx.Tx, tenantID,
 	}
 	if err := json.Unmarshal(actor, &batch.Actor); err != nil {
 		return ApplicationSecretImportBatch{}, err
+	}
+	// What is appended later must be what was reserved.
+	if crypto.SHA256Hex(batch.Payload) != batch.PayloadDigest {
+		return ApplicationSecretImportBatch{}, Contradiction(errors.New("store: application-secret import payload digest mismatch"))
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT secret_name FROM application_secret_import_name_fences
@@ -280,14 +303,18 @@ func (s *Store) ListApplicationSecretImportBatchesPage(
 		if rowErr != nil {
 			return rowErr
 		}
+		var pass RecoveryPass
 		for _, id := range ids {
 			batch, err := getApplicationSecretImportBatchTx(ctx, tx, tenantID, id)
 			if err != nil {
-				return err
+				if err := pass.Keep(tenantID, id, err); err != nil {
+					return err
+				}
+				continue
 			}
 			out = append(out, batch)
 		}
-		return nil
+		return pass.Err()
 	})
 	return out, err
 }
@@ -304,11 +331,11 @@ func (s *Store) ApplyApplicationSecretImportTx(
 	}
 	if len(semanticDigest) != 64 || len(items) != len(batch.Names) ||
 		crypto.SHA256Hex(batch.Payload) != batch.PayloadDigest {
-		return errors.New("store: application-secret import projection binding is incomplete")
+		return Contradiction(errors.New("store: application-secret import projection binding is incomplete"))
 	}
 	for index, item := range items {
 		if item.Name != batch.Names[index] || len(item.Sealed) == 0 {
-			return errors.New("store: application-secret import projection items differ from name fences")
+			return Contradiction(errors.New("store: application-secret import projection items differ from name fences"))
 		}
 	}
 	if err := s.ValidateApplicationSecretTenantEpochTx(ctx, tx, batch.TenantID, batch.TenantEpoch); err != nil {

@@ -59,7 +59,7 @@ func (o *Orchestrator) reconcileTenantMemberUpsertCommand(ctx context.Context, c
 				if current.Event.ID != command.Event.ID || !current.Event.Time.Equal(command.Event.Time) ||
 					!bytes.Equal(current.Event.Data, command.Event.Data) ||
 					!reflect.DeepEqual(current.Event.Actor, command.Event.Actor) {
-					return errors.New("orchestrator: member upsert command changed during recovery")
+					return store.Contradiction(errors.New("orchestrator: member upsert command changed during recovery"))
 				}
 				retained, found, err := o.log.EventByID(barrierCtx, current.Event.ID)
 				if err != nil {
@@ -74,7 +74,7 @@ func (o *Orchestrator) reconcileTenantMemberUpsertCommand(ctx context.Context, c
 						retained.SchemaVersion != current.Event.SchemaVersion ||
 						!retained.Time.Equal(current.Event.Time) || !bytes.Equal(retained.Data, current.Event.Data) ||
 						!reflect.DeepEqual(retained.Actor, current.Event.Actor) {
-						return errors.New("orchestrator: retained member upsert event conflicts with first command")
+						return store.Contradiction(errors.New("orchestrator: retained member upsert event conflicts with first command"))
 					}
 					if erasureSequence > 0 {
 						if retained.Sequence == 0 || retained.Sequence > 1<<63-1 {
@@ -82,7 +82,7 @@ func (o *Orchestrator) reconcileTenantMemberUpsertCommand(ctx context.Context, c
 						}
 						if int64(retained.Sequence) <= erasureSequence {
 							if !privacyChanged || int64(retained.Sequence) == erasureSequence {
-								return errors.New("orchestrator: member upsert source conflicts with privacy erasure order")
+								return store.Contradiction(errors.New("orchestrator: member upsert source conflicts with privacy erasure order"))
 							}
 							return o.store.CompleteTenantMemberUpsertCommandTx(barrierCtx, tx,
 								current.TenantID, payload.Subject, retained)
@@ -161,27 +161,31 @@ func (o *Orchestrator) ReconcilePendingTenantMemberUpserts(ctx context.Context) 
 		return 0, err
 	}
 	healed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		for {
-			pending, err := o.store.ListPendingTenantMemberUpsertCommands(ctx, tenant.TenantID, 100)
+			pending, err := o.store.ListPendingTenantMemberUpsertCommands(ctx, tenant.TenantID, 100, pass.Commands(tenant.TenantID)...)
+			unreadable, err := pass.Absorb(err)
 			if err != nil {
 				return healed, err
 			}
-			if len(pending) == 0 {
+			if len(pending) == 0 && unreadable == 0 {
 				break
 			}
 			for _, command := range pending {
-				reconcileErr := o.reconcileTenantMemberUpsertCommand(ctx, command)
-				if reconcileErr != nil &&
-					!errors.Is(reconcileErr, store.ErrTenantMemberOffboarded) &&
-					!errors.Is(reconcileErr, store.ErrMemberCommandPayloadTooLarge) {
-					return healed, fmt.Errorf("orchestrator: reconcile member upsert %s: %w", command.Event.ID, reconcileErr)
+				err := o.reconcileTenantMemberUpsertCommand(ctx, command)
+				if errors.Is(err, store.ErrMemberCommandPayloadTooLarge) {
+					continue // recorded as blocked on the command itself
 				}
-				if !errors.Is(reconcileErr, store.ErrMemberCommandPayloadTooLarge) {
-					healed++
+				if err != nil && !errors.Is(err, store.ErrTenantMemberOffboarded) {
+					if err := pass.Keep(tenant.TenantID, command.Event.ID, err); err != nil {
+						return healed, fmt.Errorf("orchestrator: reconcile member upsert %s: %w", command.Event.ID, err)
+					}
+					continue
 				}
+				healed++
 			}
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
 }

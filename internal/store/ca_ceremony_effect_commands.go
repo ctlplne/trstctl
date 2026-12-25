@@ -33,8 +33,7 @@ type CACeremonyEffectCommand struct {
 const caCeremonyEffectColumns = `tenant_id::text,ceremony_id::text,key_id::text,certificate_id::text,event_id,event_time,event_schema_version,
 	event_actor,actor_sha256,event_payload,payload_sha256,status`
 
-func scanCACeremonyEffectCommand(row pgx.Row) (CACeremonyEffectCommand, error) {
-	var command CACeremonyEffectCommand
+func scanCACeremonyEffectCommand(row pgx.Row) (command CACeremonyEffectCommand, failed error) {
 	var actorBytes, payload []byte
 	var actorDigest, payloadDigest string
 	if err := row.Scan(&command.TenantID, &command.CeremonyID, &command.KeyID, &command.CertificateID, &command.Event.ID,
@@ -42,6 +41,7 @@ func scanCACeremonyEffectCommand(row pgx.Row) (CACeremonyEffectCommand, error) {
 		&payloadDigest, &command.Status); err != nil {
 		return command, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	command.Event.TenantID = command.TenantID
 	command.Event.Type = "dependency.released"
 	command.Event.Data = payload
@@ -135,26 +135,22 @@ func (s *Store) LockCACeremonyEffectCommandTx(ctx context.Context, tx pgx.Tx, te
 		 WHERE tenant_id=$1 AND ceremony_id=$2 FOR UPDATE`, tenantID, ceremonyID))
 }
 
-func (s *Store) ListPendingCACeremonyEffects(ctx context.Context, tenantID string, limit int) ([]CACeremonyEffectCommand, error) {
+func (s *Store) ListPendingCACeremonyEffects(ctx context.Context, tenantID string, limit int, except ...string) ([]CACeremonyEffectCommand, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
 	var out []CACeremonyEffectCommand
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+caCeremonyEffectColumns+` FROM ca_ceremony_effect_commands
-			WHERE tenant_id=$1 AND status='pending' ORDER BY created_at,ceremony_id LIMIT $2`, tenantID, limit)
+			WHERE tenant_id=$1 AND status='pending' AND event_id::text <> ALL($3::text[])
+			 ORDER BY created_at,ceremony_id LIMIT $2`, tenantID, limit, exceptCommands(except))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			command, err := scanCACeremonyEffectCommand(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, command)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, scanCACeremonyEffectCommand,
+			func(c CACeremonyEffectCommand) (string, string) { return c.TenantID, c.Event.ID })
+		return err
 	})
 	return out, err
 }
@@ -190,7 +186,7 @@ func (s *Store) CompleteCACeremonyEffectCommandTx(ctx context.Context, tx pgx.Tx
 		return err
 	}
 	if ev.Actor == nil {
-		return errors.New("store: ceremony effect event has no actor")
+		return Contradiction(errors.New("store: ceremony effect event has no actor"))
 	}
 	eventActor, err := json.Marshal(ev.Actor)
 	if err != nil {
@@ -200,7 +196,7 @@ func (s *Store) CompleteCACeremonyEffectCommandTx(ctx context.Context, tx pgx.Tx
 		!ev.Time.Equal(eventTime) || crypto.SHA256Hex(eventActor) != actorDigest ||
 		crypto.SHA256Hex(ev.Data) != digest ||
 		(status != "pending" && status != "completed") {
-		return fmt.Errorf("store: ceremony effect event conflicts with durable first-writer command %s", ceremonyID)
+		return Contradiction(fmt.Errorf("store: ceremony effect event conflicts with durable first-writer command %s", ceremonyID))
 	}
 	if status == "pending" {
 		var actor events.Actor
@@ -209,10 +205,10 @@ func (s *Store) CompleteCACeremonyEffectCommandTx(ctx context.Context, tx pgx.Tx
 		}
 		if !reflect.DeepEqual(*ev.Actor, actor) || !bytes.Equal(ev.Data, payload) ||
 			crypto.SHA256Hex(actorBytes) != actorDigest || crypto.SHA256Hex(payload) != digest {
-			return errors.New("store: ceremony effect pending payload conflicts with retained event")
+			return Contradiction(errors.New("store: ceremony effect pending payload conflicts with retained event"))
 		}
 	} else if len(actorBytes) != 0 || len(payload) != 0 {
-		return errors.New("store: completed ceremony effect retains transient payload")
+		return Contradiction(errors.New("store: completed ceremony effect retains transient payload"))
 	}
 	_, err = tx.Exec(ctx, `UPDATE ca_ceremony_effect_commands
 		SET status='completed',event_actor=NULL,event_payload=NULL

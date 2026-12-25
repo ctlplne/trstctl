@@ -73,7 +73,7 @@ func (o *Orchestrator) reconcileMachineAuthMethodCommand(ctx context.Context, co
 				if current.Event.ID != command.Event.ID || !current.Event.Time.Equal(command.Event.Time) ||
 					!bytes.Equal(current.Event.Data, command.Event.Data) ||
 					!reflect.DeepEqual(current.Event.Actor, command.Event.Actor) {
-					return errors.New("orchestrator: machine-auth command changed during recovery")
+					return store.Contradiction(errors.New("orchestrator: machine-auth command changed during recovery"))
 				}
 				var retained events.Event
 				var found bool
@@ -89,7 +89,7 @@ func (o *Orchestrator) reconcileMachineAuthMethodCommand(ctx context.Context, co
 						!retained.Time.Equal(current.Event.Time) ||
 						!bytes.Equal(retained.Data, current.Event.Data) ||
 						!reflect.DeepEqual(retained.Actor, current.Event.Actor) {
-						return errors.New("orchestrator: retained machine-auth event conflicts with first command")
+						return store.Contradiction(errors.New("orchestrator: retained machine-auth event conflicts with first command"))
 					}
 				} else {
 					retained, err = o.log.Append(barrierCtx, current.Event)
@@ -110,22 +110,27 @@ func (o *Orchestrator) ReconcilePendingMachineAuthMethodCommands(ctx context.Con
 		return 0, err
 	}
 	healed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		for {
-			pending, err := o.store.ListPendingMachineAuthMethodCommands(ctx, tenant.TenantID, 100)
+			pending, err := o.store.ListPendingMachineAuthMethodCommands(ctx, tenant.TenantID, 100, pass.Commands(tenant.TenantID)...)
+			unreadable, err := pass.Absorb(err)
 			if err != nil {
 				return healed, err
 			}
-			if len(pending) == 0 {
+			if len(pending) == 0 && unreadable == 0 {
 				break
 			}
 			for _, command := range pending {
 				if err := o.reconcileMachineAuthMethodCommand(ctx, command, false); err != nil {
-					return healed, fmt.Errorf("orchestrator: reconcile machine-auth method %s: %w", command.Event.ID, err)
+					if err := pass.Keep(tenant.TenantID, command.Event.ID, err); err != nil {
+						return healed, fmt.Errorf("orchestrator: reconcile machine-auth method %s: %w", command.Event.ID, err)
+					}
+					continue
 				}
 				healed++
 			}
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
 }

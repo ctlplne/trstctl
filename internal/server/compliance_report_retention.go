@@ -46,13 +46,16 @@ func (s *Server) expireComplianceReportsOnce(ctx context.Context, now time.Time)
 	}
 	cutoff := now.Add(-s.reportRetention)
 	requested := 0
+	// One tenant's failure is reported and the sweep goes on to the others.
+	var failures []error
 	for _, tenantID := range tenants {
 		if requested >= complianceReportRetentionSweepLimit {
 			break
 		}
 		due, err := s.store.ComplianceReportRunsPastRetention(ctx, tenantID, cutoff, now, complianceReportRetentionSweepLimit-requested)
 		if err != nil {
-			return requested, err
+			failures = append(failures, fmt.Errorf("compliance report retention of tenant %s: %w", tenantID, err))
+			continue
 		}
 		for _, candidate := range due {
 			queued := false
@@ -74,14 +77,15 @@ func (s *Server) expireComplianceReportsOnce(ctx context.Context, now time.Time)
 				queued = true
 				return nil
 			}); err != nil {
-				return requested, err
+				failures = append(failures, fmt.Errorf("compliance report retention of tenant %s: %w", candidate.TenantID, err))
+				continue
 			}
 			if queued {
 				requested++
 			}
 		}
 	}
-	return requested, nil
+	return requested, errors.Join(failures...)
 }
 
 // A206-L1: why a removal did not complete, as a closed, credential-free class

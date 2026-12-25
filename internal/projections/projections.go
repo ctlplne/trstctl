@@ -9513,7 +9513,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if pl.ID == "" || pl.Name == "" || pl.Method == "" {
-			return fmt.Errorf("projections: %s requires id, name, and method", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires id, name, and method", e.Type))
 		}
 		// M0066: an older event replayed after a newer one changes nothing.
 		if stale, err := p.store.WorkloadAttesterTrustEventStaleTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil || stale {
@@ -10481,7 +10481,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: SCIM member metadata requires schema %d", TenantMemberSCIMSchemaVersion)
 		}
 		if pl.Subject == "" {
-			return fmt.Errorf("projections: %s requires subject", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires subject", e.Type))
 		}
 		if err := p.store.CompleteTenantMemberUpsertCommandTx(ctx, tx, e.TenantID, pl.Subject, e); err != nil {
 			return err
@@ -10520,7 +10520,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: SCIM member metadata requires schema %d", TenantMemberSCIMSchemaVersion)
 		}
 		if pl.Subject == "" {
-			return fmt.Errorf("projections: %s requires subject", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires subject", e.Type))
 		}
 		if err := p.store.CompleteTenantMemberOffboardCommandTx(ctx, tx, e.TenantID, pl.Subject, e); err != nil {
 			return err
@@ -10571,7 +10571,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if pl.ID == "" {
-			return fmt.Errorf("projections: %s requires id", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires id", e.Type))
 		}
 		// Recovery already owns this command row before it projects the event.
 		// Catch-up replay must take the same lock first; touching api_tokens

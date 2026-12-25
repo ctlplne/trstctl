@@ -125,6 +125,9 @@ func (s *Store) claimApplicationSecretVersionBatchUnbarriered(
 				return err
 			}
 		}
+		if err := requireUnsettledApplicationSecretImportTx(ctx, tx, batch.TenantID, batch.EventID); err != nil {
+			return err
+		}
 		for _, fence := range fences {
 			var reserved bool
 			if err := tx.QueryRow(ctx, `

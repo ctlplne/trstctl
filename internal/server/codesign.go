@@ -960,36 +960,47 @@ func reconcileApprovedTargetEventFences(ctx context.Context, st *store.Store, lo
 	}
 	codeSigningRecovery := &servedCodeSigningService{store: st, log: log, kek: kek}
 	healed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		if err := st.WithPrivacyRecoveryBarrier(ctx, tenant.TenantID,
 			"approved-target reconciliation privacy barrier", func(context.Context) error { return nil }); err != nil {
-			return healed, err
+			if err := pass.Keep(tenant.TenantID, "", err); err != nil {
+				return healed, err
+			}
+			continue
 		}
 		fences, err := st.ListApprovedTargetFences(ctx, tenant.TenantID)
-		if err != nil {
+		if _, err := pass.Absorb(err); err != nil {
 			return healed, err
 		}
 		for _, fence := range fences {
+			var err error
 			switch fence.TargetKind {
 			case store.ApprovedTargetEphemeralCertificate:
-				if _, err := orch.ProjectApprovedCertificateFence(ctx, tenant.TenantID, fence); err != nil {
-					return healed, fmt.Errorf("server: reconcile approved certificate %s: %w", fence.EventID, err)
+				if _, err = orch.ProjectApprovedCertificateFence(ctx, tenant.TenantID, fence); err != nil {
+					err = fmt.Errorf("server: reconcile approved certificate %s: %w", fence.EventID, err)
 				}
 			case store.ApprovedTargetServiceReconciliation:
-				if err := api.ProjectServiceReconciliationFence(ctx, st, log, fence); err != nil {
-					return healed, fmt.Errorf("server: reconcile approved directory command %s: %w", fence.EventID, err)
+				if err = api.ProjectServiceReconciliationFence(ctx, st, log, fence); err != nil {
+					err = fmt.Errorf("server: reconcile approved directory command %s: %w", fence.EventID, err)
 				}
 			case store.ApprovedTargetCodeSigningCommand:
-				if err := codeSigningRecovery.projectCodeSigningFence(ctx, tenant.TenantID, fence); err != nil {
-					return healed, fmt.Errorf("server: reconcile approved code-signing command %s: %w", fence.EventID, err)
+				if err = codeSigningRecovery.projectCodeSigningFence(ctx, tenant.TenantID, fence); err != nil {
+					err = fmt.Errorf("server: reconcile approved code-signing command %s: %w", fence.EventID, err)
 				}
 			default:
-				return healed, fmt.Errorf("server: reconcile unsupported approved target kind %q", fence.TargetKind)
+				err = store.Contradiction(fmt.Errorf("server: reconcile unsupported approved target kind %q", fence.TargetKind))
+			}
+			if err != nil {
+				if err := pass.Keep(tenant.TenantID, fence.EventID, err); err != nil {
+					return healed, err
+				}
+				continue
 			}
 			healed++
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
 }
 
 func codeSigningCommandHash(command codeSigningCommand) (string, error) {

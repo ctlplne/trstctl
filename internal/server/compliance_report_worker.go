@@ -59,13 +59,10 @@ func (s *Server) RunComplianceReportsOnce(ctx context.Context) (int, error) {
 	defer s.reportSweepMu.Unlock()
 	now := time.Now().UTC()
 	attempted, err := s.runDueComplianceReports(ctx, now)
-	if err != nil {
-		return attempted, err
-	}
 	// A206: the opt-in report retention rides the same sweep, whether or not
-	// any schedule is still enabled.
-	_, err = s.expireComplianceReportsOnce(ctx, now)
-	return attempted, err
+	// any schedule is still enabled, and whether or not one of them failed.
+	_, expireErr := s.expireComplianceReportsOnce(ctx, now)
+	return attempted, errors.Join(err, expireErr)
 }
 
 // runDueComplianceReports performs the sweep's due-edge attempts; the caller

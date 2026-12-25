@@ -72,22 +72,28 @@ func (s *Server) remediateTenantPosture(ctx context.Context, tenantID string, no
 		return 0, nil
 	}
 	queued := 0
+	// One identity that cannot be renewed holds only itself, on every page.
+	var failures store.RowFailures
 	for after := ""; ; {
 		rows, err := s.store.LifecycleAutomationInventoryAfter(ctx, tenantID, after, postureRemediationPage)
 		if err != nil {
 			return queued, err
 		}
-		n, err := s.remediatePosturePage(ctx, tenantID, now, rows, postureRemediationPerTenantLimit-queued)
+		n, err := s.remediatePosturePage(ctx, tenantID, now, rows, postureRemediationPerTenantLimit-queued, &failures)
 		queued += n
-		if err != nil || queued >= postureRemediationPerTenantLimit || len(rows) < postureRemediationPage {
+		if err != nil {
 			return queued, err
+		}
+		if queued >= postureRemediationPerTenantLimit || len(rows) < postureRemediationPage {
+			return queued, failures.Err()
 		}
 		after = rows[len(rows)-1].IdentityID
 	}
 }
 
-// remediatePosturePage does so for one page of the inventory and queues at most limit.
-func (s *Server) remediatePosturePage(ctx context.Context, tenantID string, now time.Time, rows []store.LifecycleAutomationInventory, limit int) (int, error) {
+// remediatePosturePage does so for one page of the inventory and queues at most limit. What fails for
+// one identity goes to failures.
+func (s *Server) remediatePosturePage(ctx context.Context, tenantID string, now time.Time, rows []store.LifecycleAutomationInventory, limit int, failures *store.RowFailures) (int, error) {
 	fingerprints := make([]string, 0, len(rows))
 	for _, row := range rows {
 		fingerprints = append(fingerprints, row.CertificateFingerprint)
@@ -136,10 +142,13 @@ func (s *Server) remediatePosturePage(ctx context.Context, tenantID string, now 
 		}
 		if err := s.orch.TransitionWithSideEffectPayload(ctx, tenantID, row.IdentityID, orchestrator.StateRenewing, reason, payload); err != nil {
 			if errors.Is(err, store.ErrIdentityEnrollmentConflict) || errors.Is(err, orchestrator.ErrInvalidTransition) ||
-				errors.Is(err, orchestrator.ErrRenewalWorkPending) {
+				errors.Is(err, orchestrator.ErrRenewalWorkPending) || errors.Is(err, store.ErrOwnershipNotReady) {
 				continue
 			}
-			return queued, err
+			if stop := failures.Keep(ctx, "identity "+row.IdentityID, err); stop != nil {
+				return queued, stop
+			}
+			continue
 		}
 		if s.logger != nil {
 			s.logger.Info("posture remediation queued renewal", slog.String("tenant_id", tenantID),

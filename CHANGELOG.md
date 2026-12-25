@@ -36,6 +36,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   refuse. Adding a person asks how the person signs in. An access key is made from a list of
   scopes with their meaning. The page says so when the server does not answer, and the request
   that asked for a fresh sign-in is sent again after it.
+- **One stored command that cannot be completed no longer stops the others, or the start.** It
+  stays reserved, the log names it once, and `trstctl_recovery_commands_waiting` counts it.
+- **One site that cannot be renewed no longer stops the renewals of the sites after it**, and one
+  certificate that cannot be warned about no longer stops the warnings about the others. The log
+  names the site or certificate, with the reason, at every sweep.
 
 ### Before you upgrade
 

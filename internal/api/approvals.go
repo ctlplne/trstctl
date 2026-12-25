@@ -729,6 +729,8 @@ func approvalAPIError(err error) error {
 		return errStatus(http.StatusConflict, "approval request superseded")
 	case errors.Is(err, store.ErrApprovalNotWithdrawable):
 		return errStatus(http.StatusConflict, "a reviewer denied this request, so it cannot be withdrawn")
+	case errors.Is(err, store.ErrApprovedTargetSettled):
+		return errStatus(http.StatusConflict, "this change has just been made: send the same request again to read its result")
 	case errors.Is(err, store.ErrApprovalConsumed):
 		return errStatus(http.StatusConflict, "approval authority already consumed")
 	case errors.Is(err, store.ErrApprovalDrifted):

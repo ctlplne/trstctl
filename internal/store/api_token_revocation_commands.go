@@ -27,8 +27,7 @@ type APITokenRevocationCommand struct {
 	Status   string
 }
 
-func scanAPITokenRevocationCommand(row pgx.Row) (APITokenRevocationCommand, error) {
-	var c APITokenRevocationCommand
+func scanAPITokenRevocationCommand(row pgx.Row) (c APITokenRevocationCommand, failed error) {
 	var actor, payload []byte
 	var digest *string
 	err := row.Scan(&c.TenantID, &c.TokenID, &c.Event.ID, &c.Event.Time,
@@ -36,6 +35,7 @@ func scanAPITokenRevocationCommand(row pgx.Row) (APITokenRevocationCommand, erro
 	if err != nil {
 		return c, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	c.Event.TenantID = c.TenantID
 	c.Event.Type = "api_token.revoked"
 	c.Event.SchemaVersion = events.DefaultSchemaVersion
@@ -175,7 +175,7 @@ func (s *Store) CompleteAPITokenRevocationCommandTx(ctx context.Context, tx pgx.
 		return err
 	}
 	if c.Event.ID != event.ID {
-		return errors.New("store: API-token revocation event conflicts with first command")
+		return Contradiction(errors.New("store: API-token revocation event conflicts with first command"))
 	}
 	if c.Status == "completed" {
 		return nil
@@ -183,7 +183,7 @@ func (s *Store) CompleteAPITokenRevocationCommandTx(ctx context.Context, tx pgx.
 	if !c.Event.Time.Equal(event.Time) || !bytes.Equal(c.Event.Data, event.Data) ||
 		!reflect.DeepEqual(c.Event.Actor, event.Actor) || c.Event.Type != event.Type ||
 		c.Event.SchemaVersion != event.SchemaVersion {
-		return errors.New("store: API-token revocation event differs from durable first command")
+		return Contradiction(errors.New("store: API-token revocation event differs from durable first command"))
 	}
 	_, err = tx.Exec(ctx,
 		`UPDATE api_token_revocation_commands
@@ -196,7 +196,7 @@ func (s *Store) CompleteAPITokenRevocationCommandTx(ctx context.Context, tx pgx.
 
 // ListPendingAPITokenRevocations is tenant-scoped and bounded for one recovery
 // pass. Callers repeat passes rather than loading an unbounded command backlog.
-func (s *Store) ListPendingAPITokenRevocations(ctx context.Context, tenantID string, limit int) ([]APITokenRevocationCommand, error) {
+func (s *Store) ListPendingAPITokenRevocations(ctx context.Context, tenantID string, limit int, except ...string) ([]APITokenRevocationCommand, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
@@ -205,19 +205,15 @@ func (s *Store) ListPendingAPITokenRevocations(ctx context.Context, tenantID str
 		rows, err := tx.Query(ctx,
 			`SELECT `+apiTokenRevocationCommandColumns+` FROM api_token_revocation_commands
 			 WHERE tenant_id = $1 AND status = 'pending'
-			 ORDER BY created_at, token_id LIMIT $2`, tenantID, limit)
+			 AND event_id::text <> ALL($3::text[])
+			 ORDER BY created_at, token_id LIMIT $2`, tenantID, limit, exceptCommands(except))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			c, err := scanAPITokenRevocationCommand(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, scanAPITokenRevocationCommand,
+			func(c APITokenRevocationCommand) (string, string) { return c.TenantID, c.Event.ID })
+		return err
 	})
 	return out, err
 }

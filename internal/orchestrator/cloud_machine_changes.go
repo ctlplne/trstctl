@@ -216,74 +216,95 @@ func (o *Orchestrator) ReconcileCloudMachineChanges(ctx context.Context) (int, e
 		return 0, err
 	}
 	healed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		after := ""
 		for {
 			plans, err := o.store.ListCloudMachineChanges(ctx, tenant.TenantID, after, 100)
+			known := len(pass.Commands(tenant.TenantID))
+			unreadable, err := pass.Absorb(err)
 			if err != nil {
 				return healed, err
 			}
+			for _, id := range pass.Commands(tenant.TenantID)[known:] {
+				after = max(after, id)
+			}
 			for _, plan := range plans {
-				after = plan.ID
-				switch plan.State {
-				case change.AwaitingApproval:
-					_, found, err := o.log.EventByID(ctx, cloudChangeEventID(tenant.TenantID, plan.ID, "queued"))
-					if err != nil {
+				after = max(after, plan.ID)
+				done, err := o.reconcileCloudMachineChange(ctx, tenant.TenantID, plan)
+				if err != nil {
+					if err := pass.Keep(tenant.TenantID, plan.ID, err); err != nil {
 						return healed, err
 					}
-					if !found {
-						continue
-					}
-					if _, err := o.ExecuteCloudMachineChange(ctx, tenant.TenantID, plan.ID, plan.RequestedBy); err != nil {
-						return healed, err
-					}
+					continue
+				}
+				if done {
 					healed++
-				case change.Queued, change.Preparing, change.WaitingAdoption:
-					if found, err := o.RecoverCloudMachineChangeResult(ctx, tenant.TenantID, plan.ID); err != nil {
-						return healed, err
-					} else if found {
-						healed++
-						continue
-					}
-					if plan.State == change.Preparing || plan.State == change.WaitingAdoption {
-						err := o.withTenantCommand(ctx, tenant.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-							current, err := o.store.GetCloudMachineChangeTx(ctx, tx, tenant.TenantID, plan.ID)
-							if err != nil {
-								return err
-							}
-							return o.store.EnsureCloudMachinePhaseOutboxTx(ctx, tx, tenant.TenantID, plan.ID, current.State)
-						})
-						if err != nil {
-							return healed, err
-						}
-						continue
-					}
-					entry, err := cloudChangeEntry(tenant.TenantID, plan.ID)
-					if err != nil {
-						return healed, err
-					}
-					err = o.withTenantCommand(ctx, tenant.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-						current, err := o.store.GetCloudMachineChangeTx(ctx, tx, tenant.TenantID, plan.ID)
-						if err != nil {
-							return err
-						}
-						if current.State != change.Queued {
-							return nil
-						}
-						_, err = o.outbox.EnqueueIfAbsent(ctx, tx, entry)
-						return err
-					})
-					if err != nil {
-						return healed, err
-					}
 				}
 			}
-			if len(plans) < 100 {
+			if len(plans)+unreadable < 100 {
 				break
 			}
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
+}
+
+// reconcileCloudMachineChange restores what one retained plan is missing, and
+// says whether that finished a command.
+func (o *Orchestrator) reconcileCloudMachineChange(ctx context.Context, tenantID string, plan change.Record) (bool, error) {
+	switch plan.State {
+	case change.AwaitingApproval:
+		_, found, err := o.log.EventByID(ctx, cloudChangeEventID(tenantID, plan.ID, "queued"))
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			return false, nil
+		}
+		if _, err := o.ExecuteCloudMachineChange(ctx, tenantID, plan.ID, plan.RequestedBy); err != nil {
+			return false, err
+		}
+		return true, nil
+	case change.Queued, change.Preparing, change.WaitingAdoption:
+		if found, err := o.RecoverCloudMachineChangeResult(ctx, tenantID, plan.ID); err != nil {
+			return false, err
+		} else if found {
+			return true, nil
+		}
+		if plan.State == change.Preparing || plan.State == change.WaitingAdoption {
+			err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+				current, err := o.store.GetCloudMachineChangeTx(ctx, tx, tenantID, plan.ID)
+				if err != nil {
+					return err
+				}
+				return o.store.EnsureCloudMachinePhaseOutboxTx(ctx, tx, tenantID, plan.ID, current.State)
+			})
+			if err != nil {
+				return false, err
+			}
+			return false, nil
+		}
+		entry, err := cloudChangeEntry(tenantID, plan.ID)
+		if err != nil {
+			return false, err
+		}
+		err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+			current, err := o.store.GetCloudMachineChangeTx(ctx, tx, tenantID, plan.ID)
+			if err != nil {
+				return err
+			}
+			if current.State != change.Queued {
+				return nil
+			}
+			_, err = o.outbox.EnqueueIfAbsent(ctx, tx, entry)
+			return err
+		})
+		if err != nil {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // RecoverCloudMachineReplacementPhase resumes the retained event before any new

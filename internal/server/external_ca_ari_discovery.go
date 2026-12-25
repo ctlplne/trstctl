@@ -38,6 +38,8 @@ func (s *Server) discoverExternalARICandidates(ctx context.Context, at time.Time
 	}
 	sort.Strings(ids)
 	queued := 0
+	// One tenant's failure is reported and the pass goes on to the others.
+	var failures []error
 	for _, authorityID := range ids {
 		entry := s.externalCAs.byID[authorityID]
 		tenants, err := s.store.TenantsWithMissingACMEUpstreamARI(ctx, authorityID, entry.tenantID, at, externalARIDiscoveryLimit)
@@ -47,22 +49,24 @@ func (s *Server) discoverExternalARICandidates(ctx context.Context, at time.Time
 		for _, tenantID := range tenants {
 			remaining := externalARIDiscoveryLimit - queued
 			if remaining == 0 {
-				return queued, nil
+				return queued, errors.Join(failures...)
 			}
 			candidates, err := s.store.ListMissingACMEUpstreamARI(ctx, tenantID, store.ZeroUUID, authorityID, at, remaining)
 			if err != nil {
-				return queued, err
+				failures = append(failures, err)
+				continue
 			}
 			for _, candidate := range candidates {
 				if err := s.requestExternalARI(ctx, tenantID, candidate, projections.ACMEUpstreamARIProvenanceAuthenticatedIssuer); err != nil {
-					return queued, err
+					failures = append(failures, err)
+					continue
 				}
 				queued++
 			}
 		}
 	}
 	discovered, err := s.discoverIssuerKeyIDARICandidates(ctx, ids, at, externalARIDiscoveryLimit-queued)
-	return queued + discovered, err
+	return queued + discovered, errors.Join(append(failures, err)...)
 }
 
 // discoverIssuerKeyIDARICandidates is the A51 pass: discovered leaves with no
@@ -82,6 +86,8 @@ func (s *Server) discoverIssuerKeyIDARICandidates(ctx context.Context, authority
 		return 0, nil
 	}
 	queued := 0
+	// One tenant's failure is reported and the pass goes on to the others.
+	var failures []error
 	seen := map[string]struct{}{}
 	for _, authorityID := range declaring {
 		entry := s.externalCAs.byID[authorityID]
@@ -96,24 +102,26 @@ func (s *Server) discoverIssuerKeyIDARICandidates(ctx context.Context, authority
 			seen[tenantID] = struct{}{}
 			candidates, err := s.store.ListDiscoveredLeavesMissingACMEUpstreamARI(ctx, tenantID, store.ZeroUUID, at, externalARIDiscoveryLimit)
 			if err != nil {
-				return queued, err
+				failures = append(failures, err)
+				continue
 			}
 			for _, candidate := range candidates {
 				if queued >= limit {
-					return queued, nil
+					return queued, errors.Join(failures...)
 				}
 				matched, ok := s.matchDiscoveredLeafToAuthority(tenantID, candidate, declaring)
 				if !ok {
 					continue
 				}
 				if err := s.requestExternalARI(ctx, tenantID, matched, projections.ACMEUpstreamARIProvenanceIssuerKeyID); err != nil {
-					return queued, err
+					failures = append(failures, err)
+					continue
 				}
 				queued++
 			}
 		}
 	}
-	return queued, nil
+	return queued, errors.Join(failures...)
 }
 
 // matchDiscoveredLeafToAuthority verifies retained leaf metadata and binds the

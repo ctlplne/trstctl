@@ -29,8 +29,7 @@ const identityTerminalColumns = `tenant_id::text,identity_id::text,event_id::tex
 	event_type,event_time,event_schema_version,event_payload,payload_sha256,
 	request_binding,target_state,status,projected_sequence`
 
-func scanIdentityTerminalCommand(row pgx.Row) (IdentityTerminalCommand, error) {
-	var command IdentityTerminalCommand
+func scanIdentityTerminalCommand(row pgx.Row) (command IdentityTerminalCommand, failed error) {
 	var payload []byte
 	var digest *string
 	var sequence *int64
@@ -40,6 +39,7 @@ func scanIdentityTerminalCommand(row pgx.Row) (IdentityTerminalCommand, error) {
 		&command.Status, &sequence); err != nil {
 		return command, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	command.Event.Data = payload
 	switch command.Status {
 	case "pending":
@@ -231,7 +231,7 @@ func (s *Store) CompleteIdentityTerminalCommandTx(ctx context.Context, tx pgx.Tx
 	}
 	if command.Status == "completed" {
 		if command.Event.Sequence != event.Sequence {
-			return errors.New("store: terminal receipt sequence drifted")
+			return Contradiction(errors.New("store: terminal receipt sequence drifted"))
 		}
 		return nil
 	}

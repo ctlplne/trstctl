@@ -1030,6 +1030,8 @@ type Server struct {
 	// through the SAME orchestrator + idempotency the API mint uses.
 	orch *orchestrator.Orchestrator
 	idem *orchestrator.Idempotency
+	// recovery is what the start and the periodic sweep left waiting.
+	recovery recoveryWaits
 	// defaultProfile is the served certificate-profile binding (PKIGOV-002) the
 	// protocol issuer enforces, mirroring the API mint.
 	defaultProfile string
@@ -1584,7 +1586,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := reconcileCrashFences(ctx, d, a, orch); err != nil {
+	if err := reconcileCrashFences(ctx, d, a, orch, &s.recovery); err != nil {
 		return nil, err
 	}
 	if err := s.configureKMIPSurface(ctx, d, kmipClientDirectory(orch)); err != nil {
@@ -1656,9 +1658,10 @@ func startRecoveryMayWait(err error) bool {
 // fenced between append and project: application-secret mutations first, then
 // approved certificate and code-signing targets. A custody block, an active
 // privacy erasure preparation or a command that contradicts its record leaves
-// the affected commands fenced and is logged, not fatal; any other failure stops Build.
-func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchestrator.Orchestrator) error {
-	if _, err := orch.ReconcileCloudMachineChanges(ctx); err != nil {
+// only the affected commands fenced and is logged, not fatal; any other failure stops Build.
+func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchestrator.Orchestrator, waits *recoveryWaits) error {
+	_, err := orch.ReconcileCloudMachineChanges(ctx)
+	if err = waits.settle(d.Logger, "cloud_machine_changes", err); err != nil {
 		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: recover cloud machine changes: %w", err)
 		}
@@ -1667,7 +1670,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 		}
 	}
 
-	if healed, err := orch.ReconcilePendingAgentRemovals(ctx); err != nil {
+	healed, err := orch.ReconcilePendingAgentRemovals(ctx)
+	if err = waits.settle(d.Logger, "agent_removals", err); err != nil {
 		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile agent removal commands: %w", err)
 		}
@@ -1677,7 +1681,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled agent removal commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingTenantMemberOffboards(ctx); err != nil {
+	healed, err = orch.ReconcilePendingTenantMemberOffboards(ctx)
+	if err = waits.settle(d.Logger, "member_removals", err); err != nil {
 		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile member offboard commands: %w", err)
 		}
@@ -1687,7 +1692,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled member offboard commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingTenantMemberUpserts(ctx); err != nil {
+	healed, err = orch.ReconcilePendingTenantMemberUpserts(ctx)
+	if err = waits.settle(d.Logger, "member_changes", err); err != nil {
 		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile member upsert commands: %w", err)
 		}
@@ -1697,7 +1703,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled member upsert commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingMachineAuthMethodCommands(ctx); err != nil {
+	healed, err = orch.ReconcilePendingMachineAuthMethodCommands(ctx)
+	if err = waits.settle(d.Logger, "machine_sign_in_methods", err); err != nil {
 		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile machine-auth method commands: %w", err)
 		}
@@ -1707,7 +1714,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled machine-auth method commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingAPITokenRevocations(ctx); err != nil {
+	healed, err = orch.ReconcilePendingAPITokenRevocations(ctx)
+	if err = waits.settle(d.Logger, "api_token_revocations", err); err != nil {
 		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile API-token revocation commands: %w", err)
 		}
@@ -1718,7 +1726,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 		d.Logger.Warn("reconciled API-token revocations missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if d.Store != nil && d.Log != nil {
-		if healed, err := release.NewCoordinator(d.Store, d.Log).ReconcilePending(ctx); err != nil {
+		healed, err = release.NewCoordinator(d.Store, d.Log).ReconcilePending(ctx)
+		if err = waits.settle(d.Logger, "ca_dependent_releases", err); err != nil {
 			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile CA dependent-release commands: %w", err)
 			}
@@ -1728,7 +1737,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled CA dependent releases missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingCACeremonyCancels(ctx, d.Store, d.Log); err != nil {
+		healed, err = reconcilePendingCACeremonyCancels(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "ca_ceremony_cancellations", err); err != nil {
 			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile CA ceremony cancellation commands: %w", err)
 			}
@@ -1738,7 +1748,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled CA ceremony cancellations missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingWorkloadAttesterTrustCommands(ctx, d.Store, d.Log); err != nil {
+		healed, err = reconcilePendingWorkloadAttesterTrustCommands(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "attester_trust", err); err != nil {
 			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile attester trust commands: %w", err)
 			}
@@ -1748,7 +1759,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled attester trust commands missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingIdentityTerminals(ctx, d.Store, d.Log); err != nil {
+		healed, err = reconcilePendingIdentityTerminals(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "identity_ends", err); err != nil {
 			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile terminal identity commands: %w", err)
 			}
@@ -1758,7 +1770,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled terminal identity commands missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingCertificateRevocationAuthority(ctx, d.Store, d.Log); err != nil {
+		healed, err = reconcilePendingCertificateRevocationAuthority(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "certificate_revocations", err); err != nil {
 			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile certificate revocation authority: %w", err)
 			}
@@ -1780,7 +1793,8 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled application-secret commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, reconcileErr := reconcileApprovedTargetEventFences(ctx, d.Store, d.Log, d.KEK, orch); reconcileErr != nil {
+	healed, reconcileErr := reconcileApprovedTargetEventFences(ctx, d.Store, d.Log, d.KEK, orch)
+	if reconcileErr = waits.settle(d.Logger, "approved_commands", reconcileErr); reconcileErr != nil {
 		if !startRecoveryMayWait(reconcileErr) {
 			return fmt.Errorf("server: reconcile approved target event fences: %w", reconcileErr)
 		}
@@ -3315,6 +3329,8 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mAgentsTotal = s.registry.Gauge("trstctl_agents_total", "Total agents currently known to the control plane.")
 	s.mAgentsStale = s.registry.Gauge("trstctl_agents_stale_total", "Agents whose last heartbeat is older than two heartbeat intervals.")
 	s.mAgentsSkewed = s.registry.Gauge("trstctl_agents_clock_skewed_total", "Agents whose newest heartbeat carried a clock reading further from the control plane's than agent_channel.clock_skew_warning.")
+	s.recovery.observe(s.registry.GaugeVec("trstctl_recovery_commands_waiting",
+		"Stored commands that recovery left as they were, by step. What each protects stays denied or reserved.", []string{"step"}))
 	s.mApplicationSecretReconcileBlocked = s.registry.Gauge(
 		"trstctl_application_secret_reconcile_blocked",
 		"Durable application-secret commands whose crash recovery is blocked by tenant cryptographic custody.")
@@ -4222,39 +4238,45 @@ func (s *Server) RunApplicationSecretMutationReconciler(ctx context.Context) {
 
 func (s *Server) reconcileApplicationSecretMutationsOnce(ctx context.Context) {
 	if s.orch != nil {
-		if _, err := s.orch.ReconcileCloudMachineChanges(ctx); err != nil && s.logger != nil {
+		_, err := s.orch.ReconcileCloudMachineChanges(ctx)
+		if err = s.recovery.settle(s.logger, "cloud_machine_changes", err); err != nil && s.logger != nil {
 			s.logger.Warn("cloud machine change recovery incomplete", slog.String("error", err.Error()))
 		}
 
-		if healed, err := s.orch.ReconcilePendingAgentRemovals(ctx); err != nil {
+		healed, err := s.orch.ReconcilePendingAgentRemovals(ctx)
+		if err = s.recovery.settle(s.logger, "agent_removals", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("agent removal recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending agent removals", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingTenantMemberOffboards(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingTenantMemberOffboards(ctx)
+		if err = s.recovery.settle(s.logger, "member_removals", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("member offboard recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending member offboards", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingTenantMemberUpserts(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingTenantMemberUpserts(ctx)
+		if err = s.recovery.settle(s.logger, "member_changes", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("member role recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending member role commands", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingMachineAuthMethodCommands(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingMachineAuthMethodCommands(ctx)
+		if err = s.recovery.settle(s.logger, "machine_sign_in_methods", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("machine-auth method recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending machine-auth method commands", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingAPITokenRevocations(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingAPITokenRevocations(ctx)
+		if err = s.recovery.settle(s.logger, "api_token_revocations", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("API-token revocation recovery sweep incomplete", slog.String("error", err.Error()))
 			}
@@ -4262,14 +4284,16 @@ func (s *Server) reconcileApplicationSecretMutationsOnce(ctx context.Context) {
 			s.logger.Warn("reconciled pending API-token revocations", slog.Int("healed", healed))
 		}
 		if s.caHierarchy != nil {
-			if healed, err := release.NewCoordinator(s.caHierarchy.store, s.caHierarchy.log).ReconcilePending(ctx); err != nil {
+			healed, err = release.NewCoordinator(s.caHierarchy.store, s.caHierarchy.log).ReconcilePending(ctx)
+			if err = s.recovery.settle(s.logger, "ca_dependent_releases", err); err != nil {
 				if s.logger != nil {
 					s.logger.Warn("CA dependent-release recovery sweep incomplete", slog.String("error", err.Error()))
 				}
 			} else if healed > 0 && s.logger != nil {
 				s.logger.Warn("reconciled pending CA dependent releases", slog.Int("healed", healed))
 			}
-			if healed, err := reconcilePendingCACeremonyCancels(ctx, s.caHierarchy.store, s.caHierarchy.log); err != nil {
+			healed, err = reconcilePendingCACeremonyCancels(ctx, s.caHierarchy.store, s.caHierarchy.log)
+			if err = s.recovery.settle(s.logger, "ca_ceremony_cancellations", err); err != nil {
 				if s.logger != nil {
 					s.logger.Warn("CA ceremony cancellation recovery sweep incomplete", slog.String("error", err.Error()))
 				}
@@ -4277,21 +4301,24 @@ func (s *Server) reconcileApplicationSecretMutationsOnce(ctx context.Context) {
 				s.logger.Warn("reconciled pending CA ceremony cancellations", slog.Int("healed", healed))
 			}
 		}
-		if healed, err := reconcilePendingWorkloadAttesterTrustCommands(ctx, s.store, s.log); err != nil {
+		healed, err = reconcilePendingWorkloadAttesterTrustCommands(ctx, s.store, s.log)
+		if err = s.recovery.settle(s.logger, "attester_trust", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("attester trust recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending attester trust commands", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingIdentityTerminals(ctx, s.store, s.log); err != nil {
+		healed, err = reconcilePendingIdentityTerminals(ctx, s.store, s.log)
+		if err = s.recovery.settle(s.logger, "identity_ends", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("terminal identity recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending terminal identity commands", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingCertificateRevocationAuthority(ctx, s.store, s.log); err != nil {
+		healed, err = reconcilePendingCertificateRevocationAuthority(ctx, s.store, s.log)
+		if err = s.recovery.settle(s.logger, "certificate_revocations", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("certificate revocation authority recovery sweep incomplete", slog.String("error", err.Error()))
 			}
@@ -5209,74 +5236,83 @@ func (s *Server) lifecycleTenantError(stage, tenant string, err error) error {
 // tenant: it queues a renewal for each managed identity whose served certificate
 // is due before cutoff (fixed window or ARI), and returns how many it queued. The
 // caller records the sweep metric, including on error.
+//
+// An identity that cannot be renewed is reported and the ones after it are still
+// renewed: a sweep that ended there would let every certificate behind it run out.
 func (s *Server) queueTenantLifecycleRenewals(ctx context.Context, tenant string, cutoff, now time.Time) (int, error) {
 	candidates, err := s.store.ListRenewalIdentityCandidates(ctx, tenant, cutoff, now)
 	if err != nil {
 		return 0, err
 	}
 	queued := 0
+	var failures store.RowFailures
 	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
-		ident := candidate.Identity
-		if _, ok := seen[ident.ID]; ok {
+		if _, ok := seen[candidate.Identity.ID]; ok {
 			continue
 		}
-		seen[ident.ID] = struct{}{}
-		// Resolve the certificate actually served by this identity before
-		// applying ARI or the fixed renewal window.
-		servedCertificate, predecessor, eligible, resolveErr := s.lifecycleServedRenewalCertificate(ctx, tenant, candidate)
-		if resolveErr != nil {
-			return queued, resolveErr
-		}
-		if !eligible {
-			continue
-		}
-		// B4-8: an operator rollback holds automatic renewal on that target until
-		// an operator resumes it; alerts still fire, nothing redeploys on its own.
-		if pausedTarget, paused := orchestrator.RenewalPausedTarget(ident); paused {
-			s.logger.Info("lifecycle renewal held: paused by an operator rollback", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("target_id", pausedTarget))
-			continue
-		}
-		candidate.Certificate = servedCertificate
-		if waits, err := s.failedRenewalWaits(ctx, tenant, ident, servedCertificate, now); err != nil {
-			return queued, err
-		} else if waits {
-			continue
-		}
-		reason, due, decisionErr := s.lifecycleRenewalReasonForCertificate(ctx, tenant, candidate.Certificate, now, cutoff)
-		if decisionErr != nil {
-			return queued, decisionErr
-		}
-		if !due {
-			continue
-		}
-		payload, err := json.Marshal(transitionTrigger{
-			IdentityID:             ident.ID,
-			To:                     string(orchestrator.StateRenewing),
-			Reason:                 reason,
-			Origin:                 lifecycleTransitionOriginScheduler,
-			PredecessorFingerprint: predecessor,
-		})
+		seen[candidate.Identity.ID] = struct{}{}
+		done, err := s.queueLifecycleRenewal(ctx, tenant, candidate, cutoff, now)
 		if err != nil {
-			return queued, err
+			if stop := failures.Keep(ctx, "identity "+candidate.Identity.ID, err); stop != nil {
+				return queued, stop
+			}
+			continue
 		}
-		if err := s.orch.TransitionWithSideEffectPayload(ctx, tenant, ident.ID, orchestrator.StateRenewing, reason, payload); err != nil {
-			if errors.Is(err, store.ErrIdentityEnrollmentConflict) {
-				s.logger.Warn("lifecycle renewal held by destination binding conflict", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
-				continue
-			}
-			if errors.Is(err, store.ErrOwnershipNotReady) {
-				s.logger.Warn("lifecycle renewal held: nobody confirmed the owner record in time and lifecycle.ownership_lapse is stop", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
-				continue
-			}
-			if errors.Is(err, orchestrator.ErrInvalidTransition) || errors.Is(err, orchestrator.ErrRenewalWorkPending) {
-				continue
-			}
-			return queued, err
+		if done {
+			queued++
 		}
-		queued++
 	}
-	return queued, nil
+	return queued, failures.Err()
+}
+
+// queueLifecycleRenewal queues the renewal of one identity when it is due and
+// nothing holds it, and says whether it did.
+func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candidate store.RenewalIdentityCandidate, cutoff, now time.Time) (bool, error) {
+	ident := candidate.Identity
+	// Resolve the certificate actually served by this identity before
+	// applying ARI or the fixed renewal window.
+	servedCertificate, predecessor, eligible, err := s.lifecycleServedRenewalCertificate(ctx, tenant, candidate)
+	if err != nil || !eligible {
+		return false, err
+	}
+	// B4-8: an operator rollback holds automatic renewal on that target until
+	// an operator resumes it; alerts still fire, nothing redeploys on its own.
+	if pausedTarget, paused := orchestrator.RenewalPausedTarget(ident); paused {
+		s.logger.Info("lifecycle renewal held: paused by an operator rollback", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("target_id", pausedTarget))
+		return false, nil
+	}
+	if waits, err := s.failedRenewalWaits(ctx, tenant, ident, servedCertificate, now); err != nil || waits {
+		return false, err
+	}
+	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenant, servedCertificate, now, cutoff)
+	if err != nil || !due {
+		return false, err
+	}
+	payload, err := json.Marshal(transitionTrigger{
+		IdentityID:             ident.ID,
+		To:                     string(orchestrator.StateRenewing),
+		Reason:                 reason,
+		Origin:                 lifecycleTransitionOriginScheduler,
+		PredecessorFingerprint: predecessor,
+	})
+	if err != nil {
+		return false, err
+	}
+	err = s.orch.TransitionWithSideEffectPayload(ctx, tenant, ident.ID, orchestrator.StateRenewing, reason, payload)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, store.ErrIdentityEnrollmentConflict):
+		s.logger.Warn("lifecycle renewal held by destination binding conflict", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
+		return false, nil
+	case errors.Is(err, store.ErrOwnershipNotReady):
+		s.logger.Warn("lifecycle renewal held: nobody confirmed the owner record in time and lifecycle.ownership_lapse is stop", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
+		return false, nil
+	case errors.Is(err, orchestrator.ErrInvalidTransition), errors.Is(err, orchestrator.ErrRenewalWorkPending):
+		return false, nil
+	}
+	return false, err
 }
 
 // lifecycleServedRenewalCertificate uses the signed connector timeline when

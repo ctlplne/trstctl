@@ -69,14 +69,9 @@ func (s *Store) ListCloudMachineChangesForFinding(ctx context.Context, tenantID,
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			item, err := scanCloudChange(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, item)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, func(row pgx.Row) (change.Record, error) { return scanCloudChange(row) },
+			func(c change.Record) (string, string) { return tenantID, c.ID })
+		return err
 	})
 	return out, err
 }

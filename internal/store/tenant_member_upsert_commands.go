@@ -47,8 +47,7 @@ const maxMemberCommandDataBytes = 128 << 10
 
 var ErrMemberCommandPayloadTooLarge = errors.New("store: member command payload exceeds 128 KiB")
 
-func scanTenantMemberUpsertCommand(row pgx.Row) (TenantMemberUpsertCommand, error) {
-	var c TenantMemberUpsertCommand
+func scanTenantMemberUpsertCommand(row pgx.Row) (c TenantMemberUpsertCommand, failed error) {
 	var actor, payload []byte
 	var digest *string
 	if err := row.Scan(&c.TenantID, &c.SubjectRef, &c.Event.ID, &c.Event.Time,
@@ -56,6 +55,7 @@ func scanTenantMemberUpsertCommand(row pgx.Row) (TenantMemberUpsertCommand, erro
 		&c.LastEventSequence, &c.Status, &c.RecoveryBlockedReason); err != nil {
 		return c, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	c.Event.TenantID = c.TenantID
 	c.Event.Type = "tenant.member.upserted"
 	c.Event.Data = payload
@@ -347,7 +347,7 @@ func (s *Store) CompleteTenantMemberUpsertCommandTx(ctx context.Context, tx pgx.
 		!bytes.Equal(c.Event.Data, event.Data) || !reflect.DeepEqual(c.Event.Actor, event.Actor) ||
 		c.Event.Type != event.Type || c.Event.SchemaVersion != event.SchemaVersion ||
 		event.Sequence == 0 || event.Sequence > 1<<63-1 {
-		return errors.New("store: member upsert event differs from durable command")
+		return Contradiction(errors.New("store: member upsert event differs from durable command"))
 	}
 	_, err = tx.Exec(ctx, `UPDATE tenant_member_upsert_commands
 	 SET status = 'completed', event_actor = NULL, event_payload = NULL,
@@ -356,7 +356,7 @@ func (s *Store) CompleteTenantMemberUpsertCommandTx(ctx context.Context, tx pgx.
 	return err
 }
 
-func (s *Store) ListPendingTenantMemberUpsertCommands(ctx context.Context, tenantID string, limit int) ([]TenantMemberUpsertCommand, error) {
+func (s *Store) ListPendingTenantMemberUpsertCommands(ctx context.Context, tenantID string, limit int, except ...string) ([]TenantMemberUpsertCommand, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
@@ -364,19 +364,15 @@ func (s *Store) ListPendingTenantMemberUpsertCommands(ctx context.Context, tenan
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+tenantMemberUpsertCommandColumns+` FROM tenant_member_upsert_commands
 		 WHERE tenant_id = $1 AND status = 'pending' AND recovery_blocked_reason = ''
-		 ORDER BY updated_at, subject_ref LIMIT $2`, tenantID, limit)
+		 AND event_id::text <> ALL($3::text[])
+			 ORDER BY updated_at, subject_ref LIMIT $2`, tenantID, limit, exceptCommands(except))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			c, err := scanTenantMemberUpsertCommand(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, scanTenantMemberUpsertCommand,
+			func(c TenantMemberUpsertCommand) (string, string) { return c.TenantID, c.Event.ID })
+		return err
 	})
 	return out, err
 }

@@ -165,6 +165,10 @@ The control plane emits, at minimum:
   agent's clock and its answer carries the control plane's; the Agents page names
   each skewed agent with the measured drift.
 
+- `trstctl_recovery_commands_waiting{step}` — stored commands that the start and the
+  periodic recovery could not complete, by step. It is normally zero. See
+  [Troubleshooting](troubleshooting.md#a-stored-command-cannot-be-completed).
+
 The signer is a separate, HTTP-less process with no `/metrics` of its own; the
 control plane samples its health and restart count on a fixed cadence onto the same
 registry via a background worker that stops cleanly on shutdown.

@@ -293,7 +293,7 @@ func (c *Coordinator) reconcile(ctx context.Context, command corestore.CACeremon
 			}
 			if current.Event.ID != command.Event.ID || !bytes.Equal(current.Event.Data, command.Event.Data) ||
 				!reflect.DeepEqual(current.Event.Actor, command.Event.Actor) {
-				return ErrConflict
+				return corestore.Contradiction(ErrConflict)
 			}
 			retained, found, err := c.log.EventByID(barrierCtx, current.Event.ID)
 			if err != nil {
@@ -304,7 +304,7 @@ func (c *Coordinator) reconcile(ctx context.Context, command corestore.CACeremon
 					retained.SchemaVersion != current.Event.SchemaVersion || !retained.Time.Equal(current.Event.Time) ||
 					!bytes.Equal(retained.Data, current.Event.Data) ||
 					!reflect.DeepEqual(retained.Actor, current.Event.Actor) {
-					return ErrConflict
+					return corestore.Contradiction(ErrConflict)
 				}
 			} else {
 				retained, err = c.log.Append(barrierCtx, current.Event)
@@ -325,22 +325,27 @@ func (c *Coordinator) ReconcilePending(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	healed := 0
+	var pass corestore.RecoveryPass
 	for _, tenant := range tenants {
 		for {
-			pending, err := c.store.ListPendingCACeremonyEffects(ctx, tenant.TenantID, 100)
+			pending, err := c.store.ListPendingCACeremonyEffects(ctx, tenant.TenantID, 100, pass.Commands(tenant.TenantID)...)
+			unreadable, err := pass.Absorb(err)
 			if err != nil {
 				return healed, err
 			}
-			if len(pending) == 0 {
+			if len(pending) == 0 && unreadable == 0 {
 				break
 			}
 			for _, command := range pending {
 				if err := c.reconcile(ctx, command); err != nil {
-					return healed, err
+					if err := pass.Keep(tenant.TenantID, command.Event.ID, err); err != nil {
+						return healed, err
+					}
+					continue
 				}
 				healed++
 			}
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
 }

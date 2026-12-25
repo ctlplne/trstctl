@@ -989,17 +989,27 @@ func (a *API) ReconcileApplicationSecretMutationFences(ctx context.Context) (rec
 	}
 	imported, importErr := a.reconcileApplicationSecretImportBatches(ctx, tenants)
 	reconciled += imported
-	if importErr != nil {
-		if !applicationSecretCommandCannotFinish(importErr) {
-			return reconciled, importErr
+	var waitingImports *store.WaitingCommandsError
+	if errors.As(importErr, &waitingImports) {
+		for _, waiting := range waitingImports.Commands {
+			a.sayApplicationSecretConflict(waiting.Command, "an import of secrets cannot be completed; its names take no other change until it can be", errors.New(waiting.Reason),
+				slog.String("tenant_id", waiting.TenantID), slog.String("event_id", waiting.Command))
+			blocked[applicationSecretReconcileCommandConflict]++
 		}
-		a.sayApplicationSecretConflict("batch import", "an import of secrets cannot be completed as it is stored; its names take no other change until it is resolved", importErr)
-		blocked[applicationSecretReconcileCommandConflict]++
+	} else if importErr != nil {
+		return reconciled, importErr
 	}
 tenantsLoop:
 	for _, tenant := range tenants {
 		fences, err := a.secrets.be.Store.ListApplicationSecretMutationFences(ctx, tenant.TenantID)
-		if err != nil {
+		var unreadable *store.WaitingCommandsError
+		if errors.As(err, &unreadable) {
+			for _, waiting := range unreadable.Commands {
+				a.sayApplicationSecretConflict(waiting.Command, "a change of a secret cannot be completed as it is stored; this secret takes no other change until it is resolved", errors.New(waiting.Reason),
+					slog.String("tenant_id", waiting.TenantID), slog.String("event_id", waiting.Command))
+				blocked[applicationSecretReconcileCommandConflict]++
+			}
+		} else if err != nil {
 			return reconciled, err
 		}
 		if len(fences) == 0 {

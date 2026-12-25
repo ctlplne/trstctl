@@ -956,7 +956,9 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 					}
 				}
 				if binding.TargetID != "" {
-					if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, binding.TargetID); err != nil {
+					if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, binding.TargetID); errors.Is(err, pgx.ErrNoRows) {
+						return fmt.Errorf("%w: its destination %s no longer exists; bind it to a destination or retire it", store.ErrIdentityEnrollmentConflict, binding.TargetID)
+					} else if err != nil {
 						return err
 					}
 					conflicts, err := o.store.ConflictingTargetBindingsTx(ctx, tx, tenantID, binding.TargetID, identityID, binding.PredecessorID, false)
@@ -2498,12 +2500,13 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 	if err != nil {
 		return healed, err
 	}
+	var failures []error
 	for _, tenant := range tenants {
 		if _, err := o.proj.ReconcileStoppedIdentityWork(ctx, tenant, time.Now().UTC()); err != nil {
-			return healed, err
+			failures = append(failures, fmt.Errorf("orchestrator: stopped identity work of tenant %s: %w", tenant, err))
 		}
 	}
-	return healed, nil
+	return healed, errors.Join(failures...)
 }
 
 func (o *Orchestrator) quarantineOutboxReconciliationConflict(ctx context.Context, log *events.Log, source events.Event, conflict *OutboxCommandConflictError) error {

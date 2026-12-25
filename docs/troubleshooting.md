@@ -7,6 +7,18 @@ trstctl -check-config     # prints the effective configuration; exits non-zero i
 trstctl --version         # confirms which build you are running
 ```
 
+## A stored command cannot be completed
+
+The log says `a stored command cannot be completed` with a `step`, a `tenant_id`, an
+`event_id` and a `reason`, and `trstctl_recovery_commands_waiting` is above zero. A change
+was stored before its event was recorded, and the stored copy no longer agrees with the
+record, or its tenant is out of service or has an erasure in preparation. trstctl completes
+every other command and tries this one again every 15 seconds. What it protects stays denied
+or reserved: a revocation or a removal still refuses access, and a secret or a CA ceremony
+takes no other change. A tenant that is back in service needs nothing more. For any other
+reason, keep the log line and a backup, and ask for support. Do not change the database by
+hand.
+
 ## The control plane exits immediately on start
 
 trstctl validates its configuration on boot and **fails fast** on a bad

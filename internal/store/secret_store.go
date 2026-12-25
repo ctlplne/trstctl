@@ -347,9 +347,8 @@ func validateApplicationSecretMutationFence(f ApplicationSecretMutationFence) er
 	return nil
 }
 
-func scanApplicationSecretMutationFence(row pgx.Row) (ApplicationSecretMutationFence, error) {
+func scanApplicationSecretMutationFence(row pgx.Row) (out ApplicationSecretMutationFence, failed error) {
 	var (
-		out      ApplicationSecretMutationFence
 		approval []byte
 		actor    []byte
 	)
@@ -359,15 +358,16 @@ func scanApplicationSecretMutationFence(row pgx.Row) (ApplicationSecretMutationF
 		&out.PayloadDigest, &out.EventTime, &approval, &actor, &out.ActorSubjectRef, &out.CreatedAt,
 		&out.RollbackPublicationAuthorized)
 	if err != nil {
-		return ApplicationSecretMutationFence{}, err
+		return out, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	if len(out.PayloadDigest) != 64 || crypto.SHA256Hex(out.Payload) != out.PayloadDigest {
-		return ApplicationSecretMutationFence{}, errors.New("store: application-secret mutation fence payload digest mismatch")
+		return out, errors.New("store: application-secret mutation fence payload digest mismatch")
 	}
 	if len(approval) > 0 {
 		var capability ApplicationSecretFenceApproval
 		if err := json.Unmarshal(approval, &capability); err != nil {
-			return ApplicationSecretMutationFence{}, fmt.Errorf("store: decode application-secret fence approval: %w", err)
+			return out, fmt.Errorf("store: decode application-secret fence approval: %w", err)
 		}
 		out.Approval = &capability
 	}
@@ -377,14 +377,14 @@ func scanApplicationSecretMutationFence(row pgx.Row) (ApplicationSecretMutationF
 			if err == nil {
 				err = errors.New("actor subject is empty")
 			}
-			return ApplicationSecretMutationFence{}, fmt.Errorf("store: decode application-secret fence actor: %w", err)
+			return out, fmt.Errorf("store: decode application-secret fence actor: %w", err)
 		}
 		if out.ActorSubjectRef != "" &&
 			out.ActorSubjectRef != privacy.SubjectRef(out.TenantID, eventActor.Subject) {
-			return ApplicationSecretMutationFence{}, errors.New("store: application-secret fence actor privacy selector mismatch")
+			return out, errors.New("store: application-secret fence actor privacy selector mismatch")
 		}
 		if !applicationSecretActorRolesAreCanonical(eventActor.Roles) {
-			return ApplicationSecretMutationFence{}, errors.New("store: application-secret fence actor roles are not canonical")
+			return out, errors.New("store: application-secret fence actor roles are not canonical")
 		}
 		out.Actor = &eventActor
 	}
@@ -429,14 +429,10 @@ func (s *Store) ListApplicationSecretMutationFences(ctx context.Context, tenantI
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			fence, err := scanApplicationSecretMutationFence(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, fence)
-		}
-		return rows.Err()
+		found, err := scanCommands(rows, scanApplicationSecretMutationFence,
+			func(f ApplicationSecretMutationFence) (string, string) { return f.TenantID, f.EventID })
+		out = append(out, found...)
+		return err
 	})
 	return out, err
 }
