@@ -67,10 +67,10 @@ func (old Snapshot) Missing(now Snapshot) []string {
 	out = appendChanged(out, "the revocation address of the built-in CA's certificates", "TRSTCTL_CA_PUBLICATION_BASE_URL", old.CAPublicationBaseURL, now.CAPublicationBaseURL)
 	out = appendChanged(out, "the revocation address of the certificates of your own CAs", "TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL", old.CAHierarchyRevocationURL, now.CAHierarchyRevocationURL)
 	if lost := difference(old.CRLDistributionPoints, now.CRLDistributionPoints); len(lost) != 0 {
-		out = append(out, "certificates no longer name these revocation list addresses: "+strings.Join(lost, ", ")+" (TRSTCTL_CA_CRL_DISTRIBUTION_POINTS)")
+		out = append(out, "certificates no longer name these revocation list addresses: "+strings.Join(lost, ", ")+" (ca.crl_distribution_points in the settings file)")
 	}
 	if lost := difference(old.OCSPServers, now.OCSPServers); len(lost) != 0 {
-		out = append(out, "certificates no longer name these status answer addresses: "+strings.Join(lost, ", ")+" (TRSTCTL_CA_OCSP_SERVERS)")
+		out = append(out, "certificates no longer name these status answer addresses: "+strings.Join(lost, ", ")+" (ca.ocsp_servers in the settings file)")
 	}
 	return appendChanged(out, "the start of a certificate before its signing", "TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW", old.NotBeforeSkew, now.NotBeforeSkew)
 }

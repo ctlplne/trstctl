@@ -5,6 +5,7 @@ package stacksettings
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -54,5 +55,24 @@ func TestRestoredStackNamesWhatItLacks(t *testing.T) {
 	Record(hostJobsConfig(dir), func(msg string) { warnings = append(warnings, msg) }, func(string, error) {})
 	if len(warnings) != 0 {
 		t.Errorf("a stack with the same settings warned: %v", warnings)
+	}
+}
+
+// Every variable that a message tells a person to set is one that the control plane reads.
+func TestMessagesNameSettingsThatExist(t *testing.T) {
+	full := Snapshot{AgentJobKinds: []string{"endpoint.renew"}, AgentChannelPublicAddr: "a:1", CAPublicationBaseURL: "http://a", CAHierarchyRevocationURL: "http://b",
+		CRLDistributionPoints: []string{"http://c"}, OCSPServers: []string{"http://d"}, NotBeforeSkew: "30s"}
+	source, err := os.ReadFile(filepath.Join("..", "config", "config.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := append(full.Missing(Snapshot{}), full.Summary()...)
+	if len(lines) < 7 {
+		t.Fatalf("only %d messages for seven settings: %q", len(lines), lines)
+	}
+	for _, name := range regexp.MustCompile(`TRSTCTL_[A-Z_]+`).FindAllString(strings.Join(lines, " "), -1) {
+		if !strings.Contains(string(source), `"`+name+`"`) {
+			t.Errorf("a message names %s, which no setting has", name)
+		}
 	}
 }
