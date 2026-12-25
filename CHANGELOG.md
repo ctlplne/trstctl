@@ -435,9 +435,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The preview of an endpoint binding says which key the site has now and which it gets
   (`current_key`, `new_key`). A site with an RSA key gets an ECDSA P-256 key, because a host key
   is ECDSA P-256 or ML-DSA, and the preview now says so before you confirm.
-- A post-quantum binding for a host whose profile has no `tls_probe_openssl` is refused in the
-  preview, with the setting to add. If the host refuses the job anyway, the job ends at once with
-  the reason and the advice instead of retrying in silence.
+- Moving a site to an ML-DSA certificate no longer needs an OpenSSL for the agent: the agent
+  checks the served certificate itself. The preview refuses an agent that cannot (0.7.5 and
+  earlier without `tls_probe_openssl`) and says to update it. If a host refuses the job anyway,
+  the job ends at once with the reason and the advice instead of retrying in silence.
 - A key-compromise response that is tried again no longer blocks the host's agent. When the second try to stop a listener ended
   differently from the first, the control plane refused the host's report for good, the agent repeated it and did no other work,
   and the server got no replacement.

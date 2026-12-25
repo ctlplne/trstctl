@@ -285,7 +285,7 @@ func HostRefusalAdvice(text string) string {
 	case strings.HasSuffix(text, RenewInstallRefusedMaterial):
 		return "Read the agent's log for the reason, correct it on the host, then retry the renewal of the identity."
 	case strings.HasSuffix(text, RenewRefusedNoPQCProbe):
-		return "Set tls_probe_openssl in the host profile of the agent to the absolute path of an OpenSSL that supports ML-DSA (the path itself, not a symbolic link), restart the agent, then retry the renewal of the identity."
+		return "Install the present version of the agent on this host: it checks an ML-DSA certificate itself. An older version, and any version for a composite certificate, needs tls_probe_openssl in its host profile, set to the absolute path of an OpenSSL that supports ML-DSA (the path itself, not a symbolic link), restart the agent, then retry the renewal of the identity."
 	}
 	return ""
 }

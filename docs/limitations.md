@@ -3966,10 +3966,10 @@ than sending an operator looking for a credential that was never there.
   co-resident management endpoint, and loopback served-listener binding. A TLS
   finding without an explicit operator target binding returns HTTP 400. An
   ML-DSA host-csr re-issue is refused by the host agent's name when that
-  agent's executor census reports no `tls_probe_openssl` in its host
-  execution profile (the native probe the agent needs to verify a served
-  ML-DSA leaf; `reported_host_tls_probe` on the agent), so the run is not
-  queued only to fail fifteen attempts; an agent that reports no census is
+  agent reports that it cannot check a served ML-DSA leaf
+  (`reported_host_tls_probe` on the agent: one up to version 0.7.5 needs
+  `tls_probe_openssl` in its host execution profile, a present one does not),
+  so the run is not queued only to fail fifteen attempts; an agent that reports no census is
   admitted, and its own refusal phrase then names the cause in the finding.
   The same census carries the binary's own reason when its host execution
   profile could not be loaded (`reported_host_profile_error` on the agent;

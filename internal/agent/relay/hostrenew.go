@@ -115,11 +115,12 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 	}
-	// Go's TLS client cannot authenticate a server leaf with an ML-DSA key. Require
-	// the operator-pinned native probe before taking custody of the predecessor
-	// or changing the listener; otherwise a real successful deploy is reported
-	// as failed and the original files may already have been replaced.
-	if (intent.PQCRunID != "" || intent.VerifyAddress != "") && postQuantumSubject(intent) && profile.TLSProbeOpenSSL == "" {
+	// The agent reads a listener that serves an ML-DSA certificate itself. A composite one
+	// it cannot check: require the operator-pinned native probe before taking custody of the
+	// predecessor or changing the listener; otherwise a real successful deploy is reported as
+	// failed and the original files may already have been replaced.
+	if (intent.PQCRunID != "" || intent.VerifyAddress != "") && profile.TLSProbeOpenSSL == "" &&
+		crypto.IsComposite(crypto.Algorithm(strings.TrimSpace(intent.SubjectKeyAlgorithm))) {
 		report(ctx, ch, job, OutcomeFailed, transport.RenewRefusedNoPQCProbe)
 		return false
 	}
@@ -461,12 +462,6 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 	}
 	return outcome != OutcomeFailed
-}
-
-// postQuantumSubject reports whether the job asks for an ML-DSA key, alone or in a composite.
-func postQuantumSubject(intent DeployIntent) bool {
-	algorithm := strings.TrimSpace(intent.SubjectKeyAlgorithm)
-	return strings.HasPrefix(algorithm, "ML-DSA-") || crypto.IsComposite(crypto.Algorithm(algorithm))
 }
 
 // expiredCertificate reports whether the leaf's validity has ended, and when. A

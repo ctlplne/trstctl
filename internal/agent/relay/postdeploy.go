@@ -111,10 +111,11 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 			"verification address refused by the agent egress policy", ""
 	}
 	handshakeTimeout := time.Second
-	if intent.KeyCustody == HostKeyCustodyTPM || executable != "" {
-		// A TPM can serialize key operations. With a configured native probe,
-		// the Go handshake and the OpenSSL process share one deadline. Give
-		// both attempts the verifier's budget inside the ten-second outer bound.
+	if intent.KeyCustody == HostKeyCustodyTPM || executable != "" || strings.HasPrefix(strings.TrimSpace(intent.SubjectKeyAlgorithm), "ML-DSA") {
+		// A TPM can serialize key operations. A post-quantum certificate takes two
+		// connections, the Go handshake and the reader after it (the agent's own, or a
+		// configured OpenSSL), and they share one deadline. Give all attempts the
+		// verifier's budget inside the ten-second outer bound.
 		handshakeTimeout = verify.DefaultTimeout
 	}
 

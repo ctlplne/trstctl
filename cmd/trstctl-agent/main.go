@@ -1932,10 +1932,12 @@ type channelAdapter struct {
 // process was started without, so the console can show the enrolled binary's
 // own executor list rather than the server build's. It authorizes nothing.
 // hostProfileCensus loads the host exec profile the way the relay loop does
-// and reports whether it pins the native TLS probe and, when it cannot be
-// loaded, the bounded reason (B7), so a deploy bound to this host is refused
-// by name instead of waiting on a claim the relay will never make.
-func hostProfileCensus(o agentOptions) (pinsProbe bool, loadError string, roots []string) {
+// and reports whether this agent can check a post-quantum certificate that a
+// service on the host serves and, when the profile cannot be loaded, the bounded
+// reason (B7), so a deploy bound to this host is refused by name instead of waiting
+// on a claim the relay will never make. This version reads such a listener itself;
+// earlier ones could only do so with tls_probe_openssl in the profile.
+func hostProfileCensus(o agentOptions) (checksPostQuantum bool, loadError string, roots []string) {
 	if o.hostExecProfile == "" {
 		return false, "", nil
 	}
@@ -1947,7 +1949,7 @@ func hostProfileCensus(o agentOptions) (pinsProbe bool, loadError string, roots 
 		}
 		return false, reason, nil
 	}
-	return loaded.TLSProbeOpenSSL != "", "", loaded.AllowedRoots
+	return true, "", loaded.AllowedRoots
 }
 
 const hostProfileErrorLimit = 512

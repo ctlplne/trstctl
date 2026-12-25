@@ -98,8 +98,9 @@ func (a *API) validatePurgeExecutionReady() error {
 }
 
 // requireHostProbeForPostQuantum refuses to preview a post-quantum binding for a host whose
-// profile reports no OpenSSL to verify the served certificate with. The host would refuse the job
-// after the control plane queued it; saying so now saves an identity that cannot issue.
+// agent reports that it cannot check a served ML-DSA certificate: an earlier version without
+// tls_probe_openssl. It would refuse the job after the control plane queued it; saying so now
+// saves an identity that cannot issue.
 func (a *API) requireHostProbeForPostQuantum(ctx context.Context, tenantID, algorithm string, target endpointBindingTargetSummary) error {
 	if !strings.HasPrefix(algorithm, "ML-DSA") || !custody.TargetGeneratesKeyOnHost(target.Connector, target.Config) {
 		return nil
@@ -116,8 +117,8 @@ func (a *API) requireHostProbeForPostQuantum(ctx context.Context, tenantID, algo
 	}
 	if probe := agentReportedHostTLSProbe(agent); probe != nil && !*probe {
 		return errStatus(http.StatusUnprocessableEntity,
-			"the host profile of agent "+agent.Name+" has no tls_probe_openssl, which the host needs to verify a "+algorithm+
-				" certificate. Set it to the absolute path of an OpenSSL that supports ML-DSA, restart the agent, then preview again")
+			"agent "+agent.Name+" cannot check an "+algorithm+" certificate that a service serves. Install the present version of the agent on that host, "+
+				"start it with its host profile and preview again; an older version needs tls_probe_openssl in its host profile, set to an OpenSSL that supports ML-DSA")
 	}
 	return nil
 }

@@ -52,6 +52,11 @@ func TestExecutorCensusReportsAnUnloadableHostProfile(t *testing.T) {
 			t.Errorf("%s is reported as not enabled, for want of %v", kind.Kind, kind.MissingFlags)
 		}
 	}
+	// The agent checks a post-quantum certificate itself, so a profile needs no OpenSSL for it.
+	plain := write("plain.json", map[string]any{"allowed_roots": []string{dir}})
+	if report = executorCensus(agentOptions{relayClaim: true, hostExecProfile: plain}, nil); !report.HostTLSProbe || report.HostProfileError != "" {
+		t.Fatalf("census for a profile without OpenSSL = probe %v error %q", report.HostTLSProbe, report.HostProfileError)
+	}
 	if report = executorCensus(agentOptions{relayClaim: true}, nil); report.HostTLSProbe || report.HostProfileError != "" {
 		t.Fatalf("census without a profile = probe %v error %q", report.HostTLSProbe, report.HostProfileError)
 	}

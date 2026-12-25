@@ -692,17 +692,18 @@ The receipt reports `unknown` if either value is missing or too short to
 compare and the appliance reports an installed object. Check the deployment
 fingerprint, then connect to the named listener and read the certificate it serves.
 
-A host that serves ML-DSA certificates needs an OpenSSL that can check them, because the
-agent's own TLS client cannot. The `tls_probe_openssl` property in that same local profile
-names an absolute OpenSSL executable, for example
-`"tls_probe_openssl": "/opt/openssl-3.5/bin/openssl"`. Without it the agent refuses such a
-deployment with a listener to verify before it makes a key or changes a file. The service
-itself needs OpenSSL 3.5 or later too: `nginx -V` shows which one it runs with. Services
-with OpenSSL do not serve composite certificates yet; their configuration test fails, and
-the certificate in service stays. Install a build that
-supports the selected ML-DSA signature and verify its provenance on the host.
-The file must be a regular executable, not a symlink; a missing or invalid path
-refuses the profile at startup. Tenant targets and jobs cannot supply this path.
+The agent checks a served ML-DSA certificate itself; the host needs no extra program for
+that. The service needs OpenSSL 3.5 or later: `nginx -V` shows which one it runs with.
+Services with OpenSSL do not serve composite certificates yet; their configuration test
+fails, and the certificate in service stays.
+
+An agent up to version 0.7.5 cannot check such a certificate and refuses the deployment
+before it makes a key or changes a file. Update it, or name an OpenSSL that supports ML-DSA
+in the same local profile, for example `"tls_probe_openssl": "/opt/openssl-3.5/bin/openssl"`.
+The present agent uses that program only for a listener that it cannot read itself, which is
+the case for composite certificates; it refuses those without it. The file
+must be a regular executable, not a symlink; a missing or invalid path refuses the profile
+at startup. Tenant targets and jobs cannot supply this path.
 
 ### Stop a host that still serves a compromised leaf
 

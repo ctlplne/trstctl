@@ -53,15 +53,24 @@ func TestHostNativeReadbackAllowsBothHandshakesWithinVerificationBudget(t *testi
 		_ = listener.Close()
 		workers.Wait()
 	})
-	intent := DeployIntent{Connector: "nginx", TargetID: "budget-test", VerifyAddress: listener.Addr().String(), VerifyServerName: "api.example.test"}
-	outcome, detail, evidence := postDeployVerificationWithNative(t.Context(), intent, Material{"credential.cert_pem": serving}, executable)
-	if outcome != transport.OutcomeVerified || evidence == "" {
-		t.Fatalf("native verification of the matching listener: %s %s", outcome, detail)
+	intent := DeployIntent{Connector: "nginx", TargetID: "budget-test", VerifyAddress: listener.Addr().String(), VerifyServerName: "api.example.test", SubjectKeyAlgorithm: "ML-DSA-65"}
+	for name, native := range map[string]string{"the agent's own reader": "", "a configured OpenSSL": executable} {
+		outcome, detail, evidence := postDeployVerificationWithNative(t.Context(), intent, Material{"credential.cert_pem": serving}, native)
+		if outcome != transport.OutcomeVerified || evidence == "" {
+			t.Fatalf("%s: verification of the matching listener: %s %s", name, outcome, detail)
+		}
 	}
 }
 
 func TestHostNativeReadbackRequiresExactDeployedCertificate(t *testing.T) {
 	executable, address, served := nativeHostProbeFixture(t)
+	for name, native := range map[string]string{"the agent's own reader": "", "a configured OpenSSL": executable} {
+		t.Run(name, func(t *testing.T) { requireExactDeployedCertificate(t, native, address, served) })
+	}
+}
+
+func requireExactDeployedCertificate(t *testing.T, executable, address string, served []byte) {
+	t.Helper()
 	intent := DeployIntent{Connector: "nginx", TargetID: "test-target", VerifyAddress: address, VerifyServerName: "api.example.test"}
 	material := Material{"credential.cert_pem": served}
 	outcome, detail, evidence := postDeployVerificationWithNative(t.Context(), intent, material, executable)

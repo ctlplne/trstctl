@@ -153,12 +153,12 @@ func validatePQCReissueProfile(selected profile.CertificateProfile, asset Asset,
 	})
 }
 
-// requireHostTLSProbeForMLDSA refuses an ML-DSA host migration whose bound
-// host agent reports, in its executor census, that its exec profile pins no
-// tls_probe_openssl (B6-1): the agent would refuse every attempt on arrival,
-// and the run would end "attempts exhausted" after fifteen of them. An agent
-// that has reported no census (an older build) is not refused here; its own
-// refusal still carries the same phrase into the finding.
+// requireHostTLSProbeForMLDSA refuses an ML-DSA host migration whose bound host agent
+// reports, in its executor census, that it cannot check a served ML-DSA certificate (B6-1):
+// an earlier version without tls_probe_openssl in its exec profile. It would refuse every
+// attempt on arrival, and the run would end "attempts exhausted" after fifteen of them. An
+// agent that has reported no census (an older build still) is not refused here; its own
+// refusal carries the cause into the finding.
 func (s *pqcMigrationService) requireHostTLSProbeForMLDSA(ctx context.Context, tenantID, agentID, algorithm, identityName string) error {
 	if !IsMLDSATarget(algorithm) {
 		return nil
@@ -177,6 +177,6 @@ func (s *pqcMigrationService) requireHostTLSProbeForMLDSA(ctx context.Context, t
 		return nil
 	}
 	return api.ErrStatus(http.StatusConflict, fmt.Sprintf(
-		"PQC host migration of %s to %s needs host agent %s to pin tls_probe_openssl in its host execution profile; it reports none. Add the native probe and restart the agent before starting",
+		"PQC host migration of %s to %s: host agent %s reports that it cannot check such a certificate. Install the present version of the agent on that host; an older version needs tls_probe_openssl in its host execution profile. Restart it before starting",
 		identityName, algorithm, agent.Name))
 }
