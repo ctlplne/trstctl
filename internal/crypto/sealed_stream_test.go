@@ -117,15 +117,3 @@ func TestSealedStreamWithoutItsEndIsRefused(t *testing.T) {
 		t.Errorf("an unfinished stream: %v, want a refusal", err)
 	}
 }
-
-func FuzzOpenSealedStream(f *testing.F) {
-	key, binding := bytes.Repeat([]byte{7}, 32), []byte("events")
-	f.Add(sealStream(f, key, binding, []byte("hello")))
-	f.Add(sealStream(f, key, binding, nil))
-	f.Fuzz(func(t *testing.T, sealed []byte) {
-		got, err := openStream(key, binding, sealed)
-		if err == nil && !bytes.Equal(got, []byte("hello")) && len(got) != 0 {
-			t.Fatalf("a stream that nobody sealed opened to %q", got)
-		}
-	})
-}

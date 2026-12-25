@@ -104,21 +104,30 @@ func TestBurstStorageMeasuresTheDatabaseAndRetainedEvents(t *testing.T) {
 	if err := seedTenantsAndAgents(ctx, state, cfg); err != nil {
 		t.Fatal(err)
 	}
-	sample, _, _, _, err := captureBurstSample(ctx, state, cfg, time.Now(), 0, 8, 6, 2, 1)
-	if err != nil {
-		t.Fatal(err)
+	// PostgreSQL writes pages of its own at any moment, also between the sample and the
+	// measurement here. So the comparison is exact and is made a few times: a report that leaves
+	// either store out differs every time.
+	var reported, want float64
+	var events uint64
+	for range 5 {
+		sample, _, _, _, err := captureBurstSample(ctx, state, cfg, time.Now(), 0, 8, 6, 2, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var databaseBytes int64
+		if err := st.SystemPool().QueryRow(ctx, `SELECT pg_database_size(current_database())`).Scan(&databaseBytes); err != nil {
+			t.Fatal(err)
+		}
+		stream, err := log.StreamStats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reported, want, events = sample.StorageBytes, float64(databaseBytes)+float64(stream.Bytes), stream.Bytes
+		if events != 0 && reported == want {
+			return
+		}
 	}
-	var databaseBytes int64
-	if err := st.SystemPool().QueryRow(ctx, `SELECT pg_database_size(current_database())`).Scan(&databaseBytes); err != nil {
-		t.Fatal(err)
-	}
-	stream, err := log.StreamStats(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := float64(databaseBytes) + float64(stream.Bytes); stream.Bytes == 0 || sample.StorageBytes != want {
-		t.Fatalf("reported %.0f storage bytes, PostgreSQL and JetStream contain %.0f", sample.StorageBytes, want)
-	}
+	t.Fatalf("reported %.0f storage bytes, PostgreSQL and JetStream contain %.0f (%d of them events)", reported, want, events)
 }
 
 func TestSpineBurstCapacityProfilesPinExternalDatastores(t *testing.T) {
