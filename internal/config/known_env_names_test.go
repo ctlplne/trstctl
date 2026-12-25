@@ -39,6 +39,8 @@ func repositoryEnvNames(t *testing.T) []string {
 				return nil
 			case strings.HasSuffix(file, "_test.go"), strings.HasSuffix(file, ".gen.go"):
 				return nil
+			case entry.Name() == "known_env_names.txt":
+				return nil // the list must not keep a name alive that nothing else holds any more
 			}
 			body, err := os.ReadFile(file) // #nosec G304 G122 -- a file of this repository (CWE-22)
 			if err != nil || len(body) > 4<<20 || bytes.IndexByte(body, 0) >= 0 {
