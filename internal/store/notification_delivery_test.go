@@ -164,13 +164,15 @@ func TestNotificationDeliveryReceiptAcceptsTheReportScheduleRoute(t *testing.T) 
 	}
 }
 
+// A mail to a named person can carry any notice, since each notice goes to the owner of what it
+// is about. It is always a mail, never a team's channel, and never a delivery of another kind.
 func TestNotificationDeliveryReceiptBindsNamedEmailToPersonalRoutes(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
 	apply := func(r store.NotificationDeliveryReceipt) error {
 		return s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error { return s.ApplyNotificationDeliveryRecordedTx(ctx, tx, r) })
 	}
-	for _, destination := range []string{"notification.approval", "notification.expiry_owner"} {
+	for _, destination := range []string{"notification.approval", "notification.expiry_owner", "notification.expiry"} {
 		rec := store.NotificationDeliveryReceipt{TenantID: tenantA, ID: "notification.delivery:" + destination,
 			Destination: destination, NotificationKeyDigest: "named-key", PayloadDigest: "named-payload", Channel: "email",
 			Attempts: 1, DeliveredAt: time.Now().UTC(), RoutingSource: "named_recipient"}
@@ -186,7 +188,7 @@ func TestNotificationDeliveryReceiptBindsNamedEmailToPersonalRoutes(t *testing.T
 		}
 		for _, mutate := range []func(*store.NotificationDeliveryReceipt){
 			func(r *store.NotificationDeliveryReceipt) { r.Channel = "webhook" },
-			func(r *store.NotificationDeliveryReceipt) { r.Destination = "notification.expiry" },
+			func(r *store.NotificationDeliveryReceipt) { r.Destination = "connector.deploy" },
 			func(r *store.NotificationDeliveryReceipt) { r.RoutingPolicyID = "team-policy" },
 		} {
 			bad := rec
