@@ -1489,6 +1489,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `unblock-oauth-app` and `annotate` work without a request file; the reason is optional.
 - The CLI names a field in your request file that the operation does not document, before
   it sends the request.
+- `trstctl-cli home attention` prints what **Home** names first: ended certificates still in
+  service, renewals that failed or are held, revoked certificates still served, and owner records
+  whose confirmation has ended.
 
 ### API and SDKs
 

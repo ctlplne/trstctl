@@ -127,6 +127,7 @@ func buildCommandTable() []Command {
 
 var coreCommandTable = []Command{
 	{Name: []string{"capabilities", "list"}, Method: "GET", Path: "/api/v1/capabilities", Summary: "List this caller's product capability, runtime, and RBAC posture without QA internals"},
+	{Name: []string{"home", "attention"}, Method: "GET", Path: "/api/v1/home/attention", Summary: "Show what will hurt first, as the counts behind the lines of Home; a part that your access does not cover is left out"},
 	{Name: []string{"owners", "create"}, Method: "POST", Path: "/api/v1/owners", Body: bodyFile, Summary: "Create an owner; `owners attest` then confirms who is accountable"},
 	{Name: []string{"owners", "list"}, Method: "GET", Path: "/api/v1/owners", Query: []string{"limit", "cursor", "acceptance"}, Summary: "List owners"},
 	{Name: []string{"owners", "get"}, Method: "GET", Path: "/api/v1/owners/{id}", Summary: "Get an owner"},

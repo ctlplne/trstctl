@@ -20463,6 +20463,7 @@
             ],
             "api_na": "",
             "cli_surface": [
+                "home attention",
                 "owners list",
                 "owners create",
                 "owners import",

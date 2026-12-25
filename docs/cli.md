@@ -141,6 +141,14 @@ prints a minimal body with every required field. For example,
 The list comes from the API description the server serves, so it matches the
 server you are using.
 
+## What needs you first
+
+`trstctl-cli home attention` prints the counts behind the lines at the top of
+**Home**: ended certificates that are still in service and when the first of them ends,
+renewals that failed or are held, revoked certificates that are still served, and owner
+records whose confirmation has ended. A part that your access does not cover is left
+out, so a missing part never means zero.
+
 ## First-run checklist
 
 Read the current tenant's setup decisions with `trstctl-cli setup checklist show`.
