@@ -282,7 +282,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"integrations", "slack", "uninstall"}, Method: "DELETE", Path: "/api/v1/integrations/slack", Summary: "Remove this tenant's Slack app install, its user links and its approval messages"},
 
 	{Name: []string{"identities", "create"}, Method: "POST", Path: "/api/v1/identities", Body: bodyFile, Summary: "Create an identity"},
-	{Name: []string{"identities", "list"}, Method: "GET", Path: "/api/v1/identities", Query: []string{"limit", "cursor", "q", "kind", "agent", "include_summary"}, Summary: "List identities with optional search, a host agent filter and complete status summary"},
+	{Name: []string{"identities", "list"}, Method: "GET", Path: "/api/v1/identities", Query: []string{"limit", "cursor", "q", "kind", "agent", "include_summary", "attention"}, Summary: "List identities with optional search, a host agent filter and complete status summary"},
 	{Name: []string{"identities", "get"}, Method: "GET", Path: "/api/v1/identities/{id}", Summary: "Get an identity"},
 	{Name: []string{"identities", "issuance-result"}, Method: "GET", Path: "/api/v1/identities/{id}/issuance-result", Query: []string{"request_key"}, RequiredQuery: []string{"request_key"}, Summary: "Read the public certificate result using the original issuance Idempotency-Key"},
 	{Name: []string{"identities", "issuance-retry"}, Method: "POST", Path: "/api/v1/identities/{id}/issuance-retry", Body: bodyFile, Summary: "Grant one audited retry of the original failed issuance using its request_key and a reason"},
