@@ -221,7 +221,10 @@ type API struct {
 	// readiness-triggered retries, and the periodic worker. The health map contains
 	// only bounded recovery-reason codes and counts: no secret names, values,
 	// requesters, or idempotency material.
-	applicationSecretReconcileRun      sync.Mutex
+	applicationSecretReconcileRun sync.Mutex
+	// applicationSecretConflictsSaid holds the events of claims that were reported as impossible to
+	// complete, so that the log says each once. applicationSecretReconcileRun guards it.
+	applicationSecretConflictsSaid     map[string]bool
 	applicationSecretReconcileHealthMu sync.RWMutex
 	applicationSecretReconcileBlocked  map[tenantseal.Status]int
 	applicationSecretReconcileFailed   bool

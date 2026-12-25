@@ -1644,135 +1644,148 @@ func configureProviderCommandSurface(d *Deps, orch *orchestrator.Orchestrator, s
 	return nil
 }
 
+// startRecoveryMayWait says whether a recovery step that failed may be left to the periodic sweep.
+// What it could not finish stays as a crash left it: access stays denied and the command stays
+// reserved. A control plane that does not start renews nothing for anybody, so only a fault that
+// concerns all of it, such as a database or an event log that does not answer, stops the start.
+func startRecoveryMayWait(err error) bool {
+	return errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) || errors.Is(err, store.ErrIdempotencyConflict)
+}
+
 // reconcileCrashFences is the startup stage that heals commands a crash left
 // fenced between append and project: application-secret mutations first, then
-// approved certificate and code-signing targets. A custody block or an active
-// privacy erasure preparation leaves the affected commands fenced and is
-// logged, not fatal; any other failure stops Build.
+// approved certificate and code-signing targets. A custody block, an active
+// privacy erasure preparation or a command that contradicts its record leaves
+// the affected commands fenced and is logged, not fatal; any other failure stops Build.
 func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchestrator.Orchestrator) error {
 	if _, err := orch.ReconcileCloudMachineChanges(ctx); err != nil {
-		return fmt.Errorf("server: recover cloud machine changes: %w", err)
+		if !startRecoveryMayWait(err) {
+			return fmt.Errorf("server: recover cloud machine changes: %w", err)
+		}
+		if d.Logger != nil {
+			d.Logger.Warn("cloud machine changes could not be finished at the start; they are tried again", slog.String("error", err.Error()))
+		}
 	}
 
 	if healed, err := orch.ReconcilePendingAgentRemovals(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile agent removal commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("agent removal recovery is blocked by active privacy erasure; certificates remain denied")
+			d.Logger.Warn("the removal of an agent could not be finished at the start; its certificates remain denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled agent removal commands missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if healed, err := orch.ReconcilePendingTenantMemberOffboards(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile member offboard commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("member offboard recovery is blocked by active privacy erasure; subjects remain denied")
+			d.Logger.Warn("the removal of a person could not be finished at the start; the person remains denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled member offboard commands missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if healed, err := orch.ReconcilePendingTenantMemberUpserts(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile member upsert commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("member role recovery is blocked by active privacy erasure; cookie grants remain fenced")
+			d.Logger.Warn("the change of a person's role could not be finished at the start; sign-ins of that person wait for it", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled member upsert commands missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if healed, err := orch.ReconcilePendingMachineAuthMethodCommands(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile machine-auth method commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("machine-auth method recovery is blocked by active privacy erasure; logins remain denied")
+			d.Logger.Warn("the change of a machine sign-in method could not be finished at the start; its logins remain denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled machine-auth method commands missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if healed, err := orch.ReconcilePendingAPITokenRevocations(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile API-token revocation commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("API-token revocation recovery is blocked by active privacy erasure; bearers remain denied")
+			d.Logger.Warn("the revocation of an API token could not be finished at the start; the token remains denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled API-token revocations missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if d.Store != nil && d.Log != nil {
 		if healed, err := release.NewCoordinator(d.Store, d.Log).ReconcilePending(ctx); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile CA dependent-release commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("CA dependent-release recovery is blocked by active privacy erasure; ceremonies remain fenced")
+				d.Logger.Warn("the release of a CA's dependents could not be finished at the start; the ceremony stays reserved", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled CA dependent releases missed by an append/project crash", slog.Int("healed", healed))
 		}
 		if healed, err := reconcilePendingCACeremonyCancels(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile CA ceremony cancellation commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("CA ceremony cancellation recovery is blocked by active privacy erasure; ceremonies remain fenced")
+				d.Logger.Warn("the cancellation of a CA ceremony could not be finished at the start; the ceremony stays reserved", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled CA ceremony cancellations missed by an append/project crash", slog.Int("healed", healed))
 		}
 		if healed, err := reconcilePendingWorkloadAttesterTrustCommands(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile attester trust commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("attester trust recovery is blocked by active privacy erasure; old trust remains denied")
+				d.Logger.Warn("a change of attester trust could not be finished at the start; the old trust remains denied", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled attester trust commands missed by an append/project crash", slog.Int("healed", healed))
 		}
 		if healed, err := reconcilePendingIdentityTerminals(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile terminal identity commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("terminal identity recovery is blocked by active privacy erasure; signing remains denied")
+				d.Logger.Warn("the end of an identity could not be finished at the start; signing for it remains denied", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled terminal identity commands missed by an append/project crash", slog.Int("healed", healed))
 		}
 		if healed, err := reconcilePendingCertificateRevocationAuthority(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile certificate revocation authority: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("certificate revocation recovery is blocked by active privacy erasure; OCSP and CRL remain fenced")
+				d.Logger.Warn("a revocation could not be finished at the start; the status answers of its authority wait for it", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled certificate revocation authority missed by an append/project crash", slog.Int("healed", healed))
 		}
 	}
 	if healed, reconcileErr := a.ReconcileApplicationSecretMutationFences(ctx); reconcileErr != nil {
-		if !errors.Is(reconcileErr, api.ErrApplicationSecretMutationReconcileBlocked) {
+		if !errors.Is(reconcileErr, api.ErrApplicationSecretMutationReconcileBlocked) && !startRecoveryMayWait(reconcileErr) {
 			return fmt.Errorf("server: reconcile application-secret mutation fences: %w", reconcileErr)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("application-secret crash recovery is custody-blocked; affected commands remain fenced and readiness will be degraded",
+			d.Logger.Warn("the start could not complete some earlier changes of secrets; each holds its own secret and is tried again",
 				slog.Int("blocked", a.ApplicationSecretMutationReconcileBlockedCount()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled application-secret commands missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if healed, reconcileErr := reconcileApprovedTargetEventFences(ctx, d.Store, d.Log, d.KEK, orch); reconcileErr != nil {
-		if !errors.Is(reconcileErr, store.ErrPrivacySubjectErasurePreparationActive) {
+		if !startRecoveryMayWait(reconcileErr) {
 			return fmt.Errorf("server: reconcile approved target event fences: %w", reconcileErr)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("approved-target crash recovery is blocked by an active privacy erasure preparation; commands remain fenced")
+			d.Logger.Warn("an approved certificate or code-signing command could not be finished at the start; it stays reserved", slog.String("error", reconcileErr.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled approved certificate/code-signing commands missed by an append/project crash",

@@ -659,7 +659,7 @@ func (a *API) createSecret(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
+	a.mutateBound(w, r, idempotencyKey, requestBinding, a.orSettled(req.Name, "create", keyDigest, requestBinding, http.StatusCreated, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")
 		}
@@ -744,7 +744,7 @@ func (a *API) createSecret(w http.ResponseWriter, r *http.Request) {
 			a.auditSecretVersion(ctx, tenantID, rec, nil)
 			return http.StatusCreated, toSecretMeta(rec), nil
 		})
-	})
+	}))
 }
 
 // The Provider edition supplies a cross-replica PostgreSQL lock. Core builds
@@ -950,7 +950,7 @@ func (a *API) rotateApplicationSecret(w http.ResponseWriter, r *http.Request, na
 	// The sealed version is one event, and nothing else leaves PostgreSQL before the
 	// result is recorded.
 	r = r.WithContext(store.LeaveFlushToCompletion(r.Context()))
-	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
+	a.mutateBound(w, r, idempotencyKey, requestBinding, a.orSettled(name, "rotate", keyDigest, requestBinding, http.StatusOK, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")
 		}
@@ -1022,7 +1022,7 @@ func (a *API) rotateApplicationSecret(w http.ResponseWriter, r *http.Request, na
 		rec := applicationSecretResultMeta(current, event, canonical)
 		a.auditSecretVersion(ctx, tenantID, rec, nil)
 		return http.StatusOK, toSecretMeta(rec), nil
-	})
+	}))
 }
 
 // recoverSecretAt republishes the version that was current at req.At as a new
@@ -1070,7 +1070,7 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
+	a.mutateBound(w, r, idempotencyKey, requestBinding, a.orSettled(name, "recover", keyDigest, requestBinding, http.StatusOK, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")
 		}
@@ -1148,7 +1148,7 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 		srcVersion := canonical.SourceVersion
 		a.auditSecretVersion(ctx, tenantID, rec, &srcVersion)
 		return http.StatusOK, toSecretMeta(rec), nil
-	})
+	}))
 }
 
 // rotateStaticSecret queues a rotation through one metadata-only route: a
@@ -1779,6 +1779,16 @@ func (a *API) deleteSecret(w http.ResponseWriter, r *http.Request) {
 // for each secret it created (A243). A replay answers from the command's
 // receipt; a missing secret is 404.
 func (a *API) executeSecretDelete(ctx context.Context, tenantID, name, idempotencyKey, keyDigest, requestBinding string) (int, error) {
+	status, err := a.deleteSecretOnce(ctx, tenantID, name, idempotencyKey, keyDigest, requestBinding)
+	if err != nil {
+		if _, done := a.settledApplicationSecret(ctx, tenantID, name, "delete", keyDigest, requestBinding, "delete"); done {
+			return a.deletedSecretKept(ctx, tenantID, name)
+		}
+	}
+	return status, err
+}
+
+func (a *API) deleteSecretOnce(ctx context.Context, tenantID, name, idempotencyKey, keyDigest, requestBinding string) (int, error) {
 	tenantEpoch, epochErr := a.applicationSecretTenantEpoch(ctx, tenantID)
 	if epochErr != nil {
 		return 0, epochErr

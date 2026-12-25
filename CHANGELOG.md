@@ -17,6 +17,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The console counts and searches the whole inventory, not the first rows of each list.
 - Issuing a certificate needs fewer round trips to PostgreSQL, and an idle server asks far less of it.
 - `trstctl-cli mcp serve` lists about 40 tools for everyday questions, and every other tool stays reachable.
+- **An approved change of a secret that was sent again no longer stops the control plane.** A
+  person who pressed **Retry** right after the approval could meet the moment in which the control
+  plane was finishing the same change. The change was made, but a second record of it stayed
+  behind, the secret took no other change, and the next start refused with `reconcile
+  application-secret mutation fences: … canonical application-secret event envelope differs`. The
+  second request now gets the result of the first. An installation that already has such a record
+  starts with this version and puts it aside.
 
 ### Before you upgrade
 
@@ -1739,6 +1746,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   says what to give to browsers, command lines and agents.
 - The page [Operations](docs/operations.md#what-an-installation-needs-from-people) lists what an
   installation needs from people, how often, who is told and what stops when nobody acts.
+- One stored command that contradicts its record no longer keeps the control plane from starting.
+  The start names it in the log, what it protects stays denied or reserved, and everything else
+  goes on. Only a fault that concerns the whole installation, such as a database that does not
+  answer, still stops the start.
 
 ### Fixes that fit nowhere else
 

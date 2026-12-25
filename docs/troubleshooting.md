@@ -27,6 +27,11 @@ problem. The most common causes:
   telemetry with a non-`https` endpoint. Use an `https://` URL or leave telemetry
   off.
 
+- **`reconcile application-secret mutation fences: … canonical application-secret event envelope differs`**
+  (0.7.5 and earlier): an approved change of a secret was sent again while the control plane was
+  finishing it, and a leftover record stops every start. Your data is complete. Install a later
+  version: it starts and puts the record aside. Make no change to the database by hand.
+
 If bundled PostgreSQL reports a cache permission error, the path in the error
 is where trstctl tried to store its verified archive. For a fresh install, run
 the following as the service account under its private home directory:

@@ -351,7 +351,7 @@ CORRUPT="$ROOT/backup-corrupt"
 cp -r "$BACKUP" "$CORRUPT"
 # Damage a known required artifact. A random file might be an optional
 # attachment or the manifest itself, which would exercise a different check.
-TARGET="$CORRUPT/events.jsonl"
+TARGET="$CORRUPT/events.jsonl.enc"
 [ -s "$TARGET" ] || fail "missing required event log in the backup copy"
 python3 - "$TARGET" <<'EOF'
 import sys

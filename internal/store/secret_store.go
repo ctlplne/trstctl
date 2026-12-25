@@ -56,6 +56,12 @@ var ErrApplicationSecretTenantEpochMismatch = errors.New("store: application-sec
 // see the enclosing ErrIdempotencyConflict.
 var ErrApplicationSecretMutationInFlight = errors.New("store: application-secret mutation is already in flight")
 
+// ErrApplicationSecretMutationSettled means that the very command was carried out between
+// the caller's look for its receipt and this claim. An approved change is finished by the
+// recovery sweep, so a person who sends it again right after the approval meets this. The
+// receipt answers the request; a second claim under the same event could never be completed.
+var ErrApplicationSecretMutationSettled = errors.New("store: application-secret command is already carried out")
+
 // ErrApplicationSecretLiveVersionMoved reports that a guarded mutation's
 // expected live secret publication is no longer present.
 var ErrApplicationSecretLiveVersionMoved = errors.New("store: application-secret live version changed")
@@ -485,6 +491,13 @@ func (s *Store) claimApplicationSecretMutationFenceUnbarriered(
 		if importReserved {
 			return fmt.Errorf("%w: application-secret name is reserved by a batch import", ErrApplicationSecretMutationInFlight)
 		}
+		// The projection that writes a receipt and removes the claim holds this name's lock too, so
+		// a command that was finished before this statement shows its receipt here.
+		if settled, err := applicationSecretMutationSettledTx(ctx, tx, candidate.TenantID, candidate.EventID); err != nil {
+			return err
+		} else if settled {
+			return ErrApplicationSecretMutationSettled
+		}
 		// The creation fence may outlive this process. Keep the owner
 		// available until the sealed command materializes or is released.
 		if candidate.Operation == "create" {
@@ -599,6 +612,35 @@ func (s *Store) claimApplicationSecretMutationFenceUnbarriered(
 		return nil
 	})
 	return canonical, err
+}
+
+func applicationSecretMutationSettledTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string) (bool, error) {
+	var settled bool
+	err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM application_secret_mutation_receipts WHERE tenant_id = $1 AND event_id = $2)`,
+		tenantID, eventID).Scan(&settled)
+	return settled, err
+}
+
+// RetireSettledApplicationSecretMutationFence removes a claim whose command has a receipt, and says
+// whether it did. The receipt proves that the event was recorded and projected, so nothing of the
+// command is left to do; a claim made for the same event afterwards would hold the secret for ever.
+func (s *Store) RetireSettledApplicationSecretMutationFence(ctx context.Context, tenantID, name, eventID string) (bool, error) {
+	var retired bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := lockApplicationSecretImportNameTx(ctx, tx, tenantID, name); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM application_secret_mutation_fences f
+			  WHERE f.tenant_id = $1 AND f.secret_name = $2 AND f.event_id = $3
+			    AND EXISTS (SELECT 1 FROM application_secret_mutation_receipts r
+			                 WHERE r.tenant_id = f.tenant_id AND r.event_id = f.event_id)`,
+			tenantID, name, eventID)
+		retired = err == nil && tag.RowsAffected() == 1
+		return err
+	})
+	return retired, err
 }
 
 func pseudonymizeApplicationSecretActor(

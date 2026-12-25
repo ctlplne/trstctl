@@ -714,8 +714,17 @@ func (a *API) upsertVaultKVSecret(
 	plaintext []byte,
 	idempotencyKey, keyDigest, requestBinding string,
 ) (store.Secret, error) {
-	return a.upsertVaultKVSecretWithAdmission(ctx, tenantID, name, plaintext,
+	rec, err := a.upsertVaultKVSecretWithAdmission(ctx, tenantID, name, plaintext,
 		idempotencyKey, keyDigest, requestBinding, false)
+	if err != nil {
+		if receipt, done := a.settledApplicationSecret(ctx, tenantID, name, "vault-write", keyDigest, requestBinding, "create", "rotate"); done {
+			return store.Secret{
+				TenantID: receipt.TenantID, Name: receipt.Name, Version: receipt.ResultVersion,
+				CreatedAt: receipt.ResultCreatedAt, UpdatedAt: receipt.ResultUpdatedAt,
+			}, nil
+		}
+	}
+	return rec, err
 }
 
 func (a *API) upsertVaultKVSecretWithAdmission(

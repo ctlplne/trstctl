@@ -339,6 +339,19 @@ func (a *API) executeConnectorApplicationSecretRotation(
 	tenantID, idempotencyKey, requestBinding string,
 	req secretRotationRequest,
 ) (rotation.Report, error) {
+	report, err := a.connectorApplicationSecretRotationOnce(ctx, tenantID, idempotencyKey, requestBinding, req)
+	if errors.Is(err, store.ErrApplicationSecretMutationSettled) {
+		// The recovery sweep finished this very rotation meanwhile; its receipt has the result.
+		return a.connectorApplicationSecretRotationOnce(ctx, tenantID, idempotencyKey, requestBinding, req)
+	}
+	return report, err
+}
+
+func (a *API) connectorApplicationSecretRotationOnce(
+	ctx context.Context,
+	tenantID, idempotencyKey, requestBinding string,
+	req secretRotationRequest,
+) (rotation.Report, error) {
 	targetID, remoteKey, err := connectorSecretRotationTarget(req)
 	if err != nil {
 		return rotation.Report{Key: req.Key, OldRef: req.OldRef}, err
