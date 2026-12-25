@@ -413,7 +413,11 @@ certificate starts five minutes in the past for clients whose clocks run slow, a
 that time counts toward the profile's maximum, so with the default setting keep the
 profile at 30 minutes or more. For a shorter one, such as the six to eight minutes
 used in the evaluation guides, first set `lifecycle.not_before_skew`
-(`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`) to its minimum of `30s` and restart.
+(`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`) to its minimum of `30s` and restart. In the Compose
+evaluation, add the line `TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW: 30s` under `environment:` in
+your `host-jobs.yaml` ([the file](../start-here/web-servers.md#with-the-compose-evaluation)),
+and run its `up` command again. A profile that is too short for the setting is refused with
+a message that names the setting.
 
 For a client that renews its own certificate (ACME, EST, SCEP, CMP), trstctl counts the
 half of a life from when it signed the certificate, not from its backdated start. The
@@ -453,6 +457,13 @@ it: another person's by default, or yours in
 [single-operator mode](policy-and-governance.md#single-operator-mode). Until then, `profiles create` answers
 `"state": "awaiting_approval"` and the current version stays in force. Existing endpoint
 bindings take the new version at their next renewal.
+
+After a restore of a backup, a certificate that is shorter than the outage has ended
+by the time the stack is back. Its host serves the ended certificate until the agent
+reconnects and the renewal that is due completes, which takes less than a minute after the
+agent is back; a client that checks the dates sees an expired certificate for that time.
+Nothing is lost beyond it, and the next renewal is on schedule. Certificates that are longer
+than the outage are not affected.
 
 A failed renewal is retried with backoff, and a fix applied after
 the old certificate expires still leaves a short gap: with a six-minute

@@ -254,6 +254,8 @@ services:
     environment:
       TRSTCTL_FIPS: "${TRSTCTL_FIPS_REQUIRED:-0}"
       TRSTCTL_SERVER_ADDR: ":8443"
+      # The port the browser uses, so that the setup link names it.
+      TRSTCTL_SERVER_PUBLISHED_PORT: "${TRSTCTL_CONSOLE_PORT:-8443}"
       # External-datastore configuration (the tested external path).
       TRSTCTL_POSTGRES_MODE: external
       # EVAL ONLY — do not reuse these credentials or sslmode=disable in production

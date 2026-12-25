@@ -1059,8 +1059,8 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if resp, herr := firstHeartbeat(ctx, func() (*agent.HeartbeatResponse, error) {
 		return a.Heartbeat(ctx, ch, nil)
 	}); herr != nil {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: initial heartbeat failed:", heartbeatFailureText(herr))
 		nextHeartbeat = rotateBackoff(heartbeatFailures, rng)
+		fmt.Fprintln(os.Stderr, "trstctl-agent: initial heartbeat failed:", heartbeatFailureText(herr)+"; "+waitingForControlPlane(nextHeartbeat))
 		heartbeatFailures++
 	} else {
 		fmt.Printf("trstctl-agent: heartbeat ok (tenant %s, next in %ds)\n", resp.TenantID, resp.NextHeartbeatSeconds)
@@ -1244,12 +1244,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			// control-plane restart. Failures retry with the same full-jitter backoff
 			// family as renewal, keeping a saturated control plane from being hammered.
 			if resp, herr := a.Heartbeat(ctx, ch, nil); herr != nil {
-				fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", heartbeatFailureText(herr))
 				// A throttled beat waits at least as long as the control plane asked.
 				wait := rotateBackoff(heartbeatFailures, rng)
 				if asked := transport.RetryAfter(herr); asked > wait {
 					wait = asked
 				}
+				fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", heartbeatFailureText(herr)+"; "+waitingForControlPlane(wait))
 				resetTimer(heartbeatTimer, wait)
 				heartbeatFailures++
 			} else {
@@ -1301,7 +1301,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			cancelRelay()
 			relayDone = nil
 			if result.err != nil {
-				fmt.Fprintln(os.Stderr, "trstctl-agent: relay claim failed:", result.err)
+				fmt.Fprintln(os.Stderr, "trstctl-agent: relay claim failed:", result.err.Error()+"; "+waitingForControlPlane(o.relayPollEvery))
 			} else if result.executed > 0 {
 				fmt.Printf("trstctl-agent: relay executed %d job(s)\n", result.executed)
 				// A finished host job may have replaced a certificate file.
@@ -2143,6 +2143,12 @@ func firstHeartbeat(ctx context.Context, send func() (*agent.HeartbeatResponse, 
 	case <-time.After(time.Second - time.Duration(now.Nanosecond())):
 		return send()
 	}
+}
+
+// waitingForControlPlane tells a reader of the log that a failed call is not the
+// end of the agent: it keeps running, waits for the control plane and asks again.
+func waitingForControlPlane(wait time.Duration) string {
+	return "the agent waits for the control plane and tries again in " + wait.Round(time.Second).String()
 }
 
 func heartbeatRecoveryNotice(failures int) string {

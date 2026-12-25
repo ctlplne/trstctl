@@ -1702,6 +1702,10 @@ type Server struct {
 	// the setup link names it. With plain HTTP and none set, those two routes
 	// accept only a loopback Host, which defeats DNS rebinding.
 	PublicOrigin string `json:"public_origin,omitempty"`
+	// PublishedPort is the port under which people reach the control plane when it
+	// is not the one of Addr, as with a container that publishes another port. Only
+	// the setup link uses it; unlike PublicOrigin it restricts nothing.
+	PublishedPort string `json:"published_port,omitempty"`
 }
 
 // TLS configures the control plane's transport encryption (B4). Mode is one of
@@ -4778,6 +4782,7 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setCSV(getenv, "TRSTCTL_CORS_ALLOWED_ORIGINS", &c.Server.CORSAllowedOrigins)
 	setCSV(getenv, "TRSTCTL_SERVER_TRUSTED_PROXIES", &c.Server.TrustedProxies)
 	setString(getenv, "TRSTCTL_SERVER_PUBLIC_ORIGIN", &c.Server.PublicOrigin)
+	setString(getenv, "TRSTCTL_SERVER_PUBLISHED_PORT", &c.Server.PublishedPort)
 	setCSV(getenv, "TRSTCTL_SERVER_TENANT_PRIVATE_EGRESS_CIDRS", &c.Server.TenantPrivateEgressCIDRs)
 	setString(getenv, "TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID", &c.Server.ManagedOfferingProviderTenantID)
 	setString(getenv, "TRSTCTL_POSTGRES_MODE", &c.Postgres.Mode)
@@ -5661,6 +5666,11 @@ func validateServerConfig(c *Config) []error {
 		parsed, err := uuid.Parse(tenantID)
 		if err != nil || parsed.String() != tenantID {
 			errs = append(errs, errors.New("server.managed_offering_provider_tenant_id must be a canonical UUID"))
+		}
+	}
+	if port := c.Server.PublishedPort; port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			errs = append(errs, fmt.Errorf("server.published_port %q must be a port number from 1 to 65535", port))
 		}
 	}
 	if _, err := ParsePublicOrigin(c.Server.PublicOrigin); err != nil {

@@ -82,10 +82,11 @@ func (c *controllerChannel) run(ctx context.Context, rotateEvery time.Duration) 
 		case <-heartbeat.C:
 			resp, err := c.agent.Heartbeat(ctx, channelAdapter{c: c.client.Load()}, nil)
 			if err != nil {
+				wait := rotateBackoff(failures, rng)
 				if failures == 0 && ctx.Err() == nil {
-					fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", heartbeatFailureText(err))
+					fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", heartbeatFailureText(err)+"; "+waitingForControlPlane(wait))
 				}
-				resetTimer(heartbeat, rotateBackoff(failures, rng))
+				resetTimer(heartbeat, wait)
 				failures++
 				continue
 			}

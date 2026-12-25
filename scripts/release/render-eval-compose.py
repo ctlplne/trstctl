@@ -58,6 +58,9 @@ def render(image, control, postgres, nats):
     if env["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] != "localhost:19443":
         raise ValueError("expected the agent address to name the default agent port")
     env["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] = "localhost:" + agent_port
+    if env["TRSTCTL_SERVER_PUBLISHED_PORT"] != "8443":
+        raise ValueError("expected the setup link to name the default console port")
+    env["TRSTCTL_SERVER_PUBLISHED_PORT"] = "${TRSTCTL_CONSOLE_PORT:-8443}"
     volumes = {}
     for name, svc in services.items():
         svc.pop("build", None)

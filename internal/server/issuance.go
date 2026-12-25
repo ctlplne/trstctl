@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -192,6 +193,8 @@ type issuanceDispatcher struct {
 	ensureCRL           func(context.Context, string) error
 	publishCRL          func(context.Context, string) error
 	publishAuthorityCRL func(context.Context, string, string) error
+	// logger may be nil in an embedder or a test.
+	logger *slog.Logger
 	// plugins is the served WASM-plugin surface (ARCH-007). When non-nil, a
 	// connector.deploy whose connector names a loaded, provenance-verified plugin
 	// (SUPPLY-004) is pushed through the capability sandbox. Missing or declining
@@ -1416,6 +1419,22 @@ func (d *issuanceDispatcher) ensureTenantCRL(ctx context.Context, tenantID strin
 		return nil
 	}
 	return d.ensureCRL(ctx, tenantID)
+}
+
+// ensureAuthorityRevocation provisions the responder and the first list of the
+// authority that signed a certificate, so the addresses the certificate names
+// answer before anyone holds it. An external CA publishes its own status.
+func (d *issuanceDispatcher) ensureAuthorityRevocation(ctx context.Context, tenantID string, selection endpointAuthoritySelection) error {
+	switch selection.Source {
+	case "platform":
+		return d.ensureTenantCRL(ctx, tenantID)
+	case "private":
+		if d.publishAuthorityCRL == nil {
+			return nil
+		}
+		return d.publishAuthorityCRL(ctx, tenantID, selection.ID)
+	}
+	return nil
 }
 
 // The default CRL belongs to the platform CA. A tenant using only another

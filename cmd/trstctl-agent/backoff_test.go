@@ -4,6 +4,7 @@ package main
 
 import (
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 )
@@ -120,5 +121,16 @@ func TestHeartbeatDelayFallsBackAndNeverSpins(t *testing.T) {
 	}
 	if d := heartbeatDelaySeconds(1, 0, rng); d <= 0 || d > time.Second {
 		t.Fatalf("heartbeatDelaySeconds with no fallback = %v, want positive delay no greater than hint", d)
+	}
+}
+
+// A person who reads only the log must learn that the agent waits for the
+// control plane and when it asks again, not just "connection refused".
+func TestWaitingForControlPlaneNamesTheNextTry(t *testing.T) {
+	got := waitingForControlPlane(12 * time.Second)
+	for _, want := range []string{"waits for the control plane", "12s"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("notice %q lacks %q", got, want)
+		}
 	}
 }

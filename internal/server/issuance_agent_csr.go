@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"time"
@@ -293,19 +294,7 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		// fails. A different CSR is refused by the job-wide first-writer check.
 		ctx = d.withLeafCommand(ctx, tenantID, idemKey, idemKey)
 		csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
-		selection := endpointAuthoritySelection{
-			Source: strings.TrimSpace(intent.IssuingAuthoritySource),
-			ID:     strings.TrimSpace(intent.IssuingAuthorityID),
-		}
-		if selection.Source == "" {
-			// Migration jobs predate the source field and always pin a private
-			// signer-backed hierarchy authority. An empty ID is the legacy
-			// platform issuer; neither case guesses an external CA.
-			selection = endpointAuthoritySelection{Source: "platform", ID: "trstctl-issuing-ca"}
-			if strings.TrimSpace(intent.IssuingAuthorityID) != "" {
-				selection = endpointAuthoritySelection{Source: "private", ID: strings.TrimSpace(intent.IssuingAuthorityID)}
-			}
-		}
+		selection := agentCSRAuthoritySelection(intent)
 		var material issuedLeafMaterial
 		origin := agentCSRKeyOrigin(intent)
 		if origin == custody.OriginDevice {
@@ -349,6 +338,14 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 	if !ok {
 		return nil, status.Error(codes.Internal, "issued certificate could not be read back")
 	}
+	// The agent gets the certificate once its status addresses answer: a client that
+	// checks the first certificate of a tenant must not meet a responder that is still
+	// being provisioned. A failure is no reason to keep the certificate from a site that
+	// may need it now; the publication that the issuance queued tries again.
+	if err := d.ensureAuthorityRevocation(ctx, tenantID, agentCSRAuthoritySelection(intent)); err != nil && d.logger != nil {
+		d.logger.Warn("the revocation status of a certificate is not published yet; its queued publication tries again",
+			slog.String("tenant_id", tenantID), slog.String("certificate_sha256", fingerprint), slog.String("error", err.Error()))
+	}
 	if err := d.bindAgentCSRMigrationSuccessor(ctx, tenantID, job.IdempotencyKey, intent, fingerprint); err != nil {
 		return nil, err
 	}
@@ -360,6 +357,24 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		ChainPEM:       append([]byte(nil), chainPEM...),
 		Fingerprint:    fingerprint,
 	}, nil
+}
+
+// agentCSRAuthoritySelection names the authority that signs a host job's CSR.
+func agentCSRAuthoritySelection(intent RelayDeployIntent) endpointAuthoritySelection {
+	selection := endpointAuthoritySelection{
+		Source: strings.TrimSpace(intent.IssuingAuthoritySource),
+		ID:     strings.TrimSpace(intent.IssuingAuthorityID),
+	}
+	if selection.Source == "" {
+		// Migration jobs predate the source field and always pin a private
+		// signer-backed hierarchy authority. An empty ID is the legacy
+		// platform issuer; neither case guesses an external CA.
+		selection = endpointAuthoritySelection{Source: "platform", ID: "trstctl-issuing-ca"}
+		if strings.TrimSpace(intent.IssuingAuthorityID) != "" {
+			selection = endpointAuthoritySelection{Source: "private", ID: strings.TrimSpace(intent.IssuingAuthorityID)}
+		}
+	}
+	return selection
 }
 
 var errHostRenewalOwnerChanged = errors.New("renewal ownership changed after review, review the certificate again")

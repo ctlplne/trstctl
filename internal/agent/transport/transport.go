@@ -10,7 +10,10 @@
 package transport
 
 import (
+	"time"
+
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -35,9 +38,22 @@ func NewServer(creds credentials.TransportCredentials, svc AgentServiceServer, o
 	return s
 }
 
+// ReconnectBackoff is how soon an agent's connection asks again for a control
+// plane that went away. gRPC's own schedule doubles the wait up to two minutes,
+// and calls fail until the next try, so an agent stayed away for minutes after
+// the control plane was back. The wide jitter keeps a large fleet from asking in
+// the same second.
+var ReconnectBackoff = backoff.Config{
+	BaseDelay:  time.Second,
+	Multiplier: 1.6,
+	Jitter:     0.5,
+	MaxDelay:   30 * time.Second,
+}
+
 // Dial connects an agent to the control plane at target over mutual TLS. The
 // credentials carry the agent's (rotating) client certificate and the server
 // trust/pinning policy.
 func Dial(target string, creds credentials.TransportCredentials) (*grpc.ClientConn, error) {
-	return grpc.NewClient(target, grpc.WithTransportCredentials(creds))
+	return grpc.NewClient(target, grpc.WithTransportCredentials(creds),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: ReconnectBackoff, MinConnectTimeout: 10 * time.Second}))
 }

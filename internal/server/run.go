@@ -61,6 +61,7 @@ import (
 	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/secrettext"
 	"trstctl.com/trstctl/internal/signing"
+	"trstctl.com/trstctl/internal/stacksettings"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/telemetry"
 	"trstctl.com/trstctl/internal/tenantseal"
@@ -115,6 +116,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	for _, notice := range append(cfg.RevocationNotices(), cfg.AlertNotices()...) {
 		logger.Warn(notice)
 	}
+	stacksettings.Record(cfg, func(msg string) { logger.Warn(msg) }, func(msg string, err error) {
+		logger.Warn(msg, slog.String("error", err.Error()))
+	})
 	if threshold := memlimit.Apply(); threshold > 0 {
 		logger.Info("the heap stays inside this container's memory limit", slog.Int64("bytes", threshold))
 	}

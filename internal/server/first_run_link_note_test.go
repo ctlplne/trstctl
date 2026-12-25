@@ -30,3 +30,19 @@ func TestSetupLinkSaysWhichPartToReplaceWhenThePublicAddressIsUnknown(t *testing
 		t.Errorf("link base = %q; want the public origin", base)
 	}
 }
+
+// A container listens on a port of its own and people use the published one. The link names that
+// port, and nothing refuses a person who opens the console by another name than localhost.
+func TestSetupLinkNamesThePublishedPort(t *testing.T) {
+	f := &firstRunner{settings: FirstRunSettings{BindAddr: ":8443", TLSEnabled: true, PublishedPort: "18443"}}
+	if base := f.linkBase(); base != "https://localhost:18443" {
+		t.Fatalf("link = %q, want the published port", base)
+	}
+	if note := f.linkNote(); !strings.Contains(note, "localhost") || strings.Contains(note, "8443 with the port") {
+		t.Fatalf("note = %q, want the hint about the name and none about the port", note)
+	}
+	f.settings.PublicOrigin = "https://pki.example.test"
+	if base := f.linkBase(); base != "https://pki.example.test" {
+		t.Fatalf("link = %q, want the public origin, which says more than a port", base)
+	}
+}

@@ -88,7 +88,12 @@ func TestServedBrokerPublicRevocationTargetsCertificateAndPublishesCAState(t *te
 
 func assertPublicCertificateOCSP(t *testing.T, h *servedHarness, serial, want string) {
 	t.Helper()
-	requestDER, err := crypto.BuildOCSPRequestForSerial(h.srv.agentBroker.caCertDER, serial)
+	assertPublicCertificateOCSPFor(t, h, h.srv.agentBroker.caCertDER, serial, want)
+}
+
+func assertPublicCertificateOCSPFor(t *testing.T, h *servedHarness, caCertDER []byte, serial, want string) {
+	t.Helper()
+	requestDER, err := crypto.BuildOCSPRequestForSerial(caCertDER, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +111,7 @@ func assertPublicCertificateOCSP(t *testing.T, h *servedHarness, serial, want st
 	if err != nil || response.StatusCode != http.StatusOK {
 		t.Fatalf("public OCSP request failed: HTTP %d error=%v", response.StatusCode, err)
 	}
-	status, err := crypto.ParseOCSPResponse(der, h.srv.agentBroker.caCertDER)
+	status, err := crypto.ParseOCSPResponse(der, caCertDER)
 	if err != nil || status.Status != want || status.Serial != serial || status.ResponderIsIssuer || !status.ResponderHasOCSPSigningEKU {
 		t.Fatalf("public signed OCSP result = %+v error=%v, want %s for selected serial", status, err, want)
 	}

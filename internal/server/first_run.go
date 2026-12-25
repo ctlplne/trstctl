@@ -58,6 +58,9 @@ type FirstRunSettings struct {
 	Fingerprint string
 	// PublicOrigin is server.public_origin: when set, the setup link names it.
 	PublicOrigin string
+	// PublishedPort is server.published_port: the port of the link when people reach
+	// the service by another one than it listens on.
+	PublishedPort string
 	// IsTerminal reports whether stderr is a terminal. Nil means the real check.
 	IsTerminal func() bool
 	// InContainer reports whether the process runs in a container or under an
@@ -76,7 +79,7 @@ func FirstRunSettingsFromConfig(cfg *config.Config) FirstRunSettings {
 		Setup:    cfg.Setup,
 		Eligible: cfg.Setup.FirstRunEnabled() && !cfg.Auth.IdentityProviderConfigured() && strings.TrimSpace(cfg.Server.ManagedOfferingProviderTenantID) == "",
 		BindAddr: cfg.Server.Addr, TLSEnabled: cfg.Server.TLS.Mode != config.TLSDisabled,
-		PublicOrigin: strings.TrimSpace(cfg.Server.PublicOrigin),
+		PublicOrigin: strings.TrimSpace(cfg.Server.PublicOrigin), PublishedPort: cfg.Server.PublishedPort,
 	}
 }
 
@@ -444,9 +447,13 @@ func (f *firstRunner) linkNote() string {
 	if !wildcard {
 		return ""
 	}
+	otherPort := ", and " + port + " with the port that leads here if it is another one"
+	if f.settings.PublishedPort != "" {
+		otherPort = ""
+	}
 	return "The service listens on " + strings.TrimSpace(f.settings.BindAddr) + " and cannot know the address you reach it by: " +
-		"replace \"localhost\" in the link with this machine's name or address when you open it from another computer, and " +
-		port + " with the port that leads here if it is another one. Set server.public_origin to get the right link."
+		"replace \"localhost\" in the link with this machine's name or address when you open it from another computer" +
+		otherPort + ". Set server.public_origin to get the right link."
 }
 
 // linkBase is the origin the links name: server.public_origin when set, else the
@@ -458,6 +465,9 @@ func (f *firstRunner) linkBase() string {
 		}
 	}
 	host, port, _ := linkHostPort(f.settings.BindAddr)
+	if f.settings.PublishedPort != "" {
+		port = f.settings.PublishedPort
+	}
 	scheme := "https"
 	if !f.settings.TLSEnabled {
 		scheme = "http"

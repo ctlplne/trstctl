@@ -32,7 +32,8 @@ so it never has to sit in the stack's folder:
 docker compose run --rm -T backup < /safe/place/backup.key
 ```
 
-It ends with `wrote stack backup stack-<date>T<time>Z with 8 artifacts and the stack's keys`. The
+It ends with `wrote stack backup stack-<date>T<time>Z with <n> artifacts and the stack's keys`. The number of artifacts changes with the
+release and with what your stack uses, so do not compare it with a fixed one. The
 backup is the folder `backups/stack-<date>T<time>Z` next to `compose.yaml`. To keep backups
 somewhere else, set `TRSTCTL_BACKUP_DIR=/path/to/backups` in `.env`. On Linux, give that folder
 to the container's user once: `mkdir -p backups && sudo chown 65532 backups`. The command says so
@@ -68,7 +69,11 @@ Copy the folder off this computer after each backup, and test the restore before
   control plane accepts them again. Certificates and keys that NGINX or another server holds stay
   there. The backup does not hold them, and it does not restore them.
 - **A file you added to the stack**, such as a `compose.override.yaml`, a license file or
-  settings that you gave to the stack through a file of your own.
+  settings that you gave to the stack through a file of your own. Keep them with the key and
+  start the restored stack with the same `-f` files. The backup records which job kinds,
+  revocation addresses and agent address the stack had switched on, without any secret. The
+  restore ends with that list, so read it before the first `up`; the control plane warns at its
+  first start about each setting that is missing.
 - **Anything outside Docker volumes**, such as a bind mount that you added.
 - **A backup made by an older release** does not hold the console's HTTPS certificate. After that
   restore the console has a new certificate: trust it again in your browser, and give agents the

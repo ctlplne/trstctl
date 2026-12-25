@@ -38,6 +38,9 @@ func validateProfileSigningLifetime(name string, maximum time.Duration, issuerSo
 // service is tested and reloaded.
 const renewalHeadStart = 30 * time.Second
 
+// minBackdateSkew is the least lifecycle.not_before_skew that the configuration accepts.
+const minBackdateSkew = 30 * time.Second
+
 // validateUnattendedRenewalLifetime refuses a profile whose certificates cannot be
 // renewed without a gap. A renewal starts in the last third of the signed lifetime, and
 // the backdate is part of that lifetime: below one and a half times both together, each
@@ -51,8 +54,12 @@ func validateUnattendedRenewalLifetime(name string, maximum time.Duration, issue
 	if maximum <= 0 || maximum >= shortest {
 		return nil
 	}
+	remedy := fmt.Sprintf("use at least %s", shortest)
+	if backdate > minBackdateSkew {
+		remedy += fmt.Sprintf(", or lower lifecycle.not_before_skew (TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW, now %s, least %s) and restart", backdate, minBackdateSkew)
+	}
 	refusal := errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
-		"certificate profile %q allows a lifetime of %s, too short to renew without a gap: trstctl renews in the last third of the signed lifetime, which starts %s in the past; use at least %s; nothing was queued", name, maximum, backdate, shortest))
+		"certificate profile %q allows a lifetime of %s, too short to renew without a gap: trstctl renews in the last third of the signed lifetime, which starts %s in the past; %s; nothing was queued", name, maximum, backdate, remedy))
 	refusal.ext = map[string]any{"retryable": false, "recovery_required": "new_issuance_request"}
 	return refusal
 }

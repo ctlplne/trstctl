@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/server"
+	"trstctl.com/trstctl/internal/stacksettings"
 )
 
 // stackKeysDir is the folder of a stack backup that holds the keys the full
@@ -202,8 +203,51 @@ func runStackBackup(ctx context.Context, cfg *config.Config, opts stackOptions, 
 			return fmt.Errorf("save the %s file: %w", f.role, werr)
 		}
 	}
+	if err := saveStackSettings(cfg, dir); err != nil {
+		return fmt.Errorf("save the settings of the stack: %w", err)
+	}
 	_, _ = fmt.Fprintf(stdout, "wrote stack backup %s with %d artifacts and the stack's keys, encrypted with your backup key\n", name, len(manifest.Artifacts))
 	_, _ = fmt.Fprintf(stdout, "Keep this folder and your backup key in different places: together they open every key of this installation.\n")
+	return nil
+}
+
+// saveStackSettings puts the record of what the running stack switched on into the backup.
+// It holds no secret, so it is not encrypted; a stack that has not recorded one has none.
+func saveStackSettings(cfg *config.Config, dir string) error {
+	folder := stacksettings.Dir(cfg)
+	if folder == "" {
+		return nil
+	}
+	snapshot, ok, err := stacksettings.Read(filepath.Join(folder, stacksettings.FileName))
+	if err != nil || !ok {
+		return err
+	}
+	var werr error
+	withPrivateUmask(func() { werr = stacksettings.Write(filepath.Join(dir, stacksettings.FileName), snapshot) })
+	return werr
+}
+
+// restoreStackSettings leaves the backup's record for the control plane's first start and says
+// now what the old installation had switched on. The new stack gets its settings from compose
+// files that no backup holds, so the person has to start it with the same ones.
+func restoreStackSettings(cfg *config.Config, dir string, stdout io.Writer) error {
+	folder := stacksettings.Dir(cfg)
+	old, ok, err := stacksettings.Read(filepath.Join(dir, stacksettings.FileName))
+	if folder == "" || err != nil || !ok {
+		return err
+	}
+	if err := stacksettings.Write(filepath.Join(folder, stacksettings.RestoredFileName), old); err != nil {
+		return stackWriteError(folder, err)
+	}
+	lines := old.Summary()
+	if len(lines) == 0 {
+		return nil
+	}
+	_, _ = fmt.Fprintln(stdout, "The old installation had these settings switched on. The backup does not hold your compose files, so start the new stack with the same files as before (for example docker compose -f compose.yaml -f host-jobs.yaml up --detach --wait):")
+	for _, line := range lines {
+		_, _ = fmt.Fprintf(stdout, "  - %s\n", line)
+	}
+	_, _ = fmt.Fprintln(stdout, "The control plane checks this at its first start and warns in its log about each one that is missing.")
 	return nil
 }
 
@@ -277,6 +321,9 @@ func runStackRestore(ctx context.Context, cfg *config.Config, opts stackOptions,
 		return fmt.Errorf("full restore: %w", err)
 	}
 	_, _ = fmt.Fprintf(stdout, "restored %s (%d independent PostgreSQL rows)\n", name, receipt.Postgres.Records)
+	if err := restoreStackSettings(cfg, dir, stdout); err != nil {
+		return fmt.Errorf("restore the settings of the stack: %w", err)
+	}
 	for _, note := range receipt.Notes {
 		_, _ = fmt.Fprintf(stdout, "Note: %s.\n", note)
 	}

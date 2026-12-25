@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/stacksettings"
 )
 
 func TestStackCommandRefusesWhatItCannotUse(t *testing.T) {
@@ -182,5 +183,41 @@ func TestInstallStackKeysOpensOnlyWithTheBackupKey(t *testing.T) {
 	cfg.Secrets.KEKFile = filepath.Join(dir, "second", "kek.bin")
 	if err := installStackKeys(cfg, opts, swap, key, io.Discard); err == nil {
 		t.Fatal("a key in another key's slot was accepted")
+	}
+}
+
+// A backup carries what the stack had switched on, and the restore says so before the first start,
+// because the compose files that switched it on are not in the backup.
+func TestStackSettingsTravelWithTheBackup(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.CA.CertFile = filepath.Join(root, "data", "ca", "issuing-ca.crt")
+	cfg.AgentChannel.Enabled = true
+	cfg.AgentChannel.ClaimableJobKinds = []string{"endpoint.renew"}
+	cfg.CA.PublicationBaseURL = "http://127.0.0.1:63103"
+	if err := stacksettings.Write(filepath.Join(root, "data", "ca", stacksettings.FileName), stacksettings.Capture(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	set := filepath.Join(root, "backups", "stack-1")
+	if err := os.MkdirAll(set, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveStackSettings(cfg, set); err != nil {
+		t.Fatal(err)
+	}
+
+	fresh := &config.Config{}
+	fresh.CA.CertFile = filepath.Join(root, "new", "ca", "issuing-ca.crt")
+	var out bytes.Buffer
+	if err := restoreStackSettings(fresh, set, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"endpoint.renew", "http://127.0.0.1:63103", "docker compose -f compose.yaml -f"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the restore does not say %q:\n%s", want, out.String())
+		}
+	}
+	if _, ok, err := stacksettings.Read(filepath.Join(root, "new", "ca", stacksettings.RestoredFileName)); err != nil || !ok {
+		t.Fatalf("the restore left no record for the first start: %v %v", ok, err)
 	}
 }

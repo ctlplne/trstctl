@@ -29,6 +29,7 @@ for service, value in services.items():
 assert [port["published"] for port in services["trstctl"]["ports"]] == [
     "${TRSTCTL_CONSOLE_PORT:-8443}", "${TRSTCTL_AGENT_PORT:-19443}", "${TRSTCTL_RENEWAL_PORT:-19444}"]
 assert services["trstctl"]["environment"]["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] == "localhost:${TRSTCTL_AGENT_PORT:-19443}"
+assert services["trstctl"]["environment"]["TRSTCTL_SERVER_PUBLISHED_PORT"] == "${TRSTCTL_CONSOLE_PORT:-8443}"
 # The one-command backup and restore bring the same custody, and share only the folder for backups with the host.
 for tool in ("backup", "restore"):
     assert [mount["source"] for mount in services[tool]["volumes"] if mount["type"] == "bind"] == ["${TRSTCTL_BACKUP_DIR:-./backups}"]

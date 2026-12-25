@@ -234,18 +234,23 @@ services:
     environment:
       TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS: discovery.run,endpoint.verify,connector.test,endpoint.renew,endpoint.contain
       TRSTCTL_CA_PUBLICATION_HTTP_ADDR: ":8081"
-      TRSTCTL_CA_PUBLICATION_BASE_URL: http://127.0.0.1:8081
-      TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL: http://127.0.0.1:8081
+      TRSTCTL_CA_PUBLICATION_BASE_URL: http://127.0.0.1:${TRSTCTL_PUBLICATION_PORT:-8081}
+      TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL: http://127.0.0.1:${TRSTCTL_PUBLICATION_PORT:-8081}
     ports:
-      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:${TRSTCTL_PUBLICATION_PORT:-8081}:8081"
 YAML
 files=(-f compose.yaml)
 test -f compose.override.yaml && files+=(-f compose.override.yaml)
 docker compose "${files[@]}" -f host-jobs.yaml up --detach --wait
 ```
 
+The file takes its ports from the same `.env` as the stack: `TRSTCTL_PUBLICATION_PORT`
+(default 8081) is the host port of the revocation links, and the address in every new
+certificate carries it. Change it the way you change `TRSTCTL_CONSOLE_PORT` and
+`TRSTCTL_AGENT_PORT`, before you issue; the links in certificates that exist stay as they were.
 Repeat the last three lines after an upgrade, because the installer starts the stack
-without your file. For step 3, copy the two public certificates out of the stack:
+without your file. A backup does not hold this file, so keep it with the key; the restore
+lists what it switched on. For step 3, copy the two public certificates out of the stack:
 
 ```bash
 docker compose cp trstctl:/public-trust/control-plane.crt ./trstctl-https-ca.pem

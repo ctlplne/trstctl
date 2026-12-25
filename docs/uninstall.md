@@ -122,8 +122,17 @@ docker compose down --volumes  # also delete the database, the event history and
 
 **The second command destroys the signing keys.** Keep a
 [backup](runbooks/compose-backup-restore.md#back-up) if you may need the installation again.
-Afterwards remove the directory, which holds `.env` and your backups, and
-the image with `docker image rm`.
+Afterwards decide what else to remove:
+
+- **The folder** holds `compose.yaml`, `.env` and, unless you set `TRSTCTL_BACKUP_DIR`, your
+  `backups`. Remove it only when you will not restore: a restore needs the folder's `.env` (or
+  your copy of it) and the backup. Keep the folder, or just `.env` and `backups`, if you may
+  start the installation again. The folder is not data of the stack, so `down --volumes` leaves it.
+- **The image** is shared by every stack on this Docker host that uses the same tag. Check with
+  `docker ps --all --filter ancestor=trstctl-eval:local` that no container of another stack still
+  uses it, then `docker image rm trstctl-eval:local`. The installer's stack names its image in
+  `compose.yaml`; remove that one. Docker refuses to remove an image that a container still uses.
+  Keep the image if you want to start the same release again without downloading it.
 
 If you used the blank evaluation stack from a checkout, tear it down. To keep the data,
 omit `--volumes`:

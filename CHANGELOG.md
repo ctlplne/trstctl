@@ -336,6 +336,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   RFC 5280, always with a second person's approval unless the workspace has a single operator; the
   request says how many certificates below it trstctl knows. The list says from which date it is
   complete.
+- The first certificate that a host agent gets is answered at once by the addresses it names: its
+  status address and its revocation list exist before the agent holds it. They were missing for
+  minutes, until a renewal or the next check made them.
 
 ### Hosts and agents
 
@@ -473,6 +476,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   suspended, could wake up, wait for hours and see the certificate end first.
 - `GET /api/v1/identities?agent=` needs `agents:read` too, and the jobs that an agent holds leave
   out the name of an identity (`identity_hidden`) for a caller without `identities:read`.
+- An agent is back about half a minute after its control plane. The wait between its tries is at
+  most 30 seconds, spread so that a large fleet does not return in the same second; it grew to two
+  minutes. The log says that the agent waits for the control plane and when it tries next.
 
 ### Discovery and inventory
 
@@ -1582,6 +1588,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Both large files of a full backup are encrypted while they are written, in blocks with
   AES-256-GCM, so that neither is on the disk in clear. The pages said so before, and it was not
   true. A changed, shortened or reordered file is refused before anything is restored.
+- A restore of a Compose stack says what the old installation had switched on (jobs of agents,
+  addresses in certificates) and that the new stack needs the same files, and the control plane
+  warns at its first start about each setting that is missing.
+- The setup link names the port that the Compose stack publishes (`TRSTCTL_CONSOLE_PORT`, setting
+  `server.published_port`).
+- The refusal of a lifetime that is too short to renew names the setting that allows it
+  (`lifecycle.not_before_skew`).
 
 ### Fixes that fit nowhere else
 
