@@ -123,9 +123,13 @@ func (a *API) staticRotationConsumers(ctx context.Context, cmd store.SecretStati
 // staticRotationRetireGate reports whether the command may retire its
 // predecessor at now and, when not, when to look again. A command verified
 // before the gate existed, or with a zero deadline, retires at verification.
+// So does one that a check-out relies on: somebody was shown that password.
 func (a *API) staticRotationRetireGate(ctx context.Context, cmd store.SecretStaticRotationCommand, now time.Time) (bool, time.Time, error) {
 	if cmd.RetireNotBefore == nil || !now.Before(*cmd.RetireNotBefore) {
 		return true, time.Time{}, nil
+	}
+	if ends, err := a.store.CheckoutEndsWithRotation(ctx, cmd.TenantID, cmd.ID); err != nil || ends {
+		return ends, time.Time{}, err
 	}
 	if _, adopted, err := a.staticRotationConsumers(ctx, cmd); err != nil {
 		return false, time.Time{}, err

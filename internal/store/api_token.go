@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ func (s *Store) DelegatedTokenMinterMatches(ctx context.Context, tenantID, reque
 }
 
 // OwnRequestTx reports whether a request counts as principal's own: principal made it, or an
-// API token that principal created did, such as the one a script or an assistant uses. Nobody
+// API token that principal created did, such as the one a script or an assistant uses, or a
+// schedule that principal made. Nobody
 // approves such a request as a second person. The only operator of a tenant approves it as
 // their own, with the single-operator mark.
 func (s *Store) OwnRequestTx(ctx context.Context, tx pgx.Tx, tenantID, requester, principal string) (bool, error) {
@@ -61,6 +63,18 @@ func (s *Store) DelegatedTokenMinterMatchesTx(ctx context.Context, tx pgx.Tx, te
 	ownerRef := requesterRef
 	if owner, ok := authz.BundleRunPrincipal(requester); ok {
 		ownerRef = privacy.SubjectRef(tenantID, owner)
+	}
+	// Behind a schedule stands the person who made it.
+	if maker, names, err := secretRotationScheduleMakerTx(ctx, tx, tenantID, requester); err != nil {
+		return false, err
+	} else if maker != "" {
+		requesterRef, ownerRef = maker, maker
+		for _, reviewer := range reviewers {
+			if privacy.SubjectRef(tenantID, reviewer) == maker ||
+				slices.ContainsFunc(names, func(name string) bool { return authz.SameApprovalPrincipal(name, reviewer) }) {
+				return true, nil
+			}
+		}
 	}
 	var unknownMinter bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (

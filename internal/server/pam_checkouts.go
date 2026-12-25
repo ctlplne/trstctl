@@ -398,19 +398,25 @@ func (s *pamService) CheckInPAMCheckout(ctx context.Context, tenantID, actor, re
 	return pamCheckoutView(c), nil
 }
 
+// queueCheckoutRotation queues the rotation that retires what a check-out showed, or finds
+// the one that already does, and returns its command.
+func (s *pamService) queueCheckoutRotation(ctx context.Context, c store.PAMCheckout) (string, error) {
+	if s.secretReader == nil || s.rotation.queue == nil {
+		return "", fmt.Errorf("%w: check-outs need the secrets API", api.ErrPAMInvalid)
+	}
+	value, _, account, err := s.vaultedAccount(ctx, c.TenantID, c.TargetType, c.AccountSecret)
+	if err != nil {
+		return "", err
+	}
+	secret.Wipe(value)
+	return s.rotation.queue(ctx, c.TenantID, c.ProviderID, c.AccountSecret, account, c.RequestID, c.RevealedAt, c.SecretVersion)
+}
+
 // endCheckout queues the rotation that retires a check-out's revealed
 // credential and records the check-out ended with that command. A check-in
 // racing the deadline lands on one rotation and one ended event.
 func (s *pamService) endCheckout(ctx context.Context, c store.PAMCheckout, status, actor string) error {
-	if s.secretReader == nil || s.rotation.queue == nil {
-		return fmt.Errorf("%w: check-outs need the secrets API", api.ErrPAMInvalid)
-	}
-	value, _, account, err := s.vaultedAccount(ctx, c.TenantID, c.TargetType, c.AccountSecret)
-	if err != nil {
-		return err
-	}
-	secret.Wipe(value)
-	commandID, err := s.rotation.queue(ctx, c.TenantID, c.ProviderID, c.AccountSecret, account, c.RequestID, c.RevealedAt, c.SecretVersion)
+	commandID, err := s.queueCheckoutRotation(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -489,6 +495,39 @@ func (s *pamService) expireCheckouts(ctx context.Context, now time.Time) {
 	}
 }
 
+// checkoutRetireEvery is how often the worker looks for ended check-outs whose credential was
+// not retired.
+const checkoutRetireEvery = time.Minute
+
+// retireShownCredentials queues another rotation for each check-out that has ended and whose
+// credential may still sign in, because the rotation it ended with did not replace it. The
+// first time, it raises an alert.
+func (s *pamService) retireShownCredentials(ctx context.Context, now time.Time) {
+	if s.checkoutExpiryMu != nil { // set by newPAMService
+		s.checkoutExpiryMu.Lock()
+		defer s.checkoutExpiryMu.Unlock()
+	}
+	due, err := s.store.ListPAMCheckoutsNotRetired(ctx, now, s.checkoutRetireTenant, 100)
+	if err != nil {
+		return
+	}
+	ctx = events.ContextWithActor(ctx, events.Actor{Subject: pamCheckoutExpiryActor, Roles: []string{"worker"}})
+	for _, c := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		s.checkoutRetireTenant = c.TenantID
+		why := ""
+		if last, found, err := s.store.LatestSecretStaticRotationCommandForKey(ctx, c.TenantID, c.AccountSecret); err == nil && found {
+			why = last.Error
+		}
+		if _, err := s.queueCheckoutRotation(ctx, c); err != nil {
+			why = api.ErrorDetail(err)
+		}
+		s.alertCheckout(ctx, c.TenantID, func() (orchestrator.Entry, error) { return pamCheckoutNotRetiredAlert(c, why) })
+	}
+}
+
 // alertCheckoutRotationBlocked raises the one critical alert a check-out
 // past its deadline gets when it cannot be ended (A261-L2). The key names the
 // check-out, so every later tick that still cannot end it finds the alert
@@ -496,21 +535,46 @@ func (s *pamService) expireCheckouts(ctx context.Context, now time.Time) {
 // account's target, its requester and why, in the words the API would have
 // answered; never the credential.
 func (s *pamService) alertCheckoutRotationBlocked(ctx context.Context, c store.PAMCheckout, cause error) {
+	s.alertCheckout(ctx, c.TenantID, func() (orchestrator.Entry, error) { return pamCheckoutRotationBlockedAlert(c, cause) })
+}
+
+// alertCheckout queues an alert about a check-out unless it is queued already.
+func (s *pamService) alertCheckout(ctx context.Context, tenantID string, build func() (orchestrator.Entry, error)) {
 	if s.outbox == nil {
 		return
 	}
-	entry, err := pamCheckoutRotationBlockedAlert(c, cause)
+	entry, err := build()
 	if err != nil {
 		return
 	}
 	var inserted bool
-	if err := s.store.WithTenant(ctx, c.TenantID, func(tx pgx.Tx) error {
+	if err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
 		inserted, err = s.outbox.EnqueueIfAbsent(ctx, tx, entry)
 		return err
 	}); err == nil && inserted && s.wakeOutbox != nil {
 		s.wakeOutbox()
 	}
+}
+
+// pamCheckoutNotRetiredAlert says that a check-out ended and what it showed still signs in.
+func pamCheckoutNotRetiredAlert(c store.PAMCheckout, why string) (orchestrator.Entry, error) {
+	if why == "" {
+		why = "it ended without a reason"
+	}
+	key := "pam-checkout-not-retired:" + c.RequestID
+	payload, err := json.Marshal(notify.Alert{
+		Kind: notify.KindCheckoutRotationBlocked, TenantID: c.TenantID, OperationID: key,
+		Subject: c.TargetType + "/" + c.TargetID, Severity: notify.AlertSeverityCritical,
+		Detail: fmt.Sprintf("Check-out %s of %s/%s, shown to %s, has ended, and its credential still signs in: the rotation that "+
+			"retires it did not replace it (%s). Another rotation is tried at growing intervals, at least once a day. Restore the "+
+			"account's rotation provider or role, or change the password at the target and store the new one.",
+			c.RequestID, c.TargetType, c.TargetID, c.RequestedBy, why),
+	})
+	if err != nil {
+		return orchestrator.Entry{}, err
+	}
+	return orchestrator.Entry{TenantID: c.TenantID, Destination: notify.DestinationRisk, IdempotencyKey: key, Payload: payload}, nil
 }
 
 func pamCheckoutRotationBlockedAlert(c store.PAMCheckout, cause error) (orchestrator.Entry, error) {

@@ -56,6 +56,22 @@ func (o *Orchestrator) WithdrawOperationApproval(ctx context.Context, tenantID, 
 	return result, err
 }
 
+// SupersedeOperationApproval ends a request that waits, or whose approval nobody has used
+// yet, because what it would have changed is being replaced. A request that already ended
+// is left as it is.
+func (o *Orchestrator) SupersedeOperationApproval(ctx context.Context, tenantID, requestID string) error {
+	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		request, err := o.store.GetOperationApprovalForUpdateTx(ctx, tx, tenantID, requestID)
+		if err != nil {
+			return err
+		}
+		if request.Status != store.ApprovalStatusPending && request.Status != store.ApprovalStatusApproved {
+			return nil
+		}
+		return o.endOperationApprovalTx(ctx, tx, tenantID, request, store.ApprovalStatusSuperseded, "", "", canonicalOperationApprovalTime(time.Now()))
+	})
+}
+
 // withdrawApprovalPasses bounds one call's passes over a requester's open
 // requests; each pass withdraws up to 500.
 const withdrawApprovalPasses = 10

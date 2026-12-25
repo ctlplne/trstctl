@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -78,6 +79,74 @@ type SecretRotationSchedule struct {
 	// TTLSeconds is the lifetime of the lease each scheduled dynamic-lease
 	// rotation issues (A201-L1); zero for every other provider.
 	TTLSeconds int
+	// DefinedByRef refers to the person who made the schedule. It is written and never read
+	// back with the schedule: see SecretRotationScheduleAuthority.
+	DefinedByRef string
+}
+
+// SecretRotationScheduleAuthority, followed by a schedule's ID, is the name in which that
+// schedule's rotations act and ask for a review. Behind it stands the person who made the
+// schedule, who therefore does not count as a second one (OwnRequestTx).
+const SecretRotationScheduleAuthority = "secret-rotation-schedule:"
+
+// secretRotationScheduleMakerTx returns the reference to the person behind requester when
+// requester is a schedule, or nothing, and the names under which the tenant knows that person.
+func secretRotationScheduleMakerTx(ctx context.Context, tx pgx.Tx, tenantID, requester string) (ref string, names []string, err error) {
+	id, ok := strings.CutPrefix(requester, SecretRotationScheduleAuthority)
+	if !ok {
+		return "", nil, nil
+	}
+	err = tx.QueryRow(ctx, `SELECT defined_by_ref FROM secret_rotation_schedules WHERE tenant_id = $1 AND id::text = $2`, tenantID, id).Scan(&ref)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && ref == "" {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("store: read who made a rotation schedule: %w", err)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT subject FROM tenant_members WHERE tenant_id = $1 AND subject_ref = $2
+		UNION SELECT subject FROM api_tokens WHERE tenant_id = $1 AND subject_ref = $2
+		LIMIT 100`, tenantID, ref)
+	if err != nil {
+		return "", nil, fmt.Errorf("store: read who made a rotation schedule: %w", err)
+	}
+	names, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	return ref, names, err
+}
+
+// SecretRotationScheduleOrigin is a schedule whose maker is not recorded, and the event that
+// made it.
+type SecretRotationScheduleOrigin struct {
+	TenantID, ID  string
+	EventSequence uint64
+}
+
+// SecretRotationSchedulesWithoutMaker lists schedules of installations that did not record
+// who made them.
+func (s *Store) SecretRotationSchedulesWithoutMaker(ctx context.Context) ([]SecretRotationScheduleOrigin, error) {
+	rows, err := s.pool.Query(ctx,
+		//trstctl:system-query — cross-tenant by design: the projector completes the schedules of every tenant from their own events at a start; each write then runs in that tenant's context.
+		`SELECT tenant_id::text, id::text, config_event_sequence FROM secret_rotation_schedules
+		  WHERE defined_by_ref = '' AND retired_at IS NULL AND config_event_sequence > 0
+		  ORDER BY tenant_id, id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SecretRotationScheduleOrigin, error) {
+		var o SecretRotationScheduleOrigin
+		var sequence int64
+		err := row.Scan(&o.TenantID, &o.ID, &sequence)
+		o.EventSequence = uint64(sequence) // #nosec G115 -- the query returns positive sequences only (CWE-190).
+		return o, err
+	})
+}
+
+// SetSecretRotationScheduleMakerTx completes a schedule from the event that made it.
+func (s *Store) SetSecretRotationScheduleMakerTx(ctx context.Context, tx pgx.Tx, o SecretRotationScheduleOrigin, ref string) error {
+	_, err := tx.Exec(ctx, `UPDATE secret_rotation_schedules SET defined_by_ref = $4
+		WHERE tenant_id = $1 AND id = $2 AND config_event_sequence = $3 AND defined_by_ref = ''`,
+		o.TenantID, o.ID, int64(o.EventSequence), ref) // #nosec G115 -- read from the same bigint column (CWE-190).
+	return err
 }
 
 // SecretRotationScheduleRun is the projected result of one scheduled rotation
@@ -210,8 +279,8 @@ func (s *Store) ApplySecretRotationScheduleUpsertedTx(ctx context.Context, tx pg
 		`INSERT INTO secret_rotation_schedules
 		        (id, tenant_id, name, provider, secret_key, old_ref, interval_seconds,
 		         config_event_sequence, enabled, next_run_at, created_at, updated_at, consumers, retire_after_seconds,
-		         single_phase_acknowledged, ttl_seconds, reference_provider_type, value_form_accepted)
-		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		         single_phase_acknowledged, ttl_seconds, reference_provider_type, value_form_accepted, defined_by_ref)
+		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		 ON CONFLICT (tenant_id, id) DO UPDATE
 		      SET name = EXCLUDED.name,
 		          provider = EXCLUDED.provider,
@@ -224,6 +293,7 @@ func (s *Store) ApplySecretRotationScheduleUpsertedTx(ctx context.Context, tx pg
 		          ttl_seconds = EXCLUDED.ttl_seconds,
 		          reference_provider_type = EXCLUDED.reference_provider_type,
 		          value_form_accepted = EXCLUDED.value_form_accepted,
+		          defined_by_ref = EXCLUDED.defined_by_ref,
 		          config_event_sequence = EXCLUDED.config_event_sequence,
 		          enabled = CASE
 		              WHEN secret_rotation_schedules.retired_at IS NOT NULL OR
@@ -238,7 +308,7 @@ func (s *Store) ApplySecretRotationScheduleUpsertedTx(ctx context.Context, tx pg
 		sched.ID, sched.TenantID, sched.Name, sched.Provider, sched.Key, sched.OldRef,
 		sched.IntervalSeconds, sched.ConfigEventSequence, sched.Enabled, sched.NextRunAt,
 		sched.CreatedAt, sched.UpdatedAt, nonNilStrings(sched.Consumers), sched.RetireAfterSeconds,
-		sched.SinglePhaseAcknowledged, sched.TTLSeconds, sched.ReferenceProviderType, sched.ValueFormAccepted)
+		sched.SinglePhaseAcknowledged, sched.TTLSeconds, sched.ReferenceProviderType, sched.ValueFormAccepted, sched.DefinedByRef)
 	return err
 }
 

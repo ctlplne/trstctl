@@ -446,7 +446,8 @@ import (
 // Version 168 keeps why an approval request ended, and whether an only operator's decision
 // covers a signing request.
 // Version 169 keeps the answers of the people named in an owner record.
-const SnapshotFormatVersion = 169
+// Version 170 keeps who made a rotation schedule.
+const SnapshotFormatVersion = 170
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

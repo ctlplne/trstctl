@@ -77,6 +77,52 @@ func (s *Store) GetPAMCheckout(ctx context.Context, tenantID, requestID string) 
 	return c, err
 }
 
+// CheckoutEndsWithRotation reports whether a check-out ended with this rotation: it retires a
+// credential that was shown to somebody.
+func (s *Store) CheckoutEndsWithRotation(ctx context.Context, tenantID, rotationCommandID string) (bool, error) {
+	var ends bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pam_checkouts
+			WHERE tenant_id = $1 AND rotation_command_id = $2)`, tenantID, rotationCommandID).Scan(&ends)
+	})
+	return ends, err
+}
+
+// ListPAMCheckoutsNotRetired lists ended check-outs whose credential may still sign in: every
+// rotation of the account since it was shown ended, and none of them replaced it. The wait
+// before the next try doubles with each one, from ten minutes to a day. A secret that somebody
+// has changed by hand since is left alone. Each tenant gets a share of one pass.
+func (s *Store) ListPAMCheckoutsNotRetired(ctx context.Context, now time.Time, afterTenant string, limit int) ([]PAMCheckout, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx,
+		//trstctl:system-query — a cross-tenant read by design: the check-out worker finds every tenant's ended check-outs whose rotation did not retire what was shown (tenant_id, request and target; no credential); each rotation then runs under that check-out's own tenant's RLS context.
+		`SELECT c.tenant_id::text, `+pamCheckoutColumns+` FROM tenants t
+		  CROSS JOIN LATERAL (
+		    SELECT c.* FROM pam_checkouts c
+		      JOIN secret_store k ON k.tenant_id = c.tenant_id AND k.name = c.account_secret
+		     CROSS JOIN LATERAL (
+		       SELECT count(*) AS tries, bool_or(r.phase = 'completed') AS retired,
+		              bool_or(r.phase NOT IN ('completed', 'failed', 'rolled_back', 'rollback_failed', 'retire_pending')) AS running,
+		              max(r.terminal_at) AS last_end,
+		              max(GREATEST(r.expected_version, r.result_version, r.restored_version)) AS version
+		         FROM secret_static_rotation_commands r
+		        WHERE r.tenant_id = c.tenant_id AND r.secret_key = c.account_secret AND r.created_at >= c.revealed_at
+		     ) r
+		     WHERE c.tenant_id = t.tenant_id AND c.status IN ('checked_in', 'expired') AND r.tries > 0
+		       AND NOT r.retired AND NOT r.running AND k.version <= GREATEST(c.secret_version, r.version)
+		       AND r.last_end + LEAST(interval '10 minutes' * (1 << LEAST(r.tries - 1, 8)::int), interval '24 hours') <= $1
+		     ORDER BY c.ended_at, c.request_id LIMIT 5
+		  ) c
+		  ORDER BY (c.tenant_id::text > $2) DESC, c.tenant_id, c.ended_at, c.request_id LIMIT $3`, now.UTC(), afterTenant, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDuePAMCheckoutRows(rows)
+}
+
 // ListPAMCheckouts lists the tenant's check-outs, newest first.
 func (s *Store) ListPAMCheckouts(ctx context.Context, tenantID string, limit int) ([]PAMCheckout, error) {
 	if limit <= 0 || limit > 500 {

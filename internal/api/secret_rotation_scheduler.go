@@ -463,7 +463,7 @@ func secretRotationScheduleTerminalErrorDetail(err error) string {
 // the persisted enabled schedule is the non-human authority that must stay stable
 // when another authorized runner takes over or the process restarts.
 func secretRotationScheduleContext(ctx context.Context, tenantID string, sched store.SecretRotationSchedule) context.Context {
-	authority := "secret-rotation-schedule:" + sched.ID
+	authority := store.SecretRotationScheduleAuthority + sched.ID
 	ctx = context.WithValue(ctx, principalCtxKey, authz.Principal{TenantID: tenantID, Subject: authority})
 	return events.ContextWithActor(ctx, events.Actor{Subject: authority})
 }
@@ -509,7 +509,7 @@ func (a *API) runSecretRotationSchedule(
 		return secretRotationScheduleRunResponse{}, nil, err
 	}
 	runID, commandKey, terminalEventID := identity.RunID, identity.CommandKey, identity.TerminalEventID
-	principal := "secret-rotation-schedule:" + sched.ID
+	principal := store.SecretRotationScheduleAuthority + sched.ID
 	gate, err := a.secretRotationScheduleGate(ctx, tenantID, sched)
 	if err != nil {
 		return secretRotationScheduleRunResponse{}, nil, err

@@ -9660,6 +9660,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			ConfigEventSequence: e.Sequence, Enabled: pl.Enabled, NextRunAt: nextRunAt,
 			CreatedAt: e.Time, UpdatedAt: e.Time, Consumers: pl.Consumers, RetireAfterSeconds: pl.RetireAfterSeconds,
 			SinglePhaseAcknowledged: pl.SinglePhaseAcknowledged, ValueFormAccepted: pl.ValueFormAccepted, TTLSeconds: pl.TTLSeconds,
+			DefinedByRef: eventActorRef(e),
 		})
 	case EventSecretRotationSchedulePaused, EventSecretRotationScheduleResumed, EventSecretRotationScheduleRetired:
 		expectedAction := map[string]string{
@@ -9709,7 +9710,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		case rotationcommand.LegacyBoundEventSchemaVersion:
 			if pl.Provider == "" || pl.Key == "" || pl.OldRef == "" || pl.IntervalSeconds <= 0 ||
 				configSequence == 0 || pl.RequestBinding == "" ||
-				e.Actor == nil || e.Actor.Subject != "secret-rotation-schedule:"+pl.ScheduleID ||
+				e.Actor == nil || e.Actor.Subject != store.SecretRotationScheduleAuthority+pl.ScheduleID ||
 				!rotationcommand.LegacyMatches(e.TenantID, pl.ScheduleID, pl.RunID,
 					pl.DueAt, pl.CommandKey, e.ID) {
 				return fmt.Errorf("projections: %s v%d requires one exact deterministic due-edge tuple", e.Type, schemaVersionOf(e))
@@ -9718,7 +9719,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			if pl.Provider == "" || pl.Key == "" || pl.OldRef == "" || pl.IntervalSeconds <= 0 ||
 				configSequence == 0 || pl.RequestBinding == "" ||
 				pl.TenantRegistrationEventID == "" || registrationSequence == 0 ||
-				e.Actor == nil || e.Actor.Subject != "secret-rotation-schedule:"+pl.ScheduleID ||
+				e.Actor == nil || e.Actor.Subject != store.SecretRotationScheduleAuthority+pl.ScheduleID ||
 				!rotationcommand.MatchesVersion(schemaVersionOf(e), e.TenantID, registrationSequence,
 					pl.ScheduleID, pl.RunID, pl.DueAt, pl.CommandKey, e.ID) {
 				return fmt.Errorf("projections: %s v%d requires one exact deterministic due-edge tuple", e.Type, schemaVersionOf(e))
@@ -13012,6 +13013,9 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			}
 			if err := p.backfillCertificateReprotectionIssuerNames(readCtx, log, replayHead); err != nil {
 				return fmt.Errorf("projections: backfill CA re-protection issuer names: %w", err)
+			}
+			if err := p.completeRotationSchedules(readCtx, log); err != nil {
+				return fmt.Errorf("projections: complete rotation schedules: %w", err)
 			}
 			secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
 			if err != nil {

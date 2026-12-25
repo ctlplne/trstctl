@@ -79,6 +79,9 @@ func (a *API) prepareLockedStaticRotationSecretVersion(ctx context.Context, cmd 
 		}
 	}
 	if !prepared {
+		if err := a.endWaitingSecretChange(ctx, cmd.TenantID, fence); err != nil {
+			return staticRotationVersionIntent{}, err
+		}
 		if step == "rollback" || staticRotationOriginFrom(ctx).reviewedAs != "" {
 			// A rollback restores what the reviewed rotation replaced, and the end of
 			// a reviewed access has that review.
@@ -126,6 +129,19 @@ func (a *API) prepareLockedStaticRotationSecretVersion(ctx context.Context, cmd 
 	}
 	return intent, nil
 }
+
+// endWaitingSecretChange ends the review of another change that holds the secret. The rotation
+// has its own approval and may already have set the new password at the target: if it waited
+// here until somebody decides the other change, every reader would hold a password that no
+// longer works. The other change was made for the version that is being replaced, so its author
+// makes it again for the new one.
+func (a *API) endWaitingSecretChange(ctx context.Context, tenantID string, held store.ApplicationSecretMutationFence) error {
+	if held.EventID == "" || !held.EventTime.IsZero() || held.Approval == nil {
+		return nil // Nothing waits, or the other change is being written right now.
+	}
+	return a.orch.SupersedeOperationApproval(ctx, tenantID, held.Approval.RequestID)
+}
+
 func (a *API) commitStaticRotationSecretVersion(ctx context.Context, cmd store.SecretStaticRotationCommand, intent staticRotationVersionIntent) (int, error) {
 	if intent.ResultVersion > 0 {
 		return intent.ResultVersion, nil

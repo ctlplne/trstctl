@@ -260,6 +260,10 @@ type pamService struct {
 	// it and could end one check-out twice.
 	checkoutExpiryMu     *sync.Mutex
 	checkoutExpiryCursor *store.PAMCheckout
+	// The next pass over ended check-outs whose credential was not retired, and the tenant
+	// it begins after.
+	checkoutRetireNext   time.Time
+	checkoutRetireTenant string
 	// accountRotationMu serializes ended-session account rotation passes,
 	// which share the tenant cursor below.
 	accountRotationMu           *sync.Mutex
@@ -1559,7 +1563,12 @@ func (s *pamService) runMaintenance(ctx context.Context) {
 	s.purgeExpiredSignIns(ctx)
 	s.scanAccountFlags(ctx)
 	s.certifyPeriodically(ctx)
-	s.expireCheckouts(ctx, s.clock().UTC())
+	now := s.clock().UTC()
+	s.expireCheckouts(ctx, now)
+	if !now.Before(s.checkoutRetireNext) {
+		s.checkoutRetireNext = now.Add(checkoutRetireEvery)
+		s.retireShownCredentials(ctx, now)
+	}
 	s.sweepOffboardedMembers(ctx)
 }
 

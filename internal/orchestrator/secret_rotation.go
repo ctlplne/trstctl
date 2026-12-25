@@ -403,7 +403,7 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 		return store.SecretRotationScheduleRun{}, fmt.Errorf(
 			"%w: status %q is not terminal", store.ErrSecretRotationScheduleCommandConflict, in.Status)
 	}
-	wantActor := "secret-rotation-schedule:" + in.ScheduleID
+	wantActor := store.SecretRotationScheduleAuthority + in.ScheduleID
 	actor, ok := events.ActorFromContext(ctx)
 	if !ok || actor.Subject != wantActor {
 		return store.SecretRotationScheduleRun{}, fmt.Errorf(
@@ -712,7 +712,7 @@ func decodeSecretRotationScheduleRunEvent(
 	tenantID, scheduleID, runID string,
 ) (store.SecretRotationScheduleRun, error) {
 	wantID := SecretRotationScheduleRunEventID(runID)
-	wantActor := "secret-rotation-schedule:" + scheduleID
+	wantActor := store.SecretRotationScheduleAuthority + scheduleID
 	if ev.ID != wantID || ev.Type != projections.EventSecretRotationScheduleRan || ev.TenantID != tenantID ||
 		ev.Sequence == 0 || ev.Actor == nil || ev.Actor.Subject != wantActor {
 		return store.SecretRotationScheduleRun{}, fmt.Errorf(

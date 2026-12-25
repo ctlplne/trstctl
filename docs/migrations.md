@@ -602,6 +602,11 @@ for keys held outside trstctl, built concurrently. They create no table. Certifi
 upgrade stay as they were: their event never kept the certificate, so they get no ledger row and no
 inventory row.
 
+Migration 0672 adds the column `defined_by_ref` to `secret_rotation_schedules`: a reference to the
+person who saved the schedule, so that this person is not accepted as the second person for its
+rotations. The control plane fills it from the event history when it starts after the upgrade; a
+schedule whose event names nobody keeps it empty.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,
