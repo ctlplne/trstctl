@@ -95,6 +95,12 @@ The last three publish revocation lists, OCSP answers and CA certificates on a s
 port. They are signed, and stock clients fetch them over plain HTTP; nothing else is
 served there.
 
+Does this computer sleep over the weekend? An agent's certificate lasts 24 hours. A shorter
+sleep does no harm: after waking up, everything renews within a minute. After a longer one,
+each agent needs a new token, unless you also set
+`export TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR=96h`; then it renews an ended certificate by
+itself for that long. [What this option allows](../troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)
+
 To receive alerts by email and scrape metrics, add these too. They have no form in
 the console; it shows whether the channel is configured and tests it.
 

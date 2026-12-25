@@ -148,8 +148,9 @@ is what the `409` "still has a valid certificate" asks for.
 ## An agent stays offline after its machine was off
 
 An agent's certificate lasts 24 hours, and the agent renews it every 12 hours. An agent
-that was off, or could not reach the control plane, until its certificate ended cannot
-renew it any more. When you restart such an agent, its log says
+that was off or asleep, or could not reach the control plane, until its certificate ended
+cannot renew it any more. (After a shorter sleep it renews within a minute of waking up.)
+When you restart such an agent, its log says
 `this agent's certificate ended …`. Bring it back with a new token for the same name:
 
 1. Open **Agents → Fleet status and safe actions** and choose **Enroll again** beside the
@@ -183,7 +184,8 @@ Once the agent is back, renew the identities of a rebuilt host: their keys were 
 [a loop does it for many](start-here/web-servers.md#when-the-host-is-rebuilt).
 The name of an agent you offboarded stays retired; enroll that host under another name.
 
-**A whole fleet was cut off.** After an outage of more than a day, set
+**A whole fleet was cut off, or a laptop slept over the weekend.** After an outage of more
+than a day, set
 `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` to a little more than the outage lasted, for
 example `96h`, and restart the control plane. Agents whose last certificate ended within
 that time then renew it by themselves, in about a minute after they are running and

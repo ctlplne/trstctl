@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	boundary "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/wallclock"
 )
 
 // RenewingServerCertificate renews a listener's public leaf without changing its
@@ -37,6 +38,7 @@ type RenewingServerCertificate struct {
 	current atomic.Pointer[tls.Certificate]
 	closed  atomic.Bool
 	renewAt time.Time // constructor and the single Run worker only
+	clock   wallclock.Clock
 }
 
 type serverDigestSigner struct {
@@ -158,36 +160,33 @@ func (r *RenewingServerCertificate) NotAfter() time.Time {
 
 // Run owns one renewal loop. A failure keeps the previous leaf until its actual
 // expiry and retries at most once per second, at most 30s apart. Recovery needs
-// no listener restart. Call Close after the listener and this worker stop.
+// no listener restart. The moment of a renewal is one of the wall clock, so a machine
+// that slept through it renews when it wakes. Call Close after the listener and this
+// worker stop.
 func (r *RenewingServerCertificate) Run(ctx context.Context, observe func(time.Time, error)) {
-	next := r.renewAt
+	timer := r.clock.NewTimer(time.Until(r.renewAt))
+	defer timer.Stop()
 	for {
-		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return
 		case <-timer.C:
 		}
 		if ctx.Err() != nil || r.closed.Load() {
 			return
 		}
+		if !timer.Due() {
+			continue
+		}
 		err := r.renew()
 		if observe != nil {
 			observe(r.NotAfter(), err)
 		}
 		if err == nil {
-			next = r.renewAt
+			timer.Reset(time.Until(r.renewAt))
 			continue
 		}
-		retry := time.Until(r.NotAfter()) / 8
-		if retry < time.Second {
-			retry = time.Second
-		}
-		if retry > 30*time.Second {
-			retry = 30 * time.Second
-		}
-		next = time.Now().Add(retry)
+		timer.Reset(min(max(time.Until(r.NotAfter())/8, time.Second), 30*time.Second))
 	}
 }
 

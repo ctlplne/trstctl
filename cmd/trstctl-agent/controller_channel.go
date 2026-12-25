@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/buildinfo"
+	"trstctl.com/trstctl/internal/wallclock"
 )
 
 // controllerChannel is the Kubernetes controller's connection to the control plane. The
@@ -25,6 +26,7 @@ type controllerChannel struct {
 	server string
 	client atomic.Pointer[transport.AgentClient]
 	conn   *grpc.ClientConn
+	clock  wallclock.Clock
 }
 
 // controllerRenewalAttempts bounds one round of renewal attempts; between rounds the
@@ -69,7 +71,7 @@ func (c *controllerChannel) run(ctx context.Context, rotateEvery time.Duration) 
 	rng := rand.New(rand.NewSource(time.Now().UnixNano())) // #nosec G404 -- reconnect jitter, not a security decision (CWE-338)
 	heartbeat := time.NewTimer(0)
 	defer heartbeat.Stop()
-	renewal := time.NewTimer(nextRotationDelay(rotateEvery, c.agent.CertificateNotAfter(), time.Now(), rng))
+	renewal := c.clock.NewTimer(nextRotationDelay(rotateEvery, c.agent.CertificateNotAfter(), time.Now(), rng))
 	defer renewal.Stop()
 	failures, reported := 0, false
 	for {
@@ -97,12 +99,15 @@ func (c *controllerChannel) run(ctx context.Context, rotateEvery time.Duration) 
 			}
 			attempts = 0 // while the control plane wants a renewal, each heartbeat says so
 		case <-renewal.C:
+			if !renewal.Due() {
+				continue
+			}
 		}
 		if renewWithBackoff(ctx, c.agent, channelAdapter{c: c.client.Load()}, attempts, rng) {
 			if err := c.connect(); err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
 			}
 		}
-		resetTimer(renewal, nextRotationDelay(rotateEvery, c.agent.CertificateNotAfter(), time.Now(), rng))
+		renewal.Reset(nextRotationDelay(rotateEvery, c.agent.CertificateNotAfter(), time.Now(), rng))
 	}
 }

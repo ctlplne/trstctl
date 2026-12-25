@@ -458,6 +458,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `sites_served`.
 - An upgrade campaign that has sent no ring can be cancelled, in the console or with `trstctl-cli
   agents upgrade-campaign cancel`, so that another can be opened.
+- A machine that sleeps no longer loses its agents. The agent, the Kubernetes issuer controller
+  and the control plane's agent channel renew their own certificates by the wall clock: they used
+  to count only the time awake, so a laptop that slept over night, or a virtual machine that was
+  suspended, could wake up, wait for hours and see the certificate end first.
 
 ### Discovery and inventory
 

@@ -51,6 +51,7 @@ import (
 	"trstctl.com/trstctl/internal/plugincensus"
 	"trstctl.com/trstctl/internal/revcacheposture"
 	"trstctl.com/trstctl/internal/sshkrlreceipt"
+	"trstctl.com/trstctl/internal/wallclock"
 )
 
 func main() {
@@ -718,6 +719,7 @@ type agentOptions struct {
 	connectorIsolation                string
 	connectorPrepared                 <-chan struct{}
 	rotateEvery                       time.Duration
+	clock                             wallclock.Clock
 	allowInsecureDevBootstrapTokenArg bool
 	allowInsecureLoopbackEnrollment   bool
 	inventoryCertRoots                []string
@@ -1104,11 +1106,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	defer stopSessionObserver()
 	heartbeatTimer := time.NewTimer(nextHeartbeat)
 	defer heartbeatTimer.Stop()
-	rotateTimer := time.NewTimer(nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
+	// On the wall clock: the certificate also gets older while this machine sleeps.
+	rotateTimer := o.clock.NewTimer(nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
 	defer rotateTimer.Stop()
 	if renewRequested {
 		fmt.Println("trstctl-agent: the control plane changed this agent's roles; renewing now")
-		resetTimer(rotateTimer, 0)
+		rotateTimer.Reset(0)
 	}
 	// The relay loop (epic A3) runs beside the heartbeat and renewal timers
 	// rather than as its own scheduler, so one agent has one cadence story. It
@@ -1267,7 +1270,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 					if relayDone != nil {
 						rotationPending = true
 					} else {
-						resetTimer(rotateTimer, 0)
+						rotateTimer.Reset(0)
 					}
 				}
 			}
@@ -1276,7 +1279,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			// renewal. Shutdown and claim loss also cancel the worker.
 			remaining := time.Until(a.CertificateNotAfter())
 			if remaining <= 0 {
-				resetTimer(rotateTimer, 0)
+				rotateTimer.Reset(0)
 				continue
 			}
 			workCtx, cancel := context.WithTimeout(ctx, remaining/2)
@@ -1306,7 +1309,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			}
 			if rotationPending {
 				rotationPending = false
-				resetTimer(rotateTimer, 0)
+				rotateTimer.Reset(0)
 			} else {
 				delay := o.relayPollEvery
 				if result.executed > 0 {
@@ -1317,6 +1320,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 				resetTimer(relayTimer, delay)
 			}
 		case <-rotateTimer.C:
+			if !rotateTimer.Due() {
+				continue
+			}
 			if relayDone != nil {
 				rotationPending = true
 				continue
@@ -1341,7 +1347,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			// A5: re-armed from the credential's remaining life, not from the
 			// configured cadence alone, so a renewal that failed through an
 			// outage comes back before expiry rather than one interval later.
-			resetTimer(rotateTimer, nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
+			rotateTimer.Reset(nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
 			if relayTimer != nil {
 				resetTimer(relayTimer, o.relayPollEvery)
 			}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/wallclock"
 )
 
 // shortLivedChannel is a control plane whose agent certificates end after a few seconds.
@@ -69,10 +71,10 @@ func (s *shortLivedChannel) ReportKubernetesPosture(ctx context.Context, req *tr
 	return &transport.KubernetesPostureResponse{TenantID: "tenant-a", ReportID: req.ReportID}, nil
 }
 
-// The Kubernetes controller never renewed its one-day certificate. A day after its
-// installation the next restart of the control plane ended its cluster's posture reports
-// and trust rollouts for good.
-func TestKubernetesControllerOutlivesItsCertificate(t *testing.T) {
+// connectedController is a controller that enrolled at a control plane whose agent
+// certificates last for life.
+func connectedController(t *testing.T, life time.Duration) (*shortLivedChannel, *controllerChannel) {
+	t.Helper()
 	ca, err := mtls.NewCA("controller-channel-ca")
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +83,7 @@ func TestKubernetesControllerOutlivesItsCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &shortLivedChannel{blockedJobChannel: &blockedJobChannel{}, ca: ca, life: 4 * time.Second, reporters: map[string]time.Time{}}
+	service := &shortLivedChannel{blockedJobChannel: &blockedJobChannel{}, ca: ca, life: life, reporters: map[string]time.Time{}}
 	server := transport.NewServer(creds, service)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -97,11 +99,41 @@ func TestKubernetesControllerOutlivesItsCertificate(t *testing.T) {
 	if err := a.Bootstrap(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	first, ends := a.CertificateSerial(), a.CertificateNotAfter()
 	channel := &controllerChannel{agent: a, server: listener.Addr().String()}
 	if err := channel.connect(); err != nil {
 		t.Fatal(err)
 	}
+	return service, channel
+}
+
+// A suspended node or a laptop with a local cluster: the certificate gets older while the
+// timers of the controller stand still.
+func TestKubernetesControllerRenewsAfterItsMachineSlept(t *testing.T) {
+	_, channel := connectedController(t, 24*time.Hour)
+	var slept atomic.Int64
+	channel.clock = wallclock.Clock{Look: time.Millisecond, Now: func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }}
+	first := channel.agent.CertificateSerial()
+	stop := channel.keep(t.Context(), 12*time.Hour)
+	defer stop()
+	time.Sleep(50 * time.Millisecond)
+	if channel.agent.CertificateSerial() != first {
+		t.Fatal("the controller renewed a new certificate at once")
+	}
+	slept.Store(int64(14 * time.Hour))
+	for deadline := time.Now().Add(20 * time.Second); channel.agent.CertificateSerial() == first; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the controller did not renew after the machine woke up")
+		}
+	}
+}
+
+// The Kubernetes controller never renewed its one-day certificate. A day after its
+// installation the next restart of the control plane ended its cluster's posture reports
+// and trust rollouts for good.
+func TestKubernetesControllerOutlivesItsCertificate(t *testing.T) {
+	service, channel := connectedController(t, 4*time.Second)
+	a := channel.agent
+	first, ends := a.CertificateSerial(), a.CertificateNotAfter()
 	stop := channel.keep(t.Context(), 12*time.Hour)
 	defer stop()
 	report := func() {

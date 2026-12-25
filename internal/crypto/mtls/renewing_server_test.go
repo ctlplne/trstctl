@@ -16,6 +16,7 @@ import (
 	"time"
 
 	boundary "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/wallclock"
 )
 
 func renewingTestAuthority(t *testing.T) (*boundary.LockedSigner, []byte, []byte) {
@@ -148,6 +149,43 @@ func TestRenewingServerCertificateRetainsTrustAcrossOutageAndExpiry(t *testing.T
 	}
 	if _, err := source.signer.Sign(nil, make([]byte, 32), stdcrypto.SHA256); err == nil {
 		t.Fatal("destroyed locked key still signed")
+	}
+}
+
+// A laptop slept through the middle of the certificate's life. The timer of the runtime
+// stood still meanwhile; the listener must not wait for it and serve an ended certificate.
+func TestRenewingServerCertificateRenewsAfterTheMachineSlept(t *testing.T) {
+	key, der, ca := renewingTestAuthority(t)
+	var slept, calls atomic.Int64
+	source, err := NewRenewingServerCertificate(ca, []string{"localhost"}, func(csr []byte) ([]byte, error) {
+		return boundary.SignServerCertFromCSRWithURIs(der, key, csr, []string{"localhost"},
+			[]string{AgentControlPlaneServerURI}, 40*time.Minute+time.Duration(calls.Add(1))*time.Minute)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	source.clock = wallclock.Clock{Look: time.Millisecond, Now: func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }}
+	ctx, cancel := context.WithCancel(t.Context())
+	renewed, done := make(chan error, 1), make(chan struct{})
+	go func() {
+		defer close(done)
+		source.Run(ctx, func(_ time.Time, err error) { renewed <- err })
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case err := <-renewed:
+		t.Fatalf("renewed twenty minutes early: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	slept.Store(int64(30 * time.Minute))
+	select {
+	case err := <-renewed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the certificate was not renewed after the machine woke up")
 	}
 }
 

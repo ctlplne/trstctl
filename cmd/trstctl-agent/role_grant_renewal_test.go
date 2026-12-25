@@ -17,6 +17,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/wallclock"
 )
 
 // roleGrantChannelService stands in for a control plane holding an operator's
@@ -110,6 +111,7 @@ func TestAgentRenewsWhenTheControlPlaneSaysItsRolesChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	certPath := filepath.Join(dir, "agent.crt")
+	var slept atomic.Int64
 	options := agentOptions{
 		enrollURL:   "https://" + enrollmentListener.Addr().String(),
 		tokenFile:   tokenPath,
@@ -120,6 +122,7 @@ func TestAgentRenewsWhenTheControlPlaneSaysItsRolesChanged(t *testing.T) {
 		keyPath:     filepath.Join(dir, "agent.key"),
 		certPath:    certPath,
 		rotateEvery: time.Hour,
+		clock:       wallclock.Clock{Look: time.Millisecond, Now: func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }},
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -156,6 +159,18 @@ func TestAgentRenewsWhenTheControlPlaneSaysItsRolesChanged(t *testing.T) {
 	}
 	if roles, err := mtls.AgentRolesFromClientCert(leaf); err != nil || !slices.Contains(roles, mtls.AgentRoleNetwork) {
 		t.Fatalf("the persisted certificate carries roles %v, %v; want the granted network role", roles, err)
+	}
+
+	// The machine sleeps again and again, two hours at a time. Its timers stand still
+	// meanwhile, its certificate gets older.
+	go func() {
+		for runCtx.Err() == nil {
+			slept.Add(int64(2 * time.Hour))
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	if third := next(); third.CertSerial == second.CertSerial {
+		t.Fatal("the agent kept its certificate although the machine slept past the renewal")
 	}
 	cancel()
 	select {
