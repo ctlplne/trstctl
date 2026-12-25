@@ -13,4 +13,6 @@ func addTransparencyPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privac
 	shapes[privacyEventPolicyKey{EventType: EventCertificateSCTInclusion, Version: 1}] = privacyPayloadShape[CertificateSCTInclusion]()
 	// A215: recovered certificate bytes and where they came from.
 	shapes[privacyEventPolicyKey{EventType: EventCertificateDERRecovered, Version: 1}] = privacyPayloadShape[CertificateDERRecovered]()
+	// Fingerprints and the ID of the scan.
+	shapes[privacyEventPolicyKey{EventType: EventCertificatePresenceChanged, Version: 1}] = privacyPayloadShape[CertificatePresenceChanged]()
 }

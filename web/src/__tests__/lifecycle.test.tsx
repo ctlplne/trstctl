@@ -33,6 +33,7 @@ const { apiMock } = vi.hoisted(() => ({
     previewSelectedRenewal: vi.fn(),
     applySelectedRenewal: vi.fn(),
     bulkRevokeIdentities: vi.fn(),
+    closeIdentities: vi.fn(),
   },
 }));
 
@@ -613,6 +614,7 @@ describe("lifecycle actions from the UI", () => {
   });
 
   beforeEach(() => {
+    apiMock.closeIdentities.mockReset();
     apiMock.issuers.mockReset().mockResolvedValue([{ id: "iss-1", kind: "x509_ca", name: "LE" }]);
     apiMock.owners.mockReset().mockResolvedValue([
       {
@@ -1537,6 +1539,65 @@ describe("lifecycle actions from the UI", () => {
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(await screen.findByText(/Revoked 1 of 2 \(skipped 0, failed 1\)/i)).toBeInTheDocument();
     expect(screen.getByText(/bulk-fail failed: connector queue unavailable/)).toBeInTheDocument();
+  });
+
+  it("takes selected sites out of service in one request, reads the list again and lets go of the selection", async () => {
+    apiMock.identities.mockResolvedValue([
+      { id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+      { id: "site-2", name: "two.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+    ]);
+    const answer = (preview: boolean, result: string) => ({
+      preview,
+      approval_required: false,
+      items: ["one", "two"].map((name, at) => ({
+        identity_id: `site-${at + 1}`,
+        name: `${name}.example.test`,
+        state: "deployed",
+        result,
+        steps: ["Renewal stops."],
+        yours: [],
+      })),
+    });
+    apiMock.closeIdentities.mockResolvedValueOnce(answer(true, "would_close"));
+    const user = userEvent.setup();
+    renderIdentities();
+
+    await user.click(await screen.findByLabelText("Select one.example.test"));
+    await user.click(screen.getByLabelText("Select two.example.test"));
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Select one.example.test"));
+    await user.click(screen.getByLabelText("Select two.example.test"));
+    await user.click(screen.getByRole("button", { name: "Take selected sites out of service" }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Take 2 sites out of service" });
+    const reads = apiMock.identities.mock.calls.length;
+    apiMock.closeIdentities.mockResolvedValueOnce(answer(false, "closed"));
+    await user.click(await within(dialog).findByRole("button", { name: "Take 2 sites out of service" }));
+    expect(await within(dialog).findAllByText("is closed")).toHaveLength(2);
+    expect(apiMock.closeIdentities).toHaveBeenLastCalledWith({ identity_ids: ["site-1", "site-2"] }, expect.any(String));
+    await waitFor(() => expect(apiMock.identities.mock.calls.length).toBeGreaterThan(reads));
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+  });
+
+  it("opens the same review for one site from its details and changes nothing when it is cancelled", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" }]);
+    apiMock.closeIdentities.mockResolvedValueOnce({
+      preview: true,
+      approval_required: false,
+      items: [{ identity_id: "site-1", name: "one.example.test", state: "deployed", result: "would_close", steps: ["Renewal stops."], yours: [] }],
+    });
+    const user = userEvent.setup();
+    renderIdentities();
+    const details = await openIdentityDetails(user, "one.example.test");
+    await user.click(await within(details).findByRole("button", { name: "Take this site out of service" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Take one.example.test out of service" });
+    expect(await within(dialog).findByText("Renewal stops.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(apiMock.closeIdentities).toHaveBeenCalledTimes(1);
   });
 
   it("finds and selects exact bulk-revoke targets beyond the default identity page", async () => {

@@ -40,7 +40,7 @@ func TestServedSecretReadsAreAuditedPerSecretAndOutcome(t *testing.T) {
 		return code, stdout.String() + stderr.String()
 	}
 	if code, out := cliRun(admin, "secrets", "projects", "create", "-f", write("p.json",
-		`{"slug":"payments","name":"Payments","environments":[{"slug":"dev"},{"slug":"stage","restricted":true}]}`)); code != 0 {
+		`{"slug":"payments","name":"Payments","admins":["secrets-admin"],"environments":[{"slug":"dev"},{"slug":"stage","restricted":true}]}`)); code != 0 {
 		t.Fatalf("create project: %s", out)
 	}
 	if code, out := cliRun(admin, "secrets", "projects", "members", "grant", "payments", "team-a-ci", "-f", write("g.json",

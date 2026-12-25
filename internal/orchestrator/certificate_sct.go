@@ -50,8 +50,20 @@ func (o *Orchestrator) recordExactEvent(ctx context.Context, tenantID, eventID, 
 	if err != nil {
 		return err
 	}
+	next := events.Event{ID: eventID, Type: eventType, TenantID: tenantID, Data: raw}
+	ordered, err := projections.CertificateMetadataEvent(next)
+	if err != nil {
+		return err
+	}
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		event, err := o.log.Append(ctx, events.Event{ID: eventID, Type: eventType, TenantID: tenantID, Data: raw})
+		if ordered {
+			// Before the append: a certificate recorded in between would get a later place in
+			// the log, project first, and leave this event for a complete rebuild.
+			if err := o.store.LockCertificateMetadataOrderTx(ctx, tx, tenantID); err != nil {
+				return err
+			}
+		}
+		event, err := o.log.Append(ctx, next)
 		if err != nil {
 			return err
 		}

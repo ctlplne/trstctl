@@ -222,7 +222,7 @@ kubectl -n apps wait certificates.trstctl.com/web --for=condition=Ready --timeou
 kubectl -n apps get secret web-tls -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -subject -issuer -dates
 ```
 
-**Workloads → Kubernetes controller evidence** and `trstctl-cli kubernetes certificates`
+**Workloads & Machines → Kubernetes controller evidence** and `trstctl-cli kubernetes certificates`
 show the same object. The controller renews it when two thirds of its life are over. If it
 does not become ready, `kubectl -n apps describe certificates.trstctl.com web` says why.
 <!-- agent-steps:end -->

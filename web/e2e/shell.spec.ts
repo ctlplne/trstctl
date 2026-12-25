@@ -56,10 +56,11 @@ test("mobile first-run shows only the current step and its nearest context", asy
 
   await full.getByText("View all setup steps").click();
   const allSteps = full.getByRole("listitem");
-  await expect(allSteps).toHaveCount(7);
+  await expect(allSteps).toHaveCount(8);
   await expect(allSteps.nth(0)).toContainText("Set up your organization");
   await expect(allSteps.nth(1)).toContainText("Check signing");
   await expect(allSteps.nth(2)).toContainText("Enable protocols");
+  await expect(allSteps.nth(6)).toContainText("Warnings");
   await expect(allSteps.last()).toContainText("Complete");
 });
 

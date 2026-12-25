@@ -94,7 +94,11 @@ func (r *p15SMTPRelay) serve(conn net.Conn) {
 				msg.WriteString(l)
 			}
 			if r.envelopes != nil {
-				r.envelopes <- smtpCapture{recipients: envelope, message: msg.String()}
+				// The captures are for warnings about certificates that end. The question to a named
+				// person whether they accept their role is mail too, and it has its own tests.
+				if !strings.Contains(msg.String(), "named you responsible for") {
+					r.envelopes <- smtpCapture{recipients: envelope, message: msg.String()}
+				}
 			} else {
 				r.mails <- msg.String()
 			}

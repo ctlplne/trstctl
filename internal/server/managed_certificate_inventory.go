@@ -9,6 +9,7 @@ import (
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/store"
@@ -128,7 +129,11 @@ func (a *agentService) claimManagedCertificateFindings(ctx context.Context, tena
 	for _, row := range rows {
 		claim := managed[row.Ref+"\x00"+row.Fingerprint]
 		identityID := claim.identityID
-		if identityID == "" || row.Kind != "x509_certificate" || row.TriageStatus != "unmanaged" {
+		// The inventory claims a certificate of the tenant's own CAs in any file, without an
+		// identity. In the chain of a destination's file the identity is known.
+		ownCA := claim.chainCA && row.TriageStatus == string(discovery.TriageManaged) &&
+			row.ManagedIdentityID == nil && row.TriageReason == discovery.OwnAuthorityReason
+		if identityID == "" || row.Kind != "x509_certificate" || row.TriageStatus != string(discovery.TriageUnmanaged) && !ownCA {
 			continue
 		}
 		reason := managedCertificateClaimReason

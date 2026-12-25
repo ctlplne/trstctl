@@ -162,7 +162,7 @@ func (f responseFixture) checkDelivery(t *testing.T, team, owner, backup, wantSe
 					} `json:"deliveries"`
 				}
 				if status != http.StatusOK || json.Unmarshal(body, &detail) != nil || len(detail.Deliveries) != 1 || detail.Deliveries[0].Source != "named_recipient" || detail.Deliveries[0].ID != receipts[0].ID || strings.Contains(string(body), "@drill.example") {
-					t.Fatalf("notification detail failed to retain a private named receipt (HTTP %d)", status)
+					t.Fatalf("notification detail failed to retain a private named receipt (HTTP %d): %s", status, body)
 				}
 				if row.IdempotencyKey != "expiry-person:"+f.cert.ID || alert.Recipient == nil || alert.Recipient.Subject == "" || strings.Contains(string(row.Payload), "@") || len(alert.EscalationRecipients) != 0 || receipts[0].RoutingSource != "named_recipient" {
 					t.Fatal("personal delivery has no binding or exposed contact data")

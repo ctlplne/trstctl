@@ -362,6 +362,8 @@ var certificateMetadataEventTypes = [...]string{
 	EventEndpointVerified, EventOwnershipAssigned,
 	// A215: recovered certificate bytes fill a row's empty DER.
 	EventCertificateDERRecovered,
+	// What a finished scan showed about certificates that the inventory holds.
+	EventCertificatePresenceChanged,
 }
 
 // CertificateMetadataEventTypes is the source subject set the command recovery

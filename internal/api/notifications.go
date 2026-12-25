@@ -18,6 +18,7 @@ import (
 	guuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -1152,16 +1153,11 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := noticeResponse(r.Context(), row, views[row.ID])
-	// A personal notice keeps the owner's name and address out of its stored message, so the
-	// case shows them as the owner record has them now.
-	if response.OwnerID != "" && (response.OwnerName == "" || response.OwnerEmail == "") {
+	// A personal notice keeps the owner's name out of its stored message. Somebody who may read
+	// owners sees the name that the owner record has now; an address is only in that record.
+	if response.OwnerID != "" && response.OwnerName == "" && applicationSectionAllowed(r.Context(), tenantID, authz.OwnersRead) {
 		if owner, err := a.store.GetOwner(r.Context(), tenantID, response.OwnerID); err == nil {
-			if response.OwnerName == "" {
-				response.OwnerName = owner.Name
-			}
-			if response.OwnerEmail == "" {
-				response.OwnerEmail = owner.Email
-			}
+			response.OwnerName = owner.Name
 		}
 	}
 	include := r.URL.Query()["include_renewal_path"]

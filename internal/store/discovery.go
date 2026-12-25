@@ -671,11 +671,6 @@ func (s *Store) ApplyDiscoveryFindingProjectedTx(ctx context.Context, tx pgx.Tx,
 	if err := s.ApplyDiscoveryFindingRecordedTx(ctx, tx, f); err != nil {
 		return err
 	}
-	if f.Kind == "x509_certificate" {
-		if err := s.certificateSeenInUseTx(ctx, tx, f); err != nil {
-			return err
-		}
-	}
 	if f.Kind == "x509_certificate" && (f.Provenance == "cloud:digicert-certcentral:"+f.Ref || f.Provenance == "cloud:sectigo-scm:"+f.Ref) {
 		return recordCAAccountOrderTx(ctx, tx, f)
 	}

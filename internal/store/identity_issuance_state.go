@@ -40,6 +40,13 @@ func OwnOutageClasses() []string {
 	return []string{SignerUnavailableClass, EventLogUnavailableClass}
 }
 
+// WaitingClasses are the reasons that a row keeps while it is tried again: something here is
+// away, or a second person has not decided yet. A look at the row in that moment would
+// otherwise show work that waits for nothing.
+func WaitingClasses() []string {
+	return append(OwnOutageClasses(), StaticRotationClassAwaitingApproval)
+}
+
 // IdentityIssuanceState reports the signed result separately from the
 // lifecycle event. FailureCode is a closed local category, never provider text.
 type IdentityIssuanceState struct {

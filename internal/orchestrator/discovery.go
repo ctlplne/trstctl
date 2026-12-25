@@ -1057,7 +1057,11 @@ func (o *Orchestrator) applyDiscoveryTriage(ctx context.Context, tenantID, findi
 	if err := discovery.ValidateTriageTransition(discovery.TriageStatus(current.TriageStatus), status); err != nil {
 		return store.DiscoveryFinding{}, err
 	}
-	if discovery.TriageStatus(current.TriageStatus) == status {
+	// A certificate of the tenant's own CAs is claimed in any file, without an identity. When the
+	// file turns out to be a destination's, the identity is added to that claim.
+	namesIdentity := status == discovery.TriageManaged && managedIdentityID != nil &&
+		current.ManagedIdentityID == nil && current.TriageReason == discovery.OwnAuthorityReason
+	if discovery.TriageStatus(current.TriageStatus) == status && !namesIdentity {
 		return current, nil
 	}
 	actor := ""
@@ -1438,7 +1442,11 @@ func (o *Orchestrator) completeDiscoveryRun(ctx context.Context, tenantID string
 		ID: eventID, Type: projections.EventDiscoveryRunCompleted, TenantID: tenantID,
 		SchemaVersion: projections.DiscoveryDiagnosticsSchemaVersion, Data: payload,
 	}, sameDiscoveryCompletion)
-	return err
+	if err != nil {
+		return err
+	}
+	o.recordCertificatePresence(ctx, tenantID, in.ID)
+	return nil
 }
 
 // Keep the elected privacy operation and active history generation stable

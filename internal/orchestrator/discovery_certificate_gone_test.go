@@ -123,7 +123,56 @@ func TestTrustStoreRootIsNoActiveCertificate(t *testing.T) {
 		Ref: "203.0.113.5:443", Provenance: "network:203.0.113.5:443", Fingerprint: fingerprint, Metadata: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
+	if err := o.CompleteDiscoveryRun(ctx, tenantA, store.DiscoveryRun{ID: runID, TenantID: tenantA, SourceID: sourceID, Status: "succeeded", Targets: 1, Discovered: 1}); err != nil {
+		t.Fatal(err)
+	}
 	status("served at an address", "active")
+}
+
+// A scan runs beside issuance. Its events may reach the read model after those of a certificate
+// that was recorded later, and that asks for no rebuild: a scan's own events write no certificate.
+func TestScanEventsProjectAfterALaterCertificate(t *testing.T) {
+	s, log, projector := recordingSpine(t)
+	ctx := t.Context()
+	o := orchestrator.NewOrchestrator(log, s, nil)
+	const sourceID, runID = "44444444-4444-4444-8444-444444444411", "44444444-4444-4444-8444-444444444412"
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		now := time.Now().UTC()
+		if err := s.ApplyDiscoverySourceUpsertedTx(ctx, tx, store.DiscoverySource{ID: sourceID, TenantID: tenantA, Kind: "network", Name: "office",
+			Config: json.RawMessage(`{}`), CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		return s.ApplyDiscoveryRunQueuedTx(ctx, tx, store.DiscoveryRun{ID: runID, TenantID: tenantA, SourceID: sourceID, Status: "running", RequestedBy: "test", CreatedAt: now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendOnly := func(eventType string, version int, payload any) events.Event {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, err := log.Append(ctx, events.Event{Type: eventType, SchemaVersion: version, TenantID: tenantA, Data: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	finding := appendOnly(projections.EventDiscoveryFindingRecorded, 1, projections.DiscoveryFindingRecorded{
+		ID: "44444444-4444-4444-8444-444444444413", RunID: runID, SourceID: sourceID, Kind: "x509_certificate", Ref: "203.0.113.6:443",
+		Provenance: "network:203.0.113.6:443", Fingerprint: strings.Repeat("a", 64), Metadata: json.RawMessage(`{}`)})
+	completed := appendOnly(projections.EventDiscoveryRunCompleted, projections.DiscoveryDiagnosticsSchemaVersion,
+		projections.DiscoveryRunCompleted{ID: runID, Status: "succeeded", Targets: 1, Discovered: 1})
+	if _, err := o.RecordCertificate(ctx, tenantA, store.Certificate{
+		Subject: "CN=later.example.test", SANs: []string{"later.example.test"}, Fingerprint: strings.Repeat("b", 64), Source: "import",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []events.Event{finding, completed} {
+		if err := projector.Apply(ctx, ev); err != nil {
+			t.Fatalf("%s after a later certificate: %v", ev.Type, err)
+		}
+	}
 }
 
 // The certificates of the tenant's own CA hierarchy are no strangers in a chain file or a trust

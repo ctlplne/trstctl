@@ -53,11 +53,17 @@ func TestNotFoundCertificatesAreRetiredWithinTheBudgetForAWholeEstate(t *testing
 		t.Fatal(err)
 	}
 	begin := time.Now()
-	var retired int64
+	var retired int
 	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-		var err error
-		retired, err = st.RetireCertificatesNoLongerFoundTx(ctx, tx, tenantA, "0a0a0a0a-0000-4000-8000-0000000000b2")
-		return err
+		presence, err := st.CertificatePresenceAfterRunTx(ctx, tx, tenantA, "0a0a0a0a-0000-4000-8000-0000000000b2")
+		if err != nil {
+			return err
+		}
+		if len(presence.InUse) != 0 {
+			t.Errorf("%d certificates are in use again, want none", len(presence.InUse))
+		}
+		retired = len(presence.NotFound)
+		return st.ApplyCertificatePresenceTx(ctx, tx, tenantA, presence.NotFound, presence.InUse)
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -26,37 +26,74 @@ const CertificateTrustAnchor = "trust_anchor"
 // trust stores of its host.
 const TrustStoreCertificateSource = "discovery:agent:trust-store"
 
-// RetireCertificatesNoLongerFoundTx marks as not found the certificates that a scan alone knows and
-// that a complete later scan of every place where they were found no longer lists, for the run that
-// just completed. The proof is the one the findings list uses (filesystemAbsenceJoins): the same
-// agent scanned the same directories to the end. A copy in a place that nothing proves gone, such
-// as a network endpoint, keeps the certificate active. It is a function of the run events and the
-// findings that exist, so a replay converges.
-func (s *Store) RetireCertificatesNoLongerFoundTx(ctx context.Context, tx pgx.Tx, tenantID, runID string) (int64, error) {
+// CertificatePresence is what a finished scan showed about certificates that the inventory holds,
+// by fingerprint.
+type CertificatePresence struct {
+	// NotFound are active certificates that a scan alone knows and that no complete scan of any
+	// place where they were found lists any more.
+	NotFound []string
+	// InUse are certificates that were not found, seen anywhere by the run, and roots of a trust
+	// store that a network scan met at an address, because a server that presents one uses it.
+	InUse []string
+}
+
+// CertificatePresenceAfterRunTx compares the inventory with the findings of a run that has ended.
+// That a certificate is gone needs the proof that the findings list uses (filesystemAbsenceJoins):
+// the same agent scanned the same directories to the end. A copy in a place that nothing proves
+// gone, such as a network endpoint, keeps the certificate active. It only reads: the caller
+// records a change as an event of its own (projections.EventCertificatePresenceChanged).
+func (s *Store) CertificatePresenceAfterRunTx(ctx context.Context, tx pgx.Tx, tenantID, runID string) (CertificatePresence, error) {
+	var out CertificatePresence
 	if tenantID == "" || runID == "" {
-		return 0, fmt.Errorf("store: retire certificates no longer found requires tenant and run")
+		return out, fmt.Errorf("store: certificate presence requires tenant and run")
 	}
-	// Both sets are read once and joined by value: a lookup per certificate would read the findings again for each.
-	tag, err := tx.Exec(ctx, `
-		WITH listed AS MATERIALIZED (
+	// The sets are read once and joined by value: a lookup per certificate would read the findings again for each.
+	err := tx.QueryRow(ctx, `
+		WITH ended AS MATERIALIZED (
+		       SELECT r.source_id, r.status = 'succeeded' AND r.target_results->0->>'kind' = 'filesystem' AS complete
+		         FROM discovery_runs r WHERE r.tenant_id = $1 AND r.id = $2::uuid AND r.completed_at IS NOT NULL AND NOT r.dry_run),
+		     listed AS MATERIALIZED (
 		       SELECT DISTINCT lower(f.fingerprint) AS fingerprint FROM discovery_findings f
 		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.run_id <> $2::uuid
-		          AND f.source_id = (SELECT r.source_id FROM discovery_runs r WHERE r.tenant_id = $1 AND r.id = $2::uuid
-		                              AND r.status = 'succeeded' AND r.target_results->0->>'kind' = 'filesystem')),
+		          AND f.source_id = (SELECT source_id FROM ended WHERE complete)),
 		     still_listed AS MATERIALIZED (
 		       SELECT DISTINCT lower(df.fingerprint) AS fingerprint FROM discovery_findings df `+filesystemAbsenceJoins+`
 		        WHERE df.tenant_id = $1 AND df.kind = 'x509_certificate' AND absent.completed_at IS NULL
-		          AND lower(df.fingerprint) IN (SELECT fingerprint FROM listed))
-		UPDATE certificates c SET status = '`+CertificateNotFound+`'
-		 WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key = ''
-		   AND (c.source LIKE 'discovery:%' OR c.source LIKE 'host-adopted:%')
-		   AND c.fingerprint IN (SELECT fingerprint FROM listed)
-		   AND c.fingerprint NOT IN (SELECT fingerprint FROM still_listed)`,
-		tenantID, runID)
+		          AND lower(df.fingerprint) IN (SELECT fingerprint FROM listed)),
+		     met AS MATERIALIZED (
+		       SELECT lower(f.fingerprint) AS fingerprint, bool_or(f.provenance LIKE 'network%') AS served FROM discovery_findings f
+		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.run_id = $2::uuid
+		          AND f.source_id = (SELECT source_id FROM ended)
+		        GROUP BY 1)
+		SELECT coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM certificates c
+		                  WHERE c.tenant_id = $1 AND `+foundByScanOnlySQL+`
+		                    AND c.fingerprint IN (SELECT fingerprint FROM listed)
+		                    AND c.fingerprint NOT IN (SELECT fingerprint FROM still_listed)), '{}'),
+		       coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM certificates c JOIN met ON met.fingerprint = c.fingerprint
+		                  WHERE c.tenant_id = $1
+		                    AND (c.status = '`+CertificateNotFound+`' OR c.status = '`+CertificateTrustAnchor+`' AND met.served)), '{}')`,
+		tenantID, runID).Scan(&out.NotFound, &out.InUse)
 	if err != nil {
-		return 0, fmt.Errorf("store: retire certificates no longer found: %w", err)
+		return CertificatePresence{}, fmt.Errorf("store: certificate presence after a scan: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return out, nil
+}
+
+// foundByScanOnlySQL holds for an active certificate c that nothing but a scan told us about.
+const foundByScanOnlySQL = `c.status = 'active' AND c.issuance_idempotency_key = '' AND (c.source LIKE 'discovery:%' OR c.source LIKE 'host-adopted:%')`
+
+// ApplyCertificatePresenceTx records what a finished scan showed. A certificate that was revoked,
+// replaced or issued by trstctl in the meantime keeps its state.
+func (s *Store) ApplyCertificatePresenceTx(ctx context.Context, tx pgx.Tx, tenantID string, notFound, inUse []string) error {
+	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = '`+CertificateNotFound+`'
+		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND `+foundByScanOnlySQL, tenantID, notFound); err != nil {
+		return fmt.Errorf("store: certificates no longer found: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = 'active'
+		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND c.status IN ('`+CertificateNotFound+`', '`+CertificateTrustAnchor+`')`, tenantID, inUse); err != nil {
+		return fmt.Errorf("store: certificates in use again: %w", err)
+	}
+	return nil
 }
 
 // CertificateLastSeen says where and when a scan last listed a certificate.
@@ -97,22 +134,4 @@ func (s *Store) CertificatesLastSeen(ctx context.Context, tenantID string, finge
 		return rows.Err()
 	})
 	return out, err
-}
-
-// certificateSeenInUseTx makes a certificate active again when the finding of the event is the
-// sighting that its source holds now: one that was not found, seen anywhere, and a root of a trust
-// store that a network scan met at an address, because a server that presents it uses it. A
-// redelivered older sighting has been moved on to a later run and changes nothing.
-func (s *Store) certificateSeenInUseTx(ctx context.Context, tx pgx.Tx, f DiscoveryFinding) error {
-	_, err := tx.Exec(ctx, `
-		UPDATE certificates c SET status = 'active'
-		 WHERE c.tenant_id = $1 AND c.fingerprint = lower($2::text)
-		   AND (c.status = '`+CertificateNotFound+`' OR c.status = '`+CertificateTrustAnchor+`' AND $4::text LIKE 'network%')
-		   AND EXISTS (SELECT 1 FROM discovery_findings df WHERE df.tenant_id = $1 AND df.kind = 'x509_certificate'
-		                  AND lower(df.fingerprint) = c.fingerprint AND df.run_id = $3::uuid)`,
-		f.TenantID, f.Fingerprint, f.RunID, f.Provenance)
-	if err != nil {
-		return fmt.Errorf("store: certificate seen in use: %w", err)
-	}
-	return nil
 }

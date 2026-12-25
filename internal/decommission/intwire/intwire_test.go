@@ -289,6 +289,14 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 	if err := json.Unmarshal(first, &firstReceipt); err != nil {
 		t.Fatalf("decode first retirement receipt: %v", err)
 	}
+	var told struct {
+		Count  int      `json:"outstanding_count"`
+		Names  []string `json:"outstanding_dependents"`
+		Notice string   `json:"notice"`
+	}
+	if err := json.Unmarshal(first, &told); err != nil || told.Count == 0 || len(told.Names) != told.Count || told.Notice == "" {
+		t.Fatalf("the answer does not say at once what still depends on the key: %s", first)
+	}
 	commandEvent, found, err := h.log.EventByID(h.ctx, firstReceipt.CommandEventID)
 	if err != nil || !found {
 		t.Fatalf("load frozen retirement command: found=%v err=%v", found, err)

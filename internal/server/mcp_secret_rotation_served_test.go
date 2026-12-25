@@ -121,17 +121,20 @@ func TestServedMCPRotationEvidence(t *testing.T) {
 	if next := call(reader, list, map[string]any{"query": map[string]string{"key": provider.role, "cursor": p.Next}}, 200); len(next.Findings) > 0 || !*next.Sufficient {
 		t.Fatal("repeated command")
 	}
+	// The provider's proof comes before the record of it, so wait for the record.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		h.srv.dispatchOnce(t.Context())
-		_, _, n := provider.snapshot()
-		if n > 0 {
+		if r := call(reader, get, lookup(cmd.ID), 200); len(r.Findings) == 1 && r.Findings[0].Attributes["credential_valid"] == "true" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("provider never verified")
+			t.Fatal("the rotation never recorded a valid credential")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	if _, _, n := provider.snapshot(); n == 0 {
+		t.Fatal("the provider never verified the new credential")
 	}
 	check := func(adoption string) {
 		t.Helper()
