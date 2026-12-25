@@ -1,3 +1,4 @@
+import { useLifetimeText } from "@/components/issuance/Lifetime";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Eye, Loader2, Share2 } from "lucide-react";
 import { ErrorState } from "@/components/StatePrimitives";
@@ -45,6 +46,7 @@ export default function SecretSharingWorkflow({
   linkToken?: string;
 }) {
   const { t, locale, timeZone } = useTranslation();
+  const lifetimeText = useLifetimeText();
   const [shareValueInput, setShareValueInput] = useState("");
   const [shareTTL, setShareTTL] = useState("300");
   const [sharePreview, setSharePreview] = useState<SharePreview | null>(null);
@@ -233,7 +235,7 @@ export default function SecretSharingWorkflow({
               <dl className="grid gap-2 text-sm sm:grid-cols-2">
                 <div>
                   <dt className="text-muted-foreground">{t("secrets.share.lifetime")}</dt>
-                  <dd className="font-medium">{t("secrets.share.lifetimeValue", { seconds: sharePreview.effective_ttl_seconds })}</dd>
+                  <dd className="font-medium">{lifetimeText(sharePreview.effective_ttl_seconds)}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">{t("secrets.share.permission")}</dt>

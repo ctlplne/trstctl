@@ -1,3 +1,4 @@
+import { useCan } from "@/components/rbac";
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
@@ -112,6 +113,7 @@ function outcomeTone(outcome: string): StatusTone {
 
 export function PQCPilots() {
   const { t } = useTranslation();
+  const canStart = useCan("discovery:write");
   const queryClient = useQueryClient();
   const pilots = useApiQuery(["pqc-pilots"], () => api.pqcPilots({ limit: 100 }));
   const [selectedID, setSelectedID] = useState<string | null>(null);
@@ -180,45 +182,47 @@ export function PQCPilots() {
         <p className="mt-1 text-sm text-muted-foreground">{t("posture.pqcPilot.description")}</p>
       </div>
 
-      <form className="grid gap-3 rounded-control border border-border p-3" onSubmit={startPilot}>
-        <h4 className="font-medium">{t("posture.pqcPilot.createHeading")}</h4>
-        <div className="grid gap-3 md:grid-cols-2">
-          <Field label={t("posture.pqcPilot.name")} error={createForm.formState.errors.name?.message} required>
-            {(control) => <Input {...control} {...createForm.register("name")} />}
+      {canStart ? (
+        <form className="grid gap-3 rounded-control border border-border p-3" onSubmit={startPilot}>
+          <h4 className="font-medium">{t("posture.pqcPilot.createHeading")}</h4>
+          <div className="grid gap-3 md:grid-cols-2">
+            <Field label={t("posture.pqcPilot.name")} error={createForm.formState.errors.name?.message} required>
+              {(control) => <Input {...control} {...createForm.register("name")} />}
+            </Field>
+            <Field
+              label={t("posture.pqcPilot.authority")}
+              description={t("posture.pqcPilot.authorityHelp")}
+              error={createForm.formState.errors.authorityId?.message}
+              required
+            >
+              {(control) => <Input {...control} {...createForm.register("authorityId")} />}
+            </Field>
+          </div>
+          <Field label={t("posture.pqcPilot.waves")} description={t("posture.pqcPilot.wavesHelp")} error={createForm.formState.errors.waves?.message} required>
+            {(control) => <Textarea {...control} {...createForm.register("waves")} className="min-h-40 font-mono text-xs" />}
           </Field>
-          <Field
-            label={t("posture.pqcPilot.authority")}
-            description={t("posture.pqcPilot.authorityHelp")}
-            error={createForm.formState.errors.authorityId?.message}
-            required
-          >
-            {(control) => <Input {...control} {...createForm.register("authorityId")} />}
-          </Field>
-        </div>
-        <Field label={t("posture.pqcPilot.waves")} description={t("posture.pqcPilot.wavesHelp")} error={createForm.formState.errors.waves?.message} required>
-          {(control) => <Textarea {...control} {...createForm.register("waves")} className="min-h-40 font-mono text-xs" />}
-        </Field>
-        <label className="flex items-start gap-2 text-sm font-medium">
-          <Checkbox className="mt-1" {...createForm.register("requireTraffic")} />
-          <span>
-            {t("posture.pqcPilot.requireTraffic")}
-            <span className="mt-1 block text-caption font-normal text-muted-foreground">{t("posture.pqcPilot.requireTrafficHelp")}</span>
-          </span>
-        </label>
-        {requireTraffic ? (
-          <Field
-            label={t("posture.pqcPilot.trafficWindow")}
-            description={t("posture.pqcPilot.trafficWindowHelp")}
-            error={createForm.formState.errors.trafficWindowMinutes?.message}
-          >
-            {(control) => <Input {...control} inputMode="numeric" {...createForm.register("trafficWindowMinutes")} />}
-          </Field>
-        ) : null}
-        {requireTraffic ? <p className="text-caption text-muted-foreground">{t("posture.pqcPilot.observedAddressesHelp")}</p> : null}
-        <Button type="submit" disabled={busy}>
-          {busy ? t("posture.pqcPilot.creating") : t("posture.pqcPilot.create")}
-        </Button>
-      </form>
+          <label className="flex items-start gap-2 text-sm font-medium">
+            <Checkbox className="mt-1" {...createForm.register("requireTraffic")} />
+            <span>
+              {t("posture.pqcPilot.requireTraffic")}
+              <span className="mt-1 block text-caption font-normal text-muted-foreground">{t("posture.pqcPilot.requireTrafficHelp")}</span>
+            </span>
+          </label>
+          {requireTraffic ? (
+            <Field
+              label={t("posture.pqcPilot.trafficWindow")}
+              description={t("posture.pqcPilot.trafficWindowHelp")}
+              error={createForm.formState.errors.trafficWindowMinutes?.message}
+            >
+              {(control) => <Input {...control} inputMode="numeric" {...createForm.register("trafficWindowMinutes")} />}
+            </Field>
+          ) : null}
+          {requireTraffic ? <p className="text-caption text-muted-foreground">{t("posture.pqcPilot.observedAddressesHelp")}</p> : null}
+          <Button type="submit" disabled={busy}>
+            {busy ? t("posture.pqcPilot.creating") : t("posture.pqcPilot.create")}
+          </Button>
+        </form>
+      ) : null}
 
       {operationError ? <ErrorState title={t("posture.pqcPilot.error")}>{operationError}</ErrorState> : null}
       {notice ? (

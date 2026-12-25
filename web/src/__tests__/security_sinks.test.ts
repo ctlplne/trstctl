@@ -110,7 +110,8 @@ describe("SPA security sinks (SURFACE-I01)", () => {
         !rel.includes("navPreferences") &&
         !rel.includes("journeyProgress") &&
         !rel.includes("onboardingState") &&
-        !rel.includes("warningsReminder")
+        !rel.includes("warningsReminder") &&
+        !rel.includes("pendingEndpointBindings")
       ) {
         offenders.push(`${rel}: uses localStorage outside approved metadata modules (auth state must live in an HttpOnly cookie, not web storage)`);
       }

@@ -376,7 +376,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 				plan.refuse(err.Error())
 			} else if err != nil {
 				return identityLifecyclePreviewResponse{}, err
-			} else {
+			} else if !a.keyMadeOnTheHost(ctx, tenantID, identity) {
 				plan.Warnings = append(plan.Warnings,
 					"No requester-generated CSR is attached. The deprecated compatibility path may generate a subject key inside the control plane.")
 			}
@@ -581,4 +581,18 @@ func issuingAuthorityFacts(raw json.RawMessage) (fact, warning string) {
 	default:
 		return "Issuing authority: " + source + ":" + id + " is pinned on this identity but is not a supported source; execution refuses rather than substituting a CA.", ""
 	}
+}
+
+// keyMadeOnTheHost reports whether the destination that this identity is bound to makes the key on the host
+// or the appliance and sends only a signing request, so that the control plane never holds the key.
+func (a *API) keyMadeOnTheHost(ctx context.Context, tenantID string, identity store.Identity) bool {
+	id := boundTargetID(identity)
+	if id == "" || a.store == nil {
+		return false
+	}
+	target, err := a.store.GetDeploymentTarget(ctx, tenantID, id)
+	if err != nil {
+		return false
+	}
+	return custody.TargetGeneratesKeyOnHost(target.Type, target.Config) || custody.TargetGeneratesKeyOnAppliance(target.Type, target.Config)
 }

@@ -4,6 +4,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { CredentialChip } from "@/components/CredentialChip";
 import { Num } from "@/components/typography";
 import { PageHeader } from "@/components/PageHeader";
+import { useCan } from "@/components/rbac";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -27,6 +28,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
+import { PendingEndpointRequests } from "@/pages/connectors/PendingEndpointRequests";
 import { HostDeliveryRecovery, failedHostCheck } from "@/pages/connectors/HostDeliveryRecovery";
 import { RecoveryResult } from "@/pages/connectors/RecoveryResult";
 import { EndpointContainment } from "@/pages/connectors/EndpointContainment";
@@ -69,6 +71,7 @@ function executorMessageKey(executor?: string): string | null {
 }
 
 export function Connectors() {
+  const canWriteDestinations = useCan("connectors:write");
   const deployAttempt = useRef<{ body: string; key: string } | null>(null);
   const { formatDateTime, timeZone, t } = useTranslation();
   const [catalog, setCatalog] = useState<ConnectorCatalogItem[] | null>(null);
@@ -562,9 +565,11 @@ export function Connectors() {
         description={t("connectors.design.answer")}
         technicalDetails={t("connectors.design.technicalDetails")}
         actions={
-          <Button type="button" onClick={() => setDestinationOpen(true)}>
-            {t("connectors.design.add")}
-          </Button>
+          canWriteDestinations ? (
+            <Button type="button" onClick={() => setDestinationOpen(true)}>
+              {t("connectors.design.add")}
+            </Button>
+          ) : undefined
         }
       />
 
@@ -603,6 +608,8 @@ export function Connectors() {
           )}
         </div>
       ) : null}
+
+      <PendingEndpointRequests onComplete={(binding) => refresh(binding.identity.id)} />
 
       <ConnectorDetails
         title={t("connectors.design.disclosure.destinations")}
@@ -690,12 +697,16 @@ export function Connectors() {
                             <td>{formatDateTime(target.created_at)}</td>
                             <td>
                               <div className="flex flex-wrap gap-2">
-                                <Button type="button" size="sm" variant="outline" onClick={() => openEdit(target)}>
-                                  {translateNow("source.edit.value1.b3cfc66057", { value1: target.name })}
-                                </Button>
-                                <Button type="button" size="sm" variant="destructive-outline" onClick={() => openDelete(target)}>
-                                  {translateNow("source.delete.value1.ff5250d441", { value1: target.name })}
-                                </Button>
+                                {canWriteDestinations ? (
+                                  <>
+                                    <Button type="button" size="sm" variant="outline" onClick={() => openEdit(target)}>
+                                      {translateNow("source.edit.value1.b3cfc66057", { value1: target.name })}
+                                    </Button>
+                                    <Button type="button" size="sm" variant="destructive-outline" onClick={() => openDelete(target)}>
+                                      {translateNow("source.delete.value1.ff5250d441", { value1: target.name })}
+                                    </Button>
+                                  </>
+                                ) : null}
                               </div>
                             </td>
                           </tr>

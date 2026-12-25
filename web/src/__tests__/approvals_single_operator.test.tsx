@@ -266,7 +266,11 @@ describe("single-operator approval in the approvals inbox", () => {
     apiMock.caCeremonies.mockResolvedValue([{ ceremony_id: "one" }]);
     renderAt("/approvals");
     expect(await screen.findByText(/2 more requests wait for an administrator/i)).toBeVisible();
+    // The summary counts the ceremony too: it never says that nothing waits while one does.
     expect(await screen.findByText(/1 key ceremony waits for an approval/i)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "1 key ceremony is waiting" })).toBeVisible();
+    expect(screen.queryByText("Nothing needs approval right now")).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 requests are waiting/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the key ceremonies" })).toHaveAttribute("href", "/ca-hierarchy?tab=lifecycle");
   });
 

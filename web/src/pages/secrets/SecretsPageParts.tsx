@@ -267,7 +267,11 @@ export type SecretApprovalQueueItem = {
   intentDigest: string;
   idempotencyKey: string;
   openedAt: string;
-  status: "pending" | "approved" | "completed";
+  /** The version the secret had when the change was asked for: a higher one shows that the change was written. */
+  versionAtRequest?: number;
+  status: "pending" | "approved" | "completed" | "closed";
+  /** Why a request that will never be carried out ended, in a sentence for the person who asked. */
+  ended?: string;
   approvals?: number;
   approver?: string;
   error?: string;
@@ -989,23 +993,35 @@ export function SecretApprovalQueue({
                     size="sm"
                     variant="outline"
                     aria-label={t("secrets.approvals.approveAction", { action: actionLabel, name: item.name })}
-                    disabled={approveBusy || retryBusy || item.status === "completed"}
+                    disabled={approveBusy || retryBusy || item.status === "completed" || item.status === "closed"}
                     onClick={() => onApprove(item)}
                   >
                     {approveBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
                     {t("secrets.approvals.approve")}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={approveBusy || retryBusy || !retryReady}
-                    aria-label={t("secrets.approvals.retryAction", { action: actionLabel, name: item.name })}
-                    onClick={() => onRetry(item)}
-                  >
-                    {retryBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <PlayCircle className="h-4 w-4" aria-hidden="true" />}
-                    {t("secrets.approvals.retry")}
-                  </Button>
+                  {item.action === "rotate" ? null : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={approveBusy || retryBusy || !retryReady}
+                      aria-label={t("secrets.approvals.retryAction", { action: actionLabel, name: item.name })}
+                      onClick={() => onRetry(item)}
+                    >
+                      {retryBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <PlayCircle className="h-4 w-4" aria-hidden="true" />}
+                      {t("secrets.approvals.retry")}
+                    </Button>
+                  )}
                 </div>
+                {item.ended ? (
+                  <p role="status" className="text-sm">
+                    {item.ended}
+                  </p>
+                ) : null}
+                {item.action === "rotate" && item.status !== "completed" && item.status !== "closed" ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {t("secrets.approvals.rotateWaits")}
+                  </p>
+                ) : null}
                 {item.error && <ErrorState title={t("secrets.approvals.errorTitle")}>{item.error}</ErrorState>}
               </article>
             );
@@ -1053,6 +1069,7 @@ export function secretApprovalActionLabel(action: SecretApprovalAction, t: Trans
 
 function secretApprovalStatusLabel(item: SecretApprovalQueueItem, t: Translate): string {
   if (item.status === "completed") return t("secrets.approvals.statusCompleted");
+  if (item.status === "closed") return t("secrets.approvals.statusClosed");
   if (item.status === "approved") {
     if (item.approver && item.approvals != null) return t("secrets.approvals.statusApprovedWithCount", { approver: item.approver, count: item.approvals });
     if (item.approver) return t("secrets.approvals.statusApprovedBy", { approver: item.approver });

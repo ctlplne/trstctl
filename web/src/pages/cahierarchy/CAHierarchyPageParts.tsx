@@ -115,6 +115,10 @@ export function caHorizonLabel(horizon: NonNullable<CAAuthority["horizon"]>): st
  * rather than being rendered as healthy — an unknown expiry is a real state. */
 export function CAHorizonBadge({ authority }: { authority: CAAuthority }) {
   const horizon = authority.horizon;
+  // A authority just created has its end but not yet its horizon: say the end, not that none is recorded.
+  if (!horizon && authority.not_after) {
+    return <StatusBadge value="planning" label={translateNow("caHierarchy.horizon.ends", { date: authority.not_after.slice(0, 10) })} tone="info" />;
+  }
   if (!horizon || horizon.expiry_unknown) {
     // A22: an unknown expiry is a warning the sweep has alerted on, not a quiet gap.
     return <StatusBadge value="unknown" label={translateNow("source.no.recorded.expiry.0511b89b6b")} tone="warning" />;

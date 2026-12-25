@@ -151,6 +151,9 @@ function ScopedApprovals({ scope }: { scope: string }) {
   // The issuance list holds the newest requests; the server counts every waiting one.
   const waitingIssuanceCount = canReadIssuance ? Math.max(issuanceRequests.data?.open ?? 0, waitingIssuance.length) : 0;
   const waitingCount = rows.length + waitingIssuanceCount + waitingProfiles.length;
+  // Key ceremonies are decided on the authority pages, but they wait for a decision too and the summary counts them.
+  const ceremonies = useApiQuery(["ca-ceremonies-pending"], () => api.caCeremonies("pending"), { enabled: canReadIssuance, retry: false });
+  const ceremonyCount = canReadIssuance ? (ceremonies.data?.length ?? 0) : 0;
   const reviewableRequest = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
@@ -483,7 +486,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
       {
         id: "grant",
         header: t("approvals.design.expires"),
-        cell: (row) => <span className="whitespace-nowrap">{formatDate(row.expires_at)}</span>,
+        cell: (row) => <span className="whitespace-nowrap">{formatDateTime(row.expires_at)}</span>,
       },
       {
         id: "evidence",
@@ -518,34 +521,44 @@ function ScopedApprovals({ scope }: { scope: string }) {
         ),
       },
     ],
-    [busyKey, formatDate, openReview, t, user, withdraw],
+    [busyKey, formatDateTime, openReview, t, user, withdraw],
   );
 
   const summaryTitle = summaryLoading
     ? t("approvals.design.checking")
     : visibleError
       ? t("approvals.design.unknown")
+      : waitingCount === 0 && ceremonyCount > 0
+        ? t("approvals.design.onlyCeremoniesTitle", { count: ceremonyCount })
+        : waitingCount === 0
+          ? t(signingProblems ? "request.signing.attention" : "approvals.design.emptyTitle")
+          : waitingCount === 1
+            ? t("approvals.design.oneWaitingTitle")
+            : t("approvals.design.manyWaitingTitle", { count: String(waitingCount) });
+  const requestsText = waitingCount === 1 ? t("approvals.design.oneWaiting") : t("approvals.design.manyWaiting", { count: String(waitingCount) });
+  const countText =
+    ceremonyCount === 0
+      ? requestsText
       : waitingCount === 0
-        ? t(signingProblems ? "request.signing.attention" : "approvals.design.emptyTitle")
-        : waitingCount === 1
-          ? t("approvals.design.oneWaitingTitle")
-          : t("approvals.design.manyWaitingTitle", { count: String(waitingCount) });
-  const countText = waitingCount === 1 ? t("approvals.design.oneWaiting") : t("approvals.design.manyWaiting", { count: String(waitingCount) });
+        ? t("approvals.design.ceremonies", { count: ceremonyCount })
+        : `${requestsText}. ${t("approvals.design.ceremonies", { count: ceremonyCount })}`;
   const reviewActionHelp = summaryLoading
     ? t("approvals.design.reviewChecking")
     : visibleError
       ? t("approvals.design.reviewUnknown")
-      : waitingCount === 0
-        ? t("approvals.design.reviewEmpty")
-        : ownOnly
-          ? t(profileWriteNeeded ? "approvals.profile.permissionNeeded" : "approvals.design.reviewOwn")
-          : !reviewableRequest && reviewableIssuance && !canApproveIssuance
-            ? t("approvals.issuance.readOnly")
-            : !reviewableRequest && reviewableIssuance && reviewableIssuance === ownIssuance
-              ? t("approvals.issuance.soleOperatorHelp")
-              : reviewableProfile && !reviewableRequest && !reviewableIssuance
-                ? t("approvals.profile.reviewActionHelp")
-                : t("approvals.design.reviewHelp");
+      : waitingCount === 0 && ceremonyCount > 0
+        ? t("approvals.design.reviewCeremonies")
+        : waitingCount === 0
+          ? t("approvals.design.reviewEmpty")
+          : ownOnly
+            ? t(profileWriteNeeded ? "approvals.profile.permissionNeeded" : "approvals.design.reviewOwn")
+            : !reviewableRequest && reviewableIssuance && !canApproveIssuance
+              ? t("approvals.issuance.readOnly")
+              : !reviewableRequest && reviewableIssuance && reviewableIssuance === ownIssuance
+                ? t("approvals.issuance.soleOperatorHelp")
+                : reviewableProfile && !reviewableRequest && !reviewableIssuance
+                  ? t("approvals.profile.reviewActionHelp")
+                  : t("approvals.design.reviewHelp");
 
   return (
     <section aria-labelledby="approvals-heading" className="space-y-4">
@@ -615,7 +628,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
                   <div>
                     <span className="font-medium">{request.profile_name}</span>
                     <p className="text-caption text-muted-foreground">
-                      {request.requester} · {formatDate(request.expires_at)}
+                      {request.requester} · {formatDateTime(request.expires_at)}
                     </p>
                   </div>
                   <Button type="button" variant="outline" onClick={() => setSelectedProfile(request)}>
@@ -942,7 +955,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
             <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
               <ReviewFact label={t("approvals.design.requester")} value={selectedProfile.requester} />
               <ReviewFact label={t("approvals.design.approvalProgress")} value={`${selectedProfile.approvals.length}/${selectedProfile.required_approvals}`} />
-              <ReviewFact label={t("approvals.design.expires")} value={formatDate(selectedProfile.expires_at)} />
+              <ReviewFact label={t("approvals.design.expires")} value={formatDateTime(selectedProfile.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedProfile.id} mono />
               <ReviewFact label={t("approvals.profile.specDigest")} value={selectedProfile.spec_sha256} mono className="sm:col-span-2" />
               {selectedProfile.expected_active_version ? (
@@ -1125,7 +1138,7 @@ function ApprovalDetails({ title, open, onToggle, children }: { title: string; o
 }
 
 function GenericRequestSummary({ row, detailed = false }: { row: ApprovalQueueRow; detailed?: boolean }) {
-  const { formatDate, t } = useTranslation();
+  const { formatDateTime, t } = useTranslation();
   return (
     <section aria-label={t("approvals.design.nextRequest")} className="grid gap-3 rounded-control border border-border bg-muted/20 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1148,7 +1161,15 @@ function GenericRequestSummary({ row, detailed = false }: { row: ApprovalQueueRo
           </Link>
         </p>
       ) : null}
-      {!detailed ? <p className="text-caption text-muted-foreground">{t("approvals.design.expiresOn", { date: formatDate(row.expires_at) })}</p> : null}
+      {row.resource_kind === "identity" && row.own_request ? (
+        <p className="text-sm text-muted-foreground">
+          {t("approvals.design.identityFinish")}{" "}
+          <Link className="text-brand-accent underline" to="/connectors">
+            {t("approvals.design.identityFinishOpen")}
+          </Link>
+        </p>
+      ) : null}
+      {!detailed ? <p className="text-caption text-muted-foreground">{t("approvals.design.expiresOn", { date: formatDateTime(row.expires_at) })}</p> : null}
     </section>
   );
 }
@@ -1275,7 +1296,6 @@ function WaitingElsewhere({ canReview, canReadCeremonies }: { canReview: boolean
       {hidden > 0 ? <li>{t("approvals.design.forAdministrators", { count: hidden })}</li> : null}
       {waiting > 0 ? (
         <li>
-          {t("approvals.design.ceremonies", { count: waiting })}{" "}
           <Link className="text-brand-accent underline" to="/ca-hierarchy?tab=lifecycle">
             {t("approvals.design.openCeremonies")}
           </Link>

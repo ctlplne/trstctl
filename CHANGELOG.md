@@ -27,6 +27,15 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   application-secret mutation fences: … canonical application-secret event envelope differs`. The
   second request now gets the result of the first. An installation that already has such a record
   starts with this version and puts it aside.
+- The console no longer loses a request that waits for another person. A request for a site
+  survives a reload and is finished with one press once it is approved, on the computer where it
+  was made; an open page finishes it by itself. A secret rotation says that it waits, shows the
+  new version when it is written, and says so when the request is denied or runs out.
+- The console starts the key ceremony of an intermediate authority from its own dialog, and
+  ceremonies are named by what they are for. A reader no longer sees buttons that the server would
+  refuse. Adding a person asks how the person signs in. An access key is made from a list of
+  scopes with their meaning. The page says so when the server does not answer, and the request
+  that asked for a fresh sign-in is sent again after it.
 
 ### Before you upgrade
 

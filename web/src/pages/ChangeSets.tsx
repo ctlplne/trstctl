@@ -1,3 +1,4 @@
+import { useCan } from "@/components/rbac";
 import { useEffect, useMemo, useState } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { Button } from "@/components/ui/button";
@@ -6,7 +7,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ErrorState } from "@/components/StatePrimitives";
+import { ErrorState, PermissionDeniedState } from "@/components/StatePrimitives";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError } from "@/lib/apiTransport";
 import { api, type ChangeApplication, type ChangePlan, type ChangeSet } from "@/lib/api";
@@ -125,6 +126,7 @@ type Reviewed = { set: ChangeSet; plan: ChangePlan; fingerprint: string };
 
 export function ChangeSets() {
   const { t } = useTranslation();
+  const canChange = useCan("changes:write");
   const form = useForm<ChangeSetForm>({ defaultValues: changeSetTemplates.onboard });
   const owners = useFieldArray({ control: form.control, name: "owners" });
   const profiles = useFieldArray({ control: form.control, name: "profiles" });
@@ -226,12 +228,24 @@ export function ChangeSets() {
     }
   };
 
+  const header = (
+    <header className="space-y-2">
+      <h1 className="text-2xl font-semibold">{t("changes.page.title")}</h1>
+      <p className="text-muted-foreground max-w-3xl">{t("changes.page.intro")}</p>
+    </header>
+  );
+  if (!canChange) {
+    return (
+      <div className="space-y-6">
+        {header}
+        <PermissionDeniedState>{t("changes.readOnly")}</PermissionDeniedState>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">{t("changes.page.title")}</h1>
-        <p className="text-muted-foreground max-w-3xl">{t("changes.page.intro")}</p>
-      </header>
+      {header}
 
       <Card>
         <CardContent className="space-y-4 pt-6">

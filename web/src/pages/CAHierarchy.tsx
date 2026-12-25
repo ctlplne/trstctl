@@ -190,6 +190,7 @@ export function CAHierarchy() {
   const [ceremonyBusy, setCeremonyBusy] = useState(false);
   const [ceremonyError, setCeremonyError] = useState<string | null>(null);
   const canWriteCeremonies = hasPermission(user, "issuers:write");
+  const canWriteAuthorities = useCan("issuers:write");
   const ownsCeremony = isSignedInPerson(ceremony?.opener, user);
   const singleOperatorOn = useSingleOperatorMode(canWriteCeremonies && ownsCeremony, { kind: "ca_ceremonies" });
   // A new ceremony asks one approval of the tenant's only operator in
@@ -239,12 +240,14 @@ export function CAHierarchy() {
   const [authorityDetail, setAuthorityDetail] = useState<CAAuthority | null>(null);
   const [createAuthorityKind, setCreateAuthorityKind] = useState<"root" | "intermediate" | null>(null);
   const [startedRootCeremonyID, setStartedRootCeremonyID] = useState("");
-  // A root ceremony that has its approvals and waits for its authority, also after the page was opened again.
+  const [startedIntermediateCeremony, setStartedIntermediateCeremony] = useState<{ id: string; parentID: string } | null>(null);
+  // A ceremony that has its approvals and waits for its authority, also after the page was opened again.
   const pendingCeremonies = useApiQuery(["ca-ceremonies-pending", "for-root"], () => api.caCeremonies("pending"), {
-    enabled: createAuthorityKind === "root" && canWriteCeremonies,
+    enabled: createAuthorityKind !== null && canWriteCeremonies,
     retry: false,
   });
-  const approvedRootCeremony = (pendingCeremonies.data ?? []).find((item) => item.purpose.startsWith("root:") && item.approvals >= item.threshold);
+  const approvedCeremonies = (pendingCeremonies.data ?? []).filter((item) => item.approvals >= item.threshold);
+  const approvedRootCeremony = approvedCeremonies.find((item) => item.purpose.startsWith("root:"));
   const [leafTarget, setLeafTarget] = useState<CAAuthority | null>(null);
   const [signTarget, setSignTarget] = useState<CAAuthority | null>(null);
   const [standingTarget, setStandingTarget] = useState<CAAuthority | null>(null);
@@ -353,7 +356,7 @@ export function CAHierarchy() {
     toast({
       kind: "success",
       title: authority.kind === "root" ? "Root CA created" : "Intermediate CA created",
-      description: `${authority.common_name} (serial ${shortSerial(certificateSerial(authority.serial))})`,
+      description: `${authority.common_name} (serial ${shortSerial(certificateSerial(authority.serial))}). ${t("caHierarchy.created.next")}`,
     });
     void refreshAuthorities();
   }
@@ -403,6 +406,20 @@ export function CAHierarchy() {
         setCeremony(next);
         setStartedRootCeremonyID(next.id);
         toast({ kind: "success", title: t("caHierarchy.createDialog.started"), description: next.id });
+      },
+      (message) => setCeremonyError(message || null),
+      setCeremonyBusy,
+    );
+  }
+
+  async function startIntermediateCeremony(spec: NonNullable<CACeremonyStartRequest["spec"]>, parentID: string) {
+    setCreateAuthorityKind(null);
+    await openCeremonyReview(
+      { operation: "create_intermediate", threshold: ceremonyApprovals, parent_id: parentID, spec },
+      (next) => {
+        setCeremony(next);
+        setStartedIntermediateCeremony({ id: next.id, parentID });
+        toast({ kind: "success", title: t("caHierarchy.createDialog.startedIntermediate"), description: next.id });
       },
       (message) => setCeremonyError(message || null),
       setCeremonyBusy,
@@ -821,10 +838,12 @@ export function CAHierarchy() {
         description="See who signs each certificate and whether every link in the trust chain is healthy. Sensitive key actions require multiple people, so one admin cannot change trust alone."
         technicalDetails="Exact evidence includes root and intermediate lineage, fingerprints and serial numbers, signer custody, ceremony quorum, authority state, retirement and rollover, trust distribution, and immutable audit events."
         actions={
-          <Button type="button" onClick={() => selectTab("authorities")}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("caHierarchy.action.addAuthority")}
-          </Button>
+          canWriteAuthorities ? (
+            <Button type="button" onClick={() => selectTab("authorities")}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("caHierarchy.action.addAuthority")}
+            </Button>
+          ) : undefined
         }
       />
       <RevocationGapNotice />
@@ -899,16 +918,18 @@ export function CAHierarchy() {
       </div>
 
       <div {...tabPanelProps("ca", "authorities")} className={tab === "authorities" ? "grid gap-6" : "hidden"}>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("root")}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("parity.createRootCa_94fb33")}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("intermediate")}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("parity.createIntermediateCa_829ab7")}
-          </Button>
-        </div>
+        {canWriteAuthorities ? (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("root")}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("parity.createRootCa_94fb33")}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("intermediate")}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("parity.createIntermediateCa_829ab7")}
+            </Button>
+          </div>
+        ) : null}
         <IssuerCatalog onConfigure={(type) => setIssuerDialogType(type)} />
       </div>
 
@@ -1122,7 +1143,14 @@ export function CAHierarchy() {
         <CreateAuthorityDialog
           kind={createAuthorityKind}
           initialCeremonyID={createAuthorityKind === "root" ? startedRootCeremonyID || (approvedRootCeremony?.id ?? "") : ""}
-          onStartCeremony={(spec) => void startRootCeremony(spec)}
+          intermediateCeremonies={[
+            ...(startedIntermediateCeremony ? [startedIntermediateCeremony] : []),
+            ...approvedCeremonies.flatMap((item) => {
+              const parentID = /^intermediate:([^:]+):/.exec(item.purpose)?.[1];
+              return parentID ? [{ id: item.id, parentID }] : [];
+            }),
+          ]}
+          onStartCeremony={(spec, parentID) => void (createAuthorityKind === "root" ? startRootCeremony(spec) : startIntermediateCeremony(spec, parentID))}
           parents={activeAuthorityParents}
           parentsLoading={loading}
           onClose={() => setCreateAuthorityKind(null)}
@@ -1910,6 +1938,7 @@ function CreateAuthorityDialog({
   initialCeremonyID,
   onClose,
   onCreated,
+  intermediateCeremonies,
   onStartCeremony,
   parents,
   parentsLoading,
@@ -1917,12 +1946,14 @@ function CreateAuthorityDialog({
   kind: "root" | "intermediate";
   /** The ceremony the person started from this dialog, so that its ID is already filled in. */
   initialCeremonyID: string;
+  /** Ceremonies for an intermediate, by the parent that they were made for. */
+  intermediateCeremonies: { id: string; parentID: string }[];
   parents: CAAuthority[];
   parentsLoading: boolean;
   onClose: () => void;
   onCreated: (authority: CAAuthority) => void;
-  /** Starts a root ceremony with this spec; the page shows it for approval. */
-  onStartCeremony: (spec: NonNullable<CACeremonyStartRequest["spec"]>) => void;
+  /** Starts a ceremony for this spec (and parent, for an intermediate); the page shows it for approval. */
+  onStartCeremony: (spec: NonNullable<CACeremonyStartRequest["spec"]>, parentID: string) => void;
 }) {
   const { t } = useTranslation();
   const isRoot = kind === "root";
@@ -1930,6 +1961,9 @@ function CreateAuthorityDialog({
   // The ceremony may become known after the dialog opened, and what the person typed stays.
   useEffect(() => setCeremonyID((typed) => typed || initialCeremonyID), [initialCeremonyID]);
   const [parentID, setParentID] = useState("");
+  // The ceremony of the chosen parent fills in unless the person typed one.
+  const ceremonyOfParent = isRoot ? undefined : intermediateCeremonies.find((item) => item.parentID === parentID)?.id;
+  useEffect(() => setCeremonyID((typed) => typed || (ceremonyOfParent ?? "")), [ceremonyOfParent]);
   const [specJSON, setSpecJSON] = useState(() => JSON.stringify(isRoot ? rootCeremonyRequest.spec : managedIntermediateDefaultSpec, null, 2));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1942,7 +1976,11 @@ function CreateAuthorityDialog({
       setError(spec);
       return;
     }
-    onStartCeremony(spec);
+    if (!isRoot && parentID === "") {
+      setError(t("caHierarchy.createDialog.chooseParentFirst"));
+      return;
+    }
+    onStartCeremony(spec, parentID);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -2009,14 +2047,12 @@ function CreateAuthorityDialog({
             className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
           />
           <span className="text-caption font-normal text-muted-foreground">{t("parity.quorumApprovedCeremonyId_df8e12")}</span>
-          {isRoot ? (
-            <span className="text-caption font-normal text-muted-foreground">
-              {t("caHierarchy.createDialog.noCeremony")}{" "}
-              <button type="button" className="text-brand-accent underline" onClick={startCeremony}>
-                {t("caHierarchy.createDialog.startCeremony")}
-              </button>
-            </span>
-          ) : null}
+          <span className="text-caption font-normal text-muted-foreground">
+            {t(isRoot ? "caHierarchy.createDialog.noCeremony" : "caHierarchy.createDialog.noCeremonyIntermediate")}{" "}
+            <button type="button" className="text-brand-accent underline" onClick={startCeremony}>
+              {t("caHierarchy.createDialog.startCeremony")}
+            </button>
+          </span>
         </label>
         {!isRoot && (
           <>

@@ -241,7 +241,13 @@ export function SecretProjectsWorkflow() {
           {projects.map((project) => (
             <li key={project.slug} className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border p-3 text-sm">
               <span>
-                <strong>{project.name || project.slug}</strong> <span className="font-mono text-xs text-muted-foreground">{project.slug}</span>
+                <strong>{project.name || project.slug}</strong>
+                {project.name && project.name.toLowerCase() !== project.slug.toLowerCase() ? (
+                  <>
+                    {" "}
+                    <span className="font-mono text-xs text-muted-foreground">{project.slug}</span>
+                  </>
+                ) : null}
               </span>
               <span className={project.owner === "unknown" ? "font-semibold text-risk-high" : "text-muted-foreground"}>{ownerLabel(project.owner)}</span>
               <Button type="button" variant="outline" onClick={() => void open(project.slug)}>

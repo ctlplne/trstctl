@@ -3,6 +3,7 @@ import { KeyRound, Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "luci
 import { Link, useSearchParams } from "react-router-dom";
 import { AgentHeldJobs } from "@/pages/agents/AgentHeldJobs";
 import { hasPermission } from "@/lib/access";
+import { useCan } from "@/components/rbac";
 import { useAuth } from "@/auth/AuthProvider";
 import { AgentRollout } from "./AgentRollout";
 import { CredentialChip } from "@/components/CredentialChip";
@@ -124,6 +125,7 @@ export function Agents() {
 
 function ScopedAgents() {
   const { user } = useAuth();
+  const canEnroll = useCan("agents:write");
   const { t, formatDateTime: formatAgentTime, formatDate: formatAgentDate, formatNumber } = useTranslation();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [fleetQuery, setFleetQuery] = useState("");
@@ -520,9 +522,11 @@ function ScopedAgents() {
         description={t("agents.design.answer")}
         technicalDetails={t("agents.design.technicalDetails")}
         actions={
-          <Button type="button" onClick={() => setEnrollmentOpen(true)}>
-            {t("agents.design.add")}
-          </Button>
+          canEnroll ? (
+            <Button type="button" onClick={() => setEnrollmentOpen(true)}>
+              {t("agents.design.add")}
+            </Button>
+          ) : undefined
         }
       />
       {loading ? (

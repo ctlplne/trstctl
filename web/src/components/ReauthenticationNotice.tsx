@@ -29,6 +29,7 @@ export function reportReauthenticated() {
 export function ReauthenticationNotice({ maxAgeSeconds, onSignedIn }: { maxAgeSeconds: number; onSignedIn?: () => void }) {
   const { t } = useTranslation();
   const [blocked, setBlocked] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const reported = useRef(false);
   useEffect(() => {
@@ -55,7 +56,9 @@ export function ReauthenticationNotice({ maxAgeSeconds, onSignedIn }: { maxAgeSe
   const minutes = Math.max(1, Math.round(maxAgeSeconds / 60));
   return (
     <div role="status" className="grid gap-2 rounded-control border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-sm">
-      <p>{signedIn ? t("auth.reauth.signedIn") : t("auth.reauth.required", { minutes })}</p>
+      <p>{signedIn ? t(onSignedIn ? "auth.reauth.signedInContinues" : "auth.reauth.signedIn") : t("auth.reauth.required", { minutes })}</p>
+      {!signedIn && !opened ? <p>{t("auth.reauth.staysTyped")}</p> : null}
+      {opened && !signedIn && !blocked ? <p>{t(onSignedIn ? "auth.reauth.waiting" : "auth.reauth.waitingManual")}</p> : null}
       {!signedIn ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -63,7 +66,9 @@ export function ReauthenticationNotice({ maxAgeSeconds, onSignedIn }: { maxAgeSe
             size="sm"
             onClick={() => {
               reported.current = false;
-              setBlocked(window.open(REAUTH_PATH, REAUTH_WINDOW, "popup,width=520,height=720") === null);
+              const refused = window.open(REAUTH_PATH, REAUTH_WINDOW, "popup,width=520,height=720") === null;
+              setBlocked(refused);
+              setOpened(!refused);
             }}
           >
             {t("auth.reauth.action")}

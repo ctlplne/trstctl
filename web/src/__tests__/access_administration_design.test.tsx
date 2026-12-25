@@ -30,7 +30,9 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
-const { authFixture } = vi.hoisted(() => ({ authFixture: { subject: "", readSessions: false, grants: undefined as string[] | undefined } }));
+const { authFixture } = vi.hoisted(() => ({
+  authFixture: { subject: "", readSessions: false, grants: undefined as string[] | undefined, invite: false, provider: false },
+}));
 vi.mock("@/auth/AuthProvider", async (original) => {
   const actual = await original<typeof import("@/auth/AuthProvider")>();
   return {
@@ -41,9 +43,11 @@ vi.mock("@/auth/AuthProvider", async (original) => {
         ? {
             ...state,
             loading: false,
+            oidcAvailable: authFixture.provider,
             user: {
               subject: authFixture.subject,
               tenant_id: "tenant-a",
+              can_invite_administrator: authFixture.invite,
               permissions: authFixture.grants ?? (authFixture.readSessions ? ["access:write", "access:read"] : ["access:write"]),
             },
           }
@@ -923,6 +927,42 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(apiMock.upsertMember).not.toHaveBeenCalled();
   });
 
+  it("asks how the person signs in when there is an identity provider, and goes straight to the invitation when there is none", async () => {
+    useMemberEditorFixture();
+    authFixture.grants = ["*"];
+    authFixture.invite = true;
+    apiMock.accessRoles.mockResolvedValue({ items: [{ name: "operator", permissions: ["access:read"] }] });
+    apiMock.members.mockResolvedValue({ items: [] });
+    const user = userEvent.setup();
+    authFixture.provider = false;
+    const first = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add person" }));
+    expect(await screen.findByLabelText("New local user name")).toBeInTheDocument();
+    expect(screen.queryByText("How does this person sign in?")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Invite a local user" })).not.toBeInTheDocument();
+    first.unmount();
+
+    authFixture.provider = true;
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add person" }));
+    expect(await screen.findByText("How does this person sign in?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /With a passphrase kept here/ }));
+    await user.type(await screen.findByLabelText("New local user name"), "sam");
+    // The link is shown once: a stray Escape does not take it away, the form's own button does.
+    const answer = { invitation_id: "i-1", code: "one-time", username: "sam", role: "viewer" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(answer), { status: 201, headers: { "Content-Type": "application/json" } })));
+    await user.selectOptions(screen.getByLabelText(/^Initial role/), "viewer");
+    await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+    expect(await screen.findByText("Private invitation link")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("Private invitation link")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Private invitation link")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+    authFixture.invite = false;
+    authFixture.provider = false;
+  });
+
   it("never selects the first listed role as a fallback when operator is absent", async () => {
     useMemberEditorFixture();
     authFixture.grants = ["*"];
@@ -1400,6 +1440,33 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const row = within(screen.getByText("token-1").closest("tr") as HTMLTableRowElement);
     expect(row.getByText("Awaiting confirmation")).toBeInTheDocument();
     expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
+  it("offers the scopes that exist with their meaning, and refuses one that does not", async () => {
+    authFixture.subject = member.subject;
+    authFixture.grants = ["access:write", "access:read", "certs:read"];
+    apiMock.accessRoles.mockResolvedValue({
+      items: [
+        { name: "viewer", permissions: ["access:read", "certs:read"] },
+        { name: "operator", permissions: ["access:read", "access:write", "certs:read", "certs:issue"] },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Create access key" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Create access key" }));
+    // Only what this person holds is offered, each with what it lets the holder do.
+    expect(dialog.getByText("See certificates")).toBeInTheDocument();
+    expect(dialog.queryByText("Approve and issue certificates")).not.toBeInTheDocument();
+    await user.type(dialog.getByRole("textbox", { name: "Search scopes" }), "certificates");
+    expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
+    await user.click(dialog.getByRole("checkbox"));
+    expect(dialog.getByRole("textbox", { name: /^Scopes/ })).toHaveValue("access:read, certs:read");
+    await user.type(dialog.getByRole("textbox", { name: /^Scopes/ }), ", approvals:read");
+    expect(dialog.getByRole("alert")).toHaveTextContent("approvals:read is not a scope that exists");
+    expect(dialog.getByRole("button", { name: "Create access key" })).toBeDisabled();
   });
 
   it("keeps reveal-once access-key creation behind the sessions detail layer", async () => {

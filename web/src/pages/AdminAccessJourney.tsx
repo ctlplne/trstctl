@@ -10,6 +10,8 @@ import { z } from "zod";
 import { ChevronDown, History, KeyRound, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, UserMinus, Users } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { AdministratorInvitation } from "@/components/AdministratorInvitation";
+import { AccessScopePicker } from "@/components/AccessScopePicker";
+import { existingScopes, giveableScopes, sortTypedScopes } from "@/lib/accessScopes";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
@@ -170,7 +172,7 @@ function validMemberPage(rows: Member[], tenant: string | undefined, previous: M
 }
 
 function AccessWorkspace() {
-  const { user } = useAuth();
+  const { user, oidcAvailable, samlAvailable, ldapAvailable, kerberosAvailable, ntlmAvailable } = useAuth();
   const queryClient = useQueryClient();
   const memberKey = useRetryKey();
   const tokenKey = useRetryKey();
@@ -228,6 +230,10 @@ function AccessWorkspace() {
   const [pamLoadingMore, setPAMLoadingMore] = useState(false);
 
   const [addPersonOpen, setAddPersonOpen] = useState(false);
+  // How the new person signs in comes first: with a passphrase kept here (an invitation) or through the identity provider.
+  const [addPersonWay, setAddPersonWay] = useState<"ask" | "invite" | null>(null);
+  // The private link is shown once: only the form's own button closes it, not a stray Escape.
+  const [inviteShown, setInviteShown] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [memberTokens, setMemberTokens] = useState<APIToken[]>([]);
   const memberTokensEpoch = useRef(0);
@@ -391,6 +397,17 @@ function AccessWorkspace() {
   if (grants.has("secrets:read")) grants.add("decoys:read");
   if (grants.has("secrets:write")) grants.add("decoys:write");
   const unrestricted = grants.has("*");
+  // The scopes that exist are those that roles carry; the person may give the ones they hold.
+  const offeredScopes = useMemo(() => existingScopes(roleRows), [roleRows]);
+  const giveableTypes = useMemo(
+    () => giveableScopes(offeredScopes, (scope) => unrestricted || grants.has(scope)),
+    // grants is rebuilt every render from membershipPermissions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [offeredScopes, unrestricted, membershipPermissions],
+  );
+  const typedScopes = csvList(tokenScopes);
+  const { unknown: unknownTyped, notHeld: notHeldTyped } =
+    offeredScopes.length > 0 ? sortTypedScopes(typedScopes, offeredScopes, giveableTypes) : { unknown: [], notHeld: [] };
   const canManageMembers = unrestricted || (grants.has("access:write") && grants.has("access:role.assign"));
   const assignableRoles = roleRows.filter((role) => unrestricted || role.permissions.every((permission) => grants.has(permission)));
   const assignableNames = new Set(assignableRoles.map((role) => role.name));
@@ -684,6 +701,13 @@ function AccessWorkspace() {
     setMemberFormError(null);
   }
 
+  const providerSignIn = oidcAvailable || samlAvailable || ldapAvailable || kerberosAvailable || ntlmAvailable;
+  const canInvite = Boolean(user?.can_invite_administrator);
+  function startAddPerson() {
+    if (!canInvite) openAddPersonDialog();
+    else setAddPersonWay(providerSignIn ? "ask" : "invite");
+  }
+
   function openAddPersonDialog() {
     setEditingMember(null);
     setMemberSubject("");
@@ -951,7 +975,7 @@ function AccessWorkspace() {
             </p>
           </div>
           {canManageMembers ? (
-            <Button ref={addPersonTriggerRef} type="button" onClick={openAddPersonDialog} disabled={checkingMembership}>
+            <Button ref={addPersonTriggerRef} type="button" onClick={startAddPerson} disabled={checkingMembership}>
               <Plus className="h-4 w-4" aria-hidden="true" />
               {t("admin.access.addPerson")}
             </Button>
@@ -1009,7 +1033,6 @@ function AccessWorkspace() {
       </section>
 
       <div className="grid gap-3">
-        {user?.can_invite_administrator && <AdministratorInvitation />}
         <AccessDisclosure
           title={t("admin.access.ssoSummary")}
           description={t(canManageMembers ? "admin.access.ssoBody" : "admin.access.ssoReadOnly")}
@@ -1488,6 +1511,77 @@ function AccessWorkspace() {
           }}
         />
       ) : null}
+      {addPersonWay === "ask" ? (
+        <Dialog
+          open
+          onClose={() => setAddPersonWay(null)}
+          titleId="add-person-way-heading"
+          returnFocusRef={addPersonTriggerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          overlayClassName="absolute inset-0 bg-black/55"
+          panelClassName="relative max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-panel border border-border bg-card shadow-elevation2"
+        >
+          <header className="border-b border-border px-5 py-4">
+            <h2 id="add-person-way-heading" className="text-title font-semibold">
+              {t("admin.access.addPerson")}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t("admin.access.wayQuestion")}</p>
+          </header>
+          <div className="grid gap-3 p-5">
+            <Button type="button" variant="outline" className="h-auto justify-start whitespace-normal py-3 text-left" onClick={() => setAddPersonWay("invite")}>
+              <span className="grid gap-1">
+                <span className="font-medium">{t("admin.access.wayInvite")}</span>
+                <span className="text-xs font-normal text-muted-foreground">{t("admin.access.wayInviteHelp")}</span>
+              </span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto justify-start whitespace-normal py-3 text-left"
+              onClick={() => {
+                setAddPersonWay(null);
+                openAddPersonDialog();
+              }}
+            >
+              <span className="grid gap-1">
+                <span className="font-medium">{t("admin.access.wayProvider")}</span>
+                <span className="text-xs font-normal text-muted-foreground">{t("admin.access.wayProviderHelp")}</span>
+              </span>
+            </Button>
+          </div>
+        </Dialog>
+      ) : null}
+      {addPersonWay === "invite" ? (
+        <Dialog
+          open
+          onClose={() => {
+            if (!inviteShown) setAddPersonWay(null);
+          }}
+          closeOnBackdropClick={false}
+          titleId="invite-person-heading"
+          returnFocusRef={addPersonTriggerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          overlayClassName="absolute inset-0 bg-black/55"
+          panelClassName="relative max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-panel border border-border bg-card shadow-elevation2"
+        >
+          <header className="border-b border-border px-5 py-4">
+            <h2 id="invite-person-heading" className="text-title font-semibold">
+              {t("admin.access.addPerson")}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t("admin.access.wayInviteHelp")}</p>
+          </header>
+          <div className="p-5">
+            <AdministratorInvitation
+              open
+              onIssued={() => setInviteShown(true)}
+              onClose={() => {
+                setInviteShown(false);
+                setAddPersonWay(null);
+              }}
+            />
+          </div>
+        </Dialog>
+      ) : null}
       {canManageMembers && addPersonOpen ? (
         <Dialog
           open
@@ -1673,12 +1767,25 @@ function AccessWorkspace() {
               >
                 <Input value={tokenScopes} onChange={(event) => setTokenScopes(event.target.value)} required />
               </FormField>
+              {offeredScopes.length > 0 ? (
+                <AccessScopePicker typed={csvList(tokenScopes)} onChange={(scopes) => setTokenScopes(scopes.join(", "))} giveable={giveableTypes} />
+              ) : null}
+              {unknownTyped.length > 0 ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("admin.access.scopePicker.unknown", { scopes: unknownTyped.join(", ") })}
+                </p>
+              ) : null}
+              {notHeldTyped.length > 0 ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("admin.access.scopePicker.cannot", { scopes: notHeldTyped.join(", ") })}
+                </p>
+              ) : null}
               <p className="text-sm text-muted-foreground">{t("admin.access.keyForOthers")}</p>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="ghost" onClick={closeAccessKeyDialog}>
                   {translateNow("source.cancel.19766ed6cc")}
                 </Button>
-                <Button type="submit" disabled={busy || !tokenSubject.trim()}>
+                <Button type="submit" disabled={busy || !tokenSubject.trim() || unknownTyped.length > 0}>
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <KeyRound className="h-4 w-4" aria-hidden="true" />}
                   {t("admin.access.createAccessKey")}
                 </Button>

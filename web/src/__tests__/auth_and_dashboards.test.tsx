@@ -697,8 +697,8 @@ describe("auth + dashboards", () => {
     // gate settles — awaiting the CTA is the settle point.
     expect(await within(dash).findByText(/Welcome to trstctl/)).toBeInTheDocument();
     expect(within(dash).getByRole("link", { name: /Set up trstctl/ })).toBeInTheDocument();
-    expect(within(dash).getByText(/seven-screen guide/i)).toHaveTextContent(/about ten minutes/i);
-    expect(within(dash).getByText(/seven-screen guide/i)).toHaveTextContent(/optional integration and agent steps/i);
+    expect(within(dash).getByText(/8-step guide/i)).toHaveTextContent(/about ten minutes/i);
+    expect(within(dash).getByText(/8-step guide/i)).toHaveTextContent(/optional integration and agent steps/i);
     const remaining = within(dash).getByRole("region", { name: "Remaining setup" });
     expect(within(remaining).getByText("Confirm the control-plane key backup.")).toBeInTheDocument();
     expect(within(remaining).getByText(/first heartbeat/i)).toBeInTheDocument();

@@ -6,12 +6,13 @@ import { forgetFragment, keepFragment, keptFragment, withLostMark, withoutLostMa
 import { hasShareToken } from "@/pages/secrets/shareLink";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { ToastProvider } from "@/components/ToastProvider";
-import { IntlProvider, useTranslation } from "@/i18n/I18nProvider";
+import { IntlProvider } from "@/i18n/I18nProvider";
 import { isSupportedLocale } from "@/i18n/messages";
 // Login stays an eager import: it is the pre-auth fast path and must render
 // without waiting on a second chunk.
 import { Login } from "@/pages/Login";
 import { Reauthenticated } from "@/pages/Reauthenticated";
+import { ShellFrame } from "@/components/ShellFrame";
 
 /** S-C3: every authenticated page is lazy-loaded, so the entry chunk is the
  * shell (providers, AppShell, Login) and each surface loads on first visit —
@@ -78,7 +79,6 @@ const Journeys = lazyPage(() => import("@/pages/Journeys"), "Journeys");
 function RequireAuth({ children }: { children: ReactElement }) {
   const location = useLocation();
   const { user, loading } = useAuth();
-  const { t } = useTranslation();
   const { hash } = location;
   const page = location.pathname + location.search;
   const opened = useRef(false);
@@ -92,30 +92,14 @@ function RequireAuth({ children }: { children: ReactElement }) {
       keepFragment(page, hash);
     }
   }, [loading, user, page, hash]);
-  if (loading) {
-    return (
-      <p role="status" className="p-6">
-        {t("app.loading")}
-      </p>
-    );
-  }
+  if (loading) return <ShellFrame />;
   if (!user) {
     const query = new URLSearchParams({ return_to: hasShareToken(hash) ? withLostMark(page) : page });
     return <Navigate to={`/login?${query}`} replace />;
   }
   const kept = hash ? "" : keptFragment(page);
   if (kept) return <Navigate to={withoutLostMark(page) + kept} replace />;
-  return (
-    <Suspense
-      fallback={
-        <p role="status" className="p-6">
-          {t("app.loading")}
-        </p>
-      }
-    >
-      {children}
-    </Suspense>
-  );
+  return <Suspense fallback={<ShellFrame />}>{children}</Suspense>;
 }
 
 /** RecordLink is the address of one record: it opens the list with that record's details. */

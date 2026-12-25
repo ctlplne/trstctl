@@ -27,8 +27,12 @@ const formSchema = z.object({
     .refine((value) => value === "" || z.email().safeParse(value).success, t("auth.invite.emailInvalid")),
 });
 
-export function AdministratorInvitation() {
-  const [open, setOpen] = useState(false);
+/** The invitation form. Alone it shows a button that opens it; given `open` it is opened and closed by its owner,
+ * who learns through `onIssued` that a link is on the screen that is shown only once. */
+export function AdministratorInvitation({ open: controlledOpen, onClose, onIssued }: { open?: boolean; onClose?: () => void; onIssued?: () => void }) {
+  const [ownOpen, setOpen] = useState(false);
+  const controlled = controlledOpen !== undefined;
+  const open = controlled ? controlledOpen : ownOpen;
   const [issued, setIssued] = useState<{ summary: string; link: string } | null>(null);
   const [error, setError] = useState("");
   const {
@@ -85,6 +89,7 @@ export function AdministratorInvitation() {
       const url = new URL("/setup", window.location.origin);
       url.hash = new URLSearchParams({ invite: grant.invitation_id, code: grant.code, user: username, ...(email ? { email } : {}) }).toString();
       setIssued({ summary: invitationSummary(username, role), link: url.href });
+      onIssued?.();
     } catch {
       setError(t("auth.invite.retry"));
     }
@@ -96,10 +101,12 @@ export function AdministratorInvitation() {
   }
   function close() {
     setOpen(false);
+    onClose?.();
     setIssued(null);
     reset();
     changed();
   }
+  if (!open && controlled) return null;
   if (!open)
     return (
       <Button type="button" variant="outline" onClick={() => setOpen(true)}>
@@ -169,7 +176,7 @@ export function AdministratorInvitation() {
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      {needsSignIn && <ReauthenticationNotice maxAgeSeconds={900} />}
+      {needsSignIn && <ReauthenticationNotice maxAgeSeconds={900} onSignedIn={() => void issue()} />}
       <div className="flex flex-wrap gap-2">
         {!issued && (
           <Button type="submit" loading={isSubmitting}>

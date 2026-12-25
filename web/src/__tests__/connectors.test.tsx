@@ -76,6 +76,7 @@ function readyHostTarget(identityId: string) {
 
 describe("connector deployment disclosure surface", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     apiMock.agentPage.mockReset().mockResolvedValue({ agents: [] });
     apiMock.verificationSuggestions.mockReset().mockResolvedValue({ target_id: "target-1", target_revision: "rev-1", suggestions: [], note: "" });
     apiMock.identityPage.mockReset().mockImplementation(async () => ({ items: await apiMock.identities() }));
@@ -876,9 +877,9 @@ describe("connector deployment disclosure surface", () => {
     await user.click(screen.getByRole("button", { name: "Build safe preview" }));
     expect(await screen.findByText("mail-short-life · version 3")).toBeInTheDocument();
     expect(screen.getByText("Requested certificate lifetime (CA may issue shorter)")).toBeInTheDocument();
-    expect(screen.getByText("720 seconds")).toBeInTheDocument();
+    expect(screen.getByText("12 minutes")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Authorize issuance and deployment" }));
-    const retry = await screen.findByRole("button", { name: "Retry this request" });
+    const retry = await screen.findByRole("button", { name: "Check again" });
     expect(await screen.findAllByText("Waiting for approval")).not.toHaveLength(0);
     expect(screen.queryByRole("heading", { name: "Ready to authorize — nothing changed" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open approvals in another tab" })).toHaveAttribute("target", "_blank");
@@ -891,6 +892,79 @@ describe("connector deployment disclosure surface", () => {
     await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(2));
     expect(apiMock.createEndpointBinding.mock.calls[1]).toEqual(first);
     expect(await screen.findByRole("heading", { name: "Work authorized" })).toBeInTheDocument();
+  });
+
+  it("finishes an approved request after the page was closed and opened again", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.previewEndpointBinding.getMockImplementation()?.();
+    const binding = await apiMock.createEndpointBinding.getMockImplementation()?.();
+    apiMock.getIdentity.mockResolvedValue(binding.identity);
+    apiMock.previewEndpointBinding.mockResolvedValue({ ...base, approval_required: true, request_fingerprint: "first-review" });
+    apiMock.createEndpointBinding.mockRejectedValueOnce(
+      new ApiError(
+        403,
+        JSON.stringify({
+          detail: "two distinct reviewers must approve",
+          code: "identity_approval_required",
+          approval_request_id: "5f1d2c34-1111-4222-8333-944455556666",
+          approval_status: "pending",
+        }),
+      ),
+    );
+    const fill = async () => {
+      await screen.findByRole("heading", { name: "Where credentials are installed" });
+      await user.click(screen.getByText("Destinations and safe actions", { exact: true }));
+      await screen.findByRole("heading", { name: "Name the endpoint" });
+      await user.selectOptions(screen.getByLabelText("Destination"), "target-1");
+      await user.selectOptions(screen.getByLabelText("Owner"), "owner-1");
+      await user.type(screen.getByLabelText("Enrollment reason"), "approve exact mail enrollment");
+      await user.click(screen.getByRole("button", { name: "Choose CA" }));
+      await user.selectOptions(await screen.findByLabelText("Issuing CA"), "external:corporate-digicert");
+      await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    };
+    const first = renderConnectors();
+    await fill();
+    await user.click(await screen.findByRole("button", { name: "Authorize issuance and deployment" }));
+    await screen.findByRole("button", { name: "Check again" });
+    const firstCall = apiMock.createEndpointBinding.mock.calls[0];
+    first.unmount();
+
+    // Opened again after the approval: the preview of a site that has its request differs, the request must not.
+    apiMock.previewEndpointBinding.mockResolvedValue({ ...base, approval_required: true, request_fingerprint: "second-review" });
+    renderConnectors();
+    const waiting = await screen.findByRole("region", { name: "Requests that wait for a decision" });
+    expect(waiting).toHaveTextContent("payments.example.test");
+    await fill();
+    expect(await screen.findByText("This is your open request from earlier. If it was approved, it finishes now.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(2));
+    const second = apiMock.createEndpointBinding.mock.calls[1];
+    expect(second?.[1]).toBe(firstCall?.[1]);
+    expect(second?.[0]).toEqual(firstCall?.[0]);
+    expect(second?.[0].preview_fingerprint).toBe("first-review");
+    expect(await screen.findByRole("heading", { name: "Work authorized" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Requests that wait for a decision" })).not.toBeInTheDocument();
+  });
+
+  it("finishes an approved request from the list without the form", async () => {
+    const user = userEvent.setup();
+    const binding = await apiMock.createEndpointBinding.getMockImplementation()?.();
+    apiMock.getIdentity.mockResolvedValue(binding.identity);
+    const request = {
+      identity_name: "payments.example.test",
+      issuer: { source: "platform", id: "ca" },
+      owner_id: "owner-1",
+      preview_fingerprint: "first-review",
+    };
+    window.localStorage.setItem(
+      "trstctl.pending-endpoint-requests.f90c4a3b",
+      JSON.stringify([{ key: "kept-key", request, siteName: "payments.example.test", destinationName: "Mail", savedAt: "2026-12-20T10:00:00Z" }]),
+    );
+    renderConnectors();
+    await user.click(await screen.findByRole("button", { name: "Finish payments.example.test" }));
+    await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledWith(request, "kept-key"));
+    expect(await screen.findByText("payments.example.test is approved and queued for issuance.")).toBeInTheDocument();
+    expect(window.localStorage.length).toBe(0);
   });
 
   it("explains an in-flight renewal without allowing concurrent replacement or mixing destinations", async () => {

@@ -1,3 +1,4 @@
+import { useCan } from "@/components/rbac";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -5,6 +6,7 @@ import { pcasApi, type PCASRetirementMember, type PCASRetirementPolicy, type PCA
 
 export function PCASRetirementPanel({ identityID }: { identityID: string }) {
   const { t } = useTranslation();
+  const canSave = useCan("keys:write");
   const [epoch, setEpoch] = useState(0);
   const [threshold, setThreshold] = useState(1);
   const [windowSeconds, setWindowSeconds] = useState(0);
@@ -174,17 +176,19 @@ export function PCASRetirementPanel({ identityID }: { identityID: string }) {
           </Button>
         </div>
       ))}
-      <Button
-        type="button"
-        variant="outline"
-        disabled={busy}
-        onClick={() => {
-          setRoster((current) => [...current, { relying_party: "", public_der: "" }]);
-          setReviewedTuple("");
-        }}
-      >
-        {t("pcas.retirement.add")}
-      </Button>
+      {canSave ? (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            setRoster((current) => [...current, { relying_party: "", public_der: "" }]);
+            setReviewedTuple("");
+          }}
+        >
+          {t("pcas.retirement.add")}
+        </Button>
+      ) : null}
       <Button
         type="button"
         disabled={busy || !valid}
@@ -209,9 +213,11 @@ export function PCASRetirementPanel({ identityID }: { identityID: string }) {
               </li>
             ))}
           </ul>
-          <Button type="button" disabled={busy} onClick={() => void savePolicy()}>
-            {t("pcas.retirement.save")}
-          </Button>
+          {canSave ? (
+            <Button type="button" disabled={busy} onClick={() => void savePolicy()}>
+              {t("pcas.retirement.save")}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {error ? (

@@ -75,7 +75,10 @@ describe("the fresh sign-in notice", () => {
     const { view, onSignedIn } = mount();
     expect(screen.getByRole("status")).toHaveTextContent("This needs a fresh sign-in: sign in again (within the last 5 min), then try again.");
     expect(await axe(view.container)).toHaveNoViolations();
+    expect(screen.getByRole("status")).toHaveTextContent("What you typed stays on this page.");
     await userEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    // The page says what is going on: a window is open and this page continues by itself.
+    expect(screen.getByRole("status")).toHaveTextContent("A sign-in window is open. Sign in there. This page goes on by itself when you are done.");
     expect(open).toHaveBeenCalledWith("/login?reauth=1&return_to=%2Freauthenticated", "trstctl-reauthenticate", "popup,width=520,height=720");
     act(() => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: REAUTH_MESSAGE }, origin: "https://elsewhere.example" }));
@@ -85,7 +88,7 @@ describe("the fresh sign-in notice", () => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: REAUTH_MESSAGE }, origin: window.location.origin }));
     });
     expect(onSignedIn).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("status")).toHaveTextContent("You signed in again. Try again now.");
+    expect(screen.getByRole("status")).toHaveTextContent("You signed in again. Going on now.");
     expect(screen.queryByRole("button", { name: "Sign in again" })).not.toBeInTheDocument();
   });
 
@@ -129,7 +132,7 @@ describe("the fresh sign-in notice", () => {
     );
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
     expect(close).not.toHaveBeenCalled();
-    expect(view.container).toHaveTextContent("You signed in again. Try again now.");
+    expect(view.container).toHaveTextContent("You signed in again. Going on now.");
   });
 
   it("closes the window the console named even when the sign-in cut it off from its opener", () => {

@@ -1,3 +1,4 @@
+import { useCan } from "@/components/rbac";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { plainCapability } from "@/lib/plainValues";
 import { useSearchParams } from "react-router-dom";
@@ -160,6 +161,7 @@ const breakGlassChecklist = [
 
 export function Incidents() {
   const { t } = useTranslation();
+  const canRespond = useCan("incidents:write");
   const listIncidentExecutionsAction = useCapabilityExecution("F31", "listIncidentExecutions");
   const listFleetRunsAction = useCapabilityExecution("F32", "listFleetReissuanceRuns");
   const listPlaybooksAction = useCapabilityExecution("F31", "listRemediationPlaybooks");
@@ -748,9 +750,11 @@ export function Incidents() {
         description={t("incidents.page.answer")}
         technicalDetails={t("incidents.page.details")}
         actions={
-          <Button type="button" onClick={continueResponse}>
-            {t(loading || executions.length > 0 || fleetRuns.length > 0 ? "incidents.action.continue" : "incidents.action.start")}
-          </Button>
+          canRespond ? (
+            <Button type="button" onClick={continueResponse}>
+              {t(loading || executions.length > 0 || fleetRuns.length > 0 ? "incidents.action.continue" : "incidents.action.start")}
+            </Button>
+          ) : undefined
         }
       />
 

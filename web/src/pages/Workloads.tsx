@@ -157,6 +157,8 @@ const attesterMethods: Array<{ value: TrustSourceMethod; labelKey: MessageKey }>
 export function Workloads() {
   const { t, formatDateTime: formatDate } = useTranslation();
   const canManageTrust = useCan("issuers:write");
+  const canIssueLeases = useCan("secrets:write");
+  const canIssueCertificates = useCan("certs:issue");
   const [searchParams] = useSearchParams();
   const [overviewNow] = useState(() => Date.now());
   const [provider, setProvider] = useState("postgresql");
@@ -1135,10 +1137,12 @@ export function Workloads() {
                     required
                   />
                 </label>
-                <Button type="submit" className="self-end" disabled={busy === "issue"}>
-                  {busy === "issue" ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
-                  {interruptedLease ? t("secrets.dynamic.retry") : t("workloads.leases.issueButton")}
-                </Button>
+                {canIssueLeases ? (
+                  <Button type="submit" className="self-end" disabled={busy === "issue"}>
+                    {busy === "issue" ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+                    {interruptedLease ? t("secrets.dynamic.retry") : t("workloads.leases.issueButton")}
+                  </Button>
+                ) : null}
               </div>
               {interruptedLease ? (
                 <Button
@@ -1307,15 +1311,17 @@ export function Workloads() {
               {t("workloads.attestation.rotateTrustSource")}
             </Button>
           ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            aria-expanded={showAttestedIssue}
-            aria-controls="attested-svid-issue-form"
-            onClick={() => setShowAttestedIssue((visible) => !visible)}
-          >
-            {t("workloads.attestation.issueButton")}
-          </Button>
+          {canIssueCertificates ? (
+            <Button
+              type="button"
+              variant="outline"
+              aria-expanded={showAttestedIssue}
+              aria-controls="attested-svid-issue-form"
+              onClick={() => setShowAttestedIssue((visible) => !visible)}
+            >
+              {t("workloads.attestation.issueButton")}
+            </Button>
+          ) : null}
         </div>
 
         {canManageTrust && showTrustSourceSetup ? (

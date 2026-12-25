@@ -26,9 +26,15 @@ import { EndpointRecoveryReadinessPanel } from "./EndpointRecoveryReadinessPanel
 import { useTranslation } from "@/i18n/I18nProvider";
 
 import { newIdempotencyKey } from "@/lib/apiTransport";
+import { useAuth } from "@/auth/AuthProvider";
+import { useLifetimeText } from "@/components/issuance/Lifetime";
+import { lifecycleApproval } from "@/lib/lifecycleCommand";
+import { findPendingBinding, forgetPendingBinding, pendingScope, rememberPendingBinding } from "@/lib/pendingEndpointBindings";
 import type { EndpointBindingDefaults } from "@/lib/endpointBindingDefaults";
 
 import { decodeIssuer, encodeIssuer, endpointIssuers, sourceLabel } from "@/lib/endpointIssuers";
+
+const approvalWatchMs = 10_000;
 
 type FormValues = {
   mode: "enroll" | "replace" | "pool";
@@ -70,6 +76,8 @@ export function EndpointBindingWorkflow({
   onTargetEnabled?: () => Promise<void> | void;
 }) {
   const { t } = useTranslation();
+  const scope = pendingScope(useAuth().user);
+  const lifetimeText = useLifetimeText();
   // The identity that a link asks to replace need not be on the page that is loaded.
   const replacedID = defaults?.replace_identity_id ?? "";
   const replaced = useApiQuery(["endpoint-binding-replaced", replacedID], () => api.getIdentity(replacedID), { retry: false, enabled: replacedID !== "" }).data;
@@ -94,6 +102,9 @@ export function EndpointBindingWorkflow({
   const [requestKey, setRequestKey] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [approvalPending, setApprovalPending] = useState(false);
+  const asking = useRef(false);
+  // The request that this plan already made before: its key and the fingerprint it was reviewed under.
+  const [resumed, setResumed] = useState<{ key: string; fingerprint: string } | null>(null);
   const [completed, setCompleted] = useState<EndpointBinding | null>(null);
   const [latestPoolSource, setLatestPoolSource] = useState<Identity | null>(null);
   const [enabling, setEnabling] = useState("");
@@ -316,9 +327,11 @@ export function EndpointBindingWorkflow({
       ) {
         throw new Error(t("connectors.binding.poolPreviewMissing"));
       }
-      setRequestKey(newIdempotencyKey());
-      setAttempted(false);
-      setApprovalPending(false);
+      const earlier = findPendingBinding(scope, bindingPlan(values, issuer));
+      setResumed(earlier ? { key: earlier.key, fingerprint: earlier.request.preview_fingerprint } : null);
+      setRequestKey(earlier?.key ?? newIdempotencyKey());
+      setAttempted(Boolean(earlier));
+      setApprovalPending(Boolean(earlier));
       setPreview(reviewed);
       setStep(2);
     } catch (error) {
@@ -328,34 +341,48 @@ export function EndpointBindingWorkflow({
     }
   }
 
-  async function execute() {
-    if (!preview || !requestKey || busy) return;
+  // quiet is the repeated question while another person decides: it changes the page only when the answer changes.
+  async function execute(quiet = false) {
+    if (!preview || !requestKey || busy || asking.current) return;
     const values = getValues();
     const issuer = decodeIssuer(values.issuer_key);
     if (!issuer || !issuerOptions.some((option) => option.available && encodeIssuer(option) === values.issuer_key)) {
       setActionError(t("externalChoices.changed"));
       return;
     }
-    setActionError(null);
-    setBusy("execute");
+    asking.current = true;
+    if (!quiet) {
+      setActionError(null);
+      setBusy("execute");
+    }
     setAttempted(true);
+    const request = { ...bindingPlan(values, issuer), preview_fingerprint: resumed?.fingerprint ?? preview.request_fingerprint };
     try {
-      const binding = await api.createEndpointBinding(
-        {
-          ...bindingPlan(values, issuer),
-          preview_fingerprint: preview.request_fingerprint,
-        },
-        requestKey,
-      );
+      const binding = await api.createEndpointBinding(request, requestKey);
+      forgetPendingBinding(scope, requestKey);
       setApprovalPending(false);
       setCompleted(binding);
       await onComplete(binding, values.reason.trim());
     } catch (error) {
+      // A server that is away for a moment decides nothing: keep waiting.
+      if (quiet && !(error instanceof ApiError)) return;
       setActionError(error instanceof Error ? error.message : String(error));
+      if (lifecycleApproval(error)?.status === "pending") {
+        // The wait belongs to the plan, not to this page: keep the key so that a page opened later finishes the same request.
+        rememberPendingBinding(scope, {
+          key: requestKey,
+          request,
+          siteName: values.identity_name.trim(),
+          destinationName: targets.find((target) => target.id === values.target_id)?.name ?? "",
+          savedAt: new Date().toISOString(),
+        });
+      }
       if (error instanceof ApiError) {
         // A conflict means the reviewed plan was refused. Keep the inputs but
         // require a fresh server preview and request key before another write.
         if (error.status === 409) {
+          forgetPendingBinding(scope, requestKey);
+          setResumed(null);
           setPreview(null);
           setRequestKey(null);
           setAttempted(false);
@@ -371,9 +398,22 @@ export function EndpointBindingWorkflow({
         }
       }
     } finally {
-      setBusy(null);
+      asking.current = false;
+      if (!quiet) setBusy(null);
     }
   }
+
+  // While another person decides, ask again with the same request: it finishes the work once it is approved.
+  const watching = step === 2 && approvalPending && !completed;
+  const watchedExecute = useRef(execute);
+  useEffect(() => {
+    watchedExecute.current = execute;
+  });
+  useEffect(() => {
+    if (!watching) return;
+    const timer = window.setInterval(() => void watchedExecute.current(true), approvalWatchMs);
+    return () => window.clearInterval(timer);
+  }, [watching]);
 
   function previous() {
     if (step === 2) setPreview(null);
@@ -618,7 +658,15 @@ export function EndpointBindingWorkflow({
               </h3>
               {completed || approvalPending || !attempted ? (
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {t(completed ? "connectors.binding.authorizedHelp" : approvalPending ? "connectors.binding.retryHelp" : "connectors.binding.zeroEffect")}
+                  {t(
+                    completed
+                      ? "connectors.binding.authorizedHelp"
+                      : resumed
+                        ? "connectors.binding.resumedHelp"
+                        : approvalPending
+                          ? "connectors.binding.retryHelp"
+                          : "connectors.binding.zeroEffect",
+                  )}
                 </p>
               ) : null}
             </div>
@@ -639,10 +687,7 @@ export function EndpointBindingWorkflow({
                       : t("connectors.binding.defaultProfile")
                   }
                 />
-                <Fact
-                  label={t("connectors.binding.validity")}
-                  value={t("connectors.binding.validitySeconds", { seconds: preview.issuance.effective_ttl_seconds })}
-                />
+                <Fact label={t("connectors.binding.validity")} value={lifetimeText(preview.issuance.effective_ttl_seconds)} />
               </dl>
             ) : null}
             {preview.approval_required && !completed ? <p className="text-sm text-muted-foreground">{t("connectors.binding.approvalHelp")}</p> : null}
@@ -718,6 +763,7 @@ export function EndpointBindingWorkflow({
                           setValue("mode", "pool");
                           setAttempted(false);
                           setCompleted(null);
+                          setResumed(null);
                           setPreview(null);
                           setRequestKey(null);
                           setActionError(null);
@@ -743,8 +789,13 @@ export function EndpointBindingWorkflow({
           </div>
         ) : null}
       </StepShell>
-      {actionError ? (
-        <ErrorState title={t(approvalPending ? "connectors.binding.waitingApproval" : "connectors.binding.actionFailed")}>{actionError}</ErrorState>
+      {actionError && approvalPending ? (
+        <div role="status" className="rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+          <p className="font-medium">{t("connectors.binding.waitingApproval")}</p>
+          <p className="wrap-anywhere text-muted-foreground">{actionError}</p>
+        </div>
+      ) : actionError ? (
+        <ErrorState title={t("connectors.binding.actionFailed")}>{actionError}</ErrorState>
       ) : null}
       {selectedTarget && !selectedTarget.enabled ? <p className="text-sm text-status-warning">{t("connectors.targetReadiness.disabledHelp")}</p> : null}
     </div>

@@ -865,6 +865,60 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(within(reopened).getByLabelText(/Ceremony ID/)).toHaveValue("ceremony-from-dialog");
   });
 
+  it("starts the intermediate ceremony from the dialog for the chosen parent and fills in its ID", async () => {
+    const user = userEvent.setup();
+    const parent = {
+      id: "2fd8a523-62a4-4bc3-9a82-c5633827493e",
+      tenant_id: "tenant-1",
+      common_name: "Trust Root CA",
+      kind: "root",
+      status: "active",
+      certificate_pem: "public certificate",
+      signer_handle: "ca/root/parent",
+      serial: "42",
+      max_path_len: 1,
+      created_at: "2026-10-06T17:00:00Z",
+    };
+    apiMock.caAuthorities.mockResolvedValue({ items: [parent] });
+    apiMock.previewCACeremony.mockResolvedValue({
+      ready: true,
+      operation: "create_intermediate",
+      approval_threshold: 0,
+      request_fingerprint: "e".repeat(64),
+      required_permission: "issuers:write",
+      normalized_spec: { common_name: "Trust Issuing CA" },
+      changes: [],
+      risks: [],
+      verification_steps: [],
+      sensitive_inputs: [],
+      preview_writes: [],
+      preview_external_effects: [],
+    });
+    apiMock.createCACeremony.mockResolvedValue({ id: "ceremony-intermediate", threshold: 0, approvals: 0, status: "pending" });
+    renderCAHierarchy("/ca-hierarchy?tab=authorities");
+    const table = document.querySelector('[aria-label="Served CA authorities"]');
+    await within(table as HTMLElement).findByText("Trust Root CA");
+
+    await user.click(screen.getByRole("button", { name: "Create intermediate CA" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create intermediate CA" });
+    await user.click(within(dialog).getByRole("button", { name: "Start one now" }));
+    expect(await within(dialog).findByText("Choose the parent authority first. The ceremony is made for that parent.")).toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText("Parent authority"), parent.id);
+    await user.click(within(dialog).getByRole("button", { name: "Start one now" }));
+    await waitFor(() =>
+      expect(apiMock.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_intermediate", parent_id: parent.id })),
+    );
+    await user.click(await screen.findByRole("button", { name: "Start reviewed ceremony" }));
+    await waitFor(() =>
+      expect(apiMock.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_intermediate", parent_id: parent.id })),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Create intermediate CA" }));
+    const reopened = await screen.findByRole("dialog", { name: "Create intermediate CA" });
+    await user.selectOptions(within(reopened).getByLabelText("Parent authority"), parent.id);
+    expect(within(reopened).getByLabelText(/Ceremony ID/)).toHaveValue("ceremony-intermediate");
+  });
+
   it("requires an explicit active parent choice for intermediate creation", async () => {
     const user = userEvent.setup();
     const parent = {
@@ -1022,7 +1076,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     const draft = within(detail).getByRole("region", { name: "Scheduled rollover" });
     expect(within(draft).getByText(/re-key ceremony ceremony-rollover-1 is pending \(0 of 1 approvals\)/)).toBeInTheDocument();
     expect(within(draft).getByText(/Nothing changes until custodians approve and a person executes the re-key/)).toBeInTheDocument();
-    expect(within(draft).getByText(/Lifetime 17280000 seconds/)).toBeInTheDocument();
+    expect(within(draft).getByText(/Lifetime 200 days/)).toBeInTheDocument();
   });
 
   it("reviews and opens the exact external intermediate CSR ceremony before signing", async () => {
@@ -1621,7 +1675,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
 
     expect(await screen.findByText(/opened by eval-admin on .*, 1 of 2 approvals/)).toBeInTheDocument();
     expect(apiMock.caCeremonies).toHaveBeenCalledWith("pending");
-    await user.click(screen.getByRole("button", { name: "Open root:reviewed-spec" }));
+    await user.click(screen.getByRole("button", { name: "Open Create a root authority" }));
     await waitFor(() => expect(apiMock.caCeremony).toHaveBeenCalledWith(id));
     expect(await screen.findByRole("button", { name: `Approve ceremony ${id}` })).toBeEnabled();
     expect(screen.queryByRole("heading", { name: "Waiting for approval" })).not.toBeInTheDocument();
@@ -1643,14 +1697,14 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     apiMock.caCeremonies.mockResolvedValue([pending]);
     const view = renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
 
-    await user.click(await screen.findByRole("button", { name: "Cancel root:reviewed-spec" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel Create a root authority" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     view.unmount();
 
     session.permissions = ["issuers:read"];
     renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
-    expect(await screen.findByRole("button", { name: "Open root:reviewed-spec" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Cancel root:reviewed-spec" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open Create a root authority" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel Create a root authority" })).not.toBeInTheDocument();
   });
 
   it.each([

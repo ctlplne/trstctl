@@ -33,6 +33,7 @@ const { apiMock } = vi.hoisted(() => ({
     runDueSecretRotations: vi.fn(),
     deleteSecret: vi.fn(),
     approvalRequests: vi.fn(),
+    approvalRequestHistory: vi.fn(),
     approveSecretChange: vi.fn(),
     previewPKISecret: vi.fn(),
     issuePKISecret: vi.fn(),
@@ -392,6 +393,7 @@ function primeSecretsMocks() {
   });
   apiMock.deleteSecret.mockResolvedValue(undefined);
   apiMock.approvalRequests.mockResolvedValue([]);
+  apiMock.approvalRequestHistory.mockResolvedValue({ items: [] });
   apiMock.approveSecretChange.mockResolvedValue({
     resource: "secret:app/db/password",
     action: "rotate",
@@ -3051,22 +3053,47 @@ describe("secrets surface", () => {
     expect(screen.queryByText(maliciousSchedulerError)).not.toBeInTheDocument();
   });
 
+  it("stops waiting for a rotation that was denied and says the value stays", async () => {
+    const user = userEvent.setup();
+    const requestID = "019fec49-6641-7131-ae7f-17f7ea4b5e09";
+    const digest = `sha256:${"d".repeat(64)}`;
+    apiMock.rotateSecret.mockRejectedValueOnce(
+      new ApiError(
+        403,
+        JSON.stringify({
+          detail: `dual control: approval_required:secret:app/db/password request_id=${requestID} intent_digest=${digest}: awaits 2 distinct approvals`,
+        }),
+      ),
+    );
+    apiMock.approvalRequestHistory.mockResolvedValue({ items: [{ id: requestID, status: "denied" }] });
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(
+      within(screen.getAllByRole("row", { name: /app\/db\/password/i })[0]).getByRole("button", { name: /more actions for app\/db\/password/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /prepare rotate/i }));
+    const form = within(screen.getByRole("form", { name: "Rotate secret" }));
+    await user.type(form.getByLabelText("Replacement value"), "denied-value");
+    await user.click(form.getByRole("button", { name: /rotate secret/i }));
+    const sentence = "The request to rotate app/db/password was denied. The secret keeps its present value.";
+    expect((await screen.findAllByText(sentence, {}, { timeout: 30_000 })).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Waiting for another person/)).not.toBeInTheDocument();
+  });
+
   it("queues denied secret changes for distinct approval and retry completion", async () => {
     const user = userEvent.setup();
     const rotateID = "019fec49-6641-7131-ae7f-17f7ea4b5e01";
     const deleteID = "019fec49-6641-7131-ae7f-17f7ea4b5e02";
     const rotateDigest = `sha256:${"a".repeat(64)}`;
     const deleteDigest = `sha256:${"b".repeat(64)}`;
-    apiMock.rotateSecret
-      .mockRejectedValueOnce(
-        new ApiError(
-          403,
-          JSON.stringify({
-            detail: `dual control: approval_required:secret:app/db/password request_id=${rotateID} intent_digest=${rotateDigest}: awaits 2 distinct approvals`,
-          }),
-        ),
-      )
-      .mockResolvedValueOnce({ name: "app/db/password", version: 4, updated_at: "2026-06-19T11:00:00Z" });
+    apiMock.rotateSecret.mockRejectedValueOnce(
+      new ApiError(
+        403,
+        JSON.stringify({
+          detail: `dual control: approval_required:secret:app/db/password request_id=${rotateID} intent_digest=${rotateDigest}: awaits 2 distinct approvals`,
+        }),
+      ),
+    );
     apiMock.deleteSecret
       .mockRejectedValueOnce(
         new ApiError(
@@ -3142,8 +3169,11 @@ describe("secrets surface", () => {
     await user.click(rotateForm.getByRole("button", { name: /rotate secret/i }));
 
     await waitFor(() => expect(apiMock.rotateSecret).toHaveBeenNthCalledWith(1, "app/db/password", { value: "approval-rotate-value" }, expect.any(String)));
-    expect(await screen.findByText("Rotation is waiting for secret-change approval.")).toBeInTheDocument();
+    // A wait is not a failure: the server writes the approved rotation, so nothing says "failed" and nothing needs a press.
+    expect((await screen.findAllByText("Waiting for another person. When it is approved, the new version is written by itself.")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Rotation failed")).not.toBeInTheDocument();
     expect(screen.getByText("Rotate/update - app/db/password")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("approval-rotate-value")).not.toBeInTheDocument();
 
     let approvalList = screen.getByRole("list", { name: "Pending secret-change approvals" });
     await user.click(within(approvalList).getByRole("button", { name: /approve rotate\/update for app\/db\/password/i }));
@@ -3157,11 +3187,11 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/bob approved Rotate\/update for app\/db\/password/i)).toBeInTheDocument();
 
     approvalList = screen.getByRole("list", { name: "Pending secret-change approvals" });
-    await user.click(within(approvalList).getByRole("button", { name: /retry rotate\/update for app\/db\/password/i }));
-    await waitFor(() => expect(apiMock.rotateSecret).toHaveBeenCalledTimes(2));
-    expect(apiMock.rotateSecret).toHaveBeenLastCalledWith("app/db/password", { value: "approval-rotate-value" }, apiMock.rotateSecret.mock.calls[0][2]);
-    expect(await screen.findByText(/rotated to version 4 after approval/i)).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("approval-rotate-value")).not.toBeInTheDocument();
+    expect(within(approvalList).queryByRole("button", { name: /retry rotate\/update for app\/db\/password/i })).not.toBeInTheDocument();
+    // Once the server has written the new version, the page shows it without a press.
+    apiMock.secretPage.mockResolvedValue({ items: [{ name: "app/db/password", version: 4, updated_at: "2026-06-19T11:00:00Z" }] });
+    expect(await screen.findByText(/rotated to version 4 after approval/i, {}, { timeout: 15000 })).toBeInTheDocument();
+    expect(apiMock.rotateSecret).toHaveBeenCalledTimes(1);
 
     const deniedDeleteRow = screen.getAllByRole("row", { name: /app\/db\/password/i })[0];
     await user.click(within(deniedDeleteRow).getByRole("button", { name: /more actions for app\/db\/password/i }));

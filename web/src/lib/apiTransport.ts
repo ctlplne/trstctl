@@ -66,6 +66,16 @@ export class RequestTimeoutError extends ApiError {
   }
 }
 
+/** ServerUnreachableError is a request that never got an answer: the server is down, or the network is. The
+ * browser's own words for it ("Failed to fetch") say nothing a person can use. It stays a TypeError, as
+ * fetch raises it, so that code which treats a lost answer as uncertain keeps doing so. */
+export class ServerUnreachableError extends TypeError {
+  constructor() {
+    super(translateNow("api.unreachable"));
+    this.name = "ServerUnreachableError";
+  }
+}
+
 /** How long a read waits for the server. A change is not bounded here: it may run as long as the work needs. */
 export const readTimeoutMs = 30_000;
 
@@ -217,6 +227,7 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch (error) {
     if (timedOut) throw new RequestTimeoutError();
+    if (error instanceof TypeError) throw new ServerUnreachableError();
     throw error;
   } finally {
     clearTimeout(timer);

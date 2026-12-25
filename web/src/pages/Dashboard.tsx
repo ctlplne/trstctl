@@ -1,3 +1,4 @@
+import { onboardingStepCount } from "@/lib/onboardingSteps";
 import { OwnerRoleRequests } from "@/components/ownership/OwnerRoleRequests";
 import { useState, type ReactNode } from "react";
 import { countAcrossPages, countPhrase, countTile, type Counted } from "@/lib/countAcrossPages";
@@ -568,7 +569,7 @@ function DashboardOverview() {
           primaryAction={{ label: translateNow("source.set.up.trstctl.b56c208e41"), to: "/wizard", icon: <Rocket className="h-4 w-4" aria-hidden="true" /> }}
           secondaryAction={{ label: translateNow("source.explore.the.console.1f6607ee75"), onClick: () => setDismissed(true) }}
         >
-          {t("dashboard.empty.description")}
+          {t("dashboard.empty.description", { count: onboardingStepCount })}
         </EmptyState>
       )}
 

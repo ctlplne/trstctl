@@ -63,7 +63,7 @@ function optionalCatalog<T>(result: PromiseSettledResult<T>): T | undefined {
   throw result.reason;
 }
 
-function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselStep[] {
+export function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselStep[] {
   return [
     { id: "organization", label: t("wizard.organization.heading"), description: t("wizard.organization.description") },
     {

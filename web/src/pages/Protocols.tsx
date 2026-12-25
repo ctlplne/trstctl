@@ -326,6 +326,7 @@ function ProtocolOverview() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const { toast } = useToast();
   const canProveEnrollmentFixed = useCan("certs:issue");
+  const canWriteIssuing = useCan("issuers:write");
   const [scepPolicyEditor, setSCEPPolicyEditor] = useState<{ policy?: MDMSCEPPolicy } | null>(null);
   const [scepDeletePolicy, setSCEPDeletePolicy] = useState<MDMSCEPPolicy | null>(null);
   const [scepRotatePolicy, setSCEPRotatePolicy] = useState<MDMSCEPPolicy | null>(null);
@@ -1186,9 +1187,11 @@ function ProtocolOverview() {
                 </h2>
                 <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("protocols.dns01.configHelp")}</p>
               </div>
-              <Button type="button" size="sm" onClick={() => setDNSCreateOpen(true)}>
-                {t("protocols.dns01.addProvider")}
-              </Button>
+              {canWriteIssuing ? (
+                <Button type="button" size="sm" onClick={() => setDNSCreateOpen(true)}>
+                  {t("protocols.dns01.addProvider")}
+                </Button>
+              ) : null}
             </div>
             <ScrollableTableRegion className="ui-panel" label={t("protocols.dns01.configCaption")}>
               <table className="ui-table min-w-304">
@@ -1300,9 +1303,11 @@ function ProtocolOverview() {
                 </h2>
                 <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{t("protocols.mdm.sectionHelp")}</p>
               </div>
-              <Button type="button" size="sm" onClick={() => setSCEPPolicyEditor({})}>
-                {t("protocols.mdm.addPolicy")}
-              </Button>
+              {canWriteIssuing ? (
+                <Button type="button" size="sm" onClick={() => setSCEPPolicyEditor({})}>
+                  {t("protocols.mdm.addPolicy")}
+                </Button>
+              ) : null}
             </div>
             <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
               <ScrollableTableRegion className="ui-panel" label={t("protocols.mdm.caption")}>

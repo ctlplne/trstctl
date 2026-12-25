@@ -23,6 +23,7 @@ import {
   type CAKeyCeremony,
 } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
+import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
 
 const managedIntermediateSpec = z
   .object({
@@ -547,7 +548,7 @@ function CeremonyPanel({
       {ceremony.notice && !complete ? <p className="mt-3 text-sm text-status-warning">{ceremony.notice}</p> : null}
       <OnlyOperatorOffer wanted={canWrite && owned && !complete} pick={{ kind: "ca_ceremonies" }} />
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <CeremonyValue label="Purpose" value={ceremony.purpose} mono />
+        <CeremonyValue label={t("caHierarchy.purpose.label")} value={ceremonyPurposeText(t, ceremony.purpose)} />
         <CeremonyValue label="Approvals" value={`${ceremony.approvals} / ${ceremony.threshold} approvals`} />
         <CeremonyValue label="Status" value={ceremony.status} />
         <CeremonyValue label="Opened by" value={ceremony.opener || "-"} />
@@ -664,11 +665,12 @@ function WaitingCeremonies({
       <h3 id="waiting-ceremonies-heading" className="font-semibold">
         {t("caHierarchy.ceremonyWaiting.title")}
       </h3>
+      <p className="mt-1 text-muted-foreground">{t("caHierarchy.ceremonyWaiting.what")}</p>
       <ul className="mt-2 grid gap-2">
         {others.map((ceremony) => (
           <li key={ceremony.id} className="flex flex-wrap items-center justify-between gap-2">
             <span className="min-w-0 wrap-anywhere">
-              <span className="font-mono">{ceremony.purpose}</span>{" "}
+              <span className="font-medium">{ceremonyPurposeText(t, ceremony.purpose)}</span>{" "}
               {t("caHierarchy.ceremonyWaiting.row", {
                 opener: ceremony.opener || "-",
                 at: formatDateTime(ceremony.created_at),
@@ -682,7 +684,7 @@ function WaitingCeremonies({
               variant="outline"
               disabled={busy}
               onClick={() => onOpen(ceremony.id)}
-              aria-label={t("caHierarchy.ceremonyWaiting.openNamed", { purpose: ceremony.purpose })}
+              aria-label={t("caHierarchy.ceremonyWaiting.openNamed", { purpose: ceremonyPurposeText(t, ceremony.purpose) })}
             >
               {t("caHierarchy.ceremonyWaiting.open")}
             </Button>
@@ -693,7 +695,7 @@ function WaitingCeremonies({
                 variant="outline"
                 disabled={busy}
                 onClick={() => onCancel(ceremony)}
-                aria-label={t("caHierarchy.ceremonyWaiting.cancelNamed", { purpose: ceremony.purpose })}
+                aria-label={t("caHierarchy.ceremonyWaiting.cancelNamed", { purpose: ceremonyPurposeText(t, ceremony.purpose) })}
               >
                 {t("caHierarchy.ceremonyWaiting.cancel")}
               </Button>
@@ -768,7 +770,8 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
           </span>
         </div>
         <dl className="grid gap-3 sm:grid-cols-2">
-          <CeremonyValue label="Purpose" value={ceremony.purpose} mono />
+          <CeremonyValue label={t("caHierarchy.purpose.label")} value={ceremonyPurposeText(t, ceremony.purpose)} />
+          <CeremonyValue label={t("caHierarchy.purpose.exact")} value={ceremony.purpose} mono />
           {ceremony.release_review && (
             <>
               <CeremonyValue label={t("caHierarchy.release.certificate")} value={ceremony.release_review.certificate_id} mono />

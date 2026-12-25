@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Link } from "react-router-dom";
 import { Eyebrow } from "@/components/typography";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/BrandMark";
@@ -247,9 +247,6 @@ export function Setup() {
           </div>
         </div>
         <Card className="border-border/90 shadow-elevation1">
-          <CardHeader>
-            <CardTitle>{translateNow(screen[mode].titleKey)}</CardTitle>
-          </CardHeader>
           <CardContent>
             {resetDone ? (
               <div className="space-y-4" role="status">

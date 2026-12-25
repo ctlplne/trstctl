@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AdministratorInvitation } from "@/components/AdministratorInvitation";
@@ -289,9 +289,16 @@ it("offers the fresh sign-in inside the invitation form and keeps what was typed
   expect(await screen.findByText(/needs a fresh sign-in/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
   expect(screen.getByLabelText("New local user name")).toHaveValue("second.admin");
+  // The person signs in in the other window; this form then sends the same request by itself.
+  vi.spyOn(window, "open").mockReturnValue({} as Window);
+  await user.click(screen.getByRole("button", { name: "Sign in again" }));
+  expect(screen.getByText(/A sign-in window is open/)).toBeVisible();
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ role: "viewer", username: "second.admin", invitation_id: "grant", code: CODE })));
-  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "trstctl:reauthenticated" }, origin: window.location.origin }));
+  });
   expect(await screen.findByLabelText("Private invitation link")).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(/needs a fresh sign-in/)).not.toBeInTheDocument();
 });
 

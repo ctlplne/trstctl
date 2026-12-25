@@ -1530,10 +1530,12 @@ identity snapshot is included in approval evidence and checked under its row loc
 before issuance, because metadata edits do not advance the lifecycle version. Self-approval
 is refused. Expired, denied, or changed authority must be reviewed again.
 
-The console shows the profile and exact validity before submission and retains the
-request key while the review stays open. **Open approvals in another tab** preserves
-that review; **Retry this request** resumes it. This retention is limited to the open
-form, not a browser-reload recovery contract. API clients should persist the exact
+The console shows the profile and exact validity before submission. A request that
+waits for approval finishes by itself while its page stays open. After a reload, the
+same browser keeps the request under **Requests that wait for a decision** on the
+destinations page: choose **Finish** once it is approved, or fill the form with the
+same values to get the same request. Another browser or computer does not have this
+list. API clients should persist the exact
 request body and key. Acceptance means issuance was authorized and queued; inspect
 the certificate, delivery receipt, and a fresh application connection to prove that
 it was issued and installed.

@@ -30,9 +30,11 @@ import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { SecretTree, ReferenceResolver, EnvDiffPanel, VersionHistory } from "@/components/secrets";
 import { formatDateTime as formatDate } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import type { MessageKey } from "@/i18n/messages";
 import {
   ApiError,
   api,
+  type PendingApprovalRequest,
   type APITokenList,
   type EphemeralCredential,
   type MachineAuthMethod,
@@ -199,6 +201,17 @@ function SecretsHealthLink({ to, label, urgent, icon }: { to: string; label: str
   );
 }
 
+const rotationWatchMs = 5000;
+
+/** What to say when a rotation that waited will never be carried out; a request that may still be approved has none. */
+function endedRotationKey(request: PendingApprovalRequest): MessageKey | undefined {
+  if (request.ended_reason === "withdrawn_by_requester") return "secrets.approvals.rotateWithdrawn";
+  if (request.status === "denied") return "secrets.approvals.rotateDenied";
+  if (request.status === "expired") return "secrets.approvals.rotateExpired";
+  if (request.status === "superseded") return "secrets.approvals.rotateSuperseded";
+  return undefined;
+}
+
 export function Secrets() {
   const { user } = useAuth();
   const { pathname } = useLocation();
@@ -209,7 +222,12 @@ export function Secrets() {
   // before mounting the store, its posture queries or any sibling engines.
   if (!storeRead || (user && !hasPermission(user, "secrets:read"))) {
     if (pathname !== "/secrets/engines" || !user?.tenant_id || !user.subject || !decoyRead || !hasPermission(user, "decoys:read")) {
-      return <p role="alert">{t("secrets.awsHoney.accessDenied")}</p>;
+      return (
+        <div className="grid gap-3">
+          <h1 className="text-title font-semibold">{t("nav.item.secrets")}</h1>
+          <p role="alert">{t("secrets.awsHoney.accessDenied")}</p>
+        </div>
+      );
     }
     return (
       <Suspense fallback={<SecretsWorkflowFallback />}>
@@ -306,6 +324,7 @@ function SecretsWorkspace() {
     prepare: prepareDeletion,
   } = useSecretChangeDraft();
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [rotateWaiting, setRotateWaiting] = useState<string | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<SecretApprovalQueueItem[]>([]);
   const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
 
@@ -771,8 +790,9 @@ function SecretsWorkspace() {
           intentDigest: match[2],
           idempotencyKey,
           openedAt: existing?.openedAt ?? new Date().toISOString(),
+          versionAtRequest: existing?.versionAtRequest ?? items.find((secret) => secret.name === name)?.version,
           status: "pending",
-          error: message,
+          error: action === "rotate" ? undefined : message,
         },
         ...current.filter((item) => item.id !== id),
       ];
@@ -946,9 +966,51 @@ function SecretsWorkspace() {
     }
   }
 
+  // The server writes an approved rotation by itself; watch the version instead of asking the person to press anything.
+  const waitingRotations = approvalQueue.filter((item) => item.action === "rotate" && item.status !== "completed" && item.status !== "closed");
+  const waitingRotationKey = waitingRotations.map((item) => item.name).join("\n");
+  useEffect(() => {
+    if (waitingRotationKey === "") return;
+    const timer = window.setInterval(() => {
+      // A request that was turned down writes nothing, so the version alone would wait for ever.
+      void api
+        .approvalRequestHistory({ cursor: "", limit: 100 })
+        .then((page) => {
+          for (const item of waitingRotations) {
+            const request = page.items.find((candidate) => candidate.id === item.requestId);
+            const key = request && endedRotationKey(request);
+            if (!key) continue;
+            const ended = t(key, { name: item.name });
+            updateApprovalQueueItem(item.id, { status: "closed", ended, error: undefined });
+            setRotateWaiting((current) => (current === item.name ? null : current));
+            setNotice(ended);
+          }
+        })
+        // A person who may not read the requests keeps the waiting message.
+        .catch(() => undefined);
+      for (const item of waitingRotations) {
+        void api
+          .secretPage({ limit: 20, query: item.name })
+          .then((page) => {
+            const meta = page.items.find((secret) => secret.name === item.name);
+            if (!meta || item.versionAtRequest === undefined || meta.version <= item.versionAtRequest) return;
+            setItems((current) => mergeMeta(current, [meta]));
+            updateApprovalQueueItem(item.id, { status: "completed", error: undefined });
+            setRotateWaiting((current) => (current === item.name ? null : current));
+            setNotice(t("secrets.approvals.rotatedAfterApproval", { name: meta.name, version: meta.version }));
+          })
+          .catch(() => undefined);
+      }
+    }, rotationWatchMs);
+    return () => window.clearInterval(timer);
+    // The list of waiting names is the dependency: a re-render with the same names keeps one timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingRotationKey]);
+
   async function submitRotate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setRotateError(null);
+    setRotateWaiting(null);
     setNotice(null);
     setRotateBusy(true);
     const pendingName = rotateName;
@@ -961,7 +1023,10 @@ function SecretsWorkspace() {
       setNotice(`Secret ${meta.name} rotated to version ${meta.version}. The replacement value was not rendered.`);
     } catch (err) {
       if (queueSecretApproval("rotate", pendingName, idempotencyKey, err)) {
-        setRotateError(t("secrets.approvals.rotatePending"));
+        // The server keeps the new value with the request and writes it once the change is approved.
+        setRotateWaiting(pendingName);
+        setRotateName("");
+        setRotateValue("");
       } else {
         setRotateError(apiProblemMessage(err, "Could not rotate secret"));
       }
@@ -2246,6 +2311,11 @@ function SecretsWorkspace() {
                 </Button>
               </form>
               {rotateError && <ErrorState title={translateNow("source.rotation.failed.2d3e7bd0f1")}>{rotateError}</ErrorState>}
+              {rotateWaiting ? (
+                <p role="status" className="rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+                  <span className="font-medium">{t("secrets.approvals.rotateWaitingTitle", { name: rotateWaiting })}</span> {t("secrets.approvals.rotateWaits")}
+                </p>
+              ) : null}
 
               <form
                 aria-label={translateNow("source.delete.secret.1a48c8c830")}

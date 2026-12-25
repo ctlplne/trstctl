@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/projections"
@@ -171,5 +173,54 @@ func TestServedKeygenOffStillIssuesForAnAgentExecutedTarget(t *testing.T) {
 	job := claimOneRenewal(t, t.Context(), h)
 	if job.JobID == 0 {
 		t.Fatal("no host job for the host-executed identity")
+	}
+}
+
+// A destination whose host makes the key sends only a signing request. The plan for such an identity must
+// not warn that the control plane may make the key; the same plan for a destination that does not make
+// the key on the host still carries the warning.
+func TestServedPlanForAHostMadeKeyDoesNotWarnAboutControlPlaneKeys(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	tok := seedScopedTokenSubject(t, h.store, h.tenant, "alice@customer.test", "owners:read", "owners:write", "identities:read",
+		"identities:write", "certs:read", "certs:issue", "connectors:read")
+	owner, err := h.store.CreateOwner(ctx, store.Owner{TenantID: h.tenant, Kind: store.OwnerWorkload, Name: "host-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warned := func(name string, config map[string]string) bool {
+		t.Helper()
+		raw, err := json.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{Name: name, Type: "nginx", Config: raw, Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		attrs, err := json.Marshal(map[string]string{"deployment_target_id": target.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := h.srv.orch.EnsureIdentity(ctx, h.tenant, uuid.NewString(), store.Identity{Kind: store.KindX509Certificate, Name: name + ".example.test", OwnerID: owner.ID, Attributes: attrs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, body := secretsReq(t, h, http.MethodPost, "/api/v1/identities/"+identity.ID+"/transitions/preview", tok, map[string]any{"to": "issued", "reason": "first certificate"})
+		var preview struct {
+			Warnings []string `json:"warnings"`
+		}
+		if status != http.StatusOK || json.Unmarshal(body, &preview) != nil {
+			t.Fatalf("preview for %s = %d %s", name, status, body)
+		}
+		return strings.Contains(strings.Join(preview.Warnings, " "), "may generate a subject key inside the control plane")
+	}
+	onHost := map[string]string{"executor": "agent", "cert_path": "/srv/a.crt", "key_path": "/srv/a.key", "verify_address": "127.0.0.1:8443", "verify_server_name": "host.example.test"}
+	if warned("on-host", onHost) {
+		t.Fatal("the plan for a destination whose host makes the key warns that the control plane may make it")
+	}
+	here := map[string]string{"cert_path": "/srv/b.crt", "key_path": "/srv/b.key", "verify_address": "127.0.0.1:8443", "verify_server_name": "here.example.test"}
+	if !warned("made-here", here) {
+		t.Fatal("the plan for a destination whose key the control plane makes lost its warning")
 	}
 }
