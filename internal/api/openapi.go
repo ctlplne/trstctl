@@ -10147,7 +10147,7 @@ func componentSchemas() map[string]*Schema {
 		"PAMSignInList": object(map[string]*Schema{"items": {Type: "array", Items: ref("PAMSignIn")}}, "items"),
 		"CertificationResult": object(map[string]*Schema{
 			"artifact":  {Type: "string", Enum: []string{"access-certification-result"}},
-			"result":    {Type: "object", Description: "the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision"},
+			"result":    {Type: "object", Description: "the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision, with the evidence it was shown, among it the accounts and hosts each person could open and the approval behind each"},
 			"signature": {Type: "string", Description: "the audit key's signature over result; verify it with GET /api/v1/audit/verification-keys"},
 		}, "artifact", "result", "signature"),
 		"PAMAccountFlag": object(map[string]*Schema{

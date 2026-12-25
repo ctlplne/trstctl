@@ -176,3 +176,31 @@ func TestPrivacyTokenCodepointsMatchHistoryUnicode(t *testing.T) {
 		t.Errorf("database subject token set differs from Go Unicode %s; expected %s", unicode.Version, want)
 	}
 }
+
+// The boundaries that a reader with only the reference of a subject tries are those at which
+// the history replaces the subject itself.
+func TestPrivacyTokenBoundariesFindTheSubjectWhereTheHistoryDoes(t *testing.T) {
+	for _, tc := range []struct {
+		value, subject string
+		found          bool
+	}{
+		{"pam-person:devon", "devon", true},
+		{"approved by mira, devon", "devon", true},
+		{"pam-reach:ssh|web-1|user|opened|a235p-admin,mira|a-1|2026-12-01", "a235p-admin", true},
+		{"mail to devon@corp.example now", "devon@corp.example", true},
+		{"mail to devon@corp.example now", "devon", false},
+		{"devonshire", "devon", false},
+		{"½devon", "devon", false},
+	} {
+		starts, ends := events.PrivacyTokenBoundaries(tc.value)
+		found := false
+		for _, start := range starts {
+			for _, end := range ends {
+				found = found || start < end && tc.value[start:end] == tc.subject
+			}
+		}
+		if found != tc.found {
+			t.Errorf("%q in %q: found %v, want %v", tc.subject, tc.value, found, tc.found)
+		}
+	}
+}

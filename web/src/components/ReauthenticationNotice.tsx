@@ -9,6 +9,9 @@ import { Button } from "@/components/ui/button";
 
 export const REAUTH_MESSAGE = "trstctl:reauthenticated";
 export const REAUTH_CHANNEL = "trstctl-reauthentication";
+/** The name of the sign-in window the notice opens. It survives the sign-in
+ * redirects that can cut a window off from its opener. */
+export const REAUTH_WINDOW = "trstctl-reauthenticate";
 const REAUTH_PATH = `/login?${new URLSearchParams({ reauth: "1", return_to: "/reauthenticated" }).toString()}`;
 
 /** reportReauthenticated tells every waiting page on this origin that the
@@ -60,7 +63,7 @@ export function ReauthenticationNotice({ maxAgeSeconds, onSignedIn }: { maxAgeSe
             size="sm"
             onClick={() => {
               reported.current = false;
-              setBlocked(window.open(REAUTH_PATH, "trstctl-reauthenticate", "popup,width=520,height=720") === null);
+              setBlocked(window.open(REAUTH_PATH, REAUTH_WINDOW, "popup,width=520,height=720") === null);
             }}
           >
             {t("auth.reauth.action")}

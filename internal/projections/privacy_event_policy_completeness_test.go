@@ -571,8 +571,12 @@ func TestCatalogedPersonalDataEventPathsRewriteAndStillDecode(t *testing.T) {
 			decode: decodePrivacyFixture[RemediationPlaybookRunRecorded], wantPlaceholder: true,
 			want: []string{`"reason":""`, `"terminal_reason":""`, `"evidence_refs":[""]`, `"rollback_refs":[""]`, `"initial_response":{}`}},
 		{name: "access review campaign", eventType: EventNHIAccessReviewCampaignStarted, version: 1,
-			data:   completePrivacyFixture[NHIAccessReviewCampaignStarted](t, `{"reviewer_subject":"privacy-policy-subject","requested_by":"privacy-policy-subject","items":[]}`),
-			decode: decodePrivacyFixture[NHIAccessReviewCampaignStarted], wantPlaceholder: true},
+			data: completePrivacyFixture[NHIAccessReviewCampaignStarted](t, `{"reviewer_subject":"privacy-policy-subject","requested_by":"privacy-policy-subject","items":[`+
+				`{"item_id":"item-a","nhi_id":"pam-person:privacy-policy-subject","nhi_kind":"person_access","display_name":"privacy-policy-subject","resource":"prod",`+
+				`"entitlement":"approved by mira, privacy-policy-subject","evidence_refs":["pam-reach:ssh|web-1|user|opened|privacy-policy-subject,mira|a-1|2026-12-01"]}]}`),
+			decode: decodePrivacyFixture[NHIAccessReviewCampaignStarted], wantPlaceholder: true,
+			want: []string{`"nhi_id":"pam-person:` + placeholder + `"`, `"entitlement":"approved by mira, ` + placeholder + `"`,
+				`"pam-reach:ssh|web-1|user|opened|` + placeholder + `,mira|a-1|2026-12-01"`}},
 		{name: "access review decision", eventType: EventNHIAccessReviewItemDecided, version: 1,
 			data:   completePrivacyFixture[NHIAccessReviewItemDecided](t, `{"reviewer_subject":"privacy-policy-subject","reason":"reviewed by privacy-policy-subject","decision_evidence_refs":["privacy-policy-subject"]}`),
 			decode: decodePrivacyFixture[NHIAccessReviewItemDecided], wantPlaceholder: true,

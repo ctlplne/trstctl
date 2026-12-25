@@ -12177,7 +12177,15 @@ export const messages = {
   "admin.access.postgresql": { defaultMessage: "PostgreSQL", description: "PostgreSQL target type; product noun stays literal." },
   "admin.access.ssh": { defaultMessage: "SSH", description: "SSH target type; protocol acronym stays literal." },
   "admin.access.kubernetes": { defaultMessage: "Kubernetes", description: "Kubernetes target type; product noun stays literal (A259)." },
-  "admin.access.sshPrincipal": { defaultMessage: "SSH principal", description: "SSH privileged-session principal field label." },
+  "admin.access.sshPrincipal": {
+    defaultMessage: "Account on the server",
+    description: "SSH privileged-session login field label: the account the person signs in as on the host.",
+  },
+  "admin.access.sshPrincipalHelp": {
+    defaultMessage: "The login you use on the server, for example deploy. Leave it empty to use your own user name.",
+    description: "Explains the account field of an SSH session request.",
+  },
+  "admin.access.sshPrincipalChoose": { defaultMessage: "Choose an account", description: "Placeholder of the account list of an SSH session request." },
   "admin.access.payloadBase64": { defaultMessage: "Payload (base64)", description: "Base64 broker payload field label." },
   "admin.access.openSessionSubmit": { defaultMessage: "Request review", description: "Submit the exact privileged-session request without granting access." },
   "admin.access.sessionAwaitingApproval": { defaultMessage: "Review requested. No credential has been created.", description: "Pending PAM approval status." },
@@ -12233,6 +12241,41 @@ export const messages = {
     defaultMessage: "Copy this credential now. It is cleared from this browser when you close the window.",
     description: "PAM credential reveal retention warning.",
   },
+  "admin.access.lostCredential": {
+    defaultMessage:
+      "The credential or ticket of a session is shown once, when it opens, and a session never gives out the same one again. If you lost it, end this session below and request access again.",
+    description: "Tells the owner of an active session what to do when the one-time credential was lost.",
+  },
+  "access.ownAddress.title": {
+    defaultMessage: "You have no mail address on record",
+    description: "Tells a person without an address that notices by name cannot reach them.",
+  },
+  "access.ownAddress.setupBody": {
+    defaultMessage:
+      "Approval requests and emergency access alerts go to the people who must act, by name. Without an address, none of them reach you. Enter yours to receive them.",
+    description: "Setup text for a person without a mail address.",
+  },
+  "access.ownAddress.emergencyBody": {
+    defaultMessage:
+      "When someone opens emergency access, each approver gets a notice by name. Without an address, that notice does not reach you. Enter yours to receive it.",
+    description: "Emergency access text for a person without a mail address.",
+  },
+  "access.ownAddress.save": { defaultMessage: "Save address", description: "Saves the person's own mail address." },
+  "access.ownAddress.saved": {
+    defaultMessage: "Your address is saved. Notices that name you will reach it.",
+    description: "Confirms the person's mail address was saved.",
+  },
+  "admin.access.saveCheck.title": { defaultMessage: "Did you save it?", description: "Asked before the window with a one-time credential closes." },
+  "admin.access.saveCheck.body": {
+    defaultMessage: "This credential cannot be shown again. If you did not copy it, go back now. Otherwise you must end this session and ask for access again.",
+    description: "Explains what closing the one-time credential window costs.",
+  },
+  "admin.access.saveCheck.keyBody": {
+    defaultMessage: "This key cannot be shown again. If you did not copy it, go back now. Otherwise you must create a new key.",
+    description: "Explains what closing the one-time access key window costs.",
+  },
+  "admin.access.saveCheck.back": { defaultMessage: "Go back", description: "Keeps the one-time credential window open." },
+  "admin.access.saveCheck.saved": { defaultMessage: "I saved it. Close", description: "Closes the one-time credential window after the person confirmed." },
   "admin.access.fieldRequired": { defaultMessage: "Enter a value.", description: "Required privileged-session field validation." },
   "admin.access.minimumSessionTTL": {
     defaultMessage: "At least {seconds} seconds. Leave blank to use the configured session duration if it meets this minimum.",
@@ -27645,6 +27688,32 @@ export const messages = {
   "policy.nhiReview.accessWriteRequired": {
     defaultMessage: "Your session needs access:write to decide this campaign.",
     description: "Guidance when a review campaign is visible but the operator lacks the decision permission.",
+  },
+  "policy.nhiReview.reach.period": {
+    defaultMessage: "Accounts and hosts this person could open from {from} to {to}.",
+    description: "Heads the list of what one person could reach in a privileged access review.",
+  },
+  "policy.nhiReview.reach.line": {
+    defaultMessage: "{target} ({kind}), role {role}: {state}. Approved by {approvers} on {date}.",
+    description: "One account or host a person could open, with the people whose approval allowed it.",
+  },
+  "policy.nhiReview.reach.noApprover": { defaultMessage: "nobody on record", description: "Names no approver for a reach line." },
+  "policy.nhiReview.reach.emergency": {
+    defaultMessage: "As an emergency responder this person may open any of the {count} accounts and hosts without review.",
+    description: "Says what an emergency responder can reach.",
+  },
+  "policy.nhiReview.reach.more": { defaultMessage: "{count} more are not listed here.", description: "Counts reach lines that did not fit." },
+  "policy.nhiReview.reach.person": {
+    defaultMessage: "{name}: {count, plural, one {# account or host} other {# accounts and hosts}} with approval.",
+    description: "One person in the review item that names the people for whom the review had no room.",
+  },
+  "policy.nhiReview.reach.personEmergency": {
+    defaultMessage: "{name}: every account and host without review, as an emergency responder, and {count} with approval.",
+    description: "One emergency responder in the review item that names the people for whom the review had no room.",
+  },
+  "policy.nhiReview.reach.peoplePeriod": {
+    defaultMessage: "People this review has no room to list one by one, from {from} to {to}.",
+    description: "Heads the review item that names the people for whom the review had no room.",
   },
   "policy.nhiReview.rights.held": {
     defaultMessage: "Inside the target, {login} holds: {grants} (read {time}).",

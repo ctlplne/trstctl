@@ -357,7 +357,11 @@ nobody revealed yet can be read with `GET /api/v1/access/checkouts/{request_id}`
 `request_id` and `approval_request_id`. Through the assistant interface, the approval of
 `rest_request_pam_session` only records the request: the access policy's reviewers decide next, and the
 session starts when it is activated with `POST /api/v1/access/sessions`, which no tool does. For a direct PostgreSQL
-   connection, reveal the one-time credential only when ready to connect. A
+   connection, reveal the one-time credential only when ready to connect. The
+   window asks "Did you save it?" before it closes, because the credential is
+   never shown again. A lost credential or ticket is not issued a second time:
+   end the session from its page in **Sessions and access keys** and request
+   access again. A
    gateway session keeps the upstream credential at the gateway. Continue
    personal sessions in your signed-in browser. An API token for the same
    account cannot operate the terminal or fetch a saved query result.
@@ -425,7 +429,10 @@ where it comes from.
 
 4. Everybody else sees it at once: the approval channel gets "Emergency access
    opened without approval", and each approver with an address on record gets
-   the same notice by name. List what is open and what waits for review:
+   the same notice by name. An approver without an address gets only the shared
+   notice, and that notice names them as having none. Each person adds their own
+   address under **People and roles**, and the setup and the emergency access
+   page ask for it when it is missing. List what is open and what waits for review:
 
    ```sh
    trstctl-cli access emergency list
@@ -443,6 +450,54 @@ where it comes from.
 If the open is refused, check the proof first: it must not be expired and must come
 from the issuer, audience and namespace the trust source names. Then check that bob
 is on the list and that the target allows the role.
+
+#### Try emergency access without a cluster
+
+Emergency access needs a workload proof, and the worked example gets it from a
+Kubernetes cluster. An evaluation without a cluster can stand in for the cluster
+with a signing key of its own. This is for trying the feature on a test system
+only: whoever holds the key can mint proofs, so never register a stand-in key on a
+system that guards real access. Use a real cluster, or another proof method from
+[workload identity](workload-identity.md), there.
+
+1. Make a throwaway key and the matching key set, and mint a ten-minute token for a
+   service account in the `oncall` namespace. It needs `openssl`, `jq` and `xxd`:
+
+   ```sh
+   b64url() { base64 | tr '+/' '-_' | tr -d '=\n'; }
+   openssl genrsa -out oncall.pem 2048
+   n="$(openssl rsa -in oncall.pem -noout -modulus | cut -d= -f2 | xxd -r -p | b64url)"
+   jq -n --arg n "$n" '{keys: [{kty: "RSA", use: "sig", alg: "RS256", kid: "oncall-standin", n: $n, e: "AQAB"}]}' > jwks.json
+   now="$(date +%s)"
+   header="$(printf '%s' '{"alg":"RS256","typ":"JWT","kid":"oncall-standin"}' | b64url)"
+   claims="$(jq -nc --argjson now "$now" '{iss: "https://standin.example.test", aud: ["trstctl"],
+     sub: "system:serviceaccount:oncall:oncall-bob", iat: $now, nbf: $now, exp: ($now + 600),
+     "kubernetes.io": {namespace: "oncall", serviceaccount: {name: "oncall-bob", uid: "00000000-0000-4000-8000-000000000001"}}}' | b64url)"
+   signature="$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign oncall.pem | b64url)"
+   printf '%s.%s.%s' "$header" "$claims" "$signature" > token.jwt
+   ```
+
+2. Register the key set as the trusted source, as in step 1 of the example, with the
+   stand-in issuer and the key set from `jwks.json`:
+
+   ```sh
+   jq -n --slurpfile jwks jwks.json \
+     '{name: "oncall-standin", method: "k8s_sat", issuer: "https://standin.example.test", audience: "trstctl",
+       allowed_namespaces: ["oncall"], enabled: true, jwks: $jwks[0]}' > trust.json
+   trstctl-cli workloads attester-trust-sources create --file trust.json
+   ```
+
+3. Name the responders (step 2 of the example). When the incident drill starts, open
+   access with the token as the proof:
+
+   ```sh
+   jq -n --arg proof "$(base64 < token.jwt | tr -d '\n')" '{target_type: "postgres", target_id: "orders-db",
+     role: "readonly", reason: "drill", method: "k8s_sat", payload_base64: $proof, ttl_seconds: 900}' > emergency.json
+   trstctl-cli access emergency open -f emergency.json
+   ```
+
+   The token lives ten minutes. Run the script again for a new one. Delete `oncall.pem`
+   and revoke the trust source when the drill ends.
 
 #### Request access for a workload
 
@@ -1182,7 +1237,13 @@ Brokered accounts are certified through the access reviews: a review generated w
 brokered account — its owner, roles or principals, template and quorum, and any open flag
 (high risk) — every access template's approvers (members whose roles grant
 `access:approve`) and quorum, the approvers of access without a template, and the emergency
-responders. A reviewer's revoke of an account disables it (the item closes when it reads
+responders. It also lists each person, with the accounts and hosts they could open in the
+last 90 days and the approval behind each: who approved it, on which day, and whether the
+person opened it. An emergency responder's item says that they may open every account and
+host without review. The people appear as items of kind `person_access` in the review's
+items (`evidence_refs` begin with `pam-reach`), on the review's page, and in the signed
+result. A review holds at most 100 items. When the people do not all fit, those with the
+widest reach get an item each and the last item names the others. A reviewer's revoke of an account disables it (the item closes when it reads
 disabled); a revoked approver list is changed by hand. Once every item is decided,
 `GET /api/v1/access/reviews/{id}/result` (CLI `access reviews result`) returns the
 campaign's canonical result with the audit key's signature over it; verify it with

@@ -1012,6 +1012,20 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An access gateway agent starts before its first target. While no target uses its address it says
   why and what to set, does its other work, and begins by itself when a target names it. The
   access documentation gives the order of steps and a local example for the recordings.
+- Closing the window of a fresh credential, ticket or access key asks "Did you save it?" first.
+  The sign-in that a privileged session needs happens in one window, which closes itself, and the
+  step that asked for it continues without a second click. A session's page says that a lost
+  credential is never issued again and to end the session and ask again.
+- An access review of privileged accounts lists each person with the accounts and hosts they could
+  open in the last 90 days and the approval behind each, on the review's page, in the review's
+  items and in the signed result. An emergency responder's item says that they may open every
+  account and host without review. Erasing a person reaches the names in review items too.
+- Setup and the emergency access page tell an administrator who has no mail address, with a field
+  to enter it. An emergency notice that reaches only the shared channel names the approvers who
+  have no address.
+- The SSH request form asks for the account on the server, offers the target's accounts when it
+  knows them, and shows the role only when there is a choice. The emergency access documentation
+  has a recipe for an evaluation without a cluster.
 
 ### Risk, compliance and audit
 

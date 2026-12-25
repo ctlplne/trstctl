@@ -863,7 +863,12 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/id", opaque), privacyRule("/name", opaque),
 		privacyRule("/scope", opaque), privacyRule("/reviewer_subject", exact),
 		privacyRule("/requested_by", exact), privacyRule("/due_at", opaque),
-		privacyRule("/items", opaque), privacyRule("/sole_operator", opaque),
+		// An item can be about a person, name approvers, or hold them in its evidence.
+		privacyRule("/items/*/item_id", opaque), privacyRule("/items/*/nhi_id", token),
+		privacyRule("/items/*/nhi_kind", opaque), privacyRule("/items/*/display_name", token),
+		privacyRule("/items/*/owner_ref", token), privacyRule("/items/*/resource", token),
+		privacyRule("/items/*/entitlement", token), privacyRule("/items/*/risk", opaque),
+		privacyRule("/items/*/evidence_refs/*", token), privacyRule("/sole_operator", opaque),
 	)
 	accessReviewDecision := privacyRules(
 		privacyRule("/campaign_id", opaque), privacyRule("/item_id", opaque),

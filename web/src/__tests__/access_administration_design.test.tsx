@@ -307,7 +307,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(dialog.queryByRole("option", { name: "other" })).not.toBeInTheDocument();
     expect(dialog.queryByRole("option", { name: "old" })).not.toBeInTheDocument();
     await user.selectOptions(dialog.getByLabelText("Target ID"), "reporting");
-    await user.selectOptions(dialog.getByLabelText("Role"), "readonly");
+    // One allowed role is no choice, so the form does not ask for it.
+    expect(dialog.queryByLabelText("Role")).not.toBeInTheDocument();
     await user.click(dialog.getByRole("button", { name: "Request review" }));
     expect(apiMock.requestPAMSession).not.toHaveBeenCalled();
     await user.type(dialog.getByLabelText("Reason"), "Read weekly totals");
@@ -512,7 +513,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     if (identity === "personal") {
       await form.findByRole("option", { name: "bastion" });
       await user.selectOptions(target, "bastion");
-      await user.selectOptions(form.getByLabelText("Role"), "user");
+      expect(form.queryByLabelText("Role")).not.toBeInTheDocument();
     } else {
       await user.type(target, "direct");
       await user.type(form.getByLabelText("SSH public key"), "old-public-key");
@@ -525,7 +526,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(await form.findByText(/gateway creates the SSH key/i)).toBeVisible();
     expect(form.queryByLabelText("SSH public key")).not.toBeInTheDocument();
     expect(form.getByRole("checkbox", { name: /Open in the browser/ })).not.toBeChecked();
-    await user.type(form.getByLabelText("SSH principal"), "reporter");
+    await user.type(form.getByLabelText("Account on the server"), "reporter");
     await user.type(form.getByLabelText("Reason"), "Check a report");
     await user.click(form.getByRole("button", { name: "Request review" }));
     const activate = await form.findByRole("button", { name: "Activate approved session" });

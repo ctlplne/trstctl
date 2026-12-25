@@ -18891,7 +18891,7 @@
             "type": "string"
           },
           "result": {
-            "description": "the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision",
+            "description": "the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision, with the evidence it was shown, among it the accounts and hosts each person could open and the approval behind each",
             "type": "object"
           },
           "signature": {

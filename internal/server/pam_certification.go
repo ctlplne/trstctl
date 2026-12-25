@@ -23,8 +23,9 @@ import (
 // and the approver lists that decide privileged access, through the access
 // reviews (Q1): every account (its owner, roles, template and any open
 // flag), every template's approvers and quorum, the approvers of access
-// without a template, and the emergency responders. A completed campaign's
-// result is signed with the audit key.
+// without a template, the emergency responders, and for each person the
+// accounts and hosts they could open and the approval behind each. A
+// completed campaign's result is signed with the audit key.
 
 const (
 	// PAMCertificationScope names a campaign built from brokered accounts.
@@ -134,10 +135,12 @@ func (s *pamService) PAMCertificationCampaign(ctx context.Context, tenantID stri
 		return orchestrator.NHIReviewCampaignStartRequest{}, err
 	}
 	var items []orchestrator.NHIReviewItemRequest
+	enabled := 0
 	for _, t := range targets {
 		if !t.Enabled {
 			continue
 		}
+		enabled++
 		access := strings.Join(t.AllowedRoles, ", ")
 		if t.TargetType == pamTargetSSH {
 			access = strings.Join(t.Principals, ", ")
@@ -184,6 +187,14 @@ func (s *pamService) PAMCertificationCampaign(ctx context.Context, tenantID stri
 		return orchestrator.NHIReviewCampaignStartRequest{}, fmt.Errorf("%w: %d accounts and approver lists exceed a campaign's %d items", api.ErrPAMInvalid,
 			len(items), orchestrator.MaxNHIReviewCampaignItems)
 	}
+	to := s.clock().UTC()
+	from := to.Add(-PAMReachPeriod)
+	people, err := s.pamReachPeople(ctx, tenantID, from, to)
+	if err != nil {
+		return orchestrator.NHIReviewCampaignStartRequest{}, err
+	}
+	items = append(items, pamReachItems(people, enabled, orchestrator.MaxNHIReviewCampaignItems-len(items),
+		PAMReachPeriodRefPrefix+from.Format("2006-01-02")+"/"+to.Format("2006-01-02"))...)
 	return orchestrator.NHIReviewCampaignStartRequest{Scope: PAMCertificationScope, Items: items}, nil
 }
 
@@ -262,6 +273,7 @@ type certificationResultItem struct {
 	Resource       string     `json:"resource"`
 	Entitlement    string     `json:"entitlement"`
 	OwnerRef       string     `json:"owner_ref,omitempty"`
+	EvidenceRefs   []string   `json:"evidence_refs,omitempty"`
 	Status         string     `json:"status"`
 	DecisionBy     string     `json:"decision_by,omitempty"`
 	DecisionReason string     `json:"decision_reason,omitempty"`
@@ -305,7 +317,7 @@ func (s *pamService) CertificationResult(ctx context.Context, tenantID, campaign
 			decided = &at
 		}
 		result.Items = append(result.Items, certificationResultItem{ItemID: it.ItemID, NHIID: it.NHIID, NHIKind: it.NHIKind, Resource: it.Resource,
-			Entitlement: it.Entitlement, OwnerRef: it.OwnerRef, Status: it.Status, DecisionBy: it.DecisionBy, DecisionReason: it.DecisionReason, DecidedAt: decided})
+			Entitlement: it.Entitlement, OwnerRef: it.OwnerRef, EvidenceRefs: it.EvidenceRefs, Status: it.Status, DecisionBy: it.DecisionBy, DecisionReason: it.DecisionReason, DecidedAt: decided})
 	}
 	slices.SortFunc(result.Items, func(a, b certificationResultItem) int { return strings.Compare(a.ItemID, b.ItemID) })
 	body, err := json.Marshal(result)

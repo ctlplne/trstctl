@@ -7,7 +7,7 @@ import { AuthProvider } from "@/auth/AuthProvider";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { Login } from "@/pages/Login";
 import { Reauthenticated } from "@/pages/Reauthenticated";
-import { REAUTH_MESSAGE, ReauthenticationNotice } from "@/components/ReauthenticationNotice";
+import { REAUTH_MESSAGE, REAUTH_WINDOW, ReauthenticationNotice } from "@/components/ReauthenticationNotice";
 import { ReauthenticationRequiredError, UnauthorizedError, req, stepUpChallenge } from "@/lib/apiTransport";
 
 // A277: a high-risk access template answers 401 with an RFC 9470 step-up
@@ -130,6 +130,22 @@ describe("the fresh sign-in notice", () => {
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
     expect(close).not.toHaveBeenCalled();
     expect(view.container).toHaveTextContent("You signed in again. Try again now.");
+  });
+
+  it("closes the window the console named even when the sign-in cut it off from its opener", () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    const name = window.name;
+    window.name = REAUTH_WINDOW;
+    try {
+      render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <Reauthenticated />
+        </IntlProvider>,
+      );
+      expect(close).toHaveBeenCalled();
+    } finally {
+      window.name = name;
+    }
   });
 
   it("never messages an opener that has closed", () => {

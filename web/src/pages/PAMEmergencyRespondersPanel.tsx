@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
+import { OwnAddressPrompt } from "@/components/OwnAddressPrompt";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 
 // A258: the named responders who may open emergency access — an emergency
@@ -55,6 +56,7 @@ export function PAMEmergencyRespondersPanel({ canManage }: { canManage: boolean 
         </h3>
         <p className="text-sm text-muted-foreground">{t("admin.access.responders.description")}</p>
       </div>
+      <OwnAddressPrompt context="emergency" />
       {notice ? (
         <p role="status" className="text-sm text-status-success">
           {notice}

@@ -88,7 +88,7 @@ func TestApprovalNoticeStopsAfterDecision(t *testing.T) {
 		t.Error("accepted mismatched approval")
 	}
 	before = attempts
-	emergency, err := emergencyNotice(h.tenant, "session", "responder", "target", "resource", "operator", "incident")
+	emergency, err := emergencyNotice(h.tenant, "session", "responder", "target", "resource", "operator", "incident", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

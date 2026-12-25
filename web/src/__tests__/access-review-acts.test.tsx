@@ -92,6 +92,37 @@ describe("Q1 access reviews that act", () => {
     expect(screen.getByText("Inside the target: not read yet.")).toBeInTheDocument();
   });
 
+  it("names the people for whom a review had no room", () => {
+    render(
+      <AccessReviewItemEvidence
+        refs={["pam-reach-period:2026-09-26/2026-12-25", "pam-reach-person:devon|3", "pam-reach-person:noor|1|emergency", "pam-reach-more:10"]}
+      />,
+    );
+    expect(screen.getByText("People this review has no room to list one by one, from 2026-09-26 to 2026-12-25.")).toBeInTheDocument();
+    expect(screen.getByText("devon: 3 accounts and hosts with approval.")).toBeInTheDocument();
+    expect(screen.getByText("noor: every account and host without review, as an emergency responder, and 1 with approval.")).toBeInTheDocument();
+    expect(screen.getByText("10 more are not listed here.")).toBeInTheDocument();
+  });
+
+  it("lists what a person could open and which approval allowed it", () => {
+    render(
+      <AccessReviewItemEvidence
+        refs={[
+          "pam-reach-period:2026-09-26/2026-12-25",
+          "pam-reach:postgres|orders-db|reader|opened|mira.admin,noor.ops|7c1d|2026-12-03",
+          "pam-reach:ssh|web-1|user|approved, not opened||91ab|2026-12-04",
+          "pam-reach-more:3",
+          "pam-reach-emergency:12",
+        ]}
+      />,
+    );
+    expect(screen.getByText(/Accounts and hosts this person could open from 2026-09-26 to 2026-12-25\./)).toBeInTheDocument();
+    expect(screen.getByText("orders-db (postgres), role reader: opened. Approved by mira.admin, noor.ops on 2026-12-03.")).toBeInTheDocument();
+    expect(screen.getByText("web-1 (ssh), role user: approved, not opened. Approved by nobody on record on 2026-12-04.")).toBeInTheDocument();
+    expect(screen.getByText(/may open any of the 12 accounts and hosts without review/)).toBeInTheDocument();
+    expect(screen.getByText(/3 more are not listed here\./)).toBeInTheDocument();
+  });
+
   it("is hidden without access:write", () => {
     can.value = false;
     const { container } = render(<AccessReviewGenerate onGenerated={() => {}} />);

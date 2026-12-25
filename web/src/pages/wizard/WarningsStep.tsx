@@ -4,6 +4,7 @@ import { Bell, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Radio } from "@/components/ui/radio";
+import { OwnAddressPrompt } from "@/components/OwnAddressPrompt";
 import { useCan } from "@/components/rbac";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type NotificationChannelRequest } from "@/lib/api";
@@ -65,6 +66,7 @@ export function WarningsStep({ deferred, onDefer }: { deferred: boolean; onDefer
           <p className="mt-1 text-sm text-muted-foreground">{t("wizard.warnings.description")}</p>
         </div>
       </div>
+      <OwnAddressPrompt context="setup" />
       {ready || saved ? (
         <p role="status" className="flex items-center gap-2 text-sm font-medium text-status-success">
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />

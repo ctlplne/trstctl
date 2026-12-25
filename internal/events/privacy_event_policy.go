@@ -1907,6 +1907,20 @@ func subjectTokenBoundaryAfter(value string, index int) bool {
 	return !isSubjectTokenRune(r)
 }
 
+// PrivacyTokenBoundaries returns where a complete subject token can begin and end in value, for a
+// reader that knows the erased subject only by its reference.
+func PrivacyTokenBoundaries(value string) (starts, ends []int) {
+	for index := range value {
+		if subjectTokenBoundaryBefore(value, index) {
+			starts = append(starts, index)
+		}
+		if index > 0 && subjectTokenBoundaryAfter(value, index) {
+			ends = append(ends, index)
+		}
+	}
+	return starts, append(ends, len(value))
+}
+
 // isSubjectTokenRune reports whether r can sit INSIDE a subject token, i.e. does
 // not terminate it. Separators are excluded so a subject joined to a prefix or
 // suffix by one is still a complete token.

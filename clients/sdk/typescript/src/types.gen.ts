@@ -18730,7 +18730,7 @@ export interface components {
         CertificationResult: {
             /** @enum {string} */
             artifact: "access-certification-result";
-            /** @description the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision */
+            /** @description the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision, with the evidence it was shown, among it the accounts and hosts each person could open and the approval behind each */
             result: Record<string, never>;
             /** @description the audit key's signature over result; verify it with GET /api/v1/audit/verification-keys */
             signature: string;

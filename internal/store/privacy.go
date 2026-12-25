@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/codesigningref"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/privacy"
 )
 
@@ -2450,7 +2451,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM nhi_access_review_items
 			       WHERE tenant_id = $1
-			         AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs))
+			         AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs) OR ` + nhiReviewItemNamesSubjectSQL + `)
 			       ORDER BY campaign_id, item_id`,
 			args: []any{tenantID, subject},
 		},
@@ -2573,7 +2574,7 @@ func basePrivacyReadModelSelectorQueries(tenantID, subject string) []privacyRead
 		{table: "notification_threshold_deliveries", sql: `SELECT ''::text, ''::text, threshold_days FROM notification_threshold_deliveries WHERE tenant_id = $1 AND (subject = $2 OR channel = $2) GROUP BY threshold_days ORDER BY threshold_days`, args: []any{tenantID, subject}},
 		{table: "incident_executions", sql: `SELECT id::text, ''::text, 0 FROM incident_executions WHERE tenant_id = $1 AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(evidence_bundle, $2) OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "nhi_access_review_campaigns", sql: `SELECT id::text, ''::text, 0 FROM nhi_access_review_campaigns WHERE tenant_id = $1 AND (reviewer_subject = $2 OR requested_by = $2) ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "nhi_access_review_items", sql: `SELECT item_id::text, campaign_id::text, 0 FROM nhi_access_review_items WHERE tenant_id = $1 AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs)) ORDER BY campaign_id, item_id`, args: []any{tenantID, subject}},
+		{table: "nhi_access_review_items", sql: `SELECT item_id::text, campaign_id::text, 0 FROM nhi_access_review_items WHERE tenant_id = $1 AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs) OR ` + nhiReviewItemNamesSubjectSQL + `) ORDER BY campaign_id, item_id`, args: []any{tenantID, subject}},
 		{table: "access_change_requests", sql: `SELECT id::text, ''::text, 0 FROM access_change_requests WHERE tenant_id = $1 AND (requester_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(evidence_refs)) ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "access_change_request_decisions", sql: `SELECT request_id::text, ''::text, 0 FROM access_change_request_decisions WHERE tenant_id = $1 AND (approver_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(decision_evidence_refs)) GROUP BY request_id ORDER BY request_id`, args: []any{tenantID, subject}},
 		{table: "notification_routing_policies", sql: `SELECT id::text, ''::text, 0 FROM notification_routing_policies WHERE tenant_id = $1 AND (scope_ref = $2 OR scope_ref = 'owner/' || $2 OR owner_ref = $2 OR owner_email = $2) ORDER BY id`, args: []any{tenantID, subject}},
@@ -3512,31 +3513,41 @@ func eraseAccessReviewCampaignPrivacyRows(ctx context.Context, tx pgx.Tx, tenant
 	return nil
 }
 
+// nhiReviewItemNamesSubjectSQL holds for a review item whose content names subject $2: an item can
+// be about a person, name approvers, or hold them in its evidence.
+const nhiReviewItemNamesSubjectSQL = `privacy_subject_text_match(concat_ws(' ', nhi_id, display_name, owner_ref, resource, entitlement, array_to_string(evidence_refs, ' ')), $2)`
+
 func eraseAccessReviewItemPrivacyRows(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, placeholder string, selectors []PrivacyReadModelSelector) error {
 	items := readModelChildSelectors(selectors, "nhi_access_review_items")
 	for _, sel := range items {
-		var decisionBy string
-		var evidenceRefs []string
+		var decisionBy, nhiID, displayName, ownerRef, resource, entitlement string
+		var evidenceRefs, shownRefs []string
 		err := tx.QueryRow(ctx,
-			`SELECT decision_by, decision_evidence_refs
+			`SELECT decision_by, decision_evidence_refs, nhi_id, display_name, owner_ref, resource, entitlement, evidence_refs
 			   FROM nhi_access_review_items
 			  WHERE tenant_id = $1 AND campaign_id::text = $2 AND item_id::text = $3`,
-			tenantID, sel.ParentID, sel.ID).Scan(&decisionBy, &evidenceRefs)
+			tenantID, sel.ParentID, sel.ID).Scan(&decisionBy, &evidenceRefs, &nhiID, &displayName, &ownerRef, &resource, &entitlement, &shownRefs)
 		if err != nil {
 			if err == pgx.ErrNoRows {
 				continue
 			}
 			return err
 		}
+		token := func(value string) string { return redactSubjectTokens(tenantID, subjectRef, placeholder, value) }
+		for i, ref := range shownRefs {
+			shownRefs[i] = token(ref)
+		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE nhi_access_review_items
 			    SET decision_by = $4,
 			        decision_reason = '',
-			        decision_evidence_refs = $5
+			        decision_evidence_refs = $5,
+			        nhi_id = $6, display_name = $7, owner_ref = $8, resource = $9, entitlement = $10, evidence_refs = $11
 			  WHERE tenant_id = $1 AND campaign_id::text = $2 AND item_id::text = $3`,
 			tenantID, sel.ParentID, sel.ID,
 			redactSubjectValue(tenantID, subjectRef, placeholder, decisionBy),
-			redactSubjectValues(tenantID, subjectRef, placeholder, evidenceRefs)); err != nil {
+			redactSubjectValues(tenantID, subjectRef, placeholder, evidenceRefs),
+			token(nhiID), token(displayName), token(ownerRef), token(resource), token(entitlement), shownRefs); err != nil {
 			return err
 		}
 	}
@@ -3918,6 +3929,22 @@ func subjectValueMatches(tenantID, subjectRef, value string) bool {
 func redactSubjectValue(tenantID, subjectRef, placeholder, value string) string {
 	if subjectValueMatches(tenantID, subjectRef, value) {
 		return placeholder
+	}
+	return value
+}
+
+// redactSubjectTokens replaces the erased subject where it is a complete token of a structured
+// text such as delegate:<subject>, the way the event history does (events.PrivacyFieldSubjectToken).
+// The event of an erasure carries only the reference of the subject, so each stretch between two
+// token boundaries is compared by its reference; the texts are short.
+func redactSubjectTokens(tenantID, subjectRef, placeholder, value string) string {
+	starts, ends := events.PrivacyTokenBoundaries(value)
+	for _, start := range starts {
+		for i := len(ends) - 1; i >= 0 && ends[i] > start; i-- {
+			if subjectValueMatches(tenantID, subjectRef, value[start:ends[i]]) {
+				return value[:start] + placeholder + redactSubjectTokens(tenantID, subjectRef, placeholder, value[ends[i]:])
+			}
+		}
 	}
 	return value
 }

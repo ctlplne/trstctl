@@ -350,6 +350,7 @@ function AccessWorkspace() {
       );
     }
   }, [linkedSession, setPAMDetail, setSearchParams]);
+  const [keySaveCheck, setKeySaveCheck] = useState(false);
   const [pamFormOpen, setPAMFormOpen] = useState(false);
   const [pamBusy, setPAMBusy] = useState(false);
   const [pamFormError, setPAMFormError] = useState<string | null>(null);
@@ -710,6 +711,13 @@ function AccessWorkspace() {
     setAccessKeyOpen(false);
     setTokenFormError(null);
     setRevealedToken(null);
+    setKeySaveCheck(false);
+  }
+
+  // The key is shown once, so closing its window asks first.
+  function requestAccessKeyClose() {
+    if (revealedToken) setKeySaveCheck(true);
+    else closeAccessKeyDialog();
   }
 
   function closeOffboardDialog() {
@@ -1598,7 +1606,7 @@ function AccessWorkspace() {
       {accessKeyOpen && canWriteAccess ? (
         <Dialog
           open
-          onClose={closeAccessKeyDialog}
+          onClose={requestAccessKeyClose}
           titleId="create-key-heading"
           descriptionId="create-key-description"
           returnFocusRef={accessKeyTriggerRef}
@@ -1623,8 +1631,22 @@ function AccessWorkspace() {
                 {t("admin.access.keyId")} <code className="break-all">{revealedToken.id}</code>
               </p>
               <SecretValue value={revealedToken.token} label={t("admin.access.createAccessKey")} />
+              {keySaveCheck ? (
+                <div role="alert" className="grid gap-2 rounded-control border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-sm">
+                  <p className="font-medium">{t("admin.access.saveCheck.title")}</p>
+                  <p>{t("admin.access.saveCheck.keyBody")}</p>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => setKeySaveCheck(false)}>
+                      {t("admin.access.saveCheck.back")}
+                    </Button>
+                    <Button type="button" size="sm" onClick={closeAccessKeyDialog}>
+                      {t("admin.access.saveCheck.saved")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
               <div className="flex justify-end">
-                <Button type="button" variant="outline" onClick={closeAccessKeyDialog}>
+                <Button type="button" variant="outline" onClick={requestAccessKeyClose}>
                   {translateNow("source.close.7d9eb7acb1")}
                 </Button>
               </div>
@@ -2009,6 +2031,9 @@ function PAMDetailDialog({
           {t("admin.access.revocationFailedHelp")}
         </p>
       ) : null}
+      {canRevoke && current.status === "active" ? (
+        <p className="border-t border-border px-5 py-3 text-sm text-muted-foreground">{t("admin.access.lostCredential")}</p>
+      ) : null}
       {canRevoke && (current.status === "active" || current.status === "revocation_failed") ? (
         <div className="grid gap-2 border-t border-border px-5 py-4">
           <label htmlFor="pam-revoke-reason" className="text-sm font-medium">
@@ -2081,7 +2106,14 @@ function PAMFormDialog({
 }) {
   const { t } = useTranslation();
   const [showCredential, setShowCredential] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const canReveal = !browser && !!(created?.postgres?.dsn || created?.ssh?.certificate || created?.gateway?.ticket);
+  // A credential is shown once. Closing the window ends the only chance to copy it,
+  // so the person confirms first.
+  function requestClose() {
+    if (canReveal) setConfirmClose(true);
+    else onClose();
+  }
   const watchID = browser && canRead ? created?.id : undefined;
   const grant = useApiQuery(
     ["browser-pam-session", watchID],
@@ -2177,6 +2209,16 @@ function PAMFormDialog({
   const direct = !!destination && (targetType === "postgres" || targetType === "ssh") && !destination.gateway_agent_id;
   const incompatibleBrowser = direct && browserChosen;
   const roles = selected ? (targetType === "ssh" ? ["user"] : (selected.allowed_roles ?? [])) : [];
+  // With one role there is nothing to choose: the person asks for it without a field.
+  const soleRole = personal && roles.length === 1 ? roles[0] : "";
+  const sshAccounts = personal && targetType === "ssh" ? (selected?.principals ?? []) : [];
+  useEffect(() => {
+    if (soleRole) setValue("role", soleRole);
+  }, [soleRole, setValue]);
+  const soleAccount = sshAccounts.length === 1 ? sshAccounts[0] : "";
+  useEffect(() => {
+    if (soleAccount) setValue("ssh_principal", soleAccount);
+  }, [soleAccount, setValue]);
   function resetDestination() {
     setValue("target_id", "");
     setValue("role", "");
@@ -2198,7 +2240,7 @@ function PAMFormDialog({
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={requestClose}
       titleId="pam-open-heading"
       descriptionId="pam-open-description"
       returnFocusRef={returnFocusRef}
@@ -2216,7 +2258,15 @@ function PAMFormDialog({
       </header>
       {reauth !== null && !created ? (
         <div className="px-5 pt-4">
-          <ReauthenticationNotice maxAgeSeconds={reauth} />
+          <ReauthenticationNotice
+            maxAgeSeconds={reauth}
+            onSignedIn={() => {
+              // The sign-in window reports once: continue the step that asked for it.
+              if (busy) return;
+              if (pending) void onActivate();
+              else if (locked) void onRetry();
+            }}
+          />
         </div>
       ) : null}
       {created ? (
@@ -2306,8 +2356,22 @@ function PAMFormDialog({
             </DetailRow>
           ) : null}
           {canReveal ? <p className="text-xs text-muted-foreground">{t("admin.access.credentialOnce")}</p> : null}
+          {confirmClose ? (
+            <div role="alert" className="grid gap-2 rounded-control border border-status-warning/30 bg-status-warning/10 px-3 py-2">
+              <p className="font-medium">{t("admin.access.saveCheck.title")}</p>
+              <p>{t("admin.access.saveCheck.body")}</p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => setConfirmClose(false)}>
+                  {t("admin.access.saveCheck.back")}
+                </Button>
+                <Button type="button" size="sm" onClick={onClose}>
+                  {t("admin.access.saveCheck.saved")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <div className="flex justify-end">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={requestClose}>
               {translateNow("source.close.7d9eb7acb1")}
             </Button>
           </div>
@@ -2456,20 +2520,22 @@ function PAMFormDialog({
                 <Input key="workload-target" {...register("target_id")} aria-invalid={Boolean(errors.target_id)} required />
               )}
             </FormField>
-            <FormField label={translateNow("source.role.14736a2eb9")} hint={errors.role?.message}>
-              {personal ? (
-                <Select key="personal-role" {...register("role")} required>
-                  <option value="">{t("admin.access.personal.selectRole")}</option>
-                  {roles.map((role) => (
-                    <option key={role} value={role}>
-                      {role}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <Input key="workload-role" {...register("role")} aria-invalid={Boolean(errors.role)} required />
-              )}
-            </FormField>
+            {soleRole ? null : (
+              <FormField label={translateNow("source.role.14736a2eb9")} hint={errors.role?.message}>
+                {personal ? (
+                  <Select key="personal-role" {...register("role")} required>
+                    <option value="">{t("admin.access.personal.selectRole")}</option>
+                    {roles.map((role) => (
+                      <option key={role} value={role}>
+                        {role}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Input key="workload-role" {...register("role")} aria-invalid={Boolean(errors.role)} required />
+                )}
+              </FormField>
+            )}
             {!personal ? (
               <FormField label={translateNow("source.method.52a0f9b65b")} hint={errors.method?.message}>
                 <Input {...register("method")} aria-invalid={Boolean(errors.method)} required />
@@ -2503,8 +2569,20 @@ function PAMFormDialog({
           {targetType === "ssh" ? (
             <>
               <FormField label={t("admin.access.sshPrincipal")}>
-                <Input {...register("ssh_principal")} />
+                {sshAccounts.length > 0 ? (
+                  <Select {...register("ssh_principal")} required>
+                    {sshAccounts.length > 1 ? <option value="">{t("admin.access.sshPrincipalChoose")}</option> : null}
+                    {sshAccounts.map((account) => (
+                      <option key={account} value={account}>
+                        {account}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Input {...register("ssh_principal")} />
+                )}
               </FormField>
+              {sshAccounts.length > 0 ? null : <p className="text-xs text-muted-foreground">{t("admin.access.sshPrincipalHelp")}</p>}
               {sshGateway ? <p className="text-xs text-muted-foreground">{t("admin.access.sshGatewayKey")}</p> : null}
               {browserChosen || sshGateway ? null : (
                 <FormField label={translateNow("source.ssh.public.key.c9be6a369e")} hint={errors.ssh_public_key?.message}>

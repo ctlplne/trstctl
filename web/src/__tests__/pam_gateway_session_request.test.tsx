@@ -109,6 +109,15 @@ it("requests a reviewed web console session and shows how to connect, with its t
   expect(within(dialog).queryByText("one-time-gateway-ticket")).not.toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Reveal one-time credential" }));
   expect(within(dialog).getByText("one-time-gateway-ticket")).toBeInTheDocument();
+  // The ticket is shown once, so closing the window asks first.
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(within(dialog).getByText("Did you save it?")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Go back" }));
+  expect(within(dialog).queryByText("Did you save it?")).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Request privileged session" })).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  await user.click(within(dialog).getByRole("button", { name: "I saved it. Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Request privileged session" })).not.toBeInTheDocument());
 });
 
 it("answers a high-risk template's step-up challenge with a fresh sign-in, then starts the session (A277)", async () => {
@@ -147,8 +156,7 @@ it("answers a high-risk template's step-up challenge with a fresh sign-in, then 
   await user.click(within(dialog).getByRole("button", { name: "Sign in again" }));
   expect(open).toHaveBeenCalledWith("/login?reauth=1&return_to=%2Freauthenticated", "trstctl-reauthenticate", "popup,width=520,height=720");
   window.dispatchEvent(new MessageEvent("message", { data: { type: REAUTH_MESSAGE }, origin: window.location.origin }));
-  expect(await within(dialog).findByText("You signed in again. Try again now.")).toBeInTheDocument();
-  await user.click(within(dialog).getByRole("button", { name: "Activate approved session" }));
+  // One sign-in is enough: the step that asked for it continues by itself.
   expect(await within(dialog).findByText("Session opened")).toBeInTheDocument();
   // The retry is the same activation under the same key.
   expect(apiMock.openPAMSession).toHaveBeenCalledTimes(2);

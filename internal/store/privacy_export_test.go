@@ -915,9 +915,10 @@ func seedOperationalPrivacyReadModels(t *testing.T, s *store.Store, tenantID, su
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO nhi_access_review_items
-			        (tenant_id, campaign_id, item_id, nhi_id, nhi_kind, display_name, resource, entitlement,
+			        (tenant_id, campaign_id, item_id, nhi_id, nhi_kind, display_name, resource, entitlement, evidence_refs,
 			         status, decision_by, decision_reason, decision_evidence_refs, decided_at, created_at, updated_at)
-			 VALUES ($1, $2, $3, 'nhi-1', 'service', 'svc', 'prod', 'admin',
+			 VALUES ($1, $2, $3, 'pam-person:' || $4::text, 'person_access', $4, 'prod', 'approved by mira, ' || $4::text,
+			         ARRAY['pam-reach:ssh|web-1|user|opened|' || $4::text || ',mira|a-1|2026-12-01'],
 			         'certified', $4, $5, ARRAY[$4]::text[], $6, $6, $6)`,
 			tenantID, campaignID, reviewItemID, subject, "decision by "+subject, now); err != nil {
 			return err
@@ -985,7 +986,7 @@ func assertNoRawOperationalPII(t *testing.T, ctx context.Context, s *store.Store
 			  (SELECT count(*) FROM notification_threshold_deliveries WHERE tenant_id = $1 AND (subject = $2 OR channel = $2)) +
 			  (SELECT count(*) FROM incident_executions WHERE tenant_id = $1 AND (created_by = $2 OR position($2 in reason) > 0 OR position($2 in evidence_bundle) > 0 OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs))) +
 			  (SELECT count(*) FROM nhi_access_review_campaigns WHERE tenant_id = $1 AND (reviewer_subject = $2 OR requested_by = $2)) +
-			  (SELECT count(*) FROM nhi_access_review_items WHERE tenant_id = $1 AND (decision_by = $2 OR position($2 in decision_reason) > 0 OR $2 = ANY(decision_evidence_refs))) +
+			  (SELECT count(*) FROM nhi_access_review_items WHERE tenant_id = $1 AND (position($2 in concat_ws(' ', nhi_id, display_name, entitlement, array_to_string(evidence_refs, ' '))) > 0 OR decision_by = $2 OR position($2 in decision_reason) > 0 OR $2 = ANY(decision_evidence_refs))) +
 			  (SELECT count(*) FROM access_change_requests WHERE tenant_id = $1 AND (requester_subject = $2 OR position($2 in reason) > 0 OR $2 = ANY(evidence_refs))) +
 			  (SELECT count(*) FROM access_change_request_decisions WHERE tenant_id = $1 AND (approver_subject = $2 OR position($2 in reason) > 0 OR $2 = ANY(decision_evidence_refs))) +
 			  (SELECT count(*) FROM discovery_runs WHERE tenant_id = $1 AND requested_by = $2) +
