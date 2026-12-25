@@ -858,7 +858,9 @@ func TestCIRunsTheKubernetesSecretDryRunKindProof(t *testing.T) {
 
 // Run 49455911175 validated every binary, then lost the checked archive
 // when its upload ran into the build deadline. Keep validation bounded
-// while reserving time for the separate transfer and setup.
+// while reserving time for the separate transfer and setup. The bound is well
+// above the slowest build: with 45 minutes, run 51851181042 ended a build that
+// other runners finished in 37 to 44.
 func TestClusterFuzzCheckedTransferHasItsOwnTime(t *testing.T) {
 	var wf struct {
 		Jobs struct {
@@ -884,7 +886,7 @@ func TestClusterFuzzCheckedTransferHasItsOwnTime(t *testing.T) {
 			transfer = step.Minutes
 		}
 	}
-	if build != 45 || transfer < 10 || job.Minutes < build+transfer+5 {
-		t.Fatalf("ClusterFuzzLite has %d minutes for the job, %d for validation and %d for transfer. Keep 45 for validation, at least 10 for upload and 5 for setup and packing", job.Minutes, build, transfer)
+	if build != 65 || transfer < 10 || job.Minutes < build+transfer+5 {
+		t.Fatalf("ClusterFuzzLite has %d minutes for the job, %d for validation and %d for transfer. Keep 65 for validation, at least 10 for upload and 5 for setup and packing", job.Minutes, build, transfer)
 	}
 }
