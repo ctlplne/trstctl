@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/crypto/sshtestserver"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -388,6 +389,44 @@ func TestServedNetworkDiscoveryUsesTheBoundRelayAUD28(t *testing.T) {
 	if err != nil || rebuiltSegment.LastSweptAt == nil || rebuiltSegment.LastSweptBy != swept.LastSweptBy ||
 		rebuiltSegment.LastFoundCount != swept.LastFoundCount || !rebuiltSegment.LastSweptAt.Equal(*swept.LastSweptAt) {
 		t.Fatalf("rebuild changed segment observation: segment=%+v err=%v", rebuiltSegment, err)
+	}
+}
+
+// An SSH server offers several host keys. The agent's report counts the one target that answered,
+// and the control plane checks it against that; the run that a person reads counts the keys found.
+func TestServedSSHScanThroughAnAgentCountsEveryHostKey(t *testing.T) {
+	server, err := sshtestserver.StartWithAllKeyTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	h := newDiscoveryRelayHarness(t, "ssh-lab")
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
+	status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/discovery/sources", token, "ssh-lab-source", map[string]any{
+		"name": "ssh-hosts", "kind": "ssh",
+		"config": map[string]any{"targets": []string{server.Addr()}, "segment": "ssh-lab", "allow_loopback": true},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create source: %d %s", status, body)
+	}
+	var source, queued struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &source); err != nil {
+		t.Fatal(err)
+	}
+	status, body = secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/discovery/runs", token, "ssh-lab-run", map[string]any{"source_id": source.ID})
+	if status != http.StatusCreated || json.Unmarshal(body, &queued) != nil {
+		t.Fatalf("queue run: %d %s", status, body)
+	}
+	report := executeNextDiscoveryRelayJob(t, h)
+	run, err := h.store.GetDiscoveryRun(t.Context(), h.tenant, queued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Discovered != 1 || len(report.Findings) != 3 || run.Status != "succeeded" || run.Targets != 1 || run.Discovered != 3 {
+		t.Fatalf("one server with three host keys: report %d targets answered and %d findings, run %q with %d of %d",
+			report.Discovered, len(report.Findings), run.Status, run.Discovered, run.Targets)
 	}
 }
 

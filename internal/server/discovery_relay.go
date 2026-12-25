@@ -146,6 +146,12 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 			}
 		}
 	}
+	// The report counts the targets that answered, which its check above needs. The run says what
+	// was found: an SSH server that offers three host keys is three discoveries.
+	discovered := report.Discovered
+	if intent.Mode == segmentscan.ModeSSH && !intent.DryRun {
+		discovered = len(report.Findings) - refused
+	}
 	status, reason := segmentscan.Status(report)
 	if refused > 0 {
 		status = "partial"
@@ -153,7 +159,7 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 	}
 	if err := s.orch.CompleteDiscoveryRunWithEventID(ctx, tenantID,
 		orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "run-completed"), store.DiscoveryRun{
-			ID: intent.ID, Status: status, Targets: report.Targets, Discovered: report.Discovered,
+			ID: intent.ID, Status: status, Targets: report.Targets, Discovered: discovered,
 			Failed: report.Failed, Rejected: report.Rejected, Blocked: report.Blocked, Error: reason,
 			Segment: intent.Segment, ExecutedByAgentID: agentID,
 			TargetResults: relayTargetResults(report),

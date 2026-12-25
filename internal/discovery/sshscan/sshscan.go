@@ -68,7 +68,9 @@ func allHostKeys(ctx context.Context, addr string, opts ...sshprobe.Option) ([]s
 
 // Report summarizes a scan.
 type Report struct {
-	Targets    int
+	Targets int
+	// Discovered counts the targets that answered. A server may offer several host
+	// keys: each is recorded, and the control plane counts them for the run.
 	Discovered int
 	Failed     int
 	Rejected   int
@@ -238,13 +240,12 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 	rep := Report{Targets: len(targets), TargetResults: make([]TargetResult, 0, len(targets))}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	outcome := func(addr, status, detail string, keys int) {
+	outcome := func(addr, status, detail string) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch status {
 		case TargetSucceeded:
-			// A server that offers three host keys is three discoveries.
-			rep.Discovered += keys
+			rep.Discovered++
 		case TargetFailed:
 			rep.Failed++
 		case TargetBlocked:
@@ -260,32 +261,32 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 			if s.blockedHook != nil {
 				s.blockedHook(ctx, blocked)
 			}
-			outcome(addr, TargetBlocked, blocked.Reason, 0)
+			outcome(addr, TargetBlocked, blocked.Reason)
 			continue
 		}
 		if ctx.Err() != nil {
-			outcome(addr, TargetRejected, "scan canceled before the probe was submitted", 0)
+			outcome(addr, TargetRejected, "scan canceled before the probe was submitted")
 			continue
 		}
 		addr := addr
 		wg.Add(1)
 		task := func() {
 			defer wg.Done()
-			keys, err := s.probeAndRecord(ctx, addr)
+			err := s.probeAndRecord(ctx, addr)
 			if errors.Is(err, ErrReservedRange) {
 				if s.blockedHook != nil {
 					s.blockedHook(ctx, BlockedTarget{Address: addr, Reason: err.Error()})
 				}
-				outcome(addr, TargetBlocked, err.Error(), 0)
+				outcome(addr, TargetBlocked, err.Error())
 			} else if err != nil {
-				outcome(addr, TargetFailed, err.Error(), 0)
+				outcome(addr, TargetFailed, err.Error())
 			} else {
-				outcome(addr, TargetSucceeded, "", keys)
+				outcome(addr, TargetSucceeded, "")
 			}
 		}
 		if err := s.submit(ctx, task); err != nil {
 			wg.Done()
-			outcome(addr, TargetRejected, err.Error(), 0)
+			outcome(addr, TargetRejected, err.Error())
 		}
 	}
 
@@ -295,28 +296,28 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 }
 
 // probeAndRecord records every host key the server offers when the scanner probes for them all,
-// and the one key a custom prober returns otherwise. It returns how many keys it recorded.
-func (s *Scanner) probeAndRecord(ctx context.Context, addr string) (int, error) {
+// and the one key a custom prober returns otherwise.
+func (s *Scanner) probeAndRecord(ctx context.Context, addr string) error {
 	var keys []sshinv.Found
 	if s.allKeys != nil {
 		found, err := s.allKeys(ctx, addr)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		keys = found
 	} else {
 		found, err := s.prober(ctx, addr)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		keys = []sshinv.Found{found}
 	}
 	for _, key := range keys {
 		if err := s.sink.Record(ctx, key); err != nil {
-			return 0, err
+			return err
 		}
 	}
-	return len(keys), nil
+	return nil
 }
 
 func (s *Scanner) blockedTarget(addr string) (BlockedTarget, bool) {
