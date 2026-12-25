@@ -66,7 +66,8 @@ These steps connect the nodes and the issuer controller of one cluster to the co
 plane that runs in it. They assume that its Helm release is called `trstctl` and is in
 the namespace `trstctl`. With other names, change them in the commands and set the four
 `trstctl.trstctl.svc` values in `daemonset.yaml` and `issuer-controller.yaml` to your
-Service. Run everything in the source checkout, in one shell.
+Service. Run everything in the folder that holds `deploy` and `scripts` (a source checkout, or `release/` of
+the release archive), in one shell.
 
 <!-- agent-steps:start -->
 ### 1. Open the control plane to agents
@@ -99,7 +100,7 @@ in_trstctl server-certificate > trstctl-https.crt
 export TRSTCTL_SERVER=https://localhost:8443
 export TRSTCTL_CA_FILE="$PWD/trstctl-https.crt"
 export TRSTCTL_TOKEN="$(in_trstctl token create --claimed --subject cluster-setup \
-  --scopes agents:read,agents:write,certs:read,issuers:read --expires-in 24h)"
+  --scopes agents:read,agents:write,certs:read,issuers:read,profiles:write --expires-in 24h)"
 trstctl-cli ca authorities list | jq -r '.items[] | "\(.id)  \(.status)  \(.common_name)"'
 ```
 
@@ -111,10 +112,27 @@ console, or [the ceremony on the command line](../../docs/features/issuance-and-
 authority='<ca-authority-id>'
 ```
 
+Whoever can create a `Certificate`, or change the `ClusterIssuer`, in the cluster can ask the
+controller for any name that the authority permits. A certificate rule closes that: the control
+plane checks every request of the controller against it, and nobody in the cluster can change
+the rule. Make one first. This example allows the names below `apps.svc` and
+`apps.svc.cluster.local`, server and client use, and 90 days at most; use your own domains:
+
+```sh
+trstctl-cli profiles create -f - <<'RULE'
+{"name": "cluster-leaf", "spec": {
+  "allowed_dns_suffixes": ["apps.svc", "apps.svc.cluster.local"],
+  "allowed_ekus": ["serverAuth", "clientAuth"],
+  "max_validity": "2160h"}}
+RULE
+```
+
 ### 3. Prepare what the pods mount
 
 Every node gets a token of its own, and so does the controller. The controller's API
-token can issue certificates and nothing else. The trust bundle holds the CA of the agent
+token is limited to the authority and the rule from step 2: it issues certificates there and
+nothing else, and a request under another rule or from another authority gets a 403 that
+names the rule. Even someone who changes the issuer in the cluster cannot get around it. The trust bundle holds the CA of the agent
 channel and, with the built-in HTTPS certificate, that certificate; with your own one,
 append the CA that issued it. The step stops at the first command that fails, with the
 reason the control plane gave, and creates no Secret before every token is in hand. It deletes
@@ -132,7 +150,8 @@ its files when it ends.
     jq -nc --arg allowed_identity "$1" '{allowed_identity:$allowed_identity}' |
       trstctl-cli agents enroll-token -f - | jq -er .token
   }
-  issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"
+  issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \
+    --ca "$authority" --profile cluster-leaf)"
   in_trstctl agent-trust-bundle > "$work/agent-trust.pem"
   for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
     enroll_token "$node" > "$bootstrap_token_dir/$node"
@@ -206,6 +225,7 @@ metadata:
 spec:
   signerURL: https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/$authority/issue
   caAuthorityID: $authority
+  profileName: cluster-leaf
   ttlSeconds: 86400
 ---
 apiVersion: trstctl.com/v1alpha1
@@ -244,7 +264,7 @@ control plane refuses the token (status 401 or 403: wrong, expired or revoked), 
 `CertificateRequest` and `Certificate` says the same in its message. Nothing is failed:
 
 ```sh
-kubectl get clusterissuer,issuer -A
+kubectl get clusterissuers.trstctl.com,issuers.trstctl.com -A
 kubectl -n apps describe certificates.trstctl.com web
 ```
 
@@ -255,7 +275,8 @@ without a restart:
 
 ```sh
 in_trstctl() { kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl "$@"; }
-new_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"
+new_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \
+  --ca "$authority" --profile cluster-leaf)"
 kubectl -n trstctl-agents patch secret trstctl-cert-manager-issuer --type=merge \
   -p "{\"stringData\":{\"token\":\"$new_token\"}}"
 ```

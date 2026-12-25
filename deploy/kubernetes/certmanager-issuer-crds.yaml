@@ -41,6 +41,10 @@ spec:
                 caAuthorityID:
                   type: string
                   description: Optional exact CA authority ID, checked against signerURL before issuance.
+                profileName:
+                  type: string
+                  maxLength: 128
+                  description: Optional name of the certificate rule that every certificate of this issuer is issued under. The control plane refuses a request that the rule does not permit, and the refusal shows in the Certificate or request. Leave it out to use the rule of the token or the installation's default rule.
                 ttlSeconds:
                   type: integer
                   minimum: 1
@@ -345,6 +349,10 @@ spec:
                 caAuthorityID:
                   type: string
                   description: Optional exact CA authority ID, checked against signerURL before issuance.
+                profileName:
+                  type: string
+                  maxLength: 128
+                  description: Optional name of the certificate rule that every certificate of this issuer is issued under. The control plane refuses a request that the rule does not permit, and the refusal shows in the Certificate or request. Leave it out to use the rule of the token or the installation's default rule.
                 ttlSeconds:
                   type: integer
                   minimum: 1

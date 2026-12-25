@@ -131,7 +131,7 @@ canaries after recording the denial.
 Then use stock [`cmctl renew`](https://cert-manager.io/docs/reference/cmctl/#renew)
 `web-cm --namespace apps` to exercise a new request. A request that the policy denied
 is not repeated for an hour; correct the `Certificate`, then run `cmctl renew` to ask at
-once. Without `cmctl`, delete the `Certificate` (`kubectl -n apps delete certificate web-cm`)
+once. Without `cmctl`, delete the `Certificate` (`kubectl -n apps delete certificates.cert-manager.io web-cm`)
 and create it again; its Secret stays. Read its `Approved` condition: the reason should be
 `policy.cert-manager.io` and the message should name the exact policy. Wait for
 `Ready=True`, then compare the issued leaf to the Secret key and check the

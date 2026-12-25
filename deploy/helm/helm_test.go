@@ -1197,6 +1197,7 @@ func executeChartHelper(t *testing.T, dst io.Writer, name string, data any) erro
 		"hasPrefix": func(prefix, s string) bool {
 			return strings.HasPrefix(s, prefix)
 		},
+		"regexMatch": func(expression, s string) bool { return regexp.MustCompile(expression).MatchString(s) },
 		"default": func(d, v any) any {
 			if asString(v) == "" {
 				return d
@@ -1330,7 +1331,7 @@ func TestTemplatesParse(t *testing.T) {
 		"genSelfSignedCert", "trimAll", "splitList", "join", "dig", "atoi", "add",
 		"sub", "mul", "len", "first", "last", "keys", "values", "fail", "now",
 		"date", "uuidv4", "derivePassword", "htpasswd", "toString", "int", "float64",
-		"regexSplit", "append", "concat",
+		"regexSplit", "append", "concat", "regexMatch", "hasKey",
 	} {
 		funcs[name] = func(args ...any) any { return nil }
 	}

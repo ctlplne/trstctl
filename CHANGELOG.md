@@ -141,6 +141,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   on an encrypted disk, or take a new one and destroy it. This version restores the older sets. A
   script that reads `events.jsonl` out of a full backup has to change; `trstctl --backup` still
   writes a readable event log.
+- **`ca.default_profile` is enforced when a managed CA issues a leaf.** The route that issues from
+  a CA, and its evaluation, applied the default rule to the approval only. A request that named no
+  rule was checked against none, so any name, key, usage and lifetime that the CA allowed was
+  signed. The rule that the request names, else the default one, now applies. A client that relied
+  on the gap, such as a cluster controller that asks for names outside the default rule, gets a
+  400 that says which name was refused. Nothing changes where `ca.default_profile` is not set.
+  Before you upgrade, ask with `trstctl-cli ca authorities evaluate-leaf` and the rule's name.
+- The Helm chart checks its values. `publication.baseURL` must be an `http://` or `https://`
+  origin without a path, and a value of the wrong type stops `helm template`, `helm install` and
+  `helm upgrade` with the correct form. `helm upgrade` also runs the new settings through the
+  image's own checker before the working pod is replaced: a refused setting fails the upgrade and
+  the old pod goes on. `preflight.enabled=false` turns that off, for instance with an image that
+  is older than the chart.
 
 ### Certificates and renewals
 
@@ -722,6 +735,21 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   PostgreSQL, NATS, the object store and the isolated signer only. The isolated signer admits
   them, so a restore can finish. Set `networkPolicy.objectStore.port` or
   `networkPolicy.egress.extra` when your object store or database is somewhere unusual.
+- An API token can be limited to one certificate authority and one rule: `trstctl token create
+  --ca <id> --profile <name>`, or `authority_id` and `profile_name` on `POST
+  /api/v1/access/api-tokens`. Only a token whose scope is exactly `certs:issue` can carry the
+  limit. It issues from that authority under that rule and does nothing else. The Kubernetes steps
+  now make a rule and a limited token for the controller, so whoever can create a `Certificate` in
+  the cluster cannot get a name that the rule refuses.
+- `Issuer` and `ClusterIssuer` of trstctl take an optional `spec.profileName`, which every request
+  of the controller names. A refusal by the rule shows in the object in the rule's own words. The
+  controller asks again when the object changes, and at its regular check of every object.
+- The Secret that cert-manager writes now has `ca.crt`: the controller fills `status.ca` of the
+  `CertificateRequest` with the last certificate of the chain.
+- The workload page lists the connected Kubernetes clusters and their last contact at its start.
+- The Kubernetes pages name the resources in full (`clusterissuers.trstctl.com`), say that
+  cert-manager issues nothing without an approver, what nginx does when its Secret changes, and
+  that `kind load docker-image` cannot load an image pinned by digest.
 
 ### Notifications and ownership
 
@@ -1658,6 +1686,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A restore and a rebuild of the read model accept the history after
   `lifecycle.ownership_attestation_cadence` was changed. They judged each earlier deployment by
   the present setting and stopped.
+- `trstctl admin key-backup create` makes the folder of the kit, owner-only, when it does not
+  exist. The wizard and the pages show `/run/trstctl/backup/trstctl-deployment-key.jwe` for
+  Kubernetes, because `/data` is writable by the pod's group there.
 
 ### Fixes that fit nowhere else
 

@@ -8,7 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/term"
 
@@ -55,6 +57,11 @@ func runKeyBackup(args []string, getenv func(string) string, stdout, stderr io.W
 		}
 		source = cfg.Secrets.KEKFile
 	}
+	if action == "create" {
+		if err := makeKitFolder(*kit); err != nil {
+			return err
+		}
+	}
 	pass, err := readKeyBackupPassphrase(*passFile, action == "create", stderr)
 	if err != nil {
 		return err
@@ -85,6 +92,21 @@ func runKeyBackup(args []string, getenv func(string) string, stdout, stderr io.W
 		_, err = fmt.Fprintf(stdout, "Recovered the deployment key into the new private file %s.\n", *out)
 	}
 	return err
+}
+
+// makeKitFolder makes the folder of a kit that does not exist yet, owner-only. Where a volume is
+// mounted with group write access, as Kubernetes does for a pod with an fsGroup, the command
+// still refuses a folder below it: the check of the folder and its parents stays as it is,
+// and only a path that passes it works. A folder that exists is left to that check.
+func makeKitFolder(kit string) error {
+	folder := filepath.Dir(kit)
+	if _, err := os.Lstat(folder); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return fmt.Errorf("make the folder for the backup: %w", err)
+	}
+	return secretfile.SecurePrivateDirectory(folder)
 }
 
 func readKeyBackupPassphrase(path string, creating bool, prompt io.Writer) (*secret.Buffer, error) {

@@ -91,8 +91,18 @@
   "schema": "APITokenCreateRequest",
   "fields": [
    {
+    "name": "authority_id",
+    "type": "string",
+    "description": "Limit the token to this certificate authority"
+   },
+   {
     "name": "expires_at",
     "type": "string (date-time)"
+   },
+   {
+    "name": "profile_name",
+    "type": "string",
+    "description": "Limit the token to issue under this certificate rule"
    },
    {
     "name": "scopes",

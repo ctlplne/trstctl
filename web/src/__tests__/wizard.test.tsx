@@ -285,12 +285,12 @@ describe("first-run wizard", () => {
     expect(screen.getByText("Helm install commands")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /kubectl -n trstctl exec -it deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup create --kit \/data\/trstctl-deployment-key.jwe/,
+        /kubectl -n trstctl exec -it deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup create --kit \/run\/trstctl\/backup\/trstctl-deployment-key.jwe/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /exec deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup print --kit \/data\/trstctl-deployment-key.jwe > \.\/trstctl-deployment-key.jwe/,
+        /exec deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup print --kit \/run\/trstctl\/backup\/trstctl-deployment-key.jwe > \.\/trstctl-deployment-key.jwe/,
       ),
     ).toBeInTheDocument();
     expect(apiMock.confirmSetupKeyBackup).not.toHaveBeenCalled();

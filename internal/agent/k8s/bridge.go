@@ -253,6 +253,10 @@ func (b *Bridge) fulfilWithCapResult(ctx context.Context, namespace string, cr m
 	// status.certificate is a Kubernetes []byte field, so it must be
 	// base64-encoded in JSON (as spec.request is); the raw PEM is rejected.
 	status["certificate"] = base64.StdEncoding.EncodeToString(chainPEM)
+	// cert-manager writes status.ca into the Secret as ca.crt.
+	if top := topCertificatePEM(chainPEM); len(top) > 0 {
+		status["ca"] = base64.StdEncoding.EncodeToString(top)
+	}
 	status["conditions"] = upsertReady(status["conditions"])
 	cr["status"] = status
 
@@ -287,4 +291,28 @@ func upsertReady(existing any) []any {
 		}
 	}
 	return append(conds, ready)
+}
+
+// topCertificatePEM returns the last certificate of a chain, the one that a relying party
+// would hold as its trust anchor for it: the root, or the intermediate when the control plane
+// returns the chain only as far as the authority that signed. A chain of one certificate has
+// no authority in it, and nothing comes back.
+func topCertificatePEM(chainPEM []byte) []byte {
+	var last *pem.Block
+	count := 0
+	for rest := chainPEM; ; {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type == "CERTIFICATE" {
+			last = block
+			count++
+		}
+	}
+	if count < 2 {
+		return nil
+	}
+	return pem.EncodeToMemory(last)
 }

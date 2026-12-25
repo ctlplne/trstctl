@@ -1,0 +1,86 @@
+{{- /*
+Before an upgrade replaces the working pod, a short Job loads the new settings with the
+image's own checker and fails the upgrade when a value is refused, so that the old pod goes on.
+It runs only for `helm upgrade`: `helm template | kubectl apply` and a first install never get
+it, and preflight.enabled=false turns it off. It reads the Secrets of the control plane's own
+container (the datastore address, extraEnv), mounts nothing, and opens no connection.
+*/ -}}
+{{- $preflight := .Values.preflight | default dict -}}
+{{- if and .Release.IsUpgrade (hasKey $preflight "enabled" | ternary $preflight.enabled true) }}
+{{- $settings := include (print $.Template.BasePath "/configmap.yaml") . | fromYaml }}
+{{- $dep := fromYaml (include "trstctl.maintenance.source" .) }}
+{{- $pod := $dep.spec.template.spec }}
+{{- $cp := dict }}
+{{- range $pod.containers }}{{- if eq .name "trstctl" }}{{- $cp = . }}{{- end }}{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "trstctl.fullname" . }}-preflight
+  labels:
+    {{- include "trstctl.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+data:
+  {{- toYaml $settings.data | nindent 2 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "trstctl.fullname" . }}-preflight
+  labels:
+    {{- include "trstctl.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ $preflight.timeoutSeconds | default 120 }}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "trstctl.name" . }}-preflight
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: preflight
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $pod.serviceAccountName | default "default" | quote }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- toYaml $pod.securityContext | nindent 8 }}
+      {{- with $pod.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pod.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pod.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: check-settings
+          image: {{ $cp.image | quote }}
+          imagePullPolicy: {{ $cp.imagePullPolicy }}
+          args: ["--check-settings"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "trstctl.fullname" . }}-preflight
+          env:
+            {{- toYaml $cp.env | nindent 12 }}
+          securityContext:
+            {{- toYaml $cp.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+{{- end }}

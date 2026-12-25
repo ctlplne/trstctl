@@ -164,8 +164,12 @@ type APITokenRecord struct {
 	MintedVia string
 	// Origin is where the token was minted: APITokenOriginAPI or
 	// APITokenOriginHostCLI. Read it through EffectiveOrigin.
-	Origin           string
-	Scopes           []string
+	Origin string
+	Scopes []string
+	// LimitAuthorityID and LimitProfileName limit the token to one certificate authority and
+	// one certificate rule. Both are empty for a token without a limit.
+	LimitAuthorityID string
+	LimitProfileName string
 	ExpiresAt        *time.Time
 	CreatedAt        time.Time
 	RevokedAt        *time.Time
@@ -289,7 +293,7 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 	}
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, origin, revoked_at,
-		                         made_on_host_by, made_on_host_by_ref, made_on_host)
+		                         made_on_host_by, made_on_host_by_ref, made_on_host, limit_authority_id, limit_profile_name)
 		 VALUES ($1, $2, $3,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $5::char(64))
@@ -307,7 +311,7 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		                       AND c.last_event_sequence >= $10::bigint) THEN $8::timestamptz ELSE NULL END,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $16::char(64))
-		        THEN 'erased:' || left($16, 12) ELSE $15 END, $16::char(64), $17)
+		        THEN 'erased:' || left($16, 12) ELSE $15 END, $16::char(64), $17, $18, $19)
 		 ON CONFLICT (id) DO UPDATE
 		    SET token_hash = EXCLUDED.token_hash,
 		        subject = EXCLUDED.subject,
@@ -323,9 +327,11 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		        made_on_host_by = EXCLUDED.made_on_host_by,
 		        made_on_host_by_ref = EXCLUDED.made_on_host_by_ref,
 		        made_on_host = EXCLUDED.made_on_host,
+		        limit_authority_id = EXCLUDED.limit_authority_id,
+		        limit_profile_name = EXCLUDED.limit_profile_name,
 		        revoked_at = COALESCE(api_tokens.revoked_at, EXCLUDED.revoked_at)
 		  WHERE api_tokens.tenant_id = EXCLUDED.tenant_id`,
-		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia, r.EffectiveOrigin(), r.MadeOnHostBy, hostRef, r.MadeOnHost)
+		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia, r.EffectiveOrigin(), r.MadeOnHostBy, hostRef, r.MadeOnHost, r.LimitAuthorityID, r.LimitProfileName)
 	if err != nil {
 		return err
 	}
@@ -420,10 +426,12 @@ func (s *Store) GetAPIToken(ctx context.Context, tenantID, id string) (APITokenR
 	var r APITokenRecord
 	err := s.tenantQueryRow(ctx, tenantID,
 		`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via, origin
+			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via, origin,
+			        limit_authority_id, limit_profile_name
 			   FROM api_tokens WHERE tenant_id = $1 AND id = $2`,
 		[]any{tenantID, id}, func(row pgx.Row) error {
-			return row.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia, &r.Origin)
+			return row.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia, &r.Origin,
+				&r.LimitAuthorityID, &r.LimitProfileName)
 		})
 	return r, err
 }
@@ -447,7 +455,8 @@ func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subjec
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by, origin, made_on_host_by, made_on_host
+			        revoked_at, revoked_by, revocation_reason, minted_by, origin, made_on_host_by, made_on_host,
+			        limit_authority_id, limit_profile_name
 			   FROM api_tokens
 			  WHERE tenant_id = $1
 			    AND id > $2
@@ -462,7 +471,8 @@ func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subjec
 		defer rows.Close()
 		for rows.Next() {
 			var r APITokenRecord
-			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.Origin, &r.MadeOnHostBy, &r.MadeOnHost); err != nil {
+			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.Origin, &r.MadeOnHostBy, &r.MadeOnHost,
+				&r.LimitAuthorityID, &r.LimitProfileName); err != nil {
 				return err
 			}
 			out = append(out, r)
@@ -519,6 +529,7 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		//trstctl:system-query — auth runs before any tenant is known; the lookup is keyed by the globally-unique, high-entropy token hash and returns the owning tenant. Cross-tenant by design; runs on the pool, not under RLS (AN-1 exemption).
 		`SELECT t.id::text, t.tenant_id::text, token_hash, t.subject, scopes, expires_at, created_at,
 		        revoked_at, revoked_by, revocation_reason, COALESCE(delegated, false), minted_by, origin,
+		        t.limit_authority_id, t.limit_profile_name,
 		        COALESCE(t.subject_ref, ''), member.roles, member.status, EXISTS (
 		          SELECT 1 FROM tenant_member_upsert_commands AS c
 		           WHERE c.tenant_id = t.tenant_id AND c.subject_ref = t.subject_ref AND c.status = 'pending')
@@ -547,6 +558,7 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		       WHERE p.tenant_id = t.tenant_id AND p.subject_ref IN (t.subject_ref, t.minted_by_ref)
 		    )`, hash).
 		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy, &r.Origin,
+			&r.LimitAuthorityID, &r.LimitProfileName,
 			&subjectRef, &member.Roles, &status, &member.Pending)
 	if err == nil && subjectRef == privacy.SubjectRef(r.TenantID, r.Subject) {
 		if status != nil {

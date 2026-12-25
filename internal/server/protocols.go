@@ -874,7 +874,8 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 	if tenantID == "" {
 		tenantID = rec.TenantID
 	}
-	principal := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: rec.Scopes}.Principal()
+	principal := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: rec.Scopes,
+		AuthorityID: rec.LimitAuthorityID, ProfileName: rec.LimitProfileName}.Principal()
 	if _, isRun := orchestrator.BundleRunPrincipal(rec.Subject); isRun {
 		principal, err = api.BundleRunTokenPrincipal(r.Context(), a.store, rec, time.Now())
 		if err != nil {

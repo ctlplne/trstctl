@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -115,6 +116,9 @@ type apiTokenCreateRequest struct {
 	Subject   string     `json:"subject"`
 	Scopes    []string   `json:"scopes"`
 	ExpiresAt *time.Time `json:"expires_at"`
+	// AuthorityID and ProfileName limit the token to one certificate authority and one rule.
+	AuthorityID string `json:"authority_id"`
+	ProfileName string `json:"profile_name"`
 }
 
 type apiTokenResponse struct {
@@ -130,9 +134,13 @@ type apiTokenResponse struct {
 	// "host_cli" for `trstctl token create` on the deployment host (or a token
 	// minted by one that was). A claimed tenant's trust switches refuse a
 	// host_cli token.
-	Origin    string     `json:"origin"`
-	Scopes    []string   `json:"scopes"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Origin string   `json:"origin"`
+	Scopes []string `json:"scopes"`
+	// AuthorityID and ProfileName are the one certificate authority and the one rule that the
+	// token is limited to. They are empty for a token without a limit.
+	AuthorityID string     `json:"authority_id,omitempty"`
+	ProfileName string     `json:"profile_name,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	// EndsSoon asks for a new token now, so that what uses this one does not stop.
 	EndsSoon         bool       `json:"ends_soon"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -577,7 +585,12 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 					formatTokenLifetime(limit)))
 			}
 		}
-		rec, raw, err := a.orch.CreateAPIToken(orchestrator.WithMintingCredential(ctx, principal.TokenID), tenantID, req.Subject, req.Scopes, req.ExpiresAt)
+		limit := orchestrator.APITokenLimit{AuthorityID: strings.TrimSpace(req.AuthorityID), ProfileName: strings.TrimSpace(req.ProfileName)}
+		rec, raw, err := a.orch.CreateLimitedAPIToken(orchestrator.WithMintingCredential(ctx, principal.TokenID), tenantID, req.Subject, req.Scopes, req.ExpiresAt, limit)
+		var refused *orchestrator.APITokenLimitError
+		if errors.As(err, &refused) {
+			return 0, nil, errStatus(http.StatusUnprocessableEntity, refused.Detail)
+		}
 		if err != nil {
 			return 0, nil, err
 		}
@@ -687,6 +700,7 @@ func toMemberResponse(m store.TenantMember) memberResponse {
 func toAPITokenResponse(t store.APITokenRecord) apiTokenResponse {
 	return apiTokenResponse{
 		ID: t.ID, TenantID: t.TenantID, Subject: t.Subject, MintedBy: t.MintedBy, MadeOnHostBy: t.MadeOnHostBy, MadeOnHost: t.MadeOnHost, Origin: t.EffectiveOrigin(), Scopes: append([]string(nil), t.Scopes...),
+		AuthorityID: t.LimitAuthorityID, ProfileName: t.LimitProfileName,
 		ExpiresAt: t.ExpiresAt, EndsSoon: t.EndsSoon(time.Now()), CreatedAt: t.CreatedAt, RevokedAt: t.RevokedAt,
 		RevokedBy: t.RevokedBy, RevocationReason: t.RevocationReason,
 	}

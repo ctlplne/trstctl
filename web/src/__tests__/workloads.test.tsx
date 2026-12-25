@@ -230,6 +230,41 @@ describe("workload identity disclosure surface", () => {
     expect(screen.queryByRole("heading", { name: "Machine and workload urgency is not fully known" })).not.toBeInTheDocument();
   });
 
+  it("lists the connected clusters and their last contact at the start of the page, with the evidence still closed", async () => {
+    const current = await apiMock.kubernetesCertificates();
+    apiMock.kubernetesCertificates.mockResolvedValue({
+      ...current,
+      controllers: [
+        {
+          controller_id: "controller-1",
+          cluster_id: "sha256:cluster",
+          report_id: "r1",
+          reconcile_complete: true,
+          last_sync: "2026-10-06T23:45:30Z",
+          stale: false,
+          observed: 1,
+          ready: 0,
+          pending: 0,
+          failed: 1,
+        },
+      ],
+    });
+    renderWorkloads();
+
+    const clusters = await screen.findByRole("region", { name: "1 connected Kubernetes clusters" });
+    expect(within(clusters).getByText("sha256:cluster")).toBeInTheDocument();
+    expect(within(clusters).getByText(/Last contact/)).toBeInTheDocument();
+    expect(apiMock.kubernetesCSRSupport).not.toHaveBeenCalled();
+    await userEvent.setup().click(within(clusters).getByRole("button", { name: "Show controller evidence" }));
+    expect(await screen.findByText("Signer controller")).toBeInTheDocument();
+  });
+
+  it("shows no cluster list when no controller has reported", async () => {
+    renderWorkloads();
+    expect(await screen.findByRole("heading", { level: 1, name: "Workloads & Machines" })).toBeInTheDocument();
+    expect(screen.queryByText(/connected Kubernetes clusters/)).not.toBeInTheDocument();
+  });
+
   it("opens as a served Machine and Workload cockpit and keeps unopened Kubernetes diagnostics quiet", async () => {
     const user = userEvent.setup();
     renderWorkloads();

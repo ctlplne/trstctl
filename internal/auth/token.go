@@ -26,6 +26,11 @@ type APIToken struct {
 	// Delegated is true when someone other than Subject minted the token through
 	// the served API (F262); approval routes refuse delegated tokens.
 	Delegated bool
+	// AuthorityID and ProfileName limit the token to one certificate authority and one
+	// certificate rule. Both are set or both are empty; only a token whose scopes are
+	// exactly certs:issue can carry them.
+	AuthorityID string
+	ProfileName string
 }
 
 // GenerateAPIToken creates a new opaque API token. The raw token is returned as
@@ -73,10 +78,19 @@ func (t APIToken) Principal() authz.Principal {
 		perms = append(perms, authz.Permission(s))
 	}
 	role := authz.Role{Name: "api-token", Permissions: perms}
+	scope := authz.Scope{TenantID: t.TenantID}
+	var limit authz.TokenLimit
+	if t.AuthorityID != "" || t.ProfileName != "" {
+		// The grant carries the limit, so every route whose target names no authority or
+		// rule refuses the token without a check of its own.
+		scope.Issuer, scope.Profile = t.AuthorityID, t.ProfileName
+		limit = authz.TokenLimit{AuthorityID: t.AuthorityID, ProfileName: t.ProfileName}
+	}
 	return authz.Principal{
-		TenantID:  t.TenantID,
-		Subject:   t.Subject,
-		Grants:    []authz.Grant{{Role: role, Scope: authz.Scope{TenantID: t.TenantID}}},
-		Delegated: t.Delegated,
+		TenantID:   t.TenantID,
+		Subject:    t.Subject,
+		Grants:     []authz.Grant{{Role: role, Scope: scope}},
+		Delegated:  t.Delegated,
+		TokenLimit: limit,
 	}
 }

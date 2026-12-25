@@ -2907,6 +2907,10 @@ func WithHostMinter(ctx context.Context, user, host string) context.Context {
 // hash; raw is returned exactly once to the caller and is never persisted in the
 // token table or event log.
 func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time) (store.APITokenRecord, []byte, error) {
+	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, APITokenLimit{})
+}
+
+func (o *Orchestrator) createAPIToken(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time, limit APITokenLimit) (store.APITokenRecord, []byte, error) {
 	minter := ""
 	if actor, ok := events.ActorFromContext(ctx); ok {
 		minter = strings.TrimSpace(actor.Subject)
@@ -2926,6 +2930,7 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	payload, err := json.Marshal(projections.APITokenCreated{
 		ID: id, TokenHash: hash, Subject: subject, Scopes: scopes, ExpiresAt: expiresAt, MintedVia: via,
 		Origin: origin, TenantClaimed: claimed, MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
+		AuthorityID: limit.AuthorityID, ProfileName: limit.ProfileName,
 	})
 	if err != nil {
 		secret.Wipe(raw)
@@ -2939,6 +2944,7 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	return store.APITokenRecord{
 		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter, MintedVia: via, Origin: origin,
 		MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
+		LimitAuthorityID: limit.AuthorityID, LimitProfileName: limit.ProfileName,
 		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time,
 	}, raw, nil
 }

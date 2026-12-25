@@ -122,7 +122,7 @@ func (h *tokenHealth) message(status int, reason string) string {
 			strings.TrimRight(reason, ". "), source)
 	}
 	return fmt.Sprintf("the control plane refused the issuer token (status %d: wrong, expired or revoked). The token is read from %s. "+
-		"Make a new token with `trstctl token create --claimed --subject cluster-issuer --scopes certs:issue` "+
+		"Make a new token with `trstctl token create --claimed --subject cluster-issuer --scopes certs:issue --ca <authority id> --profile <rule name>` "+
 		"and put it in that Secret (deploy/kubernetes/README.md, \"Replace the issuer token\"). The controller tries again by itself",
 		status, source)
 }

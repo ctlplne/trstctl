@@ -96,6 +96,9 @@ func (c *IssuerController) WithLogger(logf func(format string, args ...any)) *Is
 
 type issuerConfig struct {
 	ttlCap time.Duration
+	// profileName is the certificate rule that every certificate of this issuer is issued
+	// under (spec.profileName). Empty leaves the choice to the control plane.
+	profileName string
 }
 
 func (config issuerConfig) limitTTL(requested time.Duration) time.Duration {
@@ -291,13 +294,17 @@ func (c *IssuerController) issuerConfig(obj map[string]any) (issuerConfig, strin
 	if endpoint != c.signerURL {
 		return issuerConfig{}, "SignerURLMismatch"
 	}
-	if profile, _ := spec["profileName"].(string); strings.TrimSpace(profile) != "" {
-		return issuerConfig{}, "UnsupportedProfile"
+	var config issuerConfig
+	if raw, exists := spec["profileName"]; exists {
+		name, ok := raw.(string)
+		if !ok || strings.TrimSpace(name) != name || len(name) > maxProfileNameLength {
+			return issuerConfig{}, "InvalidProfileName"
+		}
+		config.profileName = name
 	}
 	if caID, _ := spec["caAuthorityID"].(string); caID != "" && caID != caAuthorityIDFromSignerURL(c.signerURL) {
 		return issuerConfig{}, "CAAuthorityMismatch"
 	}
-	var config issuerConfig
 	if raw, exists := spec["ttlSeconds"]; exists {
 		seconds, ok := raw.(float64)
 		if !ok || seconds < 1 || seconds != math.Trunc(seconds) || seconds > float64(math.MaxInt64/int64(time.Second)) {
@@ -379,7 +386,7 @@ func (c *IssuerController) syncCertificateRequest(ctx context.Context, cr map[st
 		return false, current, nil
 	}
 	bridge := &Bridge{client: c.client, signer: c.signer, issuerGroup: c.group}
-	updated, err := bridge.fulfilWithCapResult(ctx, requestNamespace, cr, config.ttlCap)
+	updated, err := bridge.fulfilWithCapResult(withIssuerProfile(ctx, config.profileName), requestNamespace, cr, config.ttlCap)
 	if err != nil {
 		if current.Name == "" {
 			return false, current, err
@@ -498,6 +505,9 @@ func isIssuerNotReadyFor(obj map[string]any, reason, detail string) bool {
 	return false
 }
 
+// maxProfileNameLength bounds spec.profileName; a rule name is short.
+const maxProfileNameLength = 128
+
 // minIssuerTTL is the smallest ttlSeconds an issuer accepts. A certificate is renewed when a
 // third of its life is left, and the kubelet needs one to two minutes to bring a renewed
 // Secret into a running pod. At 600 seconds the pod has 200 seconds for that; at less, it
@@ -556,7 +566,7 @@ func upsertIssuerCondition(existing any, kind, reason, detail string, config iss
 // issuerRefusalMessages are the Ready messages of an issuer that cannot sign, by reason.
 var issuerRefusalMessages = map[string]string{
 	"SignerURLMismatch":   "signerURL differs from the operator-configured issuance endpoint",
-	"UnsupportedProfile":  "profileName is unsupported by this CA issuance endpoint",
+	"InvalidProfileName":  "profileName must be the name of a certificate rule, without spaces at either end",
 	"CAAuthorityMismatch": "caAuthorityID differs from the authority in signerURL",
 	"InvalidTTLSeconds":   "ttlSeconds must be a positive whole number within the supported lifetime range",
 }

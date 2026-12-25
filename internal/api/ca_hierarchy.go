@@ -949,17 +949,24 @@ func (a *API) evaluateHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "csr_pem must contain one CERTIFICATE REQUEST PEM block"))
 		return
 	}
-	ttlSeconds, err := a.leafLifetimeSeconds(r.Context(), tenantID, req.ProfileName, req.TTLSeconds)
+	if err := a.refuseOutsideTokenLimit(r.Context(), tenantID, r.PathValue("id"), req.ProfileName); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	// The rule is the one the request names, else the token's, else the default rule of the
+	// installation: the same rule that issuing applies.
+	profileName := a.effectiveLeafProfile(r.Context(), req.ProfileName)
+	ttlSeconds, err := a.leafLifetimeSeconds(r.Context(), tenantID, profileName, req.TTLSeconds)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
-	if ttlSeconds, err = a.leafFallbackLifetimeSeconds(r, tenantID, req.ProfileName, ttlSeconds); err != nil {
+	if ttlSeconds, err = a.leafFallbackLifetimeSeconds(r, tenantID, profileName, ttlSeconds); err != nil {
 		a.writeError(w, err)
 		return
 	}
 	evaluation, err := a.caHierarchy.EvaluateLeaf(r.Context(), tenantID, r.PathValue("id"), CAIssueLeafRequest{
-		CSRDER: block.Bytes, TTLSeconds: ttlSeconds, Usages: req.Usages, ProfileName: strings.TrimSpace(req.ProfileName),
+		CSRDER: block.Bytes, TTLSeconds: ttlSeconds, Usages: req.Usages, ProfileName: profileName,
 	})
 	if err != nil {
 		a.writeError(w, err)
@@ -1004,8 +1011,14 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	if err != nil {
 		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, "csr_pem must contain a valid certificate request")
 	}
+	if err := a.refuseOutsideTokenLimit(ctx, tenantID, id, req.ProfileName); err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	// The rule is the one the request names, else the token's, else the default rule of the
+	// installation. Every check below, the signing included, applies that rule.
+	profileName := a.effectiveLeafProfile(ctx, req.ProfileName)
 	gate := a.gate
-	if name := strings.TrimSpace(req.ProfileName); name != "" && name != gate.Profile {
+	if name := profileName; name != "" && name != gate.Profile {
 		// Another profile sets the certificate's rules. It does not take away an approval that the
 		// deployment's default profile asks for on this route.
 		if a.orch != nil && gate.Profile != "" {
@@ -1037,7 +1050,7 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	}
 	csrDigest := crypto.SHA256Hex(block.Bytes)
 	evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
-		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages, ProfileName: strings.TrimSpace(req.ProfileName),
+		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages, ProfileName: profileName,
 	})
 	if err != nil {
 		return CAIssuedLeaf{}, err
@@ -1058,7 +1071,7 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	}
 	authority, err := gate.checkWithApprovalScopeAttrs(ctx, principal, tenantID, evaluation.CAID, orchestrator.StateIssued,
 		map[string]string{"issuer": evaluation.CAID, "profile": gate.Profile, "csr_sha256": csrDigest}, intent,
-		authz.Scope{TenantID: tenantID, Issuer: evaluation.CAID, Profile: gate.Profile},
+		a.leafGateScope(ctx, tenantID, id, evaluation.CAID, gate.Profile),
 		map[string]any{"issuer_id": evaluation.CAID, "csr_sha256": csrDigest, "ttl_seconds": req.TTLSeconds,
 			"dns_names": csr.Info.DNSNames, "ip_addresses": csr.Info.IPAddresses,
 			"email_addresses": csr.Info.EmailAddresses, "uris": csr.Info.URIs,
@@ -1076,7 +1089,7 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 		CSRDER:      block.Bytes,
 		TTLSeconds:  req.TTLSeconds,
 		Usages:      req.Usages,
-		ProfileName: strings.TrimSpace(req.ProfileName),
+		ProfileName: profileName,
 	}
 	if authority != nil {
 		issueRequest.ApprovedCAID = evaluation.CAID

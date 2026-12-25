@@ -14468,6 +14468,8 @@ export interface components {
             runtime?: string;
         };
         APIToken: {
+            /** @description The one certificate authority that the token may issue from. Empty for a token without a limit. */
+            authority_id?: string;
             /** Format: date-time */
             created_at: string;
             /** @description Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header. */
@@ -14486,6 +14488,8 @@ export interface components {
              * @enum {string}
              */
             origin?: "api" | "host_cli";
+            /** @description The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit. */
+            profile_name?: string;
             revocation_reason?: string;
             /** Format: date-time */
             revoked_at?: string;
@@ -14496,12 +14500,17 @@ export interface components {
             tenant_id: string;
         };
         APITokenCreateRequest: {
+            /** @description Limit the token to this certificate authority. Needs profile_name, and the scopes must be exactly certs:issue. */
+            authority_id?: string;
             /** Format: date-time */
             expires_at?: string;
+            /** @description Limit the token to issue under this certificate rule. Needs authority_id, and the scopes must be exactly certs:issue. */
+            profile_name?: string;
             scopes: string[];
             subject: string;
         };
         APITokenCreateResponse: {
+            authority_id?: string;
             /** Format: date-time */
             created_at: string;
             /** @description Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header. */
@@ -14515,6 +14524,7 @@ export interface components {
             minted_by: string;
             /** @enum {string} */
             origin?: "api" | "host_cli";
+            profile_name?: string;
             scopes: string[];
             subject: string;
             /** Format: uuid */

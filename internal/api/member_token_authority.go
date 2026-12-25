@@ -15,7 +15,7 @@ import (
 // its token scopes. Service subjects without a member record keep their
 // token's explicitly granted scopes.
 func (a *API) currentMemberTokenPrincipal(ctx context.Context, rec store.APITokenRecord) (authz.Principal, error) {
-	token := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: rec.Scopes, Delegated: rec.Delegated}.Principal()
+	token := tokenPrincipal(rec, rec.Scopes)
 	member := rec.Member
 	if member == nil {
 		roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, rec.TenantID, rec.Subject)
@@ -30,10 +30,19 @@ func (a *API) currentMemberTokenPrincipal(ctx context.Context, rec store.APIToke
 	if !member.Found {
 		return token, nil
 	}
-	return a.memberTokenPrincipal(ctx, rec, token, member.Roles)
+	return a.memberTokenPrincipal(ctx, rec, member.Roles)
 }
 
-func (a *API) memberTokenPrincipal(ctx context.Context, rec store.APITokenRecord, token authz.Principal, roles []string) (authz.Principal, error) {
+// tokenPrincipal is the principal of a token with the given scopes, limited as the token is.
+func tokenPrincipal(rec store.APITokenRecord, scopes []string) authz.Principal {
+	return auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: scopes, Delegated: rec.Delegated,
+		AuthorityID: rec.LimitAuthorityID, ProfileName: rec.LimitProfileName}.Principal()
+}
+
+func (a *API) memberTokenPrincipal(ctx context.Context, rec store.APITokenRecord, roles []string) (authz.Principal, error) {
+	// The scopes and the member's roles are compared tenant-wide: the limit narrows where the
+	// token acts, not which scopes it holds.
+	token := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: rec.Scopes, Delegated: rec.Delegated}.Principal()
 	resolved, err := a.resolveRoles(ctx, rec.TenantID, roles)
 	if err != nil {
 		return authz.Principal{}, err
@@ -61,7 +70,7 @@ func (a *API) memberTokenPrincipal(ctx context.Context, rec store.APITokenRecord
 			add(permission)
 		}
 	}
-	out := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: effective, Delegated: rec.Delegated}.Principal()
+	out := tokenPrincipal(rec, effective)
 	return withMemberRoleNames(out, roles), nil
 }
 

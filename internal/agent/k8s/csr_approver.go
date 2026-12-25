@@ -112,7 +112,7 @@ func (c *IssuerController) decideKubernetesCSR(ctx context.Context, csr map[stri
 		decision.Reason = "spec.request is not a readable certificate request"
 	} else if ttl, named, err := kubernetesCSRRequestedTTL(spec); err != nil {
 		decision.Reason = "spec.expirationSeconds is not a positive whole number of seconds"
-	} else if decision, err = c.approver.Evaluate(evaluationContext(ctx, spec, named, config.ttlCap), csrDER, config.limitTTL(ttl)); err != nil {
+	} else if decision, err = c.approver.Evaluate(evaluationContext(ctx, spec, named, config.ttlCap, config.profileName), csrDER, config.limitTTL(ttl)); err != nil {
 		return nil, fmt.Errorf("k8s: evaluate CertificateSigningRequest: %w", err)
 	}
 	condition := map[string]any{
@@ -149,8 +149,8 @@ func (c *IssuerController) decideKubernetesCSR(ctx context.Context, csr map[stri
 
 // evaluationContext carries what the CA needs to judge a request: its usages, and that it named
 // no lifetime when it did not.
-func evaluationContext(ctx context.Context, spec map[string]any, named bool, ceiling time.Duration) context.Context {
-	ctx = withCSRUsages(ctx, specUsages(spec))
+func evaluationContext(ctx context.Context, spec map[string]any, named bool, ceiling time.Duration, profileName string) context.Context {
+	ctx = withIssuerProfile(withCSRUsages(ctx, specUsages(spec)), profileName)
 	if !named {
 		ctx = withDefaultLifetime(ctx, ceiling)
 	}

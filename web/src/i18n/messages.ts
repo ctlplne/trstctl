@@ -4067,7 +4067,7 @@ export const messages = {
   "wizard.backup.helm": { defaultMessage: "Helm install commands", description: "Host-side deployment key backup in first-run setup." },
   "wizard.backup.helmHelp": {
     defaultMessage:
-      "Run these commands with the kubectl context of this installation. The first two ask for the passphrase, so they need a terminal. The last one has none, so that the kit arrives unchanged. The encrypted kit also stays in the pod's data volume; a later backup needs a new file name.",
+      "Run these commands with the kubectl context of this installation. The first two ask for the passphrase, so they need a terminal. The last one has none, so that the kit arrives unchanged. The kit is made in the memory of the pod and ends with it, so copy it out now.",
     description: "Host-side deployment key backup in first-run setup for a Helm install.",
   },
   "wizard.backup.storage": {
@@ -11809,6 +11809,14 @@ export const messages = {
   "keyReview.madeOnHost": {
     defaultMessage: "Made on the host by {user} ({host})",
     description: "Access key list: the operating-system user and host of the command that made the key.",
+  },
+  "keyReview.limit": {
+    defaultMessage: "Issues only from authority {authority} under the rule {rule}",
+    description: "Access key ledger: what a limited access key may do.",
+  },
+  "keyReview.limitHeading": {
+    defaultMessage: "Limit",
+    description: "Access key ledger: heading of what a limited access key may do.",
   },
   "keyReview.endsSoon": {
     defaultMessage: "Ends soon: replace it",
@@ -37664,7 +37672,7 @@ export const messages = {
   },
   "workloads.kubernetesLive.tokenRefused": {
     defaultMessage:
-      "The control plane refused the controller's issuer token. Make a new token and put it in the Secret that the issuer's Ready condition names. The controller tries again by itself.",
+      "The control plane refused the controller's issuer token. Make a new token, limited to the same authority and rule, and put it in the Secret that the issuer's Ready condition names. The controller tries again by itself.",
     description: "Why an object in a cluster waits for a certificate.",
   },
   "workloads.kubernetesLive.issuerNotFound": {
@@ -38350,6 +38358,26 @@ export const messages = {
   "workloads.attestation.addTrustBeforeIssue": {
     defaultMessage: "No tenant trust source is enabled. Preview also checks operator-managed trust; otherwise add a trust source before issuing.",
     description: "Tenant trust is absent, but server preview can still resolve deployment-managed trust.",
+  },
+  "workloads.clusters.heading": {
+    defaultMessage: "{count} connected Kubernetes clusters",
+    description: "Heading of the list of clusters whose trstctl controller reported, at the start of the workload page.",
+  },
+  "workloads.clusters.help": {
+    defaultMessage: "Each cluster below runs the trstctl controller. Open the controller evidence to see what it issued and what failed.",
+    description: "Explains the list of connected Kubernetes clusters on the workload page.",
+  },
+  "workloads.clusters.lastContact": {
+    defaultMessage: "Last contact {time}",
+    description: "When a connected Kubernetes cluster's controller last reported.",
+  },
+  "workloads.clusters.stale": {
+    defaultMessage: "No report since {time}",
+    description: "A connected Kubernetes cluster's controller has not reported for a while.",
+  },
+  "workloads.clusters.open": {
+    defaultMessage: "Show controller evidence",
+    description: "Opens the Kubernetes controller evidence on the workload page.",
   },
   "workloads.advanced.kubernetesSummary": {
     defaultMessage: "Kubernetes controller evidence",

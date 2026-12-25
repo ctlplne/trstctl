@@ -357,7 +357,7 @@ eight minutes before it gives up and says so.
 
 Describe the object: `kubectl -n apps describe certificates.trstctl.com <name>` for a
 trstctl `Certificate`, or the `CertificateRequest` for cert-manager. Its `Ready` message
-says why, and `kubectl get clusterissuer,issuer -A` shows the issuer's.
+says why, and `kubectl get clusterissuers.trstctl.com,issuers.trstctl.com -A` shows the issuer's.
 
 | Reason | What to do |
 | --- | --- |

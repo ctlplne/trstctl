@@ -310,6 +310,11 @@ startup because their Secret references were never rendered.
 {{- fail "settingsFiles.keys must name the keys of settingsFiles.existingSecret to mount in /etc/trstctl/settings." -}}
 {{- end -}}
 {{- end -}}
+{{- with .Values.publication -}}
+{{- if and .baseURL (not (regexMatch "^https?://[^/?#@\\s]+$" .baseURL)) -}}
+{{- fail (printf "publication.baseURL %q must be an http or https origin without a path, such as http://pki.example.com or https://pki.example.com:8443. It is written into new certificates: use a name that clients and pods can both reach." .baseURL) -}}
+{{- end -}}
+{{- end -}}
 {{- if not .Values.nats.url -}}
 {{- fail "OPS-003: nats.url is required. Set it to the external NATS JetStream URL before installing." -}}
 {{- end -}}

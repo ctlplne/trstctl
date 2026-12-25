@@ -127,8 +127,9 @@ func TestManifestsDeclareTrstctlIssuerAndCertificateCRDs(t *testing.T) {
 				t.Errorf("%s does not require an explicit signerURL", tc.name)
 			}
 			fields := spec["properties"].(map[string]any)
-			if _, exists := fields["profileName"]; exists {
-				t.Errorf("%s still exposes profileName without a served configuration path", tc.name)
+			rule, exists := fields["profileName"].(map[string]any)
+			if !exists || rule["type"] != "string" {
+				t.Errorf("%s does not take profileName, the certificate rule of the issuer", tc.name)
 			}
 		}
 		if tc.kind == "Certificate" {
@@ -617,7 +618,7 @@ func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 }
 
 // dedicatedIssuerToken is the step that makes the controller's own token, which can only issue.
-const dedicatedIssuerToken = `issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"` // #nosec G101 -- a documented command line, no credential (CWE-798)
+const dedicatedIssuerToken = "issuer_token=\"$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \\\n    --ca \"$authority\" --profile cluster-leaf)\"" // #nosec G101 -- a documented command line, no credential (CWE-798)
 
 // The installation guide on the documentation site and this directory's README give the same
 // commands. They had drifted: one of them mounted the operator's own token.

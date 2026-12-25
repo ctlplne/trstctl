@@ -3670,6 +3670,10 @@
       },
       "APIToken": {
         "properties": {
+          "authority_id": {
+            "description": "The one certificate authority that the token may issue from. Empty for a token without a limit.",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -3703,6 +3707,10 @@
               "api",
               "host_cli"
             ],
+            "type": "string"
+          },
+          "profile_name": {
+            "description": "The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit.",
             "type": "string"
           },
           "revocation_reason": {
@@ -3742,8 +3750,16 @@
       },
       "APITokenCreateRequest": {
         "properties": {
+          "authority_id": {
+            "description": "Limit the token to this certificate authority. Needs profile_name, and the scopes must be exactly certs:issue.",
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "profile_name": {
+            "description": "Limit the token to issue under this certificate rule. Needs authority_id, and the scopes must be exactly certs:issue.",
             "type": "string"
           },
           "scopes": {
@@ -3764,6 +3780,9 @@
       },
       "APITokenCreateResponse": {
         "properties": {
+          "authority_id": {
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -3794,6 +3813,9 @@
               "api",
               "host_cli"
             ],
+            "type": "string"
+          },
+          "profile_name": {
             "type": "string"
           },
           "scopes": {

@@ -42,6 +42,9 @@ type Request struct {
 	Subject        string        `json:"subject,omitempty"`
 	Scopes         []string      `json:"scopes,omitempty"`
 	ExpiresIn      time.Duration `json:"expires_in,omitempty"`
+	// AuthorityID and ProfileName limit a new token to one certificate authority and one rule.
+	AuthorityID string `json:"authority_id,omitempty"`
+	ProfileName string `json:"profile_name,omitempty"`
 	// AllowUnassignedNames registers a second tenant although the first one's
 	// certificates from the built-in issuing CA then no longer renew.
 	AllowUnassignedNames bool `json:"allow_unassigned_names,omitempty"`

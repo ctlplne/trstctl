@@ -590,6 +590,8 @@ come first (PostgreSQL and NATS, empty). Then:
    certificate as before the loss, so the Kubernetes controller, the node agents and the command line trust it still. A backup made
    before the HTTPS identity was part of it makes the restore end with a note and the commands that give the new certificate to the agents.
 5. The agents read `online` about a minute after the control plane is ready: `trstctl-cli agents list --all`.
+6. Browser sessions end. The key that signs them is not in the custody export, so everyone who was signed in in the console signs in again.
+   The access keys (API tokens) made before the backup still work; the ones made after it are gone.
 
 ### With an isolated signer, and what is not covered
 

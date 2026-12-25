@@ -55,7 +55,7 @@ func TestC0048UsagesReachTheSigner(t *testing.T) {
 			t.Errorf("request %d body lacks usages: %v", i, b)
 		}
 	}
-	if signerIdempotencyKey("u", []byte{1}, time.Hour, nil) == signerIdempotencyKey("u", []byte{1}, time.Hour, []string{"client auth"}) {
+	if signerIdempotencyKey("u", []byte{1}, time.Hour, nil, "") == signerIdempotencyKey("u", []byte{1}, time.Hour, []string{"client auth"}, "") {
 		t.Error("usages do not change the idempotency key")
 	}
 }

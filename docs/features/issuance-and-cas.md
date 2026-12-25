@@ -77,6 +77,13 @@ the owner of the certificate that an enrollment protocol proved this one replace
 the profile's `default_owner_id`. A request that is held for approval by the upstream CA records the
 profile's default owner when it is resolved.
 
+The route that issues a leaf from a managed CA (`POST /api/v1/ca/authorities/{id}/issue`) and
+its evaluation apply the rule that the request names, else the rule of a token that is
+limited to one, else the configured default profile: its names, key, usages and lifetime bind the
+signing as well as the approval. The other routes that issue a leaf (an identity's issuance, an agent's
+request, an external CA) apply the same default. Signing an intermediate CA is no leaf issuance: its
+ceremony fixes what the intermediate may sign.
+
 The direct external CA route uses the configured default profile when the request
 does not name one. With an issuance policy enabled, an active profile is required
 and the policy must allow the request before any upstream work is queued. When

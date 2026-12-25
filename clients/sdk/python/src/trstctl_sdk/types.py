@@ -1194,6 +1194,7 @@ AIStatus = TypedDict(
 APIToken = TypedDict(
     'APIToken',
     {
+        'authority_id': str,
         'created_at': str,
         'ends_soon': bool,
         'expires_at': str,
@@ -1202,6 +1203,7 @@ APIToken = TypedDict(
         'made_on_host_by': str,
         'minted_by': str,
         'origin': str,
+        'profile_name': str,
         'revocation_reason': str,
         'revoked_at': str,
         'revoked_by': str,
@@ -1215,7 +1217,9 @@ APIToken = TypedDict(
 APITokenCreateRequest = TypedDict(
     'APITokenCreateRequest',
     {
+        'authority_id': str,
         'expires_at': str,
+        'profile_name': str,
         'scopes': list[str],
         'subject': str,
     },
@@ -1225,6 +1229,7 @@ APITokenCreateRequest = TypedDict(
 APITokenCreateResponse = TypedDict(
     'APITokenCreateResponse',
     {
+        'authority_id': str,
         'created_at': str,
         'ends_soon': bool,
         'expires_at': str,
@@ -1233,6 +1238,7 @@ APITokenCreateResponse = TypedDict(
         'made_on_host_by': str,
         'minted_by': str,
         'origin': str,
+        'profile_name': str,
         'scopes': list[str],
         'subject': str,
         'tenant_id': str,

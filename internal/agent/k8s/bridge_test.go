@@ -393,3 +393,71 @@ func TestBridgeMarksPermanentFailureTerminalC0198(t *testing.T) {
 		t.Fatalf("second pass retried a terminal request: %v", err)
 	}
 }
+
+// cert-manager writes status.ca into the Secret as ca.crt, so the request carries the top
+// certificate of the chain that the control plane returned.
+func TestBridgeFillsStatusCAWithTheTopOfTheChain(t *testing.T) {
+	baseSigner, ca := caSigner(t)
+	signer := k8s.SignerFunc(func(ctx context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
+		leaf, err := baseSigner.Sign(ctx, csrDER, ttl)
+		if err != nil {
+			return nil, err
+		}
+		return append(append([]byte(nil), leaf...), ca.BundlePEM()...), nil
+	})
+	cm := &fakeCertManager{items: []map[string]any{func() map[string]any {
+		cr := certRequest("req-ca", "trstctl", "trstctl.com", false)
+		cr["spec"].(map[string]any)["request"] = csrRequestField(t)
+		return approveCertRequest(cr)
+	}()}}
+	srv := httptest.NewServer(cm.handler())
+	defer srv.Close()
+	bridge := k8s.NewBridge(k8s.New(srv.URL, "tok", "apps", srv.Client()), signer, "trstctl", "trstctl.com")
+	if _, err := bridge.Reconcile(context.Background(), "apps"); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	status, _ := cm.statusPut["req-ca"]["status"].(map[string]any)
+	encoded, _ := status["ca"].(string)
+	got, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(got) == 0 {
+		t.Fatalf("status.ca is missing or not base64: %q %v", encoded, err)
+	}
+	var last []byte
+	for rest := []byte(ca.BundlePEM()); ; {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		last, rest = pem.EncodeToMemory(block), next
+	}
+	if string(got) != string(last) {
+		t.Fatalf("status.ca is not the last certificate of the chain:\n%s\nwant\n%s", got, last)
+	}
+}
+
+// A chain of one certificate has no authority in it, and status.ca stays unset.
+func TestBridgeLeavesStatusCAUnsetForALeafOnlyChain(t *testing.T) {
+	baseSigner, _ := caSigner(t)
+	signer := k8s.SignerFunc(func(ctx context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
+		chain, err := baseSigner.Sign(ctx, csrDER, ttl)
+		if err != nil {
+			return nil, err
+		}
+		block, _ := pem.Decode(chain)
+		return pem.EncodeToMemory(block), nil
+	})
+	cm := &fakeCertManager{items: []map[string]any{func() map[string]any {
+		cr := certRequest("req-leaf", "trstctl", "trstctl.com", false)
+		cr["spec"].(map[string]any)["request"] = csrRequestField(t)
+		return approveCertRequest(cr)
+	}()}}
+	srv := httptest.NewServer(cm.handler())
+	defer srv.Close()
+	bridge := k8s.NewBridge(k8s.New(srv.URL, "tok", "apps", srv.Client()), signer, "trstctl", "trstctl.com")
+	if _, err := bridge.Reconcile(context.Background(), "apps"); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if status, _ := cm.statusPut["req-leaf"]["status"].(map[string]any); status["ca"] != nil {
+		t.Fatalf("status.ca = %v for a chain of one certificate; want it unset", status["ca"])
+	}
+}

@@ -238,6 +238,16 @@ publication:
     # admitted to the API port are admitted here too.
     allowedCIDRs: []
 
+# Before `helm upgrade` replaces the working pod, a short Job loads the new settings with the
+# image's own checker. A refused value, such as a publication.baseURL without its scheme, then
+# fails the upgrade and the old pod goes on. Read the reason with:
+#   kubectl -n <namespace> logs job/<release name>-preflight
+# It runs only for an upgrade, never for `helm template | kubectl apply`. Turn it off with
+# preflight.enabled=false, for instance where the cluster admits no Job in this namespace.
+preflight:
+  enabled: true
+  timeoutSeconds: 120
+
 # Every other control-plane setting (docs/configuration.md): single sign-on, ACME
 # and the other enrollment protocols, email alerts, approvals and so on. extraEnv
 # takes ordinary Kubernetes env entries, so a value can also come from a Secret:

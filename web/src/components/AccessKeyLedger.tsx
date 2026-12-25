@@ -138,7 +138,14 @@ export function AccessKeyLedger({ page, admin = false, canRevoke, onAccepted, on
                       ? t("keyReview.madeOnHost", { user: token.made_on_host_by, host: token.made_on_host || "?" })
                       : token.minted_by || "—"}
                   </td>
-                  <td className="font-mono text-xs">{token.scopes.join(", ")}</td>
+                  <td className="font-mono text-xs">
+                    {token.scopes.join(", ")}
+                    {token.authority_id && token.profile_name && (
+                      <span className="block font-sans text-muted-foreground">
+                        {t("keyReview.limit", { authority: token.authority_id, rule: token.profile_name })}
+                      </span>
+                    )}
+                  </td>
                   <td>
                     {token.revoked_at ? revoked : pending ? t("keyReview.pending") : ended ? translateNow("source.expired.424a2551d3") : active}
                     {token.ends_soon && !token.revoked_at && !pending && !ended && (
@@ -202,6 +209,12 @@ export function AccessKeyLedger({ page, admin = false, canRevoke, onAccepted, on
               <dt>{t("secrets.grant.ledgerScopes")}</dt>
               <dd>{selected.scopes.join(", ")}</dd>
             </div>
+            {selected.authority_id && selected.profile_name && (
+              <div>
+                <dt>{t("keyReview.limitHeading")}</dt>
+                <dd>{t("keyReview.limit", { authority: selected.authority_id, rule: selected.profile_name })}</dd>
+              </div>
+            )}
             <div>
               <dt>{translateNow("source.created.d70b9e24bc")}</dt>
               <dd>{formatDateTime(selected.created_at, { locale, timeZone })}</dd>

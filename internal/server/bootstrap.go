@@ -54,6 +54,9 @@ type TokenCreateOptions struct {
 	// longer one is refused. Where the operator set that limit to 0 (unlimited)
 	// and names no lifetime, the token does not expire (C0193).
 	ExpiresIn time.Duration
+	// AuthorityID and ProfileName limit the token to one certificate authority and one
+	// certificate rule. Naming either makes the token's scope exactly certs:issue.
+	AuthorityID, ProfileName string
 	// Claimed selects the installation's own workspace instead of TenantID (see
 	// installationWorkspace). It never registers a workspace.
 	Claimed bool
@@ -311,7 +314,10 @@ func prepareBootstrapToken(cfg *config.Config, opts TokenCreateOptions) (bootstr
 		return bootstrapTokenCommand{}, fmt.Errorf("bootstrap: token subject must not start with %q (reserved for the control plane)", auth.ReservedSubjectPrefix)
 	}
 	scopes := opts.Scopes
-	if len(scopes) == 0 {
+	switch {
+	case len(scopes) == 0 && (opts.AuthorityID != "" || opts.ProfileName != ""):
+		scopes = []string{string(authz.CertsIssue)}
+	case len(scopes) == 0:
 		scopes = BootstrapAdminScopes()
 	}
 	expiresAt, err := bootstrapTokenExpiry(cfg, opts.ExpiresIn, time.Now())
@@ -387,7 +393,8 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 			entered = true
 			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: eventspec.LocalTokenCreateActor})
 			mintCtx = orchestrator.WithHostMinter(mintCtx, command.HostUser, command.HostName)
-			_, minted, mintErr := orch.CreateAPIToken(mintCtx, command.TenantID, command.Subject, command.Scopes, command.expiresAt)
+			_, minted, mintErr := orch.CreateLimitedAPIToken(mintCtx, command.TenantID, command.Subject, command.Scopes, command.expiresAt,
+				orchestrator.APITokenLimit{AuthorityID: command.AuthorityID, ProfileName: command.ProfileName})
 			raw = minted
 			return mintErr
 		})

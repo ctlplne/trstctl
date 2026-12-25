@@ -184,6 +184,13 @@ else, on a second port. Route the host in `baseURL` to the Service port named
 `publication.http.allowedCIDRs` admits clients that reach the pods directly; for
 clients inside the cluster, name its pod address range.
 
+The address must be an `http://` or `https://` origin without a path, such as
+`http://pki.example.com`. Helm refuses any other form when it renders the chart.
+It is the name that the certificates carry, so pick one that pods can reach as well as
+your own machine: in a cluster, the Service (`http://trstctl.trstctl.svc`) with
+`publication.http.enabled=true`. An address that works only through a port-forward on your
+machine does not serve a workload that checks revocation.
+
 ## First administrator
 
 On a fresh installation without an identity provider, port-forward the service and follow the first-administrator instructions in `helm get notes <release> -n <namespace>`. By default the control plane writes a one-time link to its shared data volume. Retrieve the link from a control-plane pod with the command in the release notes.
@@ -246,6 +253,17 @@ For automated installation, generate a 26-character random Crockford base32 code
 
 ## Operational notes
 
+- **A wrong value does not take down the working pod.** `values.schema.json` refuses a value of the
+  wrong type, and the templates refuse a publication address in the wrong form, when Helm renders
+  the chart. `helm upgrade` then runs a short Job (`<release name>-preflight`) that loads the new settings
+  with the image's own checker (`trstctl --check-settings`) before the pod is replaced. If a value is refused,
+  the upgrade fails and the old pod goes on; `kubectl logs job/<release name>-preflight` says which value.
+  The Job reads the Secrets that the control plane's own container reads (the datastore address and your
+  `extraEnv`), so a Secret that you make by hand must exist before the upgrade, and a changed inline
+  `postgres.dsn` is read from the Secret as it was. It opens no connection and does not run for `helm template`,
+  `helm install` or `kubectl apply` of rendered output. Turn it off with `--set preflight.enabled=false`, for
+  instance where the namespace admits no Job, or when you keep an image that is older than this chart: it does
+  not know the check, and the log of the Job then says `flag provided but not defined: -check-settings`.
 - **Multi-replica HA is the default.** Every replica's sidecar loads the same
   sealed signer key store, so all replicas are the same CA. Use an RWX-capable
   StorageClass for the default `ReadWriteMany` volumes.

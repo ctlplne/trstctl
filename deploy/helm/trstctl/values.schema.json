@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "trstctl chart values",
+  "description": "The kind of each value that a wrong type would turn into a pod that does not start. The chart's templates check what the types cannot, and say the correct form.",
+  "type": "object",
+  "properties": {
+    "replicaCount": { "type": "integer", "minimum": 0 },
+    "publication": {
+      "type": "object",
+      "properties": {
+        "baseURL": { "type": "string", "description": "An http or https origin such as http://pki.example.com, written into new certificates." },
+        "http": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "servicePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "allowedCIDRs": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "tls": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["internal", "file", "disabled"] },
+        "allowPlaintextDev": { "type": "boolean" },
+        "existingSecret": { "type": "string" }
+      }
+    },
+    "signer": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["sidecar", "isolated"] }
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "properties": {
+        "dsn": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "existingSecretKey": { "type": "string" }
+      }
+    },
+    "nats": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string" },
+        "allowPlaintextDev": { "type": "boolean" },
+        "existingSecret": { "type": "string" },
+        "identity": { "type": "string", "enum": ["nkey", "credentials", "mtls"] }
+      }
+    },
+    "extraEnv": { "type": "array", "items": { "type": "object" } },
+    "preflight": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "timeoutSeconds": { "type": "integer", "minimum": 10 }
+      }
+    }
+  }
+}

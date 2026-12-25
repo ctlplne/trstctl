@@ -5287,15 +5287,19 @@ func componentSchemas() map[string]*Schema {
 	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": {Type: "string", Description: "The operating-system user who ran the host command that made the token; empty for a token made any other way."}, "made_on_host": {Type: "string", Description: "The host name where that command ran."}, "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
+		"authority_id": {Type: "string", Description: "The one certificate authority that the token may issue from. Empty for a token without a limit."}, "profile_name": {Type: "string", Description: "The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit."},
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
 		"ends_soon":  apiTokenEndsSoon,
 		"revoked_by": str(), "revocation_reason": str(),
 	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon")
 	apiTokenCreateReq := object(map[string]*Schema{
 		"subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(),
+		"authority_id": {Type: "string", Description: "Limit the token to this certificate authority. Needs profile_name, and the scopes must be exactly certs:issue."},
+		"profile_name": {Type: "string", Description: "Limit the token to issue under this certificate rule. Needs authority_id, and the scopes must be exactly certs:issue."},
 	}, "subject", "scopes")
 	apiTokenCreateResp := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": str(), "made_on_host": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
+		"authority_id": str(), "profile_name": str(),
 		"expires_at": timestamp(), "ends_soon": apiTokenEndsSoon, "created_at": timestamp(), "token": str(),
 	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon", "token")
 	apiTokenRevokeReq := object(map[string]*Schema{"reason": str()})

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { plainCapability } from "@/lib/plainValues";
 import { readRows } from "@/lib/countAcrossPages";
 import { Link, useSearchParams } from "react-router-dom";
@@ -203,11 +203,23 @@ export function Workloads() {
     retry: false,
     live: { intervalMs: 30_000 },
   });
+  // Read from the start, not only when the evidence below is open: a person who has just connected
+  // a cluster looks for it here first.
   const nativeQuery = useApiQuery(["kubernetes", "native-certificate-posture"], () => api.kubernetesCertificates(), {
-    enabled: kubernetesOpened,
+    enabled: true,
     retry: false,
     live: { intervalMs: 30_000 },
   });
+  const connectedClusters = useMemo(() => {
+    const latest = new Map<string, { id: string; lastSync: string; stale: boolean }>();
+    for (const controller of nativeQuery.data?.controllers ?? []) {
+      const known = latest.get(controller.cluster_id);
+      if (!known || controller.last_sync > known.lastSync) {
+        latest.set(controller.cluster_id, { id: controller.cluster_id, lastSync: controller.last_sync, stale: controller.stale });
+      }
+    }
+    return [...latest.values()];
+  }, [nativeQuery.data]);
   const csrSupport = csrQuery.data;
   const trustBundleSupport = trustBundleQuery.data;
   const csrSupportError = csrQuery.errorValue ? apiProblemMessage(csrQuery.errorValue, t("workloads.kubernetesCSR.errorFallback")) : null;
@@ -644,6 +656,28 @@ export function Workloads() {
           ) : null
         }
       />
+
+      {connectedClusters.length > 0 && (
+        <section aria-labelledby="workload-clusters-heading" className="ui-panel space-y-3 p-comfortable">
+          <h2 id="workload-clusters-heading" className="text-title font-semibold">
+            {t("workloads.clusters.heading", { count: String(connectedClusters.length) })}
+          </h2>
+          <p className="text-sm text-muted-foreground">{t("workloads.clusters.help")}</p>
+          <ul className="grid gap-1 text-sm">
+            {connectedClusters.map((cluster) => (
+              <li key={cluster.id}>
+                <span className="font-mono">{cluster.id}</span>{" "}
+                <span className={cluster.stale ? "font-medium text-status-warning" : "text-muted-foreground"}>
+                  {t(cluster.stale ? "workloads.clusters.stale" : "workloads.clusters.lastContact", { time: formatDate(cluster.lastSync) })}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <Button type="button" variant="outline" onClick={() => setKubernetesOpened(true)}>
+            {t("workloads.clusters.open")}
+          </Button>
+        </section>
+      )}
 
       {overviewLoading ? (
         <LoadingState>{t("workloads.overview.loading")}</LoadingState>

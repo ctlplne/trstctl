@@ -1552,7 +1552,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/external-cas", opID: "listExternalCAs", summary: "List configured upstream CA integrations", handler: a.listExternalCAs, resSchema: "ExternalCAList", successCode: "200", perm: authz.IssuersRead},
 		{method: "GET", path: "/api/v1/external-cas/{id}/held-issues", opID: "listExternalCAHeldIssues", summary: "List issuances an upstream CA holds for a manager's approval", handler: a.listExternalCAHeldIssues, pathParams: externalCAPath, resSchema: "ExternalCAHeldIssueList", successCode: "200", perm: authz.CertsRead, scope: scopeIssuerPath("id")},
 		{method: "POST", path: "/api/v1/external-cas/{id}/held-issues/{request_id}/resume", opID: "resumeExternalCAHeldIssue", summary: "Read a held request back from the upstream CA and finish its issuance once approved", handler: a.resumeExternalCAHeldIssue, pathParams: append(append([]param{}, externalCAPath...), pathInteger("request_id", "the CA's request id")), resSchema: "ExternalCAHeldIssueResume", successCode: "200", mutation: true, perm: authz.CertsIssue, scope: scopeIssuerPath("id")},
-		{method: "POST", path: "/api/v1/external-cas/{id}/issue", opID: "issueExternalCA", summary: "Issue a certificate through a configured upstream CA", handler: a.issueExternalCA, pathParams: externalCAPath, reqSchema: "ExternalCAIssueRequest", resSchema: "ExternalCAIssuedCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue, scope: combineRouteScopes(scopeIssuerPath("id"), scopeProfileJSON("profile_name"))},
+		{method: "POST", path: "/api/v1/external-cas/{id}/issue", opID: "issueExternalCA", summary: "Issue a certificate through a configured upstream CA", handler: a.issueExternalCA, pathParams: externalCAPath, reqSchema: "ExternalCAIssueRequest", resSchema: "ExternalCAIssuedCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue, scope: withoutLimitedTokens(combineRouteScopes(scopeIssuerPath("id"), scopeProfileJSON("profile_name")))},
 		{method: "GET", path: "/api/v1/kubernetes/certificate-signing-requests", opID: "getKubernetesCSRSupport", summary: "Get native Kubernetes CertificateSigningRequest support", handler: a.getKubernetesCSRSupport, resSchema: "KubernetesCSRSupport", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/kubernetes/cert-manager-certificate-requests", opID: "getKubernetesCertManagerRequests", summary: "Get authenticated cert-manager CertificateRequest observations", handler: a.getKubernetesCertManagerRequests, resSchema: "KubernetesCertManagerRequests", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/kubernetes/certificates", opID: "getKubernetesCertificates", summary: "Get trstctl's own Certificate objects as the controllers in the clusters report them", handler: a.getKubernetesCertificates, resSchema: "KubernetesCertificates", successCode: "200", perm: authz.CertsRead},
@@ -2457,6 +2457,14 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		if !a.enforceCSRF(w, r) {
 			return
 		}
+		// A route scope may need to know whose token is asking (a limited token).
+		r = r.WithContext(context.WithValue(r.Context(), principalCtxKey, principal))
+		if principal.TokenLimit.IsSet() && perm != authz.CertsIssue {
+			// A limited token holds nothing else, so the request is not read for it.
+			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, perm))
+			a.writeProblem(w, limitedDenial(principal))
+			return
+		}
 		target, err := a.requestTargetScope(principal, r, scope)
 		if err != nil {
 			a.writeError(w, err)
@@ -2464,6 +2472,10 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		}
 		if !principal.Can(perm, target) {
 			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, perm))
+			if principal.TokenLimit.IsSet() {
+				a.writeProblem(w, limitedDenial(principal))
+				return
+			}
 			a.writeProblem(w, deniedRoutePermission(perm))
 			return
 		}

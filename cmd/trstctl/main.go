@@ -221,6 +221,7 @@ func runJournalKey(args []string, getenv func(string) string, stderr io.Writer) 
 type rootFlags struct {
 	showVersion          bool
 	checkConfig          bool
+	checkSettings        bool
 	expectExternalCA     string
 	healthCheck          bool
 	exportAGIDVerdictKey bool
@@ -256,6 +257,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 			"Enables the agent channel and a conservative claimable-job set, and reports every "+
 			"setting it changes. Refuses to start rather than serving a control plane with no agent.")
 	fs.BoolVar(&flags.showVersion, "version", false, "print version information and exit")
+	fs.BoolVar(&flags.checkSettings, "check-settings", false, "load the settings and check their values, then exit. It reads no file but the settings file, so a Helm upgrade can run it before the pod is replaced")
 	fs.BoolVar(&flags.checkConfig, "check-config", false, "resolve and print the effective configuration, then exit. See trstctl prepare-source --help to add a secret source offline")
 	fs.Func("expect-external-ca", "with --check-config, require this exact external CA registry ID in the loaded configuration", func(id string) error {
 		if id == "" || strings.TrimSpace(id) != id || flags.expectExternalCA != "" {
@@ -334,6 +336,11 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 	}
 	if flags.allowPlainFullBackup {
 		cfg.Backup.AllowUnencrypted = true
+	}
+	if flags.checkSettings {
+		// Loading the settings has validated every value.
+		_, _ = io.WriteString(stdout, "The settings are valid.\n")
+		return true, nil
 	}
 	if flags.checkConfig {
 		// --check-config passed a FIPS requirement the start then
@@ -599,7 +606,7 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 // against. It never requires an existing HTTP credential.
 func runToken(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--allow-unassigned-names]")
+		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--ca <authority id> --profile <rule name>] [--allow-unassigned-names]")
 	}
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
@@ -612,6 +619,8 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes (see --list-scopes); default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes, which you can name here explicitly")
 	listScopes := fs.Bool("list-scopes", false, "print every valid scope with what it allows and exit")
 	expiresIn := fs.Duration("expires-in", 0, "token lifetime, such as 24h; default and maximum is auth.api_tokens.max_lifetime (90 days unless set)")
+	authority := fs.String("ca", "", "limit the token to issue from this certificate authority (its ID); needs --profile. The scope is then exactly certs:issue")
+	rule := fs.String("profile", "", "limit the token to issue under this certificate rule (its name); needs --ca")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -663,6 +672,9 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		if *claimed {
 			target = meta.TenantID
 		}
+		if *authority != "" || *rule != "" {
+			_, _ = fmt.Fprintf(stderr, "The token issues only from the authority %s under the rule %q, and does nothing else.\n", strings.TrimSpace(*authority), strings.TrimSpace(*rule))
+		}
 		return printCreatedToken(stdout, stderr, target, *subject, *claimed, raw)
 	}
 	hostUser, hostName := hostCommandIdentity()
@@ -674,9 +686,11 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		Scopes:     scopes,
 		ExpiresIn:  *expiresIn,
 
+		AuthorityID: strings.TrimSpace(*authority), ProfileName: strings.TrimSpace(*rule),
+
 		AllowUnassignedNames: *allowUnassigned,
 	}
-	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AllowUnassignedNames: options.AllowUnassignedNames, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AuthorityID: options.AuthorityID, ProfileName: options.ProfileName, AllowUnassignedNames: options.AllowUnassignedNames, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
 	if *claimed {
 		req.Operation = hostadmin.ClaimedTokenCreate
 		req.TenantName = ""

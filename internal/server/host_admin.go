@@ -77,7 +77,8 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			req.TenantID = tenantID
 			meta.TenantID = tenantID
 		}
-		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn, HostUser: req.HostUser, HostName: req.HostName})
+		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn,
+			AuthorityID: req.AuthorityID, ProfileName: req.ProfileName, HostUser: req.HostUser, HostName: req.HostName})
 		if err != nil {
 			return zero, nil, err
 		}

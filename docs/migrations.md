@@ -607,6 +607,10 @@ person who saved the schedule, so that this person is not accepted as the second
 rotations. The control plane fills it from the event history when it starts after the upgrade; a
 schedule whose event names nobody keeps it empty.
 
+Migration 0673 adds `limit_authority_id` and `limit_profile_name` to `api_tokens`: the one certificate
+authority and the one rule that a token may issue under, projected from the `api_token.created` event. Both are
+empty for every token that exists at the upgrade, and such a token keeps what it had.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

@@ -110,7 +110,7 @@ func retryNote(cause error) string {
 	case errors.Is(cause, ErrSecretAccessDenied):
 		return "The controller tries again every 15 seconds."
 	case errors.As(cause, &invalid):
-		return "The controller tries again when you change this Certificate."
+		return "The controller tries again when you change this Certificate, and at its regular check of every object (each 10 minutes by default), so a corrected rule in the control plane takes effect by itself."
 	default:
 		return "The controller tries again with a growing delay of up to 5 minutes."
 	}
@@ -311,10 +311,10 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 			leafSigner.Destroy()
 			return time.Time{}, "", fmt.Errorf("k8s: build CSR for trstctl Certificate %s: %w", name, err)
 		}
-		chainPEM, err := c.signer.Sign(withDefaultLifetime(ctx, config.ttlCap), csrDER, config.limitTTL(defaultCertificateTTL))
+		chainPEM, err := c.signer.Sign(withIssuerProfile(withDefaultLifetime(ctx, config.ttlCap), config.profileName), csrDER, config.limitTTL(defaultCertificateTTL))
 		if err != nil {
 			leafSigner.Destroy()
-			return time.Time{}, "", fmt.Errorf("k8s: sign trstctl Certificate %s: %w", name, err)
+			return time.Time{}, "", permanentSignerRefusal(fmt.Errorf("k8s: sign trstctl Certificate %s: %w", name, err))
 		}
 		if len(bytes.TrimSpace(chainPEM)) == 0 {
 			leafSigner.Destroy()

@@ -229,3 +229,54 @@ func TestAdminKeyBackupPrintWritesTheKitAndNothingElse(t *testing.T) {
 		t.Fatal("print took a passphrase it never uses")
 	}
 }
+
+// A kit whose folder does not exist is created in a private folder that the command makes, so a
+// path below a place that the installation owns works without a shell to prepare it. A folder that
+// exists keeps being judged by the same check as before.
+func TestAdminKeyBackupMakesItsOwnPrivateFolder(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "active-kek")
+	passFile := filepath.Join(dir, "kit-passphrase")
+	if err := secretfile.Create(passFile, []byte("local test recovery phrase only")); err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.NewKEK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secret.Wipe(key)
+	if err := secretfile.Create(source, key); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(name string) string {
+		if name == "TRSTCTL_SECRETS_KEK_FILE" {
+			return source
+		}
+		return ""
+	}
+	kit := filepath.Join(dir, "backup", "nested", "kit.jwe")
+	var output bytes.Buffer
+	if err := run(t.Context(), []string{"admin", "key-backup", "create", "--kit", kit, "--passphrase-file", passFile}, getenv, &output, &output); err != nil {
+		t.Fatalf("create below a folder that does not exist: %v", err)
+	}
+	info, err := os.Stat(filepath.Dir(kit))
+	if err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("the folder the command made is not owner-only: %v %v", info, err)
+	}
+	if err := run(t.Context(), []string{"admin", "key-backup", "verify", "--kit", kit, "--passphrase-file", passFile}, getenv, &output, &output); err != nil {
+		t.Fatalf("verify the kit in the new folder: %v", err)
+	}
+
+	// A folder that others may write to is still refused: the check is not weakened.
+	open := filepath.Join(dir, "open")
+	if err := os.Mkdir(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	err = run(t.Context(), []string{"admin", "key-backup", "create", "--kit", filepath.Join(open, "kit.jwe"), "--passphrase-file", passFile}, getenv, &output, &output)
+	if err == nil || !strings.Contains(err.Error(), "unsafe mode") {
+		t.Fatalf("a folder that others can write to was accepted: %v", err)
+	}
+}

@@ -1094,8 +1094,9 @@ stops with "the agent channel is off".
 Run `trstctl admin key-backup` as the control-plane service account from the
 service's working directory, with its configuration. The command opens the
 existing 32-byte key at `secrets.kek_file` (`TRSTCTL_SECRETS_KEK_FILE`).
-The default is `data/secrets/kek.bin`. Choose a new kit filename in an
-owner-only directory and enter a separate recovery passphrase at the prompt.
+The default is `data/secrets/kek.bin`. Choose a new kit filename and enter a separate recovery passphrase at the prompt. If the
+folder of the kit does not exist, the command makes it, owner-only. It never changes the mode of
+a folder that exists, and it refuses one that others can write to.
 
 ```sh
 trstctl admin key-backup create --kit ./trstctl-deployment-key.jwe
@@ -1123,20 +1124,25 @@ docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/t
 docker compose -f deploy/docker/docker-compose.yml cp trstctl:/data/trstctl-deployment-key.jwe ./trstctl-deployment-key.jwe
 ```
 
-For a Helm installation, run the same commands in the control-plane pod. The image has
-neither `tar` nor `cat`, so `kubectl cp` does not work; `print` writes the encrypted kit
-to standard output instead. It needs no passphrase and no configuration, and it refuses a
-file that is not a kit. Run it without `-t`, because a terminal changes the bytes:
+For a Helm installation, run the same commands in the control-plane pod. Use a path under
+`/run/trstctl`, the memory volume that the pod shares with its signer: the volume at `/data` is
+writable by the pod's group, and the command refuses a folder that others can write to. The
+command makes the folder `/run/trstctl/backup` for you, owner-only. The image has neither
+`tar` nor `cat`, so `kubectl cp` does not work; `print` writes the encrypted kit to standard
+output instead. It needs no passphrase and no configuration, and it refuses a file that is not
+a kit. Run it without `-t`, because a terminal changes the bytes:
 
 ```sh
-kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup create --kit /data/trstctl-deployment-key.jwe
-kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup verify --kit /data/trstctl-deployment-key.jwe
-kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit /data/trstctl-deployment-key.jwe > ./trstctl-deployment-key.jwe
+kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup create --kit /run/trstctl/backup/trstctl-deployment-key.jwe
+kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup verify --kit /run/trstctl/backup/trstctl-deployment-key.jwe
+kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit /run/trstctl/backup/trstctl-deployment-key.jwe > ./trstctl-deployment-key.jwe
 ```
 
-The copy under `/data` stays there, encrypted under the passphrase. No command deletes it,
-and `create` never overwrites it, so a later backup needs another file name. With
-`persistence.enabled=false` it ends with the pod.
+The kit lives in memory and ends with the pod, so copy it out in the same session. It is
+encrypted under the passphrase. No command deletes it, and `create` never overwrites it, so a
+second backup in the same pod needs another file name. Where the signer runs as a separate
+Deployment, there is no `/run/trstctl` volume in the control-plane pod. Make the kit on the host
+that holds the key, or on a volume that you mount with an owner-only mode.
 
 The first two ask for the passphrase, so they need a terminal. A script passes it on
 standard input. A passphrase file of the host cannot be used inside the container,
@@ -1194,6 +1200,14 @@ PostgreSQL or the embedded event store, stop the service first.
   administration. It deliberately excludes certificate issuance
   (`certs:issue`) and separately delegated high-risk permissions — bootstrapping
   a credential never grants self-issue.
+- `--ca <authority id> --profile <rule name>` limits the token to issue from that one
+  certificate authority under that one rule, and the scope is then exactly `certs:issue`.
+  Both must be active in the tenant. The token can issue and evaluate there and does nothing
+  else: a request that names another rule is refused with a 403 that names the rule of the
+  token, and a request that names none is issued under it. The token list shows both. This is what
+  the Kubernetes steps give the controller, so that nobody in the cluster can get a name
+  that the rule refuses. Through the API, `access tokens create` takes `authority_id` and
+  `profile_name` in its request file.
 - The raw `trst_…` token is printed once to stdout (only its hash is stored); save
   it immediately. Then export it as `TRSTCTL_TOKEN` for `trstctl-cli`.
 - Because this command can recover access without an existing HTTP token, run it

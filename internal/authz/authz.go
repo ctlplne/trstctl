@@ -451,11 +451,25 @@ func SameEmergencyPrincipal(author, responder string) bool {
 	return strings.EqualFold(strings.TrimSpace(author), strings.TrimSpace(responder))
 }
 
+// TokenLimit names the one certificate authority and the one certificate rule that an API
+// token may issue under. A token that carries it holds certs:issue for that pair and
+// nothing else.
+type TokenLimit struct {
+	AuthorityID string
+	ProfileName string
+}
+
+// IsSet reports whether the token is limited.
+func (l TokenLimit) IsSet() bool { return l.AuthorityID != "" || l.ProfileName != "" }
+
 // Principal is an authenticated caller with its resolved grants.
 type Principal struct {
 	TenantID string
 	Subject  string
 	Grants   []Grant
+	// TokenLimit is set for a token limited to one authority and one rule. Its grant
+	// carries the same two facts, so a route that names no authority or rule refuses it.
+	TokenLimit TokenLimit
 	// Delegated marks an API token that one person minted for another subject
 	// (F262). Historical cross-subject tokens may read in that subject's scope,
 	// but mutation and approval routes refuse them so a
@@ -490,6 +504,11 @@ type Principal struct {
 // scope covers the target and whose role allows the permission.
 func (p Principal) Can(perm Permission, target Scope) bool {
 	if p.TenantID != target.TenantID {
+		return false
+	}
+	// The two computed admissions below do not look at the target, so a limited token
+	// gets no part of them.
+	if p.TokenLimit.IsSet() && (perm == MCPTools || perm == SecretsSessionSelf) {
 		return false
 	}
 	if perm == MCPTools {

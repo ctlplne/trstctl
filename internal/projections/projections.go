@@ -5238,6 +5238,10 @@ type APITokenCreated struct {
 	// command that made the token.
 	MadeOnHostBy string `json:"made_on_host_by,omitempty"`
 	MadeOnHost   string `json:"made_on_host,omitempty"`
+	// AuthorityID and ProfileName limit the token to one certificate authority and one
+	// certificate rule. Both are empty for a token without a limit.
+	AuthorityID string `json:"authority_id,omitempty"`
+	ProfileName string `json:"profile_name,omitempty"`
 }
 
 // apiTokenOrigin resolves a token's origin from its event: the fixed host
@@ -10545,6 +10549,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Scopes: pl.Scopes, ExpiresAt: pl.ExpiresAt, CreatedAt: e.Time,
 			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), MintedVia: pl.MintedVia, Origin: apiTokenOrigin(e.Actor, pl.Origin), EventSequence: e.Sequence,
 			MadeOnHostBy: pl.MadeOnHostBy, MadeOnHost: pl.MadeOnHost,
+			LimitAuthorityID: pl.AuthorityID, LimitProfileName: pl.ProfileName,
 		})
 	case EventAPITokenRevoked:
 		var pl APITokenRevoked

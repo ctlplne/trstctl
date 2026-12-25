@@ -492,8 +492,9 @@ kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl --re
 
 On kind, minikube, k3s or any other small cluster, an overlay runs one control
 plane beside a PostgreSQL and a NATS in the same namespace. Run these commands in
-the source checkout. The first ones create the database password and start the two
-datastores.
+the folder that holds `deploy` and `scripts`: a source checkout, or `release/` in the release
+archive, which has `release/deploy` and `release/scripts`. The first ones create the database
+password and start the two datastores.
 
 <!-- small-cluster:start -->
 ```bash
@@ -519,6 +520,12 @@ image. To run an image you built instead, leave the digest out, load the image i
 cluster (`kind load docker-image <name>:<tag>` on kind) and name it with
 `--set image.repository=<name> --set image.tag=<tag>`.
 
+`kind load docker-image` does not work for an image that is pinned by digest, such as the
+PostgreSQL and NATS of the evaluation datastores: it stops with `content digest ... not found`.
+Let the nodes pull those from their registry, which needs no step of yours when the cluster
+can reach it. A cluster that cannot reach it pulls from a registry that it can reach: copy the
+images there, and name them in `deploy/helm/evaluation-datastores.yaml`.
+
 ```bash
 kubectl -n trstctl rollout status deploy/trstctl --timeout=5m
 kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl setup-link
@@ -541,7 +548,15 @@ operator's step in every other installation.
 [configuration reference](configuration.md) goes under `extraEnv`: single sign-on,
 ACME and the other enrollment protocols, email alerts, approvals. Set
 `publication.baseURL` before you issue the first certificate, because it is where
-clients look up revocation for that certificate's whole life. The default
+clients look up revocation for that certificate's whole life. It must be an `http://` or
+`https://` origin without a path, and a name that pods can reach as well as your own
+machine: workloads that check revocation resolve it from inside the cluster. In a cluster
+that is the Service, `http://trstctl.trstctl.svc` with `publication.http.enabled=true`; a
+`127.0.0.1` address through a port-forward works only for you. Helm refuses a value in the
+wrong form when it renders the chart, and `helm upgrade` runs the new settings through the
+image's checker before it replaces the working pod, so a refused setting leaves the old pod
+running. Read the reason with `kubectl -n trstctl logs job/trstctl-preflight`; turn the check
+off with `--set preflight.enabled=false`. The default
 `NetworkPolicy` lets the control plane reach only PostgreSQL, NATS and DNS, so open
 your identity provider and anything else you configure under
 `networkPolicy.egress.extra`. The
@@ -742,7 +757,8 @@ These steps connect one cluster to the control plane that runs in it. They assum
 its Helm release is called `trstctl` and is in the namespace `trstctl`, as above. With
 other names, change them in the commands and set the four `trstctl.trstctl.svc` values in
 `deploy/kubernetes/daemonset.yaml` and `issuer-controller.yaml` to your Service. Run
-everything in the source checkout, in one shell.
+everything in the folder that holds `deploy` and `scripts` (a source checkout, or `release/` of
+the release archive), in one shell.
 
 <!-- agent-steps:start -->
 ### 1. Open the control plane to agents
@@ -775,7 +791,7 @@ in_trstctl server-certificate > trstctl-https.crt
 export TRSTCTL_SERVER=https://localhost:8443
 export TRSTCTL_CA_FILE="$PWD/trstctl-https.crt"
 export TRSTCTL_TOKEN="$(in_trstctl token create --claimed --subject cluster-setup \
-  --scopes agents:read,agents:write,certs:read,issuers:read --expires-in 24h)"
+  --scopes agents:read,agents:write,certs:read,issuers:read,profiles:write --expires-in 24h)"
 trstctl-cli ca authorities list | jq -r '.items[] | "\(.id)  \(.status)  \(.common_name)"'
 ```
 
@@ -787,10 +803,27 @@ console, or [the ceremony on the command line](features/issuance-and-cas.md).
 authority='<ca-authority-id>'
 ```
 
+Whoever can create a `Certificate`, or change the `ClusterIssuer`, in the cluster can ask the
+controller for any name that the authority permits. A certificate rule closes that: the control
+plane checks every request of the controller against it, and nobody in the cluster can change
+the rule. Make one first. This example allows the names below `apps.svc` and
+`apps.svc.cluster.local`, server and client use, and 90 days at most; use your own domains:
+
+```sh
+trstctl-cli profiles create -f - <<'RULE'
+{"name": "cluster-leaf", "spec": {
+  "allowed_dns_suffixes": ["apps.svc", "apps.svc.cluster.local"],
+  "allowed_ekus": ["serverAuth", "clientAuth"],
+  "max_validity": "2160h"}}
+RULE
+```
+
 ### 3. Prepare what the pods mount
 
 Every node gets a token of its own, and so does the controller. The controller's API
-token can issue certificates and nothing else. The trust bundle holds the CA of the agent
+token is limited to the authority and the rule from step 2: it issues certificates there and
+nothing else, and a request under another rule or from another authority gets a 403 that
+names the rule. Even someone who changes the issuer in the cluster cannot get around it. The trust bundle holds the CA of the agent
 channel and, with the built-in HTTPS certificate, that certificate; with your own one,
 append the CA that issued it. The step stops at the first command that fails, with the
 reason the control plane gave, and creates no Secret before every token is in hand. It deletes
@@ -808,7 +841,8 @@ its files when it ends.
     jq -nc --arg allowed_identity "$1" '{allowed_identity:$allowed_identity}' |
       trstctl-cli agents enroll-token -f - | jq -er .token
   }
-  issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"
+  issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \
+    --ca "$authority" --profile cluster-leaf)"
   in_trstctl agent-trust-bundle > "$work/agent-trust.pem"
   for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
     enroll_token "$node" > "$bootstrap_token_dir/$node"
@@ -882,6 +916,7 @@ metadata:
 spec:
   signerURL: https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/$authority/issue
   caAuthorityID: $authority
+  profileName: cluster-leaf
   ttlSeconds: 86400
 ---
 apiVersion: trstctl.com/v1alpha1

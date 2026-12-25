@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -118,10 +119,10 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 	if ttl < time.Second || ttl%time.Second != 0 {
 		return nil, fmt.Errorf("k8s: requested certificate lifetime must be positive whole seconds")
 	}
-	body, err := json.Marshal(withUsages(ctx, map[string]any{
+	body, err := json.Marshal(withProfileName(ctx, withUsages(ctx, map[string]any{
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})),
 		"ttl_seconds": int64(ttl / time.Second),
-	}))
+	})))
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +135,7 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", signerIdempotencyKey(endpoint, csrDER, ttl, csrUsagesFromContext(ctx)))
+	req.Header.Set("Idempotency-Key", signerIdempotencyKey(endpoint, csrDER, ttl, csrUsagesFromContext(ctx), profileNameFromContext(ctx)))
 	resp, err := s.send(req)
 	if err != nil {
 		return nil, fmt.Errorf("k8s: signer request: %w", err)
@@ -175,10 +176,10 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 	if ttl < time.Second || ttl%time.Second != 0 {
 		return ApprovalDecision{}, fmt.Errorf("k8s: requested certificate lifetime must be positive whole seconds")
 	}
-	body, err := json.Marshal(withUsages(ctx, map[string]any{
+	body, err := json.Marshal(withProfileName(ctx, withUsages(ctx, map[string]any{
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})),
 		"ttl_seconds": int64(ttl / time.Second),
-	}))
+	})))
 	if err != nil {
 		return ApprovalDecision{}, err
 	}
@@ -241,6 +242,45 @@ func withUsages(ctx context.Context, body map[string]any) map[string]any {
 	return body
 }
 
+type profileNameKey struct{}
+
+// withIssuerProfile carries the certificate rule that an issuer names (spec.profileName) to
+// the signer calls made with the returned context. An empty name leaves the context as it is.
+func withIssuerProfile(ctx context.Context, name string) context.Context {
+	if name == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, profileNameKey{}, name)
+}
+
+func profileNameFromContext(ctx context.Context) string {
+	name, _ := ctx.Value(profileNameKey{}).(string)
+	return name
+}
+
+// withProfileName adds the context's rule to a request body as profile_name.
+func withProfileName(ctx context.Context, body map[string]any) map[string]any {
+	if name := profileNameFromContext(ctx); name != "" {
+		body["profile_name"] = name
+	}
+	return body
+}
+
+// permanentSignerRefusal marks a refusal that asking again soon cannot change, such as a rule
+// that does not permit the names: the controller then waits for a change of the object, or for
+// the next pass over every object, instead of asking again with a growing delay. A refused token
+// is not marked: it is about the token, which somebody can repair at any moment.
+func permanentSignerRefusal(err error) error {
+	if _, _, token := isTokenRefusal(err); token {
+		return err
+	}
+	var refused *SignerStatusError
+	if errors.As(err, &refused) && refused.Permanent() {
+		return permanent(err)
+	}
+	return err
+}
+
 // specUsages reads spec.usages as strings.
 func specUsages(spec map[string]any) []string {
 	raw, _ := spec["usages"].([]any)
@@ -253,13 +293,16 @@ func specUsages(spec map[string]any) []string {
 	return out
 }
 
-func signerIdempotencyKey(endpoint string, csrDER []byte, ttl time.Duration, usages []string) string {
+func signerIdempotencyKey(endpoint string, csrDER []byte, ttl time.Duration, usages []string, profileName string) string {
 	// Idempotency is scoped by tenant, not by CA endpoint. Bind the selected
 	// authority as well as the CSR and lifetime to prevent a retry against a
 	// different CA from receiving the original authority's certificate.
 	identity := endpoint + "\x00" + crypto.SHA256Hex(csrDER) + "\x00" + strconv.FormatInt(int64(ttl/time.Second), 10)
 	if len(usages) > 0 {
 		identity += "\x00" + strings.Join(usages, ",")
+	}
+	if profileName != "" {
+		identity += "\x00profile=" + profileName
 	}
 	return "k8s-cert-manager-" + crypto.SHA256Hex([]byte(identity))
 }

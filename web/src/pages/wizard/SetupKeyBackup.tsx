@@ -8,6 +8,9 @@ import { useTranslation } from "@/i18n/I18nProvider";
 
 const kit = "./trstctl-deployment-key.jwe";
 const containerKit = "/data/trstctl-deployment-key.jwe";
+// The data volume of a pod is writable by its group, which the check of the key folder refuses.
+// The memory volume of the pod is not, and the command makes the folder in it.
+const podKit = "/run/trstctl/backup/trstctl-deployment-key.jwe";
 const installerCompose = "docker compose";
 const checkoutCompose = "docker compose -f deploy/docker/docker-compose.yml";
 const passphraseFile = "< passphrase.txt";
@@ -27,8 +30,8 @@ function composeSteps(compose: string) {
 
 const helm = "kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl";
 // Without a terminal, because a terminal changes the bytes that it carries.
-const helmCopy = `kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit ${containerKit} > ${kit}`;
-const helmSteps = [`${helm} admin key-backup create --kit ${containerKit}`, `${helm} admin key-backup verify --kit ${containerKit}`, helmCopy].join("\n");
+const helmCopy = `kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit ${podKit} > ${kit}`;
+const helmSteps = [`${helm} admin key-backup create --kit ${podKit}`, `${helm} admin key-backup verify --kit ${podKit}`, helmCopy].join("\n");
 
 export function SetupKeyBackup({
   keyLoaded,

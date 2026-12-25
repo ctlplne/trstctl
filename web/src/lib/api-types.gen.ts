@@ -858,6 +858,7 @@ export interface AIStatus {
 }
 
 export interface APIToken {
+  authority_id?: string;
   created_at: string;
   ends_soon: boolean;
   expires_at?: string;
@@ -866,6 +867,7 @@ export interface APIToken {
   made_on_host_by?: string;
   minted_by: string;
   origin?: "api" | "host_cli";
+  profile_name?: string;
   revocation_reason?: string;
   revoked_at?: string;
   revoked_by?: string;
@@ -875,12 +877,15 @@ export interface APIToken {
 }
 
 export interface APITokenCreateRequest {
+  authority_id?: string;
   expires_at?: string;
+  profile_name?: string;
   scopes: string[];
   subject: string;
 }
 
 export interface APITokenCreateResponse {
+  authority_id?: string;
   created_at: string;
   ends_soon: boolean;
   expires_at?: string;
@@ -889,6 +894,7 @@ export interface APITokenCreateResponse {
   made_on_host_by?: string;
   minted_by: string;
   origin?: "api" | "host_cli";
+  profile_name?: string;
   scopes: string[];
   subject: string;
   tenant_id: string;
