@@ -89,11 +89,17 @@ var helloRetryRequestRandom = []byte{
 	0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
 }
 
-var tls13Suites = []uint16{tls.TLS_AES_128_GCM_SHA256, tls.TLS_AES_256_GCM_SHA384, tls.TLS_CHACHA20_POLY1305_SHA256}
+// offeredSuites and offeredSchemes are what the client hello names. Functions, not
+// variables: nothing at run time may change what the reader accepts.
+func offeredSuites() []uint16 {
+	return []uint16{tls.TLS_AES_128_GCM_SHA256, tls.TLS_AES_256_GCM_SHA384, tls.TLS_CHACHA20_POLY1305_SHA256}
+}
 
-var tls13SignatureSchemes = []uint16{
-	sigMLDSA65, sigMLDSA44, sigMLDSA87,
-	sigECDSAP256, sigECDSAP384, sigEd25519, sigPSS256, sigPSS384, sigPSS512,
+func offeredSchemes() []uint16 {
+	return []uint16{
+		sigMLDSA65, sigMLDSA44, sigMLDSA87,
+		sigECDSAP256, sigECDSAP384, sigEd25519, sigPSS256, sigPSS384, sigPSS512,
+	}
 }
 
 // isMissingSignatureAlgorithm reports whether a failed ordinary handshake looks
@@ -227,7 +233,7 @@ func buildClientHello(p helloParams, shares *clientShares) []byte {
 	body.raw(p.random)
 	body.vec8(func(w *wireBuilder) { w.raw(p.sessionID) })
 	body.vec16(func(w *wireBuilder) {
-		for _, s := range tls13Suites {
+		for _, s := range offeredSuites() {
 			w.u16(s)
 		}
 	})
@@ -246,7 +252,7 @@ func buildClientHello(p helloParams, shares *clientShares) []byte {
 		})
 		w.extension(extSignatureAlgorithms, func(w *wireBuilder) {
 			w.vec16(func(w *wireBuilder) {
-				for _, s := range tls13SignatureSchemes {
+				for _, s := range offeredSchemes() {
 					w.u16(s)
 				}
 			})
@@ -334,7 +340,7 @@ func parseServerHello(body []byte, retryAllowed bool) (*serverHello, error) {
 	if sh.version != tls.VersionTLS13 {
 		return nil, errors.New("tlsprobe: server did not select TLS 1.3")
 	}
-	if !slices.Contains(tls13Suites, sh.suite) {
+	if !slices.Contains(offeredSuites(), sh.suite) {
 		return nil, errors.New("tlsprobe: server selected a cipher suite that was not offered")
 	}
 	if sh.isRetry() && !retryAllowed {
@@ -938,7 +944,7 @@ func flightStep(out *serverFlight, step *int, msg []byte, sp suiteParams, transc
 		if err != nil {
 			return false, err
 		}
-		if !slices.Contains(tls13SignatureSchemes, scheme) {
+		if !slices.Contains(offeredSchemes(), scheme) {
 			return false, errors.New("tlsprobe: server used a signature algorithm that was not offered")
 		}
 		out.scheme = scheme
