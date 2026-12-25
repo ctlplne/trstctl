@@ -118,17 +118,18 @@ func TestOwnCertificateIsRecognizedWhereItBelongs(t *testing.T) {
 }
 
 // A scan of a host's files recognizes the file that trstctl's own agent wrote, and only that file
-// with that certificate.
+// with that certificate on that host.
 func TestOwnCertificateFileIsRecognizedAtItsPath(t *testing.T) {
 	f := newRenewalFleet(t)
 	ctx, now := t.Context(), time.Now().UTC().Truncate(time.Microsecond)
 	const targetID = "0e0e0e0e-0000-4000-8000-000000000002"
+	const web1, web2 = "44444444-4444-4444-8444-4444444444a1", "44444444-4444-4444-8444-4444444444a2"
 	owner, err := f.st.CreateOwner(ctx, store.Owner{TenantID: tenantA, Kind: store.OwnerTeam, Name: "web team"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.UpsertDeploymentTarget(ctx, store.DeploymentTarget{ID: targetID, TenantID: tenantA, Name: "web-1-site01", Type: "nginx",
-		Config: json.RawMessage(`{"cert_path":"/etc/ssl/site01.pem","key_path":"/etc/ssl/site01.key"}`), Enabled: true}); err != nil {
+		Config: json.RawMessage(`{"cert_path":"/etc/ssl/site01.pem","key_path":"/etc/ssl/site01.key","required_agent_id":"` + web1 + `"}`), Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	identity, err := f.st.CreateIdentity(ctx, store.Identity{TenantID: tenantA, Kind: store.KindX509Certificate, Name: "site01.test", OwnerID: owner.ID,
@@ -152,21 +153,25 @@ func TestOwnCertificateFileIsRecognizedAtItsPath(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	at := func(fingerprint, path string) string {
+	at := func(agent, fingerprint, path string) string {
 		t.Helper()
-		got, err := f.st.OwnCertificateFileIdentity(ctx, tenantA, fingerprint, path)
+		got, err := f.st.OwnCertificateFileIdentity(ctx, tenantA, agent, fingerprint, path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	if got := at(cert.Fingerprint, "/etc/ssl/site01.pem"); got != identity.ID {
+	if got := at(web1, cert.Fingerprint, "/etc/ssl/site01.pem"); got != identity.ID {
 		t.Fatalf("the certificate in its file = %q, want the identity %q", got, identity.ID)
 	}
-	if got := at(cert.Fingerprint, "/tmp/copy.pem"); got != "" {
+	if got := at(web1, cert.Fingerprint, "/tmp/copy.pem"); got != "" {
 		t.Fatalf("a copy in another file = %q, want nothing", got)
 	}
-	if got := at(strings.Repeat("e", 64), "/etc/ssl/site01.pem"); got != "" {
+	if got := at(web1, strings.Repeat("e", 64), "/etc/ssl/site01.pem"); got != "" {
 		t.Fatalf("another certificate in that file = %q, want nothing", got)
+	}
+	// The hosts of one kind share their paths, so this is what a copied key looks like.
+	if got := at(web2, cert.Fingerprint, "/etc/ssl/site01.pem"); got != "" {
+		t.Fatalf("a copy on another host = %q, want nothing", got)
 	}
 }

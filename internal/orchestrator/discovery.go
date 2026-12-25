@@ -1671,7 +1671,7 @@ func (o *Orchestrator) claimOwnCertificateFile(ctx context.Context, tenantID, ag
 	var identity *string
 	reason := ""
 	if sourceKind == "filesystem" {
-		identityID, err := o.store.OwnCertificateFileIdentity(ctx, tenantID, finding.Fingerprint, finding.Ref)
+		identityID, err := o.store.OwnCertificateFileIdentity(ctx, tenantID, agentID, finding.Fingerprint, finding.Ref)
 		if err != nil {
 			return err
 		}
