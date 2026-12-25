@@ -135,6 +135,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   its members holds the role `admin`, a tenant administrator names the first one with a `reason`;
   the grant shows `granted_via: tenant_admin_exception`. Name the administrators of a new project
   with `admins` when you create it.
+- A full backup holds the event log and the PostgreSQL state as `events.jsonl.enc` and
+  `postgres-state.jsonl.enc`, encrypted with your backup key. Version 0.7.5 and earlier wrote both
+  as readable files that hold the names, addresses and histories of every tenant: keep such a set
+  on an encrypted disk, or take a new one and destroy it. This version restores the older sets. A
+  script that reads `events.jsonl` out of a full backup has to change; `trstctl --backup` still
+  writes a readable event log.
 
 ### Certificates and renewals
 
@@ -534,6 +540,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A finding says which other sources found the same certificate at the same place
   (`same_certificate_sources`), and the declared segments have a list (`trstctl-cli discovery
   segments list`).
+- A copy of a certificate and its key on another host, at the same path, is no longer taken for
+  the file that trstctl installed. It stays an unmanaged finding, because a private key on a
+  second host is what you want to hear about, and the renewal does not reach the copy.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -725,6 +734,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   not asked until you choose **Ask everybody who has not answered** (`trstctl-cli owners ask`).
 - Ownership counts a certificate that was found in six places once, and says so. A certificate and
   an owner have a button that changes the owner and names the present one.
+- A person who is named in an owner record gets one mail that asks for an answer. Until now the
+  control plane sent the mail and then refused its own receipt of it, so it sent the mail again,
+  up to ten times. A mail also tells whom it calls responsible, and its link opens the page where
+  the person answers.
 
 ### Approvals and access control
 
@@ -952,6 +965,15 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   browser never sends to a server.
 - The test of a destination on a host agent runs on that agent. It was queued on the control
   plane, where nothing ran it.
+- An approved rotation of a secret no longer waits behind a change of the same secret that nobody
+  has decided yet. For an account whose old password ends with the new one, the store handed out a
+  dead password for as long as the change waited. The waiting change is now ended with the reason,
+  and its maker can ask for it again.
+- The person who saved a rotation schedule can no longer approve the rotations that it starts.
+  Schedules that exist at the upgrade take their maker from the history.
+- A one-time share link opens the form with its token filled in. The page opened with the form
+  closed, and when the recipient had to sign in first, the token went to the server in the address
+  of the sign-in, where a proxy may log it. The sign-in is now told the page only.
 
 ### Privileged access, SSH and code signing
 
@@ -1046,6 +1068,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `/ssh/krl` is unchanged.
 - After a burst of events the SSH revocation list is complete with the next request, which used to
   answer 503 several times.
+- A password that a check-out showed is always replaced after the check-in. When a rotation of the
+  same account was already waiting for a second person, the check-out counted as done with it, and
+  the password stayed valid if that rotation was denied, withdrawn or expired. The check-out's own
+  approval now covers the rotation; when it fails, trstctl starts another and tells the people who
+  watch the account.
+- An access review of privileged accounts also names the people who were shown a password, the
+  requests that were approved and expired unused, and everything that was opened as an emergency.
 
 ### Risk, compliance and audit
 
@@ -1524,6 +1553,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - `--check-config` prints the approval policy, the settings for secrets and the machine logins
   that are on. The Gitleaks installer script is in the source repository and not in the release
   archive, and the pages say what to download instead.
+- Both large files of a full backup are encrypted while they are written, in blocks with
+  AES-256-GCM, so that neither is on the disk in clear. The pages said so before, and it was not
+  true. A changed, shortened or reordered file is refused before anything is restored.
 
 ### Fixes that fit nowhere else
 

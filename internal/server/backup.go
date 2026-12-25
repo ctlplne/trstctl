@@ -519,8 +519,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 			return err
 		}
 
-		eventsPath := filepath.Join(dir, "events.jsonl")
-		eventsFile, err := createOwnerOnlyFile(eventsPath)
+		eventsFile, err := createBackupStream(dir, eventLogArtifact, eventLogFile, enc)
 		if err != nil {
 			return fmt.Errorf("create event log backup: %w", err)
 		}
@@ -536,10 +535,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 				eventRecords, eventCut,
 			)
 		}
-		if err := eventsFile.Close(); err != nil {
-			return fmt.Errorf("close event log backup: %w", err)
-		}
-		eventArtifact, err = fileArtifact("event-log", "event-log", eventsPath, eventsPath, true, true, false, true, dir, nil)
+		eventArtifact, err = eventsFile.finish(dir)
 		if err != nil {
 			return err
 		}
@@ -553,7 +549,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	artifacts := []backup.Artifact{eventArtifact}
-	a, err := captureFullBackupPostgresState(ctx, tx, eventCut, key, manifestIdentity, protection, dir)
+	a, err := captureFullBackupPostgresState(ctx, tx, eventCut, key, manifestIdentity, protection, dir, enc)
 	if err != nil {
 		return backup.FullManifest{}, err
 	}
@@ -589,13 +585,12 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 // defer for every error path before this stage commits.
 func captureFullBackupPostgresState(
 	ctx context.Context, tx *backup.PostgresStateSnapshot, eventCut uint64,
-	key []byte, identity backup.PostgresStateIdentity, protection *eventProtectionRuntime, dir string,
+	key []byte, identity backup.PostgresStateIdentity, protection *eventProtectionRuntime, dir string, enc *fullBackupEncryption,
 ) (backup.Artifact, error) {
 	if protection.custody != nil {
 		identity.Protection = eventprivacy.SourcePostgresProtection{Policy: protection.policy, Custody: protection.custody, Cut: eventCut}
 	}
-	pgPath := filepath.Join(dir, "postgres-state.jsonl")
-	pgFile, err := os.OpenFile(pgPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+	pgFile, err := createBackupStream(dir, postgresStateArtifact, postgresStateFile, enc)
 	if err != nil {
 		return backup.Artifact{}, fmt.Errorf("create postgres state backup: %w", err)
 	}
@@ -605,13 +600,14 @@ func captureFullBackupPostgresState(
 		_ = pgFile.Close()
 		return backup.Artifact{}, err
 	}
-	if err := pgFile.Close(); err != nil {
-		return backup.Artifact{}, fmt.Errorf("close postgres state backup: %w", err)
+	artifact, err := pgFile.finish(dir)
+	if err != nil {
+		return backup.Artifact{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return backup.Artifact{}, fmt.Errorf("finish full backup postgres snapshot: %w", err)
 	}
-	return fileArtifact("postgres-state", "postgres-state", pgPath, pgPath, true, true, false, true, dir, nil)
+	return artifact, nil
 }
 
 func captureFullBackupFiles(
@@ -1152,11 +1148,11 @@ func runFullRestore(
 	// Event restore already requires the original deployment KEK and verifies
 	// its HMAC with this key. Authenticate the paired PostgreSQL artifact before
 	// any restore mutation, then use the same key at import after reopening it.
-	eventCut, eventHistoryDigest, err := verifyFullRestoreArtifactFiles(dir, key, manifestIdentity)
+	eventCut, eventHistoryDigest, err := verifyFullRestoreArtifactFiles(manifest, dir, enc.key, key, manifestIdentity)
 	if err != nil {
 		return result, err
 	}
-	stagedFiles, err := stageFullRestoreArtifacts(ctx, manifest, dir)
+	stagedFiles, err := stageFullRestoreArtifacts(ctx, manifest, dir, enc.key)
 	if err != nil {
 		return result, err
 	}
@@ -1207,7 +1203,7 @@ func runFullRestore(
 	}
 	result.ReportsRestored, result.ReportsMissingAtBackup = reports.Restored, reports.MissingAtBackup
 
-	eventsRestored, err := restoreEventLog(ctx, cfg, filepath.Join(stagedFiles, "events.jsonl"), true, isolatedEventTarget, extraMigrations, &marker, factories...)
+	eventsRestored, err := restoreEventLog(ctx, cfg, filepath.Join(stagedFiles, eventLogFile), true, isolatedEventTarget, extraMigrations, &marker, factories...)
 	if err != nil {
 		return result, err
 	}
@@ -1220,7 +1216,7 @@ func runFullRestore(
 		return result, fmt.Errorf("open store for postgres state restore: %w", err)
 	}
 	defer st.Close()
-	f, err := os.Open(filepath.Join(stagedFiles, "postgres-state.jsonl")) // #nosec G304 -- verified private restore stage (CWE-22)
+	f, err := os.Open(filepath.Join(stagedFiles, postgresStateFile)) // #nosec G304 -- verified private restore stage (CWE-22)
 	if err != nil {
 		return result, fmt.Errorf("open postgres state backup: %w", err)
 	}
@@ -1353,18 +1349,20 @@ func restoreFullBackupFileArtifacts(manifest backup.FullManifest, dir string, cf
 // verifyFullRestoreManifestArtifacts checks the two restore inputs against the
 // manifest before any preflight opens them (a named stage of runFullRestore).
 func verifyFullRestoreManifestArtifacts(manifest backup.FullManifest, dir string) error {
-	if err := verifyFileArtifact(manifest, "event-log", filepath.Join(dir, "events.jsonl")); err != nil {
-		return err
+	for _, name := range []string{eventLogArtifact, postgresStateArtifact} {
+		if err := verifyFileArtifact(manifest, name, dir); err != nil {
+			return err
+		}
 	}
-	return verifyFileArtifact(manifest, "postgres-state", filepath.Join(dir, "postgres-state.jsonl"))
+	return nil
 }
 
-func verifyFullRestoreArtifactFiles(dir string, key []byte, id backup.PostgresStateIdentity) (uint64, string, error) {
-	eventFile, err := os.Open(filepath.Join(dir, "events.jsonl")) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+func verifyFullRestoreArtifactFiles(manifest backup.FullManifest, dir string, encryptionKey, key []byte, id backup.PostgresStateIdentity) (uint64, string, error) {
+	eventFile, err := openBackupStream(manifest, eventLogArtifact, dir, encryptionKey)
 	if err != nil {
 		return 0, "", fmt.Errorf("open event log for full-restore preflight: %w", err)
 	}
-	postgresFile, err := os.Open(filepath.Join(dir, "postgres-state.jsonl")) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+	postgresFile, err := openBackupStream(manifest, postgresStateArtifact, dir, encryptionKey)
 	if err != nil {
 		_ = eventFile.Close()
 		return 0, "", fmt.Errorf("open postgres state for full-restore preflight: %w", err)
@@ -1887,10 +1885,14 @@ func requireExistingFile(path, name string) error {
 	return nil
 }
 
-func verifyFileArtifact(m backup.FullManifest, name, path string) error {
+func verifyFileArtifact(m backup.FullManifest, name, dir string) error {
 	a, ok := manifestArtifact(m, name)
 	if !ok {
 		return fmt.Errorf("restore: manifest missing artifact %s", name)
+	}
+	path, err := artifactPath(dir, a)
+	if err != nil {
+		return err
 	}
 	sum, n, err := backup.HashFile(path)
 	if err != nil {

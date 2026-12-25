@@ -40,7 +40,7 @@ func verifyRestoredConsistency(
 	auditKey *jose.SigningKey,
 	result *fullRestoreResult,
 ) error {
-	n, err := verifyRestoredEvents(ctx, cfg, log, filepath.Join(dir, "events.jsonl"), auditKey)
+	n, err := verifyRestoredEvents(ctx, cfg, log, filepath.Join(dir, eventLogFile), auditKey)
 	if err != nil {
 		return &backup.RestoreInconsistency{Check: backup.ConsistencyEvents, Err: err}
 	}

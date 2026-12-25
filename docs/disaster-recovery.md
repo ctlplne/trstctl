@@ -291,10 +291,16 @@ trstctl \
 
 The artifact directory contains:
 
-- `events.jsonl`: the event log, with the same integrity trailer as
+- `events.jsonl.enc`: the event log, with the same integrity trailer as
   `trstctl --backup`.
-- `postgres-state.jsonl`: all tables classified as
-  `RecoveredFromPostgresBackup`, written as JSONL with its own SHA-256 trailer.
+- `postgres-state.jsonl.enc`: all tables classified as
+  `RecoveredFromPostgresBackup`, written as JSONL with its own integrity trailer.
+  Both files are encrypted with the backup key in blocks (AES-256-GCM) while they are
+  written, so neither is ever on the disk in clear. They hold the names, addresses and
+  histories of every tenant. A set of version 0.7.5 or earlier holds them as readable
+  `events.jsonl` and `postgres-state.jsonl`: this version restores it, but keep such a set
+  on an encrypted disk, or replace it by a new one. So does a set that you take without a
+  key (`TRSTCTL_BACKUP_ALLOW_UNENCRYPTED=true`, for a lab only).
 - `files/`: the CA certificate in plaintext, plus `.enc` AES-256-GCM envelopes
   for the signer authorization secret, sealed signer key-store files and, when the
   signer's key store is not the replicas' key directory, the replicas' sealed
@@ -345,7 +351,7 @@ transactions hold the shared side of a PostgreSQL backup write fence before they
 append to the event log. The backup path takes the exclusive side only long enough
 to record the event-log head and pin a read-only repeatable-read PostgreSQL
 snapshot, then releases it before streaming rows. It exports only events through
-that head and writes `postgres-state.jsonl` from the pinned snapshot with the same
+that head and writes the PostgreSQL state from the pinned snapshot with the same
 event-cut sequence in its header and trailer. Mutations after that cut are
 intentionally absent from both artifacts and are captured by a later backup.
 
@@ -724,11 +730,13 @@ second.
 `--full-restore-dir` requires the original deployment KEK. It checks the HMAC on
 the manifest and verifies every captured artifact through the bounded,
 root-confined reader before recording a restore marker or changing signer files.
-It checks the HMAC on both `events.jsonl` and `postgres-state.jsonl` before
+It decrypts the event log and the PostgreSQL state and checks the HMAC on both before
 restoring either artifact. Event history, PostgreSQL state, signer authorization,
 CA certificate, signer key-store, and captured compliance report archive bytes
 are copied through checked file handles into an owned private staging directory
-and hashed again.
+and hashed again. The event log and the PostgreSQL state are decrypted only there; give the
+temporary directory (`TMPDIR`) room for both, on a disk that may hold them, and the restore
+removes them when it ends.
 Restore reads those staged bytes after admission, so later changes to the
 backup directory do not change the event, PostgreSQL, signer, CA, or report
 material being installed. Restore checks the PostgreSQL HMAC again when
@@ -737,7 +745,7 @@ recomputed SHA-256 or edited manifest cannot authorize added database rows.
 The command also verifies the manifest hashes for captured keys/certs and the
 signer key-store tree, decrypts encrypted sensitive artifacts with the backup
 encryption key, restores the event log, rebuilds the read model from that log,
-verifies `postgres-state.jsonl`, imports the admitted independent PostgreSQL rows, and then
+verifies the PostgreSQL state, imports the admitted independent PostgreSQL rows, and then
 performs one final projection rebuild. The ordering matters: the first rebuild lets
 independent rows that reference rebuilt state resolve normally. The final rebuild
 runs only after the PostgreSQL artifact has finished replacing independent state, so
@@ -798,10 +806,10 @@ restore: it preserves the canonical response for a pending/retried
 into the signed archive.
 
 Full restore is resumable after the event-log phase. If a first run
-restores `events.jsonl` and then fails later, retrying the same full artifact makes
+restores the event log and then fails later, retrying the same full artifact makes
 trstctl verify that the already-present event log is byte-for-byte equivalent to
 the same integrity-checked backup stream. Only then does it rebuild projections
-and continue to `postgres-state.jsonl`. A different backup stream still fails
+and continue to the PostgreSQL state. A different backup stream still fails
 closed instead of being treated as a resume.
 
 The same rule covers a process stop in the middle of exact event ingestion. The
@@ -822,7 +830,7 @@ content roots for every intermediate generation, a continuous operation/generati
 chain, and a final target identity equal to the pinned active stream. A receipt
 copied from another run with the same tenant, changed count, and cut is rejected.
 
-The live rewrite never mutates older `events.jsonl` files or signed/WORM audit
+The live rewrite never mutates the event log of an older backup set or signed/WORM audit
 archives. Those copies may still contain the source bytes and remain subject to
 their original access, retention, legal-hold, and destruction controls.
 

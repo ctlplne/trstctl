@@ -20,9 +20,9 @@ The drill proves:
 - a full artifact can be written with `trstctl --full-backup-dir`;
 - the wrapper script `scripts/dr/full-backup.sh` invokes the same production path;
 - `manifest.json` verifies every captured artifact and sensitive file hash;
-- `events.jsonl` restores the event log before projections rebuild;
-- `postgres-state.jsonl` restores independent PostgreSQL rows after projection
-  rebuild;
+- the event log of the set (`events.jsonl.enc`) is restored before projections rebuild;
+- the PostgreSQL state of the set (`postgres-state.jsonl.enc`) restores independent rows
+  after the projection rebuild;
 - the signer key store, KEK, signer authorization secret, and CA certificate keep
   the same issuing identity;
 - a restored control plane can pass a smoke test without contacting production
@@ -43,7 +43,7 @@ re-export of every independent PostgreSQL table, starts the recovered signer and
 control-plane assembly, and calls the real `/readyz` handler. Before the recovered
 assembly starts, it reads the restored state back against the backup (A246):
 
-- **events** — the restored log is compared with `events.jsonl` record for record
+- **events** — the restored log is compared with the event log of the set record for record
   (a log whose legacy scheduler history was sanitized on restore matches through
   its signed rewrite receipts);
 - **keys** — the issuing CA and every active tenant CA authority with a signer
@@ -130,16 +130,16 @@ Expected files:
 
 ```sh
 test -f "$DR_ARTIFACT/manifest.json"
-test -f "$DR_ARTIFACT/events.jsonl"
-test -f "$DR_ARTIFACT/postgres-state.jsonl"
+test -f "$DR_ARTIFACT/events.jsonl.enc"
+test -f "$DR_ARTIFACT/postgres-state.jsonl.enc"
 find "$DR_ARTIFACT/files" -type f | sort
 ```
 
-Record the artifact size, event count, PostgreSQL row count, and manifest hash in
-the drill ticket:
+Record the size of each artifact before and after encryption and the manifest hash in the
+drill ticket. The restore in step 3 prints how many events and rows it brought back:
 
 ```sh
-wc -l "$DR_ARTIFACT/events.jsonl" "$DR_ARTIFACT/postgres-state.jsonl"
+jq -r '.artifacts[] | [.name, .bytes, (.plaintext_bytes // "-")] | @tsv' "$DR_ARTIFACT/manifest.json"
 sha256sum "$DR_ARTIFACT/manifest.json"
 ```
 
@@ -187,9 +187,9 @@ Expected result:
 
 - manifest hashes verify before files are restored;
 - sensitive artifacts decrypt with the backup encryption key;
-- the event log imports from `events.jsonl`;
+- the event log imports from `events.jsonl.enc`;
 - projections rebuild from the restored event log;
-- independent PostgreSQL rows import from `postgres-state.jsonl`;
+- independent PostgreSQL rows import from `postgres-state.jsonl.enc`;
 - a retry with the same artifact is safe after the event-log phase because the
   restored stream must match the artifact byte-for-byte.
 
@@ -264,7 +264,7 @@ Attach these to the drill ticket:
 
 1. Source `/readyz` and signer metric output.
 2. Backup command output and `sha256sum "$DR_ARTIFACT/manifest.json"`.
-3. `wc -l` output for `events.jsonl` and `postgres-state.jsonl`.
+3. The sizes of the event log and the PostgreSQL state from the manifest (step 1).
 4. Restore command output.
 5. Target `/readyz` and signer metric output.
 6. Before/after inventory counts.

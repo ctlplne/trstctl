@@ -28,7 +28,6 @@ import (
 	"os"
 	"os/signal"
 	osuser "os/user"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -402,7 +401,6 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		dir := newBackupSetDir(flags.fullBackupDir, time.Now())
 		withPrivateUmask(func() { manifest, err = server.RunFullBackup(ctx, cfg, dir) })
 		tightenBackupMode(dir, 0o700)
-		tightenBackupMode(filepath.Join(dir, "events.jsonl"), 0o600)
 		if err != nil {
 			return true, fmt.Errorf("full backup: %w", err)
 		}

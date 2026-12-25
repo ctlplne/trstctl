@@ -50,7 +50,8 @@ A backup holds everything that makes the restored stack the same installation:
 - the stack's keys: the deployment key, the signer's own key, the key that authenticates events
   and the session key. They are the keys that open everything above.
 
-Everything is encrypted with your backup key, including the stack's keys. That is why the key
+Everything is encrypted with your backup key, including the stack's keys, its history and its
+database; only the list of the parts (`manifest.json`) and the CA certificate stay readable. That is why the key
 and the folder must stay apart: **anyone who holds both can open every key of the installation.**
 Copy the folder off this computer after each backup, and test the restore before you need it.
 
