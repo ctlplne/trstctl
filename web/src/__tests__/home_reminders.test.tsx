@@ -135,7 +135,7 @@ describe("what Home says about hosts", () => {
       "1 site still serves a revoked certificate",
       "2 owner records were not confirmed in time",
     ]);
-    expect(lines[4]).toContain("nothing of theirs is renewed until someone confirms it");
+    expect(lines[4]).toContain("They stand for 5 sites, which are not renewed until someone confirms the record.");
     const hrefs = screen.getAllByRole("link", { name: "Show these sites" }).map((link) => link.getAttribute("href"));
     expect(hrefs).toEqual([
       "/identities?attention=ended",
@@ -160,6 +160,6 @@ describe("what Home says about hosts", () => {
     page.unmount();
     apiMock.homeAttention.mockResolvedValue({ owners_lapsed: 1, lapsed_sites: 2, ownership_lapse_stops_renewal: false });
     show(<AttentionLines lines={["owners"]} />);
-    expect(await screen.findByText(/They renew, and a person is asked to confirm again\./)).toBeInTheDocument();
+    expect(await screen.findByText(/It stands for 2 sites, which still renew\. A person is asked every week to confirm\./)).toBeInTheDocument();
   });
 });
