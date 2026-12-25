@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	reviewedAccountPassword = "esxi-ops-password-1" // #nosec G101 -- stand-in account
+	reviewedAccountPassword = "esxi-ops-password-1" // #nosec G101 -- the password of a stand-in account that this test makes up (CWE-798)
 	reviewedAccountSecret   = "esxi/ops"
 )
 
