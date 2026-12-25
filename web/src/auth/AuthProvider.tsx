@@ -1,7 +1,7 @@
 import { bindFirstCertificatePrincipal } from "@/lib/firstCertificateMemory";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { bootstrapApi as api, loginURL } from "@/lib/bootstrapApi";
-import { setAuthenticatedBrowserTenantID, setPreviewTransportIsolation, UnauthorizedError } from "@/lib/apiTransport";
+import { sessionEndedEventName, setAuthenticatedBrowserTenantID, setPreviewTransportIsolation, UnauthorizedError } from "@/lib/apiTransport";
 import type { Me } from "@/lib/api";
 
 /** The static demo build (demo.trstctl.com) sets VITE_TRSTCTL_DEMO=1 at
@@ -199,6 +199,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState((current) => ({ ...current, loading: false, error: String(err) }));
       throw err;
     }
+  }, []);
+
+  // A read that the server answers with 401 means the session is gone. Leave the page for the sign-in
+  // page, which brings the person back to it afterwards, instead of a page that shows nothing.
+  useEffect(() => {
+    if (demoBuild) return;
+    function onSessionEnded() {
+      if (previewRef.current) return;
+      setAuthenticatedBrowserTenantID(null);
+      setState((current) => (current.user ? { ...current, user: null } : current));
+    }
+    window.addEventListener(sessionEndedEventName, onSessionEnded);
+    return () => window.removeEventListener(sessionEndedEventName, onSessionEnded);
   }, []);
 
   useEffect(() => {

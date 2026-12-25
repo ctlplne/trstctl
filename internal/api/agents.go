@@ -196,8 +196,15 @@ type agentPresenceResponse struct {
 	Online      bool    `json:"online"`
 	EvaluatedAt string  `json:"evaluated_at"`
 	FreshUntil  *string `json:"fresh_until,omitempty"`
-	Detail      string  `json:"detail"`
+	// OfflineSince is when this server first had no heartbeat of the agent to rely on: the last one,
+	// or the start of this server when that is later. A server that was down heard nothing from any
+	// agent, so none of them has been offline for the time the server itself was away.
+	OfflineSince *string `json:"offline_since,omitempty"`
+	Detail       string  `json:"detail"`
 }
+
+// processStartedAt is when this server started.
+var processStartedAt = time.Now().UTC()
 
 const (
 	agentPresenceOnline     = "online"
@@ -240,6 +247,15 @@ func agentPresenceFor(a store.Agent, now time.Time, heartbeatInterval time.Durat
 	freshUntilText := freshUntil.Format(time.RFC3339Nano)
 	out.FreshUntil = &freshUntilText
 	if now.After(freshUntil) {
+		since := lastSeen
+		if processStartedAt.After(since) {
+			since = processStartedAt
+		}
+		if since.After(now) {
+			since = now
+		}
+		sinceText := since.Format(time.RFC3339Nano)
+		out.OfflineSince = &sinceText
 		out.State = agentPresenceStale
 		out.Detail = "This agent has a stale heartbeat: the last report is older than two expected heartbeat intervals, so it is offline until it reports again."
 		return out

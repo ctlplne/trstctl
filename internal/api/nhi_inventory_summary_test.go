@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Many browsers ask for the totals of a large inventory at once and get one count. A small
@@ -61,5 +63,25 @@ func TestAFailedCountIsNotKept(t *testing.T) {
 		return nhiInventoryResponse{ItemsTotal: 7}, nil
 	}); err != nil || out.ItemsTotal != 7 {
 		t.Fatalf("after a failure: %+v, %v", out, err)
+	}
+}
+
+// Home counts what is in use. The counts must not include what a renewal replaced, what was revoked or no
+// scan finds any more, a root that a host trusts, or an identity that was retired.
+func TestInventoryCountsOnlyWhatIsInUse(t *testing.T) {
+	for status, want := range map[string]bool{
+		"active": true, "superseded": false, "revoked": false, store.CertificateNotFound: false, store.CertificateTrustAnchor: false,
+	} {
+		if got := certificateInUse(store.Certificate{Status: status}, nil); got != want {
+			t.Errorf("certificate %q in use = %v, want %v", status, got, want)
+		}
+	}
+	if !certificateInUse(store.Certificate{Status: "superseded", Fingerprint: "f1"}, map[string]bool{"f1": true}) {
+		t.Error("a certificate that a rollback put back into service is not counted")
+	}
+	for status, want := range map[string]bool{"deployed": true, "renewing": true, "revoked": true, "retired": false} {
+		if got := identityInUse(store.Identity{Status: status}); got != want {
+			t.Errorf("identity %q in use = %v, want %v", status, got, want)
+		}
 	}
 }

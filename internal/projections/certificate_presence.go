@@ -26,6 +26,9 @@ type CertificatePresenceChanged struct {
 	RunID string `json:"run_id"`
 	// NotFound are certificates that a scan alone knew and that no complete scan finds any more.
 	NotFound []string `json:"not_found,omitempty"`
+	// Replaced are certificates that a scan alone knew, that no complete scan finds any more, and that
+	// trstctl replaced at their place with a certificate of its own.
+	Replaced []string `json:"replaced,omitempty"`
 	// InUse were not found, or known from a trust store only, and the run met them again.
 	InUse []string `json:"in_use,omitempty"`
 }
@@ -35,8 +38,8 @@ func ValidateCertificatePresenceChanged(pl CertificatePresenceChanged) error {
 	if !canonicalUUID(pl.RunID) {
 		return errors.New("a change of presence names the scan that showed it")
 	}
-	named := make(map[string]bool, len(pl.NotFound)+len(pl.InUse))
-	for _, list := range [][]string{pl.NotFound, pl.InUse} {
+	named := make(map[string]bool, len(pl.NotFound)+len(pl.Replaced)+len(pl.InUse))
+	for _, list := range [][]string{pl.NotFound, pl.Replaced, pl.InUse} {
 		for _, fingerprint := range list {
 			if !lowerSHA256.MatchString(fingerprint) || named[fingerprint] {
 				return errors.New("a change of presence names each certificate once, by its SHA-256 fingerprint")
@@ -61,5 +64,5 @@ func (p *Projector) applyCertificatePresenceChangedTx(ctx context.Context, tx pg
 	if err := ValidateCertificatePresenceChanged(pl); err != nil {
 		return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 	}
-	return true, p.store.ApplyCertificatePresenceTx(ctx, tx, e.TenantID, pl.NotFound, pl.InUse)
+	return true, p.store.ApplyCertificatePresenceTx(ctx, tx, e.TenantID, pl.NotFound, pl.Replaced, pl.InUse)
 }

@@ -2140,7 +2140,7 @@ describe("lifecycle actions from the UI", () => {
     expect(await within(panel!).findByTestId("lifecycle-automation-body")).toHaveClass("min-w-0", "grid-cols-[minmax(0,1fr)]");
     expect(within(panel!).getByText(longIdentityName)).toHaveClass("break-all");
     expect(screen.getByText("Automatic renewals are running")).toBeInTheDocument();
-    expect(screen.getByText(/Renew 30 days before expiry/)).toBeInTheDocument();
+    expect(screen.getByText(/Renew up to 30 days before expiry/)).toBeInTheDocument();
     expect(screen.getByText(/lives for less than this renews in the last third of its lifetime/)).toBeInTheDocument();
     expect(screen.getByText(/ARI window opens first/)).toBeInTheDocument();
     expect(screen.getByText(/Maintenance windows pause new starts/)).toBeInTheDocument();

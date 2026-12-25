@@ -802,7 +802,7 @@ describe("exported API surface census", () => {
         expect(init?.body).toBe(catalog);
         continue;
       }
-      expect(init?.signal).toBe(signal);
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
       expect(headers.has("Idempotency-Key")).toBe(false);
       if (url === "/api/v1/cbom/application/compare") {
         expect(headers.get("X-CSRF-Token")).toBe("csrf-census");
@@ -1877,7 +1877,7 @@ describe("secrets contract", () => {
     expect(path).toBe("/api/v1/secrets/deliveries?name=edge%2Fa%2Bb+%26+x%3Fsecret%3D1%23ok");
     expect(init?.body).toBeUndefined();
     expect(init?.method ?? "GET").toBe("GET");
-    expect(init?.signal).toBe(signal);
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 

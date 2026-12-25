@@ -39,6 +39,8 @@ type profileResponse struct {
 	// UsedBy and IssuingCA are filled in the list for the active version only.
 	UsedBy    []profileUse `json:"used_by,omitempty"`
 	IssuingCA string       `json:"issuing_ca,omitempty"`
+	// Warnings are what the author of a new version should know although it was saved.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type profileApprovalResponse struct {
@@ -100,7 +102,9 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 			}
 			return 0, nil, err
 		}
-		return http.StatusCreated, toProfileResponse(rec), nil
+		created := toProfileResponse(rec)
+		created.Warnings = profileLifetimeWarnings(req.Spec)
+		return http.StatusCreated, created, nil
 	})
 }
 

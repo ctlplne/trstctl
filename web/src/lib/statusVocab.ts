@@ -855,6 +855,18 @@ export function validityBandForDates(notBefore?: string, notAfter?: string): key
   return expiryBandForDate(notAfter);
 }
 
+/**
+ * The badge of an active certificate in a list of what needs attention. The server decides what a person has
+ * to act on. A certificate that needs nothing is healthy, but only one that lives for more than 90 days more may
+ * say so: a certificate that ends in 19 minutes needs no action either, and says that instead.
+ */
+export function expiryBadgeFor(needsAction: boolean | undefined, notBefore?: string, notAfter?: string): { value: string; label?: string } {
+  const band = validityBandForDates(notBefore, notAfter);
+  if (needsAction !== false) return { value: band };
+  if (band === "healthy") return { value: "healthy" };
+  return { value: "healthy", label: translateNow("certificates.noActionNeeded") };
+}
+
 export function humanizeStatus(value: string): string {
   return value.replace(/[_-]+/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
 }

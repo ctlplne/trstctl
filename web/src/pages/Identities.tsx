@@ -1942,6 +1942,11 @@ function IdentityDetailPanel({
           </h2>
         </div>
         {loading && <p role="status">{translateNow("source.loading.identity.detail.0d1feafcee")}</p>}
+        {identity && (
+          <a className="shrink-0 text-brand-accent underline" href={`/identities/${encodeURIComponent(identity.id)}`}>
+            {translateNow("identities.detail.ownLink")}
+          </a>
+        )}
       </div>
 
       {error && (

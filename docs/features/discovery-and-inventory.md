@@ -2408,8 +2408,8 @@ name different routes for the same certificate, correct the export and preview i
 again. The handoff receipt keeps the previous names with the reviewed assignments.
 
 **Preview changes nothing.** Every row gets exactly one outcome — `mapped`,
-`mapped_with_gaps` (each gap named: no owner, no application, no folder policy,
-no endpoint, a folder with conflicting renewal settings), `duplicate` (naming
+`mapped_with_gaps` (each gap named: no owner, no application, no folder policy
+when other rows of the file have one, no endpoint, a folder with conflicting renewal settings), `duplicate` (naming
 the first row with the same certificate), `unparseable` (with the reason),
 `expired` (with the date), or `withheld` (with the reason). An expired
 certificate with a usable fingerprint and date enters inventory as history.

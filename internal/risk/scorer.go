@@ -82,9 +82,10 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 }
 
 // inventoryUse says which certificate rows are credentials someone acts on. A
-// superseded certificate was replaced by its renewal and a revoked one is no
-// longer trusted, so neither is ranked, unless a rollback put the superseded
-// one back into service. The tenant's own CA certificates are custodied by the
+// superseded certificate was replaced by its renewal, unless a rollback put it back
+// into service. A revoked one is no longer trusted, one that no scan finds any more is
+// gone, and a root that a host trusts is no credential of anyone here: none of these is
+// ranked. The tenant's own CA certificates are custodied by the
 // CA hierarchy: they are not orphaned, and their rotation starts at issuance.
 type inventoryUse struct {
 	restored map[string]bool
@@ -119,7 +120,7 @@ func loadInventoryUse(ctx context.Context, st *store.Store, tenantID string) (in
 
 func (u inventoryUse) inUse(c store.Certificate) bool {
 	switch c.Status {
-	case "revoked":
+	case "revoked", store.CertificateNotFound, store.CertificateTrustAnchor:
 		return false
 	case "superseded":
 		return u.restored[c.Fingerprint]

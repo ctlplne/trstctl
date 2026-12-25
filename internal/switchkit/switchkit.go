@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -769,6 +770,9 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 			withheld[m.Fingerprint] = "The export gives conflicting expiry information for this certificate. Check the original certificate and preview again."
 		}
 	}
+	// A file that names no folder anywhere has no folder policy to miss. A row without a folder is a gap
+	// only beside rows that have one.
+	namesFolders := slices.ContainsFunc(report.Items, func(m Mapped) bool { return m.Folder != "" })
 	for index, m := range report.Items {
 		if inventoryOnly[m.Fingerprint] && m.Outcome == "" {
 			m.mergeSourceRoute(&SourceRoute{InventoryOnly: true})
@@ -816,7 +820,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 					} else if f.KeyAlgorithm == "" {
 						f.KeyAlgorithm = m.KeyAlgorithm
 					}
-				} else {
+				} else if namesFolders {
 					m.Gaps = append(m.Gaps, "no folder policy")
 				}
 			}

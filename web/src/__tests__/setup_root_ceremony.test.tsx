@@ -156,6 +156,16 @@ it("requires the new root in this tenant's inventory and retries selection witho
   await waitFor(() => expect(selected).toHaveBeenCalledExactlyOnceWith(root.id));
   expect(api.createRootCA).toHaveBeenCalledTimes(1);
 });
+it("does not offer approval with other people to somebody who works alone, and calls a complete ceremony approved", async () => {
+  mount();
+  await reviewAndOpen();
+  await waitFor(() => expect(api.singleOperator).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByRole("link", { name: /approve with other people/i })).not.toBeInTheDocument());
+  expect(screen.getByText(/Ceremony pending/)).toBeInTheDocument();
+  api.caCeremony.mockResolvedValue({ ...opened, approvals: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh ceremony approvals" }));
+  expect(await screen.findByText(/Ceremony approved\. Approval count 1 of 1/)).toBeInTheDocument();
+});
 it("leaves approvals to independent custodians when single-operator mode is unavailable", async () => {
   api.singleOperator.mockResolvedValue({ enabled: true, available: false });
   mount();

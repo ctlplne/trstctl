@@ -231,7 +231,7 @@ func contextualDiscoveryRows(
 			// Only open findings are risks of their own: a finding claimed as
 			// managed, dismissed, remediated or accepted is answered elsewhere, and
 			// one a newer complete scan no longer saw is gone.
-			if !absent[finding.ID].IsZero() || !seenPlace(finding) {
+			if !absent[finding.ID].IsZero() || !seenPlace(finding) || TrustedRootEntry(finding) {
 				continue
 			}
 			assignment, assigned := assignmentByInventoryID["finding/"+finding.ID]
@@ -327,6 +327,12 @@ func seenPlace(finding store.DiscoveryFinding) bool {
 	default:
 		return false
 	}
+}
+
+// TrustedRootEntry is a finding that is only an entry of a trust store: a root that a host trusts is no
+// credential of the tenant. One that the key rules distrust is a risk wherever it is trusted.
+func TrustedRootEntry(finding store.DiscoveryFinding) bool {
+	return finding.Kind == "trust-store" && keyposture.FromMetadata(metadataMap(finding.Metadata)).DistrustEntry == ""
 }
 
 // certificateFinding is a finding of one X.509 certificate seen in a place.

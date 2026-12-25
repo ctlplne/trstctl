@@ -79,3 +79,24 @@ func TestAgentPresenceDefaultsToTheChannelInterval(t *testing.T) {
 		t.Fatalf("default-interval presence = %+v, want online at the exact two-interval boundary", got)
 	}
 }
+
+// A server that was down heard nothing from any agent. After a restore, an agent is offline for the time
+// since the server started, not since the heartbeat that a backup froze.
+func TestAgentOfflineSinceCountsFromTheStartOfTheServer(t *testing.T) {
+	previous := processStartedAt
+	t.Cleanup(func() { processStartedAt = previous })
+	now := time.Date(2026, 8, 26, 6, 30, 0, 0, time.UTC)
+	lastSeen := now.Add(-42 * time.Minute)
+	agent := store.Agent{Status: "active", LastSeenAt: &lastSeen}
+
+	processStartedAt = now.Add(-5 * time.Minute)
+	got := agentPresenceFor(agent, now, 30*time.Second)
+	if got.State != agentPresenceStale || got.OfflineSince == nil || *got.OfflineSince != processStartedAt.Format(time.RFC3339Nano) {
+		t.Fatalf("after a restart %d minutes ago: %+v, want offline since the start of the server", 5, got)
+	}
+	processStartedAt = now.Add(-time.Hour)
+	got = agentPresenceFor(agent, now, 30*time.Second)
+	if got.OfflineSince == nil || *got.OfflineSince != lastSeen.Format(time.RFC3339Nano) {
+		t.Fatalf("a server that ran all along: %+v, want offline since the last heartbeat", got)
+	}
+}

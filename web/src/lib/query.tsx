@@ -1,10 +1,15 @@
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 
-import { isAccessDenied } from "@/lib/apiTransport";
+import { RequestTimeoutError, UnauthorizedError, isAccessDenied, sessionEndedEventName } from "@/lib/apiTransport";
 
 const AppQueryContext = createContext(false);
 const invalidateEventName = "trstctl:invalidate-app-queries";
+/** Whether a failed read is worth another try on its own. A refusal and a read that got no answer in
+ * time are not: the page shows them and the person decides. */
+function retryable(error: unknown): boolean {
+  return !isAccessDenied(error) && !(error instanceof RequestTimeoutError);
+}
 
 /** Existing pages that still own local state can publish the exact cached read
  * models their mutation made stale. The provider performs the invalidation;
@@ -24,11 +29,19 @@ export function invalidateAppQueryKeys(keys: readonly (readonly unknown[])[]): v
 
 export function createAppQueryClient(): QueryClient {
   return new QueryClient({
+    queryCache: new QueryCache({
+      onError: (error) => {
+        if (error instanceof UnauthorizedError && typeof window !== "undefined") window.dispatchEvent(new Event(sessionEndedEventName));
+      },
+    }),
     defaultOptions: {
       queries: {
+        // A browser that thinks it is offline would otherwise hold every read, and the page would say
+        // "Loading" without end. Let the read fail, so the page can say so.
+        networkMode: "always",
         // One retry: transient blips recover, real failures surface fast and
         // fail closed into the page's ErrorState.
-        retry: (failureCount, error) => !isAccessDenied(error) && failureCount < 1,
+        retry: (failureCount, error) => retryable(error) && failureCount < 1,
         refetchOnReconnect: (query) => !isAccessDenied(query.state.error),
         // Server truth wins on navigation, but within a screen a 30s window
         // absorbs re-render storms without re-fetching.
@@ -127,14 +140,16 @@ export function useApiQuery<T>(
     queryFn: loader,
     gcTime: options?.gcTime,
     enabled: options?.enabled,
-    retry: (failureCount, error) => !isAccessDenied(error) && (retry === true || (retry !== false && failureCount < retry)),
+    retry: (failureCount, error) => retryable(error) && (retry === true || (retry !== false && failureCount < retry)),
     meta: live ? { live: true } : undefined,
     refetchInterval: live ? (query) => (isAccessDenied(query.state.error) ? false : liveRefetchInterval(live.intervalMs)) : undefined,
   });
   return {
     // A revoked session must not keep presenting its last authorized snapshot.
     data: isAccessDenied(query.error) ? null : (query.data ?? null),
-    loading: query.isPending,
+    // A read that has not started because it waits for something else is not loading: when what it
+    // waits for failed, the page would say "Loading" without end.
+    loading: query.isPending && query.fetchStatus !== "idle",
     fetching: query.isFetching,
     error: query.error ? (query.error instanceof Error ? query.error.message : String(query.error)) : null,
     errorValue: query.error ?? null,

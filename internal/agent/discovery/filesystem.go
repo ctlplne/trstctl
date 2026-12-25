@@ -117,6 +117,9 @@ func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverag
 				return nil
 			}
 			rows, malformed, limited := inspectCertificateFile(path, data)
+			if osTrustStoreFile(path) {
+				rows = withoutCAs(rows)
+			}
 			if malformed {
 				coverage.Malformed++
 			}
@@ -146,6 +149,13 @@ func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverag
 		coverage.Scope = crypto.SHA256Hex([]byte(strings.Join(roots, "\x00")))
 	}
 	return out, coverage, nil
+}
+
+// withoutCAs drops the CA certificates. In the trust store of the operating system they are the roots
+// that the host trusts, which the trust store source reports when somebody asks for them; a server
+// certificate that sits beside them stays.
+func withoutCAs(rows []Found) []Found {
+	return slices.DeleteFunc(rows, func(f Found) bool { return f.Cert.IsCA })
 }
 
 // A directory can contain private keys, CSRs and unrelated files. Only

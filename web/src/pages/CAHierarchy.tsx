@@ -1,5 +1,5 @@
 import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
-import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyStatusText, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
 import { useCan } from "@/components/rbac";
@@ -239,6 +239,12 @@ export function CAHierarchy() {
   const [authorityDetail, setAuthorityDetail] = useState<CAAuthority | null>(null);
   const [createAuthorityKind, setCreateAuthorityKind] = useState<"root" | "intermediate" | null>(null);
   const [startedRootCeremonyID, setStartedRootCeremonyID] = useState("");
+  // A root ceremony that has its approvals and waits for its authority, also after the page was opened again.
+  const pendingCeremonies = useApiQuery(["ca-ceremonies-pending", "for-root"], () => api.caCeremonies("pending"), {
+    enabled: createAuthorityKind === "root" && canWriteCeremonies,
+    retry: false,
+  });
+  const approvedRootCeremony = (pendingCeremonies.data ?? []).find((item) => item.purpose.startsWith("root:") && item.approvals >= item.threshold);
   const [leafTarget, setLeafTarget] = useState<CAAuthority | null>(null);
   const [signTarget, setSignTarget] = useState<CAAuthority | null>(null);
   const [standingTarget, setStandingTarget] = useState<CAAuthority | null>(null);
@@ -1115,7 +1121,7 @@ export function CAHierarchy() {
       {createAuthorityKind && (
         <CreateAuthorityDialog
           kind={createAuthorityKind}
-          initialCeremonyID={createAuthorityKind === "root" ? startedRootCeremonyID : ""}
+          initialCeremonyID={createAuthorityKind === "root" ? startedRootCeremonyID || (approvedRootCeremony?.id ?? "") : ""}
           onStartCeremony={(spec) => void startRootCeremony(spec)}
           parents={activeAuthorityParents}
           parentsLoading={loading}
@@ -1225,10 +1231,14 @@ function CAWorkspaceOverview({
     discovered: discovery?.summary.authority_count ?? authorities.length,
   });
   const custody = t("caHierarchy.workspace.custodyEmpty");
-  const waiting = useApiQuery(["ca-ceremonies-pending", ceremony?.id, ceremony?.status], () => api.caCeremonies("pending"), { retry: false });
-  const waitingCount = waiting.data?.length ?? 0;
+  // A ceremony ends when its authority is created, so the list is read again when the authorities change.
+  const waiting = useApiQuery(["ca-ceremonies-pending", ceremony?.id, ceremony?.status, authorities.length], () => api.caCeremonies("pending"), {
+    retry: false,
+  });
+  // A ceremony that has all its approvals waits for somebody to create the authority, not for an approval.
+  const waitingCount = (waiting.data ?? []).filter((item) => item.approvals < item.threshold).length;
   const pending = ceremony
-    ? t("caHierarchy.workspace.pendingCeremony", { status: ceremony.status, approvals: ceremony.approvals, threshold: ceremony.threshold })
+    ? t("caHierarchy.workspace.pendingCeremony", { status: ceremonyStatusText(ceremony), approvals: ceremony.approvals, threshold: ceremony.threshold })
     : waitingCount > 0
       ? t("approvals.design.ceremonies", { count: waitingCount })
       : waiting.data
@@ -1917,6 +1927,8 @@ function CreateAuthorityDialog({
   const { t } = useTranslation();
   const isRoot = kind === "root";
   const [ceremonyID, setCeremonyID] = useState(initialCeremonyID);
+  // The ceremony may become known after the dialog opened, and what the person typed stays.
+  useEffect(() => setCeremonyID((typed) => typed || initialCeremonyID), [initialCeremonyID]);
   const [parentID, setParentID] = useState("");
   const [specJSON, setSpecJSON] = useState(() => JSON.stringify(isRoot ? rootCeremonyRequest.spec : managedIntermediateDefaultSpec, null, 2));
   const [busy, setBusy] = useState(false);

@@ -5,7 +5,7 @@ import { isSignedInPerson, OnlyOperatorOffer, SingleOperatorApproveAction, useSi
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CAAuthority, type CACeremonyPlanPreview, type CAKeyCeremony } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
-import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { ceremonyStatusText, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
 import { CACeremonyReviewDialog } from "@/pages/cahierarchy/CAHierarchyCeremonyParts";
 
 type TrackedCeremony = { id: string; purpose: string; authority_id?: string };
@@ -99,6 +99,8 @@ export function SetupRootCeremony({
   }
   const isOpener = isSignedInPerson(row?.opener, user);
   const sole = useSingleOperatorMode(isOpener && row?.status === "pending", { kind: "ca_ceremonies" });
+  // Approving with other people is not on offer to somebody who works alone.
+  const alone = useSingleOperatorMode(true, { kind: "ca_ceremonies" });
   async function action(operation: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
@@ -180,7 +182,7 @@ export function SetupRootCeremony({
           <p>
             {t("wizard.authority.ceremony")} <code>{tracked.id}</code>
           </p>
-          {row && <p>{t("wizard.authority.quorum", { status: row.status, count: String(row.approvals), threshold: String(row.threshold) })}</p>}
+          {row && <p>{t("wizard.authority.quorum", { status: ceremonyStatusText(row), count: String(row.approvals), threshold: String(row.threshold) })}</p>}
           {ceremony.error && <p role="alert">{ceremony.error}</p>}
           {row?.status === "completed" && !resultID && !creating && <p role="alert">{t("wizard.authority.unreadable")}</p>}
           <Button type="button" variant="outline" disabled={busy || ceremony.fetching} onClick={refresh}>
@@ -210,9 +212,11 @@ export function SetupRootCeremony({
           )}
         </>
       )}
-      <Link className="text-link underline" to="/ca-hierarchy?tab=lifecycle">
-        {t("wizard.authority.custody")}
-      </Link>
+      {!alone && (
+        <Link className="text-link underline" to="/ca-hierarchy?tab=lifecycle">
+          {t("wizard.authority.custody")}
+        </Link>
+      )}
       {error && !preview && <p role="alert">{error}</p>}
       {preview && (
         <CACeremonyReviewDialog

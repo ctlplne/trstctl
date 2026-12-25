@@ -266,6 +266,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `lifecycle.ownership_lapse: stop` (`TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE`) stops renewals as
   before, now before any work starts on the host; it is the default when `ca.governance_mode` is
   `regulated`.
+- `profiles create` warns when the lifetime of a rule is too short for any destination to use, and
+  names the two settings that decide it.
+- The badge of a certificate that ends in minutes and needs nobody says "No action needed". It
+  said "healthy for more than 90 days".
 
 ### Certificate authorities
 
@@ -346,6 +350,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The first certificate that a host agent gets is answered at once by the addresses it names: its
   status address and its revocation list exist before the agent holds it. They were missing for
   minutes, until a renewal or the next check made them.
+- Setting up the first CA alone: the wizard does not offer an approval "with other people", a
+  ceremony with all its approvals reads "approved", the dialog that creates a root fills in the
+  ceremony, and the overview counts only ceremonies that wait for an approval.
 
 ### Hosts and agents
 
@@ -486,6 +493,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An agent is back about half a minute after its control plane. The wait between its tries is at
   most 30 seconds, spread so that a large fleet does not return in the same second; it grew to two
   minutes. The log says that the agent waits for the control plane and when it tries next.
+- After a restart or a restore of the control plane, an agent counts as offline from that start at
+  the earliest, and not from the heartbeat that the backup holds.
 
 ### Discovery and inventory
 
@@ -563,6 +572,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   second host is what you want to hear about, and the renewal does not reach the copy.
 - The review of an import with many unknown column names compares each name once for the file and
   not for each row, and a name longer than 40 characters not at all.
+- Home counts the certificates and identities in use. A certificate that a renewal replaced or
+  that was revoked, and an identity that was retired, no longer count.
+- The roots that a host trusts are no risk of yours: the Risk page and the message at the end of a
+  scan leave them out, a scan of a certificate folder skips the operating system's own trust
+  store, and the agent command in the console lists those roots only when you tick the option
+  under it.
+- The temporary certificate that a new web server needs before its first real one is called
+  superseded, not "not found", once trstctl has installed its own in the same file.
+- An import preview calls a row incomplete for a missing folder policy only when the file names
+  folders, and it takes an address of the form first.last@ for a person.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -1310,6 +1329,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   a destination exists or the reminder is dismissed.
 - An invitation link and a new access key stay hidden until you choose **Show** or **Copy**.
 - The test of a notification channel says why a message was not delivered.
+- A page that gets no answer says so after 30 seconds and offers to try again, instead of
+  "Loading" without an end. A page whose session ended takes you to the sign-in and back.
+- The search for identities also finds the destination, the address and the host that the list
+  shows under an identity.
+- The details of a certificate or an identity have an address to share (`/certificates/<id>`,
+  `/identities/<id>`).
+- The chart of renewal outcomes reads up to 1,000 jobs and 1,000 deployment checks, not the first
+  100 and 50, and says when there are more.
 
 ### Command line
 

@@ -4880,6 +4880,14 @@ export const messages = {
     defaultMessage: "trstctl",
     description: "Product wordmark in the global shell.",
   },
+  "certificates.noActionNeeded": {
+    defaultMessage: "No action needed",
+    description: "Badge of a certificate that needs nobody to act on it and does not live for more than 90 days.",
+  },
+  "api.requestTimeout": {
+    defaultMessage: "The server did not answer in time. Check that it is running, then try again.",
+    description: "Shown when a page read gets no answer within the time limit.",
+  },
   "app.skipToMain": {
     defaultMessage: "Skip to main content",
     description: "Keyboard skip-link label.",
@@ -14559,6 +14567,10 @@ export const messages = {
       "Assign the target to this agent. Check Agent job ledger in Jobs and queues. Host-generated keys need endpoint.renew and centrally prepared certificates need connector.deploy. Test and restore use connector.test and connector.rollback.",
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
   },
+  "agents.install.trustStores": {
+    defaultMessage: "Also list the roots this host trusts. They show what the host trusts and what of it has ended, and they are not services of the host.",
+    description: "Option under the agent command: adds the trust store inventory to the command.",
+  },
   "agents.install.heartbeat": {
     defaultMessage:
       "Run the command in this directory. After the first authenticated heartbeat, remove the one-time token file. Keep the agent identity and rollback files for restarts.",
@@ -18327,6 +18339,10 @@ export const messages = {
     description: "Localized inclusive day range in the certificate work-arrival chart.",
   },
   "certificateCockpit.outcomes.title": { defaultMessage: "Renewal and deployment outcomes", description: "Certificate outcome chart title." },
+  "certificateCockpit.outcomesCut": {
+    defaultMessage: "There are more jobs than this chart reads. It counts the first 1,000 of each kind, so the weeks show less than happened.",
+    description: "Note under the outcome chart when not all jobs and deployment checks were read.",
+  },
   "certificateCockpit.outcomes.help": {
     defaultMessage: "Completed jobs and deployment checks in groups of seven days; the last bar ends today. Running and queued work is not counted as success.",
     description: "Certificate outcome chart explanation.",
@@ -44932,6 +44948,14 @@ export const messages = {
     defaultMessage: "This certificate is linked to multiple identities. Review their histories separately.",
     description: "Makes the scope of each exact-certificate history explicit.",
   },
+  "certificates.detail.ownLink": {
+    defaultMessage: "Link to this certificate",
+    description: "Link in the details of a certificate that opens these details again, to share with a colleague.",
+  },
+  "identities.detail.ownLink": {
+    defaultMessage: "Link to this identity",
+    description: "Link in the details of an identity that opens these details again, to share with a colleague.",
+  },
   "certificates.detail.relatedViews": {
     defaultMessage: "Related views",
     description: "S-C11: accessible name of the cross-link row in the certificate detail drawer.",
@@ -50084,9 +50108,9 @@ export const messages = {
     description: "Lifecycle scheduler deferral status.",
   },
   "identities.automation.disabled": { defaultMessage: "Automatic renewals are not configured", description: "Lifecycle scheduler disabled status." },
-  "identities.automation.renewDays": { defaultMessage: "Renew {count} days before expiry.", description: "Configured renewal lead time in days." },
+  "identities.automation.renewDays": { defaultMessage: "Renew up to {count} days before expiry.", description: "Configured renewal lead time in days." },
   "identities.automation.renewConfigured": { defaultMessage: "Renewal lead time: {duration}.", description: "Fallback renewal lead time." },
-  "identities.automation.alertDays": { defaultMessage: "Alert {count} days before expiry.", description: "Configured alert lead time in days." },
+  "identities.automation.alertDays": { defaultMessage: "Alert up to {count} days before expiry.", description: "Configured alert lead time in days." },
   "identities.automation.alertConfigured": { defaultMessage: "Alert lead time: {duration}.", description: "Fallback alert lead time." },
   "identities.automation.shortLived": {
     defaultMessage:

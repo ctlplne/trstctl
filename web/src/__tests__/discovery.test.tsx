@@ -581,6 +581,12 @@ describe("discovery control-plane surface", () => {
     const detail = screen.getByRole("heading", { name: "Finding detail" }).closest("aside");
     expect(detail).toBeTruthy();
     expect(within(detail as HTMLElement).getByRole("button", { name: "Claim" })).toBeInTheDocument();
+    // A long unbroken value, such as a serial number, wraps inside its own column and not over the next one.
+    const fact = within(detail as HTMLElement)
+      .getByText("Reference")
+      .closest("div");
+    expect(fact).toHaveClass("min-w-0");
+    expect(fact?.querySelector("dd")).toHaveClass("wrap-anywhere");
     const exactFinding = within(detail as HTMLElement)
       .getByText("Exact finding evidence")
       .closest("details");

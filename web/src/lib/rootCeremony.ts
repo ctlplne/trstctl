@@ -17,3 +17,8 @@ export const rootCeremonyRequest = {
   threshold: CEREMONY_SERVER_FLOOR,
   spec: rootCeremonySpec,
 };
+
+/** The state a person reads for a ceremony: one that has all its approvals is approved, and waits only for the authority to be created. */
+export function ceremonyStatusText(ceremony: { status: string; approvals: number; threshold: number }): string {
+  return ceremony.status === "pending" && ceremony.approvals >= ceremony.threshold ? "approved" : ceremony.status;
+}

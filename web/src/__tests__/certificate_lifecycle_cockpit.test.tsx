@@ -2161,7 +2161,7 @@ describe("Certificate Lifecycle cockpit", () => {
       const drawer = await screen.findByRole("dialog", { name: /Certificate details/i });
       await within(drawer).findByRole("link", { name: "Review revocation" });
       expect(apiMock.getCertificateByFingerprint).toHaveBeenCalledWith("fp-expired");
-      for (const link of within(drawer).getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^\/certificates(\?|$)/);
+      for (const link of within(drawer).getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^\/certificates([?/]|$)/);
     } finally {
       session.mockRestore();
     }

@@ -807,7 +807,11 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		}
 		idents, err = a.store.ListIdentitiesPageForAgent(r.Context(), tenantID, agent, after, limit+1)
 	} else {
-		idents, err = a.store.SearchIdentitiesPage(r.Context(), tenantID, after, limit+1, query, kind)
+		places := store.IdentityPlaceSearch{
+			Destinations: applicationSectionAllowed(r.Context(), tenantID, authz.ConnectorsRead),
+			Agents:       applicationSectionAllowed(r.Context(), tenantID, authz.ConnectorsRead) && applicationSectionAllowed(r.Context(), tenantID, authz.AgentsRead),
+		}
+		idents, err = a.store.SearchIdentitiesPage(r.Context(), tenantID, after, limit+1, query, kind, places)
 	}
 	if err != nil {
 		a.writeError(w, err)

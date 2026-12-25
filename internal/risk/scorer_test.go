@@ -145,3 +145,38 @@ func TestCASignedCertificateIsRatedByWhatItCarries(t *testing.T) {
 		t.Error("a CA certificate that trstctl signed was scored as never rotated")
 	}
 }
+
+// A certificate that no scan finds any more, and a root that a host trusts, are no credential to rank.
+func TestCertificatesOutOfUseAreNotRanked(t *testing.T) {
+	use := inventoryUse{restored: map[string]bool{"back": true}}
+	for _, tc := range []struct {
+		status, fingerprint string
+		want                bool
+	}{
+		{"active", "a", true},
+		{"revoked", "a", false},
+		{"superseded", "a", false},
+		{"superseded", "back", true},
+		{store.CertificateNotFound, "a", false},
+		{store.CertificateTrustAnchor, "a", false},
+	} {
+		if got := use.inUse(store.Certificate{Status: tc.status, Fingerprint: tc.fingerprint}); got != tc.want {
+			t.Errorf("%s %s in use = %v, want %v", tc.status, tc.fingerprint, got, tc.want)
+		}
+	}
+}
+
+// A root in a trust store is no risk of the tenant, unless the key rules distrust it.
+func TestTrustedRootEntryIsNoRisk(t *testing.T) {
+	root := store.DiscoveryFinding{Kind: "trust-store", Metadata: []byte(`{"not_after":"2020-01-01T00:00:00Z"}`)}
+	if !TrustedRootEntry(root) {
+		t.Fatal("an expired root in a trust store is a risk of the tenant")
+	}
+	if TrustedRootEntry(store.DiscoveryFinding{Kind: "x509_certificate", Metadata: root.Metadata}) {
+		t.Fatal("a certificate that a server presents is not a trust store entry")
+	}
+	distrusted := store.DiscoveryFinding{Kind: "trust-store", Metadata: []byte(`{"distrust_entry":"Some Root"}`)}
+	if TrustedRootEntry(distrusted) {
+		t.Fatal("a root that the key rules distrust is a risk wherever it is trusted")
+	}
+}

@@ -1,4 +1,5 @@
 import { onlyTrstctlCertificates } from "@/lib/kubernetesProvenance";
+import { readPages } from "@/lib/readPages";
 import { useLinkedSearch } from "@/lib/linkedSearch";
 import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
@@ -57,7 +58,7 @@ import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/St
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { RevocationGapNotice } from "@/components/RevocationGapNotice";
-import { describeStatus, validityBandForDates } from "@/lib/statusVocab";
+import { describeStatus, expiryBadgeFor, validityBandForDates } from "@/lib/statusVocab";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
   certificateDeadline,
@@ -649,6 +650,11 @@ function CertificateWorkspace() {
   const { loading, loadingMore, hasNextPage, loadNextPage, total: matchTotal } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
   const [detailID, setDetailID] = useState<string | null>(null);
+  // The address of a record (/certificates/<id>) opens its details.
+  const linkedCertificate = searchParams.get("certificate");
+  useEffect(() => {
+    if (linkedCertificate) setDetailID(linkedCertificate);
+  }, [linkedCertificate]);
   const inspectFingerprint = searchParams.get("fingerprint");
   const inspectionOpen = Boolean(inspectFingerprint || detailID);
   const queryClient = useQueryClient();
@@ -674,6 +680,7 @@ function CertificateWorkspace() {
   const [rotationRunsObserved, setRotationRunsObserved] = useState(false);
   const [deliveriesObserved, setDeliveriesObserved] = useState(false);
   const [deliveriesCut, setDeliveriesCut] = useState(false);
+  const [rotationRunsCut, setRotationRunsCut] = useState(false);
   const [owners, setOwners] = useState<Owner[]>([]);
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [ownersObserved, setOwnersObserved] = useState(false);
@@ -770,8 +777,8 @@ function CertificateWorkspace() {
     let cancelled = false;
     Promise.all([
       settleOptional(() => api.rogueCertificates()),
-      canReadRuns ? settleOptional(() => api.rotationRuns({ limit: 100 })) : undefined,
-      canReadDeliveries ? settleOptional(() => api.connectorDeliveries({ limit: 50 })) : undefined,
+      canReadRuns ? settleOptional(() => readPages((options) => api.rotationRuns(options))) : undefined,
+      canReadDeliveries ? settleOptional(() => readPages((options) => api.connectorDeliveries(options))) : undefined,
       canReadIdentities ? settleOptional(() => api.identities()) : undefined,
       canReadAlerts ? settleOptional(() => api.notifications({ limit: 100 })) : undefined,
       canReadAlerts ? settleOptional(() => api.notificationChannels()) : undefined,
@@ -781,6 +788,7 @@ function CertificateWorkspace() {
       if (rogueResult) setRoguePosture(rogueResult);
       if (rotationResult) {
         setRotationRuns(rotationResult.items ?? []);
+        setRotationRunsCut(Boolean(rotationResult.next_cursor));
         setRotationRunsObserved(true);
       }
       if (deliveryResult) {
@@ -898,6 +906,16 @@ function CertificateWorkspace() {
 
   function closeDetail() {
     setDetailID(null);
+    if (linkedCertificate) {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("certificate");
+          return next;
+        },
+        { replace: true },
+      );
+    }
     if (inspectFingerprint) {
       setSearchParams(
         (current) => {
@@ -1439,6 +1457,7 @@ function CertificateWorkspace() {
                   identities={identitiesObserved ? identities : null}
                   rotationRuns={rotationRunsObserved ? rotationRuns : null}
                   deliveries={deliveriesObserved ? deliveries : null}
+                  outcomesCut={rotationRunsCut || deliveriesCut}
                   notifications={notifications}
                   channels={notificationChannels}
                   routingPolicies={notificationRoutingPolicies}
@@ -1821,6 +1840,9 @@ function CertificateWorkspace() {
                 radius) and the incident form are one click away instead of a
                 copied id and two navigations. */}
             <nav aria-label={translateNow("certificates.detail.relatedViews")} className="mb-3 flex flex-wrap gap-3 text-sm">
+              <a className="text-brand-accent underline" href={`/certificates/${encodeURIComponent(detail.id)}`}>
+                {translateNow("certificates.detail.ownLink")}
+              </a>
               <CertificateLink className="text-brand-accent underline" to={`/graph?node=${encodeURIComponent(`cert:${detail.id}`)}`}>
                 {translateNow("certificates.detail.viewInGraph")}
               </CertificateLink>
@@ -2388,7 +2410,7 @@ function certificateColumns(
           <span className="text-muted-foreground">{translateNow("certificates.clientRenewal.renews", { client: c.client_renewal ?? "" })}</span>
         ) : c.status === "active" ? (
           // The server decides what needs a person; the days alone would mark every certificate that lives a short while.
-          <StatusBadge vocabulary="expiry" value={c.needs_action === false ? "healthy" : validityBandForDates(c.not_before, c.not_after)} />
+          <StatusBadge vocabulary="expiry" {...expiryBadgeFor(c.needs_action, c.not_before, c.not_after)} />
         ) : (
           <StatusBadge vocabulary="certificate" value={c.status} />
         ),

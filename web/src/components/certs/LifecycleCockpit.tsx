@@ -57,6 +57,8 @@ export interface LifecycleCockpitProps {
   identities: Evidence<Identity>;
   rotationRuns: Evidence<RotationRun>;
   deliveries: Evidence<ConnectorDelivery>;
+  /** The runs and deliveries were not all read, so the chart counts a part of them. */
+  outcomesCut?: boolean;
   notifications: Evidence<Notification>;
   channels: Evidence<NotificationChannel>;
   routingPolicies: Evidence<NotificationRoutingPolicy>;
@@ -661,6 +663,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                   </tr>
                 ))}
               </DataTable>
+              {props.outcomesCut && <p className="mt-2 text-caption text-muted-foreground">{t("certificateCockpit.outcomesCut")}</p>}
             </>
           ) : (
             <p className="text-sm text-muted-foreground">{t("certificateCockpit.outcomesUnchecked")}</p>

@@ -41,6 +41,31 @@ const renewalHeadStart = 30 * time.Second
 // minBackdateSkew is the least lifecycle.not_before_skew that the configuration accepts.
 const minBackdateSkew = 30 * time.Second
 
+// shortestRenewableLifetime is the shortest signed lifetime that renews without a gap when each
+// certificate starts backdate in the past.
+func shortestRenewableLifetime(backdate time.Duration) time.Duration {
+	return max(3*renewalHeadStart, (backdate+renewalHeadStart)*3/2)
+}
+
+// profileLifetimeWarnings tells the author of a profile when no destination can use its certificates:
+// the endpoint binding refuses a profile whose lifetime is shorter than this, so the author hears it
+// when the profile is saved and not when the first site is set up. A profile for an outside CA is not
+// judged, because that CA decides the backdate.
+func profileLifetimeWarnings(spec json.RawMessage) []string {
+	var p profile.CertificateProfile
+	if json.Unmarshal(spec, &p) != nil || p.MaxValidity <= 0 {
+		return nil
+	}
+	backdate := crypto.IssuanceBackdateSkew()
+	shortest := shortestRenewableLifetime(backdate)
+	if maximum := time.Duration(p.MaxValidity); maximum < shortest {
+		return []string{fmt.Sprintf(
+			"No destination can use this profile: its certificates live at most %s, and a destination needs at least %s. trstctl renews in the last third of the lifetime, and each certificate starts %s in the past (lifecycle.not_before_skew). Raise max_validity, or lower that setting.",
+			maximum, shortest, backdate)}
+	}
+	return nil
+}
+
 // validateUnattendedRenewalLifetime refuses a profile whose certificates cannot be
 // renewed without a gap. A renewal starts in the last third of the signed lifetime, and
 // the backdate is part of that lifetime: below one and a half times both together, each
@@ -50,7 +75,7 @@ func validateUnattendedRenewalLifetime(name string, maximum time.Duration, issue
 	if issuerSource == endpointIssuerPlatform || issuerSource == endpointIssuerPrivate {
 		backdate = crypto.IssuanceBackdateSkew()
 	}
-	shortest := max(3*renewalHeadStart, (backdate+renewalHeadStart)*3/2)
+	shortest := shortestRenewableLifetime(backdate)
 	if maximum <= 0 || maximum >= shortest {
 		return nil
 	}

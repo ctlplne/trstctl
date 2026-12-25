@@ -153,6 +153,16 @@ func pageNHISource[T any](fetch func(last *T, limit int) ([]T, error)) ([]T, boo
 	return rows, false, nil
 }
 
+// identityInUse is false for a retired identity: no site depends on it and nobody has to act on it.
+func identityInUse(identity store.Identity) bool { return identity.Status != "retired" }
+
+// certificateInUse is true only for an active certificate. A root that a host trusts, a certificate
+// that no scan finds any more, one that a renewal replaced and one that was revoked are history.
+// restored names the replaced certificates that a rollback put back into service.
+func certificateInUse(cert store.Certificate, restored map[string]bool) bool {
+	return cert.Status == "active" || cert.Status == "superseded" && restored[cert.Fingerprint]
+}
+
 func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryResponse, error) {
 	out := nhiInventoryResponse{
 		GeneratedAt: time.Now().UTC(),
@@ -206,6 +216,9 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		return out, err
 	}
 	for _, identity := range identities {
+		if !identityInUse(identity) {
+			continue
+		}
 		add(nhiInventoryItem{
 			ID:          "identity/" + identity.ID,
 			TenantID:    identity.TenantID,
@@ -233,9 +246,12 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		return out, err
 	}
 	cut("certificates", truncated)
+	restored, err := a.store.CertificateFingerprintsRestoredByRollback(ctx, tenantID)
+	if err != nil {
+		return out, err
+	}
 	for _, cert := range certificates {
-		// A root that a host trusts, and a certificate that no scan finds any more, are not in use.
-		if cert.Status == store.CertificateTrustAnchor || cert.Status == store.CertificateNotFound {
+		if !certificateInUse(cert, restored) {
 			continue
 		}
 		ownerID := ""

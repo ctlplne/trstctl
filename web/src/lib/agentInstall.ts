@@ -6,6 +6,8 @@ export interface AgentInstallPlan {
   /** Available only for a server-issued host grant. The operator must explicitly select it. */
   hostCommand?: string;
   enrollmentTLS?: boolean;
+  /** The option that also lists the roots this host trusts. A person adds it on purpose: the roots are not services of the host. */
+  trustStoreOption?: string;
 }
 
 interface AgentInstallPlanInput {
@@ -16,6 +18,8 @@ interface AgentInstallPlanInput {
   agentServerName?: string;
   multiline?: boolean;
 }
+
+const trustStoreOption = "--inventory-os-trust-roots /etc/ssl/certs";
 
 /** Build the single agent command used by every console enrollment journey. */
 export function buildAgentInstallPlan({
@@ -30,7 +34,11 @@ export function buildAgentInstallPlan({
   try {
     url = new URL(origin);
   } catch {
-    return { command: "", blockedReason: "The console URL is not a valid enrollment base URL. Open trstctl from its configured HTTPS address." };
+    return {
+      command: "",
+      trustStoreOption,
+      blockedReason: "The console URL is not a valid enrollment base URL. Open trstctl from its configured HTTPS address.",
+    };
   }
 
   const loopback = isLoopbackHostname(url.hostname);
@@ -38,6 +46,7 @@ export function buildAgentInstallPlan({
   if (url.protocol !== "https:" && !loopbackHTTP) {
     return {
       command: "",
+      trustStoreOption,
       blockedReason:
         "Agent enrollment is blocked on this page because bootstrap tokens need HTTPS. Open trstctl from its configured HTTPS address; plain HTTP is allowed only on this machine's loopback address.",
     };
@@ -48,6 +57,7 @@ export function buildAgentInstallPlan({
   if (!server || !serverName) {
     return {
       command: "",
+      trustStoreOption,
       blockedReason:
         "Agent enrollment is not ready because this control plane did not publish its agent endpoint. Set agent_channel.public_address (TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS) and reload the console.",
     };
@@ -64,16 +74,15 @@ export function buildAgentInstallPlan({
     ...(!loopbackHTTP ? ["--enroll-ca-bundle ./trstctl-https-ca.pem"] : []),
     "--ca-bundle ./trstctl-agent-ca.pem",
     "--inventory-cert-roots /etc/ssl,/etc/pki/tls/certs",
-    "--inventory-os-trust-roots /etc/ssl/certs",
     "--inventory-private-key-roots /etc/ssl/private,/etc/ssh",
     ...(roles.includes("network") ? ["--relay-claim"] : []),
   ];
   const separator = multiline ? " \\\n  " : " ";
   const command = args.join(separator);
-  if (!roles.includes("host")) return { command, enrollmentTLS: !loopbackHTTP };
+  if (!roles.includes("host")) return { command, trustStoreOption, enrollmentTLS: !loopbackHTTP };
   if (!roles.includes("network")) args.push("--relay-claim");
   args.push("--host-exec-profile ./trstctl-host.json");
-  return { command, enrollmentTLS: !loopbackHTTP, hostCommand: args.join(separator) };
+  return { command, trustStoreOption, enrollmentTLS: !loopbackHTTP, hostCommand: args.join(separator) };
 }
 
 function isLoopbackHostname(hostname: string): boolean {

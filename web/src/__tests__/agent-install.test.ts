@@ -25,6 +25,19 @@ describe("agent install command contract", () => {
     expect(plan.command).not.toContain("<control-plane");
   });
 
+  it("asks for the trust store of the host only when a person adds the option", () => {
+    const plan = buildAgentInstallPlan({
+      origin: "https://trstctl.example:8443",
+      agentName: "host-1",
+      roles: ["host"],
+      agentServer: "agents.trstctl.example:443",
+      agentServerName: "agents.trstctl.example",
+    });
+    expect(plan.command).not.toContain("--inventory-os-trust-roots");
+    expect(plan.hostCommand).not.toContain("--inventory-os-trust-roots");
+    expect(plan.trustStoreOption).toBe("--inventory-os-trust-roots /etc/ssl/certs");
+  });
+
   it("uses pinned HTTPS semantics without the loopback escape hatch", () => {
     const plan = buildAgentInstallPlan({
       origin: "https://trstctl.example:8443",

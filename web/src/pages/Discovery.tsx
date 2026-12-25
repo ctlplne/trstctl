@@ -3266,9 +3266,9 @@ function observedCertificateDetails(finding: DiscoveryFinding): Array<{ label: s
 
 function FindingDetail({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid gap-1">
+    <div className="grid min-w-0 gap-1">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="wrap-break-word text-sm font-medium">{value}</dd>
+      <dd className="wrap-anywhere text-sm font-medium">{value}</dd>
     </div>
   );
 }

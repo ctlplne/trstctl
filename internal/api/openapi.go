@@ -7674,11 +7674,12 @@ func componentSchemas() map[string]*Schema {
 		"private_key_bytes": {Type: "boolean"},
 	}, "source_kind", "label", "reported_over", "metadata_only", "private_key_bytes")
 	agentPresence := object(map[string]*Schema{
-		"state":        {Type: "string", Enum: []string{"online", "stale", "unreported", "offboarded", "clock_skew"}},
-		"online":       {Type: "boolean"},
-		"evaluated_at": timestamp(),
-		"fresh_until":  timestamp(),
-		"detail":       str(),
+		"state":         {Type: "string", Enum: []string{"online", "stale", "unreported", "offboarded", "clock_skew"}},
+		"online":        {Type: "boolean"},
+		"evaluated_at":  timestamp(),
+		"fresh_until":   timestamp(),
+		"offline_since": {Type: "string", Format: "date-time", Description: "When this server first had no heartbeat of the agent to rely on: the last heartbeat, or the start of this server when that is later. Present for a stale agent."},
+		"detail":        str(),
 	}, "state", "online", "evaluated_at", "detail")
 	agent := object(map[string]*Schema{
 		"first_heartbeat_at": {Type: "string", Format: "date-time", Description: "Control-plane time of the first recorded authenticated heartbeat. Omitted until observed."},
@@ -8123,6 +8124,7 @@ func componentSchemas() map[string]*Schema {
 			"kind": {Type: "string", Enum: []string{profileUseDeploymentDefault, profileUseSCEPPolicy, profileUseACMEKey}}, "name": str(),
 		}, "kind")},
 		"issuing_ca": {Type: "string", Description: "Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it."},
+		"warnings":   {Type: "array", Items: str(), Description: "What the author of a new version should know although it was saved, for example that no destination can use its lifetime. Only the answer to creating a version carries it."},
 	}, "id", "name", "version")
 	profileReq := object(map[string]*Schema{
 		"expected_active_version": {Type: "integer", Description: "Positive active version used to prepare an edit. The server returns 409 without opening a review if the version is missing or has changed. Omit for a new rule."},

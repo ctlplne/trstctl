@@ -165,10 +165,22 @@ func (s *Store) ListIdentitiesPageForAgent(ctx context.Context, tenantID, agent,
 	return out, err
 }
 
+// IdentityPlaceSearch says which parts of the place of an identity a search may match.
+type IdentityPlaceSearch struct {
+	// Destinations lets the search match the destination name and the address checked there.
+	Destinations bool
+	// Agents lets the search match the name of the host's agent.
+	Agents bool
+}
+
 // SearchIdentitiesPage applies the operator's literal search within one RLS
 // tenant before keyset pagination. The empty case retains the indexed list
 // query; filtering never loads an unbounded estate into the control plane.
-func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID string, limit int, query string, filterKind IdentityKind) ([]Identity, error) {
+//
+// The search also finds the place that the list names under an identity: its destination and the
+// address checked there, and the host's agent. A reader sees each part in the list only with the
+// permission to read it, so the search matches only the parts the caller names in places.
+func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID string, limit int, query string, filterKind IdentityKind, places IdentityPlaceSearch) ([]Identity, error) {
 	query = strings.TrimSpace(query)
 	if query == "" && filterKind == "" {
 		return s.ListIdentitiesPage(ctx, tenantID, afterID, limit)
@@ -191,17 +203,22 @@ func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID stri
 			        i.status, i.not_before, i.not_after, i.attributes, i.created_at, matches.text_match
 			   FROM identities i
 			   LEFT JOIN owners o ON o.tenant_id = $1 AND o.tenant_id = i.tenant_id AND o.id = i.owner_id
+			   LEFT JOIN deployment_targets dt ON $7 AND dt.tenant_id = i.tenant_id AND dt.id::text = i.attributes->>'deployment_target_id'
+			   LEFT JOIN agents ag ON $8 AND ag.tenant_id = dt.tenant_id AND ag.id::text = dt.config->>'required_agent_id'
 			   CROSS JOIN LATERAL (SELECT ($5::text = '' OR
 			         strpos(lower(i.name), lower($5)) > 0 OR
 			         i.id::text = lower($5) OR
 			         strpos(lower(i.kind), lower($5)) > 0 OR
 			         strpos(lower(coalesce(o.name, '')), lower($5)) > 0 OR
-			         strpos(lower(coalesce(o.environment, '')), lower($5)) > 0) AS text_match) matches
+			         strpos(lower(coalesce(o.environment, '')), lower($5)) > 0 OR
+			         strpos(lower(coalesce(dt.name, '')), lower($5)) > 0 OR
+			         strpos(lower(coalesce(dt.config->>'verify_address', '')), lower($5)) > 0 OR
+			         strpos(lower(coalesce(ag.name, '')), lower($5)) > 0) AS text_match) matches
 			  WHERE i.tenant_id = $1 AND i.id > $2
 			    AND ($4::text = '' OR i.kind = $4)
 			    AND (matches.text_match OR strpos(lower(i.status),lower($5))>0
 			         OR ($6 AND i.status='issued' AND i.kind IN ('x509_certificate','x509')))
-			  ORDER BY i.id LIMIT $3`, tenantID, cursor, batch, string(filterKind), query, checkStatus)
+			  ORDER BY i.id LIMIT $3`, tenantID, cursor, batch, string(filterKind), query, checkStatus, places.Destinations, places.Agents)
 			if err != nil {
 				return err
 			}

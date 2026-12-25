@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
 import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -17,7 +18,9 @@ const nginxProfile = JSON.stringify(
 export function AgentInstallInstructions({ plan, deploy = true }: { plan: AgentInstallPlan; deploy?: boolean }) {
   const { t } = useTranslation();
   const hostCommand = deploy && plan.hostCommand;
-  const command = hostCommand || plan.command;
+  const [trustStores, setTrustStores] = useState(false);
+  const base = hostCommand || plan.command;
+  const command = trustStores && plan.trustStoreOption ? `${base}${base.includes("\\\n") ? " \\\n  " : " "}${plan.trustStoreOption}` : base;
   return (
     <div className="grid min-w-0 gap-3 text-caption">
       {hostCommand && <HostRenewalGuide />}
@@ -51,6 +54,12 @@ export function AgentInstallInstructions({ plan, deploy = true }: { plan: AgentI
           </details>
           <p className="text-muted-foreground">{t("agents.install.jobs")}</p>
         </div>
+      )}
+      {plan.trustStoreOption && (
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-0.5" checked={trustStores} onChange={(event) => setTrustStores(event.target.checked)} />
+          <span>{t("agents.install.trustStores")}</span>
+        </label>
       )}
       <pre className="whitespace-pre-wrap break-all rounded-control border border-border bg-muted p-3" aria-label={t("wizard.agent.commandLabel")}>
         <code>{command}</code>

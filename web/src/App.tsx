@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { lazy, Suspense, useEffect, useRef, type ComponentType, type ReactElement } from "react";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider, useAuth } from "@/auth/AuthProvider";
@@ -117,6 +117,12 @@ function RequireAuth({ children }: { children: ReactElement }) {
   );
 }
 
+/** RecordLink is the address of one record: it opens the list with that record's details. */
+export function RecordLink({ list, param }: { list: string; param: string }) {
+  const { id = "" } = useParams();
+  return <Navigate to={`/${list}?${new URLSearchParams({ [param]: id })}`} replace />;
+}
+
 /** AppRoutes is the route table, separated from the router so tests can mount it
  * inside a MemoryRouter. */
 export function AppRoutes() {
@@ -154,7 +160,9 @@ export function AppRoutes() {
           <Route index element={<Dashboard />} />
           <Route path="trust-operations" element={<TrustOperations />} />
           <Route path="certificates" element={<Certificates />} />
+          <Route path="certificates/:id" element={<RecordLink list="certificates" param="certificate" />} />
           <Route path="identities" element={<Identities />} />
+          <Route path="identities/:id" element={<RecordLink list="identities" param="identity" />} />
           <Route path="owners" element={<Owners />} />
           <Route path="agents" element={<Agents />} />
           <Route path="discovery" element={<Discovery />} />

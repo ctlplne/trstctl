@@ -92,6 +92,10 @@ func (p *Projector) applyDiscoveryRunDigest(ctx context.Context, tx pgx.Tx, tena
 	}
 	marks := map[string]string{}
 	for _, f := range open {
+		// A root that a host trusts is no credential of the tenant, whatever its end.
+		if risk.TrustedRootEntry(f.DiscoveryFinding) {
+			continue
+		}
 		// The risk page decides the order and the finding's own score can only raise the urgency.
 		ownRenewal := f.Kind == "x509_certificate" && renewing[strings.ToLower(f.Fingerprint)]
 		if ownRenewal {

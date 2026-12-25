@@ -52,6 +52,23 @@ export class ApiError extends Error {
   }
 }
 
+/** The event that says the server no longer knows this browser session. The auth layer listens and
+ * sends the person to the sign-in page. */
+export const sessionEndedEventName = "trstctl:session-ended";
+
+/** RequestTimeoutError is a read that the server did not answer in time. A person can ask again;
+ * the query layer does not repeat it on its own, so a page shows the failure after one wait. */
+export class RequestTimeoutError extends ApiError {
+  constructor() {
+    super(0, translateNow("api.requestTimeout"));
+    this.name = "RequestTimeoutError";
+    this.message = this.body;
+  }
+}
+
+/** How long a read waits for the server. A change is not bounded here: it may run as long as the work needs. */
+export const readTimeoutMs = 30_000;
+
 /** ReauthenticationRequiredError is the server's step-up challenge (A277,
  * RFC 9470): the action needs a sign-in no older than maxAgeSeconds. The
  * page answers it with a fresh sign-in and a retry; it is not a signed-out
@@ -176,11 +193,34 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
     throw previewRefusal();
   }
   const method = init?.method;
-  const res = await fetch(path, {
-    credentials: "include",
-    ...init,
-    headers: { Accept: "application/json", ...csrfHeaders(method), ...(init?.headers ?? {}) },
-  });
+  // A read that the server never answers would leave its page waiting for ever.
+  const limit = isUnsafeMethod(method) ? undefined : new AbortController();
+  let timedOut = false;
+  const timer = limit
+    ? setTimeout(() => {
+        timedOut = true;
+        limit.abort();
+      }, readTimeoutMs)
+    : undefined;
+  const caller = init?.signal;
+  if (limit && caller instanceof AbortSignal) {
+    if (caller.aborted) limit.abort(caller.reason);
+    else caller.addEventListener("abort", () => limit.abort(caller.reason), { once: true });
+  }
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      credentials: "include",
+      ...init,
+      ...(limit ? { signal: limit.signal } : {}),
+      headers: { Accept: "application/json", ...csrfHeaders(method), ...(init?.headers ?? {}) },
+    });
+  } catch (error) {
+    if (timedOut) throw new RequestTimeoutError();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
   if (res.status === 401) {
     const challenge = stepUpChallenge(res.headers.get("WWW-Authenticate"));
     if (challenge) throw new ReauthenticationRequiredError(await res.text(), challenge.maxAgeSeconds);

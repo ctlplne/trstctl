@@ -32,6 +32,11 @@ type CertificatePresence struct {
 	// NotFound are active certificates that a scan alone knows and that no complete scan of any
 	// place where they were found lists any more.
 	NotFound []string
+	// Replaced are the part of those that trstctl itself replaced at their place: the file where a scan
+	// found each now holds a certificate that trstctl issued and installed there. The temporary
+	// certificate that a new web server needs before its first real one is such a certificate. It is
+	// history, not a gap, so the inventory calls it superseded and not not found.
+	Replaced []string
 	// InUse are certificates that were not found, seen anywhere by the run, and roots of a trust
 	// store that a network scan met at an address, because a server that presents one uses it.
 	InUse []string
@@ -60,34 +65,53 @@ func (s *Store) CertificatePresenceAfterRunTx(ctx context.Context, tx pgx.Tx, te
 		       SELECT DISTINCT lower(df.fingerprint) AS fingerprint FROM discovery_findings df `+filesystemAbsenceJoins+`
 		        WHERE df.tenant_id = $1 AND df.kind = 'x509_certificate' AND absent.completed_at IS NULL
 		          AND lower(df.fingerprint) IN (SELECT fingerprint FROM listed)),
+		     gone AS MATERIALIZED (
+		       SELECT c.fingerprint, `+replacedAtItsPlaceSQL+` AS replaced FROM certificates c
+		        WHERE c.tenant_id = $1 AND `+foundByScanOnlySQL+`
+		          AND c.fingerprint IN (SELECT fingerprint FROM listed)
+		          AND c.fingerprint NOT IN (SELECT fingerprint FROM still_listed)),
 		     met AS MATERIALIZED (
 		       SELECT lower(f.fingerprint) AS fingerprint, bool_or(f.provenance LIKE 'network%') AS served FROM discovery_findings f
 		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.run_id = $2::uuid
 		          AND f.source_id = (SELECT source_id FROM ended)
 		        GROUP BY 1)
-		SELECT coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM certificates c
-		                  WHERE c.tenant_id = $1 AND `+foundByScanOnlySQL+`
-		                    AND c.fingerprint IN (SELECT fingerprint FROM listed)
-		                    AND c.fingerprint NOT IN (SELECT fingerprint FROM still_listed)), '{}'),
+		SELECT coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM gone c WHERE NOT c.replaced), '{}'),
+		       coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM gone c WHERE c.replaced), '{}'),
 		       coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM certificates c JOIN met ON met.fingerprint = c.fingerprint
 		                  WHERE c.tenant_id = $1
 		                    AND (c.status = '`+CertificateNotFound+`' OR c.status = '`+CertificateTrustAnchor+`' AND met.served)), '{}')`,
-		tenantID, runID).Scan(&out.NotFound, &out.InUse)
+		tenantID, runID).Scan(&out.NotFound, &out.Replaced, &out.InUse)
 	if err != nil {
 		return CertificatePresence{}, fmt.Errorf("store: certificate presence after a scan: %w", err)
 	}
 	return out, nil
 }
 
+// replacedAtItsPlaceSQL holds for a certificate c that a scan found in a file where trstctl has since
+// installed a certificate that it issued, for the endpoint of a live identity.
+const replacedAtItsPlaceSQL = `EXISTS (
+	SELECT 1 FROM discovery_findings old
+	  JOIN deployment_targets t ON t.tenant_id = old.tenant_id AND btrim(t.config->>'cert_path') = btrim(old.ref)
+	  JOIN identities i ON i.tenant_id = t.tenant_id AND t.id::text = i.attributes->>'deployment_target_id' AND i.status NOT IN ('revoked', 'retired')
+	  JOIN connector_delivery_receipts d ON d.tenant_id = i.tenant_id AND d.identity_id = i.id
+	  JOIN certificates n ON n.tenant_id = d.tenant_id AND n.fingerprint = d.fingerprint
+	 WHERE old.tenant_id = c.tenant_id AND old.kind = 'x509_certificate' AND lower(old.fingerprint) = c.fingerprint
+	   AND d.destination = 'connector.deploy' AND d.status IN ('delivered', 'verified')
+	   AND n.issuance_idempotency_key <> '' AND n.fingerprint <> c.fingerprint AND n.status <> 'revoked')`
+
 // foundByScanOnlySQL holds for an active certificate c that nothing but a scan told us about.
 const foundByScanOnlySQL = `c.status = 'active' AND c.issuance_idempotency_key = '' AND (c.source LIKE 'discovery:%' OR c.source LIKE 'host-adopted:%')`
 
 // ApplyCertificatePresenceTx records what a finished scan showed. A certificate that was revoked,
 // replaced or issued by trstctl in the meantime keeps its state.
-func (s *Store) ApplyCertificatePresenceTx(ctx context.Context, tx pgx.Tx, tenantID string, notFound, inUse []string) error {
+func (s *Store) ApplyCertificatePresenceTx(ctx context.Context, tx pgx.Tx, tenantID string, notFound, replaced, inUse []string) error {
 	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = '`+CertificateNotFound+`'
 		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND `+foundByScanOnlySQL, tenantID, notFound); err != nil {
 		return fmt.Errorf("store: certificates no longer found: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = 'superseded'
+		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND `+foundByScanOnlySQL, tenantID, replaced); err != nil {
+		return fmt.Errorf("store: certificates replaced at their place: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = 'active'
 		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND c.status IN ('`+CertificateNotFound+`', '`+CertificateTrustAnchor+`')`, tenantID, inUse); err != nil {

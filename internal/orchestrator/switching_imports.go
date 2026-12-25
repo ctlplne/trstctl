@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -163,7 +164,7 @@ func (o *Orchestrator) ApplySwitchingImportRows(ctx context.Context, tenantID st
 					if row.Application != "" {
 						name = row.Application + " (" + row.OwnerEmail + ")"
 					}
-					created, err := o.CreateOwnerRecord(ctx, store.Owner{TenantID: tenantID, Kind: store.OwnerTeam, Name: name,
+					created, err := o.CreateOwnerRecord(ctx, store.Owner{TenantID: tenantID, Kind: importedOwnerKind(row.OwnerEmail), Name: name,
 						Email: row.OwnerEmail, ApplicationID: row.Application, Environment: row.Environment})
 					if err != nil {
 						return 0, false, err
@@ -229,4 +230,30 @@ func (o *Orchestrator) RecordSwitchingWatch(ctx context.Context, tenantID, impor
 		}
 	}
 	return nil
+}
+
+// sharedMailboxWords are the words that an address of a group of people holds. web.team@ has the form of
+// a person's address and is none.
+var sharedMailboxWords = map[string]bool{
+	"admin": true, "admins": true, "alerts": true, "billing": true, "certs": true, "dev": true, "dl": true, "group": true,
+	"help": true, "helpdesk": true, "hostmaster": true, "infra": true, "it": true, "list": true, "mail": true, "network": true,
+	"noc": true, "office": true, "oncall": true, "operations": true, "ops": true, "pki": true, "platform": true, "postmaster": true,
+	"security": true, "service": true, "services": true, "soc": true, "sre": true, "support": true, "team": true, "teams": true,
+	"tech": true, "web": true, "webmaster": true,
+}
+
+// importedOwnerKind tells a person from a team by the address that an export names. An address of the
+// form first.last@ is a person's; any other, such as ops-billing@ or web.team@, is a shared mailbox.
+func importedOwnerKind(email string) store.OwnerKind {
+	local, _, _ := strings.Cut(email, "@")
+	parts := strings.Split(local, ".")
+	if len(parts) != 2 {
+		return store.OwnerTeam
+	}
+	for _, part := range parts {
+		if len(part) < 2 || sharedMailboxWords[strings.ToLower(part)] || strings.IndexFunc(part, func(r rune) bool { return !unicode.IsLetter(r) }) >= 0 {
+			return store.OwnerTeam
+		}
+	}
+	return store.OwnerUser
 }

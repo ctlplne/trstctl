@@ -37,8 +37,10 @@ export function OfflineHostLines() {
   return (
     <ul className="grid gap-2" aria-label={t("home.hostOffline.label")}>
       {offline.slice(0, 3).map((agent) => {
-        // The server's own clock says how long ago: the browser's may differ.
-        const since = agent.last_seen_at ? new Date(agent.presence.evaluated_at).getTime() - new Date(agent.last_seen_at).getTime() : 0;
+        // The server's own clock says how long ago: the browser's may differ. A server that was away heard
+        // from no agent, so the count starts when it came back at the earliest.
+        const offlineSince = agent.presence.offline_since ?? agent.last_seen_at;
+        const since = offlineSince ? new Date(agent.presence.evaluated_at).getTime() - new Date(offlineSince).getTime() : 0;
         const values = { agent: agent.name, span: formatSpan(since), count: agent.sites_served?.count ?? 0 };
         const first = agent.sites_served?.first_ends_at;
         return (
