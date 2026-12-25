@@ -285,9 +285,10 @@ func (a *API) mutatePreparedDurableBound(
 	_, _ = w.Write(body)
 }
 
-// waitingAnswer is the answer of a command that waits for a second decision, with the status and
-// body that the caller reads. It is not recorded under the Idempotency-Key, so that the same
-// command, repeated under the same key after the decision, runs.
+// waitingAnswer is the answer of a command that is not finished, with the status and body that the
+// caller reads: it waits for a second decision, or a part of it failed and repeating it tries
+// that part again. It is not recorded under the Idempotency-Key, so that the same command,
+// repeated under the same key, runs.
 type waitingAnswer struct {
 	status int
 	body   any

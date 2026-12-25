@@ -6016,6 +6016,7 @@ func componentSchemas() map[string]*Schema {
 		"tenant_members": objArray(),
 		"api_tokens":     objArray(),
 		"approvals":      objArray(),
+		"mentions":       {Type: "array", Items: object(map[string]*Schema{"table": str(), "rows": {Type: "integer"}}, "table", "rows"), Description: "Each other table with the number of its rows that name the person. The rows themselves are not returned."},
 		"counts":         {Type: "object"},
 		"truncated":      {Type: "array", Items: str(), Description: "Categories that held more than 1000 rows; only the first 1000 of each are returned."},
 		"generated_at":   timestamp(),
@@ -7765,12 +7766,13 @@ func componentSchemas() map[string]*Schema {
 		"lease_expires_at": timestamp(),
 	}, "job_id", "kind", "attempt", "lease_expires_at")
 	agentHeldJob := object(map[string]*Schema{
-		"job_id":        {Type: "integer"},
-		"kind":          str(),
-		"identity":      str(),
-		"held_since":    timestamp(),
-		"lease_ends_at": timestamp(),
-		"can_end":       {Type: "boolean"},
+		"job_id":          {Type: "integer"},
+		"kind":            str(),
+		"identity":        {Type: "string", Description: "The identity the job is for; left out when the caller may not read identities."},
+		"identity_hidden": {Type: "boolean", Description: "True when the job is for an identity that the caller may not read, so its name is left out."},
+		"held_since":      timestamp(),
+		"lease_ends_at":   timestamp(),
+		"can_end":         {Type: "boolean"},
 	}, "job_id", "kind", "held_since", "can_end")
 	agentSites := object(map[string]*Schema{
 		"count":         {Type: "integer"},

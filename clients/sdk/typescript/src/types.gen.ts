@@ -15474,7 +15474,10 @@ export interface components {
             can_end: boolean;
             /** Format: date-time */
             held_since: string;
+            /** @description The identity the job is for; left out when the caller may not read identities. */
             identity?: string;
+            /** @description True when the job is for an identity that the caller may not read, so its name is left out. */
+            identity_hidden?: boolean;
             job_id: number;
             kind: string;
             /** Format: date-time */
@@ -29520,6 +29523,11 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             identities?: Record<string, never>[];
+            /** @description Each other table with the number of its rows that name the person. The rows themselves are not returned. */
+            mentions?: {
+                rows: number;
+                table: string;
+            }[];
             owners?: Record<string, never>[];
             ssh_keys?: Record<string, never>[];
             subject: string;
@@ -52512,7 +52520,7 @@ export interface operations {
                 q?: string;
                 /** @description Optional exact identity kind: x509_certificate, ssh_certificate, ssh_key, secret, api_key or workload_identity. */
                 kind?: string;
-                /** @description Optional name or ID of a host agent: only the identities whose destination that agent serves. It cannot be combined with q or kind. */
+                /** @description Optional name or ID of a host agent: only the identities whose destination that agent serves. It needs agents:read as well, and it cannot be combined with q or kind. */
                 agent?: string;
                 /** @description When true, include complete authenticated-tenant lifecycle status counts and total, independent of q, kind, cursor and page limit. Omitted by default. */
                 include_summary?: boolean;

@@ -505,18 +505,11 @@ func (m endpointModel) changesCertificate(prior endpointModel) bool {
 }
 
 // closeSite takes one site out of service. Its key is the same on every run, so a run after an
-// approval finds the approved request. trstctl keeps the answer of a key, also that of a close
-// that stopped halfway, so such a close is repeated once with a key of its own.
+// approval finds the approved request, and a run after a close that stopped halfway tries the
+// failed site again: trstctl does not keep the answer of a close that failed.
 func (r *endpointResource) closeSite(ctx context.Context, id string) (siteCloseResult, error) {
 	out, err := r.client.CloseSite(ctx, id, false, stableIdempotencyKey("endpoint", "close", id))
-	if err != nil || closeError(out) == nil {
-		return out, err
-	}
-	key, err := newCallKey("endpoint", "close-again", id)
 	if err != nil {
-		return out, err
-	}
-	if out, err = r.client.CloseSite(ctx, id, false, key); err != nil {
 		return out, err
 	}
 	return out, closeError(out)

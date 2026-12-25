@@ -60,6 +60,10 @@ func (a *API) bulkRevoke(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if result.TotalFailed > 0 {
+			// A repeat under the same key tries the failed identities again and skips the revoked.
+			return 0, nil, &waitingAnswer{status: http.StatusOK, body: result}
+		}
 		return http.StatusOK, result, nil
 	})
 }

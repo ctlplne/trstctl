@@ -535,7 +535,7 @@ settings, a systemd service and a timer, and `trstctl-cli ssh krl host-job --out
 writes them. It needs `curl`, `openssl` and the standard `od` and `dd` on the host. Each run
 fetches the list, then installs it only when
 
-- the key that signed it is the SSH CA key you pinned on the host (the same public key
+- the key that signed it is one of the SSH CA keys you pinned on the host (the same public keys
   `TrustedUserCAKeys` uses), and the signature matches the list;
 - its version is not older than the list in place; and
 - OpenSSH reads it.
@@ -548,7 +548,10 @@ creates for its SSH CA. It does not compare what two lists revoke: unlike the ag
 trusts the pinned key and the version order.
 
 1. Save the control plane's SSH CA public key on the host. `trstctl-cli ssh status` prints it
-   as `authority_key`; the settings expect it in `/etc/ssh/trstctl_user_ca.pub`.
+   as `authority_key`; the settings expect it in `/etc/ssh/trstctl_user_ca.pub`. That file may
+   hold more than one key, and the job accepts a list signed by any ECDSA P-256 key of it, in
+   any order. Two keys in the file is the normal case while you change the CA: the old and the
+   new key stay there until every certificate of the old CA has expired.
 2. Write the files with `trstctl-cli ssh krl host-job --out ./ssh-krl`. Read `ssh-krl.conf` and
    change the paths if sshd's `RevokedKeys` file or the CA certificate are elsewhere. When the
    `RevokedKeys` file is outside `/etc/ssh`, change `ReadWritePaths` in the service too.

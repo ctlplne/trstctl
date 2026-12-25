@@ -67,6 +67,7 @@ export function AgentHeldJobs({ agent, onChanged }: { agent: Agent; onChanged: (
             <p>
               <span className="font-medium">{what(job)}</span>
               {job.identity ? <span> {t("agents.held.for", { name: job.identity })}</span> : null}
+              {job.identity_hidden ? <span> {t("agents.held.forHidden")}</span> : null}
             </p>
             <p className="text-xs text-muted-foreground">
               {t("agents.held.since", { at: formatDateTime(job.held_since) })}{" "}

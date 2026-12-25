@@ -736,8 +736,9 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	// A duplicate must not turn an expired observation into a usable row
 	// just by appearing first or omitting the date.
 	expired := make(map[string]time.Time)
+	notes := gapNotes{}
 	for _, row := range rows {
-		m := mapRow(row, now)
+		m := mapRow(row, now, notes)
 		if m.Outcome == OutcomeExpired {
 			expired[m.Fingerprint] = m.NotAfter
 		}
@@ -746,7 +747,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 		if reason != "" || review {
 			// Retain restrictions even when an unrelated field is malformed.
 			if m.Fingerprint == "" && row.Fields["certificate_pem"] != "" {
-				leaf := mapRow(Row{Fields: map[string]string{"certificate_pem": row.Fields["certificate_pem"]}}, now)
+				leaf := mapRow(Row{Fields: map[string]string{"certificate_pem": row.Fields["certificate_pem"]}}, now, notes)
 				m.Fingerprint = leaf.Fingerprint
 			}
 			for _, fp := range []string{normalizeFingerprint(row.Fields["fingerprint_sha256"]), m.Fingerprint} {
@@ -898,6 +899,21 @@ func missingOwnerFacts(o OwnerMatch) []string {
 	return missing
 }
 
+// gapNotes keeps the note about unknown columns for each distinct set of them. The rows of one
+// file nearly always share their columns, so the note is worked out once for the file and not
+// once for each of its rows.
+type gapNotes map[string]string
+
+func (n gapNotes) gap(row Row) string {
+	key := strconv.Itoa(row.UnmappedCount) + "\x00" + strings.Join(row.UnmappedColumns, "\x00")
+	note, ok := n[key]
+	if !ok {
+		note = unmappedGap(row)
+		n[key] = note
+	}
+	return note
+}
+
 // unmappedGap names the columns of a row that the column map does not know, each
 // with the closest column that it does know.
 func unmappedGap(row Row) string {
@@ -924,9 +940,12 @@ func unmappedGap(row Row) string {
 // empty string when none is near enough to be a likely misspelling or another name for it.
 func closestField(header string) string {
 	h := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(header)))
+	if len(h) > maxComparedColumnName {
+		return ""
+	}
 	best, bestDistance := "", 4
 	for _, field := range Fields {
-		d := editDistance(h, field)
+		d := fieldDistance(h, field)
 		if strings.HasPrefix(field, h) && len(h) >= 3 || strings.Contains(field, h) && len(h) >= 4 || strings.Contains(h, field) && len(field) >= 6 {
 			d = min(d, 1)
 		}
@@ -936,6 +955,13 @@ func closestField(header string) string {
 	}
 	return best
 }
+
+// maxComparedColumnName is the longest column name that is compared with the known columns. A
+// longer name is no misspelling of one of them, and comparing it costs the product of the lengths.
+const maxComparedColumnName = 40
+
+// fieldDistance is how far a column name is from a known column.
+var fieldDistance = editDistance
 
 func editDistance(a, b string) int {
 	prev := make([]int, len(b)+1)
@@ -968,10 +994,10 @@ func appendOnce(list []string, v string) []string {
 
 // mapRow reads one row's certificate facts; Outcome stays empty for a row
 // that is usable so far.
-func mapRow(row Row, now time.Time) Mapped {
+func mapRow(row Row, now time.Time, notes gapNotes) Mapped {
 	m := Mapped{Row: row.Number, OwnerID: row.ResolvedOwnerID, UnmappedCount: row.UnmappedCount, UnmappedColumns: row.UnmappedColumns}
 	if row.UnmappedCount > 0 {
-		m.Gaps = append(m.Gaps, unmappedGap(row))
+		m.Gaps = append(m.Gaps, notes.gap(row))
 	}
 	f := row.Fields
 	if msg, bad := f["_error"]; bad {

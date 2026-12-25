@@ -638,10 +638,13 @@ type agentLiveClaimResponse struct {
 
 // agentHeldJobResponse is one job an agent holds without a report.
 type agentHeldJobResponse struct {
-	JobID     int64  `json:"job_id"`
-	Kind      string `json:"kind"`
-	Identity  string `json:"identity,omitempty"`
-	HeldSince string `json:"held_since"`
+	JobID    int64  `json:"job_id"`
+	Kind     string `json:"kind"`
+	Identity string `json:"identity,omitempty"`
+	// IdentityHidden is true when the job is for an identity that the caller may not read, so
+	// the name is left out.
+	IdentityHidden bool   `json:"identity_hidden,omitempty"`
+	HeldSince      string `json:"held_since"`
 	// LeaseEndsAt is when the agent's right to report the job ends or ended.
 	LeaseEndsAt string `json:"lease_ends_at,omitempty"`
 	// CanEnd is true once the agent can no longer finish the job: its lease ended or it was offboarded.
@@ -682,11 +685,17 @@ func (a *API) attachHeldJobs(ctx context.Context, tenantID string, items []agent
 	if err != nil {
 		return err
 	}
+	namesIdentities := applicationSectionAllowed(ctx, tenantID, authz.IdentitiesRead)
 	for i := range items {
 		for _, listing := range held[items[i].ID] {
 			hold := listing.AgentHold
 			job := agentHeldJobResponse{JobID: tenantview.MaskID(tenantID, tenantview.OutboxID, hold.Row), Kind: hold.Destination,
-				Identity: listing.IdentityName, HeldSince: hold.QueuedAt.UTC().Format(time.RFC3339), CanEnd: !hold.Live}
+				HeldSince: hold.QueuedAt.UTC().Format(time.RFC3339), CanEnd: !hold.Live}
+			if namesIdentities {
+				job.Identity = listing.IdentityName
+			} else {
+				job.IdentityHidden = listing.IdentityName != ""
+			}
 			if hold.LeaseEnds != nil {
 				job.LeaseEndsAt = hold.LeaseEnds.UTC().Format(time.RFC3339)
 			}

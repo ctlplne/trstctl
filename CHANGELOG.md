@@ -256,6 +256,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A renewal that the host refuses for its paths or its profile ends with that reason and says what
   to change (`allowed_roots` of the host profile); it is no longer tried again and again. Retry
   the renewal of the identity once the host is repaired.
+- A command that closes sites and fails for some of them can be repeated under the same
+  `Idempotency-Key`: it tries the failed sites again and leaves the closed ones alone. The same
+  holds for a revocation of many identities. Until now the repeat returned the first answer.
 
 ### Certificate authorities
 
@@ -468,6 +471,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   and the control plane's agent channel renew their own certificates by the wall clock: they used
   to count only the time awake, so a laptop that slept over night, or a virtual machine that was
   suspended, could wake up, wait for hours and see the certificate end first.
+- `GET /api/v1/identities?agent=` needs `agents:read` too, and the jobs that an agent holds leave
+  out the name of an identity (`identity_hidden`) for a caller without `identities:read`.
 
 ### Discovery and inventory
 
@@ -543,6 +548,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A copy of a certificate and its key on another host, at the same path, is no longer taken for
   the file that trstctl installed. It stays an unmanaged finding, because a private key on a
   second host is what you want to hear about, and the renewal does not reach the copy.
+- The review of an import with many unknown column names compares each name once for the file and
+  not for each row, and a name longer than 40 characters not at all.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -663,6 +670,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A trstctl Certificate whose Secret the controller may not write is tried again every 15 seconds,
   as its message says. It was only tried again when somebody changed it. The message gives the two
   commands for one namespace.
+- The pods of the chart's backup and restore jobs, which mount the signer's key store and the
+  backup key, have a network policy of their own: nothing may reach them, and they reach DNS,
+  PostgreSQL, NATS, the object store and the isolated signer only. The isolated signer admits
+  them, so a restore can finish. Set `networkPolicy.objectStore.port` or
+  `networkPolicy.egress.extra` when your object store or database is somewhere unusual.
 
 ### Notifications and ownership
 
@@ -738,6 +750,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   control plane sent the mail and then refused its own receipt of it, so it sent the mail again,
   up to ten times. A mail also tells whom it calls responsible, and its link opens the page where
   the person answers.
+- The reminder for a role in an owner record reaches every record. 200 requests whose person was
+  no longer named or had no address held back all later ones.
 
 ### Approvals and access control
 
@@ -891,6 +905,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   alone. Settings shows, for each kind, whether you may approve alone and who else can decide, and
   a refusal names both. The setup list's "second administrator" is now a second person who may
   hand out roles. Several spellings of one person's name never hide somebody else who can decide.
+- The list of waiting approvals shows the revocation of CA certificates to everybody who may
+  decide it (`issuers:write`).
 
 ### Secrets and connectors
 
@@ -974,6 +990,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A one-time share link opens the form with its token filled in. The page opened with the form
   closed, and when the recipient had to sign in first, the token went to the server in the address
   of the sign-in, where a proxy may log it. The sign-in is now told the page only.
+- `trstctl-cli access run` and `secrets run` no longer tell the command that they start where the
+  caller's own token file is: every launcher drops each `TRSTCTL_*TOKEN*` variable.
 
 ### Privileged access, SSH and code signing
 
@@ -1075,6 +1093,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   watch the account.
 - An access review of privileged accounts also names the people who were shown a password, the
   requests that were approved and expired unused, and everything that was opened as an emergency.
+- The job that installs the SSH revocation list accepts a list signed by any ECDSA P-256 key of
+  the pinned CA file, so a host that trusts the old and the new CA during a change goes on
+  receiving lists.
 
 ### Risk, compliance and audit
 
@@ -1121,6 +1142,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   verifies.
 - `trstctl-cli certificates report --format csv` writes the auditor's list: one row for each
   certificate in use, with owner, end, last renewal and places.
+- Erasing a person reaches every column of the database that names them: who created, requested,
+  approved, ended or decided something, the free text of reasons, the version history of secrets
+  and the reason of a declined role. Until now 180 such columns kept the name. The preview counts
+  these rows (`person_columns`), and the export for a person names each table with the number of
+  its rows that name them (`mentions`).
 
 ### Assistant interface (MCP)
 

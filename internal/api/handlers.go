@@ -801,6 +801,10 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, errStatus(http.StatusBadRequest, "agent cannot be combined with q or kind"))
 			return
 		}
+		if !applicationSectionAllowed(r.Context(), tenantID, authz.AgentsRead) {
+			a.writeError(w, errStatus(http.StatusForbidden, "listing identities by agent requires "+string(authz.AgentsRead)))
+			return
+		}
 		idents, err = a.store.ListIdentitiesPageForAgent(r.Context(), tenantID, agent, after, limit+1)
 	} else {
 		idents, err = a.store.SearchIdentitiesPage(r.Context(), tenantID, after, limit+1, query, kind)

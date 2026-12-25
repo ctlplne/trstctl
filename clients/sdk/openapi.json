@@ -7530,7 +7530,12 @@
             "type": "string"
           },
           "identity": {
+            "description": "The identity the job is for; left out when the caller may not read identities.",
             "type": "string"
+          },
+          "identity_hidden": {
+            "description": "True when the job is for an identity that the caller may not read, so its name is left out.",
+            "type": "boolean"
           },
           "job_id": {
             "type": "integer"
@@ -57541,6 +57546,25 @@
             },
             "type": "array"
           },
+          "mentions": {
+            "description": "Each other table with the number of its rows that name the person. The rows themselves are not returned.",
+            "items": {
+              "properties": {
+                "rows": {
+                  "type": "integer"
+                },
+                "table": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "table",
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "owners": {
             "items": {
               "type": "object"
@@ -102026,7 +102050,7 @@
             }
           },
           {
-            "description": "Optional name or ID of a host agent: only the identities whose destination that agent serves. It cannot be combined with q or kind.",
+            "description": "Optional name or ID of a host agent: only the identities whose destination that agent serves. It needs agents:read as well, and it cannot be combined with q or kind.",
             "in": "query",
             "name": "agent",
             "schema": {

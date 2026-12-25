@@ -2145,6 +2145,17 @@ includes it, so post that object unchanged. A request with no fingerprint answer
 `400`. If the matched records, the archive evidence or the request changed since the
 review, the erase answers `409` and nothing is erased; review again.
 
+An erasure also reaches the account names and the free text that the records of every
+domain keep: who created, requested, approved, decided or closed something, the reason given,
+and the person's name in the history of a secret. The review counts these rows under
+`person_columns`, and the subject export names each such table with the number of its rows
+(`mentions`), without their contents. Erasure replaces the person's account name with the
+placeholder, replaces only the words of a free text that are the person, and clears the reason
+of a role the person declined. A person whose name is part of another person's name keeps that
+other name. A few columns are left alone because they hold no person, such as the subjects of
+certificates that a CA or a responder presented; the list, with the reason for each, is in
+`internal/store/privacy_person_columns.go`.
+
 An erased subject leaves two things behind: a reference (`subject_ref`, 64 hex
 characters) and a placeholder cut from it (`erased:` plus 12 hex characters). Both
 are an HMAC of the subject under a key that belongs to the tenant. The key is derived

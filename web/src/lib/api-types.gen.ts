@@ -1374,6 +1374,7 @@ export interface AgentHeldJob {
   can_end: boolean;
   held_since: string;
   identity?: string;
+  identity_hidden?: boolean;
   job_id: number;
   kind: string;
   lease_ends_at?: string;
@@ -11574,6 +11575,7 @@ export interface PrivacySubjectExport {
   counts: Record<string, unknown>;
   generated_at: string;
   identities?: Record<string, unknown>[];
+  mentions?: { rows: number; table: string }[];
   owners?: Record<string, unknown>[];
   ssh_keys?: Record<string, unknown>[];
   subject: string;

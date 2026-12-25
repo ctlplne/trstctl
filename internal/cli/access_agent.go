@@ -282,13 +282,6 @@ func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader
 	}
 }
 
-// agentDropsEnv names what the launched command must not inherit: every
-// control-plane token variable (TRSTCTL_TOKEN, TRSTCTL_ADMIN_TOKEN, ...).
-func agentDropsEnv(name string) bool {
-	upper := strings.ToUpper(name)
-	return strings.HasPrefix(upper, "TRSTCTL_") && strings.Contains(upper, "TOKEN")
-}
-
 // agentConfinedDropsEnv names variables that point a command at a host-side
 // socket (an SSH agent, a session bus, a container runtime). The network
 // namespace does not hide pathname Unix sockets, so under --confine-network the
@@ -303,12 +296,13 @@ func agentConfinedDropsEnv(name string) bool {
 	return strings.HasPrefix(upper, "DBUS_")
 }
 
-// agentEnvFilter is agentDropsEnv, plus the host-socket variables when confined.
+// agentEnvFilter is the token variables that every launcher drops, plus the
+// host-socket variables when confined.
 func agentEnvFilter(confined bool) func(string) bool {
 	if !confined {
-		return agentDropsEnv
+		return secretscli.DropsTokenEnv
 	}
-	return func(name string) bool { return agentDropsEnv(name) || agentConfinedDropsEnv(name) }
+	return func(name string) bool { return secretscli.DropsTokenEnv(name) || agentConfinedDropsEnv(name) }
 }
 
 // agentVariables are what the launched command is given on top of the

@@ -23,6 +23,9 @@ import (
 // A request that nobody answered is repeated once, this long after it was made.
 const OwnerRoleReminderAfter = 3 * 24 * time.Hour
 
+// ownerRoleReminderPage is how many owner records one read of the reminder sweep takes.
+const ownerRoleReminderPage = 200
+
 // ErrNotNamedPerson is returned when somebody answers for a role the owner record does not give
 // them. Nobody else can answer for a person, an administrator included.
 var ErrNotNamedPerson = errors.New("orchestrator: only the person the owner record names can answer for the role")
@@ -69,26 +72,31 @@ func (o *Orchestrator) RemindOwnerRoles(ctx context.Context, tenantID string, no
 	if resolver == nil || o.log == nil {
 		return 0, nil
 	}
-	var owners []string
-	if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var err error
-		owners, err = o.store.OwnersWithUnansweredRolesTx(ctx, tx, tenantID, now.Add(-OwnerRoleReminderAfter), 200)
-		return err
-	}); err != nil {
-		return 0, err
-	}
 	total := 0
-	for _, ownerID := range owners {
-		err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-			n, err := o.askOwnerRolesTx(ctx, tx, tenantID, ownerID, "", resolver, AskOptions{Everybody: true, RemindersOnly: true})
-			total += n
+	for after := uuid.Nil.String(); ; {
+		var owners []string
+		if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			var err error
+			owners, err = o.store.OwnersWithUnansweredRolesTx(ctx, tx, tenantID, now.Add(-OwnerRoleReminderAfter), after, ownerRoleReminderPage)
 			return err
-		})
-		if err != nil {
+		}); err != nil {
 			return total, err
 		}
+		for _, ownerID := range owners {
+			err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+				n, err := o.askOwnerRolesTx(ctx, tx, tenantID, ownerID, "", resolver, AskOptions{Everybody: true, RemindersOnly: true})
+				total += n
+				return err
+			})
+			if err != nil {
+				return total, err
+			}
+		}
+		if len(owners) < ownerRoleReminderPage {
+			return total, nil
+		}
+		after = owners[len(owners)-1]
 	}
-	return total, nil
 }
 
 func (o *Orchestrator) askOwnerRolesTx(ctx context.Context, tx pgx.Tx, tenantID, ownerID, askedBy string, resolver *notify.ExpiryOwners, opts AskOptions) (int, error) {

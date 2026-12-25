@@ -94,6 +94,7 @@ type ApprovalRequestListOptions struct {
 	ManagedKeyOperations    bool
 	PAMOperations           bool
 	SSHKRLOperations        bool
+	CAOperations            bool
 	AdministratorOperations bool
 }
 
@@ -212,6 +213,7 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 		ManagedKeyOperations:    visibility.ManagedKeyOperations,
 		PAMOperations:           visibility.PAMOperations,
 		SSHKRLOperations:        visibility.SSHKRLOperations,
+		CAOperations:            visibility.CAOperations,
 		AdministratorOperations: visibility.AdministratorOperations,
 	})
 	if err != nil {
@@ -433,14 +435,9 @@ func (a *API) preflightApprovalDecision(r *http.Request, command ApprovalDecisio
 type approvalDomainVisibility store.OperationApprovalDomainVisibility
 
 func (a *API) approvalListVisibility(r *http.Request, principal authz.Principal, tenantID string) approvalDomainVisibility {
-	return approvalDomainVisibility{
-		CertificateOperations:   a.approvalPermissionAuthorized(r, principal, tenantID, authz.CertsIssue),
-		SecretOperations:        a.approvalPermissionAuthorized(r, principal, tenantID, authz.SecretsWrite),
-		ManagedKeyOperations:    a.approvalPermissionAuthorized(r, principal, tenantID, authz.KeysApprove),
-		PAMOperations:           a.approvalPermissionAuthorized(r, principal, tenantID, authz.AccessApprove),
-		SSHKRLOperations:        a.approvalPermissionAuthorized(r, principal, tenantID, authz.SSHKRLAdopt),
-		AdministratorOperations: a.approvalPermissionAuthorized(r, principal, tenantID, authz.Wildcard),
-	}
+	return approvalDomainVisibility(store.OperationApprovalVisibilityFor(func(right authz.Permission) bool {
+		return a.approvalPermissionAuthorized(r, principal, tenantID, right)
+	}))
 }
 
 func (a *API) approvalRecordAuthorized(r *http.Request, principal authz.Principal, tenantID string, record ApprovalRequestRecord) bool {

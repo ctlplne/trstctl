@@ -46,6 +46,16 @@ describe("jobs an agent holds", () => {
     end.mockReset();
   });
 
+  it("says that the site of a job is hidden from a viewer who may not read sites", () => {
+    const hidden = {
+      id: "agent-2",
+      name: "web-3",
+      held_jobs: [{ job_id: 43, kind: "endpoint.renew", identity_hidden: true, held_since: "2030-01-01T11:00:00Z", can_end: false }],
+    } as unknown as Agent;
+    wrap(<AgentHeldJobs agent={hidden} onChanged={vi.fn()} />);
+    expect(screen.getByText("for a site you may not read")).toBeInTheDocument();
+  });
+
   it("offers to end only a job the agent can no longer finish, with a reason", async () => {
     end.mockResolvedValue({ agent_id: "agent-1", job_id: 41, kind: "connector.deploy", state: "ended", detail: "The job is ended." });
     const onChanged = vi.fn();

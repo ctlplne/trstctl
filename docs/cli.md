@@ -891,7 +891,9 @@ file.
 `trstctl-cli access run` gives a command a short-lived credential minted under your
 own live grants of one or more access bundles, and revokes it when the command exits.
 Your own token (it needs only `access:bundle.run`) authenticates the mint and the
-revoke and is never passed to the child; the child gets the run's token as
+revoke and is never passed to the child, nor is the name of a file that holds it
+(`TRSTCTL_TOKEN_FILE`): `access run`, `access agent` and `secrets run` drop every
+`TRSTCTL_*TOKEN*` variable. The child gets the run's token as
 `TRSTCTL_TOKEN`, with `TRSTCTL_SERVER` and `TRSTCTL_CA_FILE` set to what the CLI used.
 The run's token is never printed. The run's authority is derived again from your
 grants at every request, so removing a grant or deleting a bundle stops it at once.

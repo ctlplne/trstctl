@@ -170,13 +170,21 @@ func (s *Store) TenantsWithUnansweredRoles(ctx context.Context, cutoff time.Time
 	return tenants, rows.Err()
 }
 
-// OwnersWithUnansweredRolesTx lists up to limit owner records that hold a request older than
-// the cutoff that was never reminded.
-func (s *Store) OwnersWithUnansweredRolesTx(ctx context.Context, tx pgx.Tx, tenantID string, cutoff time.Time, limit int) ([]string, error) {
+// OwnersWithUnansweredRolesTx lists up to limit owner records after afterID, in the order of their
+// IDs, that hold a request older than the cutoff that was never reminded. A request counts only
+// while the person is still named by the owner record and holds an active account with an address:
+// nobody can be reminded who is not, and such a request must not take the place of one that can.
+func (s *Store) OwnersWithUnansweredRolesTx(ctx context.Context, tx pgx.Tx, tenantID string, cutoff time.Time, afterID string, limit int) ([]string, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT owner_id::text FROM ownership_role_answers
-		 WHERE tenant_id = $1 AND state = 'asked' AND reminded_at IS NULL AND asked_at <= $2
-		 ORDER BY 1 LIMIT $3`, tenantID, cutoff.UTC(), limit)
+		SELECT DISTINCT a.owner_id::text
+		  FROM ownership_role_answers a
+		  JOIN owners o ON o.tenant_id = a.tenant_id AND o.id = a.owner_id
+		  JOIN tenant_members m ON m.tenant_id = a.tenant_id AND m.subject_ref = a.person_ref
+		 WHERE a.tenant_id = $1 AND a.state = 'asked' AND a.reminded_at IS NULL AND a.asked_at <= $2
+		   AND a.owner_id > $3::uuid
+		   AND m.status = 'active' AND trim(m.email) <> ''
+		   AND `+roleIsNamedSQL+`
+		 ORDER BY 1 LIMIT $4`, tenantID, cutoff.UTC(), afterID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +210,13 @@ const (
 	AcceptanceNotAsked    = "not_asked"
 )
 
+// roleIsNamedSQL holds when the owner record o names the member m in the role of the answer a, as
+// NamedMembersTx does: the owner by address, a backup by address or account.
+const roleIsNamedSQL = `CASE a.role
+         WHEN 'owner' THEN m.email <> '' AND lower(trim(m.email)) = lower(trim(o.email))
+         ELSE EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE jsonb_typeof(o.escalation_chain) WHEN 'array' THEN o.escalation_chain ELSE '[]'::jsonb END) AS named(ref)
+                 WHERE (m.email <> '' AND lower(trim(m.email)) = lower(trim(named.ref))) OR m.subject = trim(named.ref)) END`
+
 // acceptanceSQL is the standing of the owner record whose row is o. The responsible person
 // speaks for it, and for a record that names none (a team) its deputies do. Only the answers of
 // people whom the record names now count: it matches them as NamedMembersTx does, so the answer of
@@ -218,10 +233,7 @@ const acceptanceSQL = `coalesce((
     JOIN tenant_members m ON m.tenant_id = a.tenant_id AND m.subject_ref = a.person_ref
    WHERE a.tenant_id = o.tenant_id AND a.owner_id = o.id
      AND a.role = CASE WHEN o.kind = 'user' THEN 'owner' ELSE 'backup' END
-     AND CASE a.role
-         WHEN 'owner' THEN m.email <> '' AND lower(trim(m.email)) = lower(trim(o.email))
-         ELSE EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE jsonb_typeof(o.escalation_chain) WHEN 'array' THEN o.escalation_chain ELSE '[]'::jsonb END) AS named(ref)
-                 WHERE (m.email <> '' AND lower(trim(m.email)) = lower(trim(named.ref))) OR m.subject = trim(named.ref)) END
+     AND ` + roleIsNamedSQL + `
   HAVING count(*) > 0), 'not_asked')`
 
 // namesPeopleSQL holds when the owner record o can name a person, as Owner.NamesPeople has it.

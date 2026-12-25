@@ -189,7 +189,23 @@ type OperationApprovalDomainVisibility struct {
 	ManagedKeyOperations    bool
 	PAMOperations           bool
 	SSHKRLOperations        bool
+	CAOperations            bool
 	AdministratorOperations bool
+}
+
+// OperationApprovalVisibilityFor says which families a caller may see, given a test for whether
+// the caller holds a right. Each family is the requests whose kind the right decides
+// (authz.ApprovalKindOf), so the queue lists a request to the people who can decide it.
+func OperationApprovalVisibilityFor(holds func(authz.Permission) bool) OperationApprovalDomainVisibility {
+	return OperationApprovalDomainVisibility{
+		CertificateOperations:   holds(authz.CertsIssue),
+		SecretOperations:        holds(authz.SecretsWrite),
+		ManagedKeyOperations:    holds(authz.KeysApprove),
+		PAMOperations:           holds(authz.AccessApprove),
+		SSHKRLOperations:        holds(authz.SSHKRLAdopt),
+		CAOperations:            holds(authz.IssuersWrite),
+		AdministratorOperations: holds(authz.Wildcard),
+	}
 }
 
 // AllOperationApprovalDomains is for trusted internal callers and tests that need
@@ -202,6 +218,7 @@ func AllOperationApprovalDomains() OperationApprovalDomainVisibility {
 		ManagedKeyOperations:    true,
 		PAMOperations:           true,
 		SSHKRLOperations:        true,
+		CAOperations:            true,
 		AdministratorOperations: true,
 	}
 }
@@ -990,7 +1007,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			        ($6 AND (
 			          (r.resource_kind = 'identity' AND r.action IN ('issue', 'rotate', 'revoke', 'sign'))
 			          OR (r.resource_kind = 'ca_authority' AND r.action = 'issue')
-			          OR (r.resource_kind = 'revocation_set' AND r.action IN ('revoke_certificates', 'revoke_ca_certificates', 'revoke_identities'))
+			          OR (r.resource_kind = 'revocation_set' AND r.action IN ('revoke_certificates', 'revoke_identities'))
 			          OR (r.resource_kind = 'ephemeral' AND r.action = 'issue')
 			          OR (r.resource_kind = 'code_signing' AND r.action = 'sign')
 			          OR (r.resource_kind IN ('migration_run', 'pqc_migration_run') AND r.action = 'start')
@@ -1016,6 +1033,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			          OR (r.resource_kind = 'pam_account' AND r.action IN ('reassign','rotate_disable'))
 			        ))
 			        OR ($11 AND r.resource_kind = 'ssh_krl_adoption' AND r.action = 'adopt')
+			        OR ($13 AND r.resource_kind = 'revocation_set' AND r.action = 'revoke_ca_certificates')
 			        OR ($12 AND (
 			          (r.resource_kind = 'uncertain_delivery' AND r.action = 'release')
 			          OR (r.resource_kind = 'mcp_tool' AND r.action = 'execute')
@@ -1025,7 +1043,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 				tenantID, options.Status, options.AfterCreatedAt, afterID, options.Limit,
 				options.Visibility.CertificateOperations, options.Visibility.SecretOperations,
 				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations, options.RequestIDs,
-				options.Visibility.SSHKRLOperations, options.Visibility.AdministratorOperations)
+				options.Visibility.SSHKRLOperations, options.Visibility.AdministratorOperations, options.Visibility.CAOperations)
 			if err != nil {
 				return err
 			}

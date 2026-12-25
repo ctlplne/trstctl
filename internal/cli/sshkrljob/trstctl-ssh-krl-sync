@@ -9,7 +9,7 @@
 # Settings come from /etc/trstctl/ssh-krl.conf (or $TRSTCTL_KRL_CONF):
 #   TRSTCTL_URL         base address of the control plane
 #   TRSTCTL_CA_FILE     CA certificate that signs the control plane's TLS certificate (optional)
-#   TRSTCTL_SSH_CA_PUB  the SSH CA public key, one authorized_keys line (the TrustedUserCAKeys file works)
+#   TRSTCTL_SSH_CA_PUB  the SSH CA public keys, authorized_keys lines (the TrustedUserCAKeys file works; any ECDSA P-256 key of it may sign)
 #   KRL_PATH            sshd's RevokedKeys file
 # Needs: curl, openssl, od, dd, head, mv. The list is signed with ECDSA P-256,
 # the key type the control plane creates for its SSH CA.
@@ -71,10 +71,18 @@ done
 keyoff=$((section + 5))
 keyhex=$(bytes "$work/krl" "$keyoff" 104)
 # Who signed: the key in the list must be the SSH CA key pinned on this host.
-pinned=$(awk '$1 ~ /^ecdsa-sha2-nistp256$/ { print $2; exit }' "$TRSTCTL_SSH_CA_PUB")
+# A TrustedUserCAKeys file holds every CA that signs logins, such as the old and the new CA during
+# a change, so any ECDSA P-256 key of the file may be the signer.
+pinned=$(awk '$1 == "ecdsa-sha2-nistp256" { print $2 }' "$TRSTCTL_SSH_CA_PUB")
 [ -n "$pinned" ] || refuse "$TRSTCTL_SSH_CA_PUB holds no ECDSA P-256 key"
-pinnedhex=$(printf '%s' "$pinned" | openssl base64 -d -A | hex)
-[ "$keyhex" = "$pinnedhex" ] || refuse "the list is signed by a key other than the SSH CA key pinned in $TRSTCTL_SSH_CA_PUB"
+trusted=""
+for key in $pinned; do
+  if [ "$(printf '%s' "$key" | openssl base64 -d -A | hex)" = "$keyhex" ]; then
+    trusted=1
+    break
+  fi
+done
+[ -n "$trusted" ] || refuse "the list is signed by a key other than the SSH CA keys pinned in $TRSTCTL_SSH_CA_PUB"
 
 # The signature covers the list, the section's type and the signer's key. OpenSSL wants it as DER.
 point=${keyhex#*0000004104}

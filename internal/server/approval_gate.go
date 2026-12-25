@@ -333,6 +333,7 @@ func (r storeApprovalRecorder) ListApprovalRequests(ctx context.Context, tenantI
 			ManagedKeyOperations:    options.ManagedKeyOperations,
 			PAMOperations:           options.PAMOperations,
 			SSHKRLOperations:        options.SSHKRLOperations,
+			CAOperations:            options.CAOperations,
 			AdministratorOperations: options.AdministratorOperations,
 		},
 	})

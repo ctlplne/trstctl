@@ -135,7 +135,7 @@ func TestSSHKRLSyncInstallsOnlyASignedListThatIsNotOlder(t *testing.T) {
 	served.Store(list(6, 11, 12, 13))
 	expectRefused("a list without a signature", "not signed")
 	served.Store(sign(otherKey, list(6, 11, 12, 13)))
-	expectRefused("a list signed by another key", "other than the SSH CA key pinned")
+	expectRefused("a list signed by another key", "other than the SSH CA keys pinned")
 	tampered := sign(caKey, list(6, 11, 12, 13))
 	tampered[40] ^= 1
 	served.Store(tampered)
@@ -148,5 +148,66 @@ func TestSSHKRLSyncInstallsOnlyASignedListThatIsNotOlder(t *testing.T) {
 	served.Store(sign(caKey, list(6, 11, 12, 13)))
 	if out, err := run(); err != nil || !bytes.Equal(installed(), list(6, 11, 12, 13)) {
 		t.Fatalf("a newer signed list is installed: %v %s", err, out)
+	}
+}
+
+// A host's TrustedUserCAKeys file holds more than one CA while the CA changes, so the list may
+// be signed by any ECDSA P-256 key of the pinned file, in whatever order, and by no key outside it.
+func TestSSHKRLSyncTrustsEveryECDSAKeyOfThePinnedFile(t *testing.T) {
+	for _, tool := range []string{"sh", "curl", "openssl", "od", "dd"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not available", tool)
+		}
+	}
+	var keys [3]crypto.DigestSigner
+	var public [3][]byte
+	for i := range keys {
+		key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer key.Destroy()
+		keys[i] = key
+		if public[i], err = crypto.SSHPublicKeyFromSigner(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := ssh.NewKRL()
+	raw.RevokeSerial(7)
+	signed, err := crypto.SignSSHKRL(keys[1], raw.DistributeKRLAt(3, time.Unix(1_800_000_003, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(signed) }))
+	defer server.Close()
+
+	sync := func(pinned ...[]byte) (string, error) {
+		dir := t.TempDir()
+		caPath, conf := filepath.Join(dir, "ca.pub"), filepath.Join(dir, "ssh-krl.conf")
+		if err := os.WriteFile(caPath, bytes.Join(pinned, nil), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		settings := "TRSTCTL_URL=" + server.URL + "\nTRSTCTL_SSH_CA_PUB=" + caPath + "\nKRL_PATH=" + filepath.Join(dir, "revoked_keys") + "\n"
+		if err := os.WriteFile(conf, []byte(settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", filepath.Join("sshkrljob", "trstctl-ssh-krl-sync")) // #nosec G204 -- the repository's own script, with settings in a test directory
+		cmd.Env = append(os.Environ(), "TRSTCTL_KRL_CONF="+conf)
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		err := cmd.Run()
+		return out.String(), err
+	}
+	for name, pinned := range map[string][][]byte{
+		"the signer first":  {public[1], public[0]},
+		"the signer second": {public[0], public[1]},
+		"the signer last":   {public[0], public[2], public[1]},
+	} {
+		if out, err := sync(pinned...); err != nil {
+			t.Errorf("%s: %v: %s", name, err, out)
+		}
+	}
+	if out, err := sync(public[0], public[2]); err == nil || !strings.Contains(out, "other than the SSH CA keys pinned") {
+		t.Errorf("a signer outside the pinned file: want a refusal, got %v: %s", err, out)
 	}
 }

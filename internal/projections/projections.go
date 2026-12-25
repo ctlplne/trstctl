@@ -13629,7 +13629,7 @@ func (p *Projector) restoreFromSnapshotWithPrivacyBarrier(
 //     rebuilt from the log.
 //   - everything else    -> set the tenant GUC on the tx, then ApplyTx.
 func (p *Projector) applyForRebuild(ctx context.Context, tx pgx.Tx, e events.Event) error {
-	ctx = context.WithValue(ctx, canonicalReplayContextKey{}, true)
+	ctx = store.WithRebuild(context.WithValue(ctx, canonicalReplayContextKey{}, true))
 	if events.IsLegacyProviderCoreProjectionNoop(e) {
 		return ValidateSchemaVersion(e)
 	}

@@ -52092,6 +52092,10 @@ export const messages = {
     description: "Agent page list of jobs the agent holds and has not reported.",
   },
   "agents.held.for": { defaultMessage: "for {name}", description: "Held job: the site it works for." },
+  "agents.held.forHidden": {
+    defaultMessage: "for a site you may not read",
+    description: "Held job whose site is hidden from a viewer without the right to read sites.",
+  },
   "agents.held.since": { defaultMessage: "Held since {at}.", description: "Held job: when the agent took it." },
   "agents.held.leaseEnds": { defaultMessage: "The agent may report it until {at}.", description: "Held job whose lease still runs." },
   "agents.held.leaseEnded": { defaultMessage: "The agent's time to report it ended {at}.", description: "Held job whose lease ended." },

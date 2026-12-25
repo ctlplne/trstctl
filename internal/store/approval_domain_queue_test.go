@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -105,6 +106,65 @@ func TestOperationApprovalDomainsFilterBeforePagination(t *testing.T) {
 		}
 		if tc.want == "" && len(rows) != 0 || tc.want != "" && (len(rows) != 1 || rows[0].ID != tc.want) {
 			t.Errorf("wrong selected row for domain %+v in %s", tc.d, tc.tenant)
+		}
+	}
+}
+
+// The queue lists a request to the people whose right decides it: for every operation of every
+// approval kind, a caller who holds the right of its kind sees it, and a caller who holds any
+// other single right does not.
+func TestOperationApprovalQueueListsEachKindToTheRightThatDecidesIt(t *testing.T) {
+	s := newOperationApprovalStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	type pair struct{ resource, action string }
+	ids := map[pair]string{}
+	rights := map[authz.Permission]bool{}
+	for _, op := range authz.ApprovalOperations() {
+		for _, action := range op.Actions {
+			row := operationApprovalRequest(fmt.Sprintf("77000000-0000-4000-8000-%012d", 900+len(ids)), tenantA)
+			row.ResourceKind, row.Action, row.ResourceID = op.Resource, action, row.ID
+			row.IntentDigest = "sha256:review-" + row.ID
+			row.CreatedAt, row.ExpiresAt = now, now.Add(time.Hour)
+			if err := applyOperationApprovalRequest(ctx, s, row); err != nil {
+				t.Fatal(err)
+			}
+			ids[pair{op.Resource, action}] = row.ID
+			rights[op.Kind.Right()] = true
+		}
+	}
+	listed := func(right authz.Permission) map[string]bool {
+		visibility := store.OperationApprovalVisibilityFor(func(p authz.Permission) bool { return p == right })
+		out := map[string]bool{}
+		for after, page := (*time.Time)(nil), ""; ; {
+			rows, err := s.ListOperationApprovalsPage(ctx, tenantA, store.OperationApprovalListOptions{
+				Visibility: visibility, Limit: 50, Status: store.ApprovalStatusPending, AfterCreatedAt: after, AfterID: page,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) == 0 {
+				return out
+			}
+			for _, row := range rows {
+				out[row.ID] = true
+			}
+			after, page = &rows[len(rows)-1].CreatedAt, rows[len(rows)-1].ID
+		}
+	}
+	byRight := map[authz.Permission]map[string]bool{}
+	for right := range rights {
+		byRight[right] = listed(right)
+	}
+	for _, op := range authz.ApprovalOperations() {
+		for _, action := range op.Actions {
+			id := ids[pair{op.Resource, action}]
+			for right, seen := range byRight {
+				if want := right == op.Kind.Right(); seen[id] != want {
+					t.Errorf("%s/%s (%s, decided by %s): listed to the holder of %s = %v, want %v",
+						op.Resource, action, op.Kind, op.Kind.Right(), right, seen[id], want)
+				}
+			}
 		}
 	}
 }

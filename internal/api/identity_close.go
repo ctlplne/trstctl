@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -40,6 +41,12 @@ type identityCloseItem struct {
 	Steps  []string `json:"steps"`
 	Yours  []string `json:"yours"`
 	Detail string   `json:"detail,omitempty"`
+}
+
+// unfinished holds for a site that failed or whose destination stays, so that repeating the
+// command has something to do.
+func (i identityCloseItem) unfinished() bool {
+	return i.Result == siteCloseFailed || i.Result == siteClosed && i.Detail != ""
 }
 
 type identityCloseResponse struct {
@@ -109,8 +116,18 @@ func (a *API) closeIdentities(w http.ResponseWriter, r *http.Request) {
 		for _, site := range sites {
 			resp.Items = append(resp.Items, site.item)
 		}
-		return http.StatusOK, resp, nil
+		return closeOutcome(resp)
 	})
+}
+
+// closeOutcome answers a close command. An answer that tells the operator to repeat the command
+// is not kept under the Idempotency-Key, so that the repeat tries the failed sites again and
+// leaves the closed ones alone.
+func closeOutcome(resp identityCloseResponse) (int, any, error) {
+	if slices.ContainsFunc(resp.Items, identityCloseItem.unfinished) {
+		return 0, nil, &waitingAnswer{status: http.StatusOK, body: resp}
+	}
+	return http.StatusOK, resp, nil
 }
 
 // sitesToClose reads the named identities and says for each what closing it would do.

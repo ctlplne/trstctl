@@ -182,6 +182,7 @@ func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
 		"agent_offboard_reasons": {}, "api_tokens": {}, "api_token_revocation_commands": {}, "ca_ceremony_cancel_commands": {}, "ca_ceremony_effect_commands": {}, "provider_suspend_commands": {}, "workload_attester_trust_commands": {}, "workload_attester_trust_receipts": {}, "identity_terminal_commands": {}, "identity_terminal_receipts": {}, "certificate_revocation_authority_commands": {}, "certificate_revocation_authority_fences": {}, "agent_removal_commands": {}, "tenant_member_offboard_commands": {}, "tenant_member_upsert_commands": {}, "machine_auth_method_commands": {}, "tenant_members": {},
 		"read_models": {}, "application_secret_mutation_fences": {},
 		"application_secret_import_batches": {},
+		"person_columns":                    {},
 		"approved_target_event_fences":      {}, "code_signing_operations": {},
 		"read_model_snapshots": {}, "secret_rotation_schedule_ticks": {},
 		"secret_rotation_schedule_tick_rows":         {},
@@ -351,7 +352,9 @@ type PrivacySubjectExport struct {
 	Tokens       []PrivacyTokenRecord       `json:"api_tokens"`
 	Approvals    []PrivacyApprovalRecord    `json:"approvals"`
 	ReadModels   []PrivacyReadModelRecord   `json:"read_models"`
-	Counts       map[string]int             `json:"counts"`
+	// Mentions names each other table with the number of its rows that name the person.
+	Mentions []PrivacyMention `json:"mentions"`
+	Counts   map[string]int   `json:"counts"`
 	// Truncated names each category that held more than PrivacyExportRowCap
 	// rows; only the first rows of it are returned (C0060).
 	Truncated   []string  `json:"truncated,omitempty"`
@@ -615,10 +618,14 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 		for _, match := range runs {
 			out.ReadModels = append(out.ReadModels, match.record)
 		}
-		return nil
+		out.Mentions, err = countPersonColumns(ctx, tx, tenantID, subject, out.SubjectRef)
+		return err
 	})
 	if err != nil {
 		return PrivacySubjectExport{}, err
+	}
+	if out.Mentions == nil {
+		out.Mentions = []PrivacyMention{}
 	}
 	out.Owners = capPrivacyExportRows(out.Owners, "owners", &out.Truncated)
 	out.Identities = capPrivacyExportRows(out.Identities, "identities", &out.Truncated)
@@ -653,6 +660,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 		"api_tokens":     len(out.Tokens),
 		"approvals":      len(out.Approvals),
 		"read_models":    len(out.ReadModels),
+		"person_columns": totalMentions(out.Mentions),
 	}
 	for _, r := range out.ReadModels {
 		out.Counts[r.Table]++
@@ -891,6 +899,11 @@ func (s *Store) selectPrivacySubjectErasureTx(
 		return err
 	}
 	out.Counts["application_secret_mutation_fences"] = fenceCount
+	mentions, err := countPersonColumns(ctx, tx, tenantID, subject, out.SubjectRef)
+	if err != nil {
+		return err
+	}
+	out.Counts["person_columns"] = totalMentions(mentions)
 	for k, v := range countsForPrivacySelectors(out.Selectors) {
 		if _, ok := out.Counts[k]; !ok {
 			out.Counts[k] = v
@@ -1317,7 +1330,7 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 	if err := erasePrivacyReadModelRows(ctx, tx, e.TenantID, e.SubjectRef, placeholder, e.Selectors.ReadModels); err != nil {
 		return err
 	}
-	return nil
+	return erasePersonColumns(ctx, tx, e.TenantID, e.SubjectRef, placeholder)
 }
 
 // ApplyPrivacySubjectErasureOperationTx projects a v2 erasure as both the

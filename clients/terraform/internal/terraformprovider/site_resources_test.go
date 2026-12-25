@@ -241,7 +241,7 @@ func TestEndpointKeepsTheOldCertificateUntilTheHostServesTheNewOne(t *testing.T)
 			Config: other, PlanOnly: true, ExpectNonEmptyPlan: true,
 		},
 		{
-			// The host is back. The first answer to the close is a failure that trstctl keeps for its key.
+			// The host is back, and the close stops halfway.
 			PreConfig: func() {
 				f.serveAll()
 				f.mu.Lock()
@@ -251,7 +251,13 @@ func TestEndpointKeepsTheOldCertificateUntilTheHostServesTheNewOne(t *testing.T)
 					f.closeFails[stableIdempotencyKey("endpoint", "close", id)] = true
 				}
 			},
-			Config: other,
+			Config:      other,
+			ExpectError: regexp.MustCompile(`The old one stays valid until the next apply`),
+		},
+		{
+			// The next apply repeats the close under the same key, which trstctl runs again.
+			PreConfig: func() { f.mu.Lock(); f.closeFails = nil; f.mu.Unlock() },
+			Config:    other,
 			Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("trstctl_endpoint.shop", "replaced_identity_ids.#", "0"),
 				resource.TestCheckResourceAttr("trstctl_endpoint.shop", "inventory_state", "served"),
