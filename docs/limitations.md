@@ -4168,11 +4168,12 @@ than sending an operator looking for a credential that was never there.
   `ownership_attestation_stale`) because they need different actions: a data-entry
   gap, a classification gap, a first trust decision, and a repeated decision.
   Editing application ID or environment invalidates the prior digest immediately;
-  no timestamp is allowed to pretend it confirms a different model. New steady-state
-  deployments require current evidence at the configurable cadence (90 days by
+  no timestamp is allowed to pretend it confirms a different model. The first
+  deployment of a certificate requires current evidence at the configurable cadence (90 days by
   default) or an active identity-bound exception with authenticated grantor, reason,
-  and expiry of at most 30 days. The scheduler writes one immutable request and one
-  outbox notification per stale verification edge. Served through the owner and
+  and expiry of at most 30 days. A certificate in service is renewed without it, and the event
+  says so, unless `lifecycle.ownership_lapse` is `stop`. The scheduler asks before the end, at the
+  end and every week after it. Served through the owner and
   ownership-exception APIs, `trstctl-cli owners attest/exceptions`, and the Owners
   console, which can create/edit the full model, attest it, separate all four queue
   counts, and grant a bounded exception. Expiry is enforced from event time and

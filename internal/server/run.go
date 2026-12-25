@@ -1148,6 +1148,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		LifecycleAlertBefore:         windows.alertBefore,
 		LifecycleLeafValidity:        leafValidity,
 		OwnershipAttestationCadence:  ownershipAttestationCadence,
+		OwnershipLapseStopsRenewal:   cfg.OwnershipLapseStopsRenewal(),
 		NotificationChannels:         notificationChannels,
 		CertificateOwnerNotices:      cfg.Notifications.Email.CertificateOwnerNotices,
 		CertificateResponseWindow:    responseWindow,

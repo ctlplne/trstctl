@@ -241,6 +241,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/due_at", opaque), privacyRule("/requested_at", opaque),
 		privacyRule("/cadence_seconds", opaque), privacyRule("/owner_name", token),
 		privacyRule("/owner_email", exact), privacyRule("/escalation_recipients/*", exact),
+		privacyRule("/lapse", opaque),
 	)
 	ownershipExceptionGranted := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/identity_id", opaque),
@@ -574,6 +575,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/ownership_readiness/exception_granted_by", exact),
 		privacyRule("/ownership_readiness/exception_granted_at", opaque),
 		privacyRule("/ownership_readiness/exception_expires_at", opaque),
+		privacyRule("/ownership_readiness/lapse_reason", opaque),
 		privacyRule("/ownership_readiness/evaluated_at", opaque),
 	)
 	identityTransitionV7Rules := append([]events.PrivacyFieldRule(nil), identityTransitionV6.Rules...)

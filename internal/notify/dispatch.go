@@ -985,6 +985,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Approval requested")
 	case KindOwnershipRoleRequest:
 		b.WriteString("Responsibility")
+	case KindOwnershipReattestation:
+		b.WriteString("An owner record needs a confirmation")
 	case KindEmergencyAccess:
 		b.WriteString("Emergency access opened without approval")
 	case KindEmergencyRespondersChanged:

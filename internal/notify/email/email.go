@@ -323,8 +323,8 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 			}
 		}
 	}
-	if alert.Kind == notify.KindOwnershipRoleRequest {
-		body += "\n\nSign in to your usual trstctl console and open this path on that site.\n/notifications"
+	if path := consolePath(alert.Kind); path != "" {
+		body += "\n\nSign in to your usual trstctl console and open this path on that site.\n" + path
 	}
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's email carries the line in its header,
@@ -503,4 +503,15 @@ func classedDialError(err error) error {
 		return classed(store.NotificationMailNameNotFound, err)
 	}
 	return classed(store.NotificationMailUnreachable, err)
+}
+
+// consolePath is the console page where the reader of an ownership mail acts on it.
+func consolePath(kind string) string {
+	switch kind {
+	case notify.KindOwnershipRoleRequest:
+		return "/notifications"
+	case notify.KindOwnershipReattestation:
+		return "/owners"
+	}
+	return ""
 }

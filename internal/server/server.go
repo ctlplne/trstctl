@@ -485,6 +485,8 @@ type Deps struct {
 	// verification edge. Zero disables it for source-compatible embedders; the
 	// shipped Run composition always supplies the validated config value.
 	OwnershipAttestationCadence time.Duration
+	// OwnershipLapseStopsRenewal is lifecycle.ownership_lapse: stop.
+	OwnershipLapseStopsRenewal bool
 	// AgentClaimableJobKinds are the estate-touching job kinds agents may claim
 	// over the channel (A1). Empty — the default — means the job ledger is served
 	// but hands nothing out, which is correct until an agent-side executor for a
@@ -1927,6 +1929,9 @@ func (s *Server) configureMutationSpine(
 	}
 	if d.OwnershipAttestationCadence > 0 {
 		orchOptions = append(orchOptions, orchestrator.WithOwnershipAttestationCadence(d.OwnershipAttestationCadence))
+		if d.OwnershipLapseStopsRenewal {
+			orchOptions = append(orchOptions, orchestrator.WithOwnershipLapseStoppingRenewal())
+		}
 	}
 	// Stamp each connector side effect's per-row agent-role demand from the
 	// shipped vantage census at enqueue (epic A3), and from the relay plugin
@@ -5225,6 +5230,10 @@ func (s *Server) queueTenantLifecycleRenewals(ctx context.Context, tenant string
 		if err := s.orch.TransitionWithSideEffectPayload(ctx, tenant, ident.ID, orchestrator.StateRenewing, reason, payload); err != nil {
 			if errors.Is(err, store.ErrIdentityEnrollmentConflict) {
 				s.logger.Warn("lifecycle renewal held by destination binding conflict", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
+				continue
+			}
+			if errors.Is(err, store.ErrOwnershipNotReady) {
+				s.logger.Warn("lifecycle renewal held: nobody confirmed the owner record in time and lifecycle.ownership_lapse is stop", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
 				continue
 			}
 			if errors.Is(err, orchestrator.ErrInvalidTransition) || errors.Is(err, orchestrator.ErrRenewalWorkPending) {

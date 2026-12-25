@@ -77,6 +77,7 @@ func TestServedOwnershipReadinessEnforcementAUD44(t *testing.T) {
 		// races. Assign only the test issuer's tenant its fixture domain.
 		d.TenantDNSNamespaces = tenantnames.Grants{servedTestTenant: {"example.test"}}
 		d.OwnershipAttestationCadence = cadence
+		d.OwnershipLapseStopsRenewal = true
 	})
 	ctx := context.Background()
 	token := seedScopedTokenSubject(t, h.store, h.tenant, "ownership-admin@example.test",
@@ -126,13 +127,10 @@ func TestServedOwnershipReadinessEnforcementAUD44(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(string(body), "stale") {
 		t.Fatalf("stale owner deploy = %d %s, want stale 409", status, body)
 	}
+	// lifecycle.ownership_lapse is stop here, so a renewal is refused before any work starts.
 	status, body = aud44Transition(t, h, token, identityID, "aud44-start-renewal-stale-owner", "renewing")
-	if status != http.StatusOK {
-		t.Fatalf("start renewal before steady-state ownership gate = %d: %s", status, body)
-	}
-	status, body = aud44Transition(t, h, token, identityID, "aud44-complete-renewal-stale-owner", "deployed")
 	if status != http.StatusConflict || !strings.Contains(string(body), "stale") {
-		t.Fatalf("stale owner completed renewal = %d %s, want stale 409", status, body)
+		t.Fatalf("start of a renewal with a stale owner = %d %s, want stale 409", status, body)
 	}
 	status, body = secretsReqKey(t, h, http.MethodGet, "/api/v1/owners/unowned", token, "", nil)
 	if status != http.StatusOK || !strings.Contains(string(body), store.UnownedStale) {
@@ -174,6 +172,10 @@ func TestServedOwnershipReadinessEnforcementAUD44(t *testing.T) {
 	if alert.Kind != notify.KindOwnershipReattestation || alert.OwnerID != ownerID ||
 		alert.OwnerEmail != "payments@example.test" || len(alert.EscalationRecipients) != 2 {
 		t.Fatalf("ownership notification lost exact owner/escalation evidence: %+v", alert)
+	}
+	if !strings.Contains(alert.Detail, "ended on ") || !strings.Contains(alert.Detail, "renews no certificate of this owner") ||
+		!strings.Contains(alert.Detail, "trstctl-cli owners attest "+ownerID) {
+		t.Fatalf("ownership notification does not say when, what happens and what to do: %q", alert.Detail)
 	}
 
 	incompleteOwnerID := servedCreateID(t, h, token, "aud44-incomplete-owner", "/api/v1/owners",

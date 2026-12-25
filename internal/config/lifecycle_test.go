@@ -132,3 +132,32 @@ func TestNotificationChannelValidation(t *testing.T) {
 		t.Fatalf("Validate() = %v, want missing SMS endpoint and recipients", err)
 	}
 }
+
+// A lapsed owner confirmation does not stop renewals unless the installation asks for it, as
+// regulated governance does.
+func TestLifecycleOwnershipLapse(t *testing.T) {
+	for _, tc := range []struct {
+		lapse, governance string
+		stops             bool
+	}{
+		{"", "", false}, {"renew", "", false}, {"stop", "", true},
+		{"", GovernanceRegulated, true}, {"renew", GovernanceRegulated, false},
+	} {
+		cfg := Default()
+		cfg.Lifecycle.OwnershipLapse, cfg.CA.GovernanceMode = tc.lapse, tc.governance
+		if got := cfg.OwnershipLapseStopsRenewal(); got != tc.stops {
+			t.Errorf("ownership_lapse %q under governance %q stops renewal = %t, want %t", tc.lapse, tc.governance, got, tc.stops)
+		}
+	}
+	cfg := Default()
+	cfg.Lifecycle.OwnershipLapse = "ignore"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "lifecycle.ownership_lapse") {
+		t.Errorf("an unknown value is accepted: %v", err)
+	}
+	loaded, err := Load(func(k string) string {
+		return map[string]string{"TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE": "stop"}[k]
+	})
+	if err != nil || !loaded.OwnershipLapseStopsRenewal() {
+		t.Errorf("TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE=stop: %v, stops=%t", err, loaded != nil && loaded.OwnershipLapseStopsRenewal())
+	}
+}

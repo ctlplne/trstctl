@@ -27,7 +27,6 @@ const MaxOwnershipExceptionTTL = 30 * 24 * time.Hour
 var ErrCMDBSweepInProgress = errors.New("orchestrator: CMDB schedule has an incomplete sweep")
 var ErrOwnershipConflictClosed = errors.New("orchestrator: ownership conflict was already resolved")
 
-var ownershipReattestationEventNamespace = uuid.MustParse("2d08f73a-3a9c-53a5-92f1-4d5b44aa0044")
 var cmdbSweepEventNamespace = uuid.MustParse("0f235a4f-5938-5bd4-a6a8-e26bf50856ab")
 
 // CreateOwnerRecord is the v2 owner command. The source-compatible CreateOwner
@@ -315,6 +314,9 @@ func (o *Orchestrator) QueueOwnershipReattestation(
 		return false, nil
 	}
 	queued := false
+	// Minted once, so that a repeated transaction appends one request. The owner row's lock and
+	// the time of the last request keep a second leader from asking again.
+	ctx, eventID := events.MintUUIDEventID(ctx)
 	err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		now := time.Now().UTC()
 		owner, claim, err := o.store.ClaimOwnershipReattestationCandidateTx(ctx, tx, tenantID, ownerID, now, cadence)
@@ -326,22 +328,22 @@ func (o *Orchestrator) QueueOwnershipReattestation(
 			return err
 		}
 		dueAt := now
-		verifiedMarker := "never"
 		if owner.OwnershipVerifiedAt != nil {
 			dueAt = owner.OwnershipVerifiedAt.UTC().Add(cadence)
-			verifiedMarker = owner.OwnershipVerifiedAt.UTC().Format(time.RFC3339Nano)
 		}
 		payloadObject := projections.OwnerReattestationRequested{
 			OwnerID: owner.ID, VerifiedFor: owner.OwnershipVerifiedAt, DueAt: dueAt,
 			RequestedAt: now, CadenceSeconds: int(cadence / time.Second),
 			OwnerName: owner.Name, OwnerEmail: owner.Email, EscalationRecipients: chain,
+			Lapse: projections.OwnershipLapseRenew,
+		}
+		if o.ownershipLapseStopsRenewal {
+			payloadObject.Lapse = projections.OwnershipLapseStop
 		}
 		payload, err := json.Marshal(payloadObject)
 		if err != nil {
 			return err
 		}
-		eventID := uuid.NewSHA1(ownershipReattestationEventNamespace,
-			[]byte(tenantID+"\x00"+owner.ID+"\x00"+verifiedMarker)).String()
 		event, err := o.log.Append(ctx, events.Event{
 			ID: eventID, Type: projections.EventOwnerReattestationRequested,
 			TenantID: tenantID, Time: now, Data: payload,
@@ -367,6 +369,29 @@ func (o *Orchestrator) QueueOwnershipReattestation(
 	return queued, err
 }
 
+// ownershipReattestationText says when the confirmation ends, what happens then and what to do.
+func ownershipReattestationText(request projections.OwnerReattestationRequested) string {
+	if request.Lapse == "" {
+		// The text of version 0.7.5: the same event must make the same message again.
+		return "ownership attestation is due; confirm the application and environment before the next steady-state deployment"
+	}
+	due := request.DueAt.UTC().Format("2006-01-02 15:04 UTC")
+	var when string
+	switch {
+	case request.VerifiedFor == nil:
+		when = "Nobody has confirmed the application and environment of this owner record as they are now."
+	case request.RequestedAt.Before(request.DueAt):
+		when = "The confirmation of the application and environment of this owner record ends on " + due + "."
+	default:
+		when = "The confirmation of the application and environment of this owner record ended on " + due + "."
+	}
+	effect := "Certificates in service are still renewed without it; the first deployment of a new certificate waits for it."
+	if request.Lapse == projections.OwnershipLapseStop {
+		effect = "Without it trstctl renews no certificate of this owner and deploys no new one."
+	}
+	return when + " " + effect + " Check the record and confirm it on the Owners page of the console, or run: trstctl-cli owners attest " + request.OwnerID
+}
+
 func ownershipReattestationOutboxEntry(
 	tenantID, eventID string,
 	payload projections.OwnerReattestationRequested,
@@ -383,7 +408,7 @@ func ownershipReattestationOutboxEntry(
 	alert := notify.Alert{
 		Kind: notify.KindOwnershipReattestation, TenantID: tenantID,
 		OwnerID: payload.OwnerID, OwnerName: payload.OwnerName, OwnerEmail: payload.OwnerEmail,
-		Detail:   "ownership attestation is due; confirm the application and environment before the next steady-state deployment",
+		Detail:   ownershipReattestationText(payload),
 		Severity: notify.AlertSeverityWarning, EscalationRecipients: recipients,
 	}
 	encoded, err := json.Marshal(alert)

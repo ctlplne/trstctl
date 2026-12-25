@@ -16,6 +16,9 @@ import (
 const (
 	OwnershipReadinessOwner     = "current_owner_attestation"
 	OwnershipReadinessException = "active_exception"
+	// OwnershipReadinessLapsed is the renewal of a certificate that was in service
+	// while nobody had confirmed its owner record in time.
+	OwnershipReadinessLapsed = "renewal_without_current_attestation"
 )
 
 var ErrOwnershipNotReady = errors.New("store: ownership is not ready")
@@ -74,8 +77,26 @@ type OwnershipReadinessEvidence struct {
 	ExceptionGrantedBy string     `json:"exception_granted_by,omitempty"`
 	ExceptionGrantedAt *time.Time `json:"exception_granted_at,omitempty"`
 	ExceptionExpiresAt *time.Time `json:"exception_expires_at,omitempty"`
-	EvaluatedAt        time.Time  `json:"evaluated_at"`
+	// LapseReason says why the owner record was no authority, in the lapsed mode.
+	LapseReason string    `json:"lapse_reason,omitempty"`
+	EvaluatedAt time.Time `json:"evaluated_at"`
 }
+
+// attestationCadence is the cadence that applied when the evidence was made. The setting may
+// have changed since, and history has to read the same under any later value.
+func (e OwnershipReadinessEvidence) attestationCadence() (time.Duration, error) {
+	if e.VerifiedAt == nil || e.AttestationDueAt == nil {
+		return DefaultOwnershipAttestationCadence, nil // no confirmation, so no date depends on it
+	}
+	cadence := e.AttestationDueAt.Sub(*e.VerifiedAt)
+	if cadence <= 0 || cadence > maxOwnershipAttestationCadence {
+		return 0, fmt.Errorf("store: ownership-readiness evidence has an impossible cadence")
+	}
+	return cadence, nil
+}
+
+// maxOwnershipAttestationCadence is the longest cadence that the configuration accepts.
+const maxOwnershipAttestationCadence = 365 * 24 * time.Hour
 
 // ResolveOwnershipReadinessTx locks the identity, its owner, and the chosen
 // exception under one tenant transaction. A concurrent edit therefore wins
@@ -91,6 +112,50 @@ func (s *Store) ResolveOwnershipReadinessTx(
 		return OwnershipReadinessEvidence{}, fmt.Errorf("store: ownership readiness requires tenant, identity, and positive cadence")
 	}
 	at = at.UTC()
+	record, err := ownershipRecordOf(ctx, tx, tenantID, identityID, cadence)
+	if err != nil {
+		return OwnershipReadinessEvidence{}, err
+	}
+	if evidence, ok := record.current(at); ok {
+		return evidence, nil
+	}
+	if evidence, ok, err := record.exception(ctx, tx, at); err != nil || ok {
+		return evidence, err
+	}
+	return OwnershipReadinessEvidence{}, &OwnershipNotReadyError{IdentityID: identityID, Reason: record.lapseReason()}
+}
+
+// ResolveRenewalOwnershipTx is ResolveOwnershipReadinessTx for the end of a renewal. The
+// certificate is in service already, so an owner record that nobody confirmed in time does not
+// end that service: the evidence records the lapse with what is known about it.
+func (s *Store) ResolveRenewalOwnershipTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	tenantID, identityID string,
+	at time.Time,
+	cadence time.Duration,
+) (OwnershipReadinessEvidence, error) {
+	evidence, err := s.ResolveOwnershipReadinessTx(ctx, tx, tenantID, identityID, at, cadence)
+	var lapsed *OwnershipNotReadyError
+	if !errors.As(err, &lapsed) {
+		return evidence, err
+	}
+	record, err := ownershipRecordOf(ctx, tx, tenantID, identityID, cadence)
+	if err != nil {
+		return OwnershipReadinessEvidence{}, err
+	}
+	return record.lapsed(at.UTC()), nil
+}
+
+// ownershipRecord is the locked owner record of one identity, as the readiness rules read it.
+type ownershipRecord struct {
+	tenantID, identityID string
+	owner                Owner
+	digest               string
+	due                  *time.Time
+}
+
+func ownershipRecordOf(ctx context.Context, tx pgx.Tx, tenantID, identityID string, cadence time.Duration) (ownershipRecord, error) {
 	var owner Owner
 	var kind string
 	err := tx.QueryRow(ctx, `
@@ -109,28 +174,63 @@ func (s *Store) ResolveOwnershipReadinessTx(
 		&owner.OwnershipVerifiedBy, &owner.OwnershipModelDigest,
 	)
 	if err != nil {
-		return OwnershipReadinessEvidence{}, err
+		return ownershipRecord{}, err
 	}
 	owner.Kind = OwnerKind(kind)
 	digest, err := OwnerModelDigest(owner)
 	if err != nil {
-		return OwnershipReadinessEvidence{}, err
+		return ownershipRecord{}, err
 	}
-	due := owner.OwnershipAttestationDueAt(cadence)
-	if owner.OwnershipComplete() && owner.OwnershipVerifiedAt != nil &&
-		strings.TrimSpace(owner.OwnershipVerifiedBy) != "" &&
-		owner.OwnershipModelDigest == digest && due != nil && at.Before(*due) {
-		verified := owner.OwnershipVerifiedAt.UTC()
-		dueAt := due.UTC()
-		return OwnershipReadinessEvidence{
-			Mode: OwnershipReadinessOwner, IdentityID: identityID, OwnerID: owner.ID,
-			OwnerModelDigest: digest, AttestedBy: owner.OwnershipVerifiedBy,
-			VerifiedAt: &verified, AttestationDueAt: &dueAt, EvaluatedAt: at,
-		}, nil
-	}
+	return ownershipRecord{tenantID: tenantID, identityID: identityID, owner: owner, digest: digest,
+		due: owner.OwnershipAttestationDueAt(cadence)}, nil
+}
 
+// current is the evidence of a confirmation that covers the record as it is now.
+func (r ownershipRecord) current(at time.Time) (OwnershipReadinessEvidence, bool) {
+	if !r.owner.OwnershipComplete() || r.owner.OwnershipVerifiedAt == nil ||
+		strings.TrimSpace(r.owner.OwnershipVerifiedBy) == "" ||
+		r.owner.OwnershipModelDigest != r.digest || r.due == nil || !at.Before(*r.due) {
+		return OwnershipReadinessEvidence{}, false
+	}
+	return r.evidence(OwnershipReadinessOwner, at), true
+}
+
+// lapsed is the evidence of a renewal without a confirmation.
+func (r ownershipRecord) lapsed(at time.Time) OwnershipReadinessEvidence {
+	evidence := r.evidence(OwnershipReadinessLapsed, at)
+	evidence.LapseReason = r.lapseReason()
+	return evidence
+}
+
+func (r ownershipRecord) evidence(mode string, at time.Time) OwnershipReadinessEvidence {
+	evidence := OwnershipReadinessEvidence{Mode: mode, IdentityID: r.identityID, OwnerID: r.owner.ID,
+		OwnerModelDigest: r.digest, AttestedBy: r.owner.OwnershipVerifiedBy, EvaluatedAt: at}
+	if r.owner.OwnershipVerifiedAt != nil {
+		verified := r.owner.OwnershipVerifiedAt.UTC()
+		evidence.VerifiedAt = &verified
+	}
+	if r.due != nil {
+		due := r.due.UTC()
+		evidence.AttestationDueAt = &due
+	}
+	return evidence
+}
+
+func (r ownershipRecord) lapseReason() string {
+	switch {
+	case !r.owner.OwnershipComplete():
+		return "owner_application_model_is_incomplete"
+	case r.owner.OwnershipVerifiedAt != nil && r.owner.OwnershipModelDigest != r.digest:
+		return "owner_application_model_changed_after_attestation"
+	default:
+		return "ownership_attestation_is_missing_or_stale"
+	}
+}
+
+// exception locks and returns the active exception of the identity, if there is one.
+func (r ownershipRecord) exception(ctx context.Context, tx pgx.Tx, at time.Time) (OwnershipReadinessEvidence, bool, error) {
 	var exception OwnershipException
-	err = tx.QueryRow(ctx, `
+	err := scanOwnershipException(tx.QueryRow(ctx, `
 		SELECT id::text, tenant_id::text, identity_id::text, reason, granted_by,
 		       granted_at, expires_at, coalesce(revoked_by, ''), revoked_at,
 		       coalesce(revocation_reason, ''), created_event_id::text, last_event_seq
@@ -139,46 +239,52 @@ func (s *Store) ResolveOwnershipReadinessTx(
 		   AND revoked_at IS NULL AND expires_at > $3
 		 ORDER BY expires_at DESC, id
 		 LIMIT 1
-		 FOR UPDATE`, tenantID, identityID, at).Scan(
-		&exception.ID, &exception.TenantID, &exception.IdentityID, &exception.Reason,
-		&exception.GrantedBy, &exception.GrantedAt, &exception.ExpiresAt,
-		&exception.RevokedBy, &exception.RevokedAt, &exception.RevocationReason,
-		&exception.CreatedEventID, &exception.LastEventSeq,
-	)
-	if err == nil {
-		grantedAt, expiresAt := exception.GrantedAt.UTC(), exception.ExpiresAt.UTC()
-		return OwnershipReadinessEvidence{
-			Mode: OwnershipReadinessException, IdentityID: identityID, OwnerID: owner.ID,
-			ExceptionID: exception.ID, ExceptionReason: exception.Reason,
-			ExceptionGrantedBy: exception.GrantedBy, ExceptionGrantedAt: &grantedAt,
-			ExceptionExpiresAt: &expiresAt, EvaluatedAt: at,
-		}, nil
+		 FOR UPDATE`, r.tenantID, r.identityID, at), &exception)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnershipReadinessEvidence{}, false, nil
 	}
-	if err != pgx.ErrNoRows {
-		return OwnershipReadinessEvidence{}, err
+	if err != nil {
+		return OwnershipReadinessEvidence{}, false, err
 	}
-	reason := "ownership_attestation_is_missing_or_stale"
-	if !owner.OwnershipComplete() {
-		reason = "owner_application_model_is_incomplete"
-	} else if owner.OwnershipVerifiedAt != nil && owner.OwnershipModelDigest != digest {
-		reason = "owner_application_model_changed_after_attestation"
-	}
-	return OwnershipReadinessEvidence{}, &OwnershipNotReadyError{IdentityID: identityID, Reason: reason}
+	grantedAt, expiresAt := exception.GrantedAt.UTC(), exception.ExpiresAt.UTC()
+	return OwnershipReadinessEvidence{
+		Mode: OwnershipReadinessException, IdentityID: r.identityID, OwnerID: r.owner.ID,
+		ExceptionID: exception.ID, ExceptionReason: exception.Reason,
+		ExceptionGrantedBy: exception.GrantedBy, ExceptionGrantedAt: &grantedAt,
+		ExceptionExpiresAt: &expiresAt, EvaluatedAt: at,
+	}, true, nil
 }
 
-// ValidateOwnershipReadinessEvidenceTx re-resolves the authority at the
-// immutable event time and compares every field. It is called by the projector,
-// including during a zero-state replay.
-func (s *Store) ValidateOwnershipReadinessEvidenceTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	tenantID string,
-	evidence OwnershipReadinessEvidence,
-	cadence time.Duration,
-) error {
-	current, err := s.ResolveOwnershipReadinessTx(ctx, tx, tenantID, evidence.IdentityID, evidence.EvaluatedAt, cadence)
+// ValidateOwnershipReadinessEvidenceTx reads the authority that the evidence names again, at the
+// immutable event time and with the cadence of that time, and compares every field. It is called
+// before the event is written and by the projector, including during a zero-state replay.
+func (s *Store) ValidateOwnershipReadinessEvidenceTx(ctx context.Context, tx pgx.Tx, tenantID string, evidence OwnershipReadinessEvidence) error {
+	cadence, err := evidence.attestationCadence()
 	if err != nil {
 		return err
+	}
+	at := evidence.EvaluatedAt.UTC()
+	record, err := ownershipRecordOf(ctx, tx, tenantID, evidence.IdentityID, cadence)
+	if err != nil {
+		return err
+	}
+	var current OwnershipReadinessEvidence
+	found := false
+	switch evidence.Mode {
+	case OwnershipReadinessOwner:
+		current, found = record.current(at)
+	case OwnershipReadinessException:
+		current, found, err = record.exception(ctx, tx, at)
+	case OwnershipReadinessLapsed:
+		if _, confirmed := record.current(at); !confirmed {
+			current, found = record.lapsed(at), true
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if !found {
+		return &OwnershipNotReadyError{IdentityID: evidence.IdentityID, Reason: record.lapseReason()}
 	}
 	if !reflect.DeepEqual(current, evidence) {
 		return fmt.Errorf("store: immutable ownership-readiness evidence drifted")
@@ -326,9 +432,41 @@ func scanOwnershipException(row ownershipExceptionScanner, out *OwnershipExcepti
 	return nil
 }
 
-// ListOwnershipReattestationCandidates returns bounded owner work for one
-// tenant. Never-attested complete owners get one initial request; previously
-// attested owners get one request per stale verification edge.
+// OwnershipReminderRepeat is how often a confirmation is asked for again while it is missing and
+// certificates of the owner are in service.
+const OwnershipReminderRepeat = 7 * 24 * time.Hour
+
+// ownershipReminderLead is how long before its end a confirmation is asked for: two weeks, and
+// less where confirmations hold for less than three months.
+func ownershipReminderLead(cadence time.Duration) time.Duration {
+	return min(14*24*time.Hour, cadence/6)
+}
+
+func seconds(d time.Duration) float64 { return d.Seconds() }
+
+// ownershipReminderDueSQL holds for the owner record o when somebody has to be asked now. The
+// parameters are the time, the cadence, the lead and the repeat, the last three in seconds.
+//   - nobody ever confirmed the record: once, and again while certificates are in service;
+//   - its confirmation ends soon: once before the end, once at the end, and again after it.
+func ownershipReminderDueSQL(now, cadence, lead, repeat string) string {
+	ends := "o.ownership_verified_at + make_interval(secs => " + cadence + ")"
+	asked := "o.ownership_reattestation_requested_at"
+	again := asked + " <= " + now + "::timestamptz - make_interval(secs => " + repeat + ")"
+	return `(CASE
+		WHEN o.ownership_verified_at IS NULL THEN ` + asked + ` IS NULL
+		     OR ` + again + ` AND EXISTS (SELECT 1 FROM identities AS served
+		            WHERE served.tenant_id = o.tenant_id AND served.owner_id = o.id
+		              AND served.status IN ('deployed', 'renewing', 'renewal_failed'))
+		WHEN coalesce(o.ownership_verified_by, '') = '' OR coalesce(o.ownership_model_digest, '') = ''
+		     THEN o.ownership_reattestation_requested_for IS DISTINCT FROM o.ownership_verified_at OR ` + again + `
+		WHEN o.ownership_reattestation_requested_for IS DISTINCT FROM o.ownership_verified_at
+		     THEN ` + ends + ` - make_interval(secs => ` + lead + `) <= ` + now + `
+		ELSE ` + ends + ` <= ` + now + ` AND (` + asked + ` < ` + ends + ` OR ` + again + `)
+	END)`
+}
+
+// ListOwnershipReattestationCandidates returns bounded owner work for one tenant: the records
+// for which ownershipReminderDueSQL holds.
 func (s *Store) ListOwnershipReattestationCandidates(
 	ctx context.Context,
 	tenantID string,
@@ -354,14 +492,9 @@ func (s *Store) ListOwnershipReattestationCandidates(
 			   AND EXISTS (
 			       SELECT 1 FROM identities AS i
 			        WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status <> 'retired')
-			   AND ((o.ownership_verified_at IS NULL AND o.ownership_reattestation_requested_at IS NULL)
-			        OR (o.ownership_verified_at IS NOT NULL
-			            AND (coalesce(o.ownership_verified_by, '') = ''
-			                 OR coalesce(o.ownership_model_digest, '') = ''
-			                 OR o.ownership_verified_at + make_interval(secs => $3) <= $2)
-			            AND o.ownership_reattestation_requested_for IS DISTINCT FROM o.ownership_verified_at))
+			   AND `+ownershipReminderDueSQL("$2", "$3", "$4", "$5")+`
 			 ORDER BY o.ownership_verified_at NULLS FIRST, o.id
-			 LIMIT $4`, tenantID, now.UTC(), int(cadence/time.Second), limit)
+			 LIMIT $6`, tenantID, now.UTC(), seconds(cadence), seconds(ownershipReminderLead(cadence)), seconds(OwnershipReminderRepeat), limit)
 		if err != nil {
 			return err
 		}
@@ -407,13 +540,8 @@ func (s *Store) ClaimOwnershipReattestationCandidateTx(
 		 WHERE o.tenant_id = $1 AND o.id = $2
 		   AND coalesce(o.application_id, '') <> '' AND coalesce(o.environment, '') <> ''
 		   AND EXISTS (SELECT 1 FROM identities AS i WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status <> 'retired')
-		   AND ((o.ownership_verified_at IS NULL AND o.ownership_reattestation_requested_at IS NULL)
-		        OR (o.ownership_verified_at IS NOT NULL
-		            AND (coalesce(o.ownership_verified_by, '') = ''
-		                 OR coalesce(o.ownership_model_digest, '') = ''
-		                 OR o.ownership_verified_at + make_interval(secs => $4) <= $3)
-		            AND o.ownership_reattestation_requested_for IS DISTINCT FROM o.ownership_verified_at))
-		 FOR UPDATE`, tenantID, ownerID, now.UTC(), int(cadence/time.Second)).Scan(
+		   AND `+ownershipReminderDueSQL("$3", "$4", "$5", "$6")+`
+		 FOR UPDATE`, tenantID, ownerID, now.UTC(), seconds(cadence), seconds(ownershipReminderLead(cadence)), seconds(OwnershipReminderRepeat)).Scan(
 		&owner.ID, &owner.TenantID, &kind, &owner.Name, &owner.Email, &owner.CreatedAt,
 		&owner.ApplicationID, &owner.Service, &owner.BusinessUnit, &owner.Environment,
 		&owner.EscalationChain, &owner.OwnershipVerifiedAt,
@@ -441,13 +569,8 @@ func (s *Store) TenantsWithOwnershipReattestationCandidates(
 		  FROM owners AS o
 		 WHERE coalesce(o.application_id, '') <> '' AND coalesce(o.environment, '') <> ''
 		   AND EXISTS (SELECT 1 FROM identities AS i WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status <> 'retired')
-		   AND ((o.ownership_verified_at IS NULL AND o.ownership_reattestation_requested_at IS NULL)
-		        OR (o.ownership_verified_at IS NOT NULL
-		            AND (coalesce(o.ownership_verified_by, '') = ''
-		                 OR coalesce(o.ownership_model_digest, '') = ''
-		                 OR o.ownership_verified_at + make_interval(secs => $2) <= $1)
-		            AND o.ownership_reattestation_requested_for IS DISTINCT FROM o.ownership_verified_at))
-		 ORDER BY 1`, now.UTC(), int(cadence/time.Second))
+		   AND `+ownershipReminderDueSQL("$1", "$2", "$3", "$4")+`
+		 ORDER BY 1`, now.UTC(), seconds(cadence), seconds(ownershipReminderLead(cadence)), seconds(OwnershipReminderRepeat))
 	if err != nil {
 		return nil, err
 	}

@@ -654,7 +654,16 @@ type OwnerReattestationRequested struct {
 	OwnerName            string     `json:"owner_name"`
 	OwnerEmail           string     `json:"owner_email,omitempty"`
 	EscalationRecipients []string   `json:"escalation_recipients,omitempty"`
+	// Lapse is what a missing confirmation does to certificates in service: OwnershipLapseRenew
+	// or OwnershipLapseStop. An event of version 0.7.5 or earlier does not say it.
+	Lapse string `json:"lapse,omitempty"`
 }
+
+// What a missing confirmation of an owner record does to certificates in service.
+const (
+	OwnershipLapseRenew = "renew"
+	OwnershipLapseStop  = "stop"
+)
 
 type OwnershipExceptionGranted struct {
 	ID         string    `json:"id"`
@@ -11913,8 +11922,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 					!pl.OwnershipReadiness.EvaluatedAt.Equal(e.Time) {
 					return fmt.Errorf("projections: %s v%d is missing exact ownership-readiness authority", e.Type, schemaVersionOf(e))
 				}
-				if err := p.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, e.TenantID,
-					*pl.OwnershipReadiness, p.ownershipAttestationCadence); err != nil {
+				if err := p.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, e.TenantID, *pl.OwnershipReadiness); err != nil {
 					return fmt.Errorf("projections: %s ownership-readiness authority: %w", e.Type, err)
 				}
 			} else if pl.OwnershipReadiness != nil {
@@ -12173,6 +12181,11 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 	if pl.OwnershipReadiness != nil &&
 		(pl.IdentityID == "" || pl.OwnershipReadiness.IdentityID != pl.IdentityID) {
 		return fmt.Errorf("projections: %s ownership-readiness target mismatch", e.Type)
+	}
+	// Only a certificate that was in service may go on without a confirmed owner record.
+	if pl.OwnershipReadiness != nil && pl.OwnershipReadiness.Mode == store.OwnershipReadinessLapsed &&
+		e.Type != EventIdentityRenewed && e.Type != EventIdentityRenewalRecovered {
+		return fmt.Errorf("projections: %s needs a confirmed owner record", e.Type)
 	}
 	hasApproval := pl.Approval != nil
 	hasIssuance := pl.Issuance != nil

@@ -33,3 +33,19 @@ func TestOwnershipReadyRecoveryHasNoExternalEffect(t *testing.T) {
 		})
 	}
 }
+
+// A certificate that was never in service has no excuse: its first deployment needs a confirmed
+// owner record or an exception.
+func TestFirstDeploymentCannotClaimALapsedConfirmation(t *testing.T) {
+	payload := identityTransition{IdentityID: "owned", From: "issued", To: "deployed", IdempotencyKey: "key",
+		SideEffect:         &identityTransitionEffect{Destination: "connector.deploy", IdempotencyKey: lifecycleApprovalOutboxKey("event", "key")},
+		OwnershipReadiness: &store.OwnershipReadinessEvidence{IdentityID: "owned", Mode: store.OwnershipReadinessLapsed}}
+	event := events.Event{ID: "event", Type: EventIdentityDeployed, SchemaVersion: LifecycleOwnershipReadinessEventSchemaVersion}
+	if err := validateLifecycleApprovalShape(event, payload); err == nil {
+		t.Fatal("a first deployment was accepted without a confirmed owner record")
+	}
+	payload.From, event.Type = "renewing", EventIdentityRenewed
+	if err := validateLifecycleApprovalShape(event, payload); err != nil {
+		t.Fatalf("a renewal with a lapsed confirmation was refused: %v", err)
+	}
+}

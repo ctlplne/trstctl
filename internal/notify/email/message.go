@@ -25,6 +25,8 @@ func messageSubject(alert notify.Alert) string {
 		if first, _, found := strings.Cut(alert.Detail, "\n"); found {
 			subjectLine = first
 		}
+	case notify.KindOwnershipReattestation:
+		subjectLine = alert.OwnerName
 	case notify.KindOwnershipRoleRequest:
 		// So does the first sentence of a request to take a role.
 		if first, _, found := strings.Cut(alert.Detail, ". "); found {

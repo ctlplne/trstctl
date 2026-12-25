@@ -462,12 +462,22 @@ Ownership attribution is also deployment authority. Owner create/update carries
 `application_id`, `service`, `business_unit`, `environment`, and an ordered
 escalation chain in `owner.*` v2 events. `POST /api/v1/owners/{id}/attest` records
 the authenticated principal and a digest of the exact application/environment
-model. A deployment event carries either that still-current proof or one active,
+model. The first deployment of a certificate carries either that still-current proof or one active,
 reasoned, attributed exception from
 `/api/v1/identities/{id}/ownership-exceptions`; it is rejected with `409` when
-neither exists. The configurable cadence scheduler requests re-attestation once
-per stale verification edge and writes the owner/escalation notification intent
-through the outbox in the same tenant transaction.
+neither exists.
+
+A confirmation holds for 90 days (`TRSTCTL_LIFECYCLE_OWNERSHIP_ATTESTATION_CADENCE`). trstctl asks the
+owner and the backups for the next one two weeks before the end, at the end, and every week after
+it. An edit of the application or the environment ends a confirmation at once, and trstctl asks
+again. Confirm a record in **Ownership**, or with `trstctl-cli owners attest <owner id>`.
+
+A certificate in service goes on being renewed when nobody confirmed its owner in time, because a
+missed reminder must not end in an outage. The event `identity.renewed` then says
+`renewal_without_current_attestation`, with who confirmed the record last, when that ended and why
+it does not count. The record stays in the list of gaps until somebody confirms it. If your rules ask for the
+opposite, set `TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE=stop`: trstctl then starts no renewal for that owner, and the
+reminder says so. That is the default when `ca.governance_mode` is `regulated`.
 
 In **Ownership**, compare certificate IDs before choosing a row. Two
 different certificates can have the same name. A reader with

@@ -118,6 +118,9 @@ type Orchestrator struct {
 	// Zero keeps source-compatible embedded/test orchestrators disabled; the
 	// shipped composition always supplies its validated production setting.
 	ownershipAttestationCadence time.Duration
+	// ownershipLapseStopsRenewal refuses to start the renewal of a certificate
+	// whose owner record nobody confirmed in time.
+	ownershipLapseStopsRenewal bool
 	// claimableAgentJobKinds is the server-owned dispatch allowlist. The
 	// configured bit distinguishes legacy embedded orchestrators (which did not
 	// supply this production concern) from a served agent channel whose explicit
@@ -212,6 +215,12 @@ func WithOwnershipAttestationCadence(cadence time.Duration) OrchestratorOption {
 			orchestrator.ownershipAttestationCadence = cadence
 		}
 	}
+}
+
+// WithOwnershipLapseStoppingRenewal makes a lapsed owner confirmation end the renewals of the
+// certificates in service too, and not only the first deployment of new ones.
+func WithOwnershipLapseStoppingRenewal() OrchestratorOption {
+	return func(orchestrator *Orchestrator) { orchestrator.ownershipLapseStopsRenewal = true }
 }
 
 // KeepsScannedCertificateChains reports whether discovery keeps the public
@@ -559,15 +568,17 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		}
 		return &TransitionError{IdentityID: identityID, From: from, To: to}
 	}
-	if o.ownershipAttestationCadence > 0 && from == StateRequested && to == StateIssued &&
-		boundDeploymentTargetID(ident) != "" {
+	firstIssuance := from == StateRequested && to == StateIssued && boundDeploymentTargetID(ident) != ""
+	if o.ownershipAttestationCadence > 0 &&
+		(firstIssuance || o.ownershipLapseStopsRenewal && to == StateRenewing && from != to) {
 		// A deployment-bound first issuance ends at the deployed edge, where the
 		// ownership-readiness gate below is enforced. By then the external work
 		// has happened: a host agent has generated a key, the CA has signed it,
 		// and the listener serves it, so a refusal there can only fail the job
 		// after the fact. Resolve the same authority now, before any effect is
 		// queued, so an unattested owner is refused at the deploy call with the
-		// same reason instead of after the host has done the work.
+		// same reason instead of after the host has done the work. A renewal is
+		// refused here only when the installation asks for it, and never later.
 		if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			_, resolveErr := o.store.ResolveOwnershipReadinessTx(ctx, tx, tenantID, identityID,
 				time.Now().UTC(), o.ownershipAttestationCadence)
@@ -636,11 +647,17 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		if approval != nil || issuance != nil {
 			return errors.New("orchestrator: ownership-readiness deployment cannot carry issuance authority")
 		}
+		resolve := o.store.ResolveOwnershipReadinessTx
+		if from == StateRenewing || from == StateRenewalFailed {
+			// The certificate was in service before. Its renewal is not refused for
+			// an owner record that nobody confirmed in time: that would turn a
+			// missed reminder into an outage. The event records the lapse.
+			resolve = o.store.ResolveRenewalOwnershipTx
+		}
 		var evidence store.OwnershipReadinessEvidence
 		if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			var resolveErr error
-			evidence, resolveErr = o.store.ResolveOwnershipReadinessTx(ctx, tx, tenantID, identityID,
-				commandTime, o.ownershipAttestationCadence)
+			evidence, resolveErr = resolve(ctx, tx, tenantID, identityID, commandTime, o.ownershipAttestationCadence)
 			return resolveErr
 		}); err != nil {
 			return err
@@ -995,8 +1012,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 				// under the final identity/owner locks before append: if an owner edit
 				// won the gap, refuse without publishing a permanently unprojectable
 				// event. The projector validates once more in this same transaction.
-				if err := o.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, tenantID,
-					*ownershipReadiness, o.ownershipAttestationCadence); err != nil {
+				if err := o.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, tenantID, *ownershipReadiness); err != nil {
 					return err
 				}
 			}

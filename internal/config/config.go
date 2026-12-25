@@ -1905,6 +1905,11 @@ type Lifecycle struct {
 	// attestation authorizes steady-state deployment before re-confirmation is
 	// required. Empty selects 90 days.
 	OwnershipAttestationCadence string `json:"ownership_attestation_cadence,omitempty"`
+	// OwnershipLapse says what happens to certificates in service when nobody
+	// confirmed their owner record in time: "renew" goes on and asks again, "stop"
+	// renews nothing more for that owner. A first deployment always waits for the
+	// confirmation. Empty is "renew", or "stop" under ca.governance_mode=regulated.
+	OwnershipLapse string `json:"ownership_lapse,omitempty"`
 	// NotBeforeSkew backdates every issued certificate's NotBefore so fresh
 	// certs are immediately valid at verifiers with modest clock skew
 	// (OPS-CLOCKSKEW-001). Default "5m" per common CA practice; bounds 30s..1h.
@@ -1961,6 +1966,21 @@ func (l Lifecycle) OwnershipAttestationCadenceDuration() (time.Duration, error) 
 		return 90 * 24 * time.Hour, nil
 	}
 	return time.ParseDuration(l.OwnershipAttestationCadence)
+}
+
+// What lifecycle.ownership_lapse can say.
+const (
+	OwnershipLapseRenew = "renew"
+	OwnershipLapseStop  = "stop"
+)
+
+// OwnershipLapseStopsRenewal reports whether a lapsed owner confirmation ends the renewals of
+// the certificates in service.
+func (c Config) OwnershipLapseStopsRenewal() bool {
+	if c.Lifecycle.OwnershipLapse == "" {
+		return c.CA.GovernanceModeValue() == GovernanceRegulated
+	}
+	return c.Lifecycle.OwnershipLapse == OwnershipLapseStop
 }
 
 // LeafValidityDuration parses the CA-calendar reference leaf validity
@@ -4700,6 +4720,7 @@ func applyLifecycleEnv(getenv func(string) string, lifecycle *Lifecycle) {
 	setString(getenv, "TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW", &lifecycle.NotBeforeSkew)
 	setString(getenv, "TRSTCTL_LIFECYCLE_LEAF_VALIDITY", &lifecycle.LeafValidity)
 	setString(getenv, "TRSTCTL_LIFECYCLE_OWNERSHIP_ATTESTATION_CADENCE", &lifecycle.OwnershipAttestationCadence)
+	setString(getenv, "TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE", &lifecycle.OwnershipLapse)
 }
 
 func applyProviderEnv(getenv func(string) string, provider *Provider) {
@@ -5811,6 +5832,11 @@ func validateLoggingAndLifecycle(c *Config) []error {
 		errs = append(errs, fmt.Errorf("lifecycle.ownership_attestation_cadence %q is invalid: %w", c.Lifecycle.OwnershipAttestationCadence, err))
 	} else if d < time.Hour || d > 365*24*time.Hour {
 		errs = append(errs, errors.New("lifecycle.ownership_attestation_cadence must be within [1h, 1 year]"))
+	}
+	switch c.Lifecycle.OwnershipLapse {
+	case "", OwnershipLapseRenew, OwnershipLapseStop:
+	default:
+		errs = append(errs, fmt.Errorf("lifecycle.ownership_lapse %q is invalid (want renew or stop)", c.Lifecycle.OwnershipLapse))
 	}
 	if d, err := c.Postgres.StatementTimeoutDuration(); err != nil {
 		errs = append(errs, fmt.Errorf("postgres.statement_timeout %q is invalid: %w", c.Postgres.StatementTimeout, err))

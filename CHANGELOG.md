@@ -259,6 +259,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A command that closes sites and fails for some of them can be repeated under the same
   `Idempotency-Key`: it tries the failed sites again and leaves the closed ones alone. The same
   holds for a revocation of many identities. Until now the repeat returned the first answer.
+- A certificate in service is renewed although nobody confirmed its owner record in time. Until
+  now trstctl refused every renewal of that owner from day 90 on, after one alert that did not say
+  so, and the sites ran out. The renewal event records that the confirmation was missing. The
+  first deployment of a new certificate still waits for the confirmation.
+  `lifecycle.ownership_lapse: stop` (`TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE`) stops renewals as
+  before, now before any work starts on the host; it is the default when `ca.governance_mode` is
+  `regulated`.
 
 ### Certificate authorities
 
@@ -758,6 +765,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the person answers.
 - The reminder for a role in an owner record reaches every record. 200 requests whose person was
   no longer named or had no address held back all later ones.
+- trstctl asks for the confirmation of an owner record two weeks before it ends, when it ends and
+  then every week, and says when it ends, what happens then and which command confirms it. It
+  asked once, at the end. After an edit of a record that nobody had confirmed yet it asked nobody.
 
 ### Approvals and access control
 
@@ -1595,6 +1605,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `server.published_port`).
 - The refusal of a lifetime that is too short to renew names the setting that allows it
   (`lifecycle.not_before_skew`).
+- A restore and a rebuild of the read model accept the history after
+  `lifecycle.ownership_attestation_cadence` was changed. They judged each earlier deployment by
+  the present setting and stopped.
 
 ### Fixes that fit nowhere else
 
