@@ -182,6 +182,9 @@ export default defineConfig({
     // release gate inside that measured memory/CPU envelope. Each CI shard
     // retains this bound, and the required merge checks the full coverage.
     maxWorkers: 1,
+    // Longer than the five seconds that findBy and waitFor may wait (src/test/setup.ts):
+    // a test on a busy runner then says what was missing instead of only "timed out".
+    testTimeout: 15_000,
     setupFiles: [path.resolve(webRoot, "src/test/setup.ts")],
     css: false,
     // The audit harness invokes npm --prefix web with web/src/... file filters.
