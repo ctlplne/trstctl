@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -13,8 +15,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/dbdsn"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/netsec"
 )
@@ -58,7 +63,8 @@ func kubernetesSourceAddress(s config.DynamicSecretProviderConfig) bool {
 }
 
 // An offline check can catch unfinished setup and bad mounts. It must
-// never read credentials, resolve tenant secrets or contact a provider.
+// never resolve tenant secrets, contact a provider or print a credential. It
+// reads a database connection string file only to check the options in it.
 // Live issuance rechecks custody when opening each file.
 func checkSourceSetup(sources []config.DynamicSecretProviderConfig) error {
 	var problems []error
@@ -98,6 +104,8 @@ func checkSourceSetup(sources []config.DynamicSecretProviderConfig) error {
 			}
 		}
 
+		checkDatabaseConnectionString(s, report)
+
 		// Visit every file reference in the provider schema, including optional
 		// TLS roots and revocation credentials. Use only static tag names in errors.
 		fields := reflect.ValueOf(s)
@@ -135,4 +143,97 @@ func checkSourceSetup(sources []config.DynamicSecretProviderConfig) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// databaseTarget reads the connection string file of one database source the way
+// the server reads it. The caller wipes the target.
+func databaseTarget(s config.DynamicSecretProviderConfig) (dbdsn.Target, error) {
+	path, ok := strings.CutPrefix(strings.TrimSpace(s.AdminDSNRef), "file:")
+	if !ok || !dbdsn.IsDriver(s.Type) {
+		return dbdsn.Target{}, errNoConnectionStringFile
+	}
+	content, err := secretfile.LoadBounded(strings.TrimSpace(path), dbdsn.MaxBytes)
+	if err != nil {
+		return dbdsn.Target{}, errNoConnectionStringFile // The file checks name a missing or unreadable file.
+	}
+	defer secret.Wipe(content)
+	line := bytes.TrimSuffix(bytes.TrimSuffix(content, []byte("\n")), []byte("\r"))
+	return dbdsn.Parse(s.Type, line, dbdsn.Admin)
+}
+
+var errNoConnectionStringFile = errors.New("this source has no readable connection string file")
+
+// checkDatabaseConnectionString refuses a connection string file that the server
+// can never use: a setting it does not accept, or a CA file that it would not
+// read. The rules are those of databaseTrust in the server. It never prints a
+// value of the string.
+func checkDatabaseConnectionString(s config.DynamicSecretProviderConfig, report func(field, reason string)) {
+	target, err := databaseTarget(s)
+	if errors.Is(err, dbdsn.ErrOption) {
+		report("admin_dsn_ref", "the connection string has a setting that the server does not accept for this sign-in, or the same setting twice. Remove it and keep host, port, user, password, database and sslmode")
+	}
+	if err != nil {
+		return
+	}
+	defer target.Wipe()
+	tlsCA := strings.TrimSpace(s.TLSCARef) != ""
+	switch {
+	case target.CAFile != "" && tlsCA:
+		report("tls_ca_ref", "the connection string names a CA file as well (sslrootcert in PostgreSQL). Keep tls_ca_ref and remove that option from the connection string")
+	case target.SystemRoots && tlsCA:
+		report("tls_ca_ref", "the connection string asks for the system's CAs with sslrootcert=system. Keep that or tls_ca_ref, not both")
+	case target.CAFile != "" && s.DatabaseCAFileRoot == "":
+		report("tls_ca_ref", "the connection string names a CA file (sslrootcert in PostgreSQL), and the server does not read it from there. Remove that option and set tls_ca_ref to file:/absolute/path/to/ca.pem, with tls_server_name when the certificate has another name than the host")
+	case target.CAFile != "" && !insideFolder(s.DatabaseCAFileRoot, target.CAFile):
+		report("database_ca_file_root", "the CA file that the connection string names is not in this folder")
+	}
+}
+
+func insideFolder(folder, file string) bool {
+	if filepath.IsAbs(file) {
+		relative, err := filepath.Rel(folder, file)
+		if err != nil {
+			return false
+		}
+		file = relative
+	}
+	return filepath.IsLocal(file)
+}
+
+// databaseHostTimeout bounds the name lookup of one host.
+const databaseHostTimeout = 3 * time.Second
+
+// databaseHostNotices names each database host that has no address on this machine
+// now. It is a notice and not a refusal: the check may run before the database has
+// started, or on another machine than the server.
+func databaseHostNotices(ctx context.Context, sources []config.DynamicSecretProviderConfig, lookup func(context.Context, string) ([]string, error)) []string {
+	var notices []string
+	for _, s := range sources {
+		target, err := databaseTarget(s)
+		if err != nil {
+			continue
+		}
+		hosts, srv := target.Hosts, target.SRV
+		target.Wipe()
+		if srv {
+			continue
+		}
+		for _, address := range hosts {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				host = address
+			}
+			if net.ParseIP(host) != nil || strings.HasPrefix(host, "/") {
+				continue
+			}
+			one, cancel := context.WithTimeout(ctx, databaseHostTimeout)
+			_, err = lookup(one, host)
+			cancel()
+			var dnsErr *net.DNSError
+			if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+				notices = append(notices, fmt.Sprintf("the database host %q of source %q has no address on this machine now. Check the name in its connection string, unless the database starts later or the server runs elsewhere", host, s.ID))
+			}
+		}
+	}
+	return notices
 }

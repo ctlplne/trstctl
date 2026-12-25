@@ -114,8 +114,13 @@ func TestServedGatewayKeepsThePostgresCredentialFromTheClientA254(t *testing.T) 
 	}
 	t.Cleanup(cert.Close)
 	if _, err := h.client.SignGatewayServerCertificate(context.Background(), &transport.SignGatewayServerCertificateRequest{
-		CSRDER: []byte("x"), Hosts: []string{"db.example.test"}}); status.Code(err) != codes.PermissionDenied {
-		t.Fatalf("a host no binding declares was signed: %v", err)
+		CSRDER: []byte("x"), Hosts: []string{"db.example.test"}}); status.Code(err) != codes.PermissionDenied ||
+		!strings.Contains(err.Error(), "the targets that name this agent use 127.0.0.1") {
+		t.Fatalf("a host no binding declares: %v", err)
+	}
+	if text := gatewayHostRefusal("gw.example.test", gatewayID, nil); !strings.Contains(text, "is not the address of a target bound to this gateway") ||
+		!strings.Contains(text, "Set gateway_agent_id to "+gatewayID) {
+		t.Fatalf("a gateway before its first target is told %q", text)
 	}
 	// The signing is on the record: the production event log refuses an
 	// event type with no privacy schema, so this fails if it was dropped.

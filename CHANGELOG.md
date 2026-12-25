@@ -317,8 +317,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   halted run can be ended with a reason (`trstctl-cli migrations end`, and in the console); it
   then no longer counts as open work.
 - A ceremony that needs more people than the workspace knows says so in its review and while it
-  waits. The retirement of a CA key that still has dependents is refused with their names before
-  it is accepted. A refused re-key names the field of `spec` and the value that it needs.
+  waits. The answer to the retirement of a CA key says at once when something still depends on
+  the key, and names it; the signer's signed refusal follows in the checklist. A refused re-key
+  names the field of `spec` and the value that it needs.
 
 ### Hosts and agents
 
@@ -994,6 +995,23 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   approve, and again when the worker signs, which now also checks the key's certificate again. `code-signing keys list` and a
   table on the Software Trust page show every key with its state, where it is held, its certificate and when it last signed.
 - Offboarding a person ends their memberships of secrets projects too, and says how many.
+- A privileged session that fails before you receive a credential no longer uses up its approval.
+  The page says what failed, the approval stays valid until it ends, and you open the session
+  again without asking anybody again. The record shows both tries. A session whose outcome is
+  unknown still uses the approval.
+- A database provider that cannot be used says why. `--check-config` reads the connection string
+  by the server's own rules: it refuses a setting that the server never accepts and a CA file that
+  it would not read (`sslrootcert` without `database_ca_file_root`; use `tls_ca_ref`), and it says
+  when a database host has no address on this machine. The target's health, the failed session and
+  the log line name the cause: `target_unreachable`, `target_certificate_untrusted` or
+  `target_refused_sign_in`. A target whose certificate is not trusted, or that refuses the
+  provider's sign-in, fails at once and is no longer tried ten times.
+- Revoking an SSH certificate, and offboarding a person, say how many hosts hold the revocation
+  list already and which do not, or that no host agent keeps the list, with the command that
+  fetches it. The console says so beside the result.
+- An access gateway agent starts before its first target. While no target uses its address it says
+  why and what to set, does its other work, and begins by itself when a target names it. The
+  access documentation gives the order of steps and a local example for the recordings.
 
 ### Risk, compliance and audit
 

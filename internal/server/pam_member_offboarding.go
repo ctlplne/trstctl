@@ -35,6 +35,14 @@ const (
 // EndMemberAccess ends what an offboarded person still holds that the console
 // session and API tokens do not cover. See api.MemberAccessEnder.
 func (s *Server) EndMemberAccess(ctx context.Context, tenantID, subject, actor, reason, idempotencyKey string) (api.MemberAccessEnded, error) {
+	ended, err := s.endMemberAccess(ctx, tenantID, subject, actor, reason, idempotencyKey)
+	if ended.SSHCertificates > 0 {
+		ended.SSHReach = s.SSHRevocationReach(ctx, tenantID)
+	}
+	return ended, err
+}
+
+func (s *Server) endMemberAccess(ctx context.Context, tenantID, subject, actor, reason, idempotencyKey string) (api.MemberAccessEnded, error) {
 	if s.pam != nil {
 		return s.pam.endMemberAccess(ctx, tenantID, subject, actor, reason, idempotencyKey)
 	}

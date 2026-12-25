@@ -1281,14 +1281,20 @@ func (s *pamService) activatePAMSession(ctx context.Context, tenantID, idempoten
 		return api.PAMSession{}, fmt.Errorf("server: bind PAM attestation: %w", err)
 	}
 
+	var session api.PAMSession
 	switch {
 	case isPAMDatabaseType(req.TargetType):
-		return s.openDatabase(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req)
+		session, err = s.openDatabase(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req)
 	case req.TargetType == pamTargetSSH:
 		return s.openSSH(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req)
 	default:
 		return api.PAMSession{}, fmt.Errorf("%w: unsupported target_type %q", api.ErrPAMInvalid, req.TargetType)
 	}
+	var notGranted *pamNotGranted
+	if errors.As(err, &notGranted) {
+		return api.PAMSession{}, s.releaseActivation(ctx, tenantID, idempotencyKey, id, req, notGranted)
+	}
+	return session, err
 }
 
 // authorizeActivation appends one canonical, non-secret command while the exact
@@ -1319,7 +1325,13 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 	if err != nil {
 		return time.Time{}, err
 	}
-	eventID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-activation\x00"+tenantID+"\x00"+req.RequestID)).String()
+	eventID := pamActivationEventID(tenantID, req.RequestID, idempotencyKey)
+	if released, err := s.activationReleased(ctx, tenantID, eventID); err != nil || released {
+		if err == nil {
+			err = fmt.Errorf("%w: this try ended before any credential was handed out and its approval was given back; try again with a new Idempotency-Key", api.ErrPAMRejected)
+		}
+		return time.Time{}, err
+	}
 	payload := projections.PAMSessionActivationRequested{
 		ID: sessionID, RequestID: req.RequestID, TargetType: req.TargetType, CommandDigest: digest,
 		IdempotencyKey: idempotencyKey, TTLSeconds: int64(s.ttl(req.TTLSeconds) / time.Second),
@@ -1365,6 +1377,67 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 		return time.Time{}, err
 	}
 	return canonical.Time, nil
+}
+
+// pamActivationEventID names one try to activate an approval. Each
+// idempotency key is one try; the approval itself is spent by the first try
+// that is not given back.
+func pamActivationEventID(tenantID, requestID, idempotencyKey string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-activation\x00"+tenantID+"\x00"+requestID+"\x00"+idempotencyKey)).String()
+}
+
+func pamActivationReleaseEventID(tenantID, activationEventID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-activation-released\x00"+tenantID+"\x00"+activationEventID)).String()
+}
+
+func (s *pamService) activationReleased(ctx context.Context, tenantID, activationEventID string) (bool, error) {
+	_, found, err := s.log.EventByID(ctx, pamActivationReleaseEventID(tenantID, activationEventID))
+	return found, err
+}
+
+// pamNotGranted marks an open that failed before any credential could reach
+// the person: the target refused, or no gateway was there to take the
+// session. Only such a failure gives the approval back. An open whose outcome
+// is unknown, such as a lease still pending, never carries it, so the
+// approval stays spent.
+type pamNotGranted struct {
+	err   error
+	cause string
+}
+
+func (e *pamNotGranted) Error() string { return e.err.Error() }
+func (e *pamNotGranted) Unwrap() error { return e.err }
+
+// releaseActivation gives the approval of a failed try back and returns the
+// open's error. When the release cannot be recorded the approval stays spent.
+func (s *pamService) releaseActivation(ctx context.Context, tenantID, idempotencyKey, sessionID string, req api.PAMSessionRequest, failure *pamNotGranted) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	activationID := pamActivationEventID(tenantID, req.RequestID, idempotencyKey)
+	data, err := json.Marshal(projections.PAMSessionActivationReleased{
+		ID: sessionID, RequestID: req.RequestID, ActivationEventID: activationID,
+		ApprovalRequestID: req.ApprovalRequestID, Cause: failure.cause,
+	})
+	if err == nil {
+		err = s.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+			candidate := events.Event{
+				ID: pamActivationReleaseEventID(tenantID, activationID), Type: projections.EventPAMSessionActivationReleased,
+				TenantID: tenantID, Time: s.clock().UTC().Truncate(time.Microsecond), Data: data,
+			}
+			if actor, ok := events.ActorFromContext(ctx); ok {
+				candidate.Actor = &actor
+			}
+			canonical, err := s.log.Append(ctx, candidate)
+			if err != nil {
+				return err
+			}
+			return s.projector.ApplyTx(ctx, tx, canonical)
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("%w; the approval could not be given back and stays spent", failure.err)
+	}
+	return failure.err
 }
 
 func containsExactString(items []string, want string) bool {
@@ -1795,7 +1868,7 @@ func (s *pamService) openDatabaseProvider(ctx context.Context, tenantID, idempot
 	duration := expiresAt.Sub(now)
 	lease, credential, err := lifecycle.issueAt(ctx, target.cfg.ProviderID, req.Role, duration, duration, "pam-"+req.TargetType+":"+idempotencyKey, binding, now)
 	if err != nil {
-		return api.PAMSession{}, fmt.Errorf("%w: %s target %q refused session: %v", api.ErrPAMRejected, req.TargetType, req.TargetID, err)
+		return api.PAMSession{}, pamIssueFailure(req, err)
 	}
 	if target.cfg.GatewayAgentID != "" {
 		// A254: the requester receives a ticket for the target's gateway,
@@ -1823,6 +1896,23 @@ func (s *pamService) openDatabaseProvider(ctx context.Context, tenantID, idempot
 	}
 	session.Postgres = api.NewPAMPostgresCredential(lease.BackendRef, credential)
 	return session, nil
+}
+
+// pamIssueFailure is the error of a refused lease. When the provider
+// definitely failed, no credential exists and the try is given back; any
+// other failure leaves the outcome unknown.
+func pamIssueFailure(req api.PAMSessionRequest, err error) error {
+	var failed *dynamicIssueFailure
+	if !errors.As(err, &failed) {
+		return fmt.Errorf("%w: %s target %q refused session: %v", api.ErrPAMRejected, req.TargetType, req.TargetID, err)
+	}
+	cause := store.StaticRotationCauseOfClass(failed.class)
+	reason := "the target could not create the login"
+	if cause != "" {
+		reason = "the target stopped it: " + cause
+	}
+	return &pamNotGranted{cause: cause, err: fmt.Errorf("%w: %s target %q refused the session (%s). Nothing was handed out and your approval is still valid until it ends: open the session again",
+		api.ErrPAMRejected, req.TargetType, req.TargetID, reason)}
 }
 
 func (s *pamService) openSSH(ctx context.Context, tenantID, idempotencyKey, requester, id string, now, expiresAt time.Time, att attest.Attestation, req api.PAMSessionRequest) (api.PAMSession, error) {

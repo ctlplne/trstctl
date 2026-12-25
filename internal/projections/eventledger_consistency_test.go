@@ -218,6 +218,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventPAMSessionActivationRequested:            "EventPAMSessionActivationRequested",
 	projections.EventPAMSSHSigningRecoveryRequested:           "EventPAMSSHSigningRecoveryRequested",
 	projections.EventPAMSSHSigningRecovered:                   "EventPAMSSHSigningRecovered",
+	projections.EventPAMSessionActivationReleased:             "EventPAMSessionActivationReleased",
 	projections.EventPAMSessionExpired:                        "EventPAMSessionExpired",
 	projections.EventPAMSessionRevocationRequested:            "EventPAMSessionRevocationRequested",
 	projections.EventPAMSessionRevocationFailed:               "EventPAMSessionRevocationFailed",

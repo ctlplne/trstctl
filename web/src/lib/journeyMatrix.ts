@@ -188,13 +188,13 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("ra_officer_requester", "onboard", {
     route: "request",
     apiPaths: ["/api/v1/profiles", "/api/v1/identities"],
-    cliCommands: ["trstctl-cli profiles list", "trstctl-cli identities create --request"],
+    cliCommands: ["trstctl-cli profiles list", "trstctl-cli issuance-requests open"],
     docs: docs.governance,
   }),
   served("ra_officer_requester", "discover", {
     route: "approvals",
     apiPaths: ["/api/v1/identities", "/api/v1/audit/events"],
-    cliCommands: ["trstctl-cli identities list --mine", "trstctl-cli audit events list"],
+    cliCommands: ["trstctl-cli issuance-requests list", "trstctl-cli audit events list"],
     docs: docs.governance,
   }),
   served("ra_officer_requester", "issue", {

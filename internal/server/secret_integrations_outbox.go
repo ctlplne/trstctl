@@ -501,6 +501,12 @@ const awsSTSIndeterminateIssue = "AWS STS AssumeRole outcome is indeterminate; a
 
 func (d *secretIntegrationOutboxDispatcher) dynamicSecretTerminalIssueFailure(tenantID, providerID string, cause error) string {
 	const exhausted = "external delivery exhausted its retry budget"
+	// A target that stopped the attempt with a closed cause keeps that cause,
+	// so the person who asked sees where it stopped.
+	var classified interface{ SafeDeliveryClass() string }
+	if errors.As(cause, &classified) && store.StaticRotationCauseOfClass(classified.SafeDeliveryClass()) != "" {
+		return classified.SafeDeliveryClass()
+	}
 	if !errors.Is(cause, orchestrator.ErrEffectIndeterminate) {
 		return exhausted
 	}
@@ -823,7 +829,7 @@ func (d *secretIntegrationOutboxDispatcher) generateDynamicSecretCredential(
 		}
 		credential, err := provider.Generate(ctx, request)
 		if err != nil {
-			return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, api.TagTargetCause(err))
+			return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, dynamicIssueDeliveryError(err))
 		}
 		return credential, nil
 	}
@@ -909,7 +915,7 @@ func (d *secretIntegrationOutboxDispatcher) generateDynamicSecretCredential(
 	defer preparedLocked.Destroy()
 	credential, err := preparedProvider.GeneratePrepared(ctx, request, preparedLocked.Bytes())
 	if err != nil {
-		return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, api.TagTargetCause(err))
+		return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, dynamicIssueDeliveryError(err))
 	}
 	return credential, nil
 }
@@ -2103,4 +2109,20 @@ func (d *secretIntegrationOutboxDispatcher) appendAndProjectID(ctx context.Conte
 		}
 	}
 	return secretIntegrationProjector(d.store, d.log, d.tenantCrypto, d.kek).Apply(ctx, canonical)
+}
+
+// dynamicIssueDeliveryError tags a provider's error with the closed cause of
+// where the target stopped. A target that does not trust its certificate, or
+// refuses the provider's own sign-in, did so before any change was made: the
+// delivery is proven to have had no effect, so it ends at once.
+func dynamicIssueDeliveryError(err error) error {
+	tagged := api.TagTargetCause(err)
+	var classified interface{ SafeDeliveryClass() string }
+	if errors.As(tagged, &classified) {
+		switch classified.SafeDeliveryClass() {
+		case store.StaticRotationClassUntrusted, store.StaticRotationClassRefusedSignIn:
+			return orchestrator.DefiniteNoEffect(tagged)
+		}
+	}
+	return tagged
 }

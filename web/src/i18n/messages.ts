@@ -3886,6 +3886,19 @@ export const messages = {
     defaultMessage: "Access removal depends on consumers loading the current revocation list.",
     description: "SSH revocation scope, review and consumer verification.",
   },
+  "sshTrust.reach.noAgent": {
+    defaultMessage: "Ended here. No host agent keeps the revocation list, so each host still accepts the certificate until it fetches the list.",
+    description: "SSH revocation: no enrolled host agent reports the revocation list.",
+  },
+  "sshTrust.reach.all": {
+    defaultMessage: "Ended here and on {count, plural, one {# host} other {# hosts}}: each has the new revocation list.",
+    description: "SSH revocation: every reporting host has the new list.",
+  },
+  "sshTrust.reach.some": {
+    defaultMessage:
+      "Ended here. {count, plural, one {# host has} other {# hosts have}} the new revocation list. A host without it still accepts the certificate; these do not have it yet: {hosts}.",
+    description: "SSH revocation: some reporting hosts lack the new list; names follow.",
+  },
   "sshTrust.revoke.progress": { defaultMessage: "SSH revocation progress", description: "SSH revocation scope, review and consumer verification." },
   "sshTrust.revoke.scope": { defaultMessage: "Revocation scope", description: "SSH revocation scope, review and consumer verification." },
   "sshTrust.revoke.scopeSerial": { defaultMessage: "One serial", description: "SSH revocation scope, review and consumer verification." },
@@ -11838,6 +11851,10 @@ export const messages = {
   "secrets.versions.viaRestore": { defaultMessage: "restore", description: "A version written by a restore to a point in time." },
   "secrets.versions.viaUndelete": { defaultMessage: "undelete", description: "A version restored with a deleted secret." },
   "admin.access.createKeyFailed": { defaultMessage: "The access key was not created", description: "Title of the error when minting an access key fails." },
+  "admin.access.keyScopesSeparate": {
+    defaultMessage: "Separate scopes with spaces or commas.",
+    description: "How to write the scopes of an access key.",
+  },
   "admin.access.keyScopesAny": { defaultMessage: "You can give any scope.", description: "Which scopes an access key may carry, for a person who holds all." },
   "admin.access.keyScopesHeld": {
     defaultMessage: "You can give only scopes you hold: {scopes}.",
@@ -11861,7 +11878,7 @@ export const messages = {
   "admin.access.offboardTitle": { defaultMessage: "Offboard a person?", description: "Destructive offboarding alert-dialog title." },
   "admin.access.offboardDescription": {
     defaultMessage:
-      "This ends every way in that trstctl controls: sign-ins and access keys, open privileged sessions, valid SSH certificates, waiting requests and their place among the emergency responders. Accounts on other systems stay. Change history keeps the record.",
+      "This ends every way in that trstctl controls: sign-ins and access keys, open privileged sessions, waiting requests and their place among the emergency responders. It revokes valid SSH certificates; a host refuses them once it has the new revocation list, and the result says which hosts do. Accounts on other systems stay. Change history keeps the record.",
     description: "Destructive offboarding explanation.",
   },
   "admin.access.person": { defaultMessage: "Person", description: "Person selector label in the offboarding dialog." },
@@ -12119,6 +12136,14 @@ export const messages = {
   "admin.access.health.unreachable": {
     defaultMessage: "Server unreachable",
     description: "PAM target credential health: the check never reached a sign-in (A258).",
+  },
+  "admin.access.health.untrusted": {
+    defaultMessage: "Server certificate not trusted",
+    description: "PAM target credential health: the target's certificate is not trusted by its provider, so no sign-in took place.",
+  },
+  "admin.access.health.untrustedHelp": {
+    defaultMessage: "Name the CA file that signed the target's certificate in the provider's settings, then check again.",
+    description: "Explains an untrusted-certificate credential health status.",
   },
   "admin.access.health.error": { defaultMessage: "Check failed", description: "PAM target credential health: the check failed for another reason (A258)." },
   "admin.access.health.notSupported": {
@@ -26204,20 +26229,20 @@ export const messages = {
   },
   "approvals.design.openCeremonies": { defaultMessage: "Open the key ceremonies", description: "Link to the Lifecycle tab of the certificate authorities." },
   "approvals.design.selfApproval": {
-    defaultMessage: "You requested this change. A different person must approve or reject it so the audit record proves an independent review.",
+    defaultMessage: "You requested this change. A different person must approve or deny it so the audit record proves an independent review.",
     description: "Self-approval refusal explanation.",
   },
   "approvals.design.approve": { defaultMessage: "Approve request", description: "Approval review confirmation action." },
-  "approvals.design.reject": { defaultMessage: "Reject request", description: "Approval review rejection action." },
-  "approvals.design.rejectionReason": { defaultMessage: "Why is this request being rejected?", description: "Required approval rejection reason prompt." },
-  "approvals.design.confirmRejection": { defaultMessage: "Record rejection", description: "Final approval rejection action." },
+  "approvals.design.reject": { defaultMessage: "Deny request", description: "Approval review rejection action." },
+  "approvals.design.rejectionReason": { defaultMessage: "Why is this request being denied?", description: "Required approval rejection reason prompt." },
+  "approvals.design.confirmRejection": { defaultMessage: "Record denial", description: "Final approval rejection action." },
   "approvals.design.keepOpen": { defaultMessage: "Keep request open", description: "Cancel rejection without deciding the request." },
   "approvals.design.approvalRecorded": {
     defaultMessage: "{action} approval recorded for {resource}. The requested change has not run here.",
     description: "Successful approval decision notice.",
   },
   "approvals.design.denialRecorded": {
-    defaultMessage: "{action} request rejected for {resource}. The reason is recorded for the requester.",
+    defaultMessage: "{action} request denied for {resource}. The reason is recorded for the requester.",
     description: "Successful approval rejection notice.",
   },
   "approvals.design.withdraw": { defaultMessage: "Withdraw", description: "Action: the requester takes back their own approval request." },
@@ -46096,7 +46121,7 @@ export const messages = {
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Wizard.tsx.",
   },
   "source.reject.request.33b1a3b501": {
-    defaultMessage: "Reject request",
+    defaultMessage: "Deny request",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Operations.tsx.",
   },
   "source.reload.command.cf1acb1111": {
@@ -48224,7 +48249,7 @@ export const messages = {
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Privacy.tsx:482.",
   },
   "source.reject.value1.for.value2.30ca8dca77": {
-    defaultMessage: "Reject {value1} for {value2}",
+    defaultMessage: "Deny {value1} for {value2}",
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Operations.tsx:298.",
   },
   "source.remove.value1.e3301e7b14": {

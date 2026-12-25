@@ -172,6 +172,13 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	if reason == "certificate_profile_refused" || reason == store.BuiltInCANamesRefusedClass || reason == store.SignedBeforeRestoreClass {
 		return true
 	}
+	// A target whose certificate is not trusted, or that refuses the provider's
+	// own sign-in, says the same on every retry; trying again only adds
+	// refused sign-ins toward a lockout.
+	if c.msg.Destination == "dynsecret.issue" &&
+		(reason == store.StaticRotationClassUntrusted || reason == store.StaticRotationClassRefusedSignIn) {
+		return true
+	}
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
 		(c.msg.Destination == notify.DestinationApproval && reason == notify.ApprovalInactive) ||
 		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed") ||
@@ -1356,7 +1363,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,''),o.outage_attempts`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.OwnOutageClasses())
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.WaitingClasses())
 	// Nothing the worker learns from the claim would stop its commit, so the recovery,
 	// the claim and COMMIT are one round trip.
 	var claim claimedOutboxEntry

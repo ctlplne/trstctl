@@ -9250,7 +9250,7 @@ export interface OffboardMemberRequest {
 }
 
 export interface OffboardMemberResponse {
-  ended: { approval_requests: number; emergency_responders: number; pam_sessions: number; secret_projects: number; ssh_certificates: number };
+  ended: { approval_requests: number; emergency_responders: number; pam_sessions: number; secret_projects: number; ssh_certificates: number; ssh_reach?: SSHRevocationReach };
   member: Member;
   revoked_token_count: number;
   rotation_evidence: string;
@@ -10788,7 +10788,7 @@ export interface PAMTarget {
   gateway_address?: string;
   gateway_agent_id?: string;
   hardware_key_holders?: string[];
-  health?: { attempts: number; checked_at: string; failing_since?: string; not_retried: boolean; status: "healthy" | "rejected" | "expired" | "locked" | "unreachable" | "error" | "not_supported" | "lockout_risk" };
+  health?: { attempts: number; cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in"; checked_at: string; failing_since?: string; not_retried: boolean; status: "healthy" | "rejected" | "expired" | "locked" | "unreachable" | "untrusted" | "error" | "not_supported" | "lockout_risk" };
   host?: string;
   host_key_fingerprints?: string[];
   id: string;
@@ -12599,6 +12599,14 @@ export interface SSHKRLResetRequest {
   reset: string;
 }
 
+export interface SSHRevocationReach {
+  fetch_command?: string;
+  hosts_with_list: number;
+  hosts_without_list: string[];
+  list_version: number;
+  no_agent_keeps_list: boolean;
+}
+
 export interface SSHRevokeCertificateRequest {
   key_id?: string;
   reason?: string;
@@ -12610,6 +12618,7 @@ export interface SSHStatus {
   authority_key?: string;
   host_principals_configured?: boolean;
   krl_version: number;
+  revocation_reach?: SSHRevocationReach;
   revoked_count: number;
   served: boolean;
   tenant_id: string;

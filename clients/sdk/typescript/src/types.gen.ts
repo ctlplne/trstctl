@@ -26477,6 +26477,7 @@ export interface components {
                 secret_projects: number;
                 /** @description Unexpired SSH user certificates this call added to the key revocation list. */
                 ssh_certificates: number;
+                ssh_reach?: components["schemas"]["SSHRevocationReach"];
             };
             member: components["schemas"]["Member"];
             revoked_token_count: number;
@@ -28580,6 +28581,11 @@ export interface components {
             health?: {
                 /** @description sign-ins the check took (more than one only when no sign-in exchange took place) */
                 attempts: number;
+                /**
+                 * @description where a failed check stopped, in the words a failed lease uses
+                 * @enum {string}
+                 */
+                cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in";
                 /** Format: date-time */
                 checked_at: string;
                 /** Format: date-time */
@@ -28590,7 +28596,7 @@ export interface components {
                  * @description the last read-only sign-in check of the credential the target's provider holds (A258). lockout_risk (A258-L1): a vaulted Active Directory account's failed sign-ins are one short of its lockout threshold, so the check signed in with nothing
                  * @enum {string}
                  */
-                status: "healthy" | "rejected" | "expired" | "locked" | "unreachable" | "error" | "not_supported" | "lockout_risk";
+                status: "healthy" | "rejected" | "expired" | "locked" | "unreachable" | "untrusted" | "error" | "not_supported" | "lockout_risk";
             };
             host?: string;
             host_key_fingerprints?: string[];
@@ -30909,6 +30915,17 @@ export interface components {
              */
             reset: string;
         };
+        SSHRevocationReach: {
+            fetch_command?: string;
+            /** @description Hosts whose list is the served one: they refuse the certificate. */
+            hosts_with_list: number;
+            /** @description Hosts that do not have the list yet, at most 50: each still accepts the certificate until it has it. */
+            hosts_without_list: string[];
+            /** @description The revocation list version that carries the revocation. */
+            list_version: number;
+            /** @description No host agent reports a list, so every host must fetch it itself. */
+            no_agent_keeps_list: boolean;
+        };
         SSHRevokeCertificateRequest: {
             key_id?: string;
             reason?: string;
@@ -30920,6 +30937,7 @@ export interface components {
             /** @description The host name allowlist has entries. Preview still checks each requested name. */
             host_principals_configured?: boolean;
             krl_version: number;
+            revocation_reach?: components["schemas"]["SSHRevocationReach"];
             revoked_count: number;
             served: boolean;
             /** Format: uuid */

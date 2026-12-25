@@ -46481,6 +46481,9 @@
               "ssh_certificates": {
                 "description": "Unexpired SSH user certificates this call added to the key revocation list.",
                 "type": "integer"
+              },
+              "ssh_reach": {
+                "$ref": "#/components/schemas/SSHRevocationReach"
               }
             },
             "required": [
@@ -54123,6 +54126,15 @@
                 "description": "sign-ins the check took (more than one only when no sign-in exchange took place)",
                 "type": "integer"
               },
+              "cause": {
+                "description": "where a failed check stopped, in the words a failed lease uses",
+                "enum": [
+                  "target_unreachable",
+                  "target_certificate_untrusted",
+                  "target_refused_sign_in"
+                ],
+                "type": "string"
+              },
               "checked_at": {
                 "format": "date-time",
                 "type": "string"
@@ -54143,6 +54155,7 @@
                   "expired",
                   "locked",
                   "unreachable",
+                  "untrusted",
                   "error",
                   "not_supported",
                   "lockout_risk"
@@ -62577,6 +62590,39 @@
         ],
         "type": "object"
       },
+      "SSHRevocationReach": {
+        "properties": {
+          "fetch_command": {
+            "type": "string"
+          },
+          "hosts_with_list": {
+            "description": "Hosts whose list is the served one: they refuse the certificate.",
+            "type": "integer"
+          },
+          "hosts_without_list": {
+            "description": "Hosts that do not have the list yet, at most 50: each still accepts the certificate until it has it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "list_version": {
+            "description": "The revocation list version that carries the revocation.",
+            "type": "integer"
+          },
+          "no_agent_keeps_list": {
+            "description": "No host agent reports a list, so every host must fetch it itself.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "list_version",
+          "hosts_with_list",
+          "hosts_without_list",
+          "no_agent_keeps_list"
+        ],
+        "type": "object"
+      },
       "SSHRevokeCertificateRequest": {
         "properties": {
           "key_id": {
@@ -62608,6 +62654,9 @@
           },
           "krl_version": {
             "type": "integer"
+          },
+          "revocation_reach": {
+            "$ref": "#/components/schemas/SSHRevocationReach"
           },
           "revoked_count": {
             "type": "integer"

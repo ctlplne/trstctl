@@ -1375,6 +1375,24 @@ func (s *Store) ConsumeOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenan
 	return nil
 }
 
+// ReleaseOperationApprovalTx gives back an approval that one activation consumed
+// when no session was ever started under it: its person got no credential, so
+// the approval may open one session still. It changes nothing when the
+// approval was consumed by another event or a session was started, so it errs
+// toward leaving authority spent.
+func (s *Store) ReleaseOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, consumedEventID string, at time.Time) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE operation_approval_requests
+		   SET status = 'approved', consumed_at = NULL, consumed_event_id = NULL, updated_at = $4
+		 WHERE tenant_id = $1 AND id = $2 AND status = 'consumed' AND consumed_event_id = $3
+		   AND NOT EXISTS (
+		       SELECT 1 FROM pam_session_approval_links l
+		         JOIN pam_sessions p ON p.tenant_id = l.tenant_id AND p.id = l.session_id
+		        WHERE l.tenant_id = $1 AND l.approval_request_id = $2)`,
+		tenantID, requestID, consumedEventID, at)
+	return err
+}
+
 func validateOperationApprovalUseBinding(r OperationApprovalRequest, use OperationApprovalUse) error {
 	if r.IntentDigest != use.IntentDigest {
 		return ErrApprovalDigestMismatch

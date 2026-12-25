@@ -1267,7 +1267,7 @@ startup, then narrow the glob or replace oversized files and restart the agent.
 The agent reports the result over its existing mTLS inventory RPC. The control plane
 derives the tenant from the verified agent certificate, appends discovery events, and
 projects the metadata into `GET /api/v1/ssh/fleet`. Operators can read the same view
-with `trstctl ssh fleet` or in **Workloads & Machines → SSH access**.
+with `trstctl-cli ssh fleet` or in **Workloads & Machines → SSH access**.
 
 Two flags make the result actionable. **StandingAccess** marks an entry that grants
 persistent login (an `authorized_keys` line). **Orphaned** marks a standing-access grant

@@ -200,14 +200,14 @@ describe("Each operations read follows its own grants", () => {
       expect(screen.queryByText(/Private subject|restricted diagnostic/)).toBeNull();
       await actor.click(await deploy());
       expect(await screen.findByRole("dialog", { name: "Failed job: Deploy to GitHub Actions" })).toBeVisible();
-    } else expect(await screen.findByRole("button", { name: /Reject issue for Private subject/i })).toBeVisible();
+    } else expect(await screen.findByRole("button", { name: /Deny issue for Private subject/i })).toBeVisible();
     expect(screen.queryByText("No failed or waiting jobs.")).toBeNull();
   });
   it.each(["tenant_id", "subject", "signed_in_at", "permissions"] as const)("drops the old review, denial draft and cache when %s changes", async (field) => {
     user.permissions = [...reader, "certs:issue"];
     const actor = userEvent.setup(),
       view = render(ui());
-    await actor.click(await screen.findByRole("button", { name: /Reject issue for Private subject/i }));
+    await actor.click(await screen.findByRole("button", { name: /Deny issue for Private subject/i }));
     await actor.type(within(await screen.findByRole("dialog")).getByRole("textbox"), "private reason");
     if (field === "permissions") user.permissions = [...reader];
     else user[field] = "two";

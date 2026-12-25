@@ -75,7 +75,7 @@ mutation stays in the operator-confirmed agent path.
    trstctl-agent ... \
      --inventory-ssh-authorized-keys '/home/*/.ssh/authorized_keys' \
      --inventory-ssh-sshd-configs /etc/ssh/sshd_config
-   trstctl ssh fleet
+   trstctl-cli ssh fleet
    ```
 
    -> you get a list of standing-access keys to retire as certificates take over. The
@@ -94,7 +94,7 @@ mutation stays in the operator-confirmed agent path.
    check its fingerprint against the authority you intend to trust:
 
    ```sh
-   trstctl ssh status > ssh-ca-status.json
+   trstctl-cli ssh status > ssh-ca-status.json
    jq -er '.authority_key' ssh-ca-status.json > trstctl-ssh-ca.pub
    ssh-keygen -lf trstctl-ssh-ca.pub
    ```
@@ -151,15 +151,12 @@ mutation stays in the operator-confirmed agent path.
    reports the result:
 
    ```sh
-   trstctl ssh trust-rollout \
-     --source <source-id> \
-     --hosts edge-1.internal \
-     --ca-fingerprint SHA256:... \
-     --reload-cmd 'systemctl reload sshd' \
-     --health-cmd 'ssh -o BatchMode=yes localhost true' \
-     --rollback-plan 'restore trusted_user_ca_keys backup and reload sshd' \
-     --status health_passed \
-     --confirm
+   cat > trust-rollout.json <<'JSON'
+   {"source_id": "<source-id>", "target_hosts": ["edge-1.internal"], "candidate_ca_fingerprint": "SHA256:...",
+    "reload_command": "systemctl reload sshd", "health_command": "ssh -o BatchMode=yes localhost true",
+    "rollback_plan": "restore trusted_user_ca_keys backup and reload sshd", "status": "health_passed", "confirmed": true}
+   JSON
+   trstctl-cli ssh trust-rollout -f trust-rollout.json
    ```
 
 4. Review and issue a direct host certificate when provisioning a server. Preview is
@@ -168,19 +165,12 @@ mutation stays in the operator-confirmed agent path.
    path before making a change. Preview allocates no serial and makes no signer call.
 
    ```sh
-   trstctl ssh preview \
-     --type host \
-     --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-     --key-id edge-1.internal \
-     --principals edge-1.internal,edge-1 \
-     --ttl-seconds 86400
-
-   trstctl ssh issue \
-     --type host \
-     --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-     --key-id edge-1.internal \
-     --principals edge-1.internal,edge-1 \
-     --ttl-seconds 86400
+   cat > host-cert.json <<JSON
+   {"certificate_type": "host", "public_key": "$(cat /etc/ssh/ssh_host_ed25519_key.pub)",
+    "key_id": "edge-1.internal", "principals": ["edge-1.internal", "edge-1"], "ttl_seconds": 86400}
+   JSON
+   trstctl-cli ssh preview -f host-cert.json
+   trstctl-cli ssh issue -f host-cert.json
    ```
 
    -> the private host key never leaves the server; only its public `.pub` line enters
@@ -202,10 +192,10 @@ mutation stays in the operator-confirmed agent path.
 
    ```sh
    export TRSTCTL_IDEMPOTENCY_KEY="ssh-jit-deployer-$(date -u +%Y%m%dT%H%M%SZ)"
-   trstctl ssh preview-attested-user -f ssh-attested-user.json
+   trstctl-cli ssh preview-attested-user -f ssh-attested-user.json
 
    # After reviewing the exact effect-free plan, execute the same body.
-   trstctl ssh issue-attested-user -f ssh-attested-user.json
+   trstctl-cli ssh issue-attested-user -f ssh-attested-user.json
    ```
 
    -> the user connects normally and `sshd` validates the certificate against
@@ -222,10 +212,12 @@ mutation stays in the operator-confirmed agent path.
    host's `sshd` consumes via its `RevokedKeys` directive. See [SSH](../features/ssh.md).
 
    ```sh
-   trstctl ssh status
-   trstctl ssh revoke --serial <serial> --reason 'operator requested revocation'
+   trstctl-cli ssh status
+   echo '{"serial": 42, "reason": "operator requested revocation"}' > revoke.json
+   trstctl-cli ssh revoke -f revoke.json --force
    curl -fsS --cacert "$TRSTCTL_CA_FILE" "$TRSTCTL_URL/ssh/krl" -o trstctl.krl
-   trstctl ssh retire-host --host edge-1.internal --source <source-id> --run <run-id> --reason 'standing SSH access replaced'
+   echo '{"host": "edge-1.internal", "source_id": "<source-id>", "run_id": "<run-id>", "reason": "standing SSH access replaced"}' > retire-host.json
+   trstctl-cli ssh retire-host -f retire-host.json
    ```
 
    In **SSH access → Remove access**, choose the revocation scope and review it
@@ -319,7 +311,7 @@ mutation stays in the operator-confirmed agent path.
    scp edge-1.internal:/etc/ssh/revoked_keys predecessor.krl
    ssh-keygen -Q -l -f predecessor.krl
    trstctl-cli ssh krl adopt -f predecessor.krl --confirm-sha256 "$(shasum -a 256 predecessor.krl | cut -d' ' -f1)"
-   trstctl ssh status
+   trstctl-cli ssh status
    ```
 
    Adopted revocations are permanent, so the confirmation above works only in

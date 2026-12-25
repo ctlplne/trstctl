@@ -875,7 +875,7 @@ authenticated heartbeat from that relay. A disabled draft can name an offline
 relay. On upgrade, older enabled schedules without an exact relay are disabled
 until an operator selects one; pending unbound jobs are retired before a bearer
 can be redeemed. The same tenant-scoped operation
-is `trstctl-cli mdm poll-schedule set --body-file schedule.json`; the readback is
+is `trstctl-cli mdm poll-schedule set -f schedule.json`; the readback is
 `trstctl-cli mdm poll-schedule show` or `GET /api/v1/mdm/poll-schedule`.
 The JSON body sets `required_agent_id` to the enrolled agent UUID shown in
 `GET /api/v1/agents` or `trstctl-cli agents list`.

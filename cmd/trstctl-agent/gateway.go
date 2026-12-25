@@ -8,10 +8,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -70,10 +72,81 @@ func validateGatewayListen(addr string) error {
 // startGateway serves brokered access sessions when they are configured; the
 // returned function stops it. A gateway that was asked for and cannot serve
 // ends the start with the reason, because a gateway that is silently absent
-// leaves every session opened for it unserved. Its serving certificate is
-// signed by the agent CA for the bound host names and renewed before it ends;
-// caPEM (the agent channel's CA) verifies what comes back.
+// leaves every session opened for it unserved; one that no target uses yet waits.
+// Its serving certificate is signed by the agent CA for the bound host names and
+// renewed before it ends; caPEM (the agent channel's CA) verifies what comes back.
 func startGateway(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []byte, databaseEgress *netsec.RelayEgress) (func(), error) {
+	return startGatewayWhenBound(ctx, gatewayBindingRetry, os.Stderr, func() (func(), error) {
+		return startGatewayNow(ctx, a, ch, caPEM, databaseEgress)
+	})
+}
+
+// gatewayBindingRetry is how often a gateway that no target uses yet asks again.
+const gatewayBindingRetry = 15 * time.Second
+
+// gatewayHostNotBound is what the control plane says while no target uses the
+// gateway's address (gatewayHostRefusal in internal/server). A target needs the
+// agent's ID, so a new gateway starts before its first target exists.
+const gatewayHostNotBound = "is not the address of a target bound to this gateway"
+
+// startGatewayWhenBound runs start. While no target uses the gateway's address it
+// says why, serves nothing and tries again, so the agent's other work goes on and
+// nobody has to restart it. Any other failure of the first try ends the start.
+func startGatewayWhenBound(ctx context.Context, every time.Duration, out io.Writer, start func() (func(), error)) (func(), error) {
+	stop, err := start()
+	if err == nil || !strings.Contains(err.Error(), gatewayHostNotBound) {
+		return stop, err
+	}
+	said := ""
+	say := func(err error) {
+		reason := err.Error()
+		if _, after, found := strings.Cut(reason, "desc = "); found {
+			reason = after
+		}
+		if reason != said {
+			_, _ = fmt.Fprintf(out, "trstctl-agent: the access gateway serves nothing yet and tries again every %s: %s\n", every, reason)
+		}
+		said = reason
+	}
+	say(err)
+	waitCtx, cancel := context.WithCancel(ctx)
+	var mu sync.Mutex
+	var running func()
+	go func() {
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-waitCtx.Done():
+				return
+			case <-ticker.C:
+			}
+			next, err := start()
+			if err != nil {
+				say(err)
+				continue
+			}
+			mu.Lock()
+			if waitCtx.Err() != nil {
+				next()
+			} else {
+				running = next
+			}
+			mu.Unlock()
+			return
+		}
+	}()
+	return func() {
+		cancel()
+		mu.Lock()
+		defer mu.Unlock()
+		if running != nil {
+			running()
+		}
+	}, nil
+}
+
+func startGatewayNow(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []byte, databaseEgress *netsec.RelayEgress) (func(), error) {
 	addr := strings.TrimSpace(*accessGatewayListen)
 	if addr == "" {
 		return func() {}, nil

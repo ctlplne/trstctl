@@ -202,6 +202,10 @@ type PAMAccountHealth struct {
 	// NotRetried says the server judged and refused the credential: no
 	// scheduled check signs in with it again until it changes.
 	NotRetried bool `json:"not_retried"`
+	// Cause names where a failed check stopped: target_unreachable,
+	// target_certificate_untrusted or target_refused_sign_in. It is never the
+	// database's own text.
+	Cause string `json:"cause,omitempty"`
 }
 
 // PAMAccountHealthChecker checks one brokered account's credential now

@@ -63,6 +63,26 @@ type SSHStatus struct {
 	KRLVersion               uint64   `json:"krl_version"`
 	RevokedCount             int      `json:"revoked_count"`
 	Attestors                []string `json:"attestors,omitempty"`
+	// Reach is set only in the answer to a revocation: which hosts hold the
+	// list that carries it.
+	Reach *SSHRevocationReach `json:"revocation_reach,omitempty"`
+}
+
+// SSHRevocationReach says where a revocation is enforced. A host refuses a
+// revoked SSH certificate only once it holds the revocation list that names
+// it; trstctl ends the certificate here at once, but the hosts load the list
+// on their own. Hosts are the enrolled host agents that report their list.
+type SSHRevocationReach struct {
+	ListVersion uint64 `json:"list_version"`
+	// HostsWithList counts the hosts whose list is the served one.
+	HostsWithList int `json:"hosts_with_list"`
+	// HostsWithoutList names the hosts that do not have it yet, at most 50.
+	HostsWithoutList []string `json:"hosts_without_list"`
+	// NoAgentKeepsList is true when no host agent reports a list: every host
+	// has to fetch it itself.
+	NoAgentKeepsList bool `json:"no_agent_keeps_list"`
+	// FetchCommand fetches the list on a host that does not have it.
+	FetchCommand string `json:"fetch_command,omitempty"`
 }
 
 type SSHTrustRolloutRequest struct {

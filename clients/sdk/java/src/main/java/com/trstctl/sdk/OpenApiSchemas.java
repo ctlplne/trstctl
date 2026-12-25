@@ -1235,6 +1235,7 @@ public final class OpenApiSchemas {
       "SSHKRLHost",
       "SSHKRLReset",
       "SSHKRLResetRequest",
+      "SSHRevocationReach",
       "SSHRevokeCertificateRequest",
       "SSHStatus",
       "SSHTrustFleetApproval",

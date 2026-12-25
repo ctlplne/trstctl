@@ -240,10 +240,10 @@ function ScopedOperations({ scope }: { scope: string }) {
         current?.filter((request) => request.id !== row.approval.id),
       );
       setRejectTarget(null);
-      setNotice({ kind: "success", message: `request rejected for ${row.approval.resource_name || row.approval.resource_id}` });
+      setNotice({ kind: "success", message: `request denied for ${row.approval.resource_name || row.approval.resource_id}` });
       void queryClient.invalidateQueries({ queryKey: approvalRequestsQueryKey });
     } catch (err) {
-      setError({ kind: "error", message: errorText(err, "Could not reject request") });
+      setError({ kind: "error", message: errorText(err, "Could not deny request") });
     } finally {
       setBusyKey(null);
     }
@@ -806,7 +806,7 @@ function RejectDialog({
 }) {
   const [reason, setReason] = useState("");
   const reasonRef = useRef<HTMLTextAreaElement>(null);
-  const title = `Reject ${row.approval.action} for ${row.approval.resource_name || row.approval.resource_id}`;
+  const title = `Deny ${row.approval.action} for ${row.approval.resource_name || row.approval.resource_id}`;
   const titleId = "operation-reject-heading";
   const descriptionId = "operation-reject-description";
 
@@ -831,7 +831,7 @@ function RejectDialog({
           {title}
         </h2>
         <p id={descriptionId} className="mt-1 text-sm text-muted-foreground">
-          Record why this approval request is being rejected.
+          Record why this approval request is being denied.
         </p>
       </header>
       <form className="grid gap-4 p-5" onSubmit={submit}>

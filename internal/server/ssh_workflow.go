@@ -791,7 +791,12 @@ func (s *Server) RevokeSSHCertificate(ctx context.Context, tenantID, idempotency
 	if err := sp.syncRevocations(ctx, true); err != nil {
 		return api.SSHStatus{}, sshWorkflowUnavailable("the revocation is recorded and will be listed once the event log is readable", err)
 	}
-	return s.SSHStatus(ctx, tenantID)
+	status, err := s.SSHStatus(ctx, tenantID)
+	if err != nil {
+		return api.SSHStatus{}, err
+	}
+	status.Reach = s.SSHRevocationReach(ctx, tenantID)
+	return status, nil
 }
 
 func (s *Server) RetireSSHHost(ctx context.Context, tenantID, idempotencyKey string, req api.SSHHostRetireRequest) (api.SSHHostRetirement, error) {

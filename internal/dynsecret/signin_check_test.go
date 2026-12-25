@@ -4,6 +4,7 @@ package dynsecret
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"trstctl.com/trstctl/internal/crypto/dbdsn"
 )
 
 // A258: a check's error reads as its class, and only a class where the
@@ -59,5 +62,24 @@ func TestSignInClassesCarryNoCredentialA258(t *testing.T) {
 	err = classifyPostgresSignIn(&pgconn.PgError{Code: "08006", Message: "password s3cr3t"})
 	if text := err.Error(); text != "dynsecret postgres: sign-in failed with SQLSTATE 08006" {
 		t.Fatalf("the class carries the server's message: %q", text)
+	}
+}
+
+// A target whose certificate is not trusted reads untrusted, with the closed
+// cause the leases use; a CA file the server never reads does too.
+func TestSignInHealthNamesAnUntrustedCertificate(t *testing.T) {
+	for _, err := range []error{
+		classifyPostgresSignIn(dbdsn.ErrTrust),
+		classifyNetwork(x509.UnknownAuthorityError{}),
+	} {
+		status := SignInStatusOf(err)
+		if status != SignInUntrusted || SignInCause(status) != "target_certificate_untrusted" || SignInJudged(status) {
+			t.Fatalf("status %q cause %q for %v", status, SignInCause(status), err)
+		}
+	}
+	for status, want := range map[string]string{SignInUnreachable: "target_unreachable", SignInRejected: "target_refused_sign_in", SignInError: "", SignInHealthy: ""} {
+		if got := SignInCause(status); got != want {
+			t.Errorf("cause of %s = %q, want %q", status, got, want)
+		}
 	}
 }

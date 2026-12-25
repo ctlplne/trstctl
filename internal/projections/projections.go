@@ -385,6 +385,7 @@ const (
 	EventPAMSessionActivationRequested  = "pam.session.activation_requested"
 	EventPAMSSHSigningRecoveryRequested = "pam.session.ssh_signing_recovery_requested"
 	EventPAMSSHSigningRecovered         = "pam.session.ssh_signing_recovered"
+	EventPAMSessionActivationReleased   = "pam.session.activation_released"
 	EventPAMSessionExpired              = "pam.session.expired"
 	EventPAMSessionRevocationRequested  = "pam.session.revocation_requested"
 	EventPAMSessionRevocationFailed     = "pam.session.revocation_failed"
@@ -5394,6 +5395,17 @@ type PAMSessionActivationRequested struct {
 	Approval       store.OperationApprovalUse `json:"approval"`
 }
 
+// PAMSessionActivationReleased records that an activation failed before its
+// person received any credential, and gives its approval back. Cause is one
+// of the closed target causes, never text of the target.
+type PAMSessionActivationReleased struct {
+	ID                string `json:"id"`
+	RequestID         string `json:"request_id"`
+	ActivationEventID string `json:"activation_event_id"`
+	ApprovalRequestID string `json:"approval_request_id"`
+	Cause             string `json:"cause,omitempty"`
+}
+
 // PAMSSHSigningRecovered closes an approved signing attempt for which no
 // session was recorded. The deterministic key ID revokes every possible cert
 // signed under that attempt, including a signature lost in a process crash.
@@ -6463,6 +6475,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCertificateSCTRecorded:                   {1: true},
 	EventCertificateSCTInclusion:                  {1: true},
 	EventCertificateDERRecovered:                  {1: true},
+	EventCertificatePresenceChanged:               {1: true},
 	EventCARolloverDrafted:                        {1: true},
 	EventTenantCustomRoleUpserted:                 {1: true},
 	EventTenantCustomRoleDeleted:                  {1: true},
@@ -6774,6 +6787,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMSessionActivationRequested:            {1: true},
 	EventPAMSSHSigningRecoveryRequested:           {1: true},
 	EventPAMSSHSigningRecovered:                   {1: true},
+	EventPAMSessionActivationReleased:             {1: true},
 	EventMachineSessionStarted:                    {1: true},
 	EventMachineSessionRevoked:                    {1: true},
 	EventMachineAuthMethodDisabled:                {1: true},
@@ -7135,6 +7149,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return err
 	}
 	if handled, err := p.applyCertificateSCTTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyCertificatePresenceChangedTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyCertificateDERRecoveredTx(ctx, tx, e); handled {
@@ -9003,9 +9020,6 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := p.store.ApplyDiscoveryCoverageRunTx(ctx, tx, e.TenantID, pl.ID, pl.Status, completedAt, e.Sequence); err != nil {
 			return err
 		}
-		if _, err := p.store.RetireCertificatesNoLongerFoundTx(ctx, tx, e.TenantID, pl.ID); err != nil {
-			return err
-		}
 		return p.applyDiscoveryRunDigest(ctx, tx, e.TenantID, pl.ID, completedAt)
 	case EventADCSInventoryObserved:
 		pl, err := adcsdiscovery.DecodeInventoryObservation(schemaVersionOf(e), e.Data)
@@ -10615,6 +10629,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: invalid PAM activation target type %q", pl.TargetType)
 		}
 		return nil
+	case EventPAMSessionActivationReleased:
+		var pl PAMSessionActivationReleased
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.RequestID == "" || pl.ActivationEventID == "" || pl.ApprovalRequestID == "" {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ReleaseOperationApprovalTx(ctx, tx, e.TenantID, pl.ApprovalRequestID, pl.ActivationEventID, e.Time)
 	case EventPAMSSHSigningRecoveryRequested:
 		var pl PAMSSHSigningRecoveryRequested
 		if err := decode(e, &pl); err != nil {
@@ -10749,7 +10772,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		switch pl.Status {
-		case "healthy", "rejected", "expired", "locked", "unreachable", "error", "not_supported", "lockout_risk":
+		case "healthy", "rejected", "expired", "locked", "unreachable", "untrusted", "error", "not_supported", "lockout_risk":
 		default:
 			return fmt.Errorf("projections: %s has an unknown status", e.Type)
 		}

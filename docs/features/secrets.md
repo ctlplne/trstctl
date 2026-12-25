@@ -2703,7 +2703,7 @@ makes no token-exchange egress.
 
 An operator then creates a tenant source at
 `/api/v1/secrets/syncs/workload-identity-sources` (or with
-`trstctl-cli secrets syncs workload-identities create --body-file ...`). The source
+`trstctl-cli secrets syncs workload-identities create -f ...`). The source
 binds exactly one configured AWS target to an IAM role ARN, expected OIDC issuer
 trust source, audience, subject, allowed remote-key prefixes, and a `file:` or
 `secret://` proof reference. The API stores only this configuration and honest

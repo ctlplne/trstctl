@@ -527,7 +527,8 @@ func (s *pamService) startGatewaySession(ctx context.Context, tenantID, idempote
 	agentID, address, err := s.chooseGateway(ctx, tenantID, start.agentID, start.address, needKind)
 	if err != nil {
 		start.undo()
-		return api.PAMSession{}, err
+		// Choosing a gateway only reads; nothing was handed out.
+		return api.PAMSession{}, &pamNotGranted{err: err}
 	}
 	start.agentID, start.address = agentID, address
 	session, payload := s.startedPayload(tenantID, idempotencyKey, requester, id, now, expiresAt, att, req, start.backendRef, start.sshKeyID, 0)

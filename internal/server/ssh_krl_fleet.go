@@ -139,3 +139,37 @@ func (s *Server) SSHRevocationAdoption(ctx context.Context, tenantID string, eve
 	}
 	return out, nil
 }
+
+// sshReachListLimit bounds the host names a revocation's answer carries.
+const sshReachListLimit = 50
+
+// sshKRLFetchCommand fetches the revocation list on a host; the apply step is
+// in the SSH page and its documentation.
+const sshKRLFetchCommand = `curl -fsS --cacert "$TRSTCTL_CA_FILE" "$TRSTCTL_URL/ssh/krl" -o trstctl.krl`
+
+// SSHRevocationReach says which hosts hold the revocation list that carries a
+// revocation just made. A host that reports no list, or an older one, still
+// accepts the certificate until its list arrives. When the report cannot be
+// read the answer says no agent keeps the list, the safe reading.
+func (s *Server) SSHRevocationReach(ctx context.Context, tenantID string) *api.SSHRevocationReach {
+	reach := &api.SSHRevocationReach{HostsWithoutList: []string{}, NoAgentKeepsList: true, FetchCommand: sshKRLFetchCommand}
+	fleet, err := s.SSHKRLFleet(ctx, tenantID)
+	if err != nil {
+		return reach
+	}
+	reach.ListVersion = fleet.Served.KRLVersion
+	reach.NoAgentKeepsList = len(fleet.Hosts) == 0
+	for _, host := range fleet.Hosts {
+		switch {
+		case host.State == api.SSHKRLHostCurrent:
+			reach.HostsWithList++
+		case len(reach.HostsWithoutList) < sshReachListLimit:
+			name := host.Agent
+			if name == "" {
+				name = host.AgentID
+			}
+			reach.HostsWithoutList = append(reach.HostsWithoutList, name)
+		}
+	}
+	return reach
+}

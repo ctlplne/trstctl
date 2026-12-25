@@ -1095,10 +1095,10 @@ describe("operational console surface", () => {
     const user = userEvent.setup();
     renderAt("/operations");
 
-    const opener = await screen.findByRole("button", { name: "Reject issue for requested-svc" });
+    const opener = await screen.findByRole("button", { name: "Deny issue for requested-svc" });
     await user.click(opener);
 
-    const dialog = await screen.findByRole("dialog", { name: "Reject issue for requested-svc" });
+    const dialog = await screen.findByRole("dialog", { name: "Deny issue for requested-svc" });
     const reason = within(dialog).getByLabelText("Reason");
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
 
@@ -1111,7 +1111,7 @@ describe("operational console surface", () => {
     expect(reason).toHaveFocus();
 
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Reject issue for requested-svc" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Deny issue for requested-svc" })).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
   });
 
@@ -1138,14 +1138,14 @@ describe("operational console surface", () => {
     const user = userEvent.setup();
     renderAt("/operations");
 
-    await user.click(await screen.findByRole("button", { name: "Reject rotate for payments/api-key" }));
-    const dialog = await screen.findByRole("dialog", { name: "Reject rotate for payments/api-key" });
+    await user.click(await screen.findByRole("button", { name: "Deny rotate for payments/api-key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deny rotate for payments/api-key" });
     await user.type(within(dialog).getByLabelText("Reason"), "unsafe rollout window");
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
 
     await waitFor(() => expect(apiMock.denyApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:request", "unsafe rollout window"));
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
-    expect(await screen.findByRole("status")).toHaveTextContent("request rejected for payments/api-key");
+    expect(await screen.findByRole("status")).toHaveTextContent("request denied for payments/api-key");
   });
 
   it("routes to graph inventory and runs blast-radius analysis", async () => {

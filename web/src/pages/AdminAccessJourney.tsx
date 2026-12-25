@@ -1,5 +1,6 @@
 import { SecretValue } from "@/components/SecretValue";
 import { DesktopReplay } from "@/components/access/DesktopReplay";
+import { sshReachMessage } from "@/lib/sshReach";
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The four named overflow evidence regions must accept keyboard focus so users can scroll them; Route 040 axe tests enforce the resulting behavior. */
 import { OpenTerminals } from "@/components/access/OpenTerminals";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
@@ -655,17 +656,16 @@ function AccessWorkspace() {
       offboardKey.finish();
       await loadOverview();
       if (sessionDetailsLoaded) await loadSessionDetails(true);
-      setNotice(
-        t("admin.access.offboardedNotice", {
-          subject: result.member.subject,
-          count: result.revoked_token_count,
-          sessions: result.ended.pam_sessions,
-          certificates: result.ended.ssh_certificates,
-          requests: result.ended.approval_requests,
-          responders: result.ended.emergency_responders,
-          projects: result.ended.secret_projects,
-        }),
-      );
+      const ended = t("admin.access.offboardedNotice", {
+        subject: result.member.subject,
+        count: result.revoked_token_count,
+        sessions: result.ended.pam_sessions,
+        certificates: result.ended.ssh_certificates,
+        requests: result.ended.approval_requests,
+        responders: result.ended.emergency_responders,
+        projects: result.ended.secret_projects,
+      });
+      setNotice(result.ended.ssh_reach ? `${ended} ${sshReachMessage(result.ended.ssh_reach)}` : ended);
       setOffboardSubject("");
       setOffboardReason("");
       setOffboardConfirmed(false);
@@ -1641,13 +1641,13 @@ function AccessWorkspace() {
               </FormField>
               <FormField
                 label={translateNow("source.scopes.0d5644ff52")}
-                hint={
+                hint={`${t("admin.access.keyScopesSeparate")} ${
                   heldScopes?.includes("*")
                     ? t("admin.access.keyScopesAny")
                     : heldScopes
                       ? t("admin.access.keyScopesHeld", { scopes: heldScopes.join(", ") })
-                      : undefined
-                }
+                      : ""
+                }`.trim()}
               >
                 <Input value={tokenScopes} onChange={(event) => setTokenScopes(event.target.value)} required />
               </FormField>
@@ -2591,7 +2591,7 @@ function JSONBlock({ value }: { value: unknown }) {
 
 function csvList(value: string): string[] {
   return value
-    .split(",")
+    .split(/[\s,]+/)
     .map((item) => item.trim())
     .filter(Boolean);
 }

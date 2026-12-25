@@ -921,7 +921,7 @@ submission would perform. Preview itself appends no event, writes no projection,
 creates no idempotency record, and contacts no CA. The console fails closed: it
 enables submission only while a green preview still matches every reviewed field.
 Operators and automation can ask the same question with
-`trstctl-cli issuance-requests preview --body request.json`.
+`trstctl-cli issuance-requests preview -f request.json`.
 
 Once the exact approved issuance has a recorded certificate, the signing worker
 marks the request fulfilled without requiring the requester to keep a browser

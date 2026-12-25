@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,5 +96,83 @@ func TestCheckConfigDynamicSourcePreflight(t *testing.T) {
 	}
 	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
 		t.Fatal("preflight created a file")
+	}
+}
+
+// The rules are those by which the server picks the CA of a database: what it can use
+// passes, and what it never uses is refused before the restart.
+func TestCheckConfigRefusesAConnectionStringTheServerCannotUse(t *testing.T) {
+	dir := t.TempDir()
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	const base = "postgres://admin:pw-value@127.0.0.1:5432/orders"
+	for _, tc := range []struct {
+		name, dsn, tlsCARef, root, want string
+	}{
+		{name: "a CA file that is read from nowhere", dsn: base + "?sslmode=verify-full&sslrootcert=/etc/db/ca.pem", want: "tls_ca_ref"},
+		{name: "a CA file beside tls_ca_ref", dsn: base + "?sslmode=verify-full&sslrootcert=/etc/db/ca.pem", tlsCARef: "file:/etc/db/ca.pem", want: "as well"},
+		{name: "the system's CAs beside tls_ca_ref", dsn: base + "?sslmode=verify-full&sslrootcert=system", tlsCARef: "file:/etc/db/ca.pem", want: "not both"},
+		{name: "a CA file outside its folder", dsn: base + "?sslmode=verify-full&sslrootcert=/etc/other/ca.pem", root: "/etc/db", want: "database_ca_file_root"},
+		{name: "a CA file in its folder", dsn: base + "?sslmode=verify-full&sslrootcert=/etc/db/ca.pem", root: "/etc/db"},
+		{name: "the system's CAs", dsn: base + "?sslmode=verify-full&sslrootcert=system"},
+		{name: "a setting that is never accepted", dsn: base + "?options=-c%20role=x", want: "does not accept"},
+		{name: "a plain connection", dsn: base + "?sslmode=require"},
+		{name: "a file that ends with a line break", dsn: base + "?sslmode=require\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, "dsn")
+			_ = os.Remove(path)
+			if err := secretfile.Create(path, []byte(tc.dsn)); err != nil {
+				t.Fatal(err)
+			}
+			var problems []string
+			checkDatabaseConnectionString(config.DynamicSecretProviderConfig{Type: "postgresql", ID: "orders", AdminDSNRef: "file:" + path,
+				TLSCARef: tc.tlsCARef, DatabaseCAFileRoot: tc.root},
+				func(field, reason string) { problems = append(problems, field+": "+reason) })
+			got := strings.Join(problems, "; ")
+			if tc.want == "" && got != "" {
+				t.Fatalf("refused a connection string that the server uses: %s", got)
+			}
+			if tc.want != "" && !strings.Contains(got, tc.want) {
+				t.Fatalf("got %q, want a refusal that names %q", got, tc.want)
+			}
+			if strings.Contains(got, "pw-value") {
+				t.Fatal("the refusal repeats the password")
+			}
+		})
+	}
+}
+
+// A host without an address is said and not refused: the database may start later.
+func TestCheckConfigNamesADatabaseHostWithoutAnAddress(t *testing.T) {
+	dir := t.TempDir()
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	source := func(id, dsn string) config.DynamicSecretProviderConfig {
+		path := filepath.Join(dir, id)
+		if err := secretfile.Create(path, []byte(dsn)); err != nil {
+			t.Fatal(err)
+		}
+		return config.DynamicSecretProviderConfig{Type: "postgresql", ID: id, AdminDSNRef: "file:" + path}
+	}
+	sources := []config.DynamicSecretProviderConfig{
+		source("orders", "postgres://admin:pw-value@ordrs-db:5432/orders"),
+		source("billing", "postgres://admin:pw-value@billing-db:5432/billing"),
+		source("local", "postgres://admin:pw-value@127.0.0.1:5432/local"),
+		source("slow", "postgres://admin:pw-value@slow-dns:5432/slow"),
+	}
+	notices := databaseHostNotices(t.Context(), sources, func(_ context.Context, host string) ([]string, error) {
+		switch host {
+		case "ordrs-db":
+			return nil, &net.DNSError{Name: host, IsNotFound: true}
+		case "slow-dns":
+			return nil, &net.DNSError{Name: host, IsTimeout: true}
+		}
+		return []string{"192.0.2.1"}, nil
+	})
+	if len(notices) != 1 || !strings.Contains(notices[0], `"ordrs-db" of source "orders"`) || strings.Contains(notices[0], "pw-value") {
+		t.Fatalf("notices = %q", notices)
 	}
 }

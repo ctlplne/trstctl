@@ -147,7 +147,7 @@ describe("single-operator approval in the approvals inbox", () => {
     expect(review.getByText(/request a new rotation preview/i)).toBeVisible();
     expect(review.queryByText(fingerprint)).toBeNull();
     expect(review.getByRole("button", { name: "Approve request" })).toBeDisabled();
-    expect(review.getByRole("button", { name: "Reject request" })).toBeEnabled();
+    expect(review.getByRole("button", { name: "Deny request" })).toBeEnabled();
     expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
   });
 
@@ -356,7 +356,7 @@ describe("single-operator approval in the approvals inbox", () => {
     const dialog = screen.getByRole("dialog", { name: "Review request" });
     expect(within(dialog).getByRole("heading", { name: /workload\.example\.test/i })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
-    for (const name of ["Approve request", "Reject request"]) {
+    for (const name of ["Approve request", "Deny request"]) {
       expect(within(dialog).getByRole("button", { name })).toHaveAccessibleDescription(/separate confirmation/i);
     }
     await user.click(within(dialog).getByRole("button", { name: "Approve as the only operator" }));

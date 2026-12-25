@@ -177,6 +177,7 @@ const healthKey: Record<HealthStatus, MessageKey> = {
   expired: "admin.access.health.expired",
   locked: "admin.access.health.locked",
   unreachable: "admin.access.health.unreachable",
+  untrusted: "admin.access.health.untrusted",
   error: "admin.access.health.error",
   not_supported: "admin.access.health.notSupported",
   lockout_risk: "admin.access.health.lockoutRisk",
@@ -451,6 +452,9 @@ export function PAMTargetsPanel({
                         <span className="block text-muted-foreground">
                           {t("admin.access.health.checkedAt", { at: formatDateTime(target.health.checked_at, policy) })}
                         </span>
+                        {target.health.status === "untrusted" ? (
+                          <span className="block text-muted-foreground">{t("admin.access.health.untrustedHelp")}</span>
+                        ) : null}
                         {target.health.status === "lockout_risk" ? (
                           <span className="block text-muted-foreground">{t("admin.access.health.lockoutRiskHelp")}</span>
                         ) : null}

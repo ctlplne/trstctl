@@ -241,6 +241,16 @@ func (l *durableDynamicSecretLifecycle) issueWithPlan(ctx context.Context, provi
 	return lease, material, waitErr
 }
 
+// dynamicIssueFailure is a provider's definite failure to create a lease's
+// credential: none exists. class is the closed delivery class the failure
+// was recorded with, never text of the target.
+type dynamicIssueFailure struct {
+	message string
+	class   string
+}
+
+func (e *dynamicIssueFailure) Error() string { return e.message }
+
 func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, leaseID string) (result dynsecret.Lease, material []byte, resultErr error) {
 	waitCtx, cancel := context.WithTimeout(ctx, dynamicSecretIssueWaitLimit)
 	defer cancel()
@@ -268,7 +278,8 @@ func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, lease
 			credential, openErr := l.openCredential(waitCtx, record)
 			return dynamicLeaseFromStore(record), credential, openErr
 		case store.DynamicSecretLeaseFailed:
-			return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: provider issuance failed: %s", record.LastError)
+			return dynsecret.Lease{}, nil, &dynamicIssueFailure{
+				message: fmt.Sprintf("dynsecret: provider issuance failed: %s", record.LastError), class: record.LastError}
 		case store.DynamicSecretLeaseRevoked:
 			return dynamicLeaseFromStore(record), nil, fmt.Errorf("%w %q", dynsecret.ErrLeaseNotActive, record.ID)
 		case store.DynamicSecretLeasePending:
@@ -281,7 +292,7 @@ func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, lease
 				if outboxRecord.LastError != "" {
 					message = outboxRecord.LastError
 				}
-				return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: %s", message)
+				return dynsecret.Lease{}, nil, &dynamicIssueFailure{message: "dynsecret: " + message, class: outboxRecord.LastError}
 			}
 		default:
 			return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: unsupported projected lease state %q", record.State)

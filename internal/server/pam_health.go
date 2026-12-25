@@ -421,7 +421,7 @@ func (s *pamService) CheckPAMAccountHealth(ctx context.Context, tenantID, target
 // healthView is a target's recorded credential health for reads.
 func healthView(h store.PAMAccountHealth) *api.PAMAccountHealth {
 	return &api.PAMAccountHealth{Status: h.Status, Attempts: h.Attempts, CheckedAt: h.CheckedAt.UTC(), FailingSince: h.FailingSince,
-		NotRetried: dynsecret.SignInJudged(h.Status)}
+		NotRetried: dynsecret.SignInJudged(h.Status), Cause: dynsecret.SignInCause(h.Status)}
 }
 
 // providerCredentialRefs are every reference to a credential a provider's

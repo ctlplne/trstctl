@@ -261,7 +261,7 @@ describe("dedicated approvals inbox", () => {
     const queue = screen.getByRole("region", { name: "Certificate rule changes waiting for review" });
     await user.click(within(queue).getByRole("button", { name: "Review request" }));
     const dialog = screen.getByRole("dialog", { name: "Review request" });
-    expect(within(dialog).getByText(/A different person must approve or reject it/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/A different person must approve or deny it/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
     expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
   });
@@ -580,7 +580,7 @@ describe("dedicated approvals inbox", () => {
     await user.click(review);
     const dialog = await screen.findByRole("dialog", { name: "Review request" });
     expect(dialog).toHaveTextContent(intake.id);
-    for (const name of ["Approve request", "Reject request"]) {
+    for (const name of ["Approve request", "Deny request"]) {
       const decision = within(dialog).getByRole("button", { name });
       expect(decision).toBeDisabled();
       expect(decision).toHaveAccessibleDescription(/certs:issue/i);
@@ -605,7 +605,7 @@ describe("dedicated approvals inbox", () => {
     expect(dialog).toHaveTextContent("This certificate rule is no longer active");
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toHaveAccessibleDescription(/no longer active/i);
-    expect(within(dialog).getByRole("button", { name: "Reject request" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Deny request" })).toBeEnabled();
   });
 
   it("uses the signing record for the policy limit and CSR even when the request list contains a lookalike", async () => {
@@ -724,15 +724,15 @@ describe("dedicated approvals inbox", () => {
 
     await user.click(await screen.findByRole("button", { name: "Review request" }));
     const dialog = screen.getByRole("dialog", { name: "Review request" });
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
-    const reason = within(dialog).getByRole("textbox", { name: "Why is this request being rejected?" });
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
+    const reason = within(dialog).getByRole("textbox", { name: "Why is this request being denied?" });
     await user.type(reason, "The requested host is outside the approved deployment scope.");
-    await user.click(within(dialog).getByRole("button", { name: "Record rejection" }));
+    await user.click(within(dialog).getByRole("button", { name: "Record denial" }));
 
     await waitFor(() =>
       expect(apiMock.denyIssuanceRequest).toHaveBeenCalledWith("issuance-request-jit-deny", "The requested host is outside the approved deployment scope."),
     );
-    expect(await screen.findByRole("status")).toHaveTextContent(/issue request rejected/i);
+    expect(await screen.findByRole("status")).toHaveTextContent(/issue request denied/i);
   });
 
   it("AUD-77 does not invent approval rows from issued or deployed identities", async () => {
@@ -921,9 +921,9 @@ describe("dedicated approvals inbox", () => {
     expect(dialog).toHaveClass("max-h-[calc(100dvh-2rem)]", "overflow-y-auto", "overscroll-contain");
     expect(within(dialog).getByText(/credential values and private keys never enter this review/i)).toBeInTheDocument();
     expect(dialog.textContent).not.toMatch(/BEGIN .* PRIVATE KEY|raw token/i);
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Why is this request being rejected?" }), "Evidence does not justify the outage");
-    await user.click(within(dialog).getByRole("button", { name: "Record rejection" }));
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Why is this request being denied?" }), "Evidence does not justify the outage");
+    await user.click(within(dialog).getByRole("button", { name: "Record denial" }));
 
     await waitFor(() =>
       expect(apiMock.denyApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c", "Evidence does not justify the outage"),
@@ -1073,7 +1073,7 @@ describe("dedicated approvals inbox", () => {
     const dialog = screen.getByRole("dialog", { name: "Review request" });
     const approve = within(dialog).getByRole("button", { name: "Approve request" });
     expect(approve).toBeDisabled();
-    expect(approve).toHaveAccessibleDescription(/different person must approve or reject/i);
+    expect(approve).toHaveAccessibleDescription(/different person must approve or deny/i);
     expect(within(dialog).getByText(/audit record proves an independent review/i)).toBeInTheDocument();
   });
 

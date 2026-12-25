@@ -5409,7 +5409,7 @@ secret_integrations:
 ```
 
 Create the tenant-scoped source through the console or
-`trstctl-cli secrets syncs workload-identities create --body-file source.json`.
+`trstctl-cli secrets syncs workload-identities create -f source.json`.
 For Azure, the request sets `provider: "azure"`, `azure_tenant_id`, the Entra
 application `client_id`, and an allowed Key Vault `target_scope` such as
 `https://vault.azure.net/.default`. It also binds the exact OIDC `audience` and

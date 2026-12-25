@@ -96,6 +96,10 @@ type MemberAccessEnded struct {
 	ApprovalRequests    int `json:"approval_requests"`
 	EmergencyResponders int `json:"emergency_responders"`
 	SecretProjects      int `json:"secret_projects"`
+	// SSHReach says which hosts already refuse the person's SSH certificates:
+	// only those that hold the revocation list that names them. Set when the
+	// call ended any.
+	SSHReach *SSHRevocationReach `json:"ssh_reach,omitempty"`
 }
 
 // MemberAccessEnder ends the access an offboarded person holds outside the

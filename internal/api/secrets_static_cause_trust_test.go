@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"trstctl.com/trstctl/internal/crypto/dbdsn"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -52,4 +53,14 @@ func asClassified(err error, target *interface{ SafeDeliveryClass() string }) bo
 		err = u.Unwrap()
 	}
 	return false
+}
+
+// A connection string whose CA file the server does not read is refused with
+// the trust error; the delivery names it as an untrusted certificate, not as a
+// failure with no reason.
+func TestStaticRotationCauseNamesAMissingCAFile(t *testing.T) {
+	err := fmt.Errorf("sign in: %w", dbdsn.ErrTrust)
+	if got := staticRotationClassOf(err); got != store.StaticRotationClassUntrusted {
+		t.Fatalf("class = %q, want the untrusted certificate class", got)
+	}
 }

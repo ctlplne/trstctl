@@ -648,6 +648,43 @@ preface and ticket. Excess sockets close immediately; temporary listener errors
 are retried. Missing and mismatched session tickets receive the same paced
 response. Refusal logging is capped at five lines per second.
 
+#### Set up a gateway in the right order
+
+A target names its gateway by the agent's ID, and the agent asks for its serving
+certificate only for the address of a target. So the agent starts first and the target
+comes second; the agent waits for it.
+
+1. Enroll the agent, grant it the gateway role (`trstctl-cli agents roles grant`) and
+   start it with `--access-gateway-listen` and `--access-gateway-hosts`. With no target yet
+   it says on one line that no target is bound to it, serves nothing, and asks again every
+   15 seconds.
+2. Read the agent's ID: **Agents** in the console shows it in the agent's row, and
+   `trstctl-cli agents list` prints it as `id`.
+3. Register the target with that ID as `gateway_agent_id` and the address clients use as
+   `gateway_address`. The agent begins to serve within 15 seconds, with no restart.
+
+Recording gateway sessions needs an object store: the control plane keeps each sealed
+recording there. For a local trial, start the pinned
+LocalStack image, create a bucket and point trstctl at it:
+
+```bash
+docker run --detach --name trstctl-recordings -p 127.0.0.1:4566:4566 -e SERVICES=s3 \
+  localstack/localstack:3.8.1@sha256:b279c01f4cfb8f985a482e4014cabc1e2697b9d7a6c8c8db2e40f4d9f93687c7
+aws --endpoint-url http://127.0.0.1:4566 s3 mb s3://trstctl-recordings
+```
+
+```json
+"object_store": {
+  "endpoint": "http://127.0.0.1:4566", "bucket": "trstctl-recordings", "path_style": true,
+  "allow_insecure_loopback": true, "access_key_id": "test",
+  "secret_access_key_file": "/etc/trstctl/object-store-secret"
+},
+"audit": { "archive_object_store": true }
+```
+
+The file holds LocalStack's own placeholder secret, `test`. In production use a private
+object store with TLS and real credentials; LocalStack keeps nothing across restarts.
+
 Connect a stock client through the CLI:
 
 ```bash
@@ -973,7 +1010,11 @@ and it must be bound to a gateway). Its sessions sign in as that account through
 the requester never sees the credential. Schedule the secret's rotation as for any static
 secret (`POST /api/v1/secrets/rotation-schedules` with the target's provider and the secret);
 sessions opened after a rotation sign in with the new credential, and the old one stops
-working.
+working. Store the secret in the form the rotation writes (a connection URL for PostgreSQL
+unless `admin_dsn_ref` holds keywords). A bare password makes the first rotation preview stop
+at a value-form change; accept it with `"accept_value_form_change": true` in the preview, run
+or schedule body once every consumer can read the new form (see
+[secrets](secrets.md)).
 
 When someone needs the vaulted credential itself, check it out. The request names the
 target, a reason and how long the credential may live; reviewers other than the requester

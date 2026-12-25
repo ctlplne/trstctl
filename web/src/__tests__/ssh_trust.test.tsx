@@ -177,6 +177,7 @@ describe("SSH trust served workflow surface", () => {
       krl_version: 8,
       revoked_count: 3,
       attestors: ["k8s_sat"],
+      revocation_reach: { list_version: 8, hosts_with_list: 1, hosts_without_list: ["web-7"], no_agent_keeps_list: false },
     });
     apiMock.retireSSHHost.mockResolvedValue({
       id: "evt-retire",
@@ -733,6 +734,9 @@ describe("SSH trust served workflow surface", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Revocation entries: 3 · Proof methods: 1")).toBeInTheDocument();
+    expect(
+      screen.getByText("Ended here. 1 host has the new revocation list. A host without it still accepts the certificate; these do not have it yet: web-7."),
+    ).toBeInTheDocument();
   });
 
   it.each(["key_id", "both"])("makes %s revocation scope explicit and omits unselected fields", async (scope) => {

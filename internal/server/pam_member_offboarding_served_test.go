@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,10 +85,18 @@ func TestServedMemberOffboardEndsEveryWayIn(t *testing.T) {
 			SSHCertificates     int `json:"ssh_certificates"`
 			ApprovalRequests    int `json:"approval_requests"`
 			EmergencyResponders int `json:"emergency_responders"`
+			SSHReach            *struct {
+				NoAgentKeepsList bool   `json:"no_agent_keeps_list"`
+				FetchCommand     string `json:"fetch_command"`
+			} `json:"ssh_reach"`
 		} `json:"ended"`
 	}
 	if code != http.StatusOK || json.Unmarshal(body, &out) != nil {
 		t.Fatalf("offboard = %d %s", code, body)
+	}
+	// No host agent reports a list here, so the answer says every host must fetch it.
+	if out.Ended.SSHReach == nil || !out.Ended.SSHReach.NoAgentKeepsList || !strings.Contains(out.Ended.SSHReach.FetchCommand, "/ssh/krl") {
+		t.Fatalf("offboarding did not say which hosts hold the revocation list: %s", body)
 	}
 	if out.Ended.PAMSessions != 1 || out.Ended.SSHCertificates != 1 || out.Ended.ApprovalRequests != 1 || out.Ended.EmergencyResponders != 1 {
 		t.Fatalf("offboard ended %+v, want one session, certificates, one request and one responder: %s", out.Ended, body)

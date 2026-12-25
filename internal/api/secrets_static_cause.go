@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/dbdsn"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -55,7 +56,7 @@ func staticRotationClassOf(err error) string {
 		}
 		return ""
 	}
-	if crypto.IsCertificateTrustFailure(err) {
+	if crypto.IsCertificateTrustFailure(err) || errors.Is(err, dbdsn.ErrTrust) {
 		return store.StaticRotationClassUntrusted
 	}
 	var connectErr *pgconn.ConnectError

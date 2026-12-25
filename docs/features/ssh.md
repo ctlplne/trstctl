@@ -217,7 +217,7 @@ and it reports, for each configuration, the fingerprints of the CAs in its
 `TrustedUserCAKeys` file, its `RevokedKeys` list (KRL version and digest, a plain key
 list, or a missing file), each `HostCertificate` it presents with the signing CA, key
 ID, principals and validity (the CA signature is verified on the host), and
-`AuthorizedKeysFile`. `GET /api/v1/ssh/fleet` (`trstctl ssh fleet`) judges every
+`AuthorizedKeysFile`. `GET /api/v1/ssh/fleet` (`trstctl-cli ssh fleet`) judges every
 reporting host under `host_trust`, and **SSH access** shows it as **Hosts under this
 SSH CA**:
 
@@ -260,7 +260,7 @@ keys.
 
 Review the exact request first with
 `POST /api/v1/ssh/attested-user-certs/preview` or
-`trstctl ssh preview-attested-user`. The preview reads tenant trust, validates and
+`trstctl-cli ssh preview-attested-user`. The preview reads tenant trust, validates and
 normalizes the public key, authenticated issuer, principals, lifetime, source addresses, and
 forced command, then returns proof and key fingerprints, the isolated-signer action,
 and recovery instructions. It performs no proof verification, write, external call,
@@ -439,27 +439,19 @@ A user certificate is then issued with an attestation-bound principal and a shor
 against the trusted CA without any stored key.
 
 ```sh
-trstctl ssh status
-trstctl ssh preview \
-  --type host \
-  --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-  --key-id edge-1.internal \
-  --principals edge-1.internal,edge-1 \
-  --ttl-seconds 86400
-trstctl ssh issue \
-  --type host \
-  --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-  --key-id edge-1.internal \
-  --principals edge-1.internal,edge-1 \
-  --ttl-seconds 86400
-trstctl ssh trust-rollout \
-  --hosts edge-1.internal \
-  --ca-fingerprint SHA256:... \
-  --reload-cmd 'systemctl reload sshd' \
-  --health-cmd 'ssh -o BatchMode=yes localhost true' \
-  --rollback-plan 'restore backup, reload sshd' \
-  --status health_passed \
-  --confirm
+trstctl-cli ssh status
+cat > host-cert.json <<JSON
+{"certificate_type": "host", "public_key": "$(cat /etc/ssh/ssh_host_ed25519_key.pub)",
+ "key_id": "edge-1.internal", "principals": ["edge-1.internal", "edge-1"], "ttl_seconds": 86400}
+JSON
+trstctl-cli ssh preview -f host-cert.json
+trstctl-cli ssh issue -f host-cert.json
+cat > trust-rollout.json <<'JSON'
+{"target_hosts": ["edge-1.internal"], "candidate_ca_fingerprint": "SHA256:...",
+ "reload_command": "systemctl reload sshd", "health_command": "ssh -o BatchMode=yes localhost true",
+ "rollback_plan": "restore backup, reload sshd", "status": "health_passed", "confirmed": true}
+JSON
+trstctl-cli ssh trust-rollout -f trust-rollout.json
 umask 077
 python3 - <<'PY'
 import base64, json, pathlib
@@ -477,10 +469,12 @@ request = {
 with pathlib.Path('ssh-attested-user.json').open('x') as out:
     json.dump(request, out)
 PY
-trstctl ssh preview-attested-user -f ssh-attested-user.json
-trstctl ssh issue-attested-user -f ssh-attested-user.json
-trstctl ssh revoke --serial 42 --reason 'revoked'
-trstctl ssh retire-host --host edge-1.internal --reason 'replaced'
+trstctl-cli ssh preview-attested-user -f ssh-attested-user.json
+trstctl-cli ssh issue-attested-user -f ssh-attested-user.json
+echo '{"serial": 42, "reason": "revoked"}' > revoke.json
+trstctl-cli ssh revoke -f revoke.json --force
+echo '{"host": "edge-1.internal", "reason": "replaced"}' > retire-host.json
+trstctl-cli ssh retire-host -f retire-host.json
 ```
 
 Run the attested example where the projected token and requester key are
@@ -671,7 +665,7 @@ usermod -p '*' probe
   `GET /api/v1/ssh/krl/adoptions`, `GET /api/v1/ssh/krl/adoptions/{id}`,
   `POST /api/v1/ssh/krl/adoptions/{id}/reset`, `GET /ssh/krl/resets` (public),
   `GET /api/v1/ssh/krl/receipts`, `POST /api/v1/ssh/hosts/retire`;
-  `trstctl ssh preview|issue|status|trust-rollout|preview-attested-user|issue-attested-user|revoke|krl adopt|krl adoptions|krl adoption|krl reset|krl receipts|retire-host`.
+  `trstctl-cli ssh preview|issue|status|trust-rollout|preview-attested-user|issue-attested-user|revoke|krl adopt|krl adoptions|krl adoption|krl reset|krl receipts|retire-host`.
 - **Agent config:** `SSHDConfigPath`, `TrustedUserCAKeysPath`,
   `AllowUnconfirmedRemoval` (default false).
 - **Attested issuance:** `AttestedUserCertIssuer.Issue` (method+payload → cert).

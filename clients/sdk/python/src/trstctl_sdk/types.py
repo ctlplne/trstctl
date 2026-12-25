@@ -17477,6 +17477,18 @@ SSHKRLResetRequest = TypedDict(
     total=False,
 )
 
+SSHRevocationReach = TypedDict(
+    'SSHRevocationReach',
+    {
+        'fetch_command': str,
+        'hosts_with_list': int,
+        'hosts_without_list': list[str],
+        'list_version': int,
+        'no_agent_keeps_list': bool,
+    },
+    total=False,
+)
+
 SSHRevokeCertificateRequest = TypedDict(
     'SSHRevokeCertificateRequest',
     {
@@ -17494,6 +17506,7 @@ SSHStatus = TypedDict(
         'authority_key': str,
         'host_principals_configured': bool,
         'krl_version': int,
+        'revocation_reach': dict[str, Any],
         'revoked_count': int,
         'served': bool,
         'tenant_id': str,

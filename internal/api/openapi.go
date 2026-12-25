@@ -5233,6 +5233,7 @@ func componentSchemas() map[string]*Schema {
 		"ended": object(map[string]*Schema{
 			"pam_sessions":         {Type: "integer", Description: "Open privileged sessions this call ended."},
 			"ssh_certificates":     {Type: "integer", Description: "Unexpired SSH user certificates this call added to the key revocation list."},
+			"ssh_reach":            ref("SSHRevocationReach"),
 			"approval_requests":    {Type: "integer", Description: "Waiting or approved-but-unused requests this call withdrew."},
 			"emergency_responders": {Type: "integer", Description: "Emergency responder entries this call removed."},
 			"secret_projects":      {Type: "integer", Description: "Memberships of secrets projects this call ended."},
@@ -6164,7 +6165,15 @@ func componentSchemas() map[string]*Schema {
 		"krl_version":                {Type: "integer"},
 		"revoked_count":              {Type: "integer"},
 		"attestors":                  {Type: "array", Items: str()},
+		"revocation_reach":           ref("SSHRevocationReach"),
 	}, "served", "tenant_id", "krl_version", "revoked_count")
+	sshRevocationReach := object(map[string]*Schema{
+		"list_version":        {Type: "integer", Description: "The revocation list version that carries the revocation."},
+		"hosts_with_list":     {Type: "integer", Description: "Hosts whose list is the served one: they refuse the certificate."},
+		"hosts_without_list":  {Type: "array", Items: str(), Description: "Hosts that do not have the list yet, at most 50: each still accepts the certificate until it has it."},
+		"no_agent_keeps_list": {Type: "boolean", Description: "No host agent reports a list, so every host must fetch it itself."},
+		"fetch_command":       str(),
+	}, "list_version", "hosts_with_list", "hosts_without_list", "no_agent_keeps_list")
 	sshTrustRolloutReq := object(map[string]*Schema{
 		"source_id":                uuid(),
 		"target_hosts":             {Type: "array", Items: str()},
@@ -6559,12 +6568,13 @@ func componentSchemas() map[string]*Schema {
 		"owner_id":             {Type: "string", Format: "uuid", Description: "the brokered account's accountable owner (A276): the ownership assignment of its inventory record pam-account/<target_type>/<id>"},
 		"web":                  ref("PAMWebConsoleRoute"),
 		"health": object(map[string]*Schema{
-			"status": {Type: "string", Enum: []string{"healthy", "rejected", "expired", "locked", "unreachable", "error", "not_supported", "lockout_risk"},
+			"status": {Type: "string", Enum: []string{"healthy", "rejected", "expired", "locked", "unreachable", "untrusted", "error", "not_supported", "lockout_risk"},
 				Description: "the last read-only sign-in check of the credential the target's provider holds (A258). lockout_risk (A258-L1): a vaulted Active Directory account's failed sign-ins are one short of its lockout threshold, so the check signed in with nothing"},
 			"attempts":      {Type: "integer", Description: "sign-ins the check took (more than one only when no sign-in exchange took place)"},
 			"checked_at":    timestamp(),
 			"failing_since": timestamp(),
 			"not_retried":   {Type: "boolean", Description: "the server judged and refused the credential: it is not tried again until it changes or an operator checks it now"},
+			"cause":         {Type: "string", Enum: []string{"target_unreachable", "target_certificate_untrusted", "target_refused_sign_in"}, Description: "where a failed check stopped, in the words a failed lease uses"},
 		}, "status", "attempts", "checked_at", "not_retried"),
 	}, "id", "target_type", "enabled", "source")
 	pamActivationReq := object(map[string]*Schema{
@@ -10040,6 +10050,7 @@ func componentSchemas() map[string]*Schema {
 		"SecretSyncWorkloadIdentitySource":         secretSyncWorkloadIdentitySource,
 		"SecretSyncWorkloadIdentitySourceList":     list("SecretSyncWorkloadIdentitySource"),
 		"SSHStatus":                                sshStatus,
+		"SSHRevocationReach":                       sshRevocationReach,
 		"SSHTrustRolloutRequest":                   sshTrustRolloutReq,
 		"SSHTrustRollout":                          sshTrustRollout,
 		"SSHCertificateRequest":                    sshCertificateReq,

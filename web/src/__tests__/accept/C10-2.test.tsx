@@ -154,10 +154,10 @@ describe("C10-2 operations queue", () => {
     await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("019fec49-6641-7131-ae7f-17f7ea4b5e0e", "sha256:jit-db"));
     expect(await screen.findByRole("status")).toHaveTextContent("issue approval recorded for jit-db");
 
-    await user.click(within(approvalRow).getByRole("button", { name: "Reject issue for jit-db" }));
-    const dialog = await screen.findByRole("dialog", { name: "Reject issue for jit-db" });
+    await user.click(within(approvalRow).getByRole("button", { name: "Deny issue for jit-db" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deny issue for jit-db" });
     await user.type(within(dialog).getByLabelText("Reason"), "missing CAB approval");
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
     await waitFor(() =>
       expect(apiMock.denyApprovalRequest).toHaveBeenCalledWith("019fec49-6641-7131-ae7f-17f7ea4b5e0e", "sha256:jit-db", "missing CAB approval"),
     );
