@@ -1216,7 +1216,7 @@ func runFullRestore(
 		return result, fmt.Errorf("open store for postgres state restore: %w", err)
 	}
 	defer st.Close()
-	f, err := os.Open(filepath.Join(stagedFiles, postgresStateFile)) // #nosec G304 -- verified private restore stage (CWE-22)
+	f, err := os.Open(filepath.Join(stagedFiles, postgresStateFile)) // #nosec G304 G703 -- a fixed name inside the private restore stage that this call made (CWE-22)
 	if err != nil {
 		return result, fmt.Errorf("open postgres state backup: %w", err)
 	}

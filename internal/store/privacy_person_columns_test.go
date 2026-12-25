@@ -168,7 +168,7 @@ func TestOwnersWithUnansweredRolesContinueAfterTheLastRecordAndSkipUnaskablePeop
 			t.Fatal(err)
 		}
 		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-			return s.ApplyOwnerRoleAskedTx(ctx, tx, tenantA, owner.ID, "owner", privacy.SubjectRef(tenantA, person), "", asked, false, uint64(i+1))
+			return s.ApplyOwnerRoleAskedTx(ctx, tx, tenantA, owner.ID, "owner", privacy.SubjectRef(tenantA, person), "", asked, false, uint64(i+1)) // #nosec G115 -- a loop index from 0 to 4 (CWE-190)
 		}); err != nil {
 			t.Fatal(err)
 		}

@@ -38,7 +38,7 @@ func TestFullBackupWithAKeyHoldsNothingReadable(t *testing.T) {
 		if err != nil || entry.IsDir() || entry.Name() == backup.FullManifestName {
 			return err
 		}
-		raw, err := os.ReadFile(path) // #nosec G304 -- the test's own backup set (CWE-22)
+		raw, err := os.ReadFile(path) // #nosec G304 G122 -- the test's own backup set in its temporary folder (CWE-22)
 		if err != nil {
 			return err
 		}
@@ -78,7 +78,7 @@ func TestFullBackupWithAKeyHoldsNothingReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(stream, raw[:len(raw)-1], 0o600); err != nil {
+	if err := os.WriteFile(stream, raw[:len(raw)-1], 0o600); err != nil { // #nosec G703 -- the test damages its own backup set in its temporary folder (CWE-22)
 		t.Fatal(err)
 	}
 	if _, err := RunFullRestore(t.Context(), target, damaged); err == nil {

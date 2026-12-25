@@ -220,7 +220,7 @@ var privacyFreeTextColumns = []string{
 }
 
 // privacyReviewedColumns look like a person by their name and are not in the registry.
-var privacyReviewedColumns = map[string]string{
+var privacyReviewedColumns = map[string]string{ // #nosec G101 -- names of columns and the reason for each, no credential (CWE-798)
 	"adcs_template_posture.published_by":                      "directory security principals of a template, read from the directory at each scan, in an array",
 	"ca_signer_handle_claims.preparation_event_actor":         "the exact event actor that a CA ceremony recovery replays; the history rewrite changes it with the event",
 	"certificates.key_generated_by":                           "the agent or component that generated the key; the certificate trigger admits a write of it only in event order",

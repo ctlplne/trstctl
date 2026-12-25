@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4178 annotated sites across 36 rules. Each row is
+4181 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1017 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1018 sites)
 
 | Location | Reason |
 |---|---|
@@ -1062,6 +1062,7 @@ not this file.
 | `internal/store/migration_0435_content_test.go:50` | a query naming the hash column; no credential value (CWE-798) |
 | `internal/store/privacy_erasure_preparation.go:28` | this is a bounded privacy evidence label, not a credential. |
 | `internal/store/privacy_erasure_preparation.go:177` | SQL column identifiers only; this constant contains no credential material. |
+| `internal/store/privacy_person_columns.go:223` | names of columns and the reason for each, no credential (CWE-798) |
 | `internal/store/secret_migrations.go:223` | SQL column list, no credential (CWE-798) */ `id::text, project, state, digest, plan, accepted_open, created_by, created_at, staged_at, staged_by, |
 | `internal/store/secret_projects.go:60` | the word that marks the grant, no credential (CWE-798) |
 | `internal/store/secret_rotation_schedule_privacy.go:722` | SQL authority columns are names, not embedded credentials (CWE-798). |
@@ -1247,7 +1248,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (670 sites)
+### G115 — CWE-190 Integer overflow or wraparound (671 sites)
 
 | Location | Reason |
 |---|---|
@@ -1811,6 +1812,7 @@ not this file.
 | `internal/store/ownership_roles.go:31` | event sequences fit PostgreSQL bigint |
 | `internal/store/ownership_roles.go:47` | event sequences fit PostgreSQL bigint |
 | `internal/store/pam.go:141` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/privacy_person_columns_test.go:171` | a loop index from 0 to 4 (CWE-190) |
 | `internal/store/projection.go:810` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/projection.go:895` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/projection.go:1244` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
@@ -2011,7 +2013,7 @@ not this file.
 | `internal/server/estmtls.go:221` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
 | `internal/server/publication_http.go:67` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
 
-### G122 — CWE-367 Time-of-check time-of-use race (walk callback) (28 sites)
+### G122 — CWE-367 Time-of-check time-of-use race (walk callback) (29 sites)
 
 | Location | Reason |
 |---|---|
@@ -2035,6 +2037,7 @@ not this file.
 | `internal/crypto/acmekey/production_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/enterpriseoid/enterpriseoid_test.go:48` | walks this repository's own source |
 | `internal/notify/response_buffer_guard_test.go:37` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/server/backup_stream_served_test.go:41` | the test's own backup set in its temporary folder (CWE-22) |
 | `internal/server/backup_test.go:1083` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/scan_annotation_served_test.go:81` | collected test fixture under t.TempDir (CWE-22) |
@@ -3501,7 +3504,7 @@ not this file.
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:82` | the runner's lab output file (CWE-22) |
 | `internal/server/backup.go:259` | operator-configured public trust anchor path (CWE-22) |
 | `internal/server/backup.go:764` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1219` | verified private restore stage (CWE-22) |
+| `internal/server/backup.go:1219` | a fixed name inside the private restore stage that this call made (CWE-22) |
 | `internal/server/backup.go:2077` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
@@ -3511,7 +3514,7 @@ not this file.
 | `internal/server/backup_spine_stage_test.go:78` | test reads its private stage fixture |
 | `internal/server/backup_split_layout_test.go:82` | the test's own folder (CWE-22) |
 | `internal/server/backup_split_layout_test.go:287` | the test's own folder (CWE-22) |
-| `internal/server/backup_stream_served_test.go:41` | the test's own backup set (CWE-22) |
+| `internal/server/backup_stream_served_test.go:41` | the test's own backup set in its temporary folder (CWE-22) |
 | `internal/server/backup_stream_served_test.go:77` | the test's own backup set (CWE-22) |
 | `internal/server/backup_test.go:389` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/backup_test.go:464` | test reads its own fixture/tempdir path (CWE-22) |
@@ -4233,7 +4236,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1451` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:1036` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (207 sites)
+### G703 — CWE-22 Path traversal (taint) (209 sites)
 
 | Location | Reason |
 |---|---|
@@ -4343,8 +4346,10 @@ not this file.
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:29` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:33` | the runner's lab client certificate and key (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:82` | the runner's lab output file (CWE-22) |
+| `internal/server/backup.go:1219` | a fixed name inside the private restore stage that this call made (CWE-22) |
 | `internal/server/backup_reports.go:117` | the staging tree is this backup's own temp directory (CWE-22) |
 | `internal/server/backup_reports_test.go:158` | test restores its own backup fixture |
+| `internal/server/backup_stream_served_test.go:81` | the test damages its own backup set in its temporary folder (CWE-22) |
 | `internal/server/cbom_cyclonedx_jsf_served_test.go:116` | the lab run's own evidence directory (CWE-22) |
 | `internal/server/cbom_cyclonedx_jsf_served_test.go:119` | the lab run's own evidence directory (CWE-22) |
 | `internal/server/codesign_cosign_lab_p9_test.go:58` | a public payload, signature and keys the cosign container reads (CWE-22) |
