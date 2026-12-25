@@ -50,21 +50,46 @@ type CertificateRenewalCounts struct {
 	NeedsAction int
 }
 
+// certificateScope is what the renewal rules below are asked about: every certificate of
+// the tenant, or only those whose ids are parameter ids. A page of the inventory must not
+// cost what the estate costs, and must not follow another rule either.
+type certificateScope struct{ ids int }
+
+// estateWide asks about every certificate of the tenant.
+var estateWide = certificateScope{}
+
+// andSQL limits certificate alias to the scope.
+func (s certificateScope) andSQL(alias string) string {
+	if s == estateWide {
+		return ""
+	}
+	return fmt.Sprintf(" AND %s.id = ANY($%d::uuid[])", alias, s.ids)
+}
+
 // managedServedSQL lists, as served, the certificates of tenant $1 that managed identities
 // have in service, and whether the last renewal of one failed.
-const managedServedSQL = `managed AS MATERIALIZED (
+func managedServedSQL(scope certificateScope) string {
+	// For the estate the identities are read once. For a page each one is looked up from
+	// the few receipts and names that ask for it.
+	managed, receipts := "MATERIALIZED", ""
+	if scope != estateWide {
+		managed = "NOT MATERIALIZED"
+		receipts = " AND receipt.fingerprint IN (SELECT asked.fingerprint FROM certificates asked WHERE asked.tenant_id = $1" + scope.andSQL("asked") + ")"
+	}
+	return `managed AS ` + managed + ` (
 	  SELECT id, owner_id, name, status = 'renewal_failed' AS failed FROM identities
 	   WHERE tenant_id = $1 AND kind = 'x509_certificate' AND status IN ('deployed', 'renewing', 'renewal_failed')
 	), served AS MATERIALIZED (
 	  SELECT fingerprint, bool_or(failed) AS failed FROM (
 	    SELECT receipt.fingerprint, managed.failed FROM connector_delivery_receipts receipt JOIN managed ON managed.id = receipt.identity_id
-	     WHERE receipt.tenant_id = $1 AND receipt.destination = 'connector.deploy' AND receipt.status IN ('delivered', 'verified')
+	     WHERE receipt.tenant_id = $1 AND receipt.destination = 'connector.deploy' AND receipt.status IN ('delivered', 'verified')` + receipts + `
 	    UNION ALL
 	    SELECT c.fingerprint, managed.failed FROM certificates c CROSS JOIN LATERAL unnest(c.sans) AS san
 	      JOIN managed ON managed.owner_id = c.owner_id AND managed.name = san
-	     WHERE c.tenant_id = $1 AND c.status = 'active' AND c.source = 'issued') found
+	     WHERE c.tenant_id = $1 AND c.status = 'active' AND c.source = 'issued'` + scope.andSQL("c") + `) found
 	   GROUP BY fingerprint
 	)`
+}
 
 // certificateNeedsActionSQL holds for an active certificate c, joined to served and late
 // (certificateRenewalJoinSQL), that a person has to look at. One that its own client
@@ -82,16 +107,17 @@ func certificateNeedsActionSQL(now int) string {
 		now, clientRenewedSQL, certificateMeasured("c"), certificateBegan("c"))
 }
 
-// needsActionWithSQL are the expressions that certificateNeedsActionSQL reads, for tenant $1.
-func needsActionWithSQL(now int) string {
-	return managedServedSQL + ", " + clientRenewalSQL(now, "2592000")
+// needsActionWithSQL are the expressions that certificateNeedsActionSQL reads, for the
+// certificates of tenant $1 in scope.
+func needsActionWithSQL(now int, scope certificateScope) string {
+	return managedServedSQL(scope) + ", " + clientRenewalSQL(now, "2592000", scope)
 }
 
 // needsActionClause keeps the certificates that a person has to look at. now is the position
 // of the time among the parameters.
 func needsActionClause(now int) string {
 	const from = ` SELECT c.id FROM certificates c ` + certificateRenewalJoinSQL + ` WHERE c.tenant_id = $1 AND c.status = 'active' AND `
-	return ` AND id IN (WITH ` + needsActionWithSQL(now) + from + lastingSQL("c") + ` AND ` + certificateNeedsActionSQL(now) + `)`
+	return ` AND id IN (WITH ` + needsActionWithSQL(now, estateWide) + from + lastingSQL("c") + ` AND ` + certificateNeedsActionSQL(now) + `)`
 }
 
 // CertificateEstate counts a tenant's certificates for the charts of the console.
@@ -125,7 +151,7 @@ func (s *Store) CertificateEstate(ctx context.Context, tenantID string, now time
 			}
 		}
 		return tx.QueryRow(ctx, `
-			WITH `+needsActionWithSQL(2)+`, active AS (
+			WITH `+needsActionWithSQL(2, estateWide)+`, active AS (
 			  SELECT c.not_after, c.owner_id, served.fingerprint IS NOT NULL AS automatic,
 			         `+clientRenewedSQL+` AS client,
 			         `+certificateNeedsActionSQL(2)+` AS needs_action

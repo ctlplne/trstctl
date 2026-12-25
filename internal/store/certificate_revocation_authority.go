@@ -225,23 +225,7 @@ func (s *Store) PendingCertificateRevocationFingerprints(ctx context.Context, te
 	if len(fingerprints) == 0 {
 		return result, nil
 	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT fingerprint FROM certificate_revocation_authority_fences
-			WHERE tenant_id=$1 AND status='pending' AND fingerprint=ANY($2::text[])`, tenantID, fingerprints)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var fingerprint string
-			if err := rows.Scan(&fingerprint); err != nil {
-				return err
-			}
-			result[fingerprint] = true
-		}
-		return rows.Err()
-	})
-	return result, err
+	return result, s.tenantReads(ctx, tenantID, pendingRevocationsRead(tenantID, fingerprints, result))
 }
 
 // CompleteCertificateRevocationAuthorityTx releases the pending status only

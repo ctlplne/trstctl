@@ -200,6 +200,10 @@ func TestAgentCSRKeySQLMatchersAcceptBothShapes(t *testing.T) {
 	if len(bindings[certs["legacy"].ID]) != 1 || len(bindings[certs["ref"].ID]) != 1 || len(bindings[certs["other"].ID]) != 0 {
 		t.Fatalf("bindings = %v", bindings)
 	}
+	// A page knows the keys and hands their references to the statement itself.
+	if facts := wantPageFacts(t, s, tenantA, time.Now()); len(facts.Identities) != 2 {
+		t.Fatalf("bindings on the page = %v", facts.Identities)
+	}
 	for name, job := range map[string]int64{"legacy": jobs["legacy"], "ref": jobs["ref"]} {
 		key, found, err := s.AgentJobSignedRequestKey(ctx, tenantA, job)
 		if err != nil || !found || key != keys[name] {

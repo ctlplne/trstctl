@@ -615,6 +615,10 @@ Migration 0674 adds the nullable column `last_error_facts` to `outbox`: which ch
 attempt, with the host and port in use and the receiver's short code. It holds nothing for the rows that
 exist at the upgrade. Migration 0675 adds a partial index for them, built concurrently.
 
+Migration 0676 adds a partial index over the names of the identities in service, built
+concurrently. It changes no row. With it, a page of the certificate inventory reads the
+identities of its own certificates instead of every identity of the organization.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

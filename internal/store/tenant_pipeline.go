@@ -156,6 +156,88 @@ func (s *Store) tenantQuery(ctx context.Context, tenantID, sql string, args []an
 	return err
 }
 
+// readStep is one SELECT of several that are sent together, and what takes its rows. read is
+// nil for a statement whose answer nobody needs.
+type readStep struct {
+	TenantRead
+	read func(pgx.Rows) error
+}
+
+// tenantReads runs SELECTs that do not depend on each other's answers in one read-only
+// tenant transaction, BEGIN through COMMIT in one round trip. They run in order, and the
+// first error ends all of them.
+func (s *Store) tenantReads(ctx context.Context, tenantID string, steps ...readStep) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	consume := func(rows pgx.Rows, read func(pgx.Rows) error) error {
+		defer rows.Close()
+		if read != nil {
+			if err := read(rows); err != nil {
+				return err
+			}
+		}
+		rows.Close()
+		return rows.Err()
+	}
+	pipelined, err := s.pipelinesTenant(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !pipelined {
+		return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			for _, step := range steps {
+				rows, err := tx.Query(ctx, step.sql, step.args...)
+				if err != nil {
+					return err
+				}
+				if err := consume(rows, step.read); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	admitted, err := s.admissionFor(ctx)
+	if err != nil {
+		return err
+	}
+	conn, err := s.acquireTenantConn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	defer rollbackSession(conn)
+	batch := &pgx.Batch{}
+	queueTenantSetup(batch, "begin read only", tenantID)
+	for _, step := range steps {
+		batch.Queue(step.sql, step.args...)
+	}
+	queueCommit(batch, admitted)
+	results := conn.SendBatch(ctx, batch)
+	err = func() error {
+		for range tenantSetupStatements {
+			if _, err := results.Exec(); err != nil {
+				return fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", err)
+			}
+		}
+		for _, step := range steps {
+			rows, err := results.Query()
+			if err != nil {
+				return err
+			}
+			if err := consume(rows, step.read); err != nil {
+				return err
+			}
+		}
+		return readCommit(results, admitted)
+	}()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
 // tenantQueryRow is tenantQuery for a statement read as QueryRow reads it.
 func (s *Store) tenantQueryRow(ctx context.Context, tenantID, sql string, args []any, scan func(pgx.Row) error) error {
 	return s.tenantQuery(ctx, tenantID, sql, args, func(rows pgx.Rows) error {

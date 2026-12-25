@@ -34,15 +34,21 @@ func agentCSRKeyJoinSQL(key, jobIDText string) string {
 }
 
 func setAgentCSRRefsTx(ctx context.Context, tx pgx.Tx, refs map[string]string) error {
+	setting, err := agentCSRRefsRead(refs)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, setting.sql, setting.args...)
+	return err
+}
+
+// agentCSRRefsRead is the statement that hands refs to the statements after it.
+func agentCSRRefsRead(refs map[string]string) (TenantRead, error) {
 	if refs == nil {
 		refs = map[string]string{}
 	}
 	body, err := json.Marshal(refs)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `SELECT set_config('`+agentCSRRefsSetting+`', $1, true)`, string(body))
-	return err
+	return TenantRead{sql: `SELECT set_config('` + agentCSRRefsSetting + `', $1, true)`, args: []any{string(body)}}, err
 }
 
 // agentCSRRefsForIdentityTx hands the transaction the references of the host

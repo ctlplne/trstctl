@@ -186,6 +186,7 @@ func (f *renewalFleet) needingAction(tenant string, now time.Time) []string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	wantPageFacts(f.t, f.st, tenant, now)
 	if count != len(certs) || estate.Renewal.NeedsAction != len(certs) {
 		f.t.Fatalf("the list names %d certificates, the count says %d and the estate %d", len(certs), count, estate.Renewal.NeedsAction)
 	}

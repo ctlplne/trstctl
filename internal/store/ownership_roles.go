@@ -246,20 +246,18 @@ func (s *Store) OwnerAcceptanceTx(ctx context.Context, tx pgx.Tx, tenantID strin
 	if len(ownerIDs) == 0 {
 		return out, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT o.id::text, `+acceptanceSQL+` FROM owners o
-		 WHERE o.tenant_id = $1 AND o.id = ANY($2::uuid[]) AND `+namesPeopleSQL, tenantID, ownerIDs)
+	question := ownerAcceptanceRead(tenantID, ownerIDs, out)
+	rows, err := tx.Query(ctx, question.sql, question.args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, state string
-		if err := rows.Scan(&id, &state); err != nil {
-			return nil, err
-		}
-		out[id] = state
-	}
-	return out, rows.Err()
+	return out, question.read(rows)
+}
+
+func ownerAcceptanceRead(tenantID string, ownerIDs []string, out map[string]string) readStep {
+	return readStep{TenantRead{sql: `SELECT o.id::text, ` + acceptanceSQL + ` FROM owners o
+		 WHERE o.tenant_id = $1 AND o.id = ANY($2::uuid[]) AND ` + namesPeopleSQL, args: []any{tenantID, ownerIDs}},
+		eachRow(func(id, state string) { out[id] = state })}
 }
 
 // ListOwnersNotAcceptedPage returns up to limit owner records after afterID that can name a person

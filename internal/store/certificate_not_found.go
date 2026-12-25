@@ -126,36 +126,27 @@ type CertificateLastSeen struct {
 	At    time.Time
 }
 
-// CertificatesLastSeen returns, for each fingerprint that a scan listed, the place and time of its
-// newest sighting.
-func (s *Store) CertificatesLastSeen(ctx context.Context, tenantID string, fingerprints []string) (map[string]CertificateLastSeen, error) {
-	out := make(map[string]CertificateLastSeen, len(fingerprints))
-	if len(fingerprints) == 0 {
-		return out, nil
-	}
-	lowered := make([]string, 0, 2*len(fingerprints))
+// lastSeenRead reads, for each fingerprint that a scan listed, the place and time of its newest
+// sighting.
+func lastSeenRead(tenantID string, fingerprints []string, out map[string]CertificateLastSeen) readStep {
+	bothCases := make([]string, 0, 2*len(fingerprints))
 	for _, fingerprint := range fingerprints {
-		lowered = append(lowered, strings.ToLower(fingerprint), strings.ToUpper(fingerprint))
+		bothCases = append(bothCases, strings.ToLower(fingerprint), strings.ToUpper(fingerprint))
 	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
+	return readStep{TenantRead{sql: `
 			SELECT DISTINCT ON (lower(fingerprint)) lower(fingerprint), ref, last_seen_at
 			  FROM discovery_findings
 			 WHERE tenant_id = $1 AND kind = 'x509_certificate' AND fingerprint = ANY($2::text[])
-			 ORDER BY lower(fingerprint), last_seen_at DESC, ref`, tenantID, lowered)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var fingerprint string
-			var seen CertificateLastSeen
-			if err := rows.Scan(&fingerprint, &seen.Place, &seen.At); err != nil {
-				return err
+			 ORDER BY lower(fingerprint), last_seen_at DESC, ref`, args: []any{tenantID, bothCases}},
+		func(rows pgx.Rows) error {
+			for rows.Next() {
+				var fingerprint string
+				var seen CertificateLastSeen
+				if err := rows.Scan(&fingerprint, &seen.Place, &seen.At); err != nil {
+					return err
+				}
+				out[fingerprint] = seen
 			}
-			out[fingerprint] = seen
-		}
-		return rows.Err()
-	})
-	return out, err
+			return rows.Err()
+		}}
 }

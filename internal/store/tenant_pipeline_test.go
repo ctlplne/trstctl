@@ -416,6 +416,9 @@ func TestPipelinedTenantWorkUnderTheBackupFenceUsesItsSession(t *testing.T) {
 			}); err != nil {
 				return err
 			}
+			if _, err := primary.CertificateFacts(ownerCtx, tenantA, []store.Certificate{{ID: store.ZeroUUID, Fingerprint: "none", Status: "active"}}, time.Now()); err != nil {
+				return err
+			}
 		}
 		return primary.WithTenantFirst(ownerCtx, tenantA, `SELECT 1`, nil, func(_ pgconn.CommandTag, err error, _ store.TxStatements) error {
 			return err

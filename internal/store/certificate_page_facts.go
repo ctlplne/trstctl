@@ -4,67 +4,169 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// CertificatesNeedingAction says, for the active certificates among ids, which ones a person has to
-// look at at time now. It is the one rule of the list filter, the health tiles and the alerts
-// (certificateNeedsActionSQL), so a page shows no other answer than they do.
-func (s *Store) CertificatesNeedingAction(ctx context.Context, tenantID string, ids []string, now time.Time) (map[string]bool, error) {
-	out := make(map[string]bool, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			WITH `+needsActionWithSQL(3)+`
-			SELECT c.id::text, `+certificateNeedsActionSQL(3)+`
-			  FROM certificates c `+certificateRenewalJoinSQL+`
-			 WHERE c.tenant_id = $1 AND c.status = 'active' AND c.id = ANY($2::uuid[]) AND `+lastingSQL("c"),
-			tenantID, ids, now.UTC())
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			var needs bool
-			if err := rows.Scan(&id, &needs); err != nil {
-				return err
-			}
-			out[id] = needs
-		}
-		return rows.Err()
-	})
-	return out, err
+// CertificateFacts are what the inventory says about certificates beyond their own records.
+type CertificateFacts struct {
+	Identities        map[string][]string                          // by certificate: the identities it was issued or delivered for
+	RevocationPending map[string]bool                              // by fingerprint
+	OwnerAcceptance   map[string]string                            // by owner record
+	NeedsAction       map[string]bool                              // by certificate, the active ones
+	ClientRenewal     map[string]string                            // by certificate: how its own client enrolled
+	ReplacedBy        map[string]string                            // by certificate
+	LastSeen          map[string]CertificateLastSeen               // by fingerprint in lower case, of those no scan finds any more
+	Provenance        map[string][]KubernetesCertificateProvenance // by fingerprint
 }
 
-// CertificateSuccessors maps each of ids to the id of the certificate that replaced it, for
-// those that one replaced.
-func (s *Store) CertificateSuccessors(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
-	out := make(map[string]string, len(ids))
-	if len(ids) == 0 {
-		return out, nil
+// CertificateFacts reads them for a page of certificates at time now, all in one round trip.
+func (s *Store) CertificateFacts(ctx context.Context, tenantID string, certs []Certificate, now time.Time) (CertificateFacts, error) {
+	facts := CertificateFacts{
+		Identities: map[string][]string{}, RevocationPending: map[string]bool{}, OwnerAcceptance: map[string]string{},
+		NeedsAction: map[string]bool{}, ReplacedBy: map[string]string{}, LastSeen: map[string]CertificateLastSeen{},
+		Provenance: map[string][]KubernetesCertificateProvenance{},
 	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT DISTINCT ON (replaces_id) replaces_id::text, id::text FROM certificates
-			 WHERE tenant_id = $1 AND replaces_id = ANY($2::uuid[])
-			 ORDER BY replaces_id, created_at DESC`, tenantID, ids)
-		if err != nil {
-			return err
+	if len(certs) == 0 {
+		return facts, nil
+	}
+	if len(certs) > maxCertificatePage {
+		return facts, fmt.Errorf("store: certificate page exceeds %d records", maxCertificatePage)
+	}
+	var ids, active, fingerprints, reportable, gone, owners, keys []string
+	for _, c := range certs {
+		ids = append(ids, c.ID)
+		fingerprints = append(fingerprints, c.Fingerprint)
+		keys = append(keys, c.IssuanceIdempotencyKey)
+		// A cluster's report names a certificate that trstctl signed for it, by the event of
+		// that signing, and one of an outside authority, which has no issuance key.
+		if c.IssuanceEventID != "" || c.IssuanceIdempotencyKey == "" {
+			reportable = append(reportable, c.Fingerprint)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var predecessor, successor string
-			if err := rows.Scan(&predecessor, &successor); err != nil {
-				return err
+		switch c.Status {
+		case "active":
+			active = append(active, c.ID)
+		case CertificateNotFound:
+			gone = append(gone, c.Fingerprint)
+		}
+		if c.OwnerID != nil {
+			owners = append(owners, *c.OwnerID)
+		}
+	}
+	steps, err := certificateBindingsReads(tenantID, ids, keys, facts.Identities)
+	if err != nil {
+		return facts, err
+	}
+	steps = append(steps, pendingRevocationsRead(tenantID, fingerprints, facts.RevocationPending), successorsRead(tenantID, ids, facts.ReplacedBy))
+	if len(active) > 0 {
+		steps = append(steps, needsActionRead(tenantID, active, now, facts.NeedsAction))
+	}
+	if len(reportable) > 0 {
+		steps = append(steps, kubernetesProvenanceRead(tenantID, reportable, facts.Provenance))
+	}
+	if len(gone) > 0 {
+		steps = append(steps, lastSeenRead(tenantID, gone, facts.LastSeen))
+	}
+	if len(owners) > 0 {
+		steps = append(steps, ownerAcceptanceRead(tenantID, owners, facts.OwnerAcceptance))
+	}
+	if err := s.tenantReads(ctx, tenantID, steps...); err != nil {
+		return facts, err
+	}
+	facts.ClientRenewal, _ = knownClientRenewal(certs)
+	for _, c := range certs {
+		if c.IssuanceIdempotencyKey == "" && len(facts.Provenance[c.Fingerprint]) > 0 {
+			facts.ClientRenewal[c.ID] = KubernetesClient
+		}
+	}
+	return facts, nil
+}
+
+// maxCertificatePage is how many certificates one read of facts takes.
+const maxCertificatePage = 1000
+
+// eachRow makes a read of two texts per row.
+func eachRow(visit func(string, string)) func(pgx.Rows) error {
+	return func(rows pgx.Rows) error {
+		var a, b string
+		_, err := pgx.ForEachRow(rows, []any{&a, &b}, func() error {
+			visit(a, b)
+			return nil
+		})
+		return err
+	}
+}
+
+// certificateBindingsReads are the reads of CertificateIdentityBindings when the issuance
+// keys of the certificates are known. A host's key names its job by a keyed reference that
+// only the application can compute; the first read hands those to the second.
+func certificateBindingsReads(tenantID string, certificateIDs, keys []string, out map[string][]string) ([]readStep, error) {
+	var steps []readStep
+	refs := map[string]string{}
+	for _, key := range keys {
+		if id, ok := AgentCSRJobID(tenantID, key); ok && strings.HasPrefix(key, "agentcsr:v2:") {
+			if ref := AgentCSRRefText(tenantID, id); ref != "" {
+				refs[strconv.FormatInt(id, 10)] = ref
 			}
-			out[predecessor] = successor
 		}
-		return rows.Err()
-	})
-	return out, err
+	}
+	if len(refs) > 0 {
+		setting, err := agentCSRRefsRead(refs)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, readStep{TenantRead: setting})
+	}
+	return append(steps, readStep{
+		TenantRead{sql: certificateBindingsSQL(`id=ANY($2::uuid[])`, pointBindingIdentitySQL), args: []any{tenantID, certificateIDs}},
+		eachRow(func(certificate, identity string) { out[certificate] = append(out[certificate], identity) }),
+	}), nil
+}
+
+// pendingRevocationsRead keeps the fingerprints with a revocation under way.
+func pendingRevocationsRead(tenantID string, fingerprints []string, out map[string]bool) readStep {
+	return readStep{TenantRead{sql: `SELECT fingerprint FROM certificate_revocation_authority_fences
+		WHERE tenant_id=$1 AND status='pending' AND fingerprint=ANY($2::text[])`, args: []any{tenantID, fingerprints}},
+		func(rows pgx.Rows) error {
+			pending, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			for _, fingerprint := range pending {
+				out[fingerprint] = true
+			}
+			return err
+		}}
+}
+
+// needsActionRead asks, for the active certificates among ids, which ones a person has to
+// look at at time now. It is the one rule of the list filter, the health tiles and the alerts
+// (certificateNeedsActionSQL), so a page shows no other answer than they do.
+func needsActionRead(tenantID string, ids []string, now time.Time, out map[string]bool) readStep {
+	return readStep{TenantRead{sql: `
+		WITH ` + needsActionWithSQL(3, certificateScope{ids: 2}) + `
+		SELECT c.id::text, ` + certificateNeedsActionSQL(3) + `
+		  FROM certificates c ` + certificateRenewalJoinSQL + `
+		 WHERE c.tenant_id = $1 AND c.status = 'active' AND c.id = ANY($2::uuid[]) AND ` + lastingSQL("c"),
+		args: []any{tenantID, ids, now.UTC()}},
+		func(rows pgx.Rows) error {
+			var id string
+			var needs bool
+			_, err := pgx.ForEachRow(rows, []any{&id, &needs}, func() error {
+				out[id] = needs
+				return nil
+			})
+			return err
+		}}
+}
+
+// successorsRead maps each of ids to the id of the certificate that replaced it, for those
+// that one replaced.
+func successorsRead(tenantID string, ids []string, out map[string]string) readStep {
+	return readStep{TenantRead{sql: `
+		SELECT DISTINCT ON (replaces_id) replaces_id::text, id::text FROM certificates
+		 WHERE tenant_id = $1 AND replaces_id = ANY($2::uuid[])
+		 ORDER BY replaces_id, created_at DESC`, args: []any{tenantID, ids}},
+		eachRow(func(predecessor, successor string) { out[predecessor] = successor })}
 }

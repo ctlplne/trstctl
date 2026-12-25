@@ -643,50 +643,34 @@ func certificateDownload(c store.Certificate) (string, []byte, error) {
 	return "chain", chain, nil
 }
 
-// addRenewalFacts adds to the responses for certs what the console shows about renewal: who renews
-// each certificate, whether a person has to act, and which certificate replaced it. It reads
-// the same rules as the health tiles and the alerts.
-func (a *API) addRenewalFacts(ctx context.Context, tenantID string, certs []store.Certificate, items []certificateResponse, at time.Time) error {
-	ids := make([]string, 0, len(certs))
-	var active []string
-	for _, c := range certs {
-		ids = append(ids, c.ID)
-		if c.Status == "active" {
-			active = append(active, c.ID)
-		}
-	}
-	needs, err := a.store.CertificatesNeedingAction(ctx, tenantID, active, at)
-	if err != nil {
-		return err
-	}
-	clients, err := a.store.ClientRenewalProtocols(ctx, tenantID, certs)
-	if err != nil {
-		return err
-	}
-	successors, err := a.store.CertificateSuccessors(ctx, tenantID, ids)
-	if err != nil {
-		return err
-	}
-	var gone []string
-	for _, c := range certs {
-		if c.Status == store.CertificateNotFound {
-			gone = append(gone, c.Fingerprint)
-		}
-	}
-	lastSeen, err := a.store.CertificatesLastSeen(ctx, tenantID, gone)
+// addCertificateFacts adds to the responses for certs what their own records do not say: the
+// identities they serve, who answers for them, whether a revocation is under way, who renews
+// each, whether a person has to act, and which certificate replaced it. It reads the same
+// rules as the health tiles and the alerts, for the whole page at once.
+func (a *API) addCertificateFacts(ctx context.Context, tenantID string, certs []store.Certificate, items []certificateResponse, at time.Time) error {
+	facts, err := a.store.CertificateFacts(ctx, tenantID, certs, at)
 	if err != nil {
 		return err
 	}
 	for i, c := range certs {
-		if seen, ok := lastSeen[strings.ToLower(c.Fingerprint)]; ok && c.Status == store.CertificateNotFound {
-			at := seen.At
-			items[i].LastSeenAt, items[i].LastSeenPlace = &at, seen.Place
+		item := &items[i]
+		item.RevocationPending = facts.RevocationPending[c.Fingerprint]
+		item.IdentityIDs = facts.Identities[c.ID]
+		if c.OwnerID != nil {
+			item.OwnerAcceptance = facts.OwnerAcceptance[*c.OwnerID]
 		}
-		items[i].ClientRenewal = clients[c.ID]
-		items[i].ReplacedByID = successors[c.ID]
+		if c.IssuanceEventID != "" {
+			item.KubernetesProvenance = facts.Provenance[c.Fingerprint]
+		}
+		if seen, ok := facts.LastSeen[strings.ToLower(c.Fingerprint)]; ok && c.Status == store.CertificateNotFound {
+			at := seen.At
+			item.LastSeenAt, item.LastSeenPlace = &at, seen.Place
+		}
+		item.ClientRenewal = facts.ClientRenewal[c.ID]
+		item.ReplacedByID = facts.ReplacedBy[c.ID]
 		if c.Status == "active" {
-			needsAction := needs[c.ID]
-			items[i].NeedsAction = &needsAction
+			needsAction := facts.NeedsAction[c.ID]
+			item.NeedsAction = &needsAction
 		}
 	}
 	return nil
@@ -702,11 +686,6 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 		a.writeError(w, errStatusFrom(http.StatusConflict, downloadErr))
 		return
 	}
-	bindings, err := a.store.CertificateIdentityBindings(r.Context(), tenantID, []string{c.ID})
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
 	response := toCertificateResponse(c)
 	recordMCPPublicSerial(r, c)
 	response.PublicChainState = state
@@ -714,23 +693,8 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 		response.CertificatePEM = string(chain)
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	pending, err := a.store.PendingCertificateRevocationFingerprints(r.Context(), tenantID, []string{c.Fingerprint})
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	response.RevocationPending = pending[c.Fingerprint]
-	response.IdentityIDs = bindings[c.ID]
-	if c.OwnerID != nil {
-		acceptance, err := a.ownerAcceptance(r.Context(), tenantID, []string{*c.OwnerID})
-		if err != nil {
-			a.writeError(w, err)
-			return
-		}
-		response.OwnerAcceptance = acceptance[*c.OwnerID]
-	}
 	one := []certificateResponse{response}
-	if err := a.addRenewalFacts(r.Context(), tenantID, []store.Certificate{c}, one, time.Now()); err != nil {
+	if err := a.addCertificateFacts(r.Context(), tenantID, []store.Certificate{c}, one, time.Now()); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -777,14 +741,6 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 	if response.DERRecovery, err = a.certificateDERRecovery(r.Context(), tenantID, c.Fingerprint); err != nil {
 		a.writeError(w, err)
 		return
-	}
-	if c.IssuanceEventID != "" {
-		provenance, err := a.store.ListKubernetesCertificateProvenance(r.Context(), tenantID, []string{c.Fingerprint})
-		if err != nil {
-			a.writeError(w, err)
-			return
-		}
-		response.KubernetesProvenance = provenance[c.Fingerprint]
 	}
 	a.writeJSON(w, http.StatusOK, response)
 }
@@ -875,61 +831,12 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]certificateResponse, 0, len(certs))
-	certificateIDs := make([]string, 0, len(certs))
-	for _, c := range certs {
-		certificateIDs = append(certificateIDs, c.ID)
-	}
-	bindings, err := a.store.CertificateIdentityBindings(r.Context(), tenantID, certificateIDs)
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	fingerprints := make([]string, 0, len(certs))
-	for _, c := range certs {
-		if c.IssuanceEventID != "" {
-			fingerprints = append(fingerprints, c.Fingerprint)
-		}
-	}
-	provenance, err := a.store.ListKubernetesCertificateProvenance(r.Context(), tenantID, fingerprints)
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	allFingerprints := make([]string, 0, len(certs))
-	for _, c := range certs {
-		allFingerprints = append(allFingerprints, c.Fingerprint)
-	}
-	pending, err := a.store.PendingCertificateRevocationFingerprints(r.Context(), tenantID, allFingerprints)
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	ownerIDs := make([]string, 0, len(certs))
-	for _, c := range certs {
-		if c.OwnerID != nil {
-			ownerIDs = append(ownerIDs, *c.OwnerID)
-		}
-	}
-	acceptance, err := a.ownerAcceptance(r.Context(), tenantID, ownerIDs)
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
 	asOf := time.Now()
 	for _, c := range certs {
 		recordMCPPublicSerial(r, c)
-		response := toCertificateResponseAt(c, asOf)
-		response.RevocationPending = pending[c.Fingerprint]
-		response.IdentityIDs = bindings[c.ID]
-		if c.OwnerID != nil {
-			response.OwnerAcceptance = acceptance[*c.OwnerID]
-		}
-		if c.IssuanceEventID != "" {
-			response.KubernetesProvenance = provenance[c.Fingerprint]
-		}
-		items = append(items, response)
+		items = append(items, toCertificateResponseAt(c, asOf))
 	}
-	if err := a.addRenewalFacts(r.Context(), tenantID, certs, items, asOf); err != nil {
+	if err := a.addCertificateFacts(r.Context(), tenantID, certs, items, asOf); err != nil {
 		a.writeError(w, err)
 		return
 	}

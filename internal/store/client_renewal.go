@@ -113,22 +113,24 @@ func sameClientSQL(alias, named string) string {
 		alias + ".subject = " + named + ".subject AND " + alias + ".sans = " + named + ".sans AND " + enrolledThroughSQL(alias) + " = " + named + ".protocol"
 }
 
-// clusterProvenanceSQL names, by fingerprint, the active certificates that a cluster reported
+// clusterProvenanceSQL names, by fingerprint, the active certificates in scope that a cluster reported
 // as delivered to one of its own objects. A certificate that the Kubernetes issuer signed is
 // recorded like any other signed by an authority, with no issuance key, so this is how it
 // is known as one that a client renews. A cluster's reports are kept for good; only the few
 // that name an active certificate count.
-const clusterProvenanceSQL = `provenance AS MATERIALIZED (
+func clusterProvenanceSQL(scope certificateScope) string {
+	return `provenance AS MATERIALIZED (
 	  SELECT DISTINCT held.fingerprint FROM certificates held
 	    JOIN kubernetes_certificate_provenance pr ON pr.tenant_id = held.tenant_id AND pr.fingerprint = held.fingerprint
-	   WHERE held.tenant_id = $1 AND held.status = 'active' AND held.issuance_idempotency_key = ''
+	   WHERE held.tenant_id = $1 AND held.status = 'active' AND held.issuance_idempotency_key = ''` + scope.andSQL("held") + `
 	)`
+}
 
 // clientRenewedSQL holds for an active certificate c, joined to served, that its own client
 // renews, whatever kind of client. It reads the provenance expression.
 var clientRenewedSQL = `(served.fingerprint IS NULL AND (` + asksAgainSQL("c") + ` OR c.fingerprint IN (SELECT fingerprint FROM provenance)))`
 
-// clientRenewalSQL returns the common table expressions that find the late certificates of
+// clientRenewalSQL returns the common table expressions that find the late certificates in scope of
 // tenant $1, to follow the ones that name served (managedServedSQL). They are
 //
 //	provenance  the active certificates that a cluster reported,
@@ -150,7 +152,7 @@ var clientRenewedSQL = `(served.fingerprint IS NULL AND (` + asksAgainSQL("c") +
 // The candidates are few, and each looks for a newer one through the lookup index. A cluster's
 // report is read only when one of its certificates is a candidate. now is
 // the position of the time among the parameters and lead the SQL of a number of seconds.
-func clientRenewalSQL(now int, lead string) string {
+func clientRenewalSQL(now int, lead string, scope certificateScope) string {
 	return fmt.Sprintf(`%[3]s, candidates AS MATERIALIZED (
 	  SELECT c.id, c.fingerprint, %[7]s AS asks_again, %[4]s AS began, %[5]s
 	    FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
@@ -158,7 +160,7 @@ func clientRenewalSQL(now int, lead string) string {
 	     AND (%[7]s OR c.fingerprint IN (SELECT fingerprint FROM provenance))
 	     AND c.not_after > $%[1]d::timestamptz - interval '30 days' AND c.not_after <= $%[1]d::timestamptz + %[2]s * interval '1 second'
 	     AND $%[1]d::timestamptz >= c.not_after - least(%[2]s * interval '1 second', (c.not_after - %[4]s) / 4)
-	     AND $%[1]d::timestamptz < c.not_after + least(c.not_after - %[4]s, interval '30 days')
+	     AND $%[1]d::timestamptz < c.not_after + least(c.not_after - %[4]s, interval '30 days')%[14]s
 	), reported AS MATERIALIZED (
 	  SELECT candidate.id, pr.cluster_id, pr.certificate_uid,
 	         CASE WHEN pr.request_uid = pr.certificate_uid THEN '%[12]s' ELSE '%[13]s' END AS capability
@@ -181,10 +183,11 @@ func clientRenewalSQL(now int, lead string) string {
 	   WHERE candidate.id NOT IN (SELECT id FROM dropped) AND NOT EXISTS (
 	     SELECT 1 FROM certificates n
 	      WHERE n.tenant_id = $1 AND n.status = 'active' AND n.not_after > candidate.began AND %[8]s
-	        AND n.id <> candidate.id AND %[9]s AND %[10]s > candidate.began AND (%[11]s OR n.fingerprint IN (SELECT fingerprint FROM provenance)))
-	)`, now, lead, clusterProvenanceSQL, certificateBegan("c"), renewalNamesSQL("c"), certificateMeasured("c"), asksAgainSQL("c"),
+	        AND n.id <> candidate.id AND %[9]s AND %[10]s > candidate.began AND (%[11]s OR n.issuance_idempotency_key = '' AND EXISTS (
+	          SELECT 1 FROM kubernetes_certificate_provenance newer WHERE newer.tenant_id = $1 AND newer.fingerprint = n.fingerprint)))
+	)`, now, lead, clusterProvenanceSQL(scope), certificateBegan("c"), renewalNamesSQL("c"), certificateMeasured("c"), asksAgainSQL("c"),
 		sameClientSQL("n", "candidate"), certificateMeasured("n"), certificateBegan("n"), asksAgainSQL("n"),
-		KubernetesPostureNativeCertificates, KubernetesPostureCertManagerRequests)
+		KubernetesPostureNativeCertificates, KubernetesPostureCertManagerRequests, scope.andSQL("c"))
 }
 
 // certificateRenewalJoinSQL joins a certificate c to what the expressions above read.
@@ -197,35 +200,20 @@ const KubernetesClient = "Kubernetes"
 // ClientRenewalProtocols says, for the certificates among certs that their own client
 // renews, how that client enrolled: EST, SCEP, CMP, ACME, or Kubernetes. Any other is left out.
 func (s *Store) ClientRenewalProtocols(ctx context.Context, tenantID string, certs []Certificate) (map[string]string, error) {
-	out := make(map[string]string, len(certs))
-	var unknown []string
-	for _, c := range certs {
-		switch {
-		case strings.HasPrefix(c.IssuanceIdempotencyKey, "k8s-auto:"):
-			out[c.ID] = KubernetesClient
-		case CertificateRenewedByClient(c):
-			out[c.ID] = protocolName(c)
-		case c.IssuanceIdempotencyKey == "":
-			unknown = append(unknown, c.Fingerprint)
-		}
-	}
+	out, unknown := knownClientRenewal(certs)
 	if len(unknown) == 0 {
 		return out, nil
 	}
 	reported := map[string]bool{}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT DISTINCT fingerprint FROM kubernetes_certificate_provenance
-			 WHERE tenant_id = $1 AND fingerprint = ANY($2::text[])`, tenantID, unknown)
-		if err != nil {
+	if err := s.tenantReads(ctx, tenantID, readStep{TenantRead{sql: `SELECT DISTINCT fingerprint FROM kubernetes_certificate_provenance
+			 WHERE tenant_id = $1 AND fingerprint = ANY($2::text[])`, args: []any{tenantID, unknown}},
+		func(rows pgx.Rows) error {
+			fingerprints, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			for _, fingerprint := range fingerprints {
+				reported[fingerprint] = true
+			}
 			return err
-		}
-		fingerprints, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		for _, fingerprint := range fingerprints {
-			reported[fingerprint] = true
-		}
-		return err
-	})
-	if err != nil {
+		}}); err != nil {
 		return nil, err
 	}
 	for _, c := range certs {
@@ -234,6 +222,23 @@ func (s *Store) ClientRenewalProtocols(ctx context.Context, tenantID string, cer
 		}
 	}
 	return out, nil
+}
+
+// knownClientRenewal is what the issuance keys of certs say about their clients, and the
+// fingerprints of those that only a cluster's report can say it about.
+func knownClientRenewal(certs []Certificate) (clients map[string]string, unknown []string) {
+	clients = make(map[string]string, len(certs))
+	for _, c := range certs {
+		switch {
+		case strings.HasPrefix(c.IssuanceIdempotencyKey, "k8s-auto:"):
+			clients[c.ID] = KubernetesClient
+		case CertificateRenewedByClient(c):
+			clients[c.ID] = protocolName(c)
+		case c.IssuanceIdempotencyKey == "":
+			unknown = append(unknown, c.Fingerprint)
+		}
+	}
+	return clients, unknown
 }
 
 // protocolName reads the protocol of a certificate that an enrollment protocol issued.

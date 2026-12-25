@@ -356,7 +356,7 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
-			WITH `+needsActionWithSQL(2)+`, active AS (
+			WITH `+needsActionWithSQL(2, estateWide)+`, active AS (
 			  SELECT c.not_after, (served.fingerprint IS NOT NULL OR `+clientRenewedSQL+`) AS renews, `+certificateNeedsActionSQL(2)+` AS needs_action
 			    FROM certificates c `+certificateRenewalJoinSQL+`
 			   WHERE c.tenant_id = $1 AND c.status = 'active' AND `+lastingSQL("c")+` AND c.not_after >= $2 AND c.not_after < $4)
@@ -854,71 +854,64 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 		}
 		return args
 	}
-	var out []Certificate
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var rows pgx.Rows
-		var qerr error
-		switch {
-		case order != "":
-			seek, by, err := order.pageSQL(afterID == ZeroUUID)
-			if err != nil {
-				return err
-			}
-			args := []any{tenantID, afterID, limit}
-			bounds := ""
-			if expiringBefore != nil {
-				bounds = ` AND status = 'active' AND not_after < $4
+	var sql string
+	var args []any
+	switch {
+	case order != "":
+		seek, by, err := order.pageSQL(afterID == ZeroUUID)
+		if err != nil {
+			return nil, err
+		}
+		args = []any{tenantID, afterID, limit}
+		bounds := ""
+		if expiringBefore != nil {
+			bounds = ` AND status = 'active' AND not_after < $4
              AND ` + lastingSQL("certificates") + `
              AND not_after >= COALESCE($5::timestamptz, '-infinity'::timestamptz)`
-				args = append(args, *expiringBefore, expiringFrom)
-			}
-			if needsActionAt != nil {
-				bounds += needsActionClause(len(args) + 1)
-				args = append(args, *needsActionAt)
-			}
-			rows, qerr = tx.Query(ctx, `SELECT `+certificateColumns+`
-     FROM certificates WHERE tenant_id = $1 AND `+seek+bounds+statusClause+searchClause(len(args)+1)+`
-     ORDER BY `+by+` LIMIT $3`, searchArgs(args...)...)
-		case expiringBefore != nil && afterNotAfter != nil:
-			// Expiry-ordered keyset (subsequent pages): walk (not_after, id) in order so
-			// the composite expiry index (tenant_id, not_after, id) serves both the
-			// filter and the ordering. The row-value comparison (not_after, id) >
-			// (afterNotAfter, afterID) is the keyset. not_after is nullable, but a NULL
-			// never satisfies "< expiringBefore", so only non-NULL rows are returned and
-			// the comparison is well-defined.
-			rows, qerr = tx.Query(ctx,
-				`SELECT `+certificateColumns+`
+			args = append(args, *expiringBefore, expiringFrom)
+		}
+		if needsActionAt != nil {
+			bounds += needsActionClause(len(args) + 1)
+			args = append(args, *needsActionAt)
+		}
+		sql = `SELECT ` + certificateColumns + `
+     FROM certificates WHERE tenant_id = $1 AND ` + seek + bounds + statusClause + searchClause(len(args)+1) + `
+     ORDER BY ` + by + ` LIMIT $3`
+	case expiringBefore != nil && afterNotAfter != nil:
+		// Expiry-ordered keyset (subsequent pages): walk (not_after, id) in order so
+		// the composite expiry index (tenant_id, not_after, id) serves both the
+		// filter and the ordering. The row-value comparison (not_after, id) >
+		// (afterNotAfter, afterID) is the keyset. not_after is nullable, but a NULL
+		// never satisfies "< expiringBefore", so only non-NULL rows are returned and
+		// the comparison is well-defined.
+		sql = `SELECT ` + certificateColumns + `
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
-				    AND `+lastingSQL("certificates")+`
+				    AND ` + lastingSQL("certificates") + `
 				    AND not_after >= COALESCE($6::timestamptz, '-infinity'::timestamptz)
-				    AND (not_after, id) > ($3, $4)`+statusClause+searchClause(7)+`
-				  ORDER BY not_after, certificates.id LIMIT $5`,
-				searchArgs(tenantID, *expiringBefore, *afterNotAfter, afterID, limit, expiringFrom)...)
-		case expiringBefore != nil:
-			// Expiry-ordered first page: no keyset lower bound yet, just the filter,
-			// ordered by (not_after, id) so it rides the same composite index.
-			rows, qerr = tx.Query(ctx,
-				`SELECT `+certificateColumns+`
+				    AND (not_after, id) > ($3, $4)` + statusClause + searchClause(7) + `
+				  ORDER BY not_after, certificates.id LIMIT $5`
+		args = []any{tenantID, *expiringBefore, *afterNotAfter, afterID, limit, expiringFrom}
+	case expiringBefore != nil:
+		// Expiry-ordered first page: no keyset lower bound yet, just the filter,
+		// ordered by (not_after, id) so it rides the same composite index.
+		sql = `SELECT ` + certificateColumns + `
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
-				    AND `+lastingSQL("certificates")+`
-				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)`+statusClause+searchClause(5)+`
-				  ORDER BY not_after, certificates.id LIMIT $3`,
-				searchArgs(tenantID, *expiringBefore, limit, expiringFrom)...)
-		default:
-			// Plain page: keyset on id alone, riding the primary key.
-			rows, qerr = tx.Query(ctx,
-				`SELECT `+certificateColumns+`
+				    AND ` + lastingSQL("certificates") + `
+				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)` + statusClause + searchClause(5) + `
+				  ORDER BY not_after, certificates.id LIMIT $3`
+		args = []any{tenantID, *expiringBefore, limit, expiringFrom}
+	default:
+		// Plain page: keyset on id alone, riding the primary key.
+		sql = `SELECT ` + certificateColumns + `
 				   FROM certificates
-				  WHERE tenant_id = $1 AND id > $2`+statusClause+searchClause(4)+`
-				  ORDER BY certificates.id LIMIT $3`,
-				searchArgs(tenantID, afterID, limit)...)
-		}
-		if qerr != nil {
-			return qerr
-		}
-		defer rows.Close()
+				  WHERE tenant_id = $1 AND id > $2` + statusClause + searchClause(4) + `
+				  ORDER BY certificates.id LIMIT $3`
+		args = []any{tenantID, afterID, limit}
+	}
+	var out []Certificate
+	err := s.tenantReads(ctx, tenantID, readStep{TenantRead{sql: sql, args: searchArgs(args...)}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var c Certificate
 			if err := scanCertificate(rows, &c); err != nil {
@@ -927,7 +920,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 			out = append(out, c)
 		}
 		return rows.Err()
-	})
+	}})
 	return out, err
 }
 

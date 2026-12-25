@@ -316,6 +316,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A rule that names no default lifetime gives a request without one 30 days, or its maximum when
   that is shorter. The Rules page and the preview of a request now say which, and warn when the
   maximum is longer than the 30 days that a request gets.
+- The certificate inventory answers faster, most of all in a large organization. Each page worked
+  out the state of every certificate and identity of the organization to say whether somebody has
+  to act on the hundred that it shows, and asked nine questions one after the other. It now asks
+  about its own certificates only, all at once. With 40,000 certificates that part of a page took
+  several hundred milliseconds and now takes a few.
 
 ### Certificate authorities
 
@@ -1750,6 +1755,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   The start names it in the log, what it protects stays denied or reserved, and everything else
   goes on. Only a fault that concerns the whole installation, such as a database that does not
   answer, still stops the start.
+- A start that fails because of a wrong path no longer creates the folder of the CA certificate,
+  and no longer uses up the message that names what a restored installation lacks.
+- A notice that could not be sent because the secure handshake got no answer now says so. It named
+  no step before.
 
 ### Fixes that fit nowhere else
 

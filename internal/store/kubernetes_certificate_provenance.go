@@ -84,28 +84,27 @@ func (s *Store) ListKubernetesCertificateProvenance(ctx context.Context, tenantI
 	if len(fingerprints) == 0 {
 		return out, nil
 	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT tenant_id::text, cluster_id, namespace, request_name, request_uid,
+	return out, s.tenantReads(ctx, tenantID, kubernetesProvenanceRead(tenantID, fingerprints, out))
+}
+
+func kubernetesProvenanceRead(tenantID string, fingerprints []string, out map[string][]KubernetesCertificateProvenance) readStep {
+	return readStep{TenantRead{sql: `SELECT tenant_id::text, cluster_id, namespace, request_name, request_uid,
 	              certificate_name, certificate_uid, fingerprint, controller_id::text,
 	              report_id::text, observed_at, event_sequence
 	           FROM kubernetes_certificate_provenance
 	          WHERE tenant_id = $1::uuid AND fingerprint = ANY($2::text[])
-	          ORDER BY observed_at DESC, cluster_id, request_uid`, tenantID, fingerprints)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var row KubernetesCertificateProvenance
-			if err := rows.Scan(&row.TenantID, &row.ClusterID, &row.Namespace, &row.RequestName,
-				&row.RequestUID, &row.CertificateName, &row.CertificateUID, &row.Fingerprint,
-				&row.ControllerID, &row.ReportID, &row.ObservedAt, &row.EventSequence); err != nil {
-				return err
+	          ORDER BY observed_at DESC, cluster_id, request_uid`, args: []any{tenantID, fingerprints}},
+		func(rows pgx.Rows) error {
+			for rows.Next() {
+				var row KubernetesCertificateProvenance
+				if err := rows.Scan(&row.TenantID, &row.ClusterID, &row.Namespace, &row.RequestName,
+					&row.RequestUID, &row.CertificateName, &row.CertificateUID, &row.Fingerprint,
+					&row.ControllerID, &row.ReportID, &row.ObservedAt, &row.EventSequence); err != nil {
+					return err
+				}
+				row.Source = kubernetesProvenanceSource(row.RequestUID, row.CertificateUID)
+				out[row.Fingerprint] = append(out[row.Fingerprint], row)
 			}
-			row.Source = kubernetesProvenanceSource(row.RequestUID, row.CertificateUID)
-			out[row.Fingerprint] = append(out[row.Fingerprint], row)
-		}
-		return rows.Err()
-	})
-	return out, err
+			return rows.Err()
+		}}
 }

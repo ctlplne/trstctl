@@ -115,7 +115,7 @@ func (s *Store) ListAlertableCertificates(ctx context.Context, tenantID string, 
 			`WITH every AS MATERIALIZED (
 			   SELECT `+lastServedFingerprintSQL+` AS fingerprint FROM identities i WHERE i.tenant_id = $1 AND `+servedEndpointSQL+`),
 			 proved AS MATERIALIZED (SELECT fingerprint FROM every WHERE fingerprint IS NOT NULL),
-			 `+managedServedSQL+`, `+clientRenewalSQL(2, "$4::float8")+`
+			 `+managedServedSQL(estateWide)+`, `+clientRenewalSQL(2, "$4::float8", estateWide)+`
 			 SELECT `+certificateColumns+`
 			   FROM certificates c
 			  WHERE c.tenant_id = $1 AND c.not_after >= $2 AND c.not_after < $3 AND `+expiryAlertSQL+`
