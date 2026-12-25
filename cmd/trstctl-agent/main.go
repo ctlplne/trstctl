@@ -1311,7 +1311,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 				rotationPending = false
 				rotateTimer.Reset(0)
 			} else {
-				delay := o.relayPollEvery
+				delay := relayPollDelay(o.relayPollEvery, time.Duration(lastSignedLife.Load()))
 				if result.executed > 0 {
 					// Drain ready work without pre-claiming a batch or adding one
 					// polling interval between each successful deployment.

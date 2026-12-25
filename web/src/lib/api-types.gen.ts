@@ -1447,6 +1447,7 @@ export interface AgentPresence {
   detail: string;
   evaluated_at: string;
   fresh_until?: string;
+  offline_since?: string;
   online: boolean;
   state: "online" | "stale" | "unreported" | "offboarded" | "clock_skew";
 }
@@ -6661,6 +6662,24 @@ export interface IdentityList {
   summary?: IdentityStatusSummary;
 }
 
+export interface IdentityProfileRequest {
+  preview?: boolean;
+  profile_name: string;
+  reason: string;
+}
+
+export interface IdentityProfileResult {
+  approval_required: boolean;
+  changed: boolean;
+  effective_ttl_seconds: number;
+  identity_id: string;
+  name: string;
+  preview: boolean;
+  previous_profile_name?: string;
+  profile_name: string;
+  steps: string[];
+}
+
 export interface IdentityRenewalPause {
   paused_at: string;
   reason: string;
@@ -9554,16 +9573,20 @@ export interface OwnerRoleRequestList {
 }
 
 export interface OwnershipAssignmentRequest {
+  certificate_only?: boolean;
   inventory_ids: string[];
   owner_id: string;
+  preview?: boolean;
   reason: string;
 }
 
 export interface OwnershipAssignmentResult {
+  also_assigned: string[];
   assigned: string[];
   assigned_at: string;
   assigned_by: string;
   owner_id: string;
+  preview?: boolean;
 }
 
 export interface OwnershipAttribution {
@@ -11607,6 +11630,7 @@ export interface Profile {
   spec?: CertificateProfileSpec;
   used_by?: ({ kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key"; name?: string })[];
   version: number;
+  warnings?: string[];
 }
 
 export interface ProfileApprovalResponse {

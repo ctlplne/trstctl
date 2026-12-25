@@ -16,6 +16,9 @@ import (
 // IdentityEndpointIssuer records the authority explicitly reviewed for an
 // endpoint enrollment. It contains public metadata, never CA credentials.
 type IdentityEndpointIssuer struct {
+	// Profile is the certificate profile an identity that has none takes when it
+	// is put under management; empty leaves the identity's policy as it is.
+	Profile             string `json:"profile_name,omitempty"`
 	SubjectKeyAlgorithm string `json:"subject_key_algorithm,omitempty"`
 	OwnerID             string `json:"owner_id"`
 	Source              string `json:"source"`
@@ -217,7 +220,8 @@ func (s *Store) BindIdentityEndpointIssuerTx(ctx context.Context, tx pgx.Tx, ten
 			'issuing_authority_source', $3::text, 'issuing_authority_id', $4::text,
 			'issuing_authority_name', $5::text, 'endpoint_preview_sha256', $6::text)
             || CASE WHEN $7::text = '' THEN '{}'::jsonb ELSE jsonb_build_object('subject_key_algorithm', $7::text) END
-		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, issuer.Source, issuer.ID, issuer.Name, issuer.PreviewFingerprint, issuer.SubjectKeyAlgorithm)
+            || CASE WHEN $8::text = '' OR jsonb_exists(attributes, 'profile_name') THEN '{}'::jsonb ELSE jsonb_build_object('profile_name', $8::text) END
+		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, issuer.Source, issuer.ID, issuer.Name, issuer.PreviewFingerprint, issuer.SubjectKeyAlgorithm, issuer.Profile)
 	return err
 }
 
@@ -267,6 +271,18 @@ func (s *Store) IdentityHoldingCertificateOnTarget(ctx context.Context, tenantID
 		return nil
 	})
 	return holder, err
+}
+
+// ApplyIdentityProfileChangedTx makes profile the one the identity's issuance and
+// renewals follow.
+func (s *Store) ApplyIdentityProfileChangedTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, profile string) error {
+	if strings.TrimSpace(identityID) == "" || strings.TrimSpace(profile) == "" {
+		return fmt.Errorf("store: a profile change names an identity and a profile")
+	}
+	_, err := tx.Exec(ctx, `UPDATE identities
+		SET attributes = (COALESCE(attributes, '{}'::jsonb) - 'profile') || jsonb_build_object('profile_name', $3::text)
+		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, profile)
+	return err
 }
 
 // IdentityRenewalPause records why automatic renewal of an identity on one

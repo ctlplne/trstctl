@@ -5535,6 +5535,28 @@
    }
   ]
  },
+ "POST /api/v1/identities/{id}/profile": {
+  "schema": "IdentityProfileRequest",
+  "fields": [
+   {
+    "name": "preview",
+    "type": "boolean",
+    "description": "Say what would change and change nothing"
+   },
+   {
+    "name": "profile_name",
+    "type": "string",
+    "required": true,
+    "description": "The active certificate profile the identity follows from now on"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "Why the identity changes profile; kept in the audit log"
+   }
+  ]
+ },
  "POST /api/v1/identities/{id}/renewal/resume": {
   "schema": "IdentityRenewalResumeRequest",
   "fields": [
@@ -7413,6 +7435,11 @@
   "schema": "OwnershipAssignmentRequest",
   "fields": [
    {
+    "name": "certificate_only",
+    "type": "boolean",
+    "description": "Give only the certificates to the owner"
+   },
+   {
     "name": "inventory_ids",
     "type": "array of string",
     "required": true
@@ -7421,6 +7448,11 @@
     "name": "owner_id",
     "type": "string (uuid)",
     "required": true
+   },
+   {
+    "name": "preview",
+    "type": "boolean",
+    "description": "Say which records the owner would get, with the identities that move along, and change nothing"
    },
    {
     "name": "reason",

@@ -93,7 +93,7 @@ func revokedButServedNotice(names []string, reason string) string {
 		verb, one = "still serve", "them"
 	}
 	if store.ReplacedWhenRevoked(reason) {
-		return fmt.Sprintf("%s %s this certificate. The next lifecycle check starts its replacement; see GET /api/v1/lifecycle/automation-plan.", who, verb)
+		return fmt.Sprintf("%s %s this certificate. The next lifecycle check starts its replacement; see GET /api/v1/lifecycle/automation-plan. The identity stays and keeps the revoked certificate in its history, so nothing is left to retire. Retire the identity only when its site goes out of service.", who, verb)
 	}
 	return fmt.Sprintf("%s %s this certificate, and trstctl replaces none that was revoked as %s. Take %s out of service, or authorize a new certificate.", who, verb, reason, one)
 }

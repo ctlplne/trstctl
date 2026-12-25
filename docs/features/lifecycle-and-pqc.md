@@ -144,13 +144,18 @@ three signals, tenant-isolated at the database layer:
   enriches the alert with the owner and approver recipients, enqueues a notification,
   stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`. When
   trstctl renews a certificate by itself (the lifecycle scheduler renews it for a
-  deployed identity and no operator rollback holds that renewal) and its whole
-  lifetime fits inside both `alert_before` and `renew_before`, such as a seven-day
-  or an evaluation certificate, the scheduler renews it in the last third of its
-  lifetime, and a warning at `alert_before` would arrive the moment it is issued
-  and again for every successor. Its warning waits until its renewal is
-  overdue: the end of its renewal window, in the last sixth of its signed
-  lifetime. A failed renewal, a rollback hold, or a certificate a person renews
+  deployed identity and no operator rollback holds that renewal), people are told
+  when the renewal is late, not because the end is near by design. This is the one
+  rule. The
+  renewal starts `renew_before` ahead of the end, or in the last third of the
+  lifetime when `renew_before` covers the whole lifetime, as for a seven-day or an
+  evaluation certificate. It is late when half of that lead is left, so people
+  still have that much time to act: a certificate renewed 30 days ahead warns with
+  15 days left, one renewed in its last third warns in its last sixth. A
+  `alert_before` that is longer does not warn a healthy certificate. Everything that
+  trstctl does not renew by itself warns at `alert_before` as set: a certificate a
+  person renews, one that was imported or found, one whose renewal is switched off,
+  held by a rollback, or refused, and one whose renewal failed.
   warns at `alert_before` as set. A certificate that its own client renews is
   different: a device that got it over EST, SCEP or CMP, an ACME client, a
   Kubernetes `Certificate` or a cert-manager request through the trstctl issuer.

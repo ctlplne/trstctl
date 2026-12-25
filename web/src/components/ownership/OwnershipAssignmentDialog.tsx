@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { hasPermission } from "@/lib/access";
 import { useAuth } from "@/auth/AuthProvider";
 import { Link } from "react-router-dom";
-import { api, type Owner } from "@/lib/api";
+import { api, type Identity, type Owner } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useQueryClient } from "@/lib/query";
 import { useToast } from "@/components/ToastProvider";
@@ -43,6 +43,29 @@ export function OwnershipAssignmentDialog(props: Props) {
   const [assignmentBusy, setAssignmentBusy] = useState(false);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
   const selectedOwner = props.owners.find((person) => person.id === assignmentOwnerID);
+  const withCertificate = props.inventoryIDs.some((id) => id.startsWith("certificate/"));
+  const [movesAlong, setMovesAlong] = useState<{ shown: Identity[]; more: number }>({ shown: [], more: 0 });
+  const [certificateOnly, setCertificateOnly] = useState(false);
+  const idsKey = props.inventoryIDs.join(",");
+  useEffect(() => {
+    setMovesAlong({ shown: [], more: 0 });
+    if (!canSubmit || !withCertificate || !assignmentOwnerID) return;
+    let current = true;
+    void (async () => {
+      try {
+        const body = { owner_id: assignmentOwnerID, inventory_ids: idsKey.split(","), reason: "preview", preview: true };
+        const preview = await api.assignOwnership(body, newIdempotencyKey(), reviewer);
+        const found = preview.also_assigned ?? [];
+        const named = await Promise.all(found.slice(0, 10).map((id) => api.getIdentity(id.replace(/^identity\//, ""))));
+        if (current) setMovesAlong({ shown: named, more: Math.max(0, found.length - 10) });
+      } catch {
+        // The preview only informs; the assignment itself still reports every refusal.
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [canSubmit, withCertificate, assignmentOwnerID, idsKey, reviewer]);
   if (!canSubmit) return null;
   async function submitAssignment() {
     if (!reviewer || !canSubmit) return;
@@ -53,7 +76,12 @@ export function OwnershipAssignmentDialog(props: Props) {
     setAssignmentBusy(true);
     setAssignmentError(null);
     try {
-      const input = { owner_id: assignmentOwnerID, inventory_ids: props.inventoryIDs, reason: assignmentReason.trim() };
+      const input = {
+        owner_id: assignmentOwnerID,
+        inventory_ids: props.inventoryIDs,
+        reason: assignmentReason.trim(),
+        ...(certificateOnly && movesAlong.shown.length > 0 ? { certificate_only: true } : {}),
+      };
       const body = JSON.stringify(input);
       if (attempt.current?.body !== body) attempt.current = { body, key: newIdempotencyKey() };
       const result = await api.assignOwnership(input, attempt.current.key, reviewer);
@@ -143,6 +171,26 @@ export function OwnershipAssignmentDialog(props: Props) {
         )}
         {selectedOwner && (props.includesCertificate || props.inventoryIDs.some((id) => id.startsWith("certificate/"))) && (
           <OwnerExpiryCheck owner={selectedOwner} showLink />
+        )}
+        {(props.includesCertificate || props.inventoryIDs.some((id) => id.startsWith("certificate/"))) && (
+          <p className="text-sm text-muted-foreground">{t("owners.cockpit.assignment.together")}</p>
+        )}
+        {movesAlong.shown.length > 0 && (
+          <div className="text-sm" data-testid="moves-along">
+            <p className="font-medium">{t("owners.cockpit.assignment.alongside")}</p>
+            <ul className="mt-1 list-disc ps-5 text-muted-foreground">
+              {movesAlong.shown.map((identity) => (
+                <li key={identity.id}>
+                  {identity.name} · {identity.kind}
+                </li>
+              ))}
+              {movesAlong.more > 0 && <li>{t("owners.cockpit.assignment.alongsideMore", { count: String(movesAlong.more) })}</li>}
+            </ul>
+            <label className="mt-2 flex items-start gap-2">
+              <input type="checkbox" className="mt-0.5" checked={certificateOnly} onChange={(event) => setCertificateOnly(event.target.checked)} />
+              <span>{t("owners.cockpit.assignment.certificateOnly")}</span>
+            </label>
+          </div>
         )}
         <label className="grid gap-1 text-body font-medium" htmlFor="ownership-assignment-reason">
           {t("owners.cockpit.assignment.reason")}

@@ -174,3 +174,81 @@ func ExpiryRecoveryScope(now, accepted time.Time, tenant, original string, facts
 	}
 	return out, true
 }
+
+// ExpiryPoolFinding says what one server of a pool showed: the certificate its listener
+// presents, when that was seen, and why it does not close the case, if it does not.
+type ExpiryPoolFinding struct {
+	IdentityID  string    `json:"identity_id"`
+	Server      string    `json:"server"`
+	Fingerprint string    `json:"fingerprint,omitempty"`
+	SeenAt      time.Time `json:"seen_at,omitzero"`
+	Problem     string    `json:"problem,omitempty"`
+}
+
+// ExpiryRecoveryPoolScope closes an expiry case for a certificate that several servers
+// serve, each with a certificate of its own. Every member must have a verified delivery of
+// a certificate other than the old one, whose listener presented it after the case was
+// accepted. One member that is missing, unreachable, still on the old certificate or not
+// checked since keeps the case open; its finding says what to do. The proof lists every
+// server with its fingerprint and the time it was seen.
+func ExpiryRecoveryPoolScope(now, accepted time.Time, tenant, originalID string, pool store.ExpiryPool) (store.ExpiryRecovery, []ExpiryPoolFinding, bool) {
+	var none store.ExpiryRecovery
+	members := pool.Members
+	if tenant == "" || originalID == "" || !validDigest(pool.OriginalFingerprint) || accepted.IsZero() || accepted.After(now) ||
+		len(members) < 2 || len(members) > store.MaxApplicationBackends {
+		return none, nil, false
+	}
+	findings := make([]ExpiryPoolFinding, 0, len(members))
+	good := true
+	for _, m := range members {
+		f := ExpiryPoolFinding{IdentityID: m.IdentityID, Server: m.TargetName, Fingerprint: m.ObservedFingerprint}
+		if f.Server == "" {
+			f.Server = m.IdentityID
+		}
+		f.Problem = poolMemberProblem(now, accepted, pool.OriginalFingerprint, m)
+		if f.Problem == "" {
+			f.SeenAt = m.Delivery.ObservedAt.UTC()
+		} else {
+			good = false
+		}
+		findings = append(findings, f)
+	}
+	if !good {
+		return none, findings, false
+	}
+	payload, err := json.Marshal(struct {
+		Tenant, Original, Fingerprint string
+		Acceptance                    time.Time
+		Servers                       []ExpiryPoolFinding
+	}{tenant, originalID, pool.OriginalFingerprint, accepted.UTC(), findings})
+	if err != nil {
+		return none, findings, false
+	}
+	first := members[0]
+	return store.ExpiryRecovery{IdentityID: first.RootID, SuccessorID: first.CertificateID, ReviewID: first.RootID,
+		Servers: len(members), EvidenceSHA256: crypto.SHA256Hex(payload)}, findings, true
+}
+
+// poolMemberProblem is empty for a server that serves a verified new certificate.
+func poolMemberProblem(now, accepted time.Time, original string, m store.HostPoolMember) string {
+	e := m.Delivery
+	switch {
+	case m.Status == "revoked" || m.Status == "retired":
+		return "This server is retired or revoked. Remove it from the group of servers, or renew it."
+	case !m.Enabled || m.Paused || m.TargetID == "" || m.Address == "" || m.AgentID == "":
+		return "This server cannot renew now: its destination is off, held or has no host agent. Repair the destination, then renew it."
+	case m.Status == "renewing":
+		return "A renewal is still running here. Check again when it ends."
+	case e.VerificationFailed() || m.Status == "renewal_failed":
+		return "The last delivery failed. Open its delivery receipt and repair the cause."
+	case e.Fingerprint == "" || !validDigest(e.Fingerprint) || strings.EqualFold(e.Fingerprint, original):
+		return "This server still has the old certificate. Renew it."
+	case m.Status != "deployed" || !e.Active || !e.ConnectorVerified() || !m.SignedForTarget || m.CertificateID == "":
+		return "No verified delivery of a new certificate yet. Renew it, or check its host agent."
+	case e.ObservedAt == nil || !strings.EqualFold(m.ObservedFingerprint, e.Fingerprint):
+		return "Its listener was not seen with the new certificate. Check that the host is reachable and that it serves the new certificate."
+	case e.ObservedAt.Before(accepted) || e.ObservedAt.After(now):
+		return "Its listener was not checked since the warning was accepted. Run a check on this server."
+	}
+	return ""
+}

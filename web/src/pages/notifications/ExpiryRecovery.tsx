@@ -393,6 +393,53 @@ function SharedReview({ original, notice, accepted }: { original: Certificate; n
   );
 }
 
+type HostPool = NonNullable<IdentityApplicationView["host_pool"]>;
+
+// Each server of an application keeps its own certificate, so each one is checked by itself: its
+// newest verified delivery and what its listener presents. The text names the servers that are not
+// yet good.
+function PoolServers({ pool, original, accepted, notice }: { pool: HostPool; original: Certificate; accepted: number; notice: Notification }) {
+  const { t, formatDateTime } = useTranslation();
+  if (pool.truncated || pool.members.length === 0) return <p>{t("notifications.recovery.pool")}</p>;
+  const replaced = (m: HostPool["members"][number]) =>
+    m.state === "verified" &&
+    !!digest(m.fingerprint) &&
+    digest(m.fingerprint) !== digest(original.fingerprint) &&
+    digest(m.observed_fingerprint) === digest(m.fingerprint) &&
+    Date.parse(m.checked_at ?? "") >= accepted;
+  const line = (m: HostPool["members"][number]) => {
+    const name = m.target_name || m.identity_id;
+    if (replaced(m)) return t("notifications.recovery.poolServer.verified", { name, time: formatDateTime(m.checked_at ?? "") });
+    if (m.state === "verified") return t("notifications.recovery.poolServer.old", { name });
+    if (m.state === "failed") return t("notifications.recovery.poolServer.failed", { name });
+    if (m.state === "pending") return t("notifications.recovery.poolServer.pending", { name });
+    return t("notifications.recovery.poolServer.unconfirmed", { name });
+  };
+  const first = pool.members[0];
+  const missing = pool.members.filter((m) => !replaced(m)).map((m) => m.target_name || m.identity_id);
+  return (
+    <>
+      <ul className="grid gap-1">
+        {pool.members.map((m) => (
+          <li key={m.identity_id}>{line(m)}</li>
+        ))}
+      </ul>
+      <p>
+        {missing.length === 0
+          ? t("notifications.recovery.poolAll", { count: String(pool.members.length) })
+          : t("notifications.recovery.poolSome", { names: missing.join(", ") })}
+      </p>
+      {missing.length === 0 && first?.certificate_id && original.identity_ids?.length === 1 ? (
+        <Resolution
+          notice={notice}
+          expected={pool.members.length}
+          selection={{ identity_id: pool.id, review_id: pool.id, successor_id: first.certificate_id, expected_fingerprint: digest(first.fingerprint) }}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number; notice: Notification }) {
   const { t, formatDateTime } = useTranslation();
   const { original, view, successor } = data;
@@ -415,7 +462,7 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
     const ids = original.identity_ids ?? [];
     return ids.length > 1 ? <SharedReview original={original} notice={notice} accepted={accepted} /> : <p>{t("notifications.recovery.unbound")}</p>;
   }
-  if (view.host_pool) return <p>{t("notifications.recovery.pool")}</p>;
+  if (view.host_pool) return <PoolServers pool={view.host_pool} original={original} accepted={accepted} notice={notice} />;
   const check = view.backend_verification;
   if (!view.certificate) return <p>{t("notifications.recovery.unknown")}</p>;
   if (!successor) return <p>{t("notifications.recovery.same")}</p>;

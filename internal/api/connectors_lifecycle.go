@@ -1328,6 +1328,13 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		}
 		existingResp = &resp
 		identityChange = "Continue with the existing X.509 identity " + existing.ID + " for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
+		current, err := a.orch.IdentityProfileName(ctx, tenantID, existing)
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+		if current == "" && req.ProfileName != "" {
+			identityChange += " It has no certificate profile yet and takes " + req.ProfileName + " for its first certificate and every renewal."
+		}
 	}
 	subjectAlgorithm, err := endpointSubjectChoice(req.SubjectKeyAlgorithm, existingResp, replacedResp)
 	if err != nil {

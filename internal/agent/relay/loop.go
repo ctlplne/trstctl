@@ -1031,9 +1031,9 @@ func reportWithEvidence(ctx context.Context, ch Channel, job Job, outcome, detai
 func logReportOutcome(job Job, outcome string, accepted bool, err error) {
 	switch {
 	case err != nil:
-		log.Printf("trstctl-agent: job %d attempt %d outcome %s: control plane rejected the report: %v", job.JobID, job.Attempt, outcome, err)
+		log.Printf("trstctl-agent: job %d attempt %d outcome %s: the control plane did not take the report: %v. This is no fault of the host. If it repeats, check that the control plane is reachable; the job is offered again when the report does not arrive", job.JobID, job.Attempt, outcome, err)
 	case !accepted:
-		log.Printf("trstctl-agent: job %d attempt %d outcome %s: report not accepted (claim no longer held); the work may be re-offered", job.JobID, job.Attempt, outcome)
+		log.Printf("trstctl-agent: job %d attempt %d outcome %s: the control plane did not take the report because this agent no longer holds the job; nothing is wrong. The job is offered again, and the next attempt finishes it", job.JobID, job.Attempt, outcome)
 	}
 }
 

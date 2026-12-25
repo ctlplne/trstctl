@@ -241,6 +241,32 @@ describe("Evidence after accepting an expiry alert", () => {
     expect(await screen.findByText(/separate certificates/)).toBeInTheDocument();
     expect(screen.queryByText(/Replacement observed on all/)).not.toBeInTheDocument();
   });
+  it("says for each server of a group what it found and names the one without a new certificate", async () => {
+    const member = (name: string, state: "verified" | "failed" | "pending", fingerprint: string) => ({
+      identity_id: "id-" + name,
+      target_id: "target-" + name,
+      target_name: name,
+      state,
+      fingerprint,
+      observed_fingerprint: fingerprint,
+      certificate_id: "cert-" + name,
+      checked_at: "2099-01-01T00:00:00Z",
+    });
+    const fresh = "b".repeat(64);
+    identityApplication.mockResolvedValue({
+      ...reading(),
+      host_pool: {
+        id: "pool",
+        verified: 2,
+        can_renew: false,
+        members: [member("host-1", "verified", fresh), member("host-2", "verified", fresh), member("host-3", "failed", fresh)],
+      },
+    });
+    await setup()();
+    expect(await screen.findByText(/host-3: the last delivery failed/)).toBeInTheDocument();
+    expect(screen.getByText(/host-1: a new certificate was delivered/)).toBeInTheDocument();
+    expect(screen.getByText(/Not yet verified: host-3\./)).toBeInTheDocument();
+  });
   it("removes current observations when their validity ends without another request", async () => {
     const check = setup();
     await check();

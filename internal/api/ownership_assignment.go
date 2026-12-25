@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,10 @@ type ownershipAssignmentRequest struct {
 	OwnerID      string   `json:"owner_id"`
 	InventoryIDs []string `json:"inventory_ids"`
 	Reason       string   `json:"reason"`
+	// CertificateOnly keeps the identity that manages a claimed certificate with its own
+	// owner, so that the two have different owners on purpose.
+	CertificateOnly bool `json:"certificate_only,omitempty"`
+	Preview         bool `json:"preview,omitempty"`
 }
 
 type ownershipAssignmentResponse struct {
@@ -24,6 +29,10 @@ type ownershipAssignmentResponse struct {
 	Assigned   []string  `json:"assigned"`
 	AssignedBy string    `json:"assigned_by"`
 	AssignedAt time.Time `json:"assigned_at"`
+	// AlsoAssigned names the identities that move along with their claimed
+	// certificates. With a preview, Assigned and AlsoAssigned say what would happen.
+	AlsoAssigned []string `json:"also_assigned"`
+	Preview      bool     `json:"preview,omitempty"`
 }
 
 //trstctl:mutation
@@ -61,17 +70,61 @@ func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
 		if !known {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, "inventory_ids contains a record that this tenant does not have. A certificate is named certificate/<id>, or by its bare ID as the certificate list shows it")
 		}
+		alongside, err := a.identitiesMovingAlong(ctx, tenantID, req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if len(req.InventoryIDs)+len(alongside) > projections.MaxOwnershipAssignmentAssets {
+			return 0, nil, errStatus(http.StatusBadRequest, "the identities that manage the selected certificates move along with them and the selection would pass 100 records; select fewer certificates")
+		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-		assignment, err := a.orch.AssignOwnership(ctx, tenantID, req.OwnerID, req.InventoryIDs, req.Reason, principal.Subject)
+		if req.Preview {
+			return http.StatusOK, ownershipAssignmentResponse{OwnerID: req.OwnerID, Assigned: append(slices.Clone(req.InventoryIDs), alongside...),
+				AlsoAssigned: alongside, Preview: true, AssignedBy: principal.Subject, AssignedAt: time.Now().UTC()}, nil
+		}
+		assignment, err := a.orch.AssignOwnership(ctx, tenantID, req.OwnerID, append(slices.Clone(req.InventoryIDs), alongside...), req.Reason, principal.Subject)
 		if err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		a.askNamedPeople(ctx, tenantID, req.OwnerID)
 		return http.StatusOK, ownershipAssignmentResponse{
-			OwnerID: assignment.OwnerID, Assigned: assignment.InventoryIDs,
+			OwnerID: assignment.OwnerID, Assigned: assignment.InventoryIDs, AlsoAssigned: alongside,
 			AssignedBy: assignment.AssignedBy, AssignedAt: assignment.AssignedAt,
 		}, nil
 	})
+}
+
+// identitiesMovingAlong names the identities that manage the selected certificates and
+// do not have the new owner yet, as identity/<id>. One certificate has one responsible
+// person, so the identity that renews it follows the certificate.
+func (a *API) identitiesMovingAlong(ctx context.Context, tenantID string, req ownershipAssignmentRequest) ([]string, error) {
+	alongside := []string{}
+	if req.CertificateOnly {
+		return alongside, nil
+	}
+	var certificates []string
+	selected := make(map[string]bool, len(req.InventoryIDs))
+	for _, id := range req.InventoryIDs {
+		selected[id] = true
+		if ref, ok := strings.CutPrefix(id, "certificate/"); ok {
+			certificates = append(certificates, ref)
+		}
+	}
+	if len(certificates) == 0 {
+		return alongside, nil
+	}
+	claimed, err := a.store.ClaimedIdentitiesOfCertificates(ctx, tenantID, certificates)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range claimed {
+		name := "identity/" + item.IdentityID
+		if item.OwnerID != req.OwnerID && !selected[name] && !slices.Contains(alongside, name) {
+			alongside = append(alongside, name)
+		}
+	}
+	slices.Sort(alongside)
+	return alongside, nil
 }
 
 // nameBareCertificateIDs rewrites an ID that is the bare ID of one of the tenant's

@@ -24,6 +24,44 @@ func (s *Store) AllCertificatesPresent(ctx context.Context, tenantID string, ids
 	return present, err
 }
 
+// ClaimedIdentity is the identity that manages a certificate because an operator
+// claimed the certificate's discovery finding into it.
+type ClaimedIdentity struct {
+	CertificateID string
+	IdentityID    string
+	OwnerID       string
+}
+
+// ClaimedIdentitiesOfCertificates names, for each of the certificates that an
+// operator claimed, the identity that holds the claim. A retired identity manages
+// nothing and is left out.
+func (s *Store) ClaimedIdentitiesOfCertificates(ctx context.Context, tenantID string, certificateIDs []string) ([]ClaimedIdentity, error) {
+	out := []ClaimedIdentity{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT ON (c.id) c.id::text, i.id::text, coalesce(i.owner_id::text, '')
+			  FROM certificates c
+			  JOIN discovery_findings f ON f.tenant_id = c.tenant_id AND f.fingerprint = c.fingerprint
+			                           AND f.managed_identity_id IS NOT NULL
+			  JOIN identities i ON i.tenant_id = f.tenant_id AND i.id = f.managed_identity_id
+			 WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[]) AND i.status <> 'retired'
+			 ORDER BY c.id, f.discovered_at DESC`, tenantID, certificateIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item ClaimedIdentity
+			if err := rows.Scan(&item.CertificateID, &item.IdentityID, &item.OwnerID); err != nil {
+				return err
+			}
+			out = append(out, item)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // OwnershipAssignment is the current projection of the most specific owner
 // decision for one canonical NHI inventory record. The event log retains the
 // attributed reason and every prior decision; this row answers only who owns

@@ -103,7 +103,8 @@ func TestServedCloseIdentitiesPreviewsClosesAndRepeats(t *testing.T) {
 	}
 
 	// A destination that another site uses stays until the last one closes.
-	if _, _, got := closeSitesAs(t, h, admin, "close-first", false, first, requested); got.Items[0].Result != "closed" || got.Items[1].Result != "cannot_close" || state(requested) != "requested" {
+	// A claim that never had a certificate closes without a revocation.
+	if _, _, got := closeSitesAs(t, h, admin, "close-first", false, first, requested); got.Items[0].Result != "closed" || got.Items[1].Result != "closed" || state(requested) != "retired" {
 		t.Fatalf("close one of two sites and one without a certificate = %+v", got)
 	}
 	if _, err := h.store.GetDeploymentTarget(ctx, h.tenant, shared); err != nil {

@@ -270,6 +270,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   names the two settings that decide it.
 - The badge of a certificate that ends in minutes and needs nobody says "No action needed". It
   said "healthy for more than 90 days".
+- A certificate that you claim from the inventory takes the rule that you name when you put it
+  under management, for the first certificate and every renewal. An identity that follows another
+  rule is refused with the command that changes it.
+- The rule that an identity follows can be changed: **Change rule** on the identity, `trstctl-cli
+  identities profile <id>`, with a preview and a reason. The change is refused with the reason
+  when the next renewal would be refused by the new rule.
+- Closing sites also closes an identity that never got a certificate.
+- The warning before a certificate ends goes out for a certificate that trstctl renews only when
+  its renewal is late, that is when half of its lead is left. A renewal that failed, is held or
+  was refused warns as before.
+- The host agent asks for work more often when it holds very short certificates: every 5 seconds
+  for one of six minutes. The usual interval of 15 seconds took a large part of the time that such
+  a renewal has.
 
 ### Certificate authorities
 
@@ -495,6 +508,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   minutes. The log says that the agent waits for the control plane and when it tries next.
 - After a restart or a restore of the control plane, an agent counts as offline from that start at
   the earliest, and not from the heartbeat that the backup holds.
+- Two lines in the agent's log about a report that the control plane did not take say what happens
+  next: the job is offered again.
 
 ### Discovery and inventory
 
@@ -787,6 +802,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - trstctl asks for the confirmation of an owner record two weeks before it ends, when it ends and
   then every week, and says when it ends, what happens then and which command confirms it. It
   asked once, at the end. After an edit of a record that nobody had confirmed yet it asked nobody.
+- A warning about a certificate that several servers share can be closed when every server serves
+  a new certificate that was checked after the warning was accepted. Until then the case names
+  each server that is not there yet, and what to do. It could never be closed.
+- One certificate has one responsible person: when you give a claimed certificate to another
+  owner, the identity that renews it moves along. The dialog lists what moves; tick the option to
+  give away the certificate alone.
+- The list of notifications shows a failed mail to another person only to people who may read the
+  owner directory (`owners:read`), because it names whom trstctl tried to reach.
 
 ### Approvals and access control
 

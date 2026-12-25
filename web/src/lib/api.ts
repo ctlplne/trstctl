@@ -475,6 +475,8 @@ import type {
   IdentityCloseItem,
   IdentityCloseRequest,
   IdentityCloseResult,
+  IdentityProfileRequest,
+  IdentityProfileResult,
   IdentityConnectorTargetRequest,
   IdentityRequest,
   IncidentExecution,
@@ -1692,6 +1694,8 @@ export type {
   IdentityCloseItem,
   IdentityCloseRequest,
   IdentityCloseResult,
+  IdentityProfileRequest,
+  IdentityProfileResult,
   IdentityConnectorTargetRequest,
   IncidentExecution,
   IncidentExecutionList,
@@ -3260,6 +3264,7 @@ export interface Api {
   bulkRevokeIdentities(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   /** Takes sites out of service; with `preview` it only says what would happen. */
   closeIdentities(input: IdentityCloseRequest, idempotencyKey?: string): Promise<IdentityCloseResult>;
+  changeIdentityProfile(id: string, input: IdentityProfileRequest, idempotencyKey?: string): Promise<IdentityProfileResult>;
   connectorTarget(id: string): Promise<DeploymentTarget>;
   connectorTargetImpact(id: string): Promise<ChangeImpact>;
   profileImpact(name: string): Promise<ChangeImpact>;
@@ -4689,6 +4694,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   bulkRevokeCertificates: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input, idempotencyKey),
   bulkRevokeIdentities: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input, idempotencyKey),
   closeIdentities: (input, idempotencyKey) => mutate<IdentityCloseResult>("POST", "/api/v1/identities/close", input, idempotencyKey),
+  changeIdentityProfile: (id, input, idempotencyKey) =>
+    mutate<IdentityProfileResult>("POST", `/api/v1/identities/${encodeURIComponent(id)}/profile`, input, idempotencyKey),
   connectorTarget: (id) => req<DeploymentTarget>(`/api/v1/connectors/targets/${encodeURIComponent(id)}`),
   connectorTargetImpact: (id) => req<ChangeImpact>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/impact`),
   profileImpact: (name) => req<ChangeImpact>(`/api/v1/profiles/impact/${encodeURIComponent(name)}`),

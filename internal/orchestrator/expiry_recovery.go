@@ -71,6 +71,10 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 	if err != nil {
 		return err
 	}
+	poolSnapshot, err := o.store.ExpiryRecoveryPool(ctx, tenant, id, actor)
+	if err != nil {
+		return err
+	}
 	err = o.withTenantCommand(ctx, tenant, func(ctx context.Context, tx pgx.Tx) error {
 		row, err := o.store.LockExpiryNoticeTx(ctx, tx, tenant, id)
 		if err != nil {
@@ -120,9 +124,13 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 			if err != nil {
 				return err
 			}
-			proof, verified := cbom.ExpiryRecoveryScope(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, facts)
-			earlier, confirmed := cbom.ExpiryRecoveryScope(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, snapshot)
-			if len(snapshot) != len(facts) || verified != confirmed || proof.EvidenceSHA256 != earlier.EvidenceSHA256 {
+			pool, err := o.store.ExpiryRecoveryPoolTx(ctx, tx, tenant, a.CertificateID)
+			if err != nil {
+				return err
+			}
+			proof, verified := expiryScope(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, facts, pool)
+			earlier, confirmed := expiryScope(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, snapshot, poolSnapshot)
+			if len(snapshot) != len(facts) || len(poolSnapshot.Members) != len(pool.Members) || verified != confirmed || proof.EvidenceSHA256 != earlier.EvidenceSHA256 {
 				if automatic {
 					return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
 				}
@@ -136,7 +144,7 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 				recovery = *prior
 				recovery.State, recovery.Version, recovery.ReopenedAt = "reopened", eventID, &now
 			} else {
-				if !verified || !selection.matches(proof) || !strings.EqualFold(selection.Fingerprint, facts[0].Current.Fingerprint) {
+				if !verified || !selection.matches(proof) || !strings.EqualFold(selection.Fingerprint, scopeFingerprint(facts, pool)) {
 					return ErrExpiryUnverified
 				}
 				recovery = proof
@@ -220,4 +228,27 @@ func sameRecoveryScope(a, b store.ExpiryRecovery) bool {
 		}
 	}
 	return true
+}
+
+// expiryScope proves a recovery for the applications that serve the certificate, or, when
+// the certificate belongs to a group of servers that each keep a certificate of their own,
+// for every server of that group.
+func expiryScope(now, accepted time.Time, tenant, certificate string, facts []store.ApplicationIdentityFacts, pool store.ExpiryPool) (store.ExpiryRecovery, bool) {
+	if len(facts) == 0 && len(pool.Members) > 0 {
+		proof, _, ok := cbom.ExpiryRecoveryPoolScope(now, accepted, tenant, certificate, pool)
+		return proof, ok
+	}
+	return cbom.ExpiryRecoveryScope(now, accepted, tenant, certificate, facts)
+}
+
+// scopeFingerprint is the certificate that the selection of a resolution names: the successor
+// of the first application, or the new certificate of the first server of a group.
+func scopeFingerprint(facts []store.ApplicationIdentityFacts, pool store.ExpiryPool) string {
+	if len(facts) == 0 {
+		if len(pool.Members) == 0 {
+			return ""
+		}
+		return pool.Members[0].Delivery.Fingerprint
+	}
+	return facts[0].Current.Fingerprint
 }

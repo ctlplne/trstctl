@@ -2433,6 +2433,8 @@ function FindingTable({
     setManagedIdentityID(finding.managed_identity_id ?? "");
     setIdentitySearch("");
     setShowIdentityCreate(false);
+    // An owner created while this page was open is offered in the dialog.
+    void directory.refresh();
     setCreateIdentityName(suggestedIdentityName(finding));
     setCreateIdentityKind(identityKindForFinding(finding.kind));
     const findingOwnerName = findingOwner(finding).trim().toLowerCase();

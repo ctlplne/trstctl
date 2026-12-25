@@ -65,7 +65,9 @@ describe("certificate inventory server search", () => {
   it("assigns the checked certificates to an existing owner in one attributed request", async () => {
     apiMock.certificatePage.mockResolvedValue({ items: [...page("one").items, ...page("two").items] });
     apiMock.owners.mockResolvedValue([{ id: "payments", name: "Payments", kind: "team" }]);
+    // The first request after the owner is chosen is the review of what moves along; the next is the assignment.
     apiMock.assignOwnership
+      .mockResolvedValueOnce({ owner_id: "payments", assigned: ["certificate/one", "certificate/two"], also_assigned: [], preview: true })
       .mockRejectedValueOnce(new Error("Receipt unavailable"))
       .mockResolvedValue({ owner_id: "payments", assigned: ["certificate/one", "certificate/two"] });
     mount();
@@ -77,7 +79,7 @@ describe("certificate inventory server search", () => {
     fireEvent.change(form.getByRole("textbox"), { target: { value: "Payments owns these listeners" } });
     fireEvent.click(form.getByRole("button", { name: /^Assign owner$/i }));
     await form.findByText("Receipt unavailable");
-    const firstKey = apiMock.assignOwnership.mock.calls[0][1];
+    const firstKey = apiMock.assignOwnership.mock.calls[1][1];
     expect(firstKey).toEqual(expect.any(String));
     fireEvent.click(form.getByRole("button", { name: /^Assign owner$/i }));
     await waitFor(() =>

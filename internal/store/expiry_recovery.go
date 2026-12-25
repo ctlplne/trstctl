@@ -191,3 +191,50 @@ func (s *Store) ExpiryRecoveryApplications(ctx context.Context, tenant string, i
 	})
 	return facts, err
 }
+
+// ExpiryPool is the group of servers that keep one certificate each for the name of an
+// expiring certificate: the identity bound to it and the identities that share its
+// destination group.
+type ExpiryPool struct {
+	OriginalFingerprint string
+	Members             []HostPoolMember
+}
+
+// ExpiryRecoveryPoolTx reads the pool of the expiring certificate in the caller's snapshot.
+// It is empty when the certificate belongs to no group of servers.
+func (s *Store) ExpiryRecoveryPoolTx(ctx context.Context, tx pgx.Tx, tenant, original string) (ExpiryPool, error) {
+	var pool ExpiryPool
+	bindings, err := s.CertificateIdentityBindingsTx(ctx, tx, tenant, []string{original})
+	ids := bindings[original]
+	if err != nil || len(ids) != 1 {
+		return pool, err
+	}
+	members, err := s.HostPoolSnapshotTx(ctx, tx, tenant, ids[0])
+	if err != nil || len(members) < 2 || len(members) > MaxApplicationBackends {
+		return pool, err
+	}
+	pool.Members = members
+	err = tx.QueryRow(ctx, `SELECT fingerprint FROM certificates WHERE tenant_id=$1 AND id=$2`, tenant, original).Scan(&pool.OriginalFingerprint)
+	return pool, err
+}
+
+// ExpiryRecoveryPool is ExpiryRecoveryPoolTx for the accepted warning id, in one read-only snapshot.
+func (s *Store) ExpiryRecoveryPool(ctx context.Context, tenant string, id int64, actor string) (ExpiryPool, error) {
+	var pool ExpiryPool
+	err := s.withTenantTxOptions(ctx, tenant, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var original string
+		err := tx.QueryRow(ctx, `SELECT d.certificate_id::text FROM notification_responses d JOIN outbox o
+   ON o.tenant_id=d.tenant_id AND o.idempotency_key=d.notice_key
+   WHERE d.tenant_id=$1 AND o.id=$2 AND d.state='accepted' AND d.actor_ref=o.expiry_responder_ref
+    AND o.destination='notification.expiry_owner' AND ($3='' OR (d.actor_ref=$3 AND NOT `+expiryTransferredSQL+`))`, tenant, id, actor).Scan(&original)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		pool, err = s.ExpiryRecoveryPoolTx(ctx, tx, tenant, original)
+		return err
+	})
+	return pool, err
+}

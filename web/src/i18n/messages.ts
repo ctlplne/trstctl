@@ -30717,6 +30717,19 @@ export const messages = {
     description: "Security and persistence explanation for a single-asset assignment.",
   },
   "owners.cockpit.assignment.owner": { defaultMessage: "Accountable owner", description: "Owner selector label in assignment dialog." },
+  "owners.cockpit.assignment.alongside": {
+    defaultMessage: "These identities move along with the certificates:",
+    description: "Heading of the identities that get the same owner.",
+  },
+  "owners.cockpit.assignment.certificateOnly": {
+    defaultMessage: "Give away the certificates only. These identities keep their present owner.",
+    description: "Option in the owner assignment dialog: two different owners on purpose.",
+  },
+  "owners.cockpit.assignment.alongsideMore": { defaultMessage: "and {count} more", description: "Last line of the identities that move along." },
+  "owners.cockpit.assignment.together": {
+    defaultMessage: "One certificate has one responsible person. The identity that manages a claimed certificate gets the same owner.",
+    description: "Note in the owner assignment dialog when certificates are selected.",
+  },
   "owners.cockpit.assignment.reason": { defaultMessage: "Why is this ownership correct?", description: "Attributed reason field for ownership assignment." },
   "owners.cockpit.assignment.noOwners": {
     defaultMessage: "No owner record exists. Create a durable team or service before assigning assets.",
@@ -32059,6 +32072,34 @@ export const messages = {
   "notifications.context.expiryHistory": {
     defaultMessage: "View response history",
     description: "Certificate expiry decisions in the alert and change history.",
+  },
+  "notifications.recovery.poolServer.verified": {
+    defaultMessage: "{name}: a new certificate was delivered and its listener shows it ({time}).",
+    description: "One server of an application on several servers, after its replacement is verified.",
+  },
+  "notifications.recovery.poolServer.old": {
+    defaultMessage: "{name}: still has the old certificate. Check its renewal and delivery.",
+    description: "One server of an application on several servers that did not get the new certificate.",
+  },
+  "notifications.recovery.poolServer.failed": {
+    defaultMessage: "{name}: the last delivery failed. Open its delivery receipt.",
+    description: "One server of an application on several servers whose delivery failed.",
+  },
+  "notifications.recovery.poolServer.pending": {
+    defaultMessage: "{name}: a renewal is still running. Check again in a few minutes.",
+    description: "One server of an application on several servers that is renewing.",
+  },
+  "notifications.recovery.poolServer.unconfirmed": {
+    defaultMessage: "{name}: no verified delivery of a new certificate yet.",
+    description: "One server of an application on several servers without a verified replacement.",
+  },
+  "notifications.recovery.poolAll": {
+    defaultMessage: "All {count} servers have a verified new certificate.",
+    description: "Summary when every server of an application is verified.",
+  },
+  "notifications.recovery.poolSome": {
+    defaultMessage: "Recovery unverified. Not yet verified: {names}.",
+    description: "Summary naming the servers of an application that have no verified new certificate.",
   },
   "notifications.recovery.pool": {
     defaultMessage: "Recovery unverified. These servers use separate certificates. Review the certificate and delivery receipt for each server.",
@@ -52234,6 +52275,25 @@ export const messages = {
   "closeSites.finish": { defaultMessage: "Finish closing", description: "Button that runs the close request after it was approved." },
   "closeSites.cancel": { defaultMessage: "Cancel", description: "Close dialog button." },
   "closeSites.close": { defaultMessage: "Close", description: "Close dialog button after the sites were closed." },
+  "identityProfile.action": { defaultMessage: "Change certificate profile", description: "Button on an identity that opens the profile dialog." },
+  "identityProfile.title": { defaultMessage: "Change the certificate profile of {name}", description: "Title of the profile dialog." },
+  "identityProfile.intro": {
+    defaultMessage: "The next certificate and every renewal follow the profile. The certificate that is valid now stays until it is renewed.",
+    description: "Intro of the profile dialog.",
+  },
+  "identityProfile.profile": { defaultMessage: "Certificate profile", description: "Label of the profile name field." },
+  "identityProfile.reason": { defaultMessage: "Why does this identity change profile?", description: "Label of the reason field; it is kept in the history." },
+  "identityProfile.review": { defaultMessage: "Review the change", description: "Button that shows what the change does." },
+  "identityProfile.confirm": { defaultMessage: "Change the profile", description: "Button that changes the profile after the review." },
+  "identityProfile.willChange": { defaultMessage: "What changes", description: "Heading of the review." },
+  "identityProfile.done": { defaultMessage: "What was changed", description: "Heading after the change." },
+  "identityProfile.approval": { defaultMessage: "This profile asks a second person to approve each issuance.", description: "Review note." },
+  "identityProfile.failed": {
+    defaultMessage: "The profile did not change. Check the name of an active profile and try again.",
+    description: "Refusal of the profile change.",
+  },
+  "identityProfile.cancel": { defaultMessage: "Cancel", description: "Profile dialog button." },
+  "identityProfile.close": { defaultMessage: "Close", description: "Profile dialog button after the change." },
   "closeSites.action": { defaultMessage: "Take this site out of service", description: "Button on an identity that opens the close dialog." },
   "closeSites.actionHelp": {
     defaultMessage: "Use this when the site is gone for good. You see what happens before anything changes.",

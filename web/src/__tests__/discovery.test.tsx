@@ -1262,6 +1262,18 @@ describe("discovery control-plane surface", () => {
     expect(current().queryByText("platform")).not.toBeInTheDocument();
   });
 
+  it("reads the owners again when the claim dialog opens, so an owner created meanwhile is offered", async () => {
+    await seedHostKeys();
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/other/key.pem")).closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const before = apiMock.owners.mock.calls.length;
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    await user.click(detail.getByRole("button", { name: "Claim" }));
+    await waitFor(() => expect(apiMock.owners.mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("claims and dismisses findings while keeping owner and tag filters URL-addressable", async () => {
     const user = userEvent.setup();
     const initialPosture = await apiMock.nhiShadowPosture();

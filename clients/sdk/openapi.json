@@ -7777,6 +7777,11 @@
             "format": "date-time",
             "type": "string"
           },
+          "offline_since": {
+            "description": "When this server first had no heartbeat of the agent to rely on: the last heartbeat, or the start of this server when that is later. Present for a stale agent.",
+            "format": "date-time",
+            "type": "string"
+          },
           "online": {
             "type": "boolean"
           },
@@ -35118,6 +35123,78 @@
         ],
         "type": "object"
       },
+      "IdentityProfileRequest": {
+        "properties": {
+          "preview": {
+            "description": "Say what would change and change nothing.",
+            "type": "boolean"
+          },
+          "profile_name": {
+            "description": "The active certificate profile the identity follows from now on.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the identity changes profile; kept in the audit log.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_name",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "IdentityProfileResult": {
+        "properties": {
+          "approval_required": {
+            "description": "The profile asks a second person to approve each issuance.",
+            "type": "boolean"
+          },
+          "changed": {
+            "description": "False when the identity follows this profile already.",
+            "type": "boolean"
+          },
+          "effective_ttl_seconds": {
+            "description": "The lifetime of the next certificate under this profile.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "previous_profile_name": {
+            "description": "The profile the identity followed before; empty when it had none.",
+            "type": "string"
+          },
+          "profile_name": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity_id",
+          "name",
+          "preview",
+          "profile_name",
+          "changed",
+          "approval_required",
+          "effective_ttl_seconds",
+          "steps"
+        ],
+        "type": "object"
+      },
       "IdentityRenewalPause": {
         "properties": {
           "paused_at": {
@@ -48281,6 +48358,10 @@
       },
       "OwnershipAssignmentRequest": {
         "properties": {
+          "certificate_only": {
+            "description": "Give only the certificates to the owner. Without it, the identity that manages a claimed certificate moves along, because one certificate has one responsible person. Set it when two different owners are wanted on purpose.",
+            "type": "boolean"
+          },
           "inventory_ids": {
             "items": {
               "maxLength": 1024,
@@ -48294,6 +48375,10 @@
           "owner_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "preview": {
+            "description": "Say which records the owner would get, with the identities that move along, and change nothing.",
+            "type": "boolean"
           },
           "reason": {
             "maxLength": 2000,
@@ -48310,6 +48395,13 @@
       },
       "OwnershipAssignmentResult": {
         "properties": {
+          "also_assigned": {
+            "description": "The identities that moved along with the selected certificates; they are in assigned as well.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "assigned": {
             "items": {
               "maxLength": 1024,
@@ -48332,11 +48424,16 @@
           "owner_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "preview": {
+            "description": "True when nothing was changed; assigned says what would happen.",
+            "type": "boolean"
           }
         },
         "required": [
           "owner_id",
           "assigned",
+          "also_assigned",
           "assigned_by",
           "assigned_at"
         ],
@@ -57690,6 +57787,13 @@
           },
           "version": {
             "type": "integer"
+          },
+          "warnings": {
+            "description": "What the author of a new version should know although it was saved, for example that no destination can use its lifetime. Only the answer to creating a version carries it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -103963,6 +104067,83 @@
         ],
         "summary": "Revoke an ownership-readiness exception",
         "x-trstctl-permission": "owners:write"
+      }
+    },
+    "/api/v1/identities/{id}/profile": {
+      "post": {
+        "operationId": "changeIdentityProfile",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProfileResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change the certificate profile an identity's issuance and renewals follow; with preview true, only say what would change",
+        "x-trstctl-permission": "identities:write"
       }
     },
     "/api/v1/identities/{id}/renewal/resume": {

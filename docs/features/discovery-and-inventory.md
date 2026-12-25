@@ -1975,6 +1975,29 @@ key. A changed observation or conflicting identity needs a fresh review. A
 claim links an observation to an identity. Renewing a certificate or deploying
 it to a listener requires its own policy and target.
 
+To take over a claimed certificate, put it under management with an endpoint binding and
+name its certificate profile as `profile_name`. An identity that has never had a certificate
+from trstctl takes that profile for its first certificate and every renewal; the preview says
+so, and the identity's history records it. An identity that already follows a profile keeps
+it, and the binding refuses a different one. Change the profile of such an identity with its
+own reviewed command, then preview the binding again:
+
+```sh
+echo '{"profile_name":"six-minutes","reason":"short lifetimes for this site","preview":true}' \
+  | trstctl-cli identities profile <identity-id> -f -
+```
+
+Send it again without `preview` to apply it. The certificate that is valid now stays; the next
+issuance and every renewal follow the new profile. A claim you do not use needs no
+certificate: close the identity with `trstctl-cli identities close`, which retires it without
+issuing or revoking anything.
+
+One certificate has one responsible person. When you give a claimed certificate to another
+owner (**Assign owner** in the console, or `trstctl-cli owners assign`), the identity that
+manages it moves along, so the next step does not fail on an owner that differs. Add
+`"preview": true` to see which identities move along. To keep two different owners on purpose,
+add `"certificate_only": true`.
+
 The certificate inventory (F1) is live today. Drive it from the CLI:
 
 ```sh

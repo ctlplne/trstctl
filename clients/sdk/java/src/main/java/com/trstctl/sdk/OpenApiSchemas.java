@@ -653,6 +653,8 @@ public final class OpenApiSchemas {
       "IdentityDeploymentEvidence",
       "IdentityIssuanceResult",
       "IdentityList",
+      "IdentityProfileRequest",
+      "IdentityProfileResult",
       "IdentityRenewalPause",
       "IdentityRenewalResumeRequest",
       "IdentityRequest",

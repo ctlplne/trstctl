@@ -112,6 +112,13 @@ func endpointBoundIdentity(identity store.Identity, target store.DeploymentTarge
 		}
 		attrs["subject_key_algorithm"] = raw
 	}
+	if _, named := attrs["profile_name"]; !named && issuer.Profile != "" {
+		raw, err := json.Marshal(issuer.Profile)
+		if err != nil {
+			return store.Identity{}, err
+		}
+		attrs["profile_name"] = raw
+	}
 	if route := deploymentRoute(target); route != "" {
 		raw, err := json.Marshal(route)
 		if err != nil {

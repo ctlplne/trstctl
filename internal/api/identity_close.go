@@ -95,7 +95,7 @@ func (a *API) closeIdentities(w http.ResponseWriter, r *http.Request) {
 		revoke := false
 		var named []string // every site that can close: a repeat after a stop names the same set
 		for _, site := range sites {
-			if site.item.Result != siteCannotClose {
+			if site.item.Result != siteCannotClose && site.state() != orchestrator.StateRequested {
 				named = append(named, site.identity.ID)
 			}
 			if !orchestrator.CanTransition(site.state(), orchestrator.StateRevoked) {
@@ -160,8 +160,14 @@ func (a *API) sitesToClose(ctx context.Context, tenantID string, ids []string) (
 		switch state := site.state(); {
 		case state == orchestrator.StateRetired:
 			site.item.Result, site.item.Detail = siteAlreadyClosed, "This site is closed already."
+		case state == orchestrator.StateRequested:
+			site.item.Steps = append(site.item.Steps, "The identity is closed. No certificate was ever issued for it, so nothing is revoked.")
+			if unused && mayRemove {
+				site.destination = &destination
+				site.item.Steps = append(site.item.Steps, "The destination "+destination.Name+" is removed, because nothing else uses it.")
+			}
 		case state != orchestrator.StateRevoked && !orchestrator.CanTransition(state, orchestrator.StateRevoked):
-			site.item.Result, site.item.Detail = siteCannotClose, "No certificate was issued for this identity yet, so there is nothing to close."
+			site.item.Result, site.item.Detail = siteCannotClose, "This identity cannot be closed in its current state."
 		default:
 			site.item.Steps = append(site.item.Steps, "Renewal stops.")
 			if state == orchestrator.StateRevoked {

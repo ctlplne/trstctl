@@ -26,7 +26,17 @@ type HostPoolMember struct {
 func (s *Store) HostPoolSnapshot(ctx context.Context, tenantID, id string) ([]HostPoolMember, error) {
 	var members []HostPoolMember
 	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `WITH selected AS (
+		var err error
+		members, err = s.HostPoolSnapshotTx(ctx, tx, tenantID, id)
+		return err
+	})
+	return members, err
+}
+
+// HostPoolSnapshotTx is HostPoolSnapshot inside the caller's transaction.
+func (s *Store) HostPoolSnapshotTx(ctx context.Context, tx pgx.Tx, tenantID, id string) ([]HostPoolMember, error) {
+	var members []HostPoolMember
+	rows, err := tx.Query(ctx, `WITH selected AS (
  SELECT coalesce(nullif(attributes->>'endpoint_pool_identity_id',''),id::text) AS root
  FROM identities WHERE tenant_id=$1 AND id=$2 AND kind IN ('x509_certificate','x509')
  AND length(attributes->>'endpoint_preview_sha256')=64
@@ -45,45 +55,45 @@ func (s *Store) HostPoolSnapshot(ctx context.Context, tenantID, id string) ([]Ho
     AND a.offboarded_at IS NULL AND 'host'=ANY(a.roles)
  WHERE i.tenant_id=$1 AND i.kind IN ('x509_certificate','x509')
  ORDER BY i.id::text=s.root DESC,t.name,i.id LIMIT $3`, tenantID, id, MaxApplicationBackends+1)
-		if err != nil {
-			return err
+	if err != nil {
+		return members, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var m HostPoolMember
+		if err := rows.Scan(&m.RootID, &m.IdentityID, &m.Name, &m.Status, &m.OwnerID, &m.IssuerSource, &m.IssuerID, &m.Profile, &m.Algorithm, &m.TargetID, &m.TargetName, &m.Revision, &m.Address, &m.AgentID, &m.Enabled, &m.Paused); err != nil {
+			return members, err
 		}
-		defer rows.Close()
-		var ids []string
-		for rows.Next() {
-			var m HostPoolMember
-			if err := rows.Scan(&m.RootID, &m.IdentityID, &m.Name, &m.Status, &m.OwnerID, &m.IssuerSource, &m.IssuerID, &m.Profile, &m.Algorithm, &m.TargetID, &m.TargetName, &m.Revision, &m.Address, &m.AgentID, &m.Enabled, &m.Paused); err != nil {
-				return err
-			}
-			members = append(members, m)
-			ids = append(ids, m.IdentityID)
+		members = append(members, m)
+		ids = append(ids, m.IdentityID)
+	}
+	if err := rows.Err(); err != nil {
+		return members, err
+	}
+	if len(ids) < 2 || len(ids) > MaxApplicationBackends {
+		return members, nil
+	}
+	evidence, err := identityInventoryEvidenceTx(ctx, tx, tenantID, ids)
+	if err != nil {
+		return members, err
+	}
+	// A signed check for an old target revision is historical. Keep it visible
+	// but never use it as evidence that a replacement listener is healthy.
+	var receipts []string
+	byReceipt := map[string]*HostPoolMember{}
+	for i := range members {
+		m := &members[i]
+		m.Delivery = evidence[m.IdentityID]
+		if key := m.Delivery.ReceiptID; key != "" {
+			receipts = append(receipts, key)
+			byReceipt[key] = m
 		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(ids) < 2 || len(ids) > MaxApplicationBackends {
-			return nil
-		}
-		evidence, err := identityInventoryEvidenceTx(ctx, tx, tenantID, ids)
-		if err != nil {
-			return err
-		}
-		// A signed check for an old target revision is historical. Keep it visible
-		// but never use it as evidence that a replacement listener is healthy.
-		var receipts []string
-		byReceipt := map[string]*HostPoolMember{}
-		for i := range members {
-			m := &members[i]
-			m.Delivery = evidence[m.IdentityID]
-			if key := m.Delivery.ReceiptID; key != "" {
-				receipts = append(receipts, key)
-				byReceipt[key] = m
-			}
-		}
-		if len(receipts) == 0 {
-			return nil
-		}
-		proofs, err := tx.Query(ctx, `SELECT r.id::text,coalesce(c.id::text,''),coalesce(v.observed_fingerprint,''),
+	}
+	if len(receipts) == 0 {
+		return members, nil
+	}
+	proofs, err := tx.Query(ctx, `SELECT r.id::text,coalesce(c.id::text,''),coalesce(v.observed_fingerprint,''),
  coalesce(signed.state='verified' AND signed.signature<>'' AND signed.agent=a.name
    AND signed.outcome='verified' AND signed.kind='endpoint.renew'
    AND c.key_generated_by=a.name AND c.key_origin IN ('host_agent','device')
@@ -102,20 +112,18 @@ func (s *Store) HostPoolSnapshot(ctx context.Context, tenantID, id string) ([]Ho
  LEFT JOIN endpoint_verifications v ON v.tenant_id=r.tenant_id AND v.endpoint_id=t.id::text
     AND v.vantage='local' AND v.expected_fingerprint=r.fingerprint
  WHERE r.tenant_id=$1 AND r.id=ANY($2::uuid[])`, tenantID, receipts)
-		if err != nil {
-			return err
+	if err != nil {
+		return members, err
+	}
+	defer proofs.Close()
+	for proofs.Next() {
+		var rid, cert, observed string
+		var verified bool
+		if err := proofs.Scan(&rid, &cert, &observed, &verified); err != nil {
+			return members, err
 		}
-		defer proofs.Close()
-		for proofs.Next() {
-			var rid, cert, observed string
-			var verified bool
-			if err := proofs.Scan(&rid, &cert, &observed, &verified); err != nil {
-				return err
-			}
-			m := byReceipt[rid]
-			m.CertificateID, m.ObservedFingerprint, m.SignedForTarget = cert, observed, verified
-		}
-		return proofs.Err()
-	})
-	return members, err
+		m := byReceipt[rid]
+		m.CertificateID, m.ObservedFingerprint, m.SignedForTarget = cert, observed, verified
+	}
+	return members, proofs.Err()
 }

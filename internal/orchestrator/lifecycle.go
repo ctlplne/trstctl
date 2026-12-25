@@ -39,14 +39,16 @@ type edge struct{ from, to State }
 // is the single source of truth for the lifecycle state machine: a pair absent
 // from this map is an invalid transition.
 //
-//	requested      -> issued
+//	requested      -> issued | retired (a claim never used)
 //	issued         -> deployed | revoked
 //	deployed       -> issued (verified rollback only) | renewing | revoked
 //	renewing       -> deployed | renewal_failed | revoked
 //	renewal_failed -> renewing | deployed | revoked
 //	revoked        -> retired        (retired is terminal)
 var transitionEvents = map[edge]string{
-	{StateRequested, StateIssued}:  "identity.issued",
+	{StateRequested, StateIssued}: "identity.issued",
+	// A requested identity never had a certificate: closing it revokes nothing.
+	{StateRequested, StateRetired}: "identity.retired",
 	{StateIssued, StateDeployed}:   "identity.deployed",
 	{StateIssued, StateRevoked}:    "identity.revoked",
 	{StateDeployed, StateIssued}:   "identity.undeployed",

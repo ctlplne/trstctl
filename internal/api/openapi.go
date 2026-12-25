@@ -528,7 +528,9 @@ func componentSchemas() map[string]*Schema {
 			Type: "array", MinItems: 1, MaxItems: projections.MaxOwnershipAssignmentAssets,
 			Items: &Schema{Type: "string", MinLength: 3, MaxLength: projections.MaxOwnershipAssignmentInventoryIDLength},
 		},
-		"reason": {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentReasonLength},
+		"reason":           {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentReasonLength},
+		"certificate_only": {Type: "boolean", Description: "Give only the certificates to the owner. Without it, the identity that manages a claimed certificate moves along, because one certificate has one responsible person. Set it when two different owners are wanted on purpose."},
+		"preview":          {Type: "boolean", Description: "Say which records the owner would get, with the identities that move along, and change nothing."},
 	}, "owner_id", "inventory_ids", "reason")
 	ownershipAssignmentResult := object(map[string]*Schema{
 		"owner_id": uuid(),
@@ -536,9 +538,11 @@ func componentSchemas() map[string]*Schema {
 			Type: "array", MinItems: 1, MaxItems: projections.MaxOwnershipAssignmentAssets,
 			Items: &Schema{Type: "string", MinLength: 3, MaxLength: projections.MaxOwnershipAssignmentInventoryIDLength},
 		},
-		"assigned_by": {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentPrincipalLength},
-		"assigned_at": timestamp(),
-	}, "owner_id", "assigned", "assigned_by", "assigned_at")
+		"also_assigned": {Type: "array", Items: str(), Description: "The identities that moved along with the selected certificates; they are in assigned as well."},
+		"preview":       {Type: "boolean", Description: "True when nothing was changed; assigned says what would happen."},
+		"assigned_by":   {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentPrincipalLength},
+		"assigned_at":   timestamp(),
+	}, "owner_id", "assigned", "also_assigned", "assigned_by", "assigned_at")
 	roleStates := []string{"accepted", "not_answered", "declined", "nobody_to_ask", "offboarded", "not_asked"}
 	ownerRolePerson := object(map[string]*Schema{
 		"role": {Type: "string", Enum: []string{"owner", "backup"}}, "name": str(), "display_name": str(),
@@ -1413,6 +1417,22 @@ func componentSchemas() map[string]*Schema {
 		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The sites to take out of service, one identity each."},
 		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
 	}, "identity_ids")
+	identityProfileReq := object(map[string]*Schema{
+		"profile_name": {Type: "string", Description: "The active certificate profile the identity follows from now on."},
+		"reason":       {Type: "string", Description: "Why the identity changes profile; kept in the audit log."},
+		"preview":      {Type: "boolean", Description: "Say what would change and change nothing."},
+	}, "profile_name", "reason")
+	identityProfileResult := object(map[string]*Schema{
+		"identity_id":           uuid(),
+		"name":                  str(),
+		"preview":               {Type: "boolean"},
+		"previous_profile_name": {Type: "string", Description: "The profile the identity followed before; empty when it had none."},
+		"profile_name":          str(),
+		"changed":               {Type: "boolean", Description: "False when the identity follows this profile already."},
+		"approval_required":     {Type: "boolean", Description: "The profile asks a second person to approve each issuance."},
+		"effective_ttl_seconds": {Type: "integer", Format: "int64", Description: "The lifetime of the next certificate under this profile."},
+		"steps":                 {Type: "array", Items: str()},
+	}, "identity_id", "name", "preview", "profile_name", "changed", "approval_required", "effective_ttl_seconds", "steps")
 	identityCloseItem := object(map[string]*Schema{
 		"identity_id": uuid(),
 		"name":        str(),
@@ -10792,6 +10812,8 @@ func componentSchemas() map[string]*Schema {
 		"IdentityTransitionPreview":       identityTransitionPreview,
 		"BulkRevokeRequest":               bulkRevokeReq,
 		"IdentityCloseRequest":            identityCloseReq,
+		"IdentityProfileRequest":          identityProfileReq,
+		"IdentityProfileResult":           identityProfileResult,
 		"IdentityCloseItem":               identityCloseItem,
 		"IdentityCloseResult":             identityCloseResult,
 		"BulkRevokeItem":                  bulkRevokeItem,

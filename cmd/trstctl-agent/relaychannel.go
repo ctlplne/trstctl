@@ -360,6 +360,7 @@ func (r relayChannel) SignJobCSR(ctx context.Context, jobID int64, attempt int, 
 	if err != nil {
 		return nil, nil, "", err
 	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
 	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
 }
 
@@ -373,6 +374,7 @@ func (r relayChannel) SignJobCSRWithKeyAttestation(ctx context.Context, jobID in
 	if err != nil {
 		return nil, nil, "", err
 	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
 	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
 }
 

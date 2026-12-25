@@ -11,7 +11,7 @@ import (
 )
 
 func TestAutomaticRenewalWarningWaitsForAnOverdueRenewalOfAShortCertificate(t *testing.T) {
-	alertBefore, renewBefore := 14*24*time.Hour, 30*24*time.Hour
+	renewBefore := 30 * 24 * time.Hour
 	issued := time.Date(2026, 12, 21, 6, 17, 54, 0, time.UTC)
 	cert := func(signed time.Duration) store.Certificate {
 		notBefore, notAfter := issued.Add(-5*time.Minute), issued.Add(signed-5*time.Minute)
@@ -21,45 +21,51 @@ func TestAutomaticRenewalWarningWaitsForAnOverdueRenewalOfAShortCertificate(t *t
 	// An eight-minute evaluation leaf: no warning at issuance, a warning once
 	// the renewal window (ending 80 seconds before expiry) has passed.
 	short := cert(8 * time.Minute)
-	if automaticRenewalWarningDue(short, issued.Add(time.Second), alertBefore, renewBefore) {
+	if automaticRenewalWarningDue(short, issued.Add(time.Second), renewBefore) {
 		t.Fatal("a fresh eight-minute leaf warned at issuance")
 	}
-	if automaticRenewalWarningDue(short, short.NotAfter.Add(-81*time.Second), alertBefore, renewBefore) {
+	if automaticRenewalWarningDue(short, short.NotAfter.Add(-81*time.Second), renewBefore) {
 		t.Fatal("warned before the renewal window ended")
 	}
-	if !automaticRenewalWarningDue(short, short.NotAfter.Add(-80*time.Second), alertBefore, renewBefore) {
+	if !automaticRenewalWarningDue(short, short.NotAfter.Add(-80*time.Second), renewBefore) {
 		t.Fatal("no warning once renewal is overdue")
 	}
 	// A seven-day leaf waits for its last sixth, 28 hours before expiry.
 	week := cert(7 * 24 * time.Hour)
-	if automaticRenewalWarningDue(week, issued.Add(24*time.Hour), alertBefore, renewBefore) {
+	if automaticRenewalWarningDue(week, issued.Add(24*time.Hour), renewBefore) {
 		t.Fatal("a seven-day leaf warned a day after issuance")
 	}
-	if !automaticRenewalWarningDue(week, week.NotAfter.Add(-27*time.Hour), alertBefore, renewBefore) {
+	if !automaticRenewalWarningDue(week, week.NotAfter.Add(-27*time.Hour), renewBefore) {
 		t.Fatal("an overdue seven-day leaf did not warn")
 	}
-	// A ninety-day leaf keeps the configured fourteen days.
+	// A ninety-day leaf renewed thirty days before its end is late with fifteen
+	// days left, not when a longer warning period begins.
 	quarter := cert(90 * 24 * time.Hour)
-	if !automaticRenewalWarningDue(quarter, quarter.NotAfter.Add(-13*24*time.Hour), alertBefore, renewBefore) {
-		t.Fatal("a ninety-day leaf lost its configured warning")
+	if automaticRenewalWarningDue(quarter, quarter.NotAfter.Add(-16*24*time.Hour), renewBefore) {
+		t.Fatal("a healthy ninety-day leaf warned before its renewal was late")
 	}
-	// When renewBefore is shorter than the lifetime, the scheduler renews at
-	// renewBefore and an operator who set alertBefore longer than the lifetime
-	// still gets the warning at issuance.
-	if !automaticRenewalWarningDue(week, issued.Add(time.Hour), alertBefore, 24*time.Hour) {
-		t.Fatal("a seven-day leaf renewed a day before expiry lost its configured warning")
+	if !automaticRenewalWarningDue(quarter, quarter.NotAfter.Add(-14*24*time.Hour), renewBefore) {
+		t.Fatal("a late ninety-day renewal did not warn")
+	}
+	// The renewal starts a day before the end of a seven-day leaf: nobody is
+	// told at issuance, and a person has twelve hours once it is late.
+	if automaticRenewalWarningDue(week, issued.Add(time.Hour), 24*time.Hour) {
+		t.Fatal("a seven-day leaf renewed a day before expiry warned at issuance")
+	}
+	if !automaticRenewalWarningDue(week, week.NotAfter.Add(-11*time.Hour), 24*time.Hour) {
+		t.Fatal("a late renewal of a seven-day leaf did not warn")
 	}
 	// A discovered certificate has no issuance anchor: its signed start counts.
 	notBefore, notAfter := issued, issued.Add(10*24*time.Hour)
 	discovered := store.Certificate{NotBefore: &notBefore, NotAfter: &notAfter, Source: "discovered"}
-	if automaticRenewalWarningDue(discovered, issued.Add(time.Hour), alertBefore, renewBefore) {
+	if automaticRenewalWarningDue(discovered, issued.Add(time.Hour), renewBefore) {
 		t.Fatal("a fresh ten-day discovered certificate warned")
 	}
-	if !automaticRenewalWarningDue(discovered, notAfter.Add(-24*time.Hour), alertBefore, renewBefore) {
+	if !automaticRenewalWarningDue(discovered, notAfter.Add(-24*time.Hour), renewBefore) {
 		t.Fatal("an expiring discovered certificate did not warn")
 	}
 	// Missing validity keeps the configured warning.
-	if !automaticRenewalWarningDue(store.Certificate{NotAfter: &notAfter}, issued, alertBefore, renewBefore) {
+	if !automaticRenewalWarningDue(store.Certificate{NotAfter: &notAfter}, issued, renewBefore) {
 		t.Fatal("a certificate without a start lost its warning")
 	}
 }

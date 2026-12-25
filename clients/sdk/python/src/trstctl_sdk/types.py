@@ -2007,6 +2007,7 @@ AgentPresence = TypedDict(
         'detail': str,
         'evaluated_at': str,
         'fresh_until': str,
+        'offline_since': str,
         'online': bool,
         'state': str,
     },
@@ -9223,6 +9224,32 @@ IdentityList = TypedDict(
     total=False,
 )
 
+IdentityProfileRequest = TypedDict(
+    'IdentityProfileRequest',
+    {
+        'preview': bool,
+        'profile_name': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+IdentityProfileResult = TypedDict(
+    'IdentityProfileResult',
+    {
+        'approval_required': bool,
+        'changed': bool,
+        'effective_ttl_seconds': int,
+        'identity_id': str,
+        'name': str,
+        'preview': bool,
+        'previous_profile_name': str,
+        'profile_name': str,
+        'steps': list[str],
+    },
+    total=False,
+)
+
 IdentityRenewalPause = TypedDict(
     'IdentityRenewalPause',
     {
@@ -13182,8 +13209,10 @@ OwnerRoleRequestList = TypedDict(
 OwnershipAssignmentRequest = TypedDict(
     'OwnershipAssignmentRequest',
     {
+        'certificate_only': bool,
         'inventory_ids': list[str],
         'owner_id': str,
+        'preview': bool,
         'reason': str,
     },
     total=False,
@@ -13192,10 +13221,12 @@ OwnershipAssignmentRequest = TypedDict(
 OwnershipAssignmentResult = TypedDict(
     'OwnershipAssignmentResult',
     {
+        'also_assigned': list[str],
         'assigned': list[str],
         'assigned_at': str,
         'assigned_by': str,
         'owner_id': str,
+        'preview': bool,
     },
     total=False,
 )
@@ -16103,6 +16134,7 @@ Profile = TypedDict(
         'spec': dict[str, Any],
         'used_by': list[dict[str, Any]],
         'version': int,
+        'warnings': list[str],
     },
     total=False,
 )

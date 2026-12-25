@@ -6658,6 +6658,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/identities/{id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the certificate profile an identity's issuance and renewals follow; with preview true, only say what would change */
+        post: operations["changeIdentityProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities/{id}/renewal/resume": {
         parameters: {
             query?: never;
@@ -15547,6 +15564,11 @@ export interface components {
             evaluated_at: string;
             /** Format: date-time */
             fresh_until?: string;
+            /**
+             * Format: date-time
+             * @description When this server first had no heartbeat of the agent to rely on: the last heartbeat, or the start of this server when that is later. Present for a stale agent.
+             */
+            offline_since?: string;
             online: boolean;
             /** @enum {string} */
             state: "online" | "stale" | "unreported" | "offboarded" | "clock_skew";
@@ -23251,6 +23273,33 @@ export interface components {
             next_cursor?: string;
             summary?: components["schemas"]["IdentityStatusSummary"];
         };
+        IdentityProfileRequest: {
+            /** @description Say what would change and change nothing. */
+            preview?: boolean;
+            /** @description The active certificate profile the identity follows from now on. */
+            profile_name: string;
+            /** @description Why the identity changes profile; kept in the audit log. */
+            reason: string;
+        };
+        IdentityProfileResult: {
+            /** @description The profile asks a second person to approve each issuance. */
+            approval_required: boolean;
+            /** @description False when the identity follows this profile already. */
+            changed: boolean;
+            /**
+             * Format: int64
+             * @description The lifetime of the next certificate under this profile.
+             */
+            effective_ttl_seconds: number;
+            /** Format: uuid */
+            identity_id: string;
+            name: string;
+            preview: boolean;
+            /** @description The profile the identity followed before; empty when it had none. */
+            previous_profile_name?: string;
+            profile_name: string;
+            steps: string[];
+        };
         IdentityRenewalPause: {
             /** Format: date-time */
             paused_at: string;
@@ -26997,18 +27046,26 @@ export interface components {
             }[];
         };
         OwnershipAssignmentRequest: {
+            /** @description Give only the certificates to the owner. Without it, the identity that manages a claimed certificate moves along, because one certificate has one responsible person. Set it when two different owners are wanted on purpose. */
+            certificate_only?: boolean;
             inventory_ids: string[];
             /** Format: uuid */
             owner_id: string;
+            /** @description Say which records the owner would get, with the identities that move along, and change nothing. */
+            preview?: boolean;
             reason: string;
         };
         OwnershipAssignmentResult: {
+            /** @description The identities that moved along with the selected certificates; they are in assigned as well. */
+            also_assigned: string[];
             assigned: string[];
             /** Format: date-time */
             assigned_at: string;
             assigned_by: string;
             /** Format: uuid */
             owner_id: string;
+            /** @description True when nothing was changed; assigned says what would happen. */
+            preview?: boolean;
         };
         OwnershipAttribution: {
             /** @description false when a source holds more records than the inventory reads; the counts then cover the records read */
@@ -29564,6 +29621,8 @@ export interface components {
                 name?: string;
             }[];
             version: number;
+            /** @description What the author of a new version should know although it was saved, for example that no destination can use its lifetime. Only the answer to creating a version carries it. */
+            warnings?: string[];
         };
         ProfileApprovalResponse: {
             /** Format: uuid */
@@ -53663,6 +53722,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnershipException"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeIdentityProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProfileResult"];
                 };
             };
             /** @description client error */

@@ -43,6 +43,7 @@ import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidenc
 import { IdentityRenewalHold } from "@/pages/identities/IdentityRenewalHold";
 import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailure";
 import { HeldByAgentLink } from "@/components/HeldByAgentLink";
+import { ChangeProfileDialog } from "@/pages/identities/ChangeProfileDialog";
 import { CloseSitesDialog, type SiteToClose } from "@/pages/identities/CloseSitesDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
@@ -1388,6 +1389,10 @@ export function Identities() {
             setClosingInDrawer(true);
             setClosingSites([{ id: detail.id, name: detail.name }]);
           }}
+          onProfileChanged={() => {
+            void load();
+            void loadEvidence();
+          }}
           onTransition={(to, label, returnFocus) => {
             if (!detail) return;
             pendingReturnFocusRef.current = returnFocus ?? null;
@@ -1909,6 +1914,7 @@ function IdentityDetailPanel({
   onReasonChange,
   onTransition,
   onCloseSite,
+  onProfileChanged,
 }: {
   identity: Identity | null;
   /** The whole list, to tell whether anything has taken a revoked identity's place. */
@@ -1923,8 +1929,10 @@ function IdentityDetailPanel({
   onReasonChange: (value: string) => void;
   onTransition: (to: TransitionTo, label: string, returnFocus?: HTMLButtonElement) => void;
   onCloseSite: () => void;
+  onProfileChanged: () => void;
 }) {
   const { locale, timeZone } = useTranslation();
+  const [changingProfile, setChangingProfile] = useState(false);
   const formatDate = (value?: string) => formatDateTimePolicy(value, { locale, timeZone });
   const state = identity ? identityState(identity) : "";
   const kind = identity?.kind ? kindCopy[identity.kind] : null;
@@ -2096,6 +2104,12 @@ function IdentityDetailPanel({
                     {translateNow("closeSites.action")}
                   </Button>
                   <p className="mt-1 max-w-xs text-xs text-muted-foreground">{translateNow("closeSites.actionHelp")}</p>
+                </div>
+                <div className="mt-3">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setChangingProfile(true)}>
+                    {translateNow("identityProfile.action")}
+                  </Button>
+                  {changingProfile && <ChangeProfileDialog identity={identity} onClose={() => setChangingProfile(false)} onChanged={onProfileChanged} />}
                 </div>
               </Can>
             )}

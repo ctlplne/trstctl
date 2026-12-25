@@ -51,6 +51,10 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 		if err != nil {
 			return req, err
 		}
+		if req.ProfileName == "" && selectedProfile != "" {
+			// An identity without a profile takes the one named now.
+			return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
+		}
 		if req.ProfileName == "" {
 			req, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
 			if err != nil {
@@ -58,7 +62,7 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 			}
 		}
 		if selectedProfile != "" && selectedProfile != req.ProfileName {
-			return orchestrator.ProfileApprovalRequirement{}, errStatus(http.StatusConflict, "the existing identity uses a different certificate profile; review its policy on the identity before enrolling it, or keep its current profile")
+			return orchestrator.ProfileApprovalRequirement{}, errStatus(http.StatusConflict, "the existing identity follows the certificate profile "+req.ProfileName+", not "+selectedProfile+". Change its profile first with 'trstctl-cli identities profile "+existing.ID+"' (or leave the profile field empty to keep "+req.ProfileName+"), then preview again")
 		}
 		return req, nil
 	}
@@ -309,6 +313,7 @@ func (a *API) prepareEndpointEnrollment(ctx context.Context, tenantID, keyDigest
 				return nil, marshalErr
 			}
 			if snapshot.Preview.ExistingIdentity != nil {
+				issuer.Profile = req.ProfileName
 				identity, err = a.store.GetIdentity(ctx, tenantID, snapshot.IdentityID)
 			} else {
 				identity, err = a.orch.EnsureIdentity(ctx, tenantID, snapshot.IdentityID, store.Identity{

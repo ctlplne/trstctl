@@ -14,15 +14,15 @@ import (
 )
 
 // automaticRenewalWarningDue reports whether a certificate trstctl renews by
-// itself should warn now. When both alertBefore and renewBefore cover its whole
-// lifetime, as for a seven-day or an evaluation certificate, the scheduler
-// renews it in the last third of its lifetime instead of at renewBefore, and a
-// warning at alertBefore would arrive the moment it is issued and again for
-// every successor while renewal is on time. Its warning waits until the end of
-// its renewal window, the last sixth of its signed lifetime, so it means that
-// renewal is overdue. Other certificates warn at alertBefore as configured, and
-// so does every certificate a person renews.
-func automaticRenewalWarningDue(c store.Certificate, now time.Time, alertBefore, renewBefore time.Duration) bool {
+// itself should warn now. A renewal that goes as planned needs no person, so the
+// warning waits until the renewal is late: it starts renewBefore the end, or, when
+// that covers the whole lifetime of a short certificate, in its last third, and it
+// is late when half of that lead is left. People then still have that much time to
+// act. Configured warning periods that are longer than this do not warn a healthy
+// certificate. The caller applies the rule only to a certificate that trstctl
+// renews. Any other warns at alertBefore as configured, so does one whose
+// renewal is off, held or refused.
+func automaticRenewalWarningDue(c store.Certificate, now time.Time, renewBefore time.Duration) bool {
 	if c.NotAfter == nil || c.NotBefore == nil {
 		return true
 	}
@@ -41,10 +41,11 @@ func automaticRenewalWarningDue(c store.Certificate, now time.Time, alertBefore,
 		!c.CreatedAt.Before(notBefore) && c.CreatedAt.Before(notAfter) {
 		start = c.CreatedAt.UTC()
 	}
-	if alertBefore < notAfter.Sub(start) || renewBefore < notAfter.Sub(start) {
-		return true
+	lead := renewBefore
+	if renewBefore >= notAfter.Sub(start) {
+		lead = notAfter.Sub(notBefore) / 3
 	}
-	renewalWindowEnd := notAfter.Add(-notAfter.Sub(notBefore) / 6)
+	renewalWindowEnd := notAfter.Add(-lead / 2)
 	return !now.Before(renewalWindowEnd)
 }
 

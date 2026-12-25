@@ -307,6 +307,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"identities", "approve", "issue"}, Method: "POST", Path: "/api/v1/identities/{id}/approvals", Body: bodyApprovalFile, Action: "issue", Summary: "Approve an exact immutable identity issuance request"},
 	{Name: []string{"identities", "approve", "rotate"}, Method: "POST", Path: "/api/v1/identities/{id}/approvals", Body: bodyApprovalFile, Action: "rotate", Summary: "Approve an exact immutable identity rotation request"},
 	{Name: []string{"identities", "approve", "revoke"}, Method: "POST", Path: "/api/v1/identities/{id}/approvals", Body: bodyApprovalFile, Action: "revoke", Summary: "Approve an exact immutable identity revocation request"},
+	{Name: []string{"identities", "profile"}, Method: "POST", Path: "/api/v1/identities/{id}/profile", Body: bodyFile, Summary: "Change the certificate profile an identity's issuance and renewals follow; use preview true in the body to see what would change"},
 	{Name: []string{"identities", "close"}, Method: "POST", Path: "/api/v1/identities/close", Body: bodyFile, Summary: "Take sites out of service: stop renewal, revoke with cessationOfOperation, retire the identity and remove its destination; use preview true in the body to see what would happen"},
 	{Name: []string{"identities", "bulk-revoke"}, Method: "POST", Path: "/api/v1/identities/bulk-revoke", Body: bodyFile, Summary: "Bulk revoke identities by id or criteria"},
 

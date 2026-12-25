@@ -256,6 +256,10 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/owner_id", opaque), privacyRule("/role", opaque), privacyRule("/person_ref", opaque),
 		privacyRule("/answer", opaque), privacyRule("/reason", clear), privacyRule("/answered_at", opaque),
 	)
+	identityProfileChanged := privacyRules(
+		privacyRule("/identity_id", opaque), privacyRule("/profile_name", opaque),
+		privacyRule("/previous_profile_name", opaque), privacyRule("/reason", clear),
+	)
 	ownershipExceptionRevoked := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/revoked_by", exact),
 		privacyRule("/reason", clear), privacyRule("/revoked_at", opaque),
@@ -1066,6 +1070,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventOwnerReattestationRequested, 1}:             ownerReattestationRequested,
 		{EventOwnershipExceptionGranted, 1}:               ownershipExceptionGranted,
 		{EventOwnershipExceptionRevoked, 1}:               ownershipExceptionRevoked,
+		{EventIdentityProfileChanged, 1}:                  identityProfileChanged,
 		{EventOwnershipRoleAsked, 1}:                      ownershipRoleAsked,
 		{EventOwnershipRoleAnswered, 1}:                   ownershipRoleAnswered,
 		{EventApprovalRequested, 1}:                       approvalRequested,
@@ -1964,6 +1969,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventOwnerReattestationRequested, 1}:                                                privacyPayloadShape[OwnerReattestationRequested](),
 		{EventOwnershipExceptionGranted, 1}:                                                  privacyPayloadShape[OwnershipExceptionGranted](),
 		{EventOwnershipExceptionRevoked, 1}:                                                  privacyPayloadShape[OwnershipExceptionRevoked](),
+		{EventIdentityProfileChanged, 1}:                                                     privacyPayloadShape[IdentityProfileChanged](),
 		{EventOwnershipRoleAsked, 1}:                                                         privacyPayloadShape[OwnershipRoleAsked](),
 		{EventOwnershipRoleAnswered, 1}:                                                      privacyPayloadShape[OwnershipRoleAnswered](),
 		{EventApprovalRequested, 1}:                                                          privacyPayloadShape[ApprovalRequested](),

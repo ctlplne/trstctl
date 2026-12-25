@@ -1100,6 +1100,9 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]notificationResponse, 0, len(rows))
 	for _, row := range rows {
+		if otherPersonsDeliveryFailure(r.Context(), row) {
+			continue
+		}
 		items = append(items, noticeResponse(r.Context(), row, views[row.ID]))
 	}
 	next := ""
@@ -1137,6 +1140,9 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, err := a.store.GetNotificationOutbox(r.Context(), tenantID, id)
+	if err == nil && otherPersonsDeliveryFailure(r.Context(), row) {
+		err = errStatus(http.StatusNotFound, "notification was not found")
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return
