@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/server"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // TestServedRevocationOCSPAndCRLReflectsRevocation is the EXC-REVOKE-01 acceptance test: it
@@ -70,7 +71,8 @@ func TestServedRevocationOCSPAndCRLReflectsRevocation(t *testing.T) {
 	if err := asm.Drain(context.Background()); err != nil {
 		t.Fatalf("Drain (issue): %v", err)
 	}
-	serial, _ := oneIssuedCertificate(t, ts, token)["serial"].(string)
+	shown, _ := oneIssuedCertificate(t, ts, token)["serial"].(string)
+	serial := store.StoredSerial(shown) // the answer writes whole bytes, the ledger no leading zero
 	if serial == "" {
 		t.Fatal("issued certificate has no serial; it was not really minted")
 	}
@@ -188,7 +190,8 @@ func TestServedOCSPAndCRLOverHTTP(t *testing.T) {
 	if err := asm.Drain(context.Background()); err != nil {
 		t.Fatalf("Drain (issue): %v", err)
 	}
-	serial, _ := oneIssuedCertificate(t, ts, token)["serial"].(string)
+	shown, _ := oneIssuedCertificate(t, ts, token)["serial"].(string)
+	serial := store.StoredSerial(shown) // the answer writes whole bytes, the ledger no leading zero
 	transition(t, ts, token, identityID, "revoked")
 	if err := asm.Drain(context.Background()); err != nil {
 		t.Fatalf("Drain (revoke): %v", err)

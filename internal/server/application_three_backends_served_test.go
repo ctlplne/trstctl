@@ -565,6 +565,9 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 		// The first replacement has already resolved the original warning.
 		// A second and third renewal must leave that warning actionable.
 		for round := 2; round <= 3; round++ {
+			if _, err := h.srv.runLifecycleAlertsAt(ctx, next.NotAfter.Add(-3*24*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
 			if err := h.srv.Drain(ctx); err != nil {
 				t.Fatal(err)
 			}

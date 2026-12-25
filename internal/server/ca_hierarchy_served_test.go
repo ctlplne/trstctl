@@ -711,7 +711,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if _, err := h.store.GetCertificateByFingerprint(t.Context(), "11111111-1111-4111-8111-111111111112", info.SHA256Fingerprint); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("another tenant read the managed CA leaf: %v", err)
 	}
-	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, issued.Serial); err != nil {
+	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, store.StoredSerial(issued.Serial)); err != nil {
 		t.Fatalf("lookup hierarchy issued serial: %v", err)
 	} else if !found || rec.Revoked() {
 		t.Fatalf("hierarchy issued serial row = found %v %+v, want active ca_issued_certs row", found, rec)
@@ -885,7 +885,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("cross-tenant managed CA CRL = HTTP %d, want 404", response.StatusCode)
 	}
-	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, issued.Serial); err != nil {
+	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, store.StoredSerial(issued.Serial)); err != nil {
 		t.Fatalf("lookup revoked hierarchy serial: %v", err)
 	} else if !found || !rec.Revoked() {
 		t.Fatalf("revoked hierarchy serial row = found %v %+v, want revoked ca_issued_certs row", found, rec)
@@ -922,7 +922,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if err != nil || replayed.ID != inventoried.ID || replayed.IssuanceEventID != inventoried.IssuanceEventID {
 		t.Fatalf("rebuild changed the exact managed leaf inventory identity: %+v, %v", replayed, err)
 	}
-	if rec, found, err := h.store.LookupIssuedCert(t.Context(), h.tenant, inter.ID, issued.Serial); err != nil || !found || !rec.Revoked() {
+	if rec, found, err := h.store.LookupIssuedCert(t.Context(), h.tenant, inter.ID, store.StoredSerial(issued.Serial)); err != nil || !found || !rec.Revoked() {
 		t.Fatalf("rebuild lost the authority's revoked serial: found=%v record=%+v error=%v", found, rec, err)
 	}
 	pcasExtension, err := pcasissuer.AuthorityEpochExtension("int20-served-issuer", 2, 7)

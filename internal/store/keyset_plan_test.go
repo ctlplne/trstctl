@@ -27,16 +27,31 @@ type queryRecorder struct {
 	calls []capturedQuery
 }
 
-func (r *queryRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(data.SQL, "FROM "+r.from) && strings.Contains(data.SQL, "ORDER BY") {
+func (r *queryRecorder) record(sql string, args []any) {
+	if strings.Contains(sql, "FROM "+r.from) && strings.Contains(sql, "ORDER BY") {
 		r.mu.Lock()
-		r.calls = append(r.calls, capturedQuery{sql: data.SQL, args: append([]any(nil), data.Args...)})
+		r.calls = append(r.calls, capturedQuery{sql: sql, args: append([]any(nil), args...)})
 		r.mu.Unlock()
 	}
+}
+
+func (r *queryRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	r.record(data.SQL, data.Args)
 	return ctx
 }
 
 func (r *queryRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A read that is one round trip with its transaction arrives as part of a batch.
+func (r *queryRecorder) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+func (r *queryRecorder) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	r.record(data.SQL, data.Args)
+}
+
+func (r *queryRecorder) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 func (r *queryRecorder) take(t *testing.T) capturedQuery {
 	t.Helper()

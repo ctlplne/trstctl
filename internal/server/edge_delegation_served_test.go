@@ -351,7 +351,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	}
 	// The delegated CA's serial is in the PARENT's issued ledger: OCSP answers
 	// for it and revocation will ride the existing CRL machinery.
-	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, minted.Serial); err != nil || !found {
+	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, store.StoredSerial(minted.Serial)); err != nil || !found {
 		t.Fatalf("delegation serial in parent ledger: found=%v err=%v", found, err)
 	}
 
@@ -521,7 +521,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(body, &revoked); err != nil || revoked.Status != "revoked" {
 		t.Fatalf("revoke status = %+v err=%v", revoked, err)
 	}
-	issued, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, minted.Serial)
+	issued, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, store.StoredSerial(minted.Serial))
 	if err != nil || !found || !issued.Revoked() {
 		t.Fatalf("parent ledger after revoke: found=%v revoked=%v err=%v; revocation must ride "+
 			"the existing OCSP/CRL machinery", found, issued.Revoked(), err)

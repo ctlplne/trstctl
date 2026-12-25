@@ -1100,12 +1100,16 @@ func TestLegacyApprovedCodeSigningFenceWithoutRetainedEventRejectsSemanticDrift(
 		t.Fatalf("claim corrupt legacy fence = created %t err=%v", created, err)
 	}
 
-	if _, err := Build(ctx, Deps{
+	// The start goes on: one command that contradicts its record concerns nobody else. Nothing is
+	// signed for it, and it stays where it is, as the checks below say.
+	restarted, err := Build(ctx, Deps{
 		Store: h.store, Log: h.log, Signer: h.signer,
 		SignAuthorizer: h.authz, CACertFile: h.caFile,
-	}); !errors.Is(err, store.ErrIdempotencyConflict) {
-		t.Fatalf("restart with corrupt legacy semantic = %v, want ErrIdempotencyConflict", err)
+	})
+	if err != nil {
+		t.Fatalf("a restart with one corrupt legacy command: %v", err)
 	}
+	cleanupServedServer(t, restarted)
 	if _, found, err := h.log.EventByID(ctx, event.ID); err != nil || found {
 		t.Fatalf("corrupt legacy fence appended event = found %t err=%v", found, err)
 	}

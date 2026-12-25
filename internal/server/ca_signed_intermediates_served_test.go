@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A CA certificate that a served CA signs for a key held elsewhere is kept: it is a row in
@@ -83,7 +84,7 @@ func TestServedSignedIntermediateIsKeptListedAndRevoked(t *testing.T) {
 	}
 
 	// One event wrote the CA's ledger row and the inventory row.
-	ledger, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, issued.Serial)
+	ledger, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, store.StoredSerial(issued.Serial))
 	if err != nil || !found || ledger.Revoked() {
 		t.Fatalf("the CA's ledger has no live row for the CA certificate: %+v found=%v err=%v", ledger, found, err)
 	}
@@ -128,7 +129,7 @@ func TestServedSignedIntermediateIsKeptListedAndRevoked(t *testing.T) {
 	if err := projections.New(h.store).Rebuild(ctx, h.log); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
-	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, issued.Serial); err != nil || !found {
+	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, store.StoredSerial(issued.Serial)); err != nil || !found {
 		t.Fatalf("a rebuild lost the ledger row: found=%v err=%v", found, err)
 	}
 	again, err := h.store.GetCertificate(ctx, h.tenant, issued.CertificateID)
@@ -179,7 +180,7 @@ func TestServedSignedIntermediateIsKeptListedAndRevoked(t *testing.T) {
 		!strings.Contains(request.ResourceName, "trstctl knows 0 of them") {
 		t.Fatalf("the review does not say what the revocation reaches: %+v", request)
 	}
-	if ledger, _, _ := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, issued.Serial); ledger.Revoked() {
+	if ledger, _, _ := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, store.StoredSerial(issued.Serial)); ledger.Revoked() {
 		t.Fatal("a revocation that waits for a second person revoked the certificate")
 	}
 	// Somebody who decides certificates but not a CA's work cannot approve it.
