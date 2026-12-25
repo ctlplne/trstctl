@@ -109,6 +109,16 @@ export function SSHKRLFleetPanel({ fleet }: { fleet: SSHKRLFleet }) {
         </div>
       )}
       {fleet.summary.refusing > 0 ? <p className="text-sm text-muted-foreground">{t("sshTrust.krlFleet.refusingHint")}</p> : null}
+      <div className="grid gap-1">
+        <h3 className="text-sm font-semibold">{t("sshTrust.krlFleet.timerHeading")}</h3>
+        <p className="max-w-3xl text-sm text-muted-foreground">{t("sshTrust.krlFleet.timerDescription")}</p>
+        <ol className="max-w-3xl list-decimal pl-5 text-sm text-muted-foreground">
+          <li>{t("sshTrust.krlFleet.timerStepCopy")}</li>
+          <li>{t("sshTrust.krlFleet.timerStepPin")}</li>
+          <li>{t("sshTrust.krlFleet.timerStepEnable")}</li>
+        </ol>
+        <p className="max-w-3xl text-sm text-muted-foreground">{t("sshTrust.krlFleet.timerNoReport")}</p>
+      </div>
     </section>
   );
 }

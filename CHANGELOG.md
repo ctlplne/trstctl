@@ -1026,6 +1026,15 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The SSH request form asks for the account on the server, offers the target's accounts when it
   knows them, and shows the role only when there is a choice. The emergency access documentation
   has a recipe for an evaluation without a cluster.
+- A login that a failed privileged session may have left on its PostgreSQL target is removed as
+  soon as the target answers, and the session's record shows that it waits and later that it is
+  gone. An active credential is never touched.
+- `GET /ssh/krl/signed` returns the SSH revocation list with the signature of the SSH CA, made in
+  the signer. Hosts without an agent get a timer job (`trstctl-cli ssh krl host-job`) that installs a list
+  only when the pinned CA key signed it and its version is not older, in one step. The list at
+  `/ssh/krl` is unchanged.
+- After a burst of events the SSH revocation list is complete with the next request, which used to
+  answer 503 several times.
 
 ### Risk, compliance and audit
 

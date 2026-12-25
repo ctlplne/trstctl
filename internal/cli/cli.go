@@ -253,6 +253,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runSecretScanStagedDiff(ctx, rest[3:], stdout, stderr)
 	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"ssh", "krl", "host-job"}) {
+		if commandHelpRequested(rest[3:]) {
+			sshKRLHostJobUsage(stdout)
+			return 0
+		}
+		return runSSHKRLHostJob(rest[3:], *server, stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "scan-source"}) {
 		if commandHelpRequested(rest[2:]) {
 			cbomScanSourceUsage(stdout)

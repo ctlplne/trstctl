@@ -662,6 +662,31 @@ func (p *configuredDynamicProvider) principalNamedRequest(req dynsecret.Generate
 	return req, nil
 }
 
+// LeaseLeftoverRef names the login that creating a lease may have left at its
+// target when the creation failed, or "" when this provider leaves none to
+// look for. Only the lease's own name is returned, never one it did not make.
+func (p *configuredDynamicProvider) LeaseLeftoverRef(ctx context.Context, req dynsecret.GenerateRequest) (string, error) {
+	if p.cfg.Type != "postgresql" {
+		return "", nil
+	}
+	named, err := p.principalNamedRequest(req)
+	if err != nil {
+		return "", err
+	}
+	backend, closeBackend, err := p.openBackend(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer closeBackend()
+	namer, ok := backend.(interface {
+		LeaseLeftoverRef(dynsecret.GenerateRequest) (string, error)
+	})
+	if !ok {
+		return "", nil
+	}
+	return namer.LeaseLeftoverRef(named)
+}
+
 func (p *configuredDynamicProvider) beforeDynamicReceiver(err error) error {
 	if p.DynamicSecretNeedsAtMostOnceEffect() {
 		return orchestrator.ConfirmedNoMutation(err)

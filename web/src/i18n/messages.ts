@@ -23753,6 +23753,33 @@ export const messages = {
       "A refusing host keeps its list on purpose. If this control plane replaced or restored the one that host followed, adopt the list the host holds with trstctl-cli ssh krl adopt.",
     description: "Next step for hosts refusing the current SSH KRL.",
   },
+  "sshTrust.krlFleet.timerHeading": {
+    defaultMessage: "Hosts without an agent",
+    description: "Heading for the timer job that keeps the SSH revocation list on a host that runs no agent.",
+  },
+  "sshTrust.krlFleet.timerDescription": {
+    defaultMessage:
+      "A host that runs no agent can fetch the revocation list on a timer. The job installs a list only when your SSH CA key signed it and its version is not older than the one on the host, and it replaces the file in one step.",
+    description: "What the timer job for hosts without an agent does.",
+  },
+  "sshTrust.krlFleet.timerStepCopy": {
+    defaultMessage: "Write the files of the job with trstctl-cli ssh krl host-job --out ./ssh-krl, and copy them to the host.",
+    description: "First step of the timer job for hosts without an agent.",
+  },
+  "sshTrust.krlFleet.timerStepPin": {
+    defaultMessage:
+      "Save the SSH CA key shown above on the host, and name it in the job's settings file with the control plane address and the path of the revocation list sshd reads.",
+    description: "Second step of the timer job for hosts without an agent.",
+  },
+  "sshTrust.krlFleet.timerStepEnable": {
+    defaultMessage: "Turn the timer on with systemctl enable --now trstctl-ssh-krl-sync.timer.",
+    description: "Third step of the timer job for hosts without an agent.",
+  },
+  "sshTrust.krlFleet.timerNoReport": {
+    defaultMessage:
+      "These hosts do not report back. Check the version a host holds with ssh-keygen -Qlf on its list, and expect a revoked certificate to work there until the next check.",
+    description: "Limit of the timer job for hosts without an agent.",
+  },
   "sshTrust.hostTrust.heading": {
     defaultMessage: "Hosts under this SSH CA",
     description: "Heading for the per-host sshd trust posture panel (A115).",

@@ -3,7 +3,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,6 +106,13 @@ type sshProtocol struct {
 	// revocation: served lists only grow, and a host refuses one that drops a
 	// revocation it enforces.
 	listedIn map[string]uint64
+	// signedContent is the list signed last, signed its bytes with the CA's
+	// signature, and signedVersion the highest version signed; all guarded by
+	// signMu.
+	signMu        sync.Mutex
+	signedContent []byte
+	signed        []byte
+	signedVersion uint64
 }
 
 type sshKRLRebuild struct {
@@ -133,10 +142,11 @@ const sshKRLSyncTimeout = 5 * time.Second
 const sshKRLSyncInterval = 2 * time.Second
 
 // A public host poll must not make one request consume an arbitrarily long
-// source tail. A lagging replica advances in finite pages and refuses to serve
-// a partial KRL until it reaches the captured head. Startup is a separate
-// recovery operation and must rebuild the entire retained source before HTTP.
-const sshKRLRequestReplayLimit uint64 = 1024
+// source tail. A lagging replica advances in finite pages, as many as fit in the
+// request's time, and refuses to serve a partial KRL until it reaches the
+// captured head. Startup is a separate recovery operation and must rebuild the
+// entire retained source before HTTP.
+const sshKRLRequestReplayLimit uint64 = 8192
 
 var errSSHKRLBehind = errors.New("server: SSH revocation projection is behind the event log")
 
@@ -157,7 +167,10 @@ func newSSHProtocol(ca *ssh.CA, tenantID string, guard sshMutationGuard, workflo
 	mux := http.NewServeMux()
 	// Public trust material — a host must read these before it can trust anything.
 	mux.HandleFunc("GET /ssh/ca", p.authorityKey)
-	mux.HandleFunc("GET /ssh/krl", p.serveKRL)
+	mux.HandleFunc("GET /ssh/krl", func(w http.ResponseWriter, r *http.Request) {
+		p.serveKRL(w, r, func() ([]byte, error) { return p.KRLBytes(), nil })
+	})
+	mux.HandleFunc("GET /ssh/krl/signed", func(w http.ResponseWriter, r *http.Request) { p.serveKRL(w, r, p.signedKRL) })
 	mux.HandleFunc("GET /ssh/krl/resets", p.serveKRLResets)
 	// Mutating routes: issuance needs certs:issue; revocation needs certs:write,
 	// the authority the product revoke route requires.
@@ -337,7 +350,17 @@ func (p *sshProtocol) enableKRLTimestamps(ctx context.Context) error {
 // an unchanged generation/head/retained-state snapshot skips the indexed read.
 // Every changed snapshot still passes the full event-history safety floor.
 func (p *sshProtocol) syncRevocations(ctx context.Context, force bool) error {
-	return p.syncRevocationsWithLimit(ctx, force, sshKRLRequestReplayLimit)
+	ctx, cancel := context.WithTimeout(ctx, sshKRLSyncTimeout)
+	defer cancel()
+	// A page of the source is bounded; the request is bounded by its time. After
+	// a burst of events one answer pages to the head instead of failing and
+	// leaving the next requests to cover the rest.
+	for {
+		err := p.syncRevocationsWithLimit(ctx, force, sshKRLRequestReplayLimit)
+		if !errors.Is(err, errSSHKRLBehind) || ctx.Err() != nil {
+			return err
+		}
+	}
 }
 
 func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, limit uint64) error {
@@ -582,7 +605,10 @@ func (p *sshProtocol) RevokedCount() int {
 // a KRL from any replica lists every revocation recorded more than that long
 // before the request; if it cannot, it answers 503 and the host keeps its last
 // KRL rather than loading an incomplete one.
-func (p *sshProtocol) serveKRL(w http.ResponseWriter, r *http.Request) {
+//
+// The list with the CA's signature has a path of its own. Agents of earlier versions refuse a
+// signed list, and a host that cannot read its list would go on accepting what was revoked.
+func (p *sshProtocol) serveKRL(w http.ResponseWriter, r *http.Request, list func() ([]byte, error)) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Trstctl-Tenant-ID", p.tenantID)
 	ctx, cancel := context.WithTimeout(r.Context(), sshKRLSyncTimeout)
@@ -591,7 +617,11 @@ func (p *sshProtocol) serveKRL(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ssh: the revocation list cannot be brought up to date; keep the last KRL and retry", http.StatusServiceUnavailable)
 		return
 	}
-	der := p.KRLBytes()
+	der, err := list()
+	if err != nil {
+		http.Error(w, "ssh: the revocation list cannot be signed; keep the last KRL and retry", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="trstctl.krl"`)
 	_, _ = w.Write(der)
@@ -609,6 +639,32 @@ func (p *sshProtocol) KRLBytes() []byte {
 	p.syncMu.Lock()
 	defer p.syncMu.Unlock()
 	return p.krl.DistributeKRLAt(p.krlVersion.Load(), p.krlGeneratedAt)
+}
+
+// errSSHKRLVersionBackwards stops a list whose version is lower than one
+// already signed here. Hosts refuse such a list; signing it would only make a
+// replica look newer than it is.
+var errSSHKRLVersionBackwards = errors.New("server: the SSH revocation list version would go backwards")
+
+// signedKRL is the current list with the SSH CA's signature, made in the
+// signer. One content is signed once: the same bytes answer every read until
+// the list changes, so a host sees the same digest on every poll.
+func (p *sshProtocol) signedKRL() ([]byte, error) {
+	content := p.KRLBytes()
+	p.signMu.Lock()
+	defer p.signMu.Unlock()
+	if p.signedContent != nil && bytes.Equal(p.signedContent, content) {
+		return p.signed, nil
+	}
+	if len(content) < 20 || binary.BigEndian.Uint64(content[12:20]) < p.signedVersion {
+		return nil, errSSHKRLVersionBackwards
+	}
+	signed, err := p.ca.SignKRL(content)
+	if err != nil {
+		return nil, err
+	}
+	p.signedContent, p.signed, p.signedVersion = content, signed, binary.BigEndian.Uint64(content[12:20])
+	return signed, nil
 }
 
 // spiffeProtocol holds the assembled SPIFFE Workload API gRPC server and its UDS

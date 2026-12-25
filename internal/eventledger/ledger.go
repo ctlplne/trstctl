@@ -188,6 +188,7 @@ const (
 	EventPAMSSHSigningRecoveryRequested  = "pam.session.ssh_signing_recovery_requested"
 	EventPAMSSHSigningRecovered          = "pam.session.ssh_signing_recovered"
 	EventPAMSessionActivationReleased    = "pam.session.activation_released"
+	EventPAMSessionTargetCleanup         = "pam.session.target_cleanup"
 	EventPAMSessionExpired               = "pam.session.expired"
 	EventPAMSessionRevocationRequested   = "pam.session.revocation_requested"
 	EventPAMSessionRevocationFailed      = "pam.session.revocation_failed"
@@ -471,7 +472,7 @@ var ledger = []FeatureEvent{
 	// Gateway checks continue the exact outbox-backed admitted session job.
 	{"F33", "Just-in-time issuance with approval flows", "evaluate_pam_command", "openPAMSession", []string{EventPAMCommandBlocked, EventPAMCommandReviewRequested, EventPAMCommandApprovalRequested, EventPAMCommandReviewDecided}},
 	{"F33", "Just-in-time issuance with approval flows", "open_pam_session", "openPAMSession", []string{EventPAMSessionStarted}},
-	{"F33", "Just-in-time issuance with approval flows", "activate_pam_session", "openPAMSession", []string{EventPAMSessionActivationRequested, EventPAMSessionActivationReleased}},
+	{"F33", "Just-in-time issuance with approval flows", "activate_pam_session", "openPAMSession", []string{EventPAMSessionActivationRequested, EventPAMSessionActivationReleased, EventPAMSessionTargetCleanup}},
 	{"F33", "Just-in-time issuance with approval flows", "recover_pam_ssh_signing", "openPAMSession", []string{EventPAMSSHSigningRecoveryRequested, EventPAMSSHSigningRecovered}},
 	{"F33", "Just-in-time issuance with approval flows", "expire_pam_session", "openPAMSession", []string{EventPAMSessionExpired}},
 	{"F33", "Just-in-time issuance with approval flows", "revoke_pam_session", "revokePAMSession", []string{EventPAMSessionRevocationRequested, EventPAMSessionRevocationFailed, EventPAMSessionRevoked}},

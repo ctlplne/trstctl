@@ -80,8 +80,7 @@ type serialRange struct{ lo, hi uint64 }
 
 // ParseRevocations reads every revocation in an OpenSSH binary KRL. It refuses
 // what OpenSSH refuses (a bad header, an unknown section, trailing bytes,
-// serial zero, a wrapped bitmap) and a signed KRL, which current OpenSSH no
-// longer verifies.
+// serial zero, a wrapped bitmap). A signed KRL reads like an unsigned one.
 func ParseRevocations(data []byte) (Revocations, error) {
 	version, err := Version(data)
 	if err != nil {
@@ -103,6 +102,7 @@ func ParseRevocations(data []byte) (Revocations, error) {
 		return Revocations{}, err
 	}
 	pending := map[string][]serialRange{}
+	signed := false
 	for len(in) > 0 {
 		kind, err := in.byte()
 		if err != nil {
@@ -111,6 +111,9 @@ func ParseRevocations(data []byte) (Revocations, error) {
 		body, err := in.string()
 		if err != nil {
 			return Revocations{}, err
+		}
+		if signed && kind != sectionSignature {
+			return Revocations{}, errors.New("sshkrl: a KRL section follows a signature")
 		}
 		switch kind {
 		case sectionCertificates:
@@ -130,7 +133,13 @@ func ParseRevocations(data []byte) (Revocations, error) {
 				return Revocations{}, err
 			}
 		case sectionSignature:
-			return Revocations{}, errors.New("sshkrl: signed KRLs are not supported")
+			// body is the signing key; the signature string follows it. Current
+			// OpenSSH ignores both, and so does this reader: what a list revokes
+			// does not depend on who signed it.
+			if _, err := in.string(); err != nil {
+				return Revocations{}, err
+			}
+			signed = true
 		default:
 			return Revocations{}, fmt.Errorf("sshkrl: unsupported KRL section %d", kind)
 		}

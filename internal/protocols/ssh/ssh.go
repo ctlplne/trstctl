@@ -129,6 +129,10 @@ func (ca *CA) AuthorityKey() ([]byte, error) {
 	return crypto.SSHPublicKeyFromSigner(ca.cfg.Signer)
 }
 
+// SignKRL appends the CA's signature to a revocation list, so a host that pins
+// the CA key can tell who made the list it holds.
+func (ca *CA) SignKRL(krl []byte) ([]byte, error) { return crypto.SignSSHKRL(ca.cfg.Signer, krl) }
+
 // IssueUserCert signs an SSH user certificate under the profile.
 func (ca *CA) IssueUserCert(ctx context.Context, profile Profile, req IssueRequest) (Issued, error) {
 	if !profile.AllowUserCerts {

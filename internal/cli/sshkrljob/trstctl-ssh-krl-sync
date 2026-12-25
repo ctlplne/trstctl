@@ -1,0 +1,109 @@
+#!/bin/sh
+# Fetches the SSH revocation list from the control plane and installs it for
+# sshd (RevokedKeys). It installs a list only when the SSH CA key you pinned
+# signed it and its version is not older than the one on this host, and it
+# replaces the file in one step. A list that fails a check is dropped and the
+# file in place stays. The installed file is the list without the signature, which
+# every version of OpenSSH reads. For hosts that run no trstctl agent.
+#
+# Settings come from /etc/trstctl/ssh-krl.conf (or $TRSTCTL_KRL_CONF):
+#   TRSTCTL_URL         base address of the control plane
+#   TRSTCTL_CA_FILE     CA certificate that signs the control plane's TLS certificate (optional)
+#   TRSTCTL_SSH_CA_PUB  the SSH CA public key, one authorized_keys line (the TrustedUserCAKeys file works)
+#   KRL_PATH            sshd's RevokedKeys file
+# Needs: curl, openssl, od, dd, head, mv. The list is signed with ECDSA P-256,
+# the key type the control plane creates for its SSH CA.
+set -eu
+
+conf=${TRSTCTL_KRL_CONF:-/etc/trstctl/ssh-krl.conf}
+# shellcheck disable=SC1090
+[ -r "$conf" ] && . "$conf"
+: "${TRSTCTL_URL:?set TRSTCTL_URL in $conf}"
+: "${TRSTCTL_SSH_CA_PUB:?set TRSTCTL_SSH_CA_PUB in $conf}"
+: "${KRL_PATH:?set KRL_PATH in $conf}"
+
+say() { logger -t trstctl-ssh-krl "$*" 2>/dev/null || :; echo "trstctl-ssh-krl: $*" >&2; }
+refuse() { say "kept the list in place: $*"; exit 1; }
+
+work=$(mktemp -d "$(dirname "$KRL_PATH")/.trstctl-krl.XXXXXX")
+trap 'rm -rf "$work"' EXIT INT TERM
+umask 022
+
+hex() { od -An -v -tx1 | tr -d ' \n'; }
+# bytes FILE OFFSET COUNT prints COUNT bytes of FILE from OFFSET as hex.
+bytes() { dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null | hex; }
+u32() { echo $((0x$(bytes "$1" "$2" 4))); }
+tobin() { # hex string on stdin to bytes
+  hexin=$(cat)
+  while [ -n "$hexin" ]; do
+    pair=${hexin%"${hexin#??}"}
+    hexin=${hexin#??}
+    printf "\\$(printf '%03o' "0x$pair")"
+  done
+}
+version_of() {
+  [ "$(bytes "$1" 0 8)" = "5353484b524c0a00" ] || return 1
+  echo $((0x$(bytes "$1" 12 8)))
+}
+
+cacert=""
+[ -n "${TRSTCTL_CA_FILE:-}" ] && cacert="--cacert $TRSTCTL_CA_FILE"
+# shellcheck disable=SC2086
+curl -fsS --max-time 60 --max-filesize 16777216 $cacert "$TRSTCTL_URL/ssh/krl/signed" -o "$work/krl" || refuse "the control plane did not answer"
+size=$(wc -c < "$work/krl" | tr -d ' ')
+new=$(version_of "$work/krl") || refuse "the answer is not an OpenSSH revocation list"
+
+# The signature section is the last one: type 4, the signer's key, the signature.
+# Its signature is 80 to 101 bytes; find the length that points back at the start.
+section=""
+for siglen in 101 100 99 98 97 96 95 94 93 92 91 90 89 88 87 86 85 84 83 82 81 80; do
+  start=$((size - 4 - siglen - 4 - 104 - 1))
+  [ "$start" -gt 28 ] || continue
+  if [ "$(u32 "$work/krl" $((size - 4 - siglen)))" = "$siglen" ] &&
+    [ "$(bytes "$work/krl" "$start" 1)" = "04" ] &&
+    [ "$(u32 "$work/krl" $((start + 1)))" = 104 ]; then
+    section=$start
+    break
+  fi
+done
+[ -n "$section" ] || refuse "the list is not signed with an ECDSA P-256 key"
+
+keyoff=$((section + 5))
+keyhex=$(bytes "$work/krl" "$keyoff" 104)
+# Who signed: the key in the list must be the SSH CA key pinned on this host.
+pinned=$(awk '$1 ~ /^ecdsa-sha2-nistp256$/ { print $2; exit }' "$TRSTCTL_SSH_CA_PUB")
+[ -n "$pinned" ] || refuse "$TRSTCTL_SSH_CA_PUB holds no ECDSA P-256 key"
+pinnedhex=$(printf '%s' "$pinned" | openssl base64 -d -A | hex)
+[ "$keyhex" = "$pinnedhex" ] || refuse "the list is signed by a key other than the SSH CA key pinned in $TRSTCTL_SSH_CA_PUB"
+
+# The signature covers the list, the section's type and the signer's key. OpenSSL wants it as DER.
+point=${keyhex#*0000004104}
+point=04$point
+siginner=$((section + 1 + 4 + 104 + 4 + 4 + 19 + 4))
+rlen=$(u32 "$work/krl" "$siginner")
+slen=$(u32 "$work/krl" $((siginner + 4 + rlen)))
+[ "$rlen" -le 33 ] && [ "$slen" -le 33 ] || refuse "the signature is malformed"
+rhex=$(bytes "$work/krl" $((siginner + 4)) "$rlen")
+shex=$(bytes "$work/krl" $((siginner + 8 + rlen)) "$slen")
+body=$(printf '%02x' $((2 + rlen + 2 + slen)))
+printf '30%s02%02x%s02%02x%s' "$body" "$rlen" "$rhex" "$slen" "$shex" | tobin > "$work/sig.der"
+printf '3059301306072a8648ce3d020106082a8648ce3d030107034200%s' "$point" | tobin > "$work/key.der"
+openssl pkey -pubin -inform DER -in "$work/key.der" -out "$work/key.pem" 2>/dev/null || refuse "the pinned key cannot be read"
+head -c $((keyoff + 104)) "$work/krl" > "$work/signed-part"
+openssl dgst -sha256 -verify "$work/key.pem" -signature "$work/sig.der" "$work/signed-part" >/dev/null 2>&1 || refuse "the signature does not match the list"
+head -c "$section" "$work/krl" > "$work/list"
+
+if [ -f "$KRL_PATH" ]; then
+  have=$(version_of "$KRL_PATH") || refuse "the file in place is not a revocation list"
+  [ "$new" -ge "$have" ] || refuse "the list's version $new is older than the installed $have"
+  if [ "$new" -eq "$have" ]; then
+    say "the list is current at version $have"
+    exit 0
+  fi
+fi
+if command -v ssh-keygen >/dev/null 2>&1; then
+  ssh-keygen -Q -l -f "$work/list" >/dev/null 2>&1 || refuse "OpenSSH cannot read the list"
+fi
+chmod 644 "$work/list"
+mv -f "$work/list" "$KRL_PATH"
+say "installed the list at version $new, signed by the pinned SSH CA key"

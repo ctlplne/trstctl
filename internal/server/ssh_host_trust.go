@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/agent/sshkrl"
 	"trstctl.com/trstctl/internal/api"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/sshkeys"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -47,7 +47,7 @@ func (s *Server) SSHHostTrust(ctx context.Context, tenantID string) (api.SSHHost
 			}
 		}
 		if err := sp.syncRevocations(ctx, false); err == nil {
-			view.Summary.ServedKRLSHA256 = crypto.SHA256Hex(sp.KRLBytes())
+			view.Summary.ServedKRLSHA256 = sshkrl.ContentSHA256(sp.KRLBytes())
 		}
 	}
 	rows, err := s.store.ListSSHTrustPostures(ctx, tenantID, 0)

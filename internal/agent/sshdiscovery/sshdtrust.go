@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/agent/sshkrl"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/sshkeys"
 	"trstctl.com/trstctl/internal/safefile"
 	"trstctl.com/trstctl/internal/sshcollection"
@@ -181,7 +180,7 @@ func interpretTrust(configPath string, settings sshdSettings, readPublic func(st
 		data, state := readPublic(trust.RevokedKeys)
 		trust.RevocationState = state
 		if state == StateRead {
-			trust.RevokedKeysSHA256 = crypto.SHA256Hex(data)
+			trust.RevokedKeysSHA256 = sshkrl.ContentSHA256(data)
 			switch revocations, err := sshkrl.ParseRevocations(data); {
 			case err == nil:
 				trust.RevocationState, trust.KRLVersion = StateKRL, revocations.Version

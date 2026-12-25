@@ -386,6 +386,7 @@ const (
 	EventPAMSSHSigningRecoveryRequested = "pam.session.ssh_signing_recovery_requested"
 	EventPAMSSHSigningRecovered         = "pam.session.ssh_signing_recovered"
 	EventPAMSessionActivationReleased   = "pam.session.activation_released"
+	EventPAMSessionTargetCleanup        = "pam.session.target_cleanup"
 	EventPAMSessionExpired              = "pam.session.expired"
 	EventPAMSessionRevocationRequested  = "pam.session.revocation_requested"
 	EventPAMSessionRevocationFailed     = "pam.session.revocation_failed"
@@ -5406,6 +5407,21 @@ type PAMSessionActivationReleased struct {
 	Cause             string `json:"cause,omitempty"`
 }
 
+// PAM session target cleanup states.
+const (
+	PAMTargetCleanupWaiting = "waiting"
+	PAMTargetCleanupRemoved = "removed"
+)
+
+// PAMSessionTargetCleanup records what became of a login that a failed try may
+// have left at the target: it still waits for the target to answer, or it is
+// removed. It changes no read model; the record is the answer.
+type PAMSessionTargetCleanup struct {
+	ID      string `json:"id"`
+	LeaseID string `json:"lease_id"`
+	Status  string `json:"status"`
+}
+
 // PAMSSHSigningRecovered closes an approved signing attempt for which no
 // session was recorded. The deterministic key ID revokes every possible cert
 // signed under that attempt, including a signature lost in a process crash.
@@ -6788,6 +6804,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMSSHSigningRecoveryRequested:           {1: true},
 	EventPAMSSHSigningRecovered:                   {1: true},
 	EventPAMSessionActivationReleased:             {1: true},
+	EventPAMSessionTargetCleanup:                  {1: true},
 	EventMachineSessionStarted:                    {1: true},
 	EventMachineSessionRevoked:                    {1: true},
 	EventMachineAuthMethodDisabled:                {1: true},
@@ -10638,6 +10655,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ReleaseOperationApprovalTx(ctx, tx, e.TenantID, pl.ApprovalRequestID, pl.ActivationEventID, e.Time)
+	case EventPAMSessionTargetCleanup:
+		var pl PAMSessionTargetCleanup
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.LeaseID == "" || (pl.Status != PAMTargetCleanupWaiting && pl.Status != PAMTargetCleanupRemoved) {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return nil
 	case EventPAMSSHSigningRecoveryRequested:
 		var pl PAMSSHSigningRecoveryRequested
 		if err := decode(e, &pl); err != nil {

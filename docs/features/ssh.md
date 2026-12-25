@@ -111,6 +111,16 @@ event log (at most once every two seconds), so a revocation recorded on any repl
 listed within about two seconds. If it cannot catch up, it answers 503 and the host keeps
 its last KRL.
 
+`GET /ssh/krl/signed` returns the same list with a signature made with the SSH CA key, which
+stays in the isolated signer. A host that pins the CA key can check who made the list, as the
+timer job below does. The list at `/ssh/krl` carries no signature, because agents of earlier
+versions refuse a signed one. OpenSSH reads either list; versions before 10 also refuse one
+whose signature is wrong, and `ssh-keygen` cannot write one. The version of a list never goes
+backwards: a
+replica whose version would fall below one that it already signed answers 503 instead. The
+digest that the console and `trstctl-cli ssh krl receipts` show is that of the list without a
+signature.
+
 Use `ssh-keygen -Qlf trstctl.krl` to inspect the list version and generation time.
 The time comes from the event that published that version. A later download or
 restart preserves the same bytes. Version zero is the empty bootstrap list and
@@ -518,6 +528,37 @@ travel on a jump host, a ticket attachment or removable media:
    the list arrives, a revoked certificate still works on that host until its
    short lifetime ends, so keep lifetimes for isolated hosts short.
 
+### A revocation list for a host without an agent
+
+A host that runs no agent can fetch the list on a timer. The job is a short shell script, its
+settings, a systemd service and a timer, and `trstctl-cli ssh krl host-job --out ./ssh-krl`
+writes them. It needs `curl`, `openssl` and the standard `od` and `dd` on the host. Each run
+fetches the list, then installs it only when
+
+- the key that signed it is the SSH CA key you pinned on the host (the same public key
+  `TrustedUserCAKeys` uses), and the signature matches the list;
+- its version is not older than the list in place; and
+- OpenSSH reads it.
+
+The new file replaces the old one in a single rename, so `sshd` never reads half a list. It
+is the list without the signature, which every version of OpenSSH reads.
+A list that fails a check is dropped, the file in place stays, and the job exits with an
+error that names the check. The script handles the ECDSA P-256 key the control plane
+creates for its SSH CA. It does not compare what two lists revoke: unlike the agent, it
+trusts the pinned key and the version order.
+
+1. Save the control plane's SSH CA public key on the host. `trstctl-cli ssh status` prints it
+   as `authority_key`; the settings expect it in `/etc/ssh/trstctl_user_ca.pub`.
+2. Write the files with `trstctl-cli ssh krl host-job --out ./ssh-krl`. Read `ssh-krl.conf` and
+   change the paths if sshd's `RevokedKeys` file or the CA certificate are elsewhere. When the
+   `RevokedKeys` file is outside `/etc/ssh`, change `ReadWritePaths` in the service too.
+3. Copy the folder to the host and run the commands that the program printed. The list is then
+   checked every minute.
+
+A host without an agent does not report back. Check what it holds with
+`ssh-keygen -Qlf /etc/ssh/revoked_keys`, and plan for a revoked certificate to work on it
+until its next check.
+
 ### Clock skew and the start of a certificate
 
 A certificate trstctl signs starts one minute in the past. `ssh-keygen -L` shows
@@ -663,7 +704,7 @@ usermod -p '*' probe
   `POST /api/v1/ssh/attested-user-certs`,
   `POST /api/v1/ssh/certificates/revoke`, `POST /api/v1/ssh/krl/adoptions`,
   `GET /api/v1/ssh/krl/adoptions`, `GET /api/v1/ssh/krl/adoptions/{id}`,
-  `POST /api/v1/ssh/krl/adoptions/{id}/reset`, `GET /ssh/krl/resets` (public),
+  `POST /api/v1/ssh/krl/adoptions/{id}/reset`, `GET /ssh/krl`, `GET /ssh/krl/signed` and `GET /ssh/krl/resets` (public),
   `GET /api/v1/ssh/krl/receipts`, `POST /api/v1/ssh/hosts/retire`;
   `trstctl-cli ssh preview|issue|status|trust-rollout|preview-attested-user|issue-attested-user|revoke|krl adopt|krl adoptions|krl adoption|krl reset|krl receipts|retire-host`.
 - **Agent config:** `SSHDConfigPath`, `TrustedUserCAKeysPath`,

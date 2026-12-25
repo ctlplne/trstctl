@@ -1348,6 +1348,9 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 			privacyRule("/activation_event_id", opaque), privacyRule("/approval_request_id", opaque),
 			privacyRule("/cause", clear),
 		),
+		{EventPAMSessionTargetCleanup, 1}: privacyRules(
+			privacyRule("/id", opaque), privacyRule("/lease_id", opaque), privacyRule("/status", clear),
+		),
 		{EventPAMSSHSigningRecovered, 1}: privacyRules(
 			privacyRule("/id", opaque), privacyRule("/key_id", opaque),
 			privacyRule("/reason", clear),
@@ -2043,6 +2046,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventPAMSSHSigningRecoveryRequested, 1}:                                             privacyPayloadShape[PAMSSHSigningRecoveryRequested](),
 		{EventPAMSSHSigningRecovered, 1}:                                                     privacyPayloadShape[PAMSSHSigningRecovered](),
 		{EventPAMSessionActivationReleased, 1}:                                               privacyPayloadShape[PAMSessionActivationReleased](),
+		{EventPAMSessionTargetCleanup, 1}:                                                    privacyPayloadShape[PAMSessionTargetCleanup](),
 		{EventPAMSessionExpired, 1}:                                                          privacyPayloadShape[PAMSessionExpired](),
 		{EventPAMSessionRevocationRequested, 1}:                                              privacyPayloadShape[PAMSessionRevocationRequested](),
 		{EventPAMSessionRevocationFailed, 1}:                                                 privacyPayloadShape[PAMSessionRevocationFailed](),

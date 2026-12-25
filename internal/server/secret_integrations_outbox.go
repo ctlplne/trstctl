@@ -261,6 +261,8 @@ func (d *secretIntegrationOutboxDispatcher) Deliver(ctx context.Context, m orche
 		return true, err
 	case m.Destination == store.PostgresRenewalDestination:
 		return true, d.renewPostgresLease(ctx, m, false)
+	case m.Destination == dynamicSecretCleanupDestination:
+		return true, d.cleanupDynamicSecretLeftover(ctx, m)
 	case m.Destination == dynamicSecretRevokeDestination:
 		return true, d.revokeDynamicSecret(ctx, m)
 	case m.Destination == store.SecretStaticRotationDestination:
@@ -380,6 +382,9 @@ func (d *secretIntegrationOutboxDispatcher) DeliverTerminalFailure(ctx context.C
 			return true, recoverErr
 		} else if recovered {
 			return true, orchestrator.DeferDelivery(errors.New("canonical dynamic-secret issuance recovered; finalize on next delivery"))
+		}
+		if err := d.queueLeftoverCleanup(ctx, m.TenantID, record, cause); err != nil {
+			return true, err
 		}
 		failure := d.dynamicSecretTerminalIssueFailure(m.TenantID, command.Provider, cause)
 		return true, d.appendAndProjectID(ctx, dynamicSecretEventID(m.TenantID, command.TenantEpoch, "provider-issue-failed", command.ID), m.TenantID, projections.EventDynamicSecretLeaseIssuanceFailed,

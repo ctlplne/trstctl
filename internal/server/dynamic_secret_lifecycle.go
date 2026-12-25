@@ -1047,6 +1047,8 @@ func dynamicSecretEventSchemaVersion(eventType string) int {
 	switch eventType {
 	case projections.EventDynamicSecretLeaseRevocationRequested, projections.EventDynamicSecretLeaseRevocationRetryRequested:
 		return projections.DynamicSecretRevocationReferenceSchemaVersion
+	case projections.EventPAMSessionTargetCleanup:
+		return 1
 	}
 	return projections.DynamicSecretEventSchemaVersion
 }

@@ -9,7 +9,6 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/sshkrl"
 	"trstctl.com/trstctl/internal/api"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/sshkrlreceipt"
 )
 
@@ -37,7 +36,7 @@ func (s *Server) SSHKRLFleet(ctx context.Context, tenantID string) (api.SSHKRLFl
 	}
 	out := api.SSHKRLFleet{
 		TenantID: tenantID, Hosts: []api.SSHKRLHost{},
-		Served:            api.SSHKRLServed{KRLVersion: version, SHA256: crypto.SHA256Hex(served), RevokedCount: sp.RevokedCount()},
+		Served:            api.SSHKRLServed{KRLVersion: version, SHA256: sshkrl.ContentSHA256(served), RevokedCount: sp.RevokedCount()},
 		StaleAfterSeconds: int64(sshKRLReceiptStaleAfter / time.Second),
 	}
 	if s.store == nil {

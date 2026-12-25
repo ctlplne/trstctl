@@ -433,6 +433,13 @@ func (b *PostgresBackend) CreateCredential(ctx context.Context, req GenerateRequ
 	return user, secretDSN, nil
 }
 
+// LeaseLeftoverRef names the login a lease creates at the target. A lease
+// whose creation failed may have left it there: the name is the one
+// CreateCredential derives from the lease, so nothing else can be removed.
+func (b *PostgresBackend) LeaseLeftoverRef(req GenerateRequest) (string, error) {
+	return scopedNameForRequest(b.usernamePrefix, req, 63, "_")
+}
+
 func (b *PostgresBackend) Close() {
 	if b.dsn != nil {
 		b.dsn.Destroy()
