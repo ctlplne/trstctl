@@ -361,7 +361,7 @@ func (s *Server) auditDenied(ctx context.Context, owner, op, id, reason string) 
 // release the audit log cannot record is refused (N0039).
 func (s *Server) auditRelease(ctx context.Context, owner, eventType string, fields string) error {
 	if err := auditsink.Emit(ctx, s.audit, nil, eventType, s.tenantID, auditObject(owner, fields)); err != nil {
-		return errAuditUnavailable
+		return fmt.Errorf("%w: %w", errAuditUnavailable, err)
 	}
 	return nil
 }

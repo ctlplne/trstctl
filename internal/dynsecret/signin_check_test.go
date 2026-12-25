@@ -4,10 +4,11 @@ package dynsecret
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/go-sql-driver/mysql"
@@ -68,9 +69,16 @@ func TestSignInClassesCarryNoCredentialA258(t *testing.T) {
 // A target whose certificate is not trusted reads untrusted, with the closed
 // cause the leases use; a CA file the server never reads does too.
 func TestSignInHealthNamesAnUntrustedCertificate(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	answer, untrusted := http.Get(server.URL) // the default client does not know the server's authority
+	if untrusted == nil {
+		_ = answer.Body.Close()
+		t.Fatal("the default client trusts a self-signed server")
+	}
 	for _, err := range []error{
 		classifyPostgresSignIn(dbdsn.ErrTrust),
-		classifyNetwork(x509.UnknownAuthorityError{}),
+		classifyNetwork(untrusted),
 	} {
 		status := SignInStatusOf(err)
 		if status != SignInUntrusted || SignInCause(status) != "target_certificate_untrusted" || SignInJudged(status) {
