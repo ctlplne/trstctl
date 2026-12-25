@@ -381,6 +381,11 @@ networkPolicy:
     port: 5432
   nats:
     port: 4222
+  # The object store that backup.upload and restore.download talk to, from the pods of the backup
+  # and restore jobs. Empty allowedCIDRs admits the port at any address.
+  objectStore:
+    port: 443
+    allowedCIDRs: []
   # Optional destination CIDRs for PostgreSQL/NATS egress. Empty keeps the generic
   # port-scoped rule for ordinary installs; air-gapped installs should set private
   # service CIDRs so the NetworkPolicy has no public egress target.

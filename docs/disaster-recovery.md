@@ -463,6 +463,16 @@ This makes a CronJob, `trstctl-backup`, that runs at 02:17 every day (`backup.sc
 (`backup.storage.size`, 2 Gi), for the sets. With volumes that one node can use (`ReadWriteOnce`), the job runs on the node of
 the control plane. Use `backup.storage.existingClaim` for a claim of your own.
 
+With `networkPolicy.enabled` (the default) the chart also makes a NetworkPolicy, `trstctl-maintenance`, for the pods of the
+backup and restore jobs, because they mount the key store and the backup key. It admits no connection into them. They may
+reach DNS, PostgreSQL and NATS (on `networkPolicy.postgres.port` and `networkPolicy.nats.port`, and only at
+`networkPolicy.egress.allowedCIDRs` when you set it), the object store when `backup.upload` or `restore.download` is on
+(TCP 443 at any address), the isolated signer when `signer.mode=isolated`, and whatever `networkPolicy.egress.extra` adds. The
+signer's policy admits these pods too. If your object store is not on port 443, set `networkPolicy.objectStore.port`, and set
+`networkPolicy.objectStore.allowedCIDRs` to its addresses to close the port to everything else. If your database is somewhere
+unusual (another port, or an address that the generic rule does not reach), set `networkPolicy.postgres.port` and
+`networkPolicy.egress.allowedCIDRs`, or add a rule to `networkPolicy.egress.extra`.
+
 ### Take a backup
 
 Run the same job when you want one now. It does not stop the control plane:

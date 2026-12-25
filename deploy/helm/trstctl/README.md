@@ -208,7 +208,7 @@ For automated installation, generate a 26-character random Crockford base32 code
 | `tls.mode` | `internal` | `internal` (self-signed), `file` (`tls.existingSecret`), or `disabled`. `disabled` also requires `tls.allowPlaintextDev=true` and a loopback `server.addr`; never use it in production. |
 | `tls.allowPlaintextDev` | `false` | Explicit local-dev override required when `tls.mode=disabled`. |
 | `persistence.enabled` | `true` | PVCs for the CA cert/control data and the sealed signer key store (CA + audit evidence). |
-| `networkPolicy.enabled` | `true` | Default-deny; opens `:8443` in, PG/NATS/DNS out, plus signer mTLS egress in isolated mode. |
+| `networkPolicy.enabled` | `true` | Default-deny; opens `:8443` in, PG/NATS/DNS out, plus signer mTLS egress in isolated mode. A second policy covers the pods of the backup and restore jobs: no ingress, and egress to DNS, PG/NATS, the object store (upload or download) and the isolated signer, with the same `egress.*` values. The signer's policy admits them. |
 | `airGap.enabled` | `false` | Enables the runtime no-phone-home egress guard. Use `values-airgap.yaml` for disconnected installs. |
 | `secrets.enableAPI` | `false` | Enables the native Secrets API. The air-gap overlay sets it to `true` for local store and rotation. |
 | `telemetry.enabled` | `false` | Explicit product telemetry opt-in. `values-airgap.yaml` pins it to `false`. |
@@ -220,6 +220,7 @@ For automated installation, generate a 26-character random Crockford base32 code
 | `publication.http.enabled` / `.servicePort` / `.allowedCIDRs` | `false` / `80` / `[]` | Serve those signed objects, and nothing else, over plain HTTP on the `publication` Service port. |
 | `networkPolicy.egress.extra` | `[]` | More NetworkPolicy egress rules: your identity provider, mail server, external CA or delivery targets. |
 | `networkPolicy.egress.allowedCIDRs` | `[]` | Optional CIDRs that scope PostgreSQL/NATS egress. The air-gap overlay sets private ranges; replace them with your cluster/VPC ranges. |
+| `networkPolicy.objectStore.port` / `.allowedCIDRs` | `443` / `[]` | Where the backup and restore jobs reach the object store when `backup.upload` or `restore.download` is on. Set them when it is not on HTTPS port 443 of a public address. |
 | `metrics.existingSecret` / `.existingSecretKey` | `""` / `token` | Existing Secret containing one 64-character lowercase hex scrape token with no newline. Empty leaves `/metrics` disabled. |
 | `metrics.serviceAnnotations.enabled` | `false` | Adds Prometheus scrape annotations for HTTPS `/metrics`; configure bearer authorization in the scraper too. |
 | `metrics.serviceMonitor.enabled` | `false` | Renders a Prometheus Operator `ServiceMonitor` with a bearer Secret reference; requires `metrics.existingSecret` and the monitoring CRDs. |

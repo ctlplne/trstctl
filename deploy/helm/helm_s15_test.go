@@ -504,6 +504,8 @@ func renderSimpleSignerObj(t *testing.T, name, body string) map[string]any {
 		"Values": map[string]any{
 			"signer":        map[string]any{"mode": "isolated", "mtls": map[string]any{"serverName": "x.svc"}},
 			"networkPolicy": map[string]any{"enabled": true},
+			"backup":        map[string]any{"enabled": false},
+			"restore":       map[string]any{"enabled": false},
 		},
 		"Release": map[string]any{"Name": "trstctl"},
 		"Chart":   map[string]any{"Name": "trstctl"},
