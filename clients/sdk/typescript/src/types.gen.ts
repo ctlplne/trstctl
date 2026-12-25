@@ -18483,13 +18483,25 @@ export interface components {
             /** @description The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known */
             profile_name?: string;
             /**
+             * Format: uuid
+             * @description The owner of the certificate that this one replaced at an address. It is a proposal: this certificate has no owner until a person assigns one.
+             */
+            proposed_owner_id?: string;
+            /**
              * @description Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment.
              * @enum {string}
              */
             public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
             /**
+             * Format: date-time
+             * @description When the scan that showed the replacement finished.
+             */
+            replaced_at?: string;
+            /** @description Where a scan read another certificate in place of this one. Omitted for a certificate that is still served, and for one that a renewal by trstctl replaced. */
+            replaced_at_address?: string;
+            /**
              * Format: uuid
-             * @description The certificate that replaced this one, when the renewal is known
+             * @description The certificate that replaced this one, when the renewal is known or a scan read it at the same address
              */
             replaced_by_id?: string;
             /**
@@ -27172,6 +27184,11 @@ export interface components {
             id: string;
             kind: string;
             owner?: components["schemas"]["OwnershipAttributionOwner"];
+            /** @description The other records of the same certificate, where else it was found. One certificate is one record. */
+            places?: {
+                ref?: string;
+                source: string;
+            }[];
             ref?: string;
             source: string;
             /** Format: uuid */

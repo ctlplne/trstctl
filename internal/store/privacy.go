@@ -1250,7 +1250,7 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 		`UPDATE certificates
 			    SET subject = 'erased:' || left(fingerprint, 12),
 			        sans = '{}'::text[],
-			        deployment_location = '',
+			        deployment_location = '', replaced_at_address = '',
 			        source = '', broker_issuance = NULL
 			  WHERE tenant_id = $1 AND fingerprint = ANY($2::text[])`,
 		e.TenantID, certificateFingerprints); err != nil {
@@ -1532,15 +1532,16 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		`UPDATE certificates
 		    SET subject = 'retained:' || left(fingerprint, 12),
 		        sans = '{}'::text[],
-		        deployment_location = '',
+		        deployment_location = '', replaced_at_address = '',
 		        source = '', broker_issuance = NULL
 		  WHERE tenant_id = $1
-		    AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR source <> '' OR broker_issuance IS NOT NULL)
+		    AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR replaced_at_address <> '' OR source <> '' OR broker_issuance IS NOT NULL)
 		    AND (
 		          (status IN ('revoked', 'superseded')
 		           AND COALESCE(revoked_at, renewed_at, not_after, created_at) < $2)
 		       OR (not_after IS NOT NULL AND not_after < $2)
-		    )`,
+		    )
+		    AND `+certificateNotFoundSinceSQL,
 		r.TenantID, r.Cutoffs.CertificateTerminalBefore); err != nil {
 		return err
 	}
@@ -4009,12 +4010,13 @@ func countPrivacyRetentionRows(ctx context.Context, tx pgx.Tx, tenantID string, 
 		"certificates": {
 			sql: `SELECT count(*) FROM certificates
 			       WHERE tenant_id = $1
-			         AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR source <> '' OR broker_issuance IS NOT NULL)
+			         AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR replaced_at_address <> '' OR source <> '' OR broker_issuance IS NOT NULL)
 			         AND (
 			               (status IN ('revoked', 'superseded')
 			                AND COALESCE(revoked_at, renewed_at, not_after, created_at) < $2)
 			            OR (not_after IS NOT NULL AND not_after < $2)
-			         )`,
+			         )
+			         AND ` + certificateNotFoundSinceSQL,
 			args: []any{tenantID, c.CertificateTerminalBefore},
 		},
 		"ssh_keys": {
@@ -4339,3 +4341,12 @@ func countsForPrivacySelectors(sel PrivacyErasureSelectors) map[string]int {
 	}
 	return out
 }
+
+// certificateNotFoundSinceSQL holds for a certificate row that is not in use as far as scans know:
+// none has listed it since the retention cutoff ($2). An active certificate that a scan listed after
+// that is still in use, even if its validity ended long ago, and keeps its subject, names and place.
+const certificateNotFoundSinceSQL = `NOT (status = 'active' AND EXISTS (
+	SELECT 1 FROM discovery_findings f
+	 WHERE f.tenant_id = certificates.tenant_id AND f.kind = 'x509_certificate'
+	   AND f.fingerprint IN (certificates.fingerprint, upper(certificates.fingerprint))
+	   AND f.last_seen_at >= $2))`

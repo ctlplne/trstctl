@@ -238,12 +238,13 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 	rep := Report{Targets: len(targets), TargetResults: make([]TargetResult, 0, len(targets))}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	outcome := func(addr, status, detail string) {
+	outcome := func(addr, status, detail string, keys int) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch status {
 		case TargetSucceeded:
-			rep.Discovered++
+			// A server that offers three host keys is three discoveries.
+			rep.Discovered += keys
 		case TargetFailed:
 			rep.Failed++
 		case TargetBlocked:
@@ -259,32 +260,32 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 			if s.blockedHook != nil {
 				s.blockedHook(ctx, blocked)
 			}
-			outcome(addr, TargetBlocked, blocked.Reason)
+			outcome(addr, TargetBlocked, blocked.Reason, 0)
 			continue
 		}
 		if ctx.Err() != nil {
-			outcome(addr, TargetRejected, "scan canceled before the probe was submitted")
+			outcome(addr, TargetRejected, "scan canceled before the probe was submitted", 0)
 			continue
 		}
 		addr := addr
 		wg.Add(1)
 		task := func() {
 			defer wg.Done()
-			err := s.probeAndRecord(ctx, addr)
+			keys, err := s.probeAndRecord(ctx, addr)
 			if errors.Is(err, ErrReservedRange) {
 				if s.blockedHook != nil {
 					s.blockedHook(ctx, BlockedTarget{Address: addr, Reason: err.Error()})
 				}
-				outcome(addr, TargetBlocked, err.Error())
+				outcome(addr, TargetBlocked, err.Error(), 0)
 			} else if err != nil {
-				outcome(addr, TargetFailed, err.Error())
+				outcome(addr, TargetFailed, err.Error(), 0)
 			} else {
-				outcome(addr, TargetSucceeded, "")
+				outcome(addr, TargetSucceeded, "", keys)
 			}
 		}
 		if err := s.submit(ctx, task); err != nil {
 			wg.Done()
-			outcome(addr, TargetRejected, err.Error())
+			outcome(addr, TargetRejected, err.Error(), 0)
 		}
 	}
 
@@ -294,28 +295,28 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 }
 
 // probeAndRecord records every host key the server offers when the scanner probes for them all,
-// and the one key a custom prober returns otherwise.
-func (s *Scanner) probeAndRecord(ctx context.Context, addr string) error {
+// and the one key a custom prober returns otherwise. It returns how many keys it recorded.
+func (s *Scanner) probeAndRecord(ctx context.Context, addr string) (int, error) {
 	var keys []sshinv.Found
 	if s.allKeys != nil {
 		found, err := s.allKeys(ctx, addr)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		keys = found
 	} else {
 		found, err := s.prober(ctx, addr)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		keys = []sshinv.Found{found}
 	}
 	for _, key := range keys {
 		if err := s.sink.Record(ctx, key); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return len(keys), nil
 }
 
 func (s *Scanner) blockedTarget(addr string) (BlockedTarget, bool) {

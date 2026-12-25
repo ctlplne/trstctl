@@ -3445,7 +3445,10 @@ export interface Certificate {
   owner_kept?: string;
   places?: ({ address: string; managed: boolean; seen_at: string; server?: string; source: "discovery" | "verified" })[];
   profile_name?: string;
+  proposed_owner_id?: string;
   public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
+  replaced_at?: string;
+  replaced_at_address?: string;
   replaced_by_id?: string;
   replaces_id?: string;
   revocation_observations?: RevocationEndpointHealth[];
@@ -9638,6 +9641,7 @@ export interface OwnershipAttributionItem {
   id: string;
   kind: string;
   owner?: OwnershipAttributionOwner;
+  places?: { ref?: string; source: string }[];
   ref?: string;
   source: string;
   tenant_id: string;

@@ -13,6 +13,21 @@ func addTransparencyPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privac
 	shapes[privacyEventPolicyKey{EventType: EventCertificateSCTInclusion, Version: 1}] = privacyPayloadShape[CertificateSCTInclusion]()
 	// A215: recovered certificate bytes and where they came from.
 	shapes[privacyEventPolicyKey{EventType: EventCertificateDERRecovered, Version: 1}] = privacyPayloadShape[CertificateDERRecovered]()
-	// Fingerprints and the ID of the scan.
+}
+
+// addCertificatePresencePrivacyShapes closes what a finished scan says about certificates.
+func addCertificatePresencePrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventType: EventCertificatePresenceChanged, Version: 1}] = privacyPayloadShape[CertificatePresenceChanged]()
+}
+
+// addCertificatePresencePrivacyPolicies declares what a finished scan says about certificates:
+// fingerprints, the ID of the scan, and the addresses it read, which are protocol values as in
+// the finding that recorded them.
+func addCertificatePresencePrivacyPolicies(policies map[privacyEventPolicyKey]events.PrivacyEventPolicy) {
+	var rules []events.PrivacyFieldRule
+	for _, path := range []string{"/run_id", "/not_found/*", "/replaced/*", "/in_use/*",
+		"/replaced_by_scan/*/fingerprint", "/replaced_by_scan/*/address", "/replaced_by_scan/*/by"} {
+		rules = append(rules, privacyRule(path, events.PrivacyFieldOpaqueExact))
+	}
+	policies[privacyEventPolicyKey{EventType: EventCertificatePresenceChanged, Version: 1}] = privacyRules(rules...)
 }

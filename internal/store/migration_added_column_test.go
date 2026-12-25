@@ -5,6 +5,8 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +20,13 @@ const addedColumnTenant = "66690000-0000-4000-8000-000000000001"
 // table held before as they were, and that such a row claims nothing in the new column. Each seed
 // is one statement with the tenant as its only parameter.
 func addedColumnKeepsRows(t *testing.T, version int, table, column, want string, seeds ...string) {
+	t.Helper()
+	addedColumnsKeepRows(t, version, table, map[string]string{column: want}, seeds...)
+}
+
+// addedColumnsKeepRows is addedColumnKeepsRows for the columns of one migration, each with the
+// value that a row from before it holds.
+func addedColumnsKeepRows(t *testing.T, version int, table string, columns map[string]string, seeds ...string) {
 	t.Helper()
 	ctx := context.Background()
 	prefix, target := splitMigrationsAtVersion(t, version)
@@ -41,16 +50,28 @@ func addedColumnKeepsRows(t *testing.T, version int, table, column, want string,
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	rows := fmt.Sprintf(`SELECT (to_jsonb(r)-'%s')::text FROM %s r ORDER BY 1`, column, table)
+	rows := fmt.Sprintf(`SELECT (to_jsonb(r)-'{%s}'::text[])::text FROM %s r ORDER BY 1`, strings.Join(slices.Sorted(maps.Keys(columns)), ","), table)
 	count, sum := checksumQuery(t, ctx, pool, rows)
 	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
 	if n, after := checksumQuery(t, ctx, pool, rows); count == 0 || n != count || after != sum {
 		t.Errorf("%04d changed %s: %d/%s before, %d/%s after", version, table, count, sum, n, after)
 	}
-	var values string
-	if err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT string_agg(DISTINCT coalesce(%s::text, 'null'), ',') FROM %s`, column, table)).Scan(&values); err != nil || strings.TrimSpace(values) != want {
-		t.Errorf("rows from before %04d hold %q in %s (%v), want %q", version, values, column, err, want)
+	for column, want := range columns {
+		var values string
+		if err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT string_agg(DISTINCT coalesce(%s::text, 'null'), ',') FROM %s`, column, table)).Scan(&values); err != nil || strings.TrimSpace(values) != want {
+			t.Errorf("rows from before %04d hold %q in %s (%v), want %q", version, values, column, err, want)
+		}
 	}
+}
+
+// 0677 keeps where a scan read another certificate in place of one. No certificate from before it
+// was replaced that way, and none has an owner proposed.
+func TestMigration0677KeepsCertificatesAndProposesNoOwner(t *testing.T) {
+	addedColumnsKeepRows(t, 677, "certificates", map[string]string{"replaced_at_address": "", "replaced_at": "null", "replaced_by_fingerprint": "", "proposed_owner_id": "null"},
+		`INSERT INTO tenants (tenant_id, name) VALUES ($1, 'estate') ON CONFLICT DO NOTHING`,
+		`INSERT INTO certificates (id, tenant_id, subject, sans, fingerprint, source, status, deployment_location, not_before, not_after)
+		 SELECT md5('0677-' || n)::uuid, $1, 'CN=site-' || n, ARRAY['site-' || n || '.test'], 'fp-0677-' || n, 'discovery:network',
+		        CASE WHEN n = 1 THEN 'superseded' ELSE 'active' END, '203.0.113.5:443', now() - interval '80 days', now() + interval '10 days' FROM generate_series(1, 3) n`)
 }
 
 // 0663 takes the roots of trust stores out of the certificates in use, in every tenant, and

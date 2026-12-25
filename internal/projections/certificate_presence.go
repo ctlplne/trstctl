@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // EventCertificatePresenceChanged says what a finished scan showed about certificates that the
@@ -31,6 +32,9 @@ type CertificatePresenceChanged struct {
 	Replaced []string `json:"replaced,omitempty"`
 	// InUse were not found, or known from a trust store only, and the run met them again.
 	InUse []string `json:"in_use,omitempty"`
+	// ReplacedByScan are certificates that a scan alone knew and that the scan no longer finds at
+	// the address where it read them, because it read another certificate there.
+	ReplacedByScan []store.CertificateReplacedByScan `json:"replaced_by_scan,omitempty"`
 }
 
 // ValidateCertificatePresenceChanged accepts only full fingerprints, each named once.
@@ -38,8 +42,15 @@ func ValidateCertificatePresenceChanged(pl CertificatePresenceChanged) error {
 	if !canonicalUUID(pl.RunID) {
 		return errors.New("a change of presence names the scan that showed it")
 	}
-	named := make(map[string]bool, len(pl.NotFound)+len(pl.Replaced)+len(pl.InUse))
-	for _, list := range [][]string{pl.NotFound, pl.Replaced, pl.InUse} {
+	lists := [][]string{pl.NotFound, pl.Replaced, pl.InUse}
+	for _, change := range pl.ReplacedByScan {
+		if !lowerSHA256.MatchString(change.By) || change.Address == "" || len(change.Address) > 300 {
+			return errors.New("a certificate replaced at an address names the certificate read there and the address")
+		}
+		lists = append(lists, []string{change.Fingerprint})
+	}
+	named := make(map[string]bool, len(pl.NotFound)+len(pl.Replaced)+len(pl.InUse)+len(pl.ReplacedByScan))
+	for _, list := range lists {
 		for _, fingerprint := range list {
 			if !lowerSHA256.MatchString(fingerprint) || named[fingerprint] {
 				return errors.New("a change of presence names each certificate once, by its SHA-256 fingerprint")
@@ -64,5 +75,5 @@ func (p *Projector) applyCertificatePresenceChangedTx(ctx context.Context, tx pg
 	if err := ValidateCertificatePresenceChanged(pl); err != nil {
 		return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 	}
-	return true, p.store.ApplyCertificatePresenceTx(ctx, tx, e.TenantID, pl.NotFound, pl.Replaced, pl.InUse)
+	return true, p.store.ApplyCertificatePresenceTx(ctx, tx, e.TenantID, pl.NotFound, pl.Replaced, pl.InUse, pl.ReplacedByScan, e.Time)
 }

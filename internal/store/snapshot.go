@@ -449,7 +449,9 @@ import (
 // Version 170 keeps who made a rotation schedule.
 // Version 171 keeps the authority and the rule that an API token is limited to; an earlier
 // snapshot would restore such a token without its limit.
-const SnapshotFormatVersion = 171
+// Version 172 keeps where a scan read another certificate in place of one, and the owner
+// proposed for the certificate that took the place.
+const SnapshotFormatVersion = 172
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

@@ -29,6 +29,7 @@ const nhiInventoryCountingMode = "durable_source_records_not_unique_credentials"
 var nhiInventoryCoverage = []string{
 	"certificate",
 	"ssh_key",
+	"private_key",
 	"secret",
 	"api_key",
 	"oauth_app",
@@ -589,8 +590,10 @@ func normalizeNHIInventoryKind(raw string) string {
 		return "unknown"
 	case "cert", "x509", "x509_cert", "x509_certificate", "tls_certificate", "certificate", "cloud_certificate", "ct_log":
 		return "certificate"
-	case "ssh", "ssh_key", "deploy_key", "private_key", "public_key", "ssh_certificate":
+	case "ssh", "ssh_key", "deploy_key", "public_key", "ssh_certificate":
 		return "ssh_key"
+	case "private_key":
+		return "private_key"
 	case "service_account", "svc_account", "machine_user", "service_principal":
 		return "service_account"
 	case "oauth", "oauth_app", "oauth_client", "oidc_client", "github_app", "oauth_grant":

@@ -1214,6 +1214,25 @@ export const messages = {
     defaultMessage: "Open the owner directory",
     description: "Link from certificate ownership assignment when the tenant has no owners.",
   },
+  "owners.proposal.accept.one": { defaultMessage: "Accept proposed owner", description: "Gives one certificate the owner proposed for it." },
+  "owners.proposal.accept": { defaultMessage: "Accept proposed owners ({count})", description: "Gives several certificates the owners proposed for them." },
+  "owners.proposal.accepted.one": { defaultMessage: "Proposed owner accepted.", description: "Shown after the proposed owner of one certificate is accepted." },
+  "owners.proposal.accepted": {
+    defaultMessage: "Proposed owners accepted.",
+    description: "Shown after the proposed owners of several certificates are accepted.",
+  },
+  "owners.proposal.reason": {
+    defaultMessage: "Accepted the owner of the certificate that this one replaced.",
+    description: "The reason recorded with the assignment when a person accepts a proposed owner.",
+  },
+  "owners.proposal.name": {
+    defaultMessage: "Proposed owner: {owner}",
+    description: "A certificate without an owner, with the owner of the certificate it replaced.",
+  },
+  "certificates.replacedAt": {
+    defaultMessage: "Replaced: a scan on {date} read another certificate at {address}.",
+    description: "A scan read another certificate where this one was served.",
+  },
   "certificates.bulkOwnerLimit": {
     defaultMessage: "Select up to 100 certificates to assign an owner.",
     description: "Maximum size of one reviewed ownership assignment.",
@@ -29105,6 +29124,7 @@ export const messages = {
   "plain.identityKind.x509_certificate": { defaultMessage: "Certificate", description: "Plain name of a value the API sends." },
   "plain.identityKind.certificate": { defaultMessage: "Certificate", description: "Plain name of a value the API sends." },
   "plain.identityKind.ssh_key": { defaultMessage: "SSH key", description: "Plain name of a value the API sends." },
+  "plain.identityKind.private_key": { defaultMessage: "Private key file", description: "A private key in a file that a scan found, which is not an SSH key." },
   "plain.identityKind.secret": { defaultMessage: "Secret", description: "Plain name of a value the API sends." },
   "plain.identityKind.token": { defaultMessage: "Token", description: "Plain name of a value the API sends." },
   "plain.identityKind.api_token": { defaultMessage: "API token", description: "Plain name of a value the API sends." },

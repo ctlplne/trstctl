@@ -619,6 +619,11 @@ Migration 0676 adds a partial index over the names of the identities in service,
 concurrently. It changes no row. With it, a page of the certificate inventory reads the
 identities of its own certificates instead of every identity of the organization.
 
+Migration 0677 adds four columns to `certificates`: where and when a scan read another
+certificate in place of one, which certificate that was, and the owner proposed for a
+certificate that took such a place. All are empty for the certificates that exist at the
+upgrade; the next scan of an address fills them.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

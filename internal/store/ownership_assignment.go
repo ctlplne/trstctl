@@ -178,7 +178,7 @@ func (s *Store) ApplyOwnershipAssignmentTx(ctx context.Context, tx pgx.Tx, item 
 		if ref == "" {
 			return fmt.Errorf("store: ownership assignment has an empty certificate reference")
 		}
-		native, err := tx.Exec(ctx, `UPDATE certificates SET owner_id = $3 WHERE tenant_id = $1 AND id = $2`, item.TenantID, ref, item.OwnerID)
+		native, err := tx.Exec(ctx, `UPDATE certificates SET owner_id = $3, proposed_owner_id = NULL WHERE tenant_id = $1 AND id = $2`, item.TenantID, ref, item.OwnerID)
 		if err != nil {
 			return err
 		}

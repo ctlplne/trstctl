@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -83,7 +84,7 @@ func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 		if presence, err = st.CertificatePresenceAfterRunTx(ctx, tx, tenantA, second); err != nil {
 			return err
 		}
-		return st.ApplyCertificatePresenceTx(ctx, tx, tenantA, presence.NotFound, presence.Replaced, presence.InUse)
+		return st.ApplyCertificatePresenceTx(ctx, tx, tenantA, presence.NotFound, presence.Replaced, presence.InUse, presence.ReplacedByScan, time.Now())
 	}); err != nil {
 		t.Fatal(err)
 	}

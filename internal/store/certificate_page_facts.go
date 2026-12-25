@@ -162,11 +162,16 @@ func needsActionRead(tenantID string, ids []string, now time.Time, out map[strin
 }
 
 // successorsRead maps each of ids to the id of the certificate that replaced it, for those
-// that one replaced.
+// that one replaced: by a renewal that says so, or at the address where a scan read it.
 func successorsRead(tenantID string, ids []string, out map[string]string) readStep {
 	return readStep{TenantRead{sql: `
-		SELECT DISTINCT ON (replaces_id) replaces_id::text, id::text FROM certificates
-		 WHERE tenant_id = $1 AND replaces_id = ANY($2::uuid[])
-		 ORDER BY replaces_id, created_at DESC`, args: []any{tenantID, ids}},
+		SELECT DISTINCT ON (predecessor) predecessor::text, successor::text FROM (
+		  SELECT replaces_id AS predecessor, id AS successor, created_at, false AS by_scan FROM certificates
+		   WHERE tenant_id = $1 AND replaces_id = ANY($2::uuid[])
+		  UNION ALL
+		  SELECT old.id, n.id, n.created_at, true FROM certificates old
+		    JOIN certificates n ON n.tenant_id = $1 AND n.fingerprint = old.replaced_by_fingerprint
+		   WHERE old.tenant_id = $1 AND old.id = ANY($2::uuid[]) AND old.replaced_by_fingerprint <> '') known
+		 ORDER BY predecessor, by_scan, created_at DESC`, args: []any{tenantID, ids}},
 		eachRow(func(predecessor, successor string) { out[predecessor] = successor })}
 }

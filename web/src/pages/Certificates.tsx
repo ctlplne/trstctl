@@ -43,6 +43,7 @@ import { CertificatePlaces } from "@/pages/certificates/CertificatePlaces";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
+import { AcceptProposedOwner } from "@/components/ownership/AcceptProposedOwner";
 import { acceptanceKey } from "@/components/ownership/OwnerResponsibility";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
 import { ClientRenewalNote } from "./certificates/ClientRenewalNote";
@@ -1498,6 +1499,17 @@ function CertificateWorkspace() {
                   </Button>
                 )}
                 {canAssignOwner && selectedIds.size > 100 && <span>{t("certificates.bulkOwnerLimit")}</span>}
+                {canAssignOwner && (
+                  <AcceptProposedOwner
+                    proposals={certificates.flatMap((cert) =>
+                      selectedIds.has(cert.id) && !cert.owner_id && cert.proposed_owner_id ? [{ id: cert.id, owner: cert.proposed_owner_id }] : [],
+                    )}
+                    onAccepted={() => {
+                      setSelectedIds(new Set());
+                      void inventory.refresh();
+                    }}
+                  />
+                )}
                 <Button
                   type="button"
                   size="sm"
@@ -1994,12 +2006,32 @@ function CertificateWorkspace() {
                 <dt className="font-medium text-muted-foreground">{translateNow("source.deployment.location.5a9f62f9fc")}</dt>
                 {detail.deployment_location || !detail.deployments?.length ? <dd>{detail.deployment_location || "-"}</dd> : null}
                 <CertificateDeployments deployments={detail.deployments} />
+                {detail.replaced_at_address && detail.replaced_at && (
+                  <dd className="text-status-warning">
+                    {t("certificates.replacedAt", { address: detail.replaced_at_address, date: detail.replaced_at.slice(0, 10) })}
+                  </dd>
+                )}
               </div>
               <CertificatePlaces places={detail.places} />
               <div>
                 <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.effectiveOwnership")}</dt>
                 <dd>
                   {(() => {
+                    if (!detail.owner_id && detail.proposed_owner_id)
+                      return (
+                        <span className="grid gap-1">
+                          <span>{t("owners.proposal.name", { owner: ownerByID.get(detail.proposed_owner_id)?.name ?? detail.proposed_owner_id })}</span>
+                          {canAssignOwner && (
+                            <AcceptProposedOwner
+                              proposals={[{ id: detail.id, owner: detail.proposed_owner_id }]}
+                              onAccepted={() => {
+                                void inventory.refresh();
+                                void queryClient.invalidateQueries({ queryKey: ["certificate-inspection", user?.tenant_id, user?.subject] });
+                              }}
+                            />
+                          )}
+                        </span>
+                      );
                     if (!detail.owner_id)
                       return t(detail.expected_ephemeral_expiry ? meantToEndText(detail, "noStandingOwner") : "certificateCockpit.owner.missing");
                     if (!canReadOwners)
@@ -2351,6 +2383,12 @@ function certificateColumns(
         const named = certificateTeamLabel(c, ownerByID) || owner?.name || "";
         // An owner ID is not a name: show it only as the fallback of a missing record.
         const label = named && named !== c.owner_id && !isUUID(named) ? named : "";
+        if (!label && !c.owner_id && c.proposed_owner_id)
+          return (
+            <span className="text-muted-foreground">
+              {translateNow("owners.proposal.name", { owner: ownerByID.get(c.proposed_owner_id)?.name ?? c.proposed_owner_id })}
+            </span>
+          );
         if (!label)
           return (
             <span className="text-muted-foreground">

@@ -17988,6 +17988,11 @@
             "description": "The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known",
             "type": "string"
           },
+          "proposed_owner_id": {
+            "description": "The owner of the certificate that this one replaced at an address. It is a proposal: this certificate has no owner until a person assigns one.",
+            "format": "uuid",
+            "type": "string"
+          },
           "public_chain_state": {
             "description": "Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment.",
             "enum": [
@@ -17998,8 +18003,17 @@
             ],
             "type": "string"
           },
+          "replaced_at": {
+            "description": "When the scan that showed the replacement finished.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "replaced_at_address": {
+            "description": "Where a scan read another certificate in place of this one. Omitted for a certificate that is still served, and for one that a renewal by trstctl replaced.",
+            "type": "string"
+          },
           "replaced_by_id": {
-            "description": "The certificate that replaced this one, when the renewal is known",
+            "description": "The certificate that replaced this one, when the renewal is known or a scan read it at the same address",
             "format": "uuid",
             "type": "string"
           },
@@ -48663,6 +48677,24 @@
           },
           "owner": {
             "$ref": "#/components/schemas/OwnershipAttributionOwner"
+          },
+          "places": {
+            "description": "The other records of the same certificate, where else it was found. One certificate is one record.",
+            "items": {
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "ref": {
             "type": "string"

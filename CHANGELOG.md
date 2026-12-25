@@ -5,6 +5,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Highlights
 
+- A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
+  run is no longer `partial` for that site, and the new algorithm and key exchange group show in
+  the list of cryptography and on the readiness page.
 - Certificates that trstctl signs for itself, including the built-in issuing CA, the agent CA and each SPIFFE CA, now renew instead of ending 90 days after the first start.
 - A revoked certificate that a site still serves is replaced, and an expiry warning now follows the certificate that is in service.
 - Every approval gate takes the requester plus one other person by default, and a workspace's only operator can approve alone in single-operator mode.
@@ -560,6 +563,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Discovery and inventory
 
+- When a scan reads another certificate at an address, and no other place shows the old one any
+  more, the old record says where and when it was replaced, links the new certificate, and leaves
+  the counts of expired and soon-ending certificates. One target that failed in the same run does
+  not prevent that. The new certificate shows the old owner as a proposal; it has no owner until a
+  person accepts the proposal. A certificate that a later scan meets again is active again.
+  Long-expired certificates that a scan still finds in service keep their names and place when
+  privacy retention runs.
+- The ownership list shows one record for one certificate, with the other places it was found
+  below it. A private key file is listed as a private key, not an SSH key, and a scan that finds
+  three SSH host keys reports three discoveries.
 - A network scan that meets a certificate where trstctl installed it, or one that a protocol client or a cluster enrolled for and
   renews, reports it as managed, so a renewal no longer comes back as a new unmanaged finding. A copy at another address stays
   unmanaged. The Risk page and the message at the end of a scan no longer count the end of a certificate that is renewed in time.

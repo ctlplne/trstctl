@@ -110,3 +110,22 @@ func TestScanBackpressureLosesNoTargets(t *testing.T) {
 		t.Fatalf("report = %+v, recorded %d (want all 30)", rep, len(sink.All()))
 	}
 }
+
+// A server that offers three host keys is three discoveries, not one: the count of the run matches
+// the keys that were recorded.
+func TestScanCountsEveryHostKeyDiscovered(t *testing.T) {
+	srv, err := sshtestserver.StartWithAllKeyTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	sink := sshinv.NewMemorySink()
+	s := sshscan.New(sink, sshscan.WithAllowLoopbackTargets(true))
+	defer s.Close()
+
+	rep := s.Scan(context.Background(), []string{srv.Addr()})
+	if recorded := len(sink.All()); recorded < 2 || rep.Discovered != recorded {
+		t.Fatalf("discovered %d, recorded %d host keys; want the same number, more than one", rep.Discovered, recorded)
+	}
+}

@@ -34,6 +34,7 @@ export const plainValueSets = {
     "x509_certificate",
     "certificate",
     "ssh_key",
+    "private_key",
     "secret",
     "token",
     "api_token",

@@ -58,6 +58,14 @@ type certificateResponse struct {
 	NotAfter           *time.Time `json:"not_after"`
 	DeploymentLocation string     `json:"deployment_location"`
 	Source             string     `json:"source"`
+	// ReplacedAtAddress and ReplacedAt say that a scan read another certificate where this one was
+	// served, so it is not served there any more. ProposedOwnerID is the owner of the certificate
+	// that this one replaced, for a person to accept.
+	ReplacedAtAddress string     `json:"replaced_at_address,omitempty"`
+	ReplacedAt        *time.Time `json:"replaced_at,omitempty"`
+	ProposedOwnerID   *string    `json:"proposed_owner_id,omitempty"`
+	// ReplacedNote is the sentence for a person: when, and where.
+	ReplacedNote string `json:"replaced_note,omitempty"`
 	// EnrollmentProtocol is the path that issued the certificate: api, acme, est, scep, cmp, agent. Empty means it was not recorded.
 	EnrollmentProtocol      string    `json:"enrollment_protocol,omitempty"`
 	ExpectedEphemeralExpiry bool      `json:"expected_ephemeral_expiry"`
@@ -313,6 +321,7 @@ func toCertificateResponseAt(c store.Certificate, at time.Time) certificateRespo
 		Issuer: c.Issuer, Serial: store.DisplaySerial(c.Serial), Fingerprint: c.Fingerprint, KeyAlgorithm: c.KeyAlgorithm,
 		KeyBits: c.KeyBits, SignatureAlgorithm: c.SignatureAlgorithm,
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
+		ReplacedAtAddress: c.ReplacedAtAddress, ReplacedAt: c.ReplacedAt, ProposedOwnerID: c.ProposedOwnerID, ReplacedNote: replacedNote(c),
 		Source: c.Source, EnrollmentProtocol: c.EnrollmentProtocol, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
 		ProfileName: c.IssuanceProfile, IssuedByTrstctl: c.IssuedByTrstctl(), ReplacesID: c.ReplacesID,
 		CASignedForOutsideKey:   c.Source == store.CertificateSourceCASigned,
@@ -1066,4 +1075,12 @@ func preserveIssuedProvenance(prior store.Certificate, owner *string, location, 
 		return owner, location, source
 	}
 	return prior.OwnerID, prior.DeploymentLocation, prior.Source
+}
+
+// replacedNote says that a scan found another certificate where this one was served.
+func replacedNote(c store.Certificate) string {
+	if c.ReplacedAtAddress == "" || c.ReplacedAt == nil {
+		return ""
+	}
+	return "Replaced: a scan on " + c.ReplacedAt.UTC().Format("2006-01-02") + " read another certificate at " + c.ReplacedAtAddress + "."
 }

@@ -24,6 +24,7 @@ var certificateWriters = map[string]string{
 	"internal/store/certificate_der_recovery.go:ApplyCertificateDERRecoveredTx":        "certificate.der.recovered",
 	"internal/store/certificate_key_attestation.go:ApplyCertificateDeviceCustodyTx":    "certificate.custody.device_attested",
 	"internal/store/certificate_not_found.go:ApplyCertificatePresenceTx":               "certificate.presence.changed",
+	"internal/store/certificate_not_found.go:applyReplacedByScanTx":                    "certificate.presence.changed",
 	"internal/store/certificate_recording.go:ApplyCertificateRecordingHeadTx":          "part of recording a certificate; writes cursor columns that need no order",
 	"internal/store/certificate_reprotection.go:ApplyCertificateReprotectionCutoverTx": "certificate.reprotection.cutover",
 	"internal/store/certificate_supersede.go:SupersedeObservedCertificatesAtTx":        "endpoint.verified",

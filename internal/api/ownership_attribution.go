@@ -58,6 +58,14 @@ type ownershipAttributionItem struct {
 	AttributionEvidence []string                   `json:"attribution_evidence"`
 	CreatedAt           time.Time                  `json:"created_at"`
 	DiscoveredAt        *time.Time                 `json:"discovered_at,omitempty"`
+	// Places are the other records of the same certificate: where else it was found. One certificate
+	// is one record here, however many places hold it.
+	Places []ownershipAttributionPlace `json:"places,omitempty"`
+}
+
+type ownershipAttributionPlace struct {
+	Source string `json:"source"`
+	Ref    string `json:"ref,omitempty"`
 }
 
 type ownershipAttributionOwner struct {
@@ -146,25 +154,16 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 		WithoutOwnerScope:  attributionWithoutOwnerScope,
 		Complete:           inventory.Complete,
 		TruncatedSources:   inventory.TruncatedSources,
-		ItemsTotal:         len(inventory.Items),
 		Notice:             inventory.Notice,
 	}
+	var records []ownershipAttributionItem
 	for _, inv := range inventory.Items {
 		owner, source, evidence := resolveOwnershipAttribution(inv, idx, assignmentByInventoryID[inv.ID])
 		status := "orphaned"
-		out.Summary["total"]++
 		if owner != nil {
 			status = "attributed"
-			out.Summary["attributed"]++
-			out.Summary[owner.Kind]++
-			if owner.Kind == string(store.OwnerUser) {
-				out.Summary["human_owner"]++
-			}
-		} else {
-			out.Summary["orphaned"]++
-			out.WithoutOwnerByKind[inv.Kind]++
 		}
-		out.Items = append(out.Items, ownershipAttributionItem{
+		records = append(records, ownershipAttributionItem{
 			ID:                  inv.ID,
 			TenantID:            inv.TenantID,
 			Kind:                inv.Kind,
@@ -180,6 +179,21 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 			DiscoveredAt:        inv.DiscoveredAt,
 		})
 	}
+	for _, item := range foldAttributionPlaces(records) {
+		out.Summary["total"]++
+		if item.Owner != nil {
+			out.Summary["attributed"]++
+			out.Summary[item.Owner.Kind]++
+			if item.Owner.Kind == string(store.OwnerUser) {
+				out.Summary["human_owner"]++
+			}
+		} else {
+			out.Summary["orphaned"]++
+			out.WithoutOwnerByKind[item.Kind]++
+		}
+		out.Items = append(out.Items, item)
+	}
+	out.ItemsTotal = len(out.Items)
 	sort.Slice(out.Items, func(i, j int) bool {
 		a, b := out.Items[i], out.Items[j]
 		if a.AttributionStatus != b.AttributionStatus {
@@ -274,4 +288,39 @@ func toOwnershipAttributionOwner(owner store.Owner) *ownershipAttributionOwner {
 
 func ownershipAlias(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// foldAttributionPlaces makes one record of every certificate, however many records describe it. The
+// stored certificate comes first; a finding of the same fingerprint becomes one of its places. When the
+// first record has no owner and another record of the same certificate has one, the owner is used.
+func foldAttributionPlaces(records []ownershipAttributionItem) []ownershipAttributionItem {
+	first := map[string]int{}
+	var out []ownershipAttributionItem
+	// Stored certificates go first so that they become the primary record of their fingerprint.
+	ordered := slices.Clone(records)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return ordered[i].Source != "discovery_finding" && ordered[j].Source == "discovery_finding"
+	})
+	for _, item := range ordered {
+		// A key found in several places can have a different owner in each.
+		if item.Kind != "certificate" || item.Fingerprint == "" {
+			out = append(out, item)
+			continue
+		}
+		at, seen := first[item.Fingerprint]
+		if !seen {
+			first[item.Fingerprint] = len(out)
+			out = append(out, item)
+			continue
+		}
+		primary := &out[at]
+		if item.Ref != "" || item.Source != "" {
+			primary.Places = append(primary.Places, ownershipAttributionPlace{Source: item.Source, Ref: item.Ref})
+		}
+		if primary.Owner == nil && item.Owner != nil {
+			primary.Owner, primary.AttributionStatus = item.Owner, item.AttributionStatus
+			primary.AttributionSource, primary.AttributionEvidence = item.AttributionSource, item.AttributionEvidence
+		}
+	}
+	return out
 }

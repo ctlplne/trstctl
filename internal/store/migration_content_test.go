@@ -1244,6 +1244,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	666: true, // TestMigration0666KeepsInvitationsAndAdmitsTheSecretsRoles
 	672: true, // TestMigration0672KeepsSchedulesAndNamesNobody
 	673: true, // TestMigration0673KeepsTokensWithoutALimit
+	677: true, // TestMigration0677KeepsCertificatesAndProposesNoOwner
 	454: true, // TestMigration0454KeepsPilotsAndRequiresNoObservedTraffic
 	456: true, // TestMigration0456KeepsCryptoAssetsAndNamesNoImportSource
 	453: true, // TestMigration0453KeepsFeedsAndStartsWithNoClientCertificate

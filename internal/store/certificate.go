@@ -91,6 +91,15 @@ type Certificate struct {
 	// IssuanceProfile is the certificate profile that the enrollment protocol applied. Empty
 	// means unknown.
 	IssuanceProfile string
+	// ReplacedAtAddress, ReplacedAt and ReplacedByFingerprint say that a scan read another
+	// certificate at the address where this one was served, so this one is not served there any
+	// more. They stay empty for a certificate that trstctl replaced itself.
+	ReplacedAtAddress     string
+	ReplacedAt            *time.Time
+	ReplacedByFingerprint string
+	// ProposedOwnerID is the owner of the certificate that this one replaced at an address. It
+	// is a proposal until a person accepts it; the certificate has no owner meanwhile.
+	ProposedOwnerID *string
 	// ObservedBy, ObservedKind and LastSeenAt are provenance (epic C3): which
 	// source last confirmed this certificate exists, of what kind, and when.
 	//
@@ -479,7 +488,8 @@ const certificateColumns = `id::text, tenant_id::text, owner_id::text, subject, 
         key_origin, key_storage, key_exportable, key_generated_by,
         observed_by, observed_kind, last_seen_at, issuance_request_binding, broker_issuance, issuance_event_id, validity_anchor, issuing_external_ca_id,
         key_origin_derivation, key_origin_proof_event_id, enrollment_protocol,
-        key_bits, signature_algorithm, issuance_profile`
+        key_bits, signature_algorithm, issuance_profile,
+        replaced_at_address, replaced_at, replaced_by_fingerprint, proposed_owner_id::text`
 
 func scanCertificate(row pgx.Row, c *Certificate) error {
 	if err := row.Scan(&c.ID, &c.TenantID, &c.OwnerID, &c.Subject, &c.SANs, &c.Issuer, &c.Serial,
@@ -498,7 +508,8 @@ func scanCertificate(row pgx.Row, c *Certificate) error {
 		&c.KeyOriginDerivation, &c.KeyOriginProofEventID,
 		// A244-L4: the enrollment path that issued it.
 		&c.EnrollmentProtocol,
-		&c.KeyBits, &c.SignatureAlgorithm, &c.IssuanceProfile); err != nil {
+		&c.KeyBits, &c.SignatureAlgorithm, &c.IssuanceProfile,
+		&c.ReplacedAtAddress, &c.ReplacedAt, &c.ReplacedByFingerprint, &c.ProposedOwnerID); err != nil {
 		return err
 	}
 	c.FillLeafFacts()

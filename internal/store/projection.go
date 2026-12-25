@@ -537,6 +537,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	tag, err = tx.Exec(ctx,
 		`UPDATE certificates
 		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE (SELECT o.id FROM owners o WHERE o.tenant_id = $1 AND o.id = $2::uuid) END,
+		        proposed_owner_id = CASE WHEN NOT $28::boolean AND $2::uuid IS NOT NULL THEN NULL ELSE proposed_owner_id END,
 		        subject = CASE WHEN $28::boolean THEN subject ELSE $3 END,
 		        -- An observation never replaces what is known, but it fills what a
 		        -- first record left empty: names, key size and signature algorithm.

@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,9 +38,22 @@ type CertificatePresence struct {
 	// certificate that a new web server needs before its first real one is such a certificate. It is
 	// history, not a gap, so the inventory calls it superseded and not not found.
 	Replaced []string
-	// InUse are certificates that were not found, seen anywhere by the run, and roots of a trust
-	// store that a network scan met at an address, because a server that presents one uses it.
+	// InUse are certificates that were not found, or replaced at an address, and that the run met
+	// again anywhere, and roots of a trust store that a network scan met at an address, because a
+	// server that presents one uses it.
 	InUse []string
+	// ReplacedByScan are active certificates that a scan alone knew, whose address the run read
+	// again and found another certificate at, and that no other place shows. The run may have ended
+	// partial: one unreadable target does not change what a readable one showed.
+	ReplacedByScan []CertificateReplacedByScan
+}
+
+// CertificateReplacedByScan says that a scan read the certificate By at Address, where the
+// certificate Fingerprint was read before.
+type CertificateReplacedByScan struct {
+	Fingerprint string `json:"fingerprint"`
+	Address     string `json:"address"`
+	By          string `json:"by"`
 }
 
 // CertificatePresenceAfterRunTx compares the inventory with the findings of a run that has ended.
@@ -79,12 +93,75 @@ func (s *Store) CertificatePresenceAfterRunTx(ctx context.Context, tx pgx.Tx, te
 		       coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM gone c WHERE c.replaced), '{}'),
 		       coalesce((SELECT array_agg(c.fingerprint ORDER BY c.fingerprint) FROM certificates c JOIN met ON met.fingerprint = c.fingerprint
 		                  WHERE c.tenant_id = $1
-		                    AND (c.status = '`+CertificateNotFound+`' OR c.status = '`+CertificateTrustAnchor+`' AND met.served)), '{}')`,
+		                    AND (c.status = '`+CertificateNotFound+`' OR c.status = '`+CertificateTrustAnchor+`' AND met.served OR `+replacedByScanSQL+`)), '{}')`,
 		tenantID, runID).Scan(&out.NotFound, &out.Replaced, &out.InUse)
 	if err != nil {
 		return CertificatePresence{}, fmt.Errorf("store: certificate presence after a scan: %w", err)
 	}
+	if out.ReplacedByScan, err = s.certificatesReplacedByScanTx(ctx, tx, tenantID, runID, out); err != nil {
+		return CertificatePresence{}, err
+	}
 	return out, nil
+}
+
+// scanPlaceSQL names the place that finding alias describes: for a network read the network and
+// the address, whichever source read it, and otherwise the source and what it read.
+func scanPlaceSQL(alias string) string {
+	return "(CASE WHEN " + alias + ".provenance LIKE 'network%' THEN " + alias + ".provenance ELSE " + alias + ".source_id::text || ' ' || " + alias + ".ref END)"
+}
+
+// certificatesReplacedByScanTx finds the certificates that a network scan showed replaced: the
+// run was the last to read an address, and it read another certificate there than the same source
+// did before. A certificate that some other place still shows stays as it is: a run that reached
+// one of ten servers says nothing about the other nine. A place shows what its last reading
+// found, and a file that a complete scan no longer lists shows nothing (filesystemAbsenceJoins).
+func (s *Store) certificatesReplacedByScanTx(ctx context.Context, tx pgx.Tx, tenantID, runID string, decided CertificatePresence) ([]CertificateReplacedByScan, error) {
+	rows, err := tx.Query(ctx, `
+		WITH ended AS MATERIALIZED (
+		       SELECT r.id, r.source_id FROM discovery_runs r
+		        WHERE r.tenant_id = $1 AND r.id = $2::uuid AND r.completed_at IS NOT NULL AND NOT r.dry_run),
+		     latest AS MATERIALIZED (
+		       SELECT DISTINCT ON (f.ref) f.ref, lower(f.fingerprint) AS fingerprint, f.run_id
+		         FROM discovery_findings f JOIN ended ON f.source_id = ended.source_id
+		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.provenance LIKE 'network%'
+		        ORDER BY f.ref, f.last_seen_at DESC, f.id DESC),
+		     replaced AS MATERIALIZED (
+		       SELECT DISTINCT ON (c.fingerprint) c.fingerprint, latest.ref AS address, latest.fingerprint AS successor
+		         FROM ended JOIN latest ON latest.run_id = ended.id
+		         JOIN discovery_findings before ON before.tenant_id = $1 AND before.source_id = ended.source_id
+		              AND before.kind = 'x509_certificate' AND before.ref = latest.ref AND before.run_id <> ended.id
+		         JOIN certificates c ON c.tenant_id = $1 AND c.fingerprint = lower(before.fingerprint)
+		        WHERE `+foundByScanOnlySQL+`
+		        ORDER BY c.fingerprint, latest.ref),
+		     read AS MATERIALIZED (
+		       SELECT df.fingerprint, df.source_id, df.run_id, df.kind, `+scanPlaceSQL("df")+` AS place FROM discovery_findings df
+		        WHERE df.tenant_id = $1 AND df.kind = 'x509_certificate'
+		          AND df.fingerprint IN (SELECT fingerprint FROM replaced UNION ALL SELECT upper(fingerprint) FROM replaced)),
+		     newest AS MATERIALIZED (
+		       SELECT DISTINCT ON (place) `+scanPlaceSQL("f")+` AS place, f.run_id FROM discovery_findings f
+		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.source_id IN (SELECT source_id FROM read)
+		        ORDER BY place, f.last_seen_at DESC, f.id DESC),
+		     shown AS MATERIALIZED (
+		       SELECT DISTINCT lower(df.fingerprint) AS fingerprint
+		         FROM read df JOIN newest ON newest.place = df.place AND newest.run_id = df.run_id `+filesystemAbsenceJoins+`
+		        WHERE absent.completed_at IS NULL)
+		SELECT fingerprint, address, successor FROM replaced
+		 WHERE fingerprint NOT IN (SELECT fingerprint FROM shown) ORDER BY fingerprint`, tenantID, runID)
+	if err != nil {
+		return nil, fmt.Errorf("store: certificates replaced at an address: %w", err)
+	}
+	defer rows.Close()
+	var out []CertificateReplacedByScan
+	for rows.Next() {
+		var change CertificateReplacedByScan
+		if err := rows.Scan(&change.Fingerprint, &change.Address, &change.By); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(decided.NotFound, change.Fingerprint) && !slices.Contains(decided.Replaced, change.Fingerprint) {
+			out = append(out, change)
+		}
+	}
+	return out, rows.Err()
 }
 
 // replacedAtItsPlaceSQL holds for a certificate c that a scan found in a file where trstctl has since
@@ -102,9 +179,13 @@ const replacedAtItsPlaceSQL = `EXISTS (
 // foundByScanOnlySQL holds for an active certificate c that nothing but a scan told us about.
 const foundByScanOnlySQL = `c.status = 'active' AND c.issuance_idempotency_key = '' AND (c.source LIKE 'discovery:%' OR c.source LIKE 'host-adopted:%')`
 
+// replacedByScanSQL holds for a certificate c that is superseded because a scan read another one
+// at its address, and for no other reason. A forgotten server behind the same address can show it again.
+const replacedByScanSQL = `c.status = 'superseded' AND c.replaced_by_fingerprint <> ''`
+
 // ApplyCertificatePresenceTx records what a finished scan showed. A certificate that was revoked,
 // replaced or issued by trstctl in the meantime keeps its state.
-func (s *Store) ApplyCertificatePresenceTx(ctx context.Context, tx pgx.Tx, tenantID string, notFound, replaced, inUse []string) error {
+func (s *Store) ApplyCertificatePresenceTx(ctx context.Context, tx pgx.Tx, tenantID string, notFound, replaced, inUse []string, replacedByScan []CertificateReplacedByScan, at time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = '`+CertificateNotFound+`'
 		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND `+foundByScanOnlySQL, tenantID, notFound); err != nil {
 		return fmt.Errorf("store: certificates no longer found: %w", err)
@@ -113,9 +194,40 @@ func (s *Store) ApplyCertificatePresenceTx(ctx context.Context, tx pgx.Tx, tenan
 		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND `+foundByScanOnlySQL, tenantID, replaced); err != nil {
 		return fmt.Errorf("store: certificates replaced at their place: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = 'active'
-		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[]) AND c.status IN ('`+CertificateNotFound+`', '`+CertificateTrustAnchor+`')`, tenantID, inUse); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE certificates c SET status = 'active', replaced_at_address = '', replaced_at = NULL, replaced_by_fingerprint = ''
+		 WHERE c.tenant_id = $1 AND c.fingerprint = ANY($2::text[])
+		   AND (c.status IN ('`+CertificateNotFound+`', '`+CertificateTrustAnchor+`') OR `+replacedByScanSQL+`)`, tenantID, inUse); err != nil {
 		return fmt.Errorf("store: certificates in use again: %w", err)
+	}
+	return s.applyReplacedByScanTx(ctx, tx, tenantID, replacedByScan, at)
+}
+
+// applyReplacedByScanTx retires the certificates that a scan no longer finds at their address, and
+// proposes their owner for the certificate that took the place. A proposal needs a certificate
+// without an owner and never replaces one.
+func (s *Store) applyReplacedByScanTx(ctx context.Context, tx pgx.Tx, tenantID string, changes []CertificateReplacedByScan, at time.Time) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	fingerprints, addresses, successors := make([]string, len(changes)), make([]string, len(changes)), make([]string, len(changes))
+	for i, change := range changes {
+		fingerprints[i], addresses[i], successors[i] = change.Fingerprint, change.Address, change.By
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE certificates c SET status = 'superseded', replaced_at_address = m.address, replaced_at = $5, replaced_by_fingerprint = m.successor
+		  FROM unnest($2::text[], $3::text[], $4::text[]) AS m(fingerprint, address, successor)
+		 WHERE c.tenant_id = $1 AND c.fingerprint = m.fingerprint AND `+foundByScanOnlySQL,
+		tenantID, fingerprints, addresses, successors, at); err != nil {
+		return fmt.Errorf("store: certificates replaced at an address: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE certificates n SET proposed_owner_id = old.owner_id
+		  FROM unnest($2::text[], $3::text[]) AS m(fingerprint, successor)
+		  JOIN certificates old ON old.tenant_id = $1 AND old.fingerprint = m.fingerprint
+		 WHERE n.tenant_id = $1 AND n.fingerprint = m.successor AND n.owner_id IS NULL AND old.owner_id IS NOT NULL
+		   AND old.replaced_by_fingerprint = m.successor AND n.proposed_owner_id IS DISTINCT FROM old.owner_id`,
+		tenantID, fingerprints, successors); err != nil {
+		return fmt.Errorf("store: owner proposed for a certificate that replaced another: %w", err)
 	}
 	return nil
 }

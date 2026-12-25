@@ -31,7 +31,7 @@ func (o *Orchestrator) recordCertificatePresence(ctx context.Context, tenantID, 
 		if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) (err error) {
 			presence, err = o.store.CertificatePresenceAfterRunTx(ctx, tx, tenantID, runID)
 			return err
-		}); err != nil || len(presence.NotFound)+len(presence.Replaced)+len(presence.InUse) == 0 {
+		}); err != nil || presenceEmpty(presence) {
 			return err
 		}
 		return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
@@ -43,14 +43,16 @@ func (o *Orchestrator) recordCertificatePresence(ctx context.Context, tenantID, 
 			if err != nil {
 				return err
 			}
-			for len(presence.NotFound)+len(presence.Replaced)+len(presence.InUse) > 0 {
+			for !presenceEmpty(presence) {
 				change := projections.CertificatePresenceChanged{RunID: runID}
 				n := min(len(presence.NotFound), projections.MaxCertificatePresenceChanges)
 				change.NotFound, presence.NotFound = presence.NotFound[:n], presence.NotFound[n:]
 				m := min(len(presence.Replaced), projections.MaxCertificatePresenceChanges-n)
 				change.Replaced, presence.Replaced = presence.Replaced[:m], presence.Replaced[m:]
-				n = min(len(presence.InUse), projections.MaxCertificatePresenceChanges-n-m)
-				change.InUse, presence.InUse = presence.InUse[:n], presence.InUse[n:]
+				k := min(len(presence.InUse), projections.MaxCertificatePresenceChanges-n-m)
+				change.InUse, presence.InUse = presence.InUse[:k], presence.InUse[k:]
+				r := min(len(presence.ReplacedByScan), projections.MaxCertificatePresenceChanges-n-m-k)
+				change.ReplacedByScan, presence.ReplacedByScan = presence.ReplacedByScan[:r], presence.ReplacedByScan[r:]
 				raw, err := json.Marshal(change)
 				if err != nil {
 					return err
@@ -70,4 +72,8 @@ func (o *Orchestrator) recordCertificatePresence(ctx context.Context, tenantID, 
 		slog.Default().WarnContext(ctx, "a finished scan did not update which certificates are in use; the next scan of the same source does",
 			slog.String("tenant_id", tenantID), slog.String("run_id", runID), slog.String("error", err.Error()))
 	}
+}
+
+func presenceEmpty(p store.CertificatePresence) bool {
+	return len(p.NotFound)+len(p.Replaced)+len(p.InUse)+len(p.ReplacedByScan) == 0
 }

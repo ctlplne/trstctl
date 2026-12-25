@@ -1998,6 +1998,19 @@ manages it moves along, so the next step does not fail on an owner that differs.
 `"preview": true` to see which identities move along. To keep two different owners on purpose,
 add `"certificate_only": true`.
 
+When a scan reads another certificate at an address, the old record says where and when it
+was replaced and links the new one, and the new certificate shows the old owner as a
+proposal. Accept it on the certificate page, or for several certificates at once from the
+certificate list. On the command line, `trstctl-cli certificates get <id>` shows it as
+`proposed_owner_id`, and `trstctl-cli owners assign` gives the certificate to that owner. A
+proposal ends as soon as the certificate has an owner.
+
+A certificate that serves several places counts as replaced only when none of them shows it
+any more: if a scan reaches one of ten servers, the record stays active for the other nine.
+A file on a host that still holds the certificate is such a place too. If a later scan meets
+the old certificate again, for example on a forgotten server behind a load balancer, it is
+active again.
+
 The certificate inventory (F1) is live today. Drive it from the CLI:
 
 ```sh

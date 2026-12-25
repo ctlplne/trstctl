@@ -1531,6 +1531,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	)
 	addIncidentClosedPrivacyPolicies(policies)
 	addKeyVaultDisablePrivacyPolicies(policies)
+	addCertificatePresencePrivacyPolicies(policies)
 	addSlackAppPrivacyPolicies(policies)
 	current := agentHeartbeat
 	current.Rules = append(append([]events.PrivacyFieldRule{}, agentHeartbeat.Rules...), privacyRule("/executors/ssh_trust/enabled", opaque), privacyRule("/executors/ssh_trust/confirmed", opaque), privacyRule("/executors/ssh_trust/ca_fingerprint", opaque), privacyRule("/executors/ssh_trust/policy_digest", opaque), privacyRule("/executors/ssh_trust/issue_code", opaque))
@@ -2188,6 +2189,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	shapes[privacyEventPolicyKey{EventNotificationRetryRequested, 1}] = privacyPayloadShape[store.NotificationRetry]()
 	addIncidentClosedPrivacyShapes(shapes)
 	addKeyVaultDisablePrivacyShapes(shapes)
+	addCertificatePresencePrivacyShapes(shapes)
 	addSlackAppPrivacyShapes(shapes)
 	addCredentialActivityPrivacyShapes(shapes)
 	addInstallSetupPrivacyShapes(shapes)

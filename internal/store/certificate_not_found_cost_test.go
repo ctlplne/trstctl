@@ -63,7 +63,7 @@ func TestNotFoundCertificatesAreRetiredWithinTheBudgetForAWholeEstate(t *testing
 			t.Errorf("%d certificates are in use again, want none", len(presence.InUse))
 		}
 		retired = len(presence.NotFound)
-		return st.ApplyCertificatePresenceTx(ctx, tx, tenantA, presence.NotFound, presence.Replaced, presence.InUse)
+		return st.ApplyCertificatePresenceTx(ctx, tx, tenantA, presence.NotFound, presence.Replaced, presence.InUse, presence.ReplacedByScan, time.Now())
 	}); err != nil {
 		t.Fatal(err)
 	}
