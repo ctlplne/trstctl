@@ -125,6 +125,13 @@ func (a *agentService) recordKubernetesPosture(ctx context.Context, info mtls.Pe
 	if err := a.recordKubernetesPostureDeltas(ctx, info.TenantID, &recorded, time.Now().UTC()); err != nil {
 		return nil, status.Errorf(codes.Internal, "read recorded Kubernetes posture: %v", err)
 	}
+	// The last release reads a full report of what it knows. It goes without the digest,
+	// which the projection then takes from the report itself.
+	eventType, readable := projections.EventKubernetesControllerPostureObserved, recorded
+	readable.FullDigest = ""
+	if projections.LastReleaseReadsKubernetesPosture(readable) {
+		eventType, recorded = projections.EventKubernetesControllerPostureReported, readable
+	}
 	eventPayload, err := projections.MarshalKubernetesPostureReport(recorded)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid Kubernetes posture report: %v", err)
@@ -134,9 +141,8 @@ func (a *agentService) recordKubernetesPosture(ctx context.Context, info mtls.Pe
 	eventID := "k8s-posture-" + crypto.SHA256Hex([]byte(info.TenantID+"\x00"+report.AgentID+"\x00"+report.ReportID))
 	encoded, err := idem.DoBound(ctx, info.TenantID, key, binding, func(ctx context.Context) ([]byte, error) {
 		ev, err := a.log.Append(ctx, events.Event{
-			ID: eventID, Type: projections.EventKubernetesControllerPostureReported, TenantID: info.TenantID, Data: eventPayload,
-			SchemaVersion: projections.KubernetesPostureDeltaSchemaVersion,
-			Actor:         &events.Actor{Subject: "agent:" + info.CommonName, Roles: []string{"agent"}},
+			ID: eventID, Type: eventType, TenantID: info.TenantID, Data: eventPayload,
+			Actor: &events.Actor{Subject: "agent:" + info.CommonName, Roles: []string{"agent"}},
 		})
 		if err != nil {
 			return nil, err

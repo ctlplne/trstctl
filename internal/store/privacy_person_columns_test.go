@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -70,8 +71,10 @@ func TestErasureClearsSecretWritersAndDeclineReasons(t *testing.T) {
 	if erasure.Counts["person_columns"] != 3 {
 		t.Fatalf("the preview counts %v, want one live version, one deleted version and one reason under person_columns", erasure.Counts)
 	}
-	if err := store.ValidatePrivacyErasureCountsV3(erasure.Counts); err != nil {
-		t.Fatalf("the counts of the preview are not accepted in the event: %v", err)
+	var recorded projections.PrivacySubjectErased
+	recorded.SetCounts(erasure.Counts)
+	if err := store.ValidatePrivacyErasureCountsV3(recorded.Counts); err != nil || recorded.AllCounts()["person_columns"] != 3 {
+		t.Fatalf("the event does not take the counts of the preview: %v, %v", recorded.AllCounts(), err)
 	}
 	erasure.RequestedByRef = privacy.SubjectRef(tenantA, "privacy-operator")
 	erasure.Reason = "history erasure"

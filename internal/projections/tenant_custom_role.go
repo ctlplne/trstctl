@@ -28,6 +28,8 @@ type TenantCustomRoleUpserted struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Permissions []string `json:"permissions"`
+	// AddedPermissions are the granted permissions that the last release does not know.
+	AddedPermissions []string `json:"added_permissions,omitempty"`
 }
 
 // TenantCustomRoleDeleted deletes a custom role.
@@ -80,11 +82,12 @@ func ValidateTenantCustomRole(pl TenantCustomRoleUpserted) error {
 
 func (p *Projector) applyTenantCustomRoleTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
 	switch e.Type {
-	case EventTenantCustomRoleUpserted:
+	case EventTenantCustomRoleUpserted, EventTenantCustomRoleDefined:
 		var pl TenantCustomRoleUpserted
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
+		pl.Permissions = append(pl.Permissions, pl.AddedPermissions...)
 		if err := ValidateTenantCustomRole(pl); err != nil {
 			return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 		}

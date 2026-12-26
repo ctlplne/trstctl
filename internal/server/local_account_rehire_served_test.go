@@ -166,4 +166,9 @@ func TestServedFormerLocalAccountReturnsThroughANewInvitation(t *testing.T) {
 	if status, _, _ := invite("sso-person"); status != http.StatusConflict {
 		t.Fatalf("invitation for a member without a local passphrase=%d, want 409", status)
 	}
+	// The last release refuses a second invitation for a name, so only the first one takes
+	// the types that it applies.
+	const issued, accepted = "auth.local.member_invitation.issued v1", "auth.local.member_invitation.accepted v1"
+	wantInvitationRecords(t, c, tenant, "auth.local.administrator_invitation.issued v2",
+		"auth.local.administrator_invitation.accepted v2", issued, accepted, issued, accepted)
 }

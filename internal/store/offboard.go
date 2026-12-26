@@ -69,14 +69,18 @@ const liveTenantServiceSQL = `SELECT EXISTS (SELECT 1 FROM tenants WHERE tenant_
 			EXISTS (SELECT 1 FROM provider_tenants WHERE tenant_id=$1 AND status IS DISTINCT FROM 'active'),
 			` + providerSuspendCommandActiveSQL + `,
 			` + tenantOffboardReceiverExistsSQL + `,
-			EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`
+			COALESCE((SELECT first_failed_seq FROM projection_tenant_quarantines WHERE tenant_id=$1), 0),
+			COALESCE((SELECT reason_code FROM projection_tenant_quarantines WHERE tenant_id=$1), '')`
 
 type tenantServiceState struct {
-	registered, restricted, suspended, erasing, quarantined bool
+	registered, restricted, suspended, erasing bool
+	// stoppedAt is the record that stopped the organization, or zero.
+	stoppedAt     int64
+	stoppedReason string
 }
 
 func (t *tenantServiceState) scan(row pgx.Row) error {
-	if err := row.Scan(&t.registered, &t.restricted, &t.suspended, &t.erasing, &t.quarantined); err != nil {
+	if err := row.Scan(&t.registered, &t.restricted, &t.suspended, &t.erasing, &t.stoppedAt, &t.stoppedReason); err != nil {
 		return fmt.Errorf("store: inspect live tenant service: %w", err)
 	}
 	return nil
@@ -93,7 +97,7 @@ func (t *tenantServiceState) refusal() error {
 	// Each refusal reads as ErrServiceUnavailable, as it always did, so no caller's
 	// answer changes; the reason rides on it for the server.
 	switch {
-	case !t.registered:
+	case !t.registered && t.stoppedAt == 0:
 		return tenancy.Refused("the tenant is not registered")
 	case t.restricted:
 		return tenancy.Refused("the tenant's provider record is not active")
@@ -101,8 +105,8 @@ func (t *tenantServiceState) refusal() error {
 		return tenancy.Refused("a provider suspension is pending or in force")
 	case t.erasing:
 		return tenancy.Refused("the tenant's erasure is pending")
-	case t.quarantined:
-		return tenancy.Refused("the tenant's projection is quarantined")
+	case t.stoppedAt > 0:
+		return stoppedRefusal(uint64(t.stoppedAt), t.stoppedReason) // #nosec G115 -- positive (CWE-190)
 	}
 	return nil
 }

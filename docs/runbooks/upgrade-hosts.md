@@ -117,6 +117,9 @@ issuance waits for the signer.
 
 1. Stop the replicas, one at a time, and start them with the old programs. Do the signer last, as above.
 2. When the preflight said `redeploy_previous_binary`, that is all. The old replicas log that the schema is newer than they are, and run.
+   If an organization is refused because it is stopped (0.7.5 says `tenant service is suspended or offboarded`), the old programs met a
+   record that they cannot read: start the new programs again, which serve it again while they start. During a rolling upgrade the same
+   can happen while one old replica still reads; finish the upgrade. See [a historical event cannot be projected](poisoned-event-quarantine.md).
 3. When it said `restore_backup` and a destructive migration ran, stop every replica, and restore the backup of step 6 with the old program, as in
    [One signer beside several replicas](../disaster-recovery.md#restore-everything-onto-new-hosts). Then read
    [After a restore](../disaster-recovery.md#after-a-restore): everything after that backup is undone.

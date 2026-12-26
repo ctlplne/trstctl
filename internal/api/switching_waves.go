@@ -889,10 +889,7 @@ func (a *API) undoSwitchingWave(ctx context.Context, tenantID, waveID string, re
 		return 0, nil, errStatus(http.StatusConflict, fmt.Sprintf(
 			"a renewal of identity %s started while the wave was rolling back; its renewals are paused now, so retry the rollback once it settles", busy[0]))
 	}
-	rolled := projections.SwitchingWaveRolledBackWithCount{
-		SwitchingWaveRolledBack: projections.SwitchingWaveRolledBack{WaveID: waveID, Reason: req.Reason, RolledBackBy: principal.Subject},
-		Withdrawn:               withdrawn,
-	}
+	rolled := projections.SwitchingWaveRolledBack{WaveID: waveID, Reason: req.Reason, RolledBackBy: principal.Subject, Withdrawn: &withdrawn}
 	if err := a.orch.RecordSwitchingWaveRolledBack(ctx, tenantID, rolled); err != nil {
 		return 0, nil, err
 	}

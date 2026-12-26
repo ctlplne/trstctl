@@ -76,26 +76,26 @@ func TestSignedCAEventIsCheckedAgainstItsCertificate(t *testing.T) {
 	}
 }
 
-func TestSignedCAEventWritesInventoryOnlyInVersionTwo(t *testing.T) {
+func TestSignedCAEventWritesInventoryOnlyWithItsCertificate(t *testing.T) {
 	payload, err := json.Marshal(signedCAFixture(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	v2 := events.Event{Type: EventCAIntermediateCSRIssued, TenantID: signedCATestTenant, SchemaVersion: CAIntermediateSignedSchemaVersion, Data: payload}
-	material, recording, err := CertificateRecordingMaterial(v2)
+	kept := events.Event{Type: EventCAIntermediateCSRIssued, TenantID: signedCATestTenant, SchemaVersion: 1, Data: payload}
+	material, recording, err := CertificateRecordingMaterial(kept)
 	if err != nil || !recording || material.Source != "ca-signed" || len(material.CertificateDER) == 0 {
-		t.Fatalf("version 2 recording material = %+v %v %v", material, recording, err)
+		t.Fatalf("recording material of a signing with its certificate = %+v %v %v", material, recording, err)
 	}
-	if ordered, err := CertificateMetadataEvent(v2); err != nil || !ordered {
-		t.Fatalf("version 2 is not ordered with the certificate metadata: %v %v", ordered, err)
+	if ordered, err := CertificateMetadataEvent(kept); err != nil || !ordered {
+		t.Fatalf("a signing with its certificate is not ordered with the certificate metadata: %v %v", ordered, err)
 	}
-	v1 := events.Event{Type: EventCAIntermediateCSRIssued, TenantID: signedCATestTenant, SchemaVersion: 1,
+	older := events.Event{Type: EventCAIntermediateCSRIssued, TenantID: signedCATestTenant, SchemaVersion: 1,
 		Data: []byte(`{"ca_id":"b2ad98c3-cb5f-4b7f-a86b-b747c9fb16b2","serial":"12","subject":"CN=old","ceremony_id":"c","csr_sha256":"d"}`)}
-	if _, recording, err := CertificateRecordingMaterial(v1); err != nil || recording {
-		t.Fatalf("version 1 recorded a certificate it never kept: %v %v", recording, err)
+	if _, recording, err := CertificateRecordingMaterial(older); err != nil || recording {
+		t.Fatalf("an older signing recorded a certificate it never kept: %v %v", recording, err)
 	}
-	if ordered, err := CertificateMetadataEvent(v1); err != nil || ordered {
-		t.Fatalf("version 1 is ordered with the certificate metadata: %v %v", ordered, err)
+	if ordered, err := CertificateMetadataEvent(older); err != nil || ordered {
+		t.Fatalf("an older signing is ordered with the certificate metadata: %v %v", ordered, err)
 	}
 }
 
@@ -110,30 +110,25 @@ func TestSignedCAEventHasAClosedPublicSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	event := events.Event{ID: "signed-ca-v2", TenantID: signedCATestTenant, Type: EventCAIntermediateCSRIssued,
-		SchemaVersion: CAIntermediateSignedSchemaVersion, Data: payload}
+	event := events.Event{ID: "signed-ca", TenantID: signedCATestTenant, Type: EventCAIntermediateCSRIssued,
+		SchemaVersion: 1, Data: payload}
 	if _, err := log.Append(t.Context(), event); err != nil {
-		t.Fatalf("the declared version 2 payload was refused: %v", err)
+		t.Fatalf("the declared payload was refused: %v", err)
 	}
 	var wider map[string]any
 	if err := json.Unmarshal(payload, &wider); err != nil {
 		t.Fatal(err)
 	}
 	wider["private_key"] = "must never enter the log"
-	event.ID = "signed-ca-v2-wider"
+	event.ID = "signed-ca-wider"
 	if event.Data, err = json.Marshal(wider); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := log.Append(t.Context(), event); err == nil {
-		t.Error("version 2 accepted an undeclared field")
+		t.Error("the record accepted an undeclared field")
 	}
-	// Version 1 stays what it was: the certificate is not a field of it.
-	event.ID, event.SchemaVersion, event.Data = "signed-ca-v1-wider", 1, payload
-	if _, err := log.Append(t.Context(), event); err == nil {
-		t.Error("version 1 accepted the certificate")
-	}
-	event.ID, event.Data = "signed-ca-v1", []byte(`{"ca_id":"b2ad98c3-cb5f-4b7f-a86b-b747c9fb16b2","serial":"12","subject":"CN=old","ceremony_id":"c","csr_sha256":"d"}`)
+	event.ID, event.Data = "signed-ca-older", []byte(`{"ca_id":"b2ad98c3-cb5f-4b7f-a86b-b747c9fb16b2","serial":"12","subject":"CN=old","ceremony_id":"c","csr_sha256":"d"}`)
 	if _, err := log.Append(t.Context(), event); err != nil {
-		t.Errorf("version 1 was refused: %v", err)
+		t.Errorf("the older shape was refused: %v", err)
 	}
 }

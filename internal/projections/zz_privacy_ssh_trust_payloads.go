@@ -59,4 +59,5 @@ type agentExecutorCensusBeforeSSHTrust struct {
 	PendingReportError string `json:"pending_report_error,omitempty"`
 	// RelayCABundle: the --relay-ca-bundle in force on the relay (A86).
 	RelayCABundle *AgentRelayCABundle `json:"relay_ca_bundle,omitempty"`
+	HostRoots     []string            `json:"host_roots,omitempty"`
 }

@@ -23,14 +23,15 @@ func (p AWSHoneyPlan) Created(leaseID, keyID string) AWSHoneyTokenCreated {
 	}
 }
 
-// ValidateAWSHoneyPlan keeps the versioned contract closed during both live
-// admission and recovery. Older leases never carried placement data.
+// ValidateAWSHoneyPlan keeps the contract closed during both live admission and
+// recovery. The placement is an optional field of the version that the last release
+// reads: it has no provider of this name, so it never creates the credential.
 func (p DynamicSecretLeasePending) ValidateAWSHoneyPlan(version int) error {
 	plan := p.AWSHoney
-	if version < DynamicSecretAWSHoneyPendingSchemaVersion && plan == nil {
+	if plan == nil {
 		return nil
 	}
-	if version != DynamicSecretAWSHoneyPendingSchemaVersion || plan == nil || plan.AccountConfigID == "" || p.Provider != "honey.aws."+plan.AccountConfigID || p.Role != "decoy" || p.RequestBinding == "" || len(p.SealedPreparation) > 0 ||
+	if version != DynamicSecretEventSchemaVersion || plan.AccountConfigID == "" || p.Provider != "honey.aws."+plan.AccountConfigID || p.Role != "decoy" || p.RequestBinding == "" || len(p.SealedPreparation) > 0 ||
 		plan.Name == "" || plan.Placement == "" || plan.AccountID == "" || len(plan.Regions) == 0 || plan.PollIntervalSeconds < 60 {
 		return errors.New("projections: invalid AWS decoy issuance plan")
 	}

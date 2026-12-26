@@ -60,13 +60,15 @@ func (o *Orchestrator) RecordEnrollmentDiagnosis(ctx context.Context, tenantID s
 		identity = append(identity, string(diagnostic.Cause))
 	}
 	diagnosticID := "diagnostic:" + crypto.SHA256Hex([]byte(strings.Join(identity, "\x00")))
-	payload, err := json.Marshal(projections.EnrollmentDiagnosticObserved{
+	observed := projections.EnrollmentDiagnosticObserved{
 		DiagnosticID: diagnosticID, Protocol: string(diagnostic.Protocol), Step: string(diagnostic.Step), Cause: string(diagnostic.Cause),
 		Summary: diagnostic.Summary, Remediation: diagnostic.Remediation,
 		OperationRef: diagnostic.OperationRef, IdentityRef: diagnostic.IdentityRef, EndpointRef: diagnostic.EndpointRef,
 		VerificationKind: string(diagnostic.VerificationKind), VerificationAddress: diagnostic.VerificationAddress,
 		VerificationServerName: diagnostic.VerificationServerName,
-	})
+	}
+	observed.RecordCause()
+	payload, err := json.Marshal(observed)
 	if err != nil {
 		return err
 	}

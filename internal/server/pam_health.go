@@ -363,9 +363,10 @@ func (s *pamService) signIn(ctx context.Context, a pamHealthAccount, judged *[32
 }
 
 func (s *pamService) recordHealth(ctx context.Context, a pamHealthAccount, status string, attempts int) error {
+	recorded, refined := projections.RecordedPAMAccountHealth(status)
 	return s.appendProject(ctx, a.tenantID, projections.EventPAMAccountHealthChecked, projections.PAMAccountHealthChecked{
-		TargetType: a.targetType, TargetID: a.targetID, ProviderID: a.providerID, Status: status, Attempts: attempts,
-		CheckedAt: s.clock().UTC(),
+		TargetType: a.targetType, TargetID: a.targetID, ProviderID: a.providerID, Status: recorded, RefinedStatus: refined,
+		Attempts: attempts, CheckedAt: s.clock().UTC(),
 	})
 }
 

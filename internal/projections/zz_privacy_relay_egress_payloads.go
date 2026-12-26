@@ -30,4 +30,5 @@ type agentExecutorCensusBeforeRelayEgress struct {
 	HostProfileError   string                     `json:"host_profile_error,omitempty"`
 	PendingReportError string                     `json:"pending_report_error,omitempty"`
 	RelayCABundle      *AgentRelayCABundle        `json:"relay_ca_bundle,omitempty"`
+	HostRoots          []string                   `json:"host_roots,omitempty"`
 }

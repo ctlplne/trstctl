@@ -7,6 +7,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/StatePrimitives";
 import { bootstrapApi } from "@/lib/bootstrapApi";
+import { organizationStoppedDetail } from "@/auth/organizationStopped";
 import { translateNow } from "@/i18n/I18nProvider";
 import { returnPath } from "./returnPath";
 
@@ -55,7 +56,8 @@ function LDAPPasswordChangeForm({ username, required, onDone }: { username?: str
         return;
       }
       setSubmitError(
-        translateNow(response.status === 401 ? "auth.ldap.rejected" : response.status === 429 ? "auth.ldap.rateLimited" : "auth.ldap.unavailable"),
+        (await organizationStoppedDetail(response)) ??
+          translateNow(response.status === 401 ? "auth.ldap.rejected" : response.status === 429 ? "auth.ldap.rateLimited" : "auth.ldap.unavailable"),
       );
     } catch {
       setSubmitError(translateNow("auth.ldap.unavailable"));
@@ -152,15 +154,16 @@ export default function LDAPLoginForm({
           }
         }
         setSubmitError(
-          translateNow(
-            response.status === 401
-              ? "auth.ldap.rejected"
-              : response.status === 403
-                ? "auth.login.tenantAccessBody"
-                : response.status === 429
-                  ? "auth.ldap.rateLimited"
-                  : "auth.ldap.unavailable",
-          ),
+          (await organizationStoppedDetail(response)) ??
+            translateNow(
+              response.status === 401
+                ? "auth.ldap.rejected"
+                : response.status === 403
+                  ? "auth.login.tenantAccessBody"
+                  : response.status === 429
+                    ? "auth.ldap.rateLimited"
+                    : "auth.ldap.unavailable",
+            ),
         );
         return;
       }

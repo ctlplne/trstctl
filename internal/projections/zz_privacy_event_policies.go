@@ -377,6 +377,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/subject_ref", opaque), privacyRule("/requested_by_ref", opaque),
 		privacyRule("/reason", clear), privacyRule("/selectors", opaque),
 		privacyRule("/counts", opaque), privacyRule("/recovery_fences", opaque),
+		privacyRule("/person_column_rows", opaque),
 	)
 	certificateRevoked := privacyRules(
 		privacyRule("/fingerprint", opaque), privacyRule("/ca_id", opaque),
@@ -475,12 +476,6 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/approval/target_version", opaque), privacyRule("/approval/required_approvals", opaque),
 		privacyRule("/approval/reason", opaque), privacyRule("/approval/evidence_refs", opaque),
 		privacyRule("/approval/issuance", opaque),
-	)
-	caIntermediateSigned := privacyRules(
-		privacyRule("/id", opaque), privacyRule("/ca_id", opaque), privacyRule("/serial", opaque),
-		privacyRule("/subject", token), privacyRule("/ceremony_id", opaque), privacyRule("/csr_sha256", opaque),
-		privacyRule("/fingerprint", opaque), privacyRule("/certificate_der", opaque),
-		privacyRule("/standing_approval_id", opaque),
 	)
 	issuanceRequestOpened := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/subject", token),
@@ -668,6 +663,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/executors/host_tls_probe", opaque),
 		privacyRule("/executors/host_profile_error", opaque),
 		privacyRule("/executors/pending_report_error", opaque),
+		privacyRule("/executors/host_roots/*", opaque),
 		privacyRule("/executors/relay_ca_bundle/sha256", opaque),
 		privacyRule("/executors/relay_ca_bundle/loaded_at", opaque),
 		privacyRule("/executors/relay_ca_bundle/error", opaque),
@@ -1207,6 +1203,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventPAMAccountHealthChecked, 1}: privacyRules(
 			privacyRule("/target_type", opaque), privacyRule("/target_id", opaque), privacyRule("/provider_id", opaque),
 			privacyRule("/status", opaque), privacyRule("/attempts", opaque), privacyRule("/checked_at", opaque),
+			privacyRule("/refined_status", opaque),
 		),
 		{EventPAMTemplateSaved, 1}:                                 pamTemplateSaved,
 		{EventPAMCommandBlocked, 1}:                                pamCommandDecisionPrivacy(),
@@ -1468,7 +1465,6 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventCertificateRecorded, 1}:                                                        retiringCertificate,
 		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}:                          managedLeafV3,
 		{EventCAEndEntityIssued, CAEndEntityApprovedInventorySchemaVersion}:                  managedLeafV4,
-		{EventCAIntermediateCSRIssued, CAIntermediateSignedSchemaVersion}:                    caIntermediateSigned,
 		{EventCertificateRecorded, CertificateApprovalEventSchemaVersion}:                    approvedCertificate,
 		{EventCertificateRecorded, CertificateValidityEventSchemaVersion}:                    anchoredCertificate,
 		{EventCertificateRecorded, CertificateObservationEventSchemaVersion}:                 observedCertificate,
@@ -1570,9 +1566,6 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	relayEgress := current
 	relayEgress.Rules = append(append([]events.PrivacyFieldRule{}, current.Rules...), privacyRule("/executors/relay_egress/restricted", opaque), privacyRule("/executors/relay_egress/allow/*", opaque), privacyRule("/executors/relay_egress/truncated", opaque))
 	policies[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = relayEgress
-	hostRoots := relayEgress
-	hostRoots.Rules = append(append([]events.PrivacyFieldRule{}, relayEgress.Rules...), privacyRule("/executors/host_roots/*", opaque))
-	policies[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatHostRootsSchemaVersion}] = hostRoots
 	copyOutboxRefPolicies(policies)
 	copyCertificateAgentCSRPolicies(policies)
 	copyCertificateReprotectionCutoverPolicies(policies)
@@ -1769,6 +1762,7 @@ type privacySubjectErasedV3 struct {
 	Counts                map[string]int                                   `json:"counts,omitempty"`
 	RecoveryFences        []store.PrivacyRecoveryFenceDisposition          `json:"recovery_fences"`
 	SchedulerDispositions []store.SecretRotationSchedulePrivacyDisposition `json:"scheduler_dispositions"`
+	PersonColumnRows      *int                                             `json:"person_column_rows,omitempty"`
 }
 
 type privacyIdentityTransitionV1 struct {
@@ -2169,7 +2163,6 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventCertificateRecorded, 1}:                                                        privacyPayloadShape[privacyCertificateRecordedV1](),
 		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}:                          privacyPayloadShape[privacyHierarchyInventoriedLeafV3](),
 		{EventCAEndEntityIssued, CAEndEntityApprovedInventorySchemaVersion}:                  privacyPayloadShape[privacyHierarchyInventoriedLeafV4](),
-		{EventCAIntermediateCSRIssued, CAIntermediateSignedSchemaVersion}:                    privacyPayloadShape[CAIntermediateSigned](),
 		{EventCertificateRecorded, CertificateApprovalEventSchemaVersion}:                    privacyPayloadShape[privacyCertificateRecordedV3](),
 		{EventCertificateRecorded, CertificateValidityEventSchemaVersion}:                    privacyPayloadShape[privacyCertificateRecordedV4](),
 		{EventCertificateRecorded, CertificateObservationEventSchemaVersion}:                 privacyPayloadShape[privacyCertificateObservedV5](),
@@ -2242,8 +2235,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	shapes[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyPayloadShape[store.ApplicationRecheck]()
 	shapes[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyPayloadShape[ApplicationBackendsReviewed]()
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatSSHTrustSchemaVersion}] = privacyPayloadShape[agentHeartbeatBeforeRelayEgress]()
-	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[agentHeartbeatBeforeHostRoots]()
-	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatHostRootsSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()
+	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()
 	copyOutboxRefPolicies(shapes)
 	copyCertificateAgentCSRPolicies(shapes)
 	copyCertificateReprotectionCutoverPolicies(shapes)
@@ -2402,16 +2394,16 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 			privacyPayloadShape[privacyBreakglassIssuedOffline](),
 			privacyPayloadShape[privacyBreakglassIssuedOnline](),
 		),
-		{EventBreakglassIssued, BreakglassReconcileEventSchemaVersion}:                  privacyPayloadShape[privacyBreakglassIssuedReconciledV2](),
-		{EventBreakglassIssued, BreakglassOfflineEvidenceEventSchemaVersion}:            privacyPayloadShape[privacyBreakglassIssuedReconciledV3](),
-		{EventBreakglassCARotated, 1}:                                                   privacyPayloadShape[privacyBreakglassCARotated](),
-		{EventBreakglassCACrossSigned, 1}:                                               privacyPayloadShape[privacyBreakglassCACrossSigned](),
-		{EventCRLPublished, 1}:                                                          privacyPayloadShape[privacyLegacyCRLPublishedV1](),
-		{EventCRLPublished, 2}:                                                          privacyPayloadShape[privacyLegacyCRLPublishedV2](),
-		{EventCRLPublished, CRLPublishedEventSchemaVersion}:                             privacyPayloadShape[CRLPublished](),
-		{EventOCSPResponderRotated, 1}:                                                  privacyPayloadShape[OCSPResponderRotated](),
-		{EventKubernetesControllerPostureReported, 1}:                                   privacyPayloadShape[KubernetesControllerPostureReported](),
-		{EventKubernetesControllerPostureReported, KubernetesPostureDeltaSchemaVersion}: privacyPayloadShape[KubernetesControllerPostureReported](),
+		{EventBreakglassIssued, BreakglassReconcileEventSchemaVersion}:       privacyPayloadShape[privacyBreakglassIssuedReconciledV2](),
+		{EventBreakglassIssued, BreakglassOfflineEvidenceEventSchemaVersion}: privacyPayloadShape[privacyBreakglassIssuedReconciledV3](),
+		{EventBreakglassCARotated, 1}:                                        privacyPayloadShape[privacyBreakglassCARotated](),
+		{EventBreakglassCACrossSigned, 1}:                                    privacyPayloadShape[privacyBreakglassCACrossSigned](),
+		{EventCRLPublished, 1}:                                               privacyPayloadShape[privacyLegacyCRLPublishedV1](),
+		{EventCRLPublished, 2}:                                               privacyPayloadShape[privacyLegacyCRLPublishedV2](),
+		{EventCRLPublished, CRLPublishedEventSchemaVersion}:                  privacyPayloadShape[CRLPublished](),
+		{EventOCSPResponderRotated, 1}:                                       privacyPayloadShape[OCSPResponderRotated](),
+		{EventKubernetesControllerPostureReported, 1}:                        privacyPayloadShape[KubernetesControllerPostureReported](),
+		{EventKubernetesControllerPostureObserved, 1}:                        privacyPayloadShape[KubernetesControllerPostureReported](),
 
 		{EventKubernetesTrustRolloutStarted, 1}:                                    privacyPayloadShape[KubernetesTrustRolloutStarted](),
 		{EventKubernetesTrustRolloutStarted, 2}:                                    privacyPayloadShape[KubernetesTrustRolloutStarted](),
@@ -2584,7 +2576,6 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 	shapes[privacyEventPolicyKey{EventSecretRotationSchedulePaused, SecretRotationScheduleControlViewSchemaVersion}] = privacyPayloadShape[SecretRotationScheduleControlledV2]()
 	shapes[privacyEventPolicyKey{EventSecretRotationScheduleResumed, SecretRotationScheduleControlViewSchemaVersion}] = privacyPayloadShape[SecretRotationScheduleControlledV2]()
 	shapes[privacyEventPolicyKey{EventSecretRotationScheduleRetired, SecretRotationScheduleControlViewSchemaVersion}] = privacyPayloadShape[SecretRotationScheduleControlledV2]()
-	shapes[privacyEventPolicyKey{EventDynamicSecretLeasePending, DynamicSecretAWSHoneyPendingSchemaVersion}] = privacyPayloadShape[privacyDynamicSecretLeasePendingV3]()
 	shapes[privacyEventPolicyKey{EventDynamicSecretLeaseIssued, DynamicSecretHostedIssuedSchemaVersion}] = privacyPayloadShape[privacyDynamicSecretLeaseIssuedV3]()
 	shapes[privacyEventPolicyKey{EventDynamicSecretLeaseRevocationRequested, DynamicSecretRevocationReferenceSchemaVersion}] = privacyPayloadShape[DynamicSecretLeaseRevocationRequestedV3]()
 	shapes[privacyEventPolicyKey{EventDynamicSecretLeaseRevocationRetryRequested, DynamicSecretRevocationReferenceSchemaVersion}] = privacyPayloadShape[DynamicSecretLeaseRevocationRetryRequestedV3]()

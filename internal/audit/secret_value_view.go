@@ -14,9 +14,9 @@ import (
 // including records written before keyed evidence was available.
 func withoutSecretValueDigest(eventType string, data []byte) ([]byte, error) {
 	switch eventType {
-	case "auth.local.administrator_invitation.issued":
+	case "auth.local.administrator_invitation.issued", "auth.local.member_invitation.issued":
 		return withoutLocalCredentialMaterial(data, "code_hash", "command_digest")
-	case "auth.local.administrator_invitation.accepted":
+	case "auth.local.administrator_invitation.accepted", "auth.local.member_invitation.accepted":
 		return withoutLocalCredentialMaterial(data, "sealed_hash", "acceptance_digest")
 	case localCredentialSetEvent:
 		return withoutLocalCredentialMaterial(data, "hash", "sealed_hash")

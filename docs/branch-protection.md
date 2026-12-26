@@ -230,6 +230,16 @@ A signing failure therefore never leaves an unsigned `latest`.
 
 To cut a version, create and push one new `vX.Y.Z` Git tag on the green main commit. GitHub starts the Release workflow automatically. Leave publication to the workflow. Clicking **Publish release** yourself exposes the page immediately, even if the build is still running. Each standalone runner builds all four executables, extracts them, and runs their version checks. The final job checks the uploaded archive, component inventory, and checksum files for every supported platform before making the draft public.
 
+After the release is public, and only then, write down the event types and versions that it
+reads, and commit the list:
+
+```sh
+go test ./internal/projections -run SinceTheLastRelease\|OfTheLastRelease -update-released-versions
+```
+
+The test keeps every later change readable by that release, so that going back to it never
+stops an organization. Do not run the command to make a failing test pass.
+
 To retry, fix the cause and use **Re-run failed jobs** on the same workflow
 run. If the release is already public, this checks the original release ID,
 tag and saved inventory without editing the release. Avoid re-running all

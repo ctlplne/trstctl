@@ -197,7 +197,7 @@ func (s *Server) certificateRevocationAuthority(ctx context.Context, certificate
 // must be a CA certificate, and the CA must still answer for it: the same checks as for a leaf
 // of that CA, with the CA flag required where a leaf must not have it.
 func (s *Server) signedIntermediateRevocationAuthority(ctx context.Context, certificate store.Certificate, event events.Event) (string, error) {
-	if event.TenantID != certificate.TenantID || event.SchemaVersion != caevent.CAIntermediateSignedSchemaVersion {
+	if event.TenantID != certificate.TenantID || !caevent.SignedIntermediateKeepsCertificate(event.Data) {
 		return "", orchestrator.ErrCertificateRevocationUnsupported
 	}
 	var origin projections.CAIntermediateSigned

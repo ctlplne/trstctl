@@ -55,15 +55,9 @@ type SwitchingWaveRolledBack struct {
 	WaveID       string `json:"wave_id"`
 	Reason       string `json:"reason"`
 	RolledBackBy string `json:"rolled_back_by"`
-}
-
-// SwitchingWaveWithdrawalVersion adds evidence for the completed rollback.
-// Keep historical events distinct from a measured zero.
-const SwitchingWaveWithdrawalVersion = 2
-
-type SwitchingWaveRolledBackWithCount struct {
-	SwitchingWaveRolledBack
-	Withdrawn int `json:"withdrawn"`
+	// Withdrawn counts the renewal jobs that the rollback took back. It is absent from a
+	// record that did not measure it, which is not the same as none.
+	Withdrawn *int `json:"withdrawn,omitempty"`
 }
 
 func init() {
@@ -72,7 +66,6 @@ func init() {
 	}
 	knownSchemaVersions[EventSwitchingWaveCutOver][SwitchingWaveAuthorityVersion] = true
 	knownSchemaVersions[EventSwitchingWaveCutOver][SwitchingWaveReviewVersion] = true
-	knownSchemaVersions[EventSwitchingWaveRolledBack][SwitchingWaveWithdrawalVersion] = true
 }
 
 func (p *Projector) applySwitchingWaveTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
@@ -107,19 +100,12 @@ func (p *Projector) applySwitchingWaveTx(ctx context.Context, tx pgx.Tx, e event
 		}
 		return true, p.store.ApplySwitchingWaveCompletedTx(ctx, tx, e.TenantID, d.WaveID, e.Time, e.Sequence)
 	case EventSwitchingWaveRolledBack:
-		var d struct {
-			SwitchingWaveRolledBack
-			Withdrawn *int `json:"withdrawn"`
-		}
+		var d SwitchingWaveRolledBack
 		if err := json.Unmarshal(e.Data, &d); err != nil {
 			return true, fmt.Errorf("projections: decode %s: %w", e.Type, err)
 		}
-		if e.SchemaVersion == SwitchingWaveWithdrawalVersion {
-			if d.Withdrawn == nil || *d.Withdrawn < 0 {
-				return true, fmt.Errorf("projections: %s requires a non-negative withdrawal count", e.Type)
-			}
-		} else if d.Withdrawn != nil {
-			return true, fmt.Errorf("projections: withdrawal evidence requires version %d", SwitchingWaveWithdrawalVersion)
+		if d.Withdrawn != nil && *d.Withdrawn < 0 {
+			return true, fmt.Errorf("projections: %s cannot count a negative number of withdrawals", e.Type)
 		}
 		return true, p.store.ApplySwitchingWaveRolledBackTx(ctx, tx, e.TenantID, d.WaveID, d.RolledBackBy, d.Reason, d.Withdrawn, e.Time, e.Sequence)
 	}
@@ -159,9 +145,8 @@ func addSwitchingWavePrivacyPolicies(policies map[privacyEventPolicyKey]events.P
 		privacyRule("/reviewed_assignments/*/profile_name", text))...)
 	policies[privacyEventPolicyKey{EventSwitchingWaveCompleted, 1}] = privacyRules(privacyRule("/wave_id", opaque))
 	policies[privacyEventPolicyKey{EventSwitchingWaveRolledBack, 1}] = privacyRules(
-		privacyRule("/wave_id", opaque), privacyRule("/reason", text), privacyRule("/rolled_back_by", exact))
-	rollback := slices.Clone(policies[privacyEventPolicyKey{EventSwitchingWaveRolledBack, 1}].Rules)
-	policies[privacyEventPolicyKey{EventSwitchingWaveRolledBack, SwitchingWaveWithdrawalVersion}] = privacyRules(append(rollback, privacyRule("/withdrawn", opaque))...)
+		privacyRule("/wave_id", opaque), privacyRule("/reason", text), privacyRule("/rolled_back_by", exact),
+		privacyRule("/withdrawn", opaque))
 }
 
 func addSwitchingWavePrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
@@ -170,5 +155,4 @@ func addSwitchingWavePrivacyShapes(shapes map[privacyEventPolicyKey]events.Priva
 	shapes[privacyEventPolicyKey{EventSwitchingWaveCutOver, SwitchingWaveReviewVersion}] = privacyPayloadShape[SwitchingWaveCutOverWithReview]()
 	shapes[privacyEventPolicyKey{EventSwitchingWaveCompleted, 1}] = privacyPayloadShape[SwitchingWaveCompleted]()
 	shapes[privacyEventPolicyKey{EventSwitchingWaveRolledBack, 1}] = privacyPayloadShape[SwitchingWaveRolledBack]()
-	shapes[privacyEventPolicyKey{EventSwitchingWaveRolledBack, SwitchingWaveWithdrawalVersion}] = privacyPayloadShape[SwitchingWaveRolledBackWithCount]()
 }

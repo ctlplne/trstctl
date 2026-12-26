@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -380,7 +381,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, healthProbe(cfg)
 	}
 	if flags.readyCheck {
-		return true, readyProbe(cfg)
+		return true, readyProbe(cfg, stdout)
 	}
 	if done, err := runObjectStoreBackupCommand(ctx, cfg, flags, stdout); done {
 		return true, err
@@ -792,21 +793,50 @@ func healthProbe(cfg *config.Config) error {
 // readyProbe makes a GET to the local control plane's /readyz and returns nil only
 // on a 2xx. It is what Kubernetes readiness execs so dependency outages remove the
 // pod from rotation without killing the process.
-func readyProbe(cfg *config.Config) error {
-	return controlPlaneProbe(cfg, readyProbePath, "readiness check")
+func readyProbe(cfg *config.Config, stdout io.Writer) error {
+	var answer readyAnswer
+	if err := controlPlaneProbe(cfg, readyProbePath, "readiness check", &answer); err != nil {
+		return err
+	}
+	return answer.report(stdout)
+}
+
+// readyAnswer is what /readyz says about stopped organizations.
+type readyAnswer struct {
+	Stopped    int  `json:"stopped_organizations"`
+	Newer      int  `json:"stopped_by_newer_version"`
+	NoneServed bool `json:"no_organization_served"`
+}
+
+// report prints why organizations are stopped, and fails when none can be served.
+func (a readyAnswer) report(stdout io.Writer) error {
+	if a.Stopped == 0 {
+		return nil
+	}
+	reason := fmt.Sprintf("%d organization(s) stopped: a record of their history cannot be applied", a.Stopped)
+	if a.Newer > 0 {
+		reason += fmt.Sprintf("; %d stopped at a record of a newer version of trstctl, so start the newer version again", a.Newer)
+	} else {
+		reason += "; follow docs/runbooks/poisoned-event-quarantine.md"
+	}
+	if a.NoneServed {
+		return fmt.Errorf("readiness check: no organization can be served. %s", reason)
+	}
+	_, err := fmt.Fprintln(stdout, reason)
+	return err
 }
 
 // controlPlaneProbe matches the server's transport: HTTPS for the TLS modes, over
 // a loopback probe client pinned to the certificate the listener serves (internal
 // mode's published trust file, or file mode's certificate file), and plaintext
 // only when TLS is explicitly disabled.
-func controlPlaneProbe(cfg *config.Config, path, label string) error {
+func controlPlaneProbe(cfg *config.Config, path, label string, answer ...any) error {
 	host := cfg.Server.Addr
 	if strings.HasPrefix(host, ":") {
 		host = "127.0.0.1" + host
 	}
 	if cfg.Server.TLS.Mode == config.TLSDisabled {
-		return probeURL(netsec.InsecureLoopbackClient(3*time.Second), "http://"+host+path, label)
+		return probeURL(netsec.InsecureLoopbackClient(3*time.Second), "http://"+host+path, label, answer...)
 	}
 	servedFile := cfg.Server.TLS.CertFile
 	if cfg.Server.TLS.Mode == config.TLSInternal {
@@ -820,10 +850,11 @@ func controlPlaneProbe(cfg *config.Config, path, label string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
-	return probeURL(client, "https://"+host+path, label)
+	return probeURL(client, "https://"+host+path, label, answer...)
 }
 
-func probeURL(client *http.Client, url, label string) error {
+// probeURL fails on a status outside 2xx, and reads a successful answer into answer.
+func probeURL(client *http.Client, url, label string, answer ...any) error {
 	resp, err := client.Get(url)
 	if err != nil {
 		return fmt.Errorf("%s: %w", label, err)
@@ -831,6 +862,11 @@ func probeURL(client *http.Client, url, label string) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s: status %d", label, resp.StatusCode)
+	}
+	for _, into := range answer {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(into); err != nil {
+			return fmt.Errorf("%s: read the answer: %w", label, err)
+		}
 	}
 	return nil
 }

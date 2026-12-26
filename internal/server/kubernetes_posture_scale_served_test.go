@@ -202,7 +202,7 @@ func TestServedKubernetesPostureOfALargeClusterCostsLittle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ev, err := h.log.Append(ctx, events.Event{Type: projections.EventKubernetesControllerPostureReported, TenantID: h.tenant, Data: payload})
+		ev, err := h.log.Append(ctx, events.Event{Type: projections.EventKubernetesControllerPostureObserved, TenantID: h.tenant, Data: payload})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -430,11 +430,12 @@ func (l *StoreDeliveryReceiptLedger) RecordNotificationDelivery(ctx context.Cont
 	if l.log == nil || l.projector == nil {
 		return fmt.Errorf("notify: delivery receipt ledger requires event log and projector")
 	}
+	routing, refinedRouting := projections.RecordedRoutingSource(rec.RoutingSource)
 	payload, err := json.Marshal(projections.NotificationDeliveryRecorded{
 		ID: rec.ID, Destination: rec.Destination,
 		NotificationKeyDigest: rec.NotificationKeyDigest, PayloadDigest: rec.PayloadDigest,
 		Channel: rec.Channel, OutboxRef: projections.EventOutboxRefOf(rec.TenantID, rec.OutboxID), Attempts: rec.Attempts,
-		DeliveredAt: rec.DeliveredAt, RoutingSource: rec.RoutingSource,
+		DeliveredAt: rec.DeliveredAt, RoutingSource: routing, RefinedRoutingSource: refinedRouting,
 		RoutingPolicyID: rec.RoutingPolicyID, RoutingPolicyScope: rec.RoutingPolicyScope,
 		RoutingPolicyDigest: rec.RoutingPolicyDigest,
 	})

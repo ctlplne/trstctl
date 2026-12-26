@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -135,7 +136,7 @@ func (h *caHierarchyService) signedBeforeCertificatesWereKept(ctx context.Contex
 			return err
 		}
 		return h.log.ReplayTenantTypesThrough(readCtx, tenantID, 1, head, []string{projections.EventCAIntermediateCSRIssued}, func(e events.Event) error {
-			if e.SchemaVersion > 1 {
+			if caevent.SignedIntermediateKeepsCertificate(e.Data) {
 				return nil
 			}
 			var legacy projections.CAIntermediateSignedV1

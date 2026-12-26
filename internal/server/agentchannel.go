@@ -724,6 +724,11 @@ func (a *agentService) peerInfo(ctx context.Context) (mtls.PeerCertInfo, error) 
 		return mtls.PeerCertInfo{}, status.Error(codes.FailedPrecondition, "agent revocation store is not configured")
 	}
 	if err := a.tenantServiceCheck.Check(ctx, info.TenantID); err != nil {
+		var stopped *tenancy.Stopped
+		if errors.As(err, &stopped) {
+			// The agent keeps trying, and its log says what the operator has to do.
+			return mtls.PeerCertInfo{}, status.Error(codes.Unavailable, stopped.Error())
+		}
 		if errors.Is(err, tenancy.ErrServiceUnavailable) {
 			// The agent hears the same refusal for every tenant condition,
 			// whatever an inner error adds to the text.
@@ -1035,9 +1040,6 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 	}
 	if beatPayload.Executors != nil && beatPayload.Executors.RelayEgress != nil {
 		eventSchemaVersion = projections.AgentHeartbeatRelayEgressSchemaVersion
-	}
-	if beatPayload.Executors != nil && len(beatPayload.Executors.HostRoots) > 0 {
-		eventSchemaVersion = projections.AgentHeartbeatHostRootsSchemaVersion
 	}
 	payload, err := json.Marshal(beatPayload)
 	if err != nil {

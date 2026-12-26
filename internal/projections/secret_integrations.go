@@ -220,9 +220,6 @@ const (
 	// reference passed admission while the original credential was available.
 	DynamicSecretHostedIssuedSchemaVersion = 3
 
-	// Only pending v3 includes the non-secret placement needed by an AWS worker.
-	DynamicSecretAWSHoneyPendingSchemaVersion = 3
-
 	// DynamicSecretIssuanceFailureEventSchemaVersion is retained as a source-level
 	// compatibility name for the first transition upgraded to the v2 contract.
 	DynamicSecretIssuanceFailureEventSchemaVersion = DynamicSecretEventSchemaVersion
@@ -644,7 +641,6 @@ func init() {
 	knownSchemaVersions[EventDynamicSecretLeaseRevocationRequested][DynamicSecretRevocationReferenceSchemaVersion] = true
 	knownSchemaVersions[EventDynamicSecretRenewalUnconfirmed] = map[int]bool{DynamicSecretEventSchemaVersion: true}
 	knownSchemaVersions[EventDynamicSecretLeaseIssued][DynamicSecretHostedIssuedSchemaVersion] = true
-	knownSchemaVersions[EventDynamicSecretLeasePending][DynamicSecretAWSHoneyPendingSchemaVersion] = true
 	knownSchemaVersions[EventDynamicSecretLeaseRevocationRetryRequested] = map[int]bool{
 		DynamicSecretEventSchemaVersion: true, DynamicSecretRevocationReferenceSchemaVersion: true,
 	}

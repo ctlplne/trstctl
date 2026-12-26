@@ -875,11 +875,8 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectIssueRequest(ctx context
 		Time:          requestedAt.UTC().Truncate(time.Microsecond),
 		SchemaVersion: projections.DynamicSecretEventSchemaVersion, Data: data,
 	}
-	if pending.AWSHoney != nil {
-		candidate.SchemaVersion = projections.DynamicSecretAWSHoneyPendingSchemaVersion
-		if err := pending.ValidateAWSHoneyPlan(candidate.SchemaVersion); err != nil {
-			return err
-		}
+	if err := pending.ValidateAWSHoneyPlan(candidate.SchemaVersion); err != nil {
+		return err
 	}
 	if actor, ok := events.ActorFromContext(ctx); ok {
 		candidate.Actor = &actor

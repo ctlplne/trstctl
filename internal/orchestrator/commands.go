@@ -1384,10 +1384,10 @@ func (o *Orchestrator) completePreparedPrivacySubjectErasure(
 		RequestedByRef:        prepared.RequestedByRef,
 		Reason:                prepared.Reason,
 		Selectors:             prepared.Selectors,
-		Counts:                prepared.Counts,
 		RecoveryFences:        prepared.RecoveryFences,
 		SchedulerDispositions: prepared.SchedulerDispositions,
 	}
+	completion.SetCounts(prepared.Counts)
 	expected := events.Event{
 		ID:            prepared.EventID,
 		Type:          projections.EventPrivacySubjectErased,
@@ -1526,7 +1526,7 @@ func privacyErasureFromEvent(
 		RequestedByRef: payload.RequestedByRef,
 		Reason:         payload.Reason,
 		Selectors:      payload.Selectors,
-		Counts:         payload.Counts,
+		Counts:         payload.AllCounts(),
 		ErasedAt:       ev.Time,
 	}, nil
 }

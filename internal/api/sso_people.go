@@ -141,7 +141,8 @@ func (a *API) recordSSOSignIn(ctx context.Context, claims auth.Claims, tenantID 
 		Subject: claims.Subject, DisplayName: claims.Name, Email: claims.Email, Method: claims.Method,
 		Roles: roles, RolesFrom: from, At: time.Now(),
 	})
-	if errors.Is(err, tenancy.ErrServiceUnavailable) {
+	var stopped *tenancy.Stopped
+	if !errors.As(err, &stopped) && errors.Is(err, tenancy.ErrServiceUnavailable) {
 		return errStatus(http.StatusForbidden, tenancy.ErrServiceUnavailable.Error())
 	}
 	return err

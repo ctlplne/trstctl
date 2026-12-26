@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -43,6 +44,7 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 	adcsdiscovery "trstctl.com/trstctl/internal/discovery/adcs"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	ephemerallib "trstctl.com/trstctl/internal/ephemeral"
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
@@ -1306,6 +1308,10 @@ type EnrollmentDiagnosticObserved struct {
 	VerificationKind       string `json:"verification_kind,omitempty"`
 	VerificationAddress    string `json:"verification_address,omitempty"`
 	VerificationServerName string `json:"verification_server_name,omitempty"`
+	// RefinedCause and RefinedRemediation hold a cause that the last release does not
+	// know. The record then says "unknown" to that release, which gives no remediation.
+	RefinedCause       string `json:"refined_cause,omitempty"`
+	RefinedRemediation string `json:"refined_remediation,omitempty"`
 }
 
 // enrollmentDiagnosticObservedV1 is the replay-only shape written before
@@ -1934,6 +1940,34 @@ type PrivacySubjectErased struct {
 	Counts                map[string]int                                   `json:"counts,omitempty"`
 	RecoveryFences        []store.PrivacyRecoveryFenceDisposition          `json:"recovery_fences"`
 	SchedulerDispositions []store.SecretRotationSchedulePrivacyDisposition `json:"scheduler_dispositions"`
+	// PersonColumnRows counts the rows of the registry of person columns. The last
+	// release refuses a count that it does not know, so it is not one of Counts.
+	PersonColumnRows *int `json:"person_column_rows,omitempty"`
+}
+
+// personColumnsCount names PersonColumnRows among the counts of an erasure.
+const personColumnsCount = "person_columns"
+
+// SetCounts records the counts of an erasure in the form that the last release reads.
+func (p *PrivacySubjectErased) SetCounts(counts map[string]int) {
+	p.Counts, p.PersonColumnRows = maps.Clone(counts), nil
+	if rows, ok := counts[personColumnsCount]; ok {
+		p.PersonColumnRows = &rows
+		delete(p.Counts, personColumnsCount)
+	}
+}
+
+// AllCounts is every count of the erasure.
+func (p PrivacySubjectErased) AllCounts() map[string]int {
+	if p.PersonColumnRows == nil {
+		return p.Counts
+	}
+	counts := maps.Clone(p.Counts)
+	if counts == nil {
+		counts = map[string]int{}
+	}
+	counts[personColumnsCount] = *p.PersonColumnRows
+	return counts
 }
 
 // ValidatePrivacySubjectErasedPayload applies the versioned privacy payload
@@ -2325,10 +2359,6 @@ const CASecretInventorySchemaVersion = caevent.CASecretInventorySchemaVersion
 // retain their original projection contract during replay.
 const CAEndEntityInventorySchemaVersion = caevent.CAEndEntityInventorySchemaVersion
 const CAEndEntityApprovedInventorySchemaVersion = caevent.CAEndEntityApprovedInventorySchemaVersion
-
-// CAIntermediateSignedSchemaVersion keeps the public CA certificate that a managed
-// CA signed for a key held outside trstctl, as one event for ledger and inventory.
-const CAIntermediateSignedSchemaVersion = caevent.CAIntermediateSignedSchemaVersion
 
 type CAEndEntityInventoried struct {
 	ID                      string                      `json:"id"`
@@ -2808,7 +2838,7 @@ const AgentHeartbeatClockSchemaVersion = 6
 // validateAgentHeartbeatClock binds the clock reading to the schema version
 // that introduced it.
 func validateAgentHeartbeatClock(schemaVersion int, heartbeat AgentHeartbeat) error {
-	if schemaVersion == AgentHeartbeatSSHTrustSchemaVersion || schemaVersion == AgentHeartbeatRelayEgressSchemaVersion || schemaVersion == AgentHeartbeatHostRootsSchemaVersion {
+	if schemaVersion == AgentHeartbeatSSHTrustSchemaVersion || schemaVersion == AgentHeartbeatRelayEgressSchemaVersion {
 		if heartbeat.AgentTimeUnixMilli < 0 {
 			return errors.New("agent clock reading cannot be negative")
 		}
@@ -2857,7 +2887,7 @@ func validateAgentHeartbeatSSHKRL(schemaVersion int, tenantID string, heartbeat 
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v5 requires an SSH KRL receipt")
 		}
-	case AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
+	case AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
 		// A v6 heartbeat is introduced by the agent's clock reading; the KRL
 		// receipt stays independently optional.
 		if report == nil {
@@ -2953,7 +2983,7 @@ func validateAgentHeartbeatExecutors(schemaVersion int, heartbeat AgentHeartbeat
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v4 requires an executor census")
 		}
-	case AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
+	case AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
 		// A v5 heartbeat is introduced by an SSH KRL receipt and a v6 by the
 		// agent's clock reading; the executor census stays independently
 		// optional (a v8 one carries it, which validateAgentHeartbeatRelayEgress
@@ -3029,7 +3059,7 @@ func validateAgentHeartbeatPluginCensus(schemaVersion int, tenantID string, hear
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v2 requires relay plugin census")
 		}
-	case AgentHeartbeatRevocationCacheSchemaVersion, AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
+	case AgentHeartbeatRevocationCacheSchemaVersion, AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
 		// A v3 heartbeat is introduced by revocation-cache posture, a v4 by
 		// the executor census, a v5 by an SSH KRL receipt and a v6 by the
 		// agent's clock reading. Plugin census
@@ -3070,7 +3100,7 @@ func validateAgentHeartbeatRevocationCaches(schemaVersion int, tenantID string, 
 		if report == nil {
 			return errors.New("projections: agent.heartbeat v3 requires revocation cache posture")
 		}
-	case AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion, AgentHeartbeatHostRootsSchemaVersion:
+	case AgentHeartbeatExecutorCensusSchemaVersion, AgentHeartbeatSSHKRLSchemaVersion, AgentHeartbeatClockSchemaVersion, AgentHeartbeatSSHTrustSchemaVersion, AgentHeartbeatRelayEgressSchemaVersion:
 		// A v4 heartbeat is introduced by the executor census, a v5 by an SSH
 		// KRL receipt and a v6 by the agent's clock reading; cache posture stays
 		// independently optional.
@@ -3121,7 +3151,7 @@ func ValidateAgentHeartbeat(schemaVersion int, tenantID string, heartbeat AgentH
 	if err := validateAgentHeartbeatRelayEgress(schemaVersion, heartbeat); err != nil {
 		return err
 	}
-	return validateAgentHeartbeatHostRoots(schemaVersion, heartbeat)
+	return validateAgentHeartbeatHostRoots(heartbeat)
 }
 
 // EnrollmentProxyReport is the durable, replayable topology/health evidence
@@ -4035,6 +4065,9 @@ type NotificationDeliveryRecorded struct {
 	RoutingPolicyID     string    `json:"routing_policy_id,omitempty"`
 	RoutingPolicyScope  string    `json:"routing_policy_scope,omitempty"`
 	RoutingPolicyDigest string    `json:"routing_policy_digest,omitempty"`
+	// RefinedRoutingSource is a source that the last release does not know;
+	// RoutingSource then holds one that it does.
+	RefinedRoutingSource string `json:"refined_routing_source,omitempty"`
 }
 
 // NotificationDeliveryRoutingSchemaVersion adds dispatch-time routing evidence.
@@ -5671,6 +5704,9 @@ type PAMAccountHealthChecked struct {
 	Status     string    `json:"status"`
 	Attempts   int       `json:"attempts"`
 	CheckedAt  time.Time `json:"checked_at"`
+	// RefinedStatus is a status that the last release does not know; Status then
+	// holds the nearest one that it does.
+	RefinedStatus string `json:"refined_status,omitempty"`
 }
 
 // PAMTemplateSaved records an access template at a revision (A258).
@@ -6532,6 +6568,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCARolloverDrafted:                        {1: true},
 	EventTenantCustomRoleUpserted:                 {1: true},
 	EventTenantCustomRoleDeleted:                  {1: true},
+	EventTenantCustomRoleDefined:                  {1: true},
 	EventTSACertificateRevoked:                    {1: true},
 	EventTenantRegistered:                         {1: true},
 	EventTenantOffboarded:                         {1: true},
@@ -6638,7 +6675,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCAAuthorityImported:                      {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAIntermediateCreated:                    {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAEndEntityIssued:                        {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CAEndEntityInventorySchemaVersion: true, CAEndEntityApprovedInventorySchemaVersion: true},
-	EventCAIntermediateCSRIssued:                  {1: true, CAIntermediateSignedSchemaVersion: true},
+	EventCAIntermediateCSRIssued:                  {1: true},
 	EventCAAuthorityRotated:                       {1: true},
 	EventCAAuthorityRekeyed:                       {1: true},
 	EventCAAuthorityRevoked:                       {1: true},
@@ -6649,7 +6686,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventBreakglassCACrossSigned:                  {1: true},
 	EventCRLPublished:                             {1: true, 2: true, 3: true},
 	EventOCSPResponderRotated:                     {1: true},
-	EventAgentHeartbeat:                           {1: true, AgentHeartbeatPluginCensusSchemaVersion: true, AgentHeartbeatRevocationCacheSchemaVersion: true, AgentHeartbeatExecutorCensusSchemaVersion: true, AgentHeartbeatSSHKRLSchemaVersion: true, AgentHeartbeatClockSchemaVersion: true, AgentHeartbeatSSHTrustSchemaVersion: true, AgentHeartbeatRelayEgressSchemaVersion: true, AgentHeartbeatHostRootsSchemaVersion: true},
+	EventAgentHeartbeat:                           {1: true, AgentHeartbeatPluginCensusSchemaVersion: true, AgentHeartbeatRevocationCacheSchemaVersion: true, AgentHeartbeatExecutorCensusSchemaVersion: true, AgentHeartbeatSSHKRLSchemaVersion: true, AgentHeartbeatClockSchemaVersion: true, AgentHeartbeatSSHTrustSchemaVersion: true, AgentHeartbeatRelayEgressSchemaVersion: true},
 	EventAgentCertEnrolled:                        {1: true, AgentCertEnrolledPublicIDsSchemaVersion: true},
 	EventAgentCertLegacyBound:                     {1: true},
 	EventAgentCertRenewed:                         {1: true, AgentCertRenewedRolesSchemaVersion: true, AgentCertRenewedBindingSchemaVersion: true},
@@ -6660,7 +6697,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventKMIPClientRemoved:                        {1: true},
 	EventAgentCertRevoked:                         {1: true},
 	EventAgentOffboarded:                          {1: true},
-	EventKubernetesControllerPostureReported:      {1: true, KubernetesPostureDeltaSchemaVersion: true},
+	EventKubernetesControllerPostureReported:      {1: true},
+	EventKubernetesControllerPostureObserved:      {1: true},
 	EventKubernetesTrustRolloutStarted:            {1: true, KubernetesTrustRolloutStartedSchemaVersion: true},
 	EventKubernetesTrustRolloutPaused:             {1: true},
 	EventKubernetesTrustRolloutResumed:            {1: true},
@@ -7635,6 +7673,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		if err := validateEnrollmentDiagnosticObserved(pl); err != nil {
 			return err
+		}
+		if pl.RefinedCause != "" {
+			if pl.Cause != "unknown" || !enrollmentdiag.KnownCause(pl.RefinedCause) {
+				return fmt.Errorf("projections: enrollment diagnostic refined cause %q is not known", pl.RefinedCause)
+			}
+			pl.Cause, pl.Remediation = pl.RefinedCause, pl.RefinedRemediation
 		}
 		return p.store.ApplyEnrollmentDiagnosticObservedTx(ctx, tx, store.EnrollmentDiagnostic{
 			TenantID: e.TenantID, DiagnosticID: pl.DiagnosticID, Protocol: pl.Protocol, Step: pl.Step, Cause: pl.Cause,
@@ -9845,6 +9889,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if e.SchemaVersion < NotificationDeliveryRoutingSchemaVersion && (pl.RoutingSource != "" || pl.RoutingPolicyID != "" || pl.RoutingPolicyScope != "" || pl.RoutingPolicyDigest != "") {
 			return fmt.Errorf("projections: notification delivery schema 1 cannot carry routing evidence")
 		}
+		if pl.RefinedRoutingSource != "" {
+			pl.RoutingSource = pl.RefinedRoutingSource
+		}
 		deliveredAt := pl.DeliveredAt
 		if deliveredAt.IsZero() {
 			deliveredAt = e.Time
@@ -10455,7 +10502,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			RequestedByRef: pl.RequestedByRef,
 			Reason:         pl.Reason,
 			Selectors:      pl.Selectors,
-			Counts:         pl.Counts,
+			Counts:         pl.AllCounts(),
 			ErasedAt:       e.Time,
 		}
 		if schemaVersionOf(e) >= PrivacySubjectErasedOperationEventSchemaVersion {
@@ -10903,9 +10950,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		switch pl.Status {
-		case "healthy", "rejected", "expired", "locked", "unreachable", "untrusted", "error", "not_supported", "lockout_risk":
-		default:
+		if pl.RefinedStatus != "" {
+			pl.Status = pl.RefinedStatus
+		}
+		if !slices.Contains(PAMAccountHealthStatuses(), pl.Status) {
 			return fmt.Errorf("projections: %s has an unknown status", e.Type)
 		}
 		if pl.TargetType == "" || pl.TargetID == "" || pl.ProviderID == "" || pl.Attempts < 0 || pl.CheckedAt.IsZero() {
@@ -13242,8 +13290,9 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 		eventCheckpoints := map[string]audit.Checkpoint{}
 		quarantine := newTenantPoisonQuarantine(p.store)
 		// This rebuild re-derives every tenant from the start of history, so it
-		// alone may end a quarantine whose failed event has an audited resolution.
-		quarantine.clearResolved = true
+		// judges every quarantine again: a marker returns only for a record that
+		// still cannot be applied.
+		quarantine.rejudge = true
 		secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
 		if err != nil {
 			return fmt.Errorf("projections: preflight secret-sync lifecycle: %w", err)
@@ -13354,6 +13403,9 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 			readCtx = rebuildCtx
 			crlReplay, err := newCRLPublicationReplay(readCtx, tx)
 			if err != nil {
+				return err
+			}
+			if err := quarantine.startRejudging(readCtx, tx); err != nil {
 				return err
 			}
 			if err := p.resetEventProjectionsTx(readCtx, tx); err != nil {
@@ -13738,7 +13790,12 @@ func (p *Projector) restoreFromSnapshotWithPrivacyBarrier(
 //     rebuilt from the log.
 //   - everything else    -> set the tenant GUC on the tx, then ApplyTx.
 func (p *Projector) applyForRebuild(ctx context.Context, tx pgx.Tx, e events.Event) error {
-	ctx = store.WithRebuild(context.WithValue(ctx, canonicalReplayContextKey{}, true))
+	return p.applyOnTx(store.WithRebuild(ctx), tx, e)
+}
+
+// applyOnTx applies one record of the pinned history on the caller's transaction.
+func (p *Projector) applyOnTx(ctx context.Context, tx pgx.Tx, e events.Event) error {
+	ctx = context.WithValue(ctx, canonicalReplayContextKey{}, true)
 	if events.IsLegacyProviderCoreProjectionNoop(e) {
 		return ValidateSchemaVersion(e)
 	}

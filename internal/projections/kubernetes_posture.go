@@ -22,10 +22,33 @@ const EventKubernetesControllerPostureReported = "kubernetes.controller.posture_
 
 const maxKubernetesPostureResources = 2000
 
-// KubernetesPostureDeltaSchemaVersion is the schema version of a report event that can carry
-// a section as a difference from the recorded one, and the digest of the whole report. Events
-// of version 1 carry every section in full.
-const KubernetesPostureDeltaSchemaVersion = 2
+// EventKubernetesControllerPostureObserved records a report that the last release cannot read:
+// a section as a difference from the recorded one, or anything that came after that release
+// (see LastReleaseReadsKubernetesPosture). It skips this type; it would refuse or misread the
+// same report under the older one.
+const EventKubernetesControllerPostureObserved = "kubernetes.controller.posture_observed"
+
+// LastReleaseReadsKubernetesPosture reports a report that holds nothing but what the last
+// release accepts, so it is recorded under the older type.
+func LastReleaseReadsKubernetesPosture(report KubernetesControllerPostureReported) bool {
+	if report.FullDigest != "" || report.NativeCertificates != nil {
+		return false
+	}
+	for _, section := range []*KubernetesPostureSection{&report.CertificateSigning, &report.TrustBundles, report.CertificateRequests} {
+		if section == nil {
+			continue
+		}
+		if section.Delta != nil || section.Total != 0 || section.FailureCode == "too_many" {
+			return false
+		}
+		for _, resource := range section.Resources {
+			if resource.Reason == "secret_access_denied" || resource.Reason == "token_refused" {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // MaxKubernetesPostureReportBytes is how large a report may be. The event log keeps an event's
 // data as base64 and accepts one megabyte for an event, and a report is recorded in full at
@@ -82,12 +105,12 @@ type KubernetesControllerPostureReported struct {
 	NativeCertificates       *KubernetesPostureSection `json:"native_certificates,omitempty"`
 	TrustBundles             KubernetesPostureSection  `json:"trust_bundles"`
 	// FullDigest is the digest (KubernetesPostureDigest) of the report as the controller sent
-	// it, before any section became a delta. Older events have none and are digested as they are.
+	// it, before any section became a delta. Without it the event is digested as it is.
 	FullDigest string `json:"full_digest,omitempty"`
 }
 
 func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
-	if e.Type != EventKubernetesControllerPostureReported {
+	if e.Type != EventKubernetesControllerPostureReported && e.Type != EventKubernetesControllerPostureObserved {
 		return false, nil
 	}
 	var payload KubernetesControllerPostureReported
@@ -105,8 +128,8 @@ func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e e
 	if err := validateKubernetesPostureReport(payload); err != nil {
 		return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 	}
-	if e.SchemaVersion < KubernetesPostureDeltaSchemaVersion && hasKubernetesPostureDelta(payload) {
-		return true, fmt.Errorf("projections: %s: a report of schema version %d cannot carry a delta", e.Type, e.SchemaVersion)
+	if e.Type == EventKubernetesControllerPostureReported && hasKubernetesPostureDelta(payload) {
+		return true, fmt.Errorf("projections: %s cannot carry a delta", e.Type)
 	}
 	// One controller agent per cluster, one cluster per agent. A report that
 	// violates the binding projects nothing, so replay and directly appended

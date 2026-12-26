@@ -111,7 +111,7 @@ func CertificateRecordingMaterial(e events.Event) (store.Certificate, bool, erro
 		return store.Certificate{Fingerprint: p.Fingerprint, Source: "issued",
 			CertificateDER: p.CertificateDER, CertificatePEM: p.CertificatePEM}, true, nil
 	case EventCAIntermediateCSRIssued:
-		if schemaVersionOf(e) != CAIntermediateSignedSchemaVersion {
+		if !caevent.SignedIntermediateKeepsCertificate(e.Data) {
 			return store.Certificate{}, false, nil
 		}
 		var p CAIntermediateSigned
@@ -341,7 +341,7 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 				(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
 					caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))) ||
 			(material.Source == store.CertificateSourceCASigned && e.Type == EventCAIntermediateCSRIssued &&
-				schemaVersionOf(e) == CAIntermediateSignedSchemaVersion))
+				caevent.SignedIntermediateKeepsCertificate(e.Data)))
 	return p.store.ApplyCertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint, e.ID, e.Sequence, issued)
 }
 
@@ -402,7 +402,7 @@ func CertificateMetadataEvent(e events.Event) (bool, error) {
 	case EventCAIssuedCertificate:
 		return schemaVersionOf(e) == CASecretInventorySchemaVersion, nil
 	case EventCAIntermediateCSRIssued:
-		return schemaVersionOf(e) == CAIntermediateSignedSchemaVersion, nil
+		return caevent.SignedIntermediateKeepsCertificate(e.Data), nil
 	case EventOwnershipAssigned:
 		var assignment OwnershipAssigned
 		if err := decode(e, &assignment); err != nil {

@@ -320,11 +320,14 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "ca.intermediate_csr.sign_requested":
 		return shape(`{"ca_id":"","ceremony_id":"","csr_sha256":""}`), true
 	case "ca.intermediate_csr.issued":
-		// One event name has two already-served, mutually exclusive producers:
-		// the offline signer-held CSR and the online signed CSR audit result.
+		// One event name has mutually exclusive producers: the offline signer-held
+		// CSR, the older online signing result, and the signing that keeps the
+		// certificate.
 		return PrivacyPayloadShapeOneOf(
 			shape(`{"ca_id":"","ceremony_id":"","signer_handle":"","csr_sha256":"","offline_root":true}`),
 			shape(`{"ca_id":"","ceremony_id":"","serial":"","subject":"","csr_sha256":""}`),
+			shape(`{"id":"","ca_id":"","serial":"","subject":"","ceremony_id":"","csr_sha256":"","fingerprint":"","certificate_der":""}`),
+			shape(`{"id":"","ca_id":"","serial":"","subject":"","ceremony_id":"","csr_sha256":"","fingerprint":"","certificate_der":"","standing_approval_id":""}`),
 		), true
 	case "certificate.expiring":
 		return shape(`{"certificate_id":"","serial":"","not_after":""}`), true

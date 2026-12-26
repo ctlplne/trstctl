@@ -76,7 +76,7 @@ var evidenceTemplates = map[string]evidenceTemplate{
 		kind: accessEvidenceReportType, title: "Access evidence",
 		sections: []evidenceSectionSpec{
 			{name: "members", types: []string{"tenant.member.upserted", "tenant.member.offboarded"}},
-			{name: "roles", types: []string{"access.role.upserted", "access.role.deleted"}},
+			{name: "roles", types: []string{"access.role.upserted", "access.role.defined", "access.role.deleted"}},
 			{name: "API tokens", types: []string{"api_token.created", "api_token.revoked"}},
 			{name: "access changes", types: []string{"access.change_request.created", "access.change_request.decided"}},
 			{name: "agent access", prefixes: []string{"access.bundle."}},

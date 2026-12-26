@@ -2190,6 +2190,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The evaluation page lists every setting each capability needs, and
   `deploy/evaluation/enterprise.env` holds them all, commented out (the Linux packages install
   it). `trstctl --check-config` now refuses attested issuance without a trust domain.
+- Going back to 0.7.5 no longer stops an organization because an agent, a cluster controller or an
+  invitation of this version reported something new: whatever 0.7.5 knows is recorded in the form
+  that it reads, and the rest under names that it skips. An organization that is stopped by a
+  record of a newer version now says so (`503`, `organization_stopped`, on the sign-in page, in
+  the command line and in the agent's log), is counted by `/readyz` and a shipped alert, and
+  serves again when a version that reads the record starts.
 
 ### Fixes that fit nowhere else
 

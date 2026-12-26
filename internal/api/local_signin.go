@@ -795,6 +795,11 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}
+	// A stopped organization refuses every passphrase, so say why before one is checked.
+	if err := a.store.ProjectionTenantStopped(ctx, tenantID); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	policy, err := a.store.LocalSigninPolicyFor(ctx, tenantID)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))

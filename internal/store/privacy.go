@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -172,9 +174,7 @@ func IsPrivacyReference(ref string) bool {
 	return err == nil && len(decoded) == 32 && strings.ToLower(ref) == ref
 }
 
-// ValidatePrivacyErasureCountsV3 rejects arbitrary map keys that could smuggle
-// subject text into the v3 event. Values are aggregate row counts only.
-func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
+func privacyErasureCountNames() map[string]struct{} {
 	allowed := map[string]struct{}{
 		"owners": {}, "identities": {}, "certificates": {}, "ssh_keys": {},
 		"attestations": {}, "approval_requests": {}, "approvals": {},
@@ -182,7 +182,6 @@ func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
 		"agent_offboard_reasons": {}, "api_tokens": {}, "api_token_revocation_commands": {}, "ca_ceremony_cancel_commands": {}, "ca_ceremony_effect_commands": {}, "provider_suspend_commands": {}, "workload_attester_trust_commands": {}, "workload_attester_trust_receipts": {}, "identity_terminal_commands": {}, "identity_terminal_receipts": {}, "certificate_revocation_authority_commands": {}, "certificate_revocation_authority_fences": {}, "agent_removal_commands": {}, "tenant_member_offboard_commands": {}, "tenant_member_upsert_commands": {}, "machine_auth_method_commands": {}, "tenant_members": {},
 		"read_models": {}, "application_secret_mutation_fences": {},
 		"application_secret_import_batches": {},
-		"person_columns":                    {},
 		"approved_target_event_fences":      {}, "code_signing_operations": {},
 		"read_model_snapshots": {}, "secret_rotation_schedule_ticks": {},
 		"secret_rotation_schedule_tick_rows":         {},
@@ -192,12 +191,34 @@ func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
 	for table := range privacyReadModelSelectorTables {
 		allowed[table] = struct{}{}
 	}
+	return allowed
+}
+
+// ValidatePrivacyErasureCountsV3 rejects arbitrary map keys that could smuggle
+// subject text into the v3 event. Values are aggregate row counts only.
+func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
+	allowed := privacyErasureCountNames()
 	for key, count := range counts {
 		if _, ok := allowed[key]; !ok || count < 0 {
 			return fmt.Errorf("store: privacy v3 count %q is unsupported or negative", key)
 		}
 	}
 	return nil
+}
+
+// validatePreparedPrivacyCounts also takes the count of person columns, which the
+// completion event records beside the others.
+func validatePreparedPrivacyCounts(counts map[string]int) error {
+	others := maps.Clone(counts)
+	if rows, ok := others["person_columns"]; ok && rows >= 0 {
+		delete(others, "person_columns")
+	}
+	return ValidatePrivacyErasureCountsV3(others)
+}
+
+// PrivacyErasureCountNames lists the counts that an erasure event may hold.
+func PrivacyErasureCountNames() []string {
+	return slices.Sorted(maps.Keys(privacyErasureCountNames()))
 }
 
 // PrivacySubjectErasure is the projected evidence for one subject erasure.

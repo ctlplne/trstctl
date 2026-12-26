@@ -19,11 +19,11 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-// CAIntermediateSigned is ca.intermediate_csr.issued version 2: a CA certificate
+// CAIntermediateSigned is a ca.intermediate_csr.issued record of a CA certificate
 // that a managed CA signed for a key that lives outside trstctl. It keeps the
 // public certificate, so the ledger and the inventory can hold it, and the
-// ceremony or standing approval that allowed it. Version 1 kept only the subject,
-// the serial and the digest of the request.
+// ceremony or standing approval that allowed it. Older records keep only the
+// subject, the serial and the digest of the request.
 type CAIntermediateSigned struct {
 	// ID is the inventory identity of the certificate.
 	ID                 string `json:"id"`
@@ -37,7 +37,7 @@ type CAIntermediateSigned struct {
 	StandingApprovalID string `json:"standing_approval_id,omitempty"`
 }
 
-// CAIntermediateSignedV1 is the version 1 shape of a signing: no certificate.
+// CAIntermediateSignedV1 is the older shape of a signing: no certificate.
 // The same event name also carries the preparation of an offline CSR, which has
 // no serial; only a signing has one.
 type CAIntermediateSignedV1 struct {
@@ -69,10 +69,10 @@ func ValidateCAIntermediateSigned(pl CAIntermediateSigned) (certinfo.Info, error
 }
 
 // applyCAIntermediateCSRIssuedTx projects a signing. Preparing an offline CSR
-// and a version 1 signing change no table: version 1 never kept the certificate,
-// and nothing is invented for it.
+// and an older signing change no table: neither kept a certificate, and nothing
+// is invented for them.
 func (p *Projector) applyCAIntermediateCSRIssuedTx(ctx context.Context, tx pgx.Tx, e events.Event) error {
-	if schemaVersionOf(e) != caevent.CAIntermediateSignedSchemaVersion {
+	if !caevent.SignedIntermediateKeepsCertificate(e.Data) {
 		return nil
 	}
 	var pl CAIntermediateSigned

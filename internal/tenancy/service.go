@@ -77,3 +77,27 @@ func (check ServiceCheck) Check(ctx context.Context, tenantID string) error {
 	}
 	return check(ctx, tenantID)
 }
+
+// StoppedProblemCode is the problem code of an organization that is stopped because a
+// record of its history cannot be applied.
+const StoppedProblemCode = "organization_stopped"
+
+// Stopped refuses a stopped organization. Unlike the other refusals it says what is
+// wrong and what to do, because only the people who run trstctl can end it.
+type Stopped struct {
+	// Record is the number of the first record that could not be applied. It counts the
+	// records of every organization, so only the operator's log says it.
+	Record uint64
+	// NewerVersion says that a newer version of trstctl wrote that record.
+	NewerVersion bool
+}
+
+func (s *Stopped) Error() string {
+	if s.NewerVersion {
+		return "This organization is stopped: a record of its history was written by a newer version of trstctl than the one that is running. Start the newer version again."
+	}
+	return "This organization is stopped: trstctl cannot apply a record of its history. Ask the operator of this server to follow the runbook docs/runbooks/poisoned-event-quarantine.md; the server log names the record."
+}
+
+// Unwrap keeps work paused like any other refusal, and names the condition.
+func (s *Stopped) Unwrap() error { return Refused("the tenant's projection is quarantined") }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ type publicReadinessResult struct {
 	ready    bool
 	checks   map[string]string
 	degraded []string
+	public   map[string]any
 }
 
 const publicReadinessCacheTTL = time.Second
@@ -51,7 +53,11 @@ func NewReadiness(tracer *Tracer, checks ...Check) *Readiness {
 // exhausted probe budget). Readiness stays 200 so a load balancer keeps the
 // replica in rotation. The public check and degraded list show which probe was
 // shed; authenticated diagnostics retain its reason.
-type DegradedError struct{ Reason string }
+type DegradedError struct {
+	Reason string
+	// Public names counts that the public readiness answer carries beside the check.
+	Public map[string]any
+}
 
 func (e DegradedError) Error() string { return "degraded: " + e.Reason }
 
@@ -69,6 +75,12 @@ func (r *Readiness) Evaluate(ctx context.Context) (bool, map[string]string) {
 // EvaluateDetailed is Evaluate plus the names of the probes that answered
 // degraded, in check order.
 func (r *Readiness) EvaluateDetailed(ctx context.Context) (bool, map[string]string, []string) {
+	ok, results, degraded, _ := r.evaluate(ctx)
+	return ok, results, degraded
+}
+
+func (r *Readiness) evaluate(ctx context.Context) (bool, map[string]string, []string, map[string]any) {
+	public := map[string]any{}
 	allOK := true
 	results := make(map[string]string, len(r.checks))
 	var degraded []string
@@ -83,6 +95,7 @@ func (r *Readiness) EvaluateDetailed(ctx context.Context) (bool, map[string]stri
 		case errors.As(err, &shed):
 			results[c.Name] = shed.Error()
 			degraded = append(degraded, c.Name)
+			maps.Copy(public, shed.Public)
 			span.SetAttr("status", "degraded")
 		default:
 			allOK = false
@@ -91,7 +104,7 @@ func (r *Readiness) EvaluateDetailed(ctx context.Context) (bool, map[string]stri
 		}
 		span.End()
 	}
-	return allOK, results, degraded
+	return allOK, results, degraded, public
 }
 
 // publicEvaluation bounds probe work across concurrent public requests. The
@@ -129,7 +142,7 @@ func (r *Readiness) runPublicEvaluation(requestCtx context.Context, pending chan
 	}()
 	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(requestCtx), publicReadinessProbeBudget)
 	defer cancel()
-	ready, detailed, degraded := r.EvaluateDetailed(probeCtx)
+	ready, detailed, degraded, public := r.evaluate(probeCtx)
 	degradedNames := make(map[string]bool, len(degraded))
 	for _, name := range degraded {
 		degradedNames[name] = true
@@ -145,7 +158,7 @@ func (r *Readiness) runPublicEvaluation(requestCtx context.Context, pending chan
 			checks[name] = "failed"
 		}
 	}
-	result := publicReadinessResult{ready: ready, checks: checks, degraded: degraded}
+	result := publicReadinessResult{ready: ready, checks: checks, degraded: degraded, public: public}
 	r.publicMu.Lock()
 	r.publicResult = &result
 	r.publicValidTil = time.Now().Add(publicReadinessCacheTTL)
@@ -173,6 +186,7 @@ func (r *Readiness) Handler() http.HandlerFunc {
 			// rotation while the list makes the shedding visible and alertable.
 			body["degraded"] = result.degraded
 		}
+		maps.Copy(body, result.public)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body)

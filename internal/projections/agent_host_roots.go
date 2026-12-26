@@ -2,14 +2,7 @@
 
 package projections
 
-import (
-	"errors"
-	"fmt"
-)
-
-// AgentHeartbeatHostRootsSchemaVersion adds the folders that a host agent's execution profile lets it write in
-// to the executor census. It is introduced by that list; every earlier report stays independently optional.
-const AgentHeartbeatHostRootsSchemaVersion = 9
+import "errors"
 
 // AgentHostRootsMax and AgentHostRootMaxBytes bound the host folders an agent reports.
 const (
@@ -17,18 +10,12 @@ const (
 	AgentHostRootMaxBytes = 256
 )
 
-// validateAgentHeartbeatHostRoots binds the folder list to the schema version that introduced it and
-// holds it to its bounds.
-func validateAgentHeartbeatHostRoots(schemaVersion int, heartbeat AgentHeartbeat) error {
+// validateAgentHeartbeatHostRoots holds the folder list of an executor census to its bounds. The list is
+// an optional field of every version with a census: the last release reads those versions and skips it.
+func validateAgentHeartbeatHostRoots(heartbeat AgentHeartbeat) error {
 	var roots []string
 	if heartbeat.Executors != nil {
 		roots = heartbeat.Executors.HostRoots
-	}
-	if len(roots) == 0 {
-		return nil
-	}
-	if schemaVersion != AgentHeartbeatHostRootsSchemaVersion {
-		return fmt.Errorf("projections: agent.heartbeat v%d cannot carry host folders", schemaVersion)
 	}
 	if len(roots) > AgentHostRootsMax {
 		return errors.New("projections: agent executor census lists too many host folders")

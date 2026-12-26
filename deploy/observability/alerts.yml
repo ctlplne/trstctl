@@ -602,6 +602,15 @@ groups:
 
   - name: trstctl-async-spine
     rules:
+      - alert: TrstctlOrganizationStopped
+        expr: max(trstctl_projection_quarantined_tenants) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A trstctl organization is stopped"
+          description: "An organization refuses every request and renews nothing because a record of its history cannot be applied. The server log names it. If the server was taken back to an older version, start the newer version again; otherwise follow docs/runbooks/poisoned-event-quarantine.md."
+
       - alert: TrstctlProjectionLagHigh
         expr: trstctl_projection_lag_events > 1000
         for: 10m

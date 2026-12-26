@@ -1151,8 +1151,7 @@ func (h *caHierarchyService) recordSignedIntermediate(ctx context.Context, tx pg
 		return err
 	}
 	appended, err := h.log.Append(ctx, events.Event{
-		Type: projections.EventCAIntermediateCSRIssued, TenantID: tenantID,
-		SchemaVersion: projections.CAIntermediateSignedSchemaVersion, Data: payload,
+		Type: projections.EventCAIntermediateCSRIssued, TenantID: tenantID, Data: payload,
 	})
 	if err != nil {
 		return err

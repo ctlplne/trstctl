@@ -1869,6 +1869,9 @@ func catchUpReadModel(ctx context.Context, d Deps) (*projections.Projector, erro
 	if _, err := proj.RestoreFromSnapshot(ctx, d.Log); err != nil {
 		return nil, fmt.Errorf("server: restore read model from snapshot: %w", err)
 	}
+	if err := liftReadableQuarantines(ctx, proj, d.Log, d.Logger); err != nil {
+		return nil, err
+	}
 	if err := proj.ProjectCatchUp(ctx, d.Log); err != nil {
 		if errors.Is(err, store.ErrPendingEventKeyDestructionResidue) {
 			return nil, fmt.Errorf("server: project event log: %w; preserve PostgreSQL and NATS and follow docs/troubleshooting.md#pending-event-key-destruction-replay-recovery (external datastores: trstctl --rebuild)", err)
@@ -1877,6 +1880,9 @@ func catchUpReadModel(ctx context.Context, d Deps) (*projections.Projector, erro
 			return nil, fmt.Errorf("server: project event log: %w; preserve PostgreSQL and NATS and follow docs/troubleshooting.md#audit-feed-batch-replay-recovery (external datastores: trstctl --rebuild)", err)
 		}
 		return nil, fmt.Errorf("server: project event log: %w", err)
+	}
+	if err := logStoppedOrganizations(ctx, d.Store, d.Logger); err != nil {
+		return nil, fmt.Errorf("server: read stopped organizations: %w", err)
 	}
 	if err := d.Store.ValidateSecretRotationScheduleStartupAuthority(ctx,
 		func(resolveCtx context.Context, tenantID string) (string, uint64, error) {
@@ -3512,6 +3518,8 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 		// up — the SSH revocation list and audit history reads.
 		{Name: "ssh_krl", Probe: s.probeSSHKRL},
 		{Name: "audit_read", Probe: s.probeAuditRead},
+		{Name: "organizations", Probe: readyDespiteBackpressure("organizations", stoppedOrganizationsProbe(d.Store,
+			s.registry.Gauge("trstctl_projection_quarantined_tenants", "Organizations stopped because a record of their history cannot be applied.")), s.readinessShedGauge("organizations"))},
 	}
 	if d.FederationFactory != nil {
 		// The worker is built after these checks, so the probe asks for it

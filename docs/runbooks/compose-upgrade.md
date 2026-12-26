@@ -89,3 +89,8 @@ docker compose up --detach --wait --wait-timeout 300
 The database keeps the changes that the newer release made. The previous release runs
 with them, and records made in between stay. Its own preflight then warns
 `schema_newer_than_binary`, which is expected.
+
+If requests or sign-in are then refused because the organization is stopped (0.7.5 says
+`tenant service is suspended or offboarded`), the older release met a record that it cannot
+read. Put the newer `compose.yaml` back and start it: it serves the organization again while
+it starts. See [a historical event cannot be projected](poisoned-event-quarantine.md).

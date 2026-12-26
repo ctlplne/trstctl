@@ -91,20 +91,16 @@ type privacyDynamicSecretOperationCompletedV1 struct {
 // identity used by transition event IDs) required. Runtime payload structs keep
 // those fields optional solely so retained v1 bytes can still be decoded.
 type privacyDynamicSecretLeasePendingV2 struct {
-	TenantEpoch       string    `json:"tenant_epoch"`
-	ID                string    `json:"id"`
-	IdempotencyKey    string    `json:"idempotency_key"`
-	RequestBinding    string    `json:"request_binding,omitempty"`
-	Provider          string    `json:"provider"`
-	Role              string    `json:"role"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	HardExpiresAt     time.Time `json:"hard_expires_at"`
-	SealedPreparation []byte    `json:"sealed_preparation,omitempty"`
-}
-
-type privacyDynamicSecretLeasePendingV3 struct {
-	privacyDynamicSecretLeasePendingV2
-	AWSHoney AWSHoneyPlan `json:"aws_honey"`
+	TenantEpoch       string        `json:"tenant_epoch"`
+	ID                string        `json:"id"`
+	IdempotencyKey    string        `json:"idempotency_key"`
+	RequestBinding    string        `json:"request_binding,omitempty"`
+	Provider          string        `json:"provider"`
+	Role              string        `json:"role"`
+	ExpiresAt         time.Time     `json:"expires_at"`
+	HardExpiresAt     time.Time     `json:"hard_expires_at"`
+	SealedPreparation []byte        `json:"sealed_preparation,omitempty"`
+	AWSHoney          *AWSHoneyPlan `json:"aws_honey,omitempty"`
 }
 
 type privacyDynamicSecretLeasePreparedV2 struct {

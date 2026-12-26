@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/rca"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenancy"
 	"trstctl.com/trstctl/internal/tenantseal"
 	"trstctl.com/trstctl/internal/usage"
 )
@@ -33,7 +34,11 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	var alreadyGranted *orchestrator.ApprovalAlreadyGrantedError
 	var nameHeld *store.TenantNameHeldError
 	var scopeHeld *store.RoutingScopeHeldError
+	var stopped *tenancy.Stopped
 	switch {
+	case errors.As(err, &stopped):
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, stopped.Error()).
+			WithExtension("code", tenancy.StoppedProblemCode))
 	case errors.Is(err, context.Canceled):
 		// The caller went away while a bounded datastore read was running (for
 		// example, a browser navigated to another workspace). That is not a

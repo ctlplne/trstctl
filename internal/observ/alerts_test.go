@@ -50,6 +50,7 @@ func TestAlertRulesReferenceRealMetrics(t *testing.T) {
 	observ.NewSignerMetrics(reg).Observe(false, 4)
 	reg.Gauge("trstctl_event_log_replicas_desired", "Configured JetStream replica count required for the source-of-truth event stream.").Set(3)
 	reg.Gauge("trstctl_event_log_replicas_actual", "Observed JetStream replica count on the source-of-truth event stream.").Set(1)
+	reg.Gauge("trstctl_projection_quarantined_tenants", "Organizations stopped because a record of their history cannot be applied.").Set(1)
 	reg.Gauge("trstctl_projection_lag_events", "Number of events the read model is behind the head of the event log.").Set(1001)
 	reg.Gauge("trstctl_outbox_reconciliation_lag_events", "Number of events after the last boot reconciliation checkpoint.").Set(1001)
 	reg.CounterVec("trstctl_outbox_delivery_timeouts_total", "Outbox deliveries that exceeded their per-message execution timeout.", []string{"destination"}).WithLabelValues("webhook").Inc()

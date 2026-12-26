@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -395,4 +396,22 @@ func TestServedInvitationGrantsAnOwnRoleAndContactEmail(t *testing.T) {
 	}
 	checkMember(subject, ownRole, address)
 	checkMember("sam.lee", "viewer", "sam@example.test")
+	// The tenant's own role takes the types that the last release skips. The built-in role
+	// keeps the record that it applies, with the email as an extra field.
+	wantInvitationRecords(t, c, tenant, "auth.local.member_invitation.issued v1", "auth.local.member_invitation.accepted v1",
+		"auth.local.administrator_invitation.issued v2", "auth.local.administrator_invitation.accepted v2")
+}
+
+// wantInvitationRecords compares the types and versions of a tenant's invitation records.
+func wantInvitationRecords(t *testing.T, c *claimLab, tenant string, want ...string) {
+	t.Helper()
+	var got []string
+	if err := c.h.log.Replay(t.Context(), 0, func(ev events.Event) error {
+		if ev.TenantID == tenant && strings.Contains(ev.Type, "_invitation.") {
+			got = append(got, fmt.Sprintf("%s v%d", ev.Type, ev.SchemaVersion))
+		}
+		return nil
+	}); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("invitation records = %q, want %q, err=%v", got, want, err)
+	}
 }

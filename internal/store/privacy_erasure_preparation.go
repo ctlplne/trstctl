@@ -495,7 +495,7 @@ func (s *Store) PreparePrivacySubjectErasureWithSchedulerResolver(
 		); err != nil {
 			return fmt.Errorf("store: validate scheduler privacy evidence: %w", err)
 		}
-		if err := ValidatePrivacyErasureCountsV3(selected.Counts); err != nil {
+		if err := validatePreparedPrivacyCounts(selected.Counts); err != nil {
 			return fmt.Errorf("store: validate bounded privacy preparation counts: %w", err)
 		}
 

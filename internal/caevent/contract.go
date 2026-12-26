@@ -6,6 +6,7 @@
 package caevent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -37,11 +38,18 @@ const (
 	CASecretInventorySchemaVersion            = 3
 	CAEndEntityInventorySchemaVersion         = 3
 	CAEndEntityApprovedInventorySchemaVersion = 4
-	// CAIntermediateSignedSchemaVersion is the shape of ca.intermediate_csr.issued
-	// that keeps the public CA certificate signed for a key held outside trstctl.
-	// Version 1 kept only its subject, serial and the digest of the request.
-	CAIntermediateSignedSchemaVersion = 2
 )
+
+// SignedIntermediateKeepsCertificate reports a ca.intermediate_csr.issued record that
+// keeps the public CA certificate signed for a key held outside trstctl. Older records
+// keep only its subject, serial and the digest of the request. The certificate is an
+// optional field: the last release reads the record and skips it.
+func SignedIntermediateKeepsCertificate(data []byte) bool {
+	var signed struct {
+		CertificateDER []byte `json:"certificate_der"`
+	}
+	return json.Unmarshal(data, &signed) == nil && len(signed.CertificateDER) > 0
+}
 
 // ManagedLeafInventoryVersion recognizes both inventory-bearing managed-leaf
 // shapes. The approved shape adds one-use issuance authority to the same public
@@ -104,9 +112,7 @@ func ValidateSchemaVersion(e eventspec.Event) error {
 			ManagedLeafInventoryVersion(version)
 	case EventCAAuthorityImported, EventCAIntermediateCreated:
 		accepted = version == 1 || version == CAAuthorityCreatedEventSchemaVersion
-	case EventCAIntermediateCSRIssued:
-		accepted = version == 1 || version == CAIntermediateSignedSchemaVersion
-	case EventCAAuthorityRekeyed, EventCACrossSigned:
+	case EventCAAuthorityRekeyed, EventCAIntermediateCSRIssued, EventCACrossSigned:
 		accepted = version == 1
 	case EventEdgeDelegationIssued:
 		accepted = version == 1 || version == EdgeDelegationEventSchemaVersion

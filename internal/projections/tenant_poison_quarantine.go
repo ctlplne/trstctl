@@ -25,6 +25,10 @@ import (
 	"trstctl.com/trstctl/internal/succession/delegation"
 )
 
+// QuarantineUnknownSchema is the reason of an organization that stopped at a record of
+// a version that the program did not know: a newer program wrote it.
+const QuarantineUnknownSchema = "unknown_core_schema"
+
 // tenantPoisonQuarantine caches positive durable lookups during an ordered
 // replay. A healthy answer is checked again on the next event, because a peer
 // projector may quarantine that tenant between events. Known deterministic
@@ -34,13 +38,14 @@ type tenantPoisonQuarantine struct {
 	store                    *store.Store
 	known                    map[string]bool
 	lastAppliedEventSequence uint64
-	// resolved holds audited resolutions by tenant and failed sequence;
-	// clearResolved is set only by a rebuild from the start of history, and
-	// cleared names the tenants whose marker that rebuild is removing.
+	// resolved holds audited resolutions by tenant and failed sequence. rejudge is
+	// set only by a rebuild from the start of history, which removes every marker
+	// in its transaction and records again the ones that are still true. found
+	// holds those that its checks before the transaction came upon.
 	resolved          map[string]map[uint64]bool
-	clearResolved     bool
+	rejudge           bool
+	found             []store.ProjectionTenantQuarantine
 	resolutionsLoaded bool
-	cleared           map[string]bool
 	// remember is how long a replay of the whole history reuses what the
 	// database said about a tenant, instead of asking again for every event.
 	remember time.Duration
@@ -138,7 +143,7 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 			if !errors.Is(err, ErrUnknownSchemaVersion) || !tenantCoreProjectionCandidate(e) {
 				return false, err
 			}
-			if err := q.record(ctx, tx, e.TenantID, e.Sequence, "unknown_core_schema"); err != nil {
+			if err := q.record(ctx, tx, e.TenantID, e.Sequence, QuarantineUnknownSchema); err != nil {
 				return false, err
 			}
 			q.known[e.TenantID] = true
@@ -153,7 +158,7 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 			q.known[e.TenantID] = true
 			return true, nil
 		}
-		if e.Type == EventAgentHeartbeat && schemaVersionOf(e) <= AgentHeartbeatHostRootsSchemaVersion {
+		if e.Type == EventAgentHeartbeat && schemaVersionOf(e) <= AgentHeartbeatRelayEgressSchemaVersion {
 			var heartbeat AgentHeartbeat
 			if err := json.Unmarshal(e.Data, &heartbeat); err == nil &&
 				ValidateAgentHeartbeat(schemaVersionOf(e), e.TenantID, heartbeat) != nil {
@@ -288,9 +293,12 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 }
 
 func (q *tenantPoisonQuarantine) record(ctx context.Context, tx pgx.Tx, tenantID string, seq uint64, reasonCode string) error {
-	delete(q.cleared, tenantID)
 	if tx != nil {
 		return q.store.RecordProjectionTenantQuarantineTx(ctx, tx, tenantID, seq, reasonCode)
+	}
+	if q.rejudge {
+		q.found = append(q.found, store.ProjectionTenantQuarantine{TenantID: tenantID, FailedSequence: seq, ReasonCode: reasonCode})
+		return nil
 	}
 	return q.store.RecordProjectionTenantQuarantine(ctx, tenantID, seq, reasonCode)
 }
@@ -307,7 +315,7 @@ func (q *tenantPoisonQuarantine) confineApplyFailure(ctx context.Context, tx pgx
 		// An attached family (agent delegation, succession) decoded a known type
 		// at a schema version this build does not know. Same cause and same
 		// confinement as an unknown core schema.
-		reason = "unknown_core_schema"
+		reason = QuarantineUnknownSchema
 	}
 	if err := q.record(ctx, tx, e.TenantID, e.Sequence, reason); err != nil {
 		return false, err

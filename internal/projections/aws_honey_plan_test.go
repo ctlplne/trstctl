@@ -19,7 +19,7 @@ func TestAWSHoneyPlacementHasClosedPendingSchema(t *testing.T) {
 		plan    *AWSHoneyPlan
 		allowed bool
 	}{
-		{"legacy", 2, nil, true}, {"legacy with new data", 2, &plan, false}, {"missing plan", 3, nil, false}, {"with plan", 3, &plan, true},
+		{"ordinary lease", 2, nil, true}, {"decoy lease", 2, &plan, true}, {"a version that the last release refuses", 3, &plan, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pending.AWSHoney = tc.plan
@@ -45,7 +45,7 @@ func TestAWSHoneyPlacementHasClosedPendingSchema(t *testing.T) {
 	} {
 		other := pending
 		change(&other)
-		if other.ValidateAWSHoneyPlan(3) == nil {
+		if other.ValidateAWSHoneyPlan(2) == nil {
 			t.Fatal("different pending command accepted the placement")
 		}
 	}

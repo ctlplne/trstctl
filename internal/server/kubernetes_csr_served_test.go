@@ -76,11 +76,12 @@ func TestServedKubernetesPostureReportUsesAuthenticatedAgentEventProjection(t *t
 	if receipt.TenantID != h.tenant || receipt.ReportID != request.ReportID || receipt.RecordedAtUnix == 0 {
 		t.Fatalf("Kubernetes posture receipt = %+v", receipt)
 	}
-	if !h.hasEvent(t, projections.EventKubernetesControllerPostureReported) {
+	// The report names trstctl's own Certificates, which the last release does not read.
+	if !h.hasEvent(t, projections.EventKubernetesControllerPostureObserved) {
 		t.Fatal("Kubernetes posture report did not append its source event")
 	}
 	if err := h.log.Replay(ctx, 0, func(event events.Event) error {
-		if event.Type != projections.EventKubernetesControllerPostureReported {
+		if event.Type != projections.EventKubernetesControllerPostureObserved {
 			return nil
 		}
 		body := strings.ToLower(string(event.Data))
@@ -124,12 +125,12 @@ func TestServedKubernetesPostureReportUsesAuthenticatedAgentEventProjection(t *t
 		t.Fatalf("native certificates = %d %s", code, body)
 	}
 
-	before := servedEventCount(t, h, projections.EventKubernetesControllerPostureReported)
+	before := servedEventCount(t, h, projections.EventKubernetesControllerPostureObserved)
 	replayed, err := client.ReportKubernetesPosture(ctx, request)
 	if err != nil || replayed.RecordedAtUnix != receipt.RecordedAtUnix {
 		t.Fatalf("idempotent Kubernetes posture replay = %+v err=%v", replayed, err)
 	}
-	if after := servedEventCount(t, h, projections.EventKubernetesControllerPostureReported); after != before {
+	if after := servedEventCount(t, h, projections.EventKubernetesControllerPostureObserved); after != before {
 		t.Fatalf("idempotent replay appended %d events, want 0", after-before)
 	}
 

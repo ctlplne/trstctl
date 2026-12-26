@@ -259,7 +259,10 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 			return
 		}
 		if err := a.checkTenantService(r, principal.TenantID); err != nil {
-			if errors.Is(err, tenancy.ErrServiceUnavailable) {
+			var stopped *tenancy.Stopped
+			if errors.As(err, &stopped) {
+				writeVaultError(w, http.StatusServiceUnavailable, stopped.Error())
+			} else if errors.Is(err, tenancy.ErrServiceUnavailable) {
 				writeVaultError(w, http.StatusForbidden, "tenant service is suspended or offboarded")
 			} else {
 				writeVaultError(w, http.StatusServiceUnavailable, "tenant service authority is unavailable; retry later")

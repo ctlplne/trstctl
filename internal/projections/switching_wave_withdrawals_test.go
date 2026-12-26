@@ -18,35 +18,29 @@ import (
 func TestSwitchingRollbackCountPrivacy(t *testing.T) {
 	const subject = "reviewer@example.test"
 	const kind = projections.EventSwitchingWaveRolledBack
-	const version = projections.SwitchingWaveWithdrawalVersion
-	legacy := projections.SwitchingWaveRolledBack{WaveID: uuid.NewString(), Reason: "Requested by " + subject, RolledBackBy: subject}
-	current := projections.SwitchingWaveRolledBackWithCount{SwitchingWaveRolledBack: legacy, Withdrawn: 2}
-	for _, tc := range []struct {
-		schema int
-		value  any
-		valid  bool
-	}{
-		{1, legacy, true}, {1, current, false}, {version, legacy, false}, {version, current, true},
-	} {
-		raw, err := json.Marshal(tc.value)
+	two := 2
+	uncounted := projections.SwitchingWaveRolledBack{WaveID: uuid.NewString(), Reason: "Requested by " + subject, RolledBackBy: subject}
+	counted := uncounted
+	counted.Withdrawn = &two
+	for _, value := range []projections.SwitchingWaveRolledBack{uncounted, counted} {
+		raw, err := json.Marshal(value)
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = events.ValidateRegisteredEventPayload(events.Event{Type: kind, SchemaVersion: tc.schema, Data: raw})
-		if (err == nil) != tc.valid {
-			t.Fatalf("rollback v%d shape %T: %v", tc.schema, tc.value, err)
+		if err = events.ValidateRegisteredEventPayload(events.Event{Type: kind, SchemaVersion: 1, Data: raw}); err != nil {
+			t.Fatalf("rollback shape: %v", err)
 		}
 	}
-	raw, err := json.Marshal(current)
+	raw, err := json.Marshal(counted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scrubbed, changed, err := events.PseudonymizeEventDataForSubject(raw, tenantA, subject, kind, version)
+	scrubbed, changed, err := events.PseudonymizeEventDataForSubject(raw, tenantA, subject, kind, 1)
 	if err != nil || !changed || bytes.Contains(scrubbed, []byte(subject)) {
 		t.Fatalf("rollback actor retained: %v", err)
 	}
-	var after projections.SwitchingWaveRolledBackWithCount
-	if err := json.Unmarshal(scrubbed, &after); err != nil || after.WaveID != current.WaveID || after.Withdrawn != 2 {
+	var after projections.SwitchingWaveRolledBack
+	if err := json.Unmarshal(scrubbed, &after); err != nil || after.WaveID != counted.WaveID || after.Withdrawn == nil || *after.Withdrawn != 2 {
 		t.Fatal("privacy rewrite altered rollback evidence")
 	}
 }
@@ -84,11 +78,9 @@ func TestSwitchingRollbackCountRebuild(t *testing.T) {
 		})
 		legacy := projections.SwitchingWaveRolledBack{WaveID: tc.id, Reason: "verified rollback", RolledBackBy: "operator"}
 		if tc.known {
-			add(projections.EventSwitchingWaveRolledBack, projections.SwitchingWaveWithdrawalVersion,
-				projections.SwitchingWaveRolledBackWithCount{SwitchingWaveRolledBack: legacy, Withdrawn: tc.count})
-		} else {
-			add(projections.EventSwitchingWaveRolledBack, 1, legacy)
+			legacy.Withdrawn = &tc.count
 		}
+		add(projections.EventSwitchingWaveRolledBack, 1, legacy)
 	}
 	check := func() {
 		t.Helper()

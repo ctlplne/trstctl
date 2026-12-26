@@ -169,6 +169,11 @@ func (a *API) enrollBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	chain, err := a.agentEnroller.EnrollBootstrap(r.Context(), []byte(req.Token), csrDER)
 	if err != nil {
+		var stopped *tenancy.Stopped
+		if errors.As(err, &stopped) {
+			a.writeError(w, stopped)
+			return
+		}
 		if errors.Is(err, tenancy.ErrServiceUnavailable) {
 			// The token holder hears the same refusal for every tenant
 			// condition, whatever an inner error adds to the text.

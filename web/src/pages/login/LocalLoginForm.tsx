@@ -8,12 +8,13 @@ import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/StatePrimitives";
 import type { Me } from "@/lib/api";
 import { confirmLocalSession, localReauthenticationHeaders } from "@/auth/localReauthentication";
+import { organizationStoppedDetail } from "@/auth/organizationStopped";
 import { translateNow } from "@/i18n/I18nProvider";
 import { returnPath } from "./returnPath";
 
 /** LocalLoginForm signs in with the user name and passphrase kept in this
- * control plane (POST /auth/local/login). The server answers every failure the
- * same way, so this form does too. */
+ * control plane (POST /auth/local/login). The server answers every failure of a
+ * person the same way, so this form does too; a stopped organization it names. */
 export default function LocalLoginForm({ returnTo, secondary = false, prior }: { returnTo?: string; secondary?: boolean; prior?: Me }) {
   const schema = z.object({
     username: z.string().trim().min(1, translateNow("auth.local.usernameRequired")),
@@ -44,7 +45,8 @@ export default function LocalLoginForm({ returnTo, secondary = false, prior }: {
       });
       if (!response.ok) {
         setSubmitError(
-          translateNow(response.status === 401 ? "auth.local.rejected" : response.status === 429 ? "auth.local.rateLimited" : "auth.local.unavailable"),
+          (await organizationStoppedDetail(response)) ??
+            translateNow(response.status === 401 ? "auth.local.rejected" : response.status === 429 ? "auth.local.rateLimited" : "auth.local.unavailable"),
         );
         return;
       }

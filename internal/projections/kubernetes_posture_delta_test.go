@@ -134,15 +134,15 @@ func TestKubernetesPostureDeltaReplaysLikeItWasRecorded(t *testing.T) {
 	reports := postureReports()
 	record := func(i int) {
 		t.Helper()
-		version := projections.KubernetesPostureDeltaSchemaVersion
+		eventType := projections.EventKubernetesControllerPostureObserved
 		if i == 0 {
-			version = 1
+			eventType = projections.EventKubernetesControllerPostureReported
 		}
 		payload, err := projections.MarshalKubernetesPostureReport(reports[i])
 		if err != nil {
 			t.Fatalf("report %d: %v", i+1, err)
 		}
-		mustAppend(t, log, events.Event{TenantID: tenantA, Type: projections.EventKubernetesControllerPostureReported, SchemaVersion: version, Data: payload})
+		mustAppend(t, log, events.Event{TenantID: tenantA, Type: eventType, Data: payload})
 		if err := p.ProjectCatchUp(ctx, log); err != nil {
 			t.Fatalf("report %d: %v", i+1, err)
 		}
@@ -267,7 +267,7 @@ func TestKubernetesPostureTooManyIsRecordedWithItsTotal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev, err := log.Append(t.Context(), events.Event{TenantID: tenantA, Type: projections.EventKubernetesControllerPostureReported, SchemaVersion: projections.KubernetesPostureDeltaSchemaVersion, Data: payload})
+	ev, err := log.Append(t.Context(), events.Event{TenantID: tenantA, Type: projections.EventKubernetesControllerPostureObserved, Data: payload})
 	if err != nil {
 		t.Fatal(err)
 	}

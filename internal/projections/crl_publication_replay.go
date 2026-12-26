@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
@@ -79,7 +80,7 @@ func (r *crlPublicationReplay) observe(e events.Event) error {
 			}
 		}
 	case EventCAIntermediateCSRIssued:
-		if schemaVersionOf(e) != CAIntermediateSignedSchemaVersion {
+		if !caevent.SignedIntermediateKeepsCertificate(e.Data) {
 			return nil
 		}
 		var signed struct {

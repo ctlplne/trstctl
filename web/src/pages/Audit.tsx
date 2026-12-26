@@ -690,8 +690,8 @@ function readableEventType(type: string): string {
 
 /** An invitation reads the same whatever role it offers, though its event type says administrator. */
 function invitationLabel(event: Pick<AuditEvent, "type">): MessageKey | undefined {
-  if (event.type === "auth.local.administrator_invitation.issued") return "audit.invitation.issued";
-  if (event.type === "auth.local.administrator_invitation.accepted") return "audit.invitation.accepted";
+  if (/^auth\.local\.(administrator|member)_invitation\.issued$/.test(event.type)) return "audit.invitation.issued";
+  if (/^auth\.local\.(administrator|member)_invitation\.accepted$/.test(event.type)) return "audit.invitation.accepted";
 }
 
 function expiryDecisionLabel(event: AuditEvent, fields: AuditPresentation): MessageKey | undefined {

@@ -320,13 +320,15 @@ func TestBuildAutonomouslyCompletesPreparedPrivacyErasureBeforeRestore(t *testin
 		bytes.Contains(canonical.Data, []byte(subject)) {
 		t.Fatalf("startup completion event differs or leaks subject: %+v", canonical)
 	}
-	expectedData, err := json.Marshal(projections.PrivacySubjectErased{
+	expected := projections.PrivacySubjectErased{
 		OperationID: prepared.OperationID, RequestBinding: prepared.RequestBinding,
 		SubjectRef: prepared.SubjectRef, RequestedByRef: prepared.RequestedByRef,
-		Reason: prepared.Reason, Selectors: prepared.Selectors, Counts: prepared.Counts,
+		Reason: prepared.Reason, Selectors: prepared.Selectors,
 		RecoveryFences:        prepared.RecoveryFences,
 		SchedulerDispositions: prepared.SchedulerDispositions,
-	})
+	}
+	expected.SetCounts(prepared.Counts)
+	expectedData, err := json.Marshal(expected)
 	if err != nil {
 		t.Fatal(err)
 	}

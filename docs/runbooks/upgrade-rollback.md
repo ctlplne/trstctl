@@ -544,6 +544,11 @@ kubectl -n trstctl rollout status daemonset/trstctl-agent --timeout=10m
 kubectl -n trstctl rollout status deployment/trstctl-signer --timeout=10m
 ```
 
+If an organization is refused after the rollback because it is stopped (0.7.5 says `tenant
+service is suspended or offboarded`), the older release met a record that it cannot read. Roll
+forward again: the newer release serves it again while it starts. See
+[a historical event cannot be projected](poisoned-event-quarantine.md).
+
 `helm rollback` runs the previous binary against the database as the upgrade
 left it. That is safe when the preflight's rollback method was
 `redeploy_previous_binary`, including after a migration failed partway (see
