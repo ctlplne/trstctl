@@ -27135,7 +27135,33 @@ export const messages = {
     defaultMessage: "Older expectation; check the current certificate",
     description: "Historical endpoint observation was superseded by a newer expected certificate.",
   },
-  "audit.filter.limitRange": { defaultMessage: "1–100 events", description: "Allowed limit for one audit search or export." },
+  "audit.filter.limitRange": { defaultMessage: "1–100 events in the list", description: "Allowed page size of the list of audit events. An export is not limited by it." },
+  "audit.export.wholeSelection": {
+    defaultMessage: "An export holds every event that matches the applied filters, not only the ones in the list.",
+    description: "Below the export button of the audit page.",
+  },
+  "audit.export.filtersNotApplied": {
+    defaultMessage: "You changed the filters and have not applied them. The export uses the filters that the list shows now.",
+    description: "Shown at the export button while the filter form differs from the applied filters.",
+  },
+  "audit.export.everyMatch": {
+    defaultMessage: "Every event that matches the applied filters",
+    description: "Scope of a signed audit evidence bundle.",
+  },
+  "audit.export.partsReady": {
+    defaultMessage: "Signed evidence ready: {records} events in {count} files",
+    description: "Heading of an audit export that was split into numbered signed files.",
+  },
+  "audit.export.downloadParts": { defaultMessage: "Download all files", description: "Saves every numbered part of a large signed audit export." },
+  "audit.export.partsWhy": {
+    defaultMessage:
+      "One signature covers about half a megabyte of events, so this export has numbered files. Keep them together. Each file continues the one before, and the check below notices a missing or changed file.",
+    description: "Explains why a large signed audit export has several files.",
+  },
+  "audit.export.checkParts": {
+    defaultMessage: "Then check all files together, also on a computer without a network:",
+    description: "Introduces the command that verifies the numbered parts of an audit export.",
+  },
   "audit.filter.window": { defaultMessage: "Result window", description: "Choose the newest or earliest matching audit events." },
   "audit.filter.windowHelp": { defaultMessage: "Applied after tenant and search filters, before the limit.", description: "Order of audit window selection." },
   "audit.filter.windowLatest": { defaultMessage: "Newest matching events", description: "Latest audit event window." },
@@ -32276,6 +32302,11 @@ export const messages = {
   "notifications.recovery.poolServer.verified": {
     defaultMessage: "{name}: a new certificate was delivered and its listener shows it ({time}).",
     description: "One server of an application on several servers, after its replacement is verified.",
+  },
+  "notifications.recovery.poolServer.stale": {
+    defaultMessage:
+      "{name}: the new certificate was last seen there on {time}. Its agent checks every hour. If this time does not change, start the agent, or update it if it is older than this server.",
+    description: "One server of an application on several servers that got the new certificate and was not checked lately.",
   },
   "notifications.recovery.poolServer.old": {
     defaultMessage: "{name}: still has the old certificate. Check its renewal and delivery.",
@@ -42783,10 +42814,6 @@ export const messages = {
     defaultMessage:
       "CT monitoring watches public logs for certificates your tenant did not request. The discovery worker polls configured logs, records tenant-scoped findings, and dispatches unexpected-issuance alerts through the notification outbox.",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Posture.tsx.",
-  },
-  "source.current.filters.4e3b0ba1cb": {
-    defaultMessage: "Current filters",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Audit.tsx.",
   },
   "source.current.rotation.version.ede128c23f": {
     defaultMessage: "Current rotation version:",

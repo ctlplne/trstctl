@@ -932,7 +932,7 @@ describe("operational console surface", () => {
     await user.click(screen.getByRole("button", { name: /Export evidence/i }));
     expect(await screen.findByText("jws: sealed.bundle")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download signed bundle" })).toHaveAttribute("download", "audit-evidence.jws.json");
-    expect(apiMock.exportAudit).toHaveBeenCalledWith({ limit: 50, window: "latest" }, expect.any(AbortSignal));
+    expect(apiMock.exportAudit).toHaveBeenCalledWith({ limit: "all" }, expect.any(AbortSignal));
   });
 
   it("distinguishes a catalog action from an event type and preserves scope through signed export", async () => {
@@ -960,7 +960,9 @@ describe("operational console surface", () => {
     expect(apiMock.auditEvents).toHaveBeenLastCalledWith(expected, expect.any(AbortSignal));
     await user.click(screen.getByText("Signatures and evidence export", { exact: true }));
     await user.click(screen.getByRole("button", { name: /Export evidence/i }));
-    await waitFor(() => expect(apiMock.exportAudit).toHaveBeenCalledWith(expected, expect.any(AbortSignal)));
+    // The page size belongs to the list; an export holds every match.
+    const everyMatch = { featureID: "F1", type: "certificate.recorded", asOf: 10, q: "app", limit: "all" };
+    await waitFor(() => expect(apiMock.exportAudit).toHaveBeenCalledWith(everyMatch, expect.any(AbortSignal)));
   });
 
   it("filters audit events through served params and opens the event detail drawer", async () => {

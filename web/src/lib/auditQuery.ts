@@ -4,7 +4,7 @@ import type { AuditQuery } from "./api";
  * Adding a filter must not quietly widen a download. */
 export function auditQueryParams(options?: AuditQuery): URLSearchParams {
   const params = new URLSearchParams();
-  params.set("limit", String(options?.limit ?? 50));
+  if (options?.limit !== "all") params.set("limit", String(options?.limit ?? 50));
   if (options?.window) params.set("window", options.window);
   if (options?.tool) params.set("tool", options.tool);
   if (options?.type) params.set("type", options.type);
@@ -15,6 +15,8 @@ export function auditQueryParams(options?: AuditQuery): URLSearchParams {
   if (options?.asOf != null) params.set("as_of", String(options.asOf));
   if (options?.q) params.set("q", options.q);
   if (options?.about) params.set("about", options.about);
+  if (options?.after != null) params.set("after", String(options.after));
+  if (options?.chainFrom) params.set("chain_from", options.chainFrom);
   return params;
 }
 

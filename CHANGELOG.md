@@ -346,6 +346,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   to act on the hundred that it shows, and asked nine questions one after the other. It now asks
   about its own certificates only, all at once. With 40,000 certificates that part of a page took
   several hundred milliseconds and now takes a few.
+- A renewal that waits for an agent names it: "The renewal waits for agent web3, which has not
+  answered since ...", with what to do. The identity's page said only that a renewal was queued or
+  running, also while the server that had to install it was away.
 
 ### Certificate authorities
 
@@ -935,6 +938,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Home names a channel that delivers nothing, since when, and how many notices wait: after three
   failures in a row, or when a notice has waited for five minutes. With a second channel, the
   outage of the first is also reported through it, once, and once a day while it lasts.
+- A certificate that several servers serve with keys of their own: an accepted expiry warning can
+  be resolved as soon as every server has shown its new certificate. Servers that had renewed
+  before somebody accepted the warning were called "still has the old certificate", and the
+  warning stayed open until they renewed once more. The list now gives each server's reading and
+  its time.
+- A listener at an address that only its own host reaches, such as `127.0.0.1:443`, is checked
+  every hour by that host's agent (`endpoint.local_verify`). The check went to a network relay,
+  for which the address means another machine, and warned about healthy servers as unreachable.
+  Agents of 0.7.5 and earlier do not know this work and are not asked.
+- A warning about an endpoint names the destination next to its address.
 
 ### Approvals and access control
 
@@ -1175,6 +1188,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   of the sign-in, where a proxy may log it. The sign-in is now told the page only.
 - `trstctl-cli access run` and `secrets run` no longer tell the command that they start where the
   caller's own token file is: every launcher drops each `TRSTCTL_*TOKEN*` variable.
+- A change of a secret that meets another one, which still waits for its approval, is refused with
+  that request's ID and how it is approved. The answer was "Idempotency-Key belongs to a different
+  application-secret command", although the key was new.
 
 ### Privileged access, SSH and code signing
 
@@ -1330,6 +1346,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   and the reason of a declined role. Until now 180 such columns kept the name. The preview counts
   these rows (`person_columns`), and the export for a person names each table with the number of
   its rows that name them (`mentions`).
+- **Export evidence** on the audit page exports every event that matches the applied filters. It
+  exported the events of the list, 100 at most, and called that "Current filters". A selection
+  that one signature cannot hold is written as numbered signed files, as
+  `trstctl-cli audit export` does, with the command that checks them together. Filters that were
+  changed and not applied are named at the button.
 
 ### Assistant interface (MCP)
 
@@ -1377,6 +1398,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   read-only. [Connect an AI assistant](docs/guides/connect-an-assistant.md) lists the scopes of
   a read-only token.
 - The MCP lookups refuse a `limit` outside 1–100.
+- An assistant sees the serial number of a certificate that a scan found. Scans keep the facts and
+  usually not the certificate, and without it the number was replaced by `[REDACTED]`, as was every
+  serial number of 12 to 15 bytes.
 - A command that waits for a second decision answers in one shape, also for code signing, a
   changed profile and the start of a migration run: the request's ID and its state.
   `rotate_certificate` offers a proposal under two-person control, as `issue_certificate` does,
@@ -1812,6 +1836,15 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   and no longer uses up the message that names what a restored installation lacks.
 - A notice that could not be sent because the secure handshake got no answer now says so. It named
   no step before.
+- The first start on a busy machine waits up to two minutes for the signing process and says so
+  in the log. It gave up after ten seconds, and the start had to be repeated by hand. A signing
+  process that stops, for example over a setting that it refuses, now ends the start at once with
+  its exit status. The lines about a slow start give the elapsed time in words, not in nanoseconds.
+- A busy server no longer refuses a request because its audit entry was applied too soon. The
+  background reader of the event log could apply an entry such as a policy decision before the
+  request had closed its own record of it. The request then answered 503 "policy decision audit
+  unavailable" or "evidence audit is unavailable", although the entry was written. 0.7.5 has this
+  fault too.
 
 ### Fixes that fit nowhere else
 

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef } from "react";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import type { AuditBundle } from "@/lib/api";
+import { signedRecords } from "@/lib/auditExport";
 
 // A plain signed export carries Go's zero time. Preserve that canonical
 // envelope for the verifier, but never show it as an authority assertion.
@@ -54,7 +55,7 @@ export function AuditEvidenceBundle({ bundle, policy = false }: { bundle: AuditB
         </div>
         <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.scope.b073f6c68e")}</dt>
-          <dd>{policy ? t("audit.export.policyScope") : translateNow("source.current.filters.4e3b0ba1cb")}</dd>
+          <dd>{policy ? t("audit.export.policyScope") : t("audit.export.everyMatch")}</dd>
         </div>
         <div>
           <dt className="font-medium text-muted-foreground">{t("audit.export.anchorStatus")}</dt>
@@ -91,6 +92,47 @@ export function AuditEvidenceBundle({ bundle, policy = false }: { bundle: AuditB
         <summary className="cursor-pointer font-medium">{t("audit.export.inspect")}</summary>
         <p className="mt-2 max-h-48 overflow-auto break-all rounded-control bg-muted p-3 font-mono text-xs">{payload}</p>
       </details>
+    </section>
+  );
+}
+
+const partFile = (index: number) => `audit-evidence.part-${String(index + 1).padStart(3, "0")}.json`;
+
+/** The numbered signed parts of an export that one signature cannot hold. */
+export function AuditEvidenceParts({ parts }: { parts: AuditBundle[] }) {
+  const { t } = useTranslation();
+  const list = useRef<HTMLUListElement>(null);
+  const records = parts.reduce((sum, part) => sum + signedRecords(part).length, 0);
+  const anchored = parts.every((part) => Boolean(part.anchor?.kind));
+  const verify = `trstctl-cli audit verify --audit-jwks audit.jwks.json${parts.map((_, i) => ` --artifact ${partFile(i)}`).join("")}${anchored ? " --tsa-root tsa-root.pem --require-anchor" : ""}`;
+  return (
+    <section aria-labelledby="evidence-parts-heading" className="ui-panel min-w-0 p-comfortable text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="evidence-parts-heading" className="text-title font-semibold">
+          {t("audit.export.partsReady", { count: String(parts.length), records: String(records) })}
+        </h2>
+        <Button type="button" onClick={() => list.current?.querySelectorAll("a").forEach((link) => link.click())}>
+          {t("audit.export.downloadParts")}
+        </Button>
+      </div>
+      <p className="mt-2 max-w-3xl text-muted-foreground">{t("audit.export.partsWhy")}</p>
+      <ul ref={list} className="mt-3 grid gap-1">
+        {parts.map((part, index) => (
+          <li key={partFile(index)}>
+            <a
+              className="font-medium text-link underline"
+              download={partFile(index)}
+              href={`data:application/json;charset=utf-8,${encodeURIComponent(`${JSON.stringify(part, null, 2)}\n`)}`}
+            >
+              {partFile(index)}
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 max-w-3xl">{t("audit.export.trust")}</p>
+      <code className="mt-2 block wrap-anywhere rounded-control bg-muted p-3 text-xs">trstctl-cli audit verification-keys &gt; audit.jwks.json</code>
+      <p className="mt-2 max-w-3xl">{t("audit.export.checkParts")}</p>
+      <code className="mt-2 block wrap-anywhere rounded-control bg-muted p-3 text-xs">{verify}</code>
     </section>
   );
 }

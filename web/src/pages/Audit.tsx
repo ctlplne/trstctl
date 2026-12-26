@@ -20,7 +20,8 @@ import { AppQueryProvider, useApiQuery, useHasAppQueryProvider } from "@/lib/que
 import { useAuth } from "@/auth/AuthProvider";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
-import { AuditEvidenceBundle } from "@/pages/audit/AuditEvidenceBundle";
+import { AuditEvidenceBundle, AuditEvidenceParts } from "@/pages/audit/AuditEvidenceBundle";
+import { signedEvidence, wholeSelection } from "@/lib/auditExport";
 import { AuditAnchoringPanel } from "@/pages/audit/AuditAnchoringPanel";
 import { AuditArchivePanel } from "@/pages/audit/AuditArchivePanel";
 import { AuditLegalHoldsPanel } from "@/pages/audit/AuditLegalHoldsPanel";
@@ -83,6 +84,7 @@ function AuditWorkspace() {
   const moduleScope = searchParams.get("tool") || moduleAuditTool(module) || module;
   const moduleScopeLabelKey = auditToolLabelKey(moduleScope);
   const applied = toAuditQuery(initialFilters, moduleScope);
+  const filtersChanged = JSON.stringify(toAuditQuery(filters, moduleScope)) !== JSON.stringify(applied);
   const queryKey = ["audit", user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|"), applied];
   const scopeKey = JSON.stringify(queryKey);
   const scopeRef = useRef(scopeKey);
@@ -98,7 +100,7 @@ function AuditWorkspace() {
     applyFilters(filters, true);
   }
   const [selected, setSelected] = useState<AuditEvent | null>(null);
-  const [bundle, setBundle] = useState<AuditBundle | null>(null);
+  const [evidence, setEvidence] = useState<AuditBundle[] | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   // J1: the export encoding. The signed bundle stays the default because it is
   // the only format that is itself verifiable; the rest exist so a SOC can
@@ -114,7 +116,7 @@ function AuditWorkspace() {
     scopeRef.current = scopeKey;
     setFilters(initialFilters);
     setSelected(null);
-    setBundle(null);
+    setEvidence(null);
     setExportError(null);
     setBusy(false);
     return () => exportController.current?.abort();
@@ -139,16 +141,16 @@ function AuditWorkspace() {
     exportController.current = controller;
     setBusy(true);
     setExportError(null);
-    setBundle(null);
+    setEvidence(null);
     try {
       if (exportFormat !== "jws") {
         // A record stream is a file, not something to render: a year of audit
         // events pasted into the page would hang the browser and help nobody.
-        await api.downloadAuditExport(applied, exportFormat, controller.signal);
+        await api.downloadAuditExport(wholeSelection(applied), exportFormat, controller.signal);
         return;
       }
-      const exported = await api.exportAudit(applied, controller.signal);
-      if (!controller.signal.aborted && scopeRef.current === startedScope) setBundle(exported);
+      const exported = await signedEvidence(applied, (query) => api.exportAudit(query, controller.signal));
+      if (!controller.signal.aborted && scopeRef.current === startedScope) setEvidence(exported);
     } catch (err) {
       if (!controller.signal.aborted && scopeRef.current === startedScope) setExportError(apiProblemMessage(err, "Could not export evidence"));
     } finally {
@@ -505,7 +507,7 @@ function AuditWorkspace() {
                 className="h-9 w-52"
                 value={exportFormat}
                 onChange={(event) => {
-                  setBundle(null);
+                  setEvidence(null);
                   setExportError(null);
                   setExportFormat(event.target.value);
                 }}
@@ -522,6 +524,12 @@ function AuditWorkspace() {
               {translateNow("source.export.evidence.caab91492e")}
             </Button>
           </div>
+          <p className="max-w-3xl text-sm text-muted-foreground">{t("audit.export.wholeSelection")}</p>
+          {filtersChanged ? (
+            <p role="status" className="max-w-3xl text-sm font-medium">
+              {t("audit.export.filtersNotApplied")}
+            </p>
+          ) : null}
           <p className="max-w-3xl text-sm text-muted-foreground">
             {t("audit.design.retentionBoundary")}{" "}
             <Link className="font-medium text-link underline" to="/privacy">
@@ -529,7 +537,8 @@ function AuditWorkspace() {
             </Link>
           </p>
           {exportError && <ErrorState title={translateNow("source.evidence.export.unavailable.9cb4129ff9")}>{exportError}</ErrorState>}
-          {bundle && <AuditEvidenceBundle bundle={bundle} />}
+          {evidence?.length === 1 ? <AuditEvidenceBundle bundle={evidence[0]!} /> : null}
+          {evidence && evidence.length > 1 ? <AuditEvidenceParts parts={evidence} /> : null}
           {events && <HashChainPanel events={events} />}
           <AuditAnchoringPanel />
           <AuditArchivePanel />

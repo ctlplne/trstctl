@@ -2080,8 +2080,12 @@ export interface AuditQuery {
   q?: string;
   /** A name, identity ID, certificate ID, serial or fingerprint: every record about it. */
   about?: string;
-  limit?: number;
+  /** "all" is for an export, which holds every matching event and not one page of the list. */
+  limit?: number | "all";
   window?: "earliest" | "latest";
+  /** Where a numbered part of a large export starts, and the chain head that it continues. */
+  after?: number;
+  chainFrom?: string;
 }
 
 export interface RiskQuery {

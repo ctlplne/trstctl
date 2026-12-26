@@ -150,12 +150,54 @@ describe("audit module scope (S-B4)", () => {
     renderAt("/audit?module=workload&q=payments&as_of=12&limit=2");
     const expected = { tool: "workloads_machines", q: "payments", asOf: 12, limit: 2, window: "latest" };
     await waitFor(() => expect(apiMock.auditEvents.mock.calls.at(-1)?.[0]).toEqual(expected));
+    // The list shows two events; an export holds every one that matches.
+    const everyMatch = { tool: "workloads_machines", q: "payments", asOf: 12, limit: "all" };
     await user.click(screen.getByText("Signatures and evidence export"));
     await user.click(screen.getByRole("button", { name: "Export evidence" }));
-    await waitFor(() => expect(apiMock.exportAudit.mock.calls.at(-1)?.[0]).toEqual(expected));
+    await waitFor(() => expect(apiMock.exportAudit.mock.calls.at(-1)?.[0]).toEqual(everyMatch));
     await user.selectOptions(screen.getByLabelText("Export format"), "ndjson");
     await user.click(screen.getByRole("button", { name: "Export evidence" }));
-    await waitFor(() => expect(apiMock.downloadAuditExport.mock.calls.at(-1)?.slice(0, 2)).toEqual([expected, "ndjson"]));
+    await waitFor(() => expect(apiMock.downloadAuditExport.mock.calls.at(-1)?.slice(0, 2)).toEqual([everyMatch, "ndjson"]));
+  });
+
+  it("writes what one signature cannot hold as numbered files that continue each other", async () => {
+    const signed = (sequences: number[], chain_head: string) =>
+      ({
+        format: "jws",
+        chain_head,
+        bundle: `head.${btoa(JSON.stringify({ records: sequences.map((sequence) => ({ sequence })) }))}.signature`,
+      }) as AuditBundle;
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    apiMock.exportAudit.mockImplementation(async ({ limit, after }: { limit: number | "all"; after?: number }) => {
+      if (limit === "all" || limit > 200) throw new ApiError(413, JSON.stringify({ code: "audit_export_too_large", detail: "too large" }));
+      return after === 0 ? signed(range(1, 200), "head-one") : signed(range(201, 260), "head-two");
+    });
+    const user = userEvent.setup();
+    renderAt("/audit?about=payroll.example.test");
+    await screen.findByText("secret.rotate");
+    await user.click(screen.getByText("Signatures and evidence export"));
+    await user.click(screen.getByRole("button", { name: "Export evidence" }));
+    expect(await screen.findByRole("heading", { name: "Signed evidence ready: 260 events in 2 files" })).toBeInTheDocument();
+    expect(apiMock.exportAudit.mock.calls.map(([query]) => query)).toEqual([
+      { about: "payroll.example.test", limit: "all" },
+      { about: "payroll.example.test", limit: 400, after: 0 },
+      { about: "payroll.example.test", limit: 200, after: 0 },
+      { about: "payroll.example.test", limit: 200, after: 200, chainFrom: "head-one" },
+    ]);
+    for (const name of ["audit-evidence.part-001.json", "audit-evidence.part-002.json"]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("download", name);
+    }
+    expect(screen.getByText(/audit verify .*--artifact audit-evidence.part-001.json --artifact audit-evidence.part-002.json/)).toBeInTheDocument();
+  });
+
+  it("says that changed filters are not applied before somebody exports with the old ones", async () => {
+    const user = userEvent.setup();
+    renderAt("/audit?module=workload");
+    await screen.findByText("secret.rotate");
+    await user.click(screen.getByText("Signatures and evidence export"));
+    expect(screen.queryByText(/have not applied them/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Search activity"), "payroll");
+    expect(screen.getByText(/You changed the filters and have not applied them/)).toBeInTheDocument();
   });
 
   it("shows no scope chip on the unscoped audit surface", async () => {

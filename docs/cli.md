@@ -197,12 +197,17 @@ trstctl-cli certificates list --all --needs-action true | jq -r '.items[].subjec
 ### Save evidence from the console
 
 1. Open **Change history**. Under **Search activity**, apply the filters you
-   want. By default the selection covers the 50 latest matching records.
-   For a reproducible cutoff, set the last sequence before exporting.
+   want. The list shows up to 100 events; an export holds every event that
+   matches the applied filters. For a reproducible cutoff, set the last
+   sequence before exporting.
 2. Open **Signatures and evidence export**, keep the signed JWS format, and
    choose **Export evidence**. Select **Download signed bundle** to save
    `audit-evidence.jws.json`. **Inspect signed text** shows the compact
    signature for inspection. Keep the complete JSON file for verification.
+   One signature covers about half a megabyte of events. A larger selection
+   gives numbered files, `audit-evidence.part-001.json` and so on: choose
+   **Download all files**, keep them together, and check them with the
+   command shown there.
 3. In **Policy** under **Framework evidence and reports**, **Export audit
    evidence** and **Download audit evidence** save up to 500 events,
    earliest first. This tenant audit export is separate from the selected
