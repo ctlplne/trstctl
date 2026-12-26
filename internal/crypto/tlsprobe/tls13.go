@@ -48,6 +48,9 @@ const (
 	tls13MaxMessages     = 8
 	tls13MaxChain        = 16
 	tls13MaxCertBytes    = 1 << 16
+	// tls13MaxRSABits is the largest RSA key that the reader works with, the limit of crypto/tls.
+	// A check with a larger one takes seconds of processor time, and no deadline stops it.
+	tls13MaxRSABits = 8192
 
 	recChangeCipherSpec = 20
 	recAlert            = 21
@@ -527,6 +530,21 @@ func parseCertificateMessage(body []byte) ([][]byte, error) {
 	return chain, nil
 }
 
+// refuseHugeRSAKeys refuses a chain with a larger RSA key than the reader works with, before
+// anything is computed with one. A certificate that does not parse is refused where it is used.
+func refuseHugeRSAKeys(chain [][]byte) error {
+	for _, der := range chain {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			continue
+		}
+		if key, ok := cert.PublicKey.(*rsa.PublicKey); ok && key.N.BitLen() > tls13MaxRSABits {
+			return fmt.Errorf("tlsprobe: the server shows an RSA key of %d bits, and keys above %d bits are not checked", key.N.BitLen(), tls13MaxRSABits)
+		}
+	}
+	return nil
+}
+
 func parseCertificateVerify(body []byte) (uint16, []byte, error) {
 	r := wireReader{b: body}
 	scheme, sig := r.u16(), r.vec16()
@@ -938,6 +956,9 @@ func flightStep(out *serverFlight, step *int, msg []byte, sp suiteParams, transc
 		return false, nil
 	case *step == 1 && typ == hsCertificate:
 		chain, err := parseCertificateMessage(body)
+		if err == nil {
+			err = refuseHugeRSAKeys(chain)
+		}
 		out.chain = chain
 		*step = 2
 		return false, err
