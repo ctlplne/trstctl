@@ -1,8 +1,9 @@
+import { CeremonyApprovalStep } from "./CeremonyApprovalStep";
 import { ShieldCheck } from "lucide-react";
 import { ErrorState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
-import type { CAAuthority, CACeremonyStartRequest } from "@/lib/api";
+import type { CAKeyCeremony, CAAuthority, CACeremonyStartRequest } from "@/lib/api";
 import type { CAExistingImportCSR } from "@/lib/api-types.gen";
 import { KeyValue, LabeledInput, LabeledSelect, OfflineSpecFields, type OfflineCAForm } from "./CAHierarchyFormParts";
 
@@ -16,6 +17,7 @@ export type ExistingCAImportMode = "prepare" | "preprovisioned" | "keyimport";
 export function ExistingCAImportWorkflow({
   authorities,
   busy,
+  ceremony,
   ceremonyID,
   error,
   form,
@@ -33,6 +35,7 @@ export function ExistingCAImportWorkflow({
 }: {
   authorities: CAAuthority[];
   busy: boolean;
+  ceremony: CAKeyCeremony | null;
   ceremonyID: string;
   error: string | null;
   form: ExistingCAForm;
@@ -199,6 +202,7 @@ export function ExistingCAImportWorkflow({
             onChange={onCeremonyIDChange}
             placeholder={t("caHierarchy.existing.placeholderCeremonyID")}
           />
+          <CeremonyApprovalStep ceremony={ceremony} ceremonyID={ceremonyID} />
           {keyImport && ceremonyID.trim() !== "" && <KeyImportSteps ceremonyID={ceremonyID.trim()} form={form} spec={spec} />}
           {imported && (
             <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

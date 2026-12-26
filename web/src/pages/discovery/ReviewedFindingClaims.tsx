@@ -1,3 +1,4 @@
+import { useIdentityNames } from "@/components/identityNames";
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ export function ReviewedFindingClaims({
   const { t } = useTranslation();
   const [rows, setRows] = useState<ClaimRow[]>(() => findings.map((finding) => ({ finding, identity: "", key: newIdempotencyKey(), done: false })));
   const [inUse, setInUse] = useState("");
+  const nameOf = useIdentityNames(identities);
   const [reason, setReason] = useState("");
   const [started, setStarted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -118,7 +120,7 @@ export function ReviewedFindingClaims({
               {(identities.length <= longList || inUse === row.key ? identities : identities.filter((identity) => identity.id === row.identity)).map(
                 (identity) => (
                   <option key={identity.id} value={identity.id}>
-                    {identity.name} · {identity.kind} · {identity.id}
+                    {nameOf(identity.id, identity.name)} · {identity.kind} · {identity.id}
                   </option>
                 ),
               )}

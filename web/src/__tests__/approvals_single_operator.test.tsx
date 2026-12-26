@@ -316,6 +316,29 @@ describe("single-operator approval in the approvals inbox", () => {
     await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c", { singleOperator: true }));
   });
 
+  it("gives the only operator one way to review their own waiting change", async () => {
+    apiMock.approvalRequests.mockResolvedValue([approvalRequest({ requester: "dev@example.test", approval_count: 0 })]);
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await screen.findByText(/you are the only operator, so you may decide it/i);
+    expect(screen.queryByText(/a different person must decide it/i)).not.toBeInTheDocument();
+    const review = screen.getByRole("button", { name: "Review request" });
+    expect(review).toBeEnabled();
+    await user.click(review);
+    const dialog = screen.getByRole("dialog", { name: "Review request" });
+    expect(within(dialog).getByText(/you are the only operator, so you may approve your own change/i)).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Approve as the only operator" })).toBeVisible();
+  });
+
+  it("keeps asking for a different person while somebody else can decide", async () => {
+    apiMock.singleOperator.mockResolvedValue({ available: true, configured: true, enabled: true, sole_operator_standing: false });
+    apiMock.approvalRequests.mockResolvedValue([approvalRequest({ requester: "dev@example.test", approval_count: 0 })]);
+    renderAt("/approvals");
+    expect(await screen.findByText(/a different person must decide it/i)).toBeVisible();
+    await waitFor(() => expect(apiMock.singleOperator).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Review request" })).toBeDisabled();
+  });
+
   it("does not offer it when someone else opened the request", async () => {
     const { dialog } = await openReview("other@example.test");
     await within(dialog).findByRole("button", { name: "Approve request" });

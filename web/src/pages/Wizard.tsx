@@ -961,6 +961,7 @@ function AgentStep({
     roles: token?.roles,
     agentServer: token?.agent_server,
     agentServerName: token?.agent_server_name,
+    publicOrigin: token?.public_origin,
   });
 
   return (

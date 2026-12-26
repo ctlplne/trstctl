@@ -1,3 +1,4 @@
+import { useIdentityNames } from "@/components/identityNames";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -30,6 +31,7 @@ export function EarlyRenewal({ items, account, restriction, onAccepted }: Props)
     (item) => item.renewal_source === "not_due" && !item.due && item.identity_status === "deployed" && item.blockers.length === 0 && item.certificate_id,
   );
   const selected = eligible.find((item) => keyFor(item) === key);
+  const nameOf = useIdentityNames(eligible.map((item) => ({ id: item.identity_id, name: item.identity_name })));
   const pair = useApiQuery(
     ["early-renewal", account.tenant_id, account.subject, review?.identity_id, review?.certificate_id],
     async ({ signal }) => {
@@ -75,7 +77,11 @@ export function EarlyRenewal({ items, account, restriction, onAccepted }: Props)
                   <option value="">{t("identities.automation.earlyPick")}</option>
                   {eligible.map((item) => (
                     <option key={keyFor(item)} value={keyFor(item)}>
-                      {t("identities.automation.earlyOption", { name: item.identity_name, owner: item.owner_name, certificate: item.certificate_id })}
+                      {t("identities.automation.earlyOption", {
+                        name: nameOf(item.identity_id, item.identity_name),
+                        owner: item.owner_name,
+                        certificate: item.certificate_id,
+                      })}
                     </option>
                   ))}
                 </Select>

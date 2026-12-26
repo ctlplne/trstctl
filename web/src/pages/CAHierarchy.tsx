@@ -41,8 +41,10 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/components/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { isOfflineRoot } from "@/lib/caAuthority";
+import { CeremonyApprovalStep } from "./cahierarchy/CeremonyApprovalStep";
 import { IssuerSetupDialog } from "./cahierarchy/CAIssuerSetupParts";
-import { CAHorizonBadge, CAHorizonRenewBy, CALineageTree, isOfflineRoot } from "./cahierarchy/CAHierarchyPageParts";
+import { CAHorizonBadge, CAHorizonRenewBy, CALineageTree } from "./cahierarchy/CAHierarchyPageParts";
 import { CARolloverDraft } from "./cahierarchy/CARolloverDraft";
 import { ExternalCAHeldIssuesPanel } from "./cahierarchy/CAHierarchyHeldIssuesPart";
 import { SignedIntermediatesDialog } from "./cahierarchy/CAHierarchySignedIntermediatesPart";
@@ -350,6 +352,12 @@ export function CAHierarchy() {
     }
   }
 
+  // An import spends its ceremony and adds an authority, so both summaries are read again.
+  async function authorityImported(ceremonyID: string) {
+    setCeremony((current) => (current?.id === ceremonyID.trim() ? null : current));
+    await refreshAuthorities();
+  }
+
   function handleAuthorityCreated(authority: CAAuthority) {
     setCreateAuthorityKind(null);
     setAuthorities((current) => [authority, ...current.filter((item) => item.id !== authority.id)]);
@@ -545,6 +553,7 @@ export function CAHierarchy() {
       });
       setOfflineRoot(next);
       setOfflineIntermediateForm((current) => ({ ...current, parentID: next.id }));
+      await authorityImported(offlineRootCeremonyID);
     } catch (err) {
       setOfflineError(errorText(err, "Could not import offline root"));
     } finally {
@@ -598,6 +607,7 @@ export function CAHierarchy() {
           spec: offlineFormSpec(offlineIntermediateForm),
         }),
       );
+      await authorityImported(offlineIntermediateCeremonyID);
     } catch (err) {
       setOfflineError(errorText(err, "Could not import offline-signed intermediate"));
     } finally {
@@ -671,6 +681,7 @@ export function CAHierarchy() {
           spec: offlineFormSpec(existingCAForm),
         }),
       );
+      await authorityImported(existingCACeremonyID);
     } catch (err) {
       setExistingCAError(errorText(err, "Could not import existing CA"));
     } finally {
@@ -1074,6 +1085,7 @@ export function CAHierarchy() {
       <div {...tabPanelProps("ca", "imports")} className={tab === "imports" ? undefined : "hidden"}>
         <CAOfflineRootRekeyPanel authorities={authorities} onActivated={() => void refreshAuthorities()} />
         <OfflineRootWorkflow
+          ceremony={ceremony}
           busy={offlineBusy}
           error={offlineError}
           intermediate={offlineIntermediate}
@@ -1099,6 +1111,7 @@ export function CAHierarchy() {
 
       <div className={tab === "imports" ? undefined : "hidden"}>
         <ExistingCAImportWorkflow
+          ceremony={ceremony}
           authorities={authorities}
           busy={existingCABusy}
           ceremonyID={existingCACeremonyID}
@@ -1259,7 +1272,8 @@ function CAWorkspaceOverview({
     intermediates,
     discovered: discovery?.summary.authority_count ?? authorities.length,
   });
-  const custody = t("caHierarchy.workspace.custodyEmpty");
+  const signerKeys = authorities.filter((authority) => authority.signer_handle).length;
+  const custody = signerKeys ? t("caHierarchy.workspace.custodySigner", { count: signerKeys }) : t("caHierarchy.workspace.custodyEmpty");
   // A ceremony ends when its authority is created, so the list is read again when the authorities change.
   const waiting = useApiQuery(["ca-ceremonies-pending", ceremony?.id, ceremony?.status, authorities.length], () => api.caCeremonies("pending"), {
     retry: false,
@@ -1633,6 +1647,7 @@ function offlinePossessionCommands(ceremonyID: string): string | null {
 }
 
 function OfflineRootWorkflow({
+  ceremony,
   busy,
   error,
   intermediate,
@@ -1654,6 +1669,7 @@ function OfflineRootWorkflow({
   rootForm,
   rootPossessionSignature,
 }: {
+  ceremony: CAKeyCeremony | null;
   busy: boolean;
   error: string | null;
   intermediate: CAAuthority | null;
@@ -1742,6 +1758,7 @@ function OfflineRootWorkflow({
               onChange={onRootCeremonyIDChange}
               placeholder={t("caHierarchy.offline.placeholderCeremonyID")}
             />
+            <CeremonyApprovalStep ceremony={ceremony} ceremonyID={rootCeremonyID} />
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="offline-root-possession">
                 {t("caHierarchy.offline.possessionSignature")}
@@ -1828,6 +1845,7 @@ function OfflineRootWorkflow({
               onChange={onIntermediateCeremonyIDChange}
               placeholder={t("caHierarchy.offline.placeholderCeremonyID")}
             />
+            <CeremonyApprovalStep ceremony={ceremony} ceremonyID={intermediateCeremonyID} />
             {offlineCSR && (
               <div className="grid gap-2">
                 <label className="text-sm font-medium" htmlFor="offline-intermediate-csr">

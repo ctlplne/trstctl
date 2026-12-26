@@ -93,6 +93,11 @@ func TestConsumeKeyCeremonyTxIsSingleUseAndPurposeBound(t *testing.T) {
 	approveCeremonyWithEvidenceForTest(t, s, ceremonyID, "bob", "ev-bob", 1)
 	if err := consumeCeremonyForTest(t, s, ceremonyID, "root"); !errors.Is(err, store.ErrKeyCeremonyQuorumNotMet) {
 		t.Fatalf("consume below quorum = %v, want ErrKeyCeremonyQuorumNotMet", err)
+	} else {
+		var short *store.KeyCeremonyQuorumError
+		if !errors.As(err, &short) || short.Approvals != 1 || short.Threshold != 2 {
+			t.Fatalf("consume below quorum = %v, want the count of 1 of 2", err)
+		}
 	}
 	if err := consumeCeremonyForTest(t, s, ceremonyID, "intermediate:parent"); !errors.Is(err, store.ErrKeyCeremonyPurposeMismatch) {
 		t.Fatalf("consume with wrong purpose = %v, want ErrKeyCeremonyPurposeMismatch", err)

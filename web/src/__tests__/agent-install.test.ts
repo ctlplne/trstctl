@@ -25,6 +25,22 @@ describe("agent install command contract", () => {
     expect(plan.command).not.toContain("<control-plane");
   });
 
+  it("names the public address when the console is open on a loopback address, and warns when there is none", () => {
+    const input = {
+      origin: "https://127.0.0.1:62000",
+      agentName: "web3",
+      roles: ["host" as const],
+      agentServer: "host.test:443",
+      agentServerName: "host.test",
+    };
+    const published = buildAgentInstallPlan({ ...input, publicOrigin: "https://trstctl.example:8443" });
+    expect(published.command).toContain("--enroll-url https://trstctl.example:8443");
+    expect(published.loopbackOnly).toBe(false);
+    const unpublished = buildAgentInstallPlan(input);
+    expect(unpublished.command).toContain("--enroll-url https://127.0.0.1:62000");
+    expect(unpublished.loopbackOnly).toBe(true);
+  });
+
   it("asks for the trust store of the host only when a person adds the option", () => {
     const plan = buildAgentInstallPlan({
       origin: "https://trstctl.example:8443",

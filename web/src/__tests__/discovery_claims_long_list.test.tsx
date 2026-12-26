@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ReviewedFindingClaims } from "@/pages/discovery/ReviewedFindingClaims";
 import type { DiscoveryFinding, Identity } from "@/lib/api";
+import { AppQueryProvider } from "@/lib/query";
 
 it("gives a long list of identities only to the select in use, and keeps each choice", () => {
   const findings = [1, 2, 3].map((n) => ({ id: `f${n}`, ref: `host-${n}`, run_id: "r1", triage_status: "unmanaged" })) as unknown as DiscoveryFinding[];
@@ -14,6 +15,7 @@ it("gives a long list of identities only to the select in use, and keeps each ch
       onUpdated={vi.fn()}
       onClose={vi.fn()}
     />,
+    { wrapper: AppQueryProvider },
   );
   const [first, second, third] = screen.getAllByRole<HTMLSelectElement>("combobox");
   // The dialog opens with the first one in use.

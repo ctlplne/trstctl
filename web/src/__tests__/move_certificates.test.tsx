@@ -74,7 +74,7 @@ function move(state: IssuerMove["sites"][number]["state"], installed: boolean): 
 beforeEach(() => {
   vi.spyOn(api, "owners").mockResolvedValue([{ id: "owner-1", name: "Web platform" } as never]);
   vi.spyOn(api, "profiles").mockResolvedValue([]);
-  vi.spyOn(api, "caAuthorities").mockResolvedValue({ items: [{ id: "ca-new", common_name: "New CA", kind: "root", status: "active" }] } as never);
+  vi.spyOn(api, "caAuthorities").mockResolvedValue({ items: [{ id: "ca-new", common_name: "New CA", kind: "root", status: "active", signer_handle: "new-ca" }] } as never);
   vi.spyOn(api, "connectorCatalog").mockResolvedValue({ items: [{ name: "nginx", target_vantage: "host_agent" }] } as never);
 });
 

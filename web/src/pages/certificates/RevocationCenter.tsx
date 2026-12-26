@@ -1,3 +1,4 @@
+import { useIdentityNames } from "@/components/identityNames";
 import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateInstead";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -256,6 +257,7 @@ export function RevocationCenter({
     };
   }, [linkedFailedCopy, linkedMismatchCopy, targetCertificateID]);
 
+  const nameOf = useIdentityNames(identities);
   const searchingRecords = Boolean(recordSearch?.query.trim());
   const eligibleIdentities = useMemo(
     () =>
@@ -603,7 +605,7 @@ export function RevocationCenter({
                     <optgroup label={t("certificates.revocation.lifecycleGroup")}>
                       {eligibleIdentities.map((identity) => (
                         <option key={identity.id} value={identity.id}>
-                          {identity.name} · {identity.status}
+                          {nameOf(identity.id, identity.name)} · {identity.status}
                           {t("certificates.revocation.duplicateIdentitySuffix", { id: identity.id })}
                         </option>
                       ))}

@@ -64,6 +64,7 @@ export function AgentInstallInstructions({ plan, deploy = true }: { plan: AgentI
       <pre className="whitespace-pre-wrap break-all rounded-control border border-border bg-muted p-3" aria-label={t("wizard.agent.commandLabel")}>
         <code>{command}</code>
       </pre>
+      {plan.loopbackOnly && <p className="text-status-warning">{t("agents.install.loopbackOnly")}</p>}
       <CopyAgentInstallCommand key={command} command={command} />
       <p className="text-muted-foreground">{t("agents.install.heartbeat")}</p>
     </div>

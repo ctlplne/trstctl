@@ -1,3 +1,4 @@
+import { useIdentityNames } from "@/components/identityNames";
 import { RuleChanges } from "@/components/RuleChanges";
 import { diffProfileSpecs, isPlainObject } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
@@ -107,16 +108,40 @@ function defaultLifetimeText(spec: { default_validity?: unknown; max_validity?: 
   return translateNow("profiles.defaultLifetime.platform");
 }
 
-function usedByText(profile: Profile): string {
+function UsedByCell({ profile }: { profile: Profile }) {
   const uses = profile.used_by ?? [];
-  if (uses.length === 0) return translateNow("profiles.usedBy.none");
-  return uses
+  const identities = uses.filter((use) => use.kind === "identity").map((use) => ({ id: use.id ?? "", name: use.name ?? "" }));
+  const nameOf = useIdentityNames(identities);
+  if (uses.length === 0) return <>{translateNow("profiles.usedBy.none")}</>;
+  const places = uses
+    .filter((use) => use.kind !== "identity")
     .map((use) => {
       if (use.kind === "deployment_default") return translateNow("profiles.usedBy.deploymentDefault");
       if (use.kind === "scep_challenge_policy") return translateNow("profiles.usedBy.scepPolicy", { name: use.name ?? "" });
       return translateNow("profiles.usedBy.acmeKey", { name: use.name ?? "" });
     })
     .join("; ");
+  const count = profile.identity_count ?? identities.length;
+  return (
+    <div className="space-y-1">
+      {places && <p>{places}</p>}
+      {identities.length > 0 && (
+        <>
+          <p>{translateNow("profiles.usedBy.identities", { count })}</p>
+          <ul>
+            {identities.map((identity) => (
+              <li key={identity.id}>
+                <Link className="text-brand-accent underline" to={`/identities?identity=${encodeURIComponent(identity.id)}`}>
+                  {nameOf(identity.id, identity.name)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {count > identities.length && <p>{translateNow("profiles.usedBy.more", { count: count - identities.length })}</p>}
+        </>
+      )}
+    </div>
+  );
 }
 
 function approvalSetting(profile: Profile) {
@@ -249,7 +274,7 @@ export function Profiles() {
         return t(group.active.ended ? "profiles.ends.ended" : "profiles.ends.on", { date: formatDate(end) });
       },
     },
-    { id: "used-by", header: t("profiles.usedBy.column"), cell: (group) => usedByText(group.active) },
+    { id: "used-by", header: t("profiles.usedBy.column"), cell: (group) => <UsedByCell profile={group.active} /> },
     { id: "approval", header: t("profiles.approval.column"), cell: (group) => approvalSetting(group.active) },
     {
       id: "device-attestation",

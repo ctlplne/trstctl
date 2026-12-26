@@ -1,3 +1,4 @@
+import { useIdentityNames } from "@/components/identityNames";
 import { useMemo, useState } from "react";
 import { PQCMigrationProgressDetails } from "@/components/PQCMigrationProgressDetails";
 import { Button } from "@/components/ui/button";
@@ -136,6 +137,7 @@ export function PQCMigrationWorkflow({ assets }: { assets: CBOMAsset[] }) {
   const certAssets = vulnerable.filter((asset) => selected.has(asset.id) && asset.kind === "certificate-key");
   const targets = useApiQuery(["pqc-migration-targets"], api.connectorTargets, { enabled: tlsAssets.length + certAssets.length > 0, retry: false });
   const identities = useApiQuery(["pqc-migration-identities"], api.identities, { enabled: certAssets.length > 0, retry: false });
+  const nameOf = useIdentityNames(identities.data ?? []);
   const enabledTargets = targets.data?.items.filter((target) => target.enabled && target.connector === "envoy") ?? [];
   const certificateTargets =
     targets.data?.items.filter((target) => target.enabled && target.config?.executor === "agent" && predecessorLayoutComplete(target)) ?? [];
@@ -423,7 +425,7 @@ export function PQCMigrationWorkflow({ assets }: { assets: CBOMAsset[] }) {
                         .filter((identity) => identity.attributes?.deployment_target_id === targetIds[asset.id])
                         .map((identity) => (
                           <option key={identity.id} value={identity.id}>
-                            {identity.name} ({identity.id})
+                            {nameOf(identity.id, identity.name)} ({identity.id})
                           </option>
                         ))}
                     </select>

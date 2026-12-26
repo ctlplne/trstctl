@@ -7884,7 +7884,8 @@ func componentSchemas() map[string]*Schema {
 		// The effective grant this token carries into the enrolled certificate,
 		// after normalization — so an operator sees what they authorized rather
 		// than what they typed (epic A2).
-		"roles": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"host", "network", "observer", "gateway", "session-observer"}}},
+		"roles":         {Type: "array", Items: &Schema{Type: "string", Enum: []string{"host", "network", "observer", "gateway", "session-observer"}}},
+		"public_origin": {Type: "string", Description: "The address people reach this installation at (server.public_origin). Absent when none is set."},
 	}, "token", "roles", "agent_server", "agent_server_name")
 	enrollmentTokenReq := object(map[string]*Schema{
 		"require_unused_identity": {Type: "boolean", Description: "Require an explicitly named agent with no existing enrollment at mint time."},
@@ -8222,11 +8223,12 @@ func componentSchemas() map[string]*Schema {
 		"active": {Type: "boolean"}, "created_by": str(), "spec": ref("CertificateProfileSpec"),
 		"ends_at": {Type: "string", Format: "date-time", Description: "When the rule stops, from its spec."},
 		"ended":   {Type: "boolean", Description: "True when the active rule has reached its end date and issues nothing."},
-		"used_by": {Type: "array", Description: "Where the active version of the rule is used: the deployment default, SCEP challenge policies and ACME external account keys that name it. Only the list carries it.", Items: object(map[string]*Schema{
-			"kind": {Type: "string", Enum: []string{profileUseDeploymentDefault, profileUseSCEPPolicy, profileUseACMEKey}}, "name": str(),
+		"used_by": {Type: "array", Description: "Where the active version of the rule is used: the deployment default, SCEP challenge policies, ACME external account keys and identities that name it. At most 10 identities are listed; identity_count counts them all. Identities are left out for a caller without identities:read. Only the list carries it.", Items: object(map[string]*Schema{
+			"kind": {Type: "string", Enum: []string{profileUseDeploymentDefault, profileUseSCEPPolicy, profileUseACMEKey, profileUseIdentity}}, "name": str(), "id": uuid(),
 		}, "kind")},
-		"issuing_ca": {Type: "string", Description: "Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it."},
-		"warnings":   {Type: "array", Items: str(), Description: "What the author of a new version should know although it was saved, for example that no destination can use its lifetime. Only the answer to creating a version carries it."},
+		"identity_count": {Type: "integer", Description: "How many identities that are neither revoked nor retired are issued and renewed under the rule. Only the list carries it."},
+		"issuing_ca":     {Type: "string", Description: "Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it."},
+		"warnings":       {Type: "array", Items: str(), Description: "What the author of a new version should know although it was saved, for example that no destination can use its lifetime. Only the answer to creating a version carries it."},
 	}, "id", "name", "version")
 	profileReq := object(map[string]*Schema{
 		"expected_active_version": {Type: "integer", Description: "Positive active version used to prepare an edit. The server returns 409 without opening a review if the version is missing or has changed. Omit for a new rule."},

@@ -1,3 +1,4 @@
+import { useIdentityNames } from "@/components/identityNames";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
@@ -322,6 +323,7 @@ export function Connectors() {
     () => (catalog ?? []).find((connector) => connector.name === selectedTargetRecord?.connector),
     [catalog, selectedTargetRecord],
   );
+  const nameOf = useIdentityNames(identities);
   const selectedIdentityRecord = useMemo(() => identities.find((identity) => identity.id === selectedIdentity), [identities, selectedIdentity]);
   const intendedConnector = useMemo(() => {
     const value = selectedIdentityRecord?.attributes?.intended_connector;
@@ -763,7 +765,7 @@ export function Connectors() {
                       <option value="">{translateNow("source.select.identity.1b8c8195aa")}</option>
                       {identities.map((identity) => (
                         <option key={identity.id} value={identity.id}>
-                          {identity.name}
+                          {nameOf(identity.id, identity.name)}
                           {t("connectors.targetReadiness.optionQualifier", { value: describeStatus("lifecycle", identity.status).label })}
                           {t("connectors.targetReadiness.optionQualifier", { value: identity.id })}
                           {typeof identity.attributes?.intended_connector === "string"

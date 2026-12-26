@@ -596,6 +596,10 @@ func breakglassExecutionError(status int, err error) error {
 	case errors.Is(err, store.ErrKeyCeremonyPurposeMismatch):
 		return errStatus(status, "break-glass ceremony does not match this operation")
 	case errors.Is(err, store.ErrKeyCeremonyQuorumNotMet):
+		var short *store.KeyCeremonyQuorumError
+		if errors.As(err, &short) {
+			return errStatus(status, "break-glass ceremony quorum not met: "+short.Error())
+		}
 		return errStatus(status, "break-glass ceremony quorum not met")
 	case errors.Is(err, ErrBreakglassInvalidBundle):
 		return errStatus(status, "break-glass bundle did not verify")

@@ -41,8 +41,10 @@ type profileResponse struct {
 	EndsAt *time.Time `json:"ends_at,omitempty"`
 	Ended  bool       `json:"ended,omitempty"`
 	// UsedBy and IssuingCA are filled in the list for the active version only.
-	UsedBy    []profileUse `json:"used_by,omitempty"`
-	IssuingCA string       `json:"issuing_ca,omitempty"`
+	UsedBy []profileUse `json:"used_by,omitempty"`
+	// IdentityCount counts every identity under the rule; used_by links the first of them.
+	IdentityCount int    `json:"identity_count,omitempty"`
+	IssuingCA     string `json:"issuing_ca,omitempty"`
 	// Warnings are what the author of a new version should know although it was saved.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -194,12 +196,17 @@ func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	counts, err := a.addIdentityUses(r.Context(), tenantID, uses)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	issuers, err := a.profileIssuerNames(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
-	withProfileUsage(items, recs, uses, issuers)
+	withProfileUsage(items, recs, uses, counts, issuers)
 	a.writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

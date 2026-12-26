@@ -405,7 +405,8 @@ fi
 
 An evaluation on a Mac or Linux computer, started from the archive, needs these settings
 and no others to try every page of this guide: a server, an agent on the same computer,
-revocation lists, mail and short certificates. Copy the file, change the lines that
+revocation lists, mail and short certificates. Lines that start with `#` are off until you
+remove it. Copy the file, change the lines that
 say so, and load it in the shell that starts `trstctl` (`set -a; . ./trstctl-eval.env; set +a`).
 Each setting needs a restart of the control plane. Check the file with
 `"$BIN/trstctl" --check-config` before you start.
@@ -451,6 +452,20 @@ TRSTCTL_NOTIFICATIONS_EMAIL_TO=web-ops@example.test
 # How long each person has to accept a personal expiry request. The deadline is never longer than
 # an equal share of the time the certificate has left, and every message says when it is shorter.
 TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW=24h
+
+# Mail to one person (an owner or backup asked about an expiry, an approver of emergency access) is off.
+# Without these lines only the team address above is mailed. Remove the # from all three, and put the mail
+# domain of your people in the list: a person outside it gets nothing. An empty list allows any domain.
+#TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS=true
+#TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_OWNER_NOTICES=true
+#TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS=example.test
+# A relay that asks you to sign in. Keep the password in a file that only you can read.
+#TRSTCTL_NOTIFICATIONS_EMAIL_USERNAME=trstctl@example.test
+#TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD_FILE=/absolute/path/to/smtp-password
+
+# The address people and agents on other computers use for the console. Set it and mail links and the
+# agent install command use it; the console then accepts sign-in at this address only.
+#TRSTCTL_SERVER_PUBLIC_ORIGIN=https://trstctl.example.test:8443
 ```
 
 The agent needs no setting of its own here; its flags are in [Connect an agent](#connect-an-agent-optional)

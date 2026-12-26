@@ -53,6 +53,26 @@ describe("what decides a certificate's lifetime", () => {
     }
   });
 
+  it("counts and links the identities issued under a rule", async () => {
+    apiMock.profiles.mockResolvedValue([
+      {
+        name: "payroll-web",
+        version: 1,
+        active: true,
+        created_by: "alice",
+        identity_count: 3,
+        used_by: [{ kind: "identity", id: "id-1", name: "payroll.test" }],
+        spec: { max_validity: "24h", allowed_protocols: ["api"] },
+      },
+    ]);
+    renderPage();
+    const grid = await screen.findByRole("table", { name: "Certificate rule versions" });
+    expect(within(grid).getByText("3 identities are issued and renewed under it")).toBeInTheDocument();
+    expect(within(grid).getByRole("link", { name: "payroll.test" })).toHaveAttribute("href", "/identities?identity=id-1");
+    expect(within(grid).getByText("and 2 more")).toBeInTheDocument();
+    expect(within(grid).queryByText(/Nothing names it/)).not.toBeInTheDocument();
+  });
+
   it("names a second operator only when one must review", async () => {
     renderPage();
     await screen.findByRole("table", { name: "Certificate rule versions" });

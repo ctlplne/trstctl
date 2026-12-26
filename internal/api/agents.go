@@ -893,6 +893,9 @@ type enrollmentTokenResponse struct {
 	// the effective grant after normalization — an empty request comes back as
 	// ["host"], because that is what the certificate will actually say.
 	Roles []string `json:"roles"`
+	// PublicOrigin is server.public_origin, so the install command can name an address
+	// another computer reaches when the console is open on a loopback address.
+	PublicOrigin string `json:"public_origin,omitempty"`
 }
 
 type agentEnrollmentConnection struct {
@@ -1101,6 +1104,7 @@ func (a *API) createEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 			AgentServer:     a.agentConnection.Server,
 			AgentServerName: a.agentConnection.ServerName,
 			Roles:           effectiveAgentRoles(roles),
+			PublicOrigin:    a.consoleOrigin,
 		}, nil
 	})
 }

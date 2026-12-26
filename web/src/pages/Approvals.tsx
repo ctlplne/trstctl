@@ -154,9 +154,9 @@ function ScopedApprovals({ scope }: { scope: string }) {
   // Key ceremonies are decided on the authority pages, but they wait for a decision too and the summary counts them.
   const ceremonies = useApiQuery(["ca-ceremonies-pending"], () => api.caCeremonies("pending"), { enabled: canReadIssuance, retry: false });
   const ceremonyCount = canReadIssuance ? (ceremonies.data?.length ?? 0) : 0;
-  const reviewableRequest = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
+  const independentRow = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
-  const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
+  const independentProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
   const ownRow = rows.find((row) => requesterMatchesPrincipal(row, user));
   // The kind of the first request of the person's own, which the offer to approve alone is about.
   const ownPick: SingleOperatorKindPick | undefined = ownRow
@@ -174,6 +174,13 @@ function ScopedApprovals({ scope }: { scope: string }) {
   const profileAlone = aloneFor({ kind: "profiles" });
   const ownIssuance = singleOperatorOn && canApproveIssuance ? waitingIssuance.find((request) => issuanceRequesterMatchesPrincipal(request, user)) : undefined;
   const reviewableIssuance = independentIssuance ?? ownIssuance;
+  // The only operator's own request is the next one to review when nothing else is theirs to decide.
+  const othersWait = Boolean(independentRow || independentIssuance || independentProfile);
+  const soleRow = othersWait ? undefined : rows.find((row) => aloneFor({ operation: `${row.resource_kind}/${row.action}` }));
+  const soleProfile =
+    othersWait || !profileAlone || !canApproveProfiles ? undefined : waitingProfiles.find((request) => profileRequesterMatchesPrincipal(request, user));
+  const reviewableRequest = independentRow ?? soleRow ?? null;
+  const reviewableProfile = independentProfile ?? soleProfile ?? null;
   const selectedOwnIssuance = Boolean(selectedIssuance && issuanceRequesterMatchesPrincipal(selectedIssuance, user));
   const canConfirmOwn = singleOperatorOn && canApproveIssuance && selectedOwnIssuance && !selectedIssuance?.profile_inactive;
   const issuanceDecisionHelp = !canApproveIssuance
@@ -552,13 +559,15 @@ function ScopedApprovals({ scope }: { scope: string }) {
           ? t("approvals.design.reviewEmpty")
           : ownOnly
             ? t(profileWriteNeeded ? "approvals.profile.permissionNeeded" : "approvals.design.reviewOwn")
-            : !reviewableRequest && reviewableIssuance && !canApproveIssuance
-              ? t("approvals.issuance.readOnly")
-              : !reviewableRequest && reviewableIssuance && reviewableIssuance === ownIssuance
-                ? t("approvals.issuance.soleOperatorHelp")
-                : reviewableProfile && !reviewableRequest && !reviewableIssuance
-                  ? t("approvals.profile.reviewActionHelp")
-                  : t("approvals.design.reviewHelp");
+            : soleRow || (soleProfile && !reviewableIssuance)
+              ? t("approvals.design.soleOperatorHelp")
+              : !reviewableRequest && reviewableIssuance && !canApproveIssuance
+                ? t("approvals.issuance.readOnly")
+                : !reviewableRequest && reviewableIssuance && reviewableIssuance === ownIssuance
+                  ? t("approvals.issuance.soleOperatorHelp")
+                  : reviewableProfile && !reviewableRequest && !reviewableIssuance
+                    ? t("approvals.profile.reviewActionHelp")
+                    : t("approvals.design.reviewHelp");
 
   return (
     <section aria-labelledby="approvals-heading" className="space-y-4">
@@ -866,7 +875,13 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
             {requesterMatchesPrincipal(selectedRequest, user) ? (
               <p id="self-approval-help" className="rounded-control border border-warning-border bg-warning-subtle p-3 text-sm text-warning-foreground">
-                {selectedRequest.resource_kind === "mcp_tool" ? t("approvals.design.ownAssistant") : t("approvals.design.selfApproval")}
+                {selectedRequest.resource_kind === "mcp_tool"
+                  ? t("approvals.design.ownAssistant")
+                  : t(
+                      aloneFor({ operation: `${selectedRequest.resource_kind}/${selectedRequest.action}` })
+                        ? "approvals.design.soleSelfApproval"
+                        : "approvals.design.selfApproval",
+                    )}
               </p>
             ) : null}
 
@@ -983,7 +998,9 @@ function ScopedApprovals({ scope }: { scope: string }) {
               </Link>
             </section>
             {profileRequesterMatchesPrincipal(selectedProfile, user) ? (
-              <p className="rounded-control border border-warning-border bg-warning-subtle p-3 text-warning-foreground">{t("approvals.design.selfApproval")}</p>
+              <p className="rounded-control border border-warning-border bg-warning-subtle p-3 text-warning-foreground">
+                {t(profileAlone ? "approvals.design.soleSelfApproval" : "approvals.design.selfApproval")}
+              </p>
             ) : null}
             {error ? (
               <p role="alert" className="text-destructive">

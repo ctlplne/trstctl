@@ -5425,6 +5425,24 @@ export const messages = {
     defaultMessage: "No managed key is loaded; custody actions remain available in their workspace.",
     description: "CA hierarchy overview summary when no managed key has been generated or loaded.",
   },
+  "caHierarchy.workspace.custodySigner": {
+    defaultMessage: "{count, plural, one {# authority key is} other {# authority keys are}} held by the signer.",
+    description: "CA hierarchy overview summary of the authority keys the isolated signer holds.",
+  },
+  "caHierarchy.ceremonyStep.needs": {
+    defaultMessage:
+      "Before you use this ceremony it needs {count, plural, one {# more approval} other {# more approvals}}. Approve it at the bottom of the Lifecycle tab.",
+    description: "Shown beside an import while its key ceremony is short of approvals.",
+  },
+  "caHierarchy.ceremonyStep.check": {
+    defaultMessage: "A ceremony must have its approvals before you use it. They are given at the bottom of the Lifecycle tab.",
+    description: "Shown beside an import when the console does not yet know the typed ceremony.",
+  },
+  "caHierarchy.ceremonyStep.open": { defaultMessage: "Go to the approval", description: "Link from an import to the key ceremony approval." },
+  "identities.nameAtDestination": {
+    defaultMessage: "{name} on {destination}",
+    description: "An identity in a list of choices whose name other identities share, with where it is installed.",
+  },
   "caHierarchy.custody.title": { defaultMessage: "Managed key custody", description: "Heading for the managed-key custody workspace." },
   "caHierarchy.custody.description": {
     defaultMessage: "Create and manage provider-held keys.",
@@ -15074,6 +15092,11 @@ export const messages = {
     defaultMessage: "Also list the roots this host trusts. They show what the host trusts and what of it has ended, and they are not services of the host.",
     description: "Option under the agent command: adds the trust store inventory to the command.",
   },
+  "agents.install.loopbackOnly": {
+    defaultMessage:
+      "The address in this command works on the control plane's own computer only. To install an agent on another computer, set server.public_origin to the address other computers reach this console at, then create a new token.",
+    description: "Warns that the install command names a loopback address.",
+  },
   "agents.install.heartbeat": {
     defaultMessage:
       "Run the command in this directory. After the first authenticated heartbeat, remove the one-time token file. Keep the agent identity and rollback files for restarts.",
@@ -19409,6 +19432,14 @@ export const messages = {
     description: "A certificate rule is the deployment default for protocols that name no rule.",
   },
   "profiles.usedBy.scepPolicy": { defaultMessage: "SCEP challenge policy {name}", description: "A SCEP challenge policy pins a certificate rule." },
+  "profiles.usedBy.identities": {
+    defaultMessage: "{count, plural, one {# identity is} other {# identities are}} issued and renewed under it",
+    description: "How many identities name a certificate rule.",
+  },
+  "profiles.usedBy.more": {
+    defaultMessage: "{count, plural, one {and # more} other {and # more}}",
+    description: "Identities of a certificate rule that are counted and not listed.",
+  },
   "profiles.usedBy.acmeKey": { defaultMessage: "ACME account key {name}", description: "An ACME external account key pins a certificate rule." },
   "profiles.approval.checkbox": {
     defaultMessage: "Require approval",
@@ -26889,6 +26920,14 @@ export const messages = {
     defaultMessage: "You requested every waiting change, so a different person must decide it.",
     description: "Self-approval boundary at the opening action.",
   },
+  "approvals.design.soleOperatorHelp": {
+    defaultMessage: "You requested this change and you are the only operator, so you may decide it. Review it first.",
+    description: "Opening action help when the only operator's own request is the next one to review.",
+  },
+  "approvals.design.soleSelfApproval": {
+    defaultMessage: "You are the only operator, so you may approve your own change. Check it, then use Approve as the only operator.",
+    description: "Review dialog notice for the only operator's own request.",
+  },
   "approvals.design.reviewHelp": {
     defaultMessage: "Review the next independent decision. Approval records a decision; it does not perform the requested change.",
     description: "Primary approval action safety boundary.",
@@ -27508,7 +27547,10 @@ export const messages = {
     defaultMessage: "Older expectation; check the current certificate",
     description: "Historical endpoint observation was superseded by a newer expected certificate.",
   },
-  "audit.filter.limitRange": { defaultMessage: "1–100 events in the list", description: "Allowed page size of the list of audit events. An export is not limited by it." },
+  "audit.filter.limitRange": {
+    defaultMessage: "1–100 events in the list",
+    description: "Allowed page size of the list of audit events. An export is not limited by it.",
+  },
   "audit.export.wholeSelection": {
     defaultMessage: "An export holds every event that matches the applied filters, not only the ones in the list.",
     description: "Below the export button of the audit page.",

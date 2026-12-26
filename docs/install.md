@@ -1136,6 +1136,21 @@ gives the agent only `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`, `CAP_FOWNER`,
 `CAP_KILL` and `CAP_NET_BIND_SERVICE`. Add the folders your certificates go to
 with another drop-in. `sudo /usr/lib/trstctl-agent/enable-root --off` undoes it.
 
+The drop-in is made for NGINX. For Apache or HAProxy, open the folders their
+check and reload write, with `sudo systemctl edit trstctl-agent`. Use the lines
+for your host, and name your own certificate folder where it differs:
+
+| Web server | Lines under `[Service]` |
+|---|---|
+| Apache on Debian and Ubuntu | `ReadWritePaths=/etc/apache2/tls /var/log/apache2` |
+| Apache on Red Hat and Fedora | `ReadWritePaths=/etc/httpd/tls /var/log/httpd` |
+| HAProxy | `ReadWritePaths=/etc/haproxy/certs` |
+
+`/run`, which holds the process ID files and the service manager's socket, is
+already open. Apache's control program opens its logs for writing;
+`haproxy -c` writes nothing. Create a folder before you name it, or the service
+does not start, then run `sudo systemctl restart trstctl-agent`.
+
 Remove with `sudo apt remove trstctl-agent` or `sudo dnf remove trstctl-agent`
 (`apt purge` also deletes the settings file). Neither touches state.
 

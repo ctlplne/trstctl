@@ -1278,6 +1278,26 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(screen.getByLabelText("Offline-root authority ID")).toHaveValue("offline-root-1");
   });
 
+  it("says where an import's approval is given and refreshes the summaries after the import", async () => {
+    const user = userEvent.setup();
+    const root = { id: "r1", tenant_id: "tenant-1", kind: "root", common_name: "Offline Root", status: "active", signer_handle: "" };
+    const issuing = { id: "i1", tenant_id: "tenant-1", kind: "intermediate", parent_id: "r1", common_name: "Issuing", status: "active", signer_handle: "h" };
+    apiMock.caAuthorities.mockResolvedValueOnce({ items: [] }).mockResolvedValue({ items: [root, issuing] });
+    apiMock.importOfflineRootCA.mockResolvedValue({ ...root, serial: "01", certificate_pem: "public" });
+    renderCAHierarchy("/ca-hierarchy?tab=imports");
+
+    fireEvent.change(await screen.findByLabelText("Offline root certificate PEM"), { target: { value: "public" } });
+    fireEvent.change(screen.getByLabelText("Root ceremony ID"), { target: { value: "ceremony-1" } });
+    expect(screen.getByRole("link", { name: "Go to the approval" })).toHaveAttribute("href", "/ca-hierarchy?tab=lifecycle");
+    await user.click(screen.getByRole("button", { name: "Import offline root" }));
+
+    await waitFor(() => expect(apiMock.caAuthorities).toHaveBeenCalledTimes(2));
+    await user.click(screen.getAllByRole("tab", { name: "Overview" })[0]);
+    const overview = screen.getByRole("region", { name: "CA authority overview" });
+    expect(await within(overview).findByText("2 managed root or intermediate authorities are configured.")).toBeInTheDocument();
+    expect(within(overview).getByText("1 authority key is held by the signer.")).toBeInTheDocument();
+  });
+
   it("renders issuers with kind, chain, public key, and certificate links", async () => {
     const user = userEvent.setup();
     renderCAHierarchy();

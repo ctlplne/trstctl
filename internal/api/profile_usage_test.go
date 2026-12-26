@@ -20,7 +20,7 @@ func TestProfileListSaysWhereAnActiveRuleIsUsedAndWhichCAIssuesIt(t *testing.T) 
 		items = append(items, toProfileResponse(rec))
 	}
 	uses := map[string][]profileUse{"servers-short": {{Kind: profileUseDeploymentDefault}}, "printers": {{Kind: profileUseSCEPPolicy, Name: "lobby"}}}
-	withProfileUsage(items, recs, uses, map[string]string{"ca-1": "Device Issuing CA"})
+	withProfileUsage(items, recs, uses, map[string]int{"printers": 3}, map[string]string{"ca-1": "Device Issuing CA"})
 	if len(items[0].UsedBy) != 1 || items[0].UsedBy[0].Kind != profileUseDeploymentDefault || items[0].IssuingCA != "Device Issuing CA" {
 		t.Fatalf("active version = %+v; want the deployment default and the issuing CA", items[0])
 	}
@@ -29,5 +29,8 @@ func TestProfileListSaysWhereAnActiveRuleIsUsedAndWhichCAIssuesIt(t *testing.T) 
 	}
 	if len(items[2].UsedBy) != 1 || items[2].UsedBy[0].Name != "lobby" || items[2].IssuingCA != "" {
 		t.Fatalf("pinned rule = %+v; want the SCEP policy and no CA name", items[2])
+	}
+	if items[2].IdentityCount != 3 || items[0].IdentityCount != 0 {
+		t.Fatalf("identity counts = %d and %d; want 0 and 3", items[0].IdentityCount, items[2].IdentityCount)
 	}
 }

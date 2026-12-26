@@ -409,7 +409,30 @@ for ceremonies.
    approvals, and request a new CSR.
 8. **Sign the CSR on the offline root system**: move only the CSR over, sign it
    as a CA certificate under the offline root, and bring back only the signed
-   certificate PEM.
+   certificate PEM. `openssl x509` copies no extensions from a request, so name
+   them in a file. With the request in `intermediate.csr`, the root certificate
+   in `root.pem` and its key in `root-key.pem`:
+
+   ```sh
+   cat > intermediate.ext <<'EXT'
+   [ca]
+   basicConstraints = critical, CA:TRUE, pathlen:0
+   keyUsage = critical, keyCertSign, cRLSign
+   nameConstraints = critical, permitted;DNS:example.internal
+   subjectKeyIdentifier = hash
+   authorityKeyIdentifier = keyid:always
+   EXT
+   openssl x509 -req -in intermediate.csr -CA root.pem -CAkey root-key.pem -CAcreateserial \
+     -sha256 -days 825 -extfile intermediate.ext -extensions ca -out intermediate.pem
+   ```
+
+   Match the file to the reviewed `CASpec` of step 6, or the import is refused:
+   `pathlen` is `max_path_len` and must be lower than the root's;
+   `permitted;DNS:` lists exactly the `permitted_dns_domains`, separated by commas,
+   one `permitted;DNS:` for each (leave the line out when there are none);
+   `-days` must not exceed `ttl_seconds` or the root's own end. If the `CASpec`
+   names `extended_key_usages`, add `extendedKeyUsage = serverAuth` (or the ones
+   it names). The request already carries the common name.
 9. **Import the offline-signed intermediate** with
    `POST /api/v1/ca/authorities/{offline-root-id}/offline-intermediates`; the
    server verifies the certificate chains to the offline root, matches the

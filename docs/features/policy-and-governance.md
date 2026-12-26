@@ -710,14 +710,28 @@ after the owner did not answer, or that the owner handed to them with **Hand off
 see the whole path before an incident, give the certificate an alert window that covers it
 and watch the request move from the owner to the backup in the case history.
 
-**The deadline is never longer than the certificate allows.** Each person has at most
-the response time of the settings (`TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW`).
+**The deadline is never longer than the certificate allows.** A person gets the response
+time of the settings (`TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW`) or an
+equal share of the time the certificate has left, whichever is shorter. The share is
+counted from the moment that person is asked, not from issuance: the time left, divided by
+the number of people who can still be asked (this one included) plus one for the team.
 Every message and page that shows a deadline says when it is shorter and why: "The time to
-answer is short because the certificate ends at ...". A certificate with a life of 6
-minutes gives its owner and one backup about 2 minutes each and keeps the same for the team;
-one with a life of an hour or more gets the full response time. A responder's deadline can
-still be under a minute for a very short-lived certificate, so such certificates cannot use
-the personal flow reliably. For them, rely on the renewal and the host's own checks.
+answer is short because the certificate ends at ...".
+
+The first person is asked when the certificate gets its warning. For a certificate that
+trstctl renews by itself, that is when the renewal is late: half of the renewal lead is
+left. The lead is `lifecycle.renew_before` (30 days), or a third of the signed lifetime
+when that setting covers the whole life; the signed lifetime starts 5 minutes before
+issuance to allow for clock differences. The warning check runs once a minute.
+
+| Certificate life | Warning is due with | Owner and one backup each get about |
+|---|---|---|
+| 90 days, renewed 30 days ahead | 15 days left | 24 hours (the response time) |
+| 1 day | 4 hours left | 1 hour 20 minutes |
+| 6 minutes | under 2 minutes left, often 1 minute by the next check | 20 seconds |
+
+A very short-lived certificate therefore cannot use the personal flow reliably. For it,
+rely on the renewal and the host's own checks, or try the flow with a life of a day.
 
 The single-owner read `GET /api/v1/owners/{id}` includes `expiry_readiness`
 only for callers with `owners:read`, `owners:write` and `notifications:read`.

@@ -729,7 +729,7 @@ host operator must review that service boundary before installing the profile.
   "actions": [{
     "logical_name": "stop-incident-apache",
     "logical_args": [],
-    "command": "/usr/sbin/apachectl",
+    "command": "/usr/sbin/apache2ctl",
     "args": ["-k", "stop"],
     "pass_args": false,
     "timeout_seconds": 15
@@ -742,6 +742,17 @@ host operator must review that service boundary before installing the profile.
   }]
 }
 ```
+
+Name the real program, because the agent refuses a symbolic link:
+
+| Host | Program to name | Note |
+|---|---|---|
+| Debian and Ubuntu | `/usr/sbin/apache2ctl` | `/usr/sbin/apachectl` is a link to it. Roots are under `/etc/apache2`. |
+| Red Hat, Fedora and their rebuilds | `/usr/sbin/apachectl` | Roots are usually under `/etc/httpd` or `/etc/pki/tls`. |
+
+To find it on any host, run `readlink -f "$(command -v apachectl)"` and put the path it
+prints in `command`. The actions that deploy a certificate use the same program, with
+`logical_name` set to `apachectl`.
 
 **Ask the host before you need it.** The profile never leaves the host, so the control
 plane cannot tell that a binding is missing. After installing the profile, open

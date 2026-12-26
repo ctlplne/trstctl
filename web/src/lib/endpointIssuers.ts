@@ -1,3 +1,4 @@
+import { isOfflineRoot } from "@/lib/caAuthority";
 import type { CAAuthority, EndpointIssuer, ExternalCA } from "./api-types.gen";
 import type { useTranslation } from "@/i18n/I18nProvider";
 
@@ -20,14 +21,17 @@ export function endpointIssuers(externalCAs: ExternalCA[], privateCAs: CAAuthori
       availability: issuer.status,
       available: issuer.status === "available",
     })),
-    ...privateCAs.map((issuer) => ({
-      source: "private" as const,
-      id: issuer.id,
-      name: issuer.common_name,
-      type: issuer.kind,
-      availability: issuer.status,
-      available: issuer.status === "active",
-    })),
+    // An offline root cannot sign here, so it is never a choice.
+    ...privateCAs
+      .filter((issuer) => !isOfflineRoot(issuer))
+      .map((issuer) => ({
+        source: "private" as const,
+        id: issuer.id,
+        name: issuer.common_name,
+        type: issuer.kind,
+        availability: issuer.status,
+        available: issuer.status === "active",
+      })),
   ];
 }
 

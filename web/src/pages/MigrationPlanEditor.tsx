@@ -1,3 +1,5 @@
+import { useIdentityNames } from "@/components/identityNames";
+import { isOfflineRoot } from "@/lib/caAuthority";
 import { ExternalCAStatus } from "@/components/ExternalCAStatus";
 import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -179,7 +181,7 @@ export function MigrationPlanEditor({
     onPlanChanged();
   }, [watched, onPlanChanged]);
 
-  const authorities = (authoritiesQuery.data?.items ?? []).filter((authority) => authority.status === "active");
+  const authorities = (authoritiesQuery.data?.items ?? []).filter((authority) => authority.status === "active" && !isOfflineRoot(authority));
   const vendors = external.items.filter((vendor) => vendor.status === "available");
   const identities = (identitiesQuery.data ?? []).filter(
     (identity) => identity.kind === "x509_certificate" && ["issued", "deployed", "renewing"].includes(identity.status),
@@ -188,6 +190,7 @@ export function MigrationPlanEditor({
   const loading = authoritiesQuery.loading || identitiesQuery.loading || agentsQuery.loading || (authorities.length === 0 && external.state === "loading");
   const rosterError = authoritiesQuery.error || identitiesQuery.error || agentsQuery.error;
   const noAuthority = authorities.length === 0 && vendors.length === 0;
+  const nameOf = useIdentityNames(identities);
   const setupBlocked = noAuthority || identities.length === 0;
   const setupReady = !loading && !rosterError && !setupBlocked;
 
@@ -441,7 +444,7 @@ export function MigrationPlanEditor({
                                     <option value="">{t("migration.form.chooseIdentity")}</option>
                                     {identities.map((identity) => (
                                       <option key={identity.id} value={identity.id}>
-                                        {identity.name} — {identity.status}
+                                        {nameOf(identity.id, identity.name)} — {identity.status}
                                       </option>
                                     ))}
                                   </Select>

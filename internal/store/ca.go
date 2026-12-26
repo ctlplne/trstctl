@@ -470,7 +470,23 @@ var ErrKeyCeremonyPurposeMismatch = errors.New("store: key ceremony purpose mism
 
 // ErrKeyCeremonyQuorumNotMet is returned when a CA operation tries to consume a
 // ceremony before its approval threshold is reached.
-var ErrKeyCeremonyQuorumNotMet = errors.New("store: key ceremony quorum not met")
+var ErrKeyCeremonyQuorumNotMet = errors.New("the key ceremony does not have its approvals yet: give them under Certificate authorities, tab Lifecycle, at the bottom of the page")
+
+// KeyCeremonyQuorumError says how far a ceremony is from its threshold, so the person who
+// tried to use it learns how many approvals are missing and where they are given.
+type KeyCeremonyQuorumError struct{ Approvals, Threshold int }
+
+func (e *KeyCeremonyQuorumError) Error() string {
+	missing := "1 more is needed"
+	if n := e.Threshold - e.Approvals; n != 1 {
+		missing = fmt.Sprintf("%d more are needed", n)
+	}
+	return fmt.Sprintf("this key ceremony is short of its quorum with %d of %d approvals, so %s: give them under Certificate authorities, tab Lifecycle, at the bottom of the page, then try again",
+		e.Approvals, e.Threshold, missing)
+}
+
+// Is lets callers keep matching ErrKeyCeremonyQuorumNotMet.
+func (e *KeyCeremonyQuorumError) Is(target error) bool { return target == ErrKeyCeremonyQuorumNotMet }
 
 var (
 	// ErrCeremonySoleOperatorUnavailable refuses an opener's approval of their
@@ -1090,7 +1106,7 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 		c.Approvals = c.Threshold
 	}
 	if c.Approvals < c.Threshold {
-		return c, nil, ErrKeyCeremonyQuorumNotMet
+		return c, nil, &KeyCeremonyQuorumError{Approvals: c.Approvals, Threshold: c.Threshold}
 	}
 	if !consume {
 		return c, evidence, nil

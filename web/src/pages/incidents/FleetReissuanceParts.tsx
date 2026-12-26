@@ -1,3 +1,5 @@
+import { useIdentityNames } from "@/components/identityNames";
+import { isOfflineRoot } from "@/lib/caAuthority";
 import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Download, Pause, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
@@ -136,10 +138,11 @@ function FleetReissuanceConfigurationBody({ initialReason, running, onStart }: F
   }, [initialReason, setValue]);
 
   const issuers = (issuersQuery.data ?? []).filter((issuer) => issuer.kind === "x509_ca");
-  const authorities = (authoritiesQuery.data?.items ?? []).filter((authority) => authority.status === "active");
+  const authorities = (authoritiesQuery.data?.items ?? []).filter((authority) => authority.status === "active" && !isOfflineRoot(authority));
   const identities = (identitiesQuery.data ?? []).filter(
     (identity) => identity.kind === "x509_certificate" && identity.issuer_id === issuerID && ["issued", "deployed", "renewing"].includes(identity.status),
   );
+  const nameOf = useIdentityNames(identities);
   const agents = (agentsQuery.data ?? []).filter((agent) => agent.status !== "offboarded");
   const loading = issuersQuery.loading || authoritiesQuery.loading || identitiesQuery.loading || agentsQuery.loading;
   const rosterError = issuersQuery.error || authoritiesQuery.error || identitiesQuery.error || agentsQuery.error;
@@ -315,7 +318,7 @@ function FleetReissuanceConfigurationBody({ initialReason, running, onStart }: F
                               <option value="">{t("incidents.fleet.chooseIdentity")}</option>
                               {identities.map((identity) => (
                                 <option key={identity.id} value={identity.id}>
-                                  {identity.name} — {shortId(identity.id)}
+                                  {nameOf(identity.id, identity.name)} — {shortId(identity.id)}
                                 </option>
                               ))}
                             </Select>

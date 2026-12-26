@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildCALineage, flattenCALineage, isOfflineRoot } from "@/pages/cahierarchy/CAHierarchyPageParts";
+import { buildCALineage, flattenCALineage } from "@/pages/cahierarchy/CAHierarchyPageParts";
+import { isOfflineRoot } from "@/lib/caAuthority";
 import type { CAAuthority } from "@/lib/api";
 
 function ca(id: string, overrides: Partial<CAAuthority> = {}): CAAuthority {

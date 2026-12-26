@@ -1,3 +1,4 @@
+import { useIdentityNames } from "@/components/identityNames";
 import { useAuth } from "@/auth/AuthProvider";
 import { SourceEdit, editableSource } from "./discovery/SourceEdit";
 import { plainValue } from "@/lib/plainValues";
@@ -2430,6 +2431,7 @@ function FindingTable({
   const linkedIdentity = selected?.managed_identity_id ? directory.byIdentity.get(selected.managed_identity_id) : undefined;
   const displayOwner = (item: DiscoveryFinding) =>
     resolvedFindingOwner(item, directory.linkedOwner) || (item.managed_identity_id ? t("discovery.findings.ownerUnavailable") : "-");
+  const nameOf = useIdentityNames(identityRoster);
   const selectedIdentity = identityRoster.find((identity) => identity.id === managedIdentityID) ?? null;
   const normalizedIdentitySearch = identitySearch.trim().toLowerCase();
   const filteredIdentities = identityRoster.filter((identity) => {
@@ -3158,7 +3160,7 @@ function FindingTable({
                         {managedIdentityID && !selectedIdentity && <option value={managedIdentityID}>{t("discovery.findings.identityUnavailable")}</option>}
                         {filteredIdentities.map((identity) => (
                           <option key={identity.id} value={identity.id}>
-                            {identityOptionLabel(t, identity, ownerByID.get(identity.owner_id))}
+                            {identityOptionLabel(t, identity, nameOf(identity.id, identity.name), ownerByID.get(identity.owner_id))}
                           </option>
                         ))}
                       </select>
@@ -3411,8 +3413,8 @@ function identityKindLabel(t: (key: MessageKey) => string, kind: Identity["kind"
   }
 }
 
-function identityOptionLabel(t: (key: MessageKey) => string, identity: Identity, owner?: Owner): string {
-  return `${identity.name} — ${identityKindLabel(t, identity.kind)} — ${identity.status} — ${owner?.name ?? t("discovery.findings.identityOwnerUnknown")}`;
+function identityOptionLabel(t: (key: MessageKey) => string, identity: Identity, name: string, owner?: Owner): string {
+  return `${name} — ${identityKindLabel(t, identity.kind)} — ${identity.status} — ${owner?.name ?? t("discovery.findings.identityOwnerUnknown")}`;
 }
 
 function identitySelectionSummary(t: (key: MessageKey, values?: Record<string, string>) => string, identity: Identity, owner?: Owner): string {

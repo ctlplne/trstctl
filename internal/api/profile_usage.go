@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -17,12 +18,18 @@ const (
 	profileUseDeploymentDefault = "deployment_default"
 	profileUseSCEPPolicy        = "scep_challenge_policy"
 	profileUseACMEKey           = "acme_external_account_key"
+	profileUseIdentity          = "identity"
 )
+
+// profileIdentitiesListed bounds how many identities one rule links to; the count is whole.
+const profileIdentitiesListed = 10
 
 // profileUse is one place that names a certificate rule.
 type profileUse struct {
 	Kind string `json:"kind"`
 	Name string `json:"name,omitempty"`
+	// ID is set for an identity, so the console can link to it.
+	ID string `json:"id,omitempty"`
 }
 
 // WithDefaultProfileName tells the rule list which rule the deployment applies when
@@ -84,13 +91,35 @@ func (a *API) profileIssuerNames(ctx context.Context, tenantID string) (map[stri
 	return names, nil
 }
 
+// addIdentityUses adds the identities issued and renewed under each rule, and returns how
+// many each rule has. A caller who may not read identities learns neither.
+func (a *API) addIdentityUses(ctx context.Context, tenantID string, uses map[string][]profileUse) (map[string]int, error) {
+	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok || !principal.Can(authz.IdentitiesRead, authz.Scope{TenantID: tenantID}) {
+		return nil, nil
+	}
+	named, err := a.store.IdentitiesByProfile(ctx, tenantID, profileIdentitiesListed)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(named))
+	for rule, group := range named {
+		counts[rule] = group.Total
+		for _, identity := range group.First {
+			uses[rule] = append(uses[rule], profileUse{Kind: profileUseIdentity, Name: identity.Name, ID: identity.ID})
+		}
+	}
+	return counts, nil
+}
+
 // withProfileUsage fills the places a rule is used and the name of its issuing CA.
-func withProfileUsage(items []profileResponse, recs []store.ProfileRecord, uses map[string][]profileUse, issuers map[string]string) {
+func withProfileUsage(items []profileResponse, recs []store.ProfileRecord, uses map[string][]profileUse, counts map[string]int, issuers map[string]string) {
 	for i := range items {
 		if !recs[i].Active {
 			continue
 		}
 		items[i].UsedBy = uses[items[i].Name]
+		items[i].IdentityCount = counts[items[i].Name]
 		var spec struct {
 			ManagedCAID string `json:"managed_ca_id"`
 		}

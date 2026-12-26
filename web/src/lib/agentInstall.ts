@@ -6,6 +6,8 @@ export interface AgentInstallPlan {
   /** Available only for a server-issued host grant. The operator must explicitly select it. */
   hostCommand?: string;
   enrollmentTLS?: boolean;
+  /** The command names a loopback address, so it works on the control plane's own computer only. */
+  loopbackOnly?: boolean;
   /** The option that also lists the roots this host trusts. A person adds it on purpose: the roots are not services of the host. */
   trustStoreOption?: string;
 }
@@ -16,6 +18,8 @@ interface AgentInstallPlanInput {
   roles?: EnrollmentToken["roles"];
   agentServer?: string;
   agentServerName?: string;
+  /** The installation's public address, when it has one. */
+  publicOrigin?: string;
   multiline?: boolean;
 }
 
@@ -28,6 +32,7 @@ export function buildAgentInstallPlan({
   roles = [],
   agentServer,
   agentServerName,
+  publicOrigin,
   multiline = false,
 }: AgentInstallPlanInput): AgentInstallPlan {
   let url: URL;
@@ -41,6 +46,7 @@ export function buildAgentInstallPlan({
     };
   }
 
+  url = reachableURL(url, publicOrigin);
   const loopback = isLoopbackHostname(url.hostname);
   const loopbackHTTP = url.protocol === "http:" && loopback;
   if (url.protocol !== "https:" && !loopbackHTTP) {
@@ -79,10 +85,22 @@ export function buildAgentInstallPlan({
   ];
   const separator = multiline ? " \\\n  " : " ";
   const command = args.join(separator);
-  if (!roles.includes("host")) return { command, trustStoreOption, enrollmentTLS: !loopbackHTTP };
+  const plan = { command, trustStoreOption, enrollmentTLS: !loopbackHTTP, loopbackOnly: loopback };
+  if (!roles.includes("host")) return plan;
   if (!roles.includes("network")) args.push("--relay-claim");
   args.push("--host-exec-profile ./trstctl-host.json");
-  return { command, trustStoreOption, enrollmentTLS: !loopbackHTTP, hostCommand: args.join(separator) };
+  return { ...plan, hostCommand: args.join(separator) };
+}
+
+/** A command for another computer must not name this computer's loopback address. */
+function reachableURL(url: URL, publicOrigin?: string): URL {
+  if (!publicOrigin || !isLoopbackHostname(url.hostname)) return url;
+  try {
+    const published = new URL(publicOrigin);
+    return published.protocol === "https:" && !isLoopbackHostname(published.hostname) ? published : url;
+  } catch {
+    return url;
+  }
 }
 
 function isLoopbackHostname(hostname: string): boolean {

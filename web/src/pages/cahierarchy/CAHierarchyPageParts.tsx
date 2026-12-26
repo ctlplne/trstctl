@@ -1,3 +1,4 @@
+import { isOfflineRoot } from "@/lib/caAuthority";
 import { StatusBadge } from "@/components/StatusBadge";
 import { translateNow } from "@/i18n/I18nProvider";
 import type { CAAuthority } from "@/lib/api";
@@ -49,11 +50,6 @@ export function buildCALineage(authorities: CAAuthority[]): CALineageNode[] {
  * indentation rather than nested scroll containers. */
 export function flattenCALineage(nodes: CALineageNode[]): CALineageNode[] {
   return nodes.flatMap((node) => [node, ...flattenCALineage(node.children)]);
-}
-
-export function isOfflineRoot(authority: CAAuthority): boolean {
-  const kind = (authority.kind ?? "").toLowerCase();
-  return kind === "offline_root" || (kind === "root" && !authority.signer_handle);
 }
 
 export function CALineageTree({ authorities }: { authorities: CAAuthority[] }) {

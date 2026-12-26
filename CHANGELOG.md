@@ -359,6 +359,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the files it wrote.
 - The rule editor in the console has a field for the end date, and the renewal plan names the
   sites whose rule ends before their next renewal.
+- Lists of identities that share a name say where each one is installed, and a certificate rule
+  counts and links the identities issued under it.
 
 ### Certificate authorities
 
@@ -442,6 +444,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Setting up the first CA alone: the wizard does not offer an approval "with other people", a
   ceremony with all its approvals reads "approved", the dialog that creates a root fills in the
   ceremony, and the overview counts only ceremonies that wait for an approval.
+- An import that needs a key ceremony says how many approvals are missing and where to give them,
+  the authority overview updates after an import, and an offline root is no longer offered as an
+  issuing CA.
 
 ### Hosts and agents
 
@@ -602,6 +607,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A destination whose path lies outside the folders that the host's agent may write in is refused
   when you preview it, with the allowed folders and how to add one. The agent reports its folders
   with its heartbeat; an older agent changes nothing.
+- The agent install command uses `server.public_origin` when the console is open on a loopback
+  address, and says so when none is set.
 
 ### Discovery and inventory
 
@@ -1119,6 +1126,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   hand out roles. Several spellings of one person's name never hide somebody else who can decide.
 - The list of waiting approvals shows the revocation of CA certificates to everybody who may
   decide it (`issuers:write`).
+- In single-operator mode the only operator can open their own waiting change from **Review
+  request**. Before, the button was disabled beside an open request.
 
 ### Secrets and connectors
 
