@@ -38,7 +38,7 @@ type ContextualPriority struct {
 	Privilege              PrivilegeClass `json:"privilege"`
 	Sensitivity            Sensitivity    `json:"sensitivity"`
 	OwnerActive            bool           `json:"owner_active"`
-	ExpiresAt              time.Time      `json:"expires_at"`
+	ExpiresAt              time.Time      `json:"expires_at,omitzero"`
 	Components             Components     `json:"components"`
 	KeyFindings            []string       `json:"key_findings,omitempty"`
 	PriorityReasons        []string       `json:"priority_reasons"`
@@ -230,6 +230,10 @@ func contextualDiscoveryRows(
 		if err != nil {
 			return nil, err
 		}
+		superseded, err := st.SupersededSightings(ctx, tenantID, findingIDs(page))
+		if err != nil {
+			return nil, err
+		}
 		closed, err := st.ClosedSiteFingerprints(ctx, tenantID, findingFingerprints(page))
 		if err != nil {
 			return nil, err
@@ -240,8 +244,8 @@ func contextualDiscoveryRows(
 			}
 			// Only open findings are risks of their own: a finding claimed as
 			// managed, dismissed, remediated or accepted is answered elsewhere, and
-			// one a newer complete scan no longer saw is gone.
-			if !absent[finding.ID].IsZero() || !seenPlace(finding) || TrustedRootEntry(finding) {
+			// one a newer complete scan no longer saw, or whose place holds something else now, is gone.
+			if !absent[finding.ID].IsZero() || superseded[finding.ID] || !seenPlace(finding) || TrustedRootEntry(finding) {
 				continue
 			}
 			assignment, assigned := assignmentByInventoryID["finding/"+finding.ID]

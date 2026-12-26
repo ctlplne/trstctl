@@ -126,6 +126,7 @@ const statusOptions = [
   { value: "sent", labelKey: "notifications.status.sent" },
   { value: "read", labelKey: "notifications.status.read" },
   { value: "dead", labelKey: "notifications.status.dead" },
+  { value: "canceled", labelKey: "notifications.status.canceled" },
 ] satisfies Array<{ value: "" | NotificationStatus; labelKey: MessageKey }>;
 const digestOptions = [
   { value: "3600", labelKey: "notifications.routing.intervalOneHour" },

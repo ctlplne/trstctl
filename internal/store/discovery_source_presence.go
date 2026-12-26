@@ -54,7 +54,7 @@ func (s *Store) LatestSucceededDiscoveryRuns(ctx context.Context, tenantID strin
 // Both consumers use the same joins, with df as the tenant-scoped finding.
 const filesystemAbsenceJoins = `
  LEFT JOIN discovery_runs seen ON seen.tenant_id = $1
-   AND df.kind = 'x509_certificate'
+   AND df.kind IN ('x509_certificate', 'private_key')
    AND seen.id = df.run_id AND seen.source_id = df.source_id
    AND seen.target_results->0->>'kind' = 'filesystem'` + newerFilesystemRun
 

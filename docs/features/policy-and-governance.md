@@ -1442,7 +1442,8 @@ with who made it. How approvals behave under it: see below.
 
 ```bash
 trstctl-cli tenant single-operator get
-trstctl-cli tenant single-operator set --enabled=true
+# Shows what changes. Add --yes to turn it on, and --reason to record why.
+trstctl-cli tenant single-operator set --enabled=true --yes
 ```
 
 Reading the setting needs `access:read`; changing it needs the administrator

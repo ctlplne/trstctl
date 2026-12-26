@@ -3508,6 +3508,7 @@ export interface Certificate {
   owner_id?: string;
   owner_kept?: string;
   places?: ({ address: string; managed: boolean; seen_at: string; server?: string; source: "discovery" | "verified" })[];
+  places_not_shown?: number;
   profile_name?: string;
   proposed_owner_id?: string;
   public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
@@ -3554,7 +3555,9 @@ export interface CertificateDERRecovery {
   evidence?: string;
   fingerprint: string;
   method: "ca_ledger" | "endpoint";
-  outcome: "recovered" | "already_held" | "not_found" | "mismatch" | "unreachable";
+  outcome: "recovered" | "already_held" | "not_found" | "mismatch" | "unreachable" | "private_address";
+  private_address?: string;
+  relay_read_possible?: boolean;
 }
 
 export interface CertificateDERRecoveryRecord {
@@ -4371,7 +4374,7 @@ export interface ContextualRiskPriority {
   credential_id: string;
   crypto_asset_blast_radius: number;
   evidence_refs: string[];
-  expires_at: string;
+  expires_at?: string;
   key_findings?: string[];
   kind: string;
   owner_active: boolean;
@@ -4439,7 +4442,7 @@ export interface CoverageCandidates {
 export interface CredentialRisk {
   components: RiskComponents;
   credential_id: string;
-  expires_at: string;
+  expires_at?: string;
   exposure: number;
   key_findings?: string[];
   kind: string;
@@ -7363,6 +7366,7 @@ export interface KubernetesCSRSupport {
   last_sync?: string;
   objects?: KubernetesPostureObject[];
   rbac_rules: KubernetesCSRSupportRule[];
+  reason?: "no_cluster";
   recommended_next_actions: string[];
   residuals: string[];
   resource: string;
@@ -7385,6 +7389,7 @@ export interface KubernetesCertManagerRequests {
   generated_at: string;
   last_sync?: string;
   objects: KubernetesPostureObject[];
+  reason?: "no_cluster";
   served: boolean;
   summary: KubernetesPostureSummary;
 }
@@ -7409,6 +7414,7 @@ export interface KubernetesCertificates {
   generated_at: string;
   last_sync?: string;
   objects: KubernetesPostureObject[];
+  reason?: "no_cluster";
   served: boolean;
   summary: KubernetesPostureSummary;
 }
@@ -7547,6 +7553,7 @@ export interface KubernetesTrustBundleDistribution {
   last_sync?: string;
   objects?: KubernetesPostureObject[];
   rbac_rules: KubernetesCSRSupportRule[];
+  reason?: "no_cluster";
   recommended_next_actions: string[];
   residuals: string[];
   resource: string;
@@ -9241,7 +9248,7 @@ export interface Notification {
   serial?: string;
   severity?: "low" | "informational" | "warning" | "critical";
   site_closed?: boolean;
-  status: "pending" | "sent" | "dead" | "read";
+  status: "pending" | "sent" | "dead" | "read" | "canceled";
   subject?: string;
   tenant_id: string;
   threshold_days?: number;
@@ -14140,6 +14147,7 @@ export interface SingleOperator {
 
 export interface SingleOperatorInput {
   enabled: boolean;
+  reason?: string;
 }
 
 export interface SlackApp {

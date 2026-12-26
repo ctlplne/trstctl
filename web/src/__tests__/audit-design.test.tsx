@@ -56,11 +56,30 @@ describe("Route 035 change-history hierarchy", () => {
   });
 
   const certFingerprint = "ab".repeat(32);
+  const recordID = "09090909-0909-4909-8909-090909090909";
+  it.each([
+    ["attestation.bound", { identity_id: "pam:" + recordID }, "Open privileged session", "/admin/access?session=" + recordID],
+    ["pam.session.expired", { session_id: recordID }, "Open privileged session", "/admin/access?session=" + recordID],
+    ["approval.requested", { id: recordID, resource_kind: "secret", resource_id: "db" }, "Open approval request", "/approvals?request=" + recordID],
+    ["agent.upgraded", { agent_id: recordID }, "Open affected agent", "/agents?agent=" + recordID],
+    ["secret.rotated", { name: "reader" }, "Open secrets", "/secrets"],
+  ] as const)("links %s to its own page", async (type, data, name, target) => {
+    const user = userEvent.setup();
+    apiMock.auditWindow.mockResolvedValue({
+      events: [{ id: "evt-7", sequence: 7, tenant_id: "tenant-1", type, time: "2026-08-21T19:20:00Z", hash: "sha256:selection", data }],
+    });
+    renderAudit("/audit?tool=certificates");
+    await user.click(await screen.findByRole("button", { name: "View event 7" }));
+    expect(screen.getByRole("link", { name })).toHaveAttribute("href", target);
+    expect(screen.queryByRole("link", { name: "Open affected identity" })).toBeNull();
+  });
+
   it.each([
     ["certificate.recorded", { fingerprint: certFingerprint.toUpperCase() }, "/certificates?fingerprint=" + certFingerprint],
     ["certificate.revoked", { fingerprint: certFingerprint }, "/certificates?fingerprint=" + certFingerprint],
-    ["approval.requested", { resource_kind: "identity", resource_id: "leaf/1" }, "/identities?identity=leaf%2F1"],
-    ["approval.decision.recorded", { expected_resource_kind: "identity", expected_resource_id: "leaf" }, "/identities?identity=leaf"],
+    ["approval.requested", { resource_kind: "identity", resource_id: recordID }, "/identities?identity=" + recordID],
+    ["approval.decision.recorded", { expected_resource_kind: "identity", expected_resource_id: recordID }, "/identities?identity=" + recordID],
+    ["attestation.bound", { identity_id: "pam:" + recordID }, ""],
     ["approval.requested", { resource_kind: "secret", resource_id: "leaf", fingerprint: certFingerprint }, ""],
     ["certificate.revoked", { fingerprint: certFingerprint + "&extra=1" }, ""],
   ] as const)("links typed evidence and explains filtered hashes for %s %j", async (type, data, target) => {

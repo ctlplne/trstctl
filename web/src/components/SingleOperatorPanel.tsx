@@ -8,6 +8,7 @@ import { translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime } from "@/i18n/format";
 import { useCan } from "@/components/rbac";
 import { singleOperatorQueryKey } from "@/components/SingleOperatorApproval";
+import { SingleOperatorTurnOn } from "@/components/SingleOperatorTurnOn";
 import { Button } from "@/components/ui/button";
 
 function kindStatus(kind: NonNullable<SingleOperator["kinds"]>[number]): string {
@@ -30,12 +31,12 @@ export function SingleOperatorPanel() {
   if (typeof api.singleOperator !== "function") return null;
   const s: SingleOperator | undefined = setting.data ?? undefined;
 
-  const change = async (enabled: boolean) => {
+  const change = async (enabled: boolean, reason = "") => {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      await api.putSingleOperator({ enabled }, newIdempotencyKey());
+      await api.putSingleOperator(reason ? { enabled, reason } : { enabled }, newIdempotencyKey());
       setMessage(translateNow(enabled ? "singleOperator.changed.on" : "singleOperator.changed.off"));
       void queryClient.invalidateQueries({ queryKey: singleOperatorQueryKey });
     } catch (err) {
@@ -80,10 +81,13 @@ export function SingleOperatorPanel() {
           </ul>
         </div>
       ) : null}
-      {s && isAdministrator ? (
-        <Button type="button" variant="outline" disabled={busy || (!s.enabled && unavailable)} onClick={() => void change(!s.enabled)}>
-          {translateNow(s.enabled ? "singleOperator.turnOff" : "singleOperator.turnOn")}
+      {s && isAdministrator && s.enabled ? (
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void change(false)}>
+          {translateNow("singleOperator.turnOff")}
         </Button>
+      ) : null}
+      {s && isAdministrator && !s.enabled ? (
+        <SingleOperatorTurnOn policy={s} busy={busy} disabled={unavailable} onConfirm={(reason) => change(true, reason)} />
       ) : null}
       {s && !isAdministrator ? <p className="text-caption text-muted-foreground">{translateNow("singleOperator.adminOnly")}</p> : null}
       {message ? (

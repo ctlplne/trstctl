@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -32,7 +34,12 @@ func (a *API) singleOperatorRoutes() []route {
 
 type singleOperatorBody struct {
 	Enabled *bool `json:"enabled"`
+	// Reason is why, in the operator's words; it is recorded with the change.
+	Reason string `json:"reason,omitempty"`
 }
+
+// maxSingleOperatorReason bounds the recorded reason.
+const maxSingleOperatorReason = 500
 
 type singleOperatorResponse struct {
 	Configured bool   `json:"configured"`
@@ -153,7 +160,11 @@ func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
 		if *body.Enabled && a.store.TenantApprovalPinned(tenantID) {
 			return 0, nil, errStatus(http.StatusConflict, "single-operator mode is not available: this tenant runs zero-trust approval mode (its own approver key is pinned in the signer), which requires its own approver's approval and cannot be combined with one operator approving their own requests")
 		}
-		set, err := a.orch.SetSingleOperator(ctx, tenantID, *body.Enabled, principalSubject(ctx))
+		reason := strings.TrimSpace(body.Reason)
+		if utf8.RuneCountInString(reason) > maxSingleOperatorReason || inputtext.ValidateString(reason) != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "reason must be at most 500 characters of text")
+		}
+		set, err := a.orch.SetSingleOperator(ctx, tenantID, *body.Enabled, principalSubject(ctx), reason)
 		if err != nil {
 			return 0, nil, err
 		}

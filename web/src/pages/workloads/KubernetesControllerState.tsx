@@ -7,6 +7,8 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { KubernetesCSRSupport, KubernetesCertManagerRequests, KubernetesTrustBundleDistribution } from "@/lib/api";
 import type { KubernetesPostureObject } from "@/lib/api-types.gen";
 
+const kubernetesGuideURL = "https://docs.trstctl.com/guides/kubernetes-agent/";
+
 type Report = KubernetesCSRSupport | KubernetesCertManagerRequests | KubernetesTrustBundleDistribution;
 
 // A 200 response alone does not mean the controller finished its last pass.
@@ -26,12 +28,15 @@ export function KubernetesControllerState({
   loading,
   onRefresh,
   requestUID,
+  failed = false,
 }: {
   kind: "csr" | "cert-manager" | "native" | "trust-bundle";
   report: Report | null;
   loading: boolean;
   onRefresh: () => void;
   requestUID?: string;
+  /** The read failed; the caller says why, and this offers to try again. */
+  failed?: boolean;
 }) {
   const { t, formatDateTime } = useTranslation();
   const summary = report?.summary;
@@ -88,6 +93,30 @@ export function KubernetesControllerState({
       cell: (row) => (row.public_hash ? <CredentialChip value={row.public_hash} label={t("workloads.kubernetesLive.publicHash")} /> : "—"),
     },
   ];
+
+  if (failed) {
+    return (
+      <div>
+        <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={loading}>
+          {t("workloads.kubernetesLive.tryAgain")}
+        </Button>
+      </div>
+    );
+  }
+  if (report?.reason === "no_cluster") {
+    return (
+      <div className="grid justify-items-start gap-2" aria-label={t("workloads.kubernetesLive.evidenceFor", { name: label })}>
+        <h3 className="text-sm font-semibold">{t("workloads.kubernetesLive.noCluster")}</h3>
+        <p className="text-sm text-muted-foreground">{t("workloads.kubernetesLive.noClusterDetail")}</p>
+        <a className="text-sm text-link underline" href={kubernetesGuideURL} target="_blank" rel="noopener noreferrer">
+          {t("workloads.kubernetesLive.noClusterGuide")}
+        </a>
+        <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={loading}>
+          {t("workloads.kubernetesLive.refresh")}
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="grid gap-3" aria-label={t("workloads.kubernetesLive.evidenceFor", { name: label })}>

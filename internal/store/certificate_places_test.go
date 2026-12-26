@@ -42,7 +42,7 @@ func TestCertificatePlacesListsEveryServer(t *testing.T) {
 			}
 		}
 		if err := s.ApplyDiscoveryFindingTriageChangedTx(ctx, tx, store.DiscoveryFindingTriageChange{TenantID: tenantA, FindingID: uuid(tenantA, 2114),
-			Status: "remediated", Reason: "The endpoint now serves another certificate.", ChangedAt: now}); err != nil {
+			Status: "remediated", Reason: "The endpoint now serves another certificate.", ChangedAt: now.Add(time.Hour)}); err != nil {
 			return err
 		}
 		return s.ApplyEndpointVerificationTx(ctx, tx, store.EndpointVerification{TenantID: tenantA, EndpointID: "target-1", Address: "web-1.test:443", Vantage: "relay",
@@ -50,7 +50,7 @@ func TestCertificatePlacesListsEveryServer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	places, err := s.ListCertificatePlaces(ctx, tenantA, fp)
+	places, _, err := s.ListCertificatePlaces(ctx, tenantA, fp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,39 @@ func TestCertificatePlacesListsEveryServer(t *testing.T) {
 			t.Fatalf("finding place = %+v", p)
 		}
 	}
-	if other, err := s.ListCertificatePlaces(ctx, tenantB, fp); err != nil || len(other) != 0 {
+	if other, _, err := s.ListCertificatePlaces(ctx, tenantB, fp); err != nil || len(other) != 0 {
 		t.Fatalf("another tenant sees %+v, %v", other, err)
 	}
+}
+
+// A page of places stays quick and says what it leaves out when a tenant has 10,000 findings,
+// all of them the same certificate.
+func TestCertificatePlacesAreBounded(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	const fp = "places-2222222222222222222222222222222222222222222222222222222222222222"
+	source, run := uuid(tenantA, 2201), uuid(tenantA, 2202)
+	now := time.Now().UTC()
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		if err := s.ApplyDiscoverySourceUpsertedTx(ctx, tx, store.DiscoverySource{ID: source, TenantID: tenantA, Kind: "network", Name: "portal-scan", Config: []byte(`{}`), CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		if err := s.ApplyDiscoveryRunQueuedTx(ctx, tx, store.DiscoveryRun{ID: run, TenantID: tenantA, SourceID: source, Status: "queued", CreatedAt: now}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO discovery_findings
+			        (id, tenant_id, run_id, source_id, kind, ref, provenance, fingerprint, risk_score, metadata, discovered_at, first_seen_at, last_seen_at)
+			 SELECT gen_random_uuid(), $1, $2, $3, 'x509_certificate', '/srv/' || n, 'filesystem:/srv/' || n, $4, 10, '{}', $5, $5, $5
+			   FROM generate_series(1, 10000) n`, tenantA, run, source, fp, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	places, notShown, err := s.ListCertificatePlaces(ctx, tenantA, fp)
+	took := time.Since(started)
+	if err != nil || len(places) != 50 || notShown != 9950 {
+		t.Fatalf("%d places, %d not shown, %v", len(places), notShown, err)
+	}
+	t.Logf("10,000 findings read in %s", took)
 }

@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A delayed reminder can be in the queue after the current warning has
@@ -58,14 +59,14 @@ func TestServedInactiveReopeningStopsBeforeDelivery(t *testing.T) {
 	}
 	for n, key := range keys {
 		row := f.notice(t, key)
-		if row.LastError != "notification_expiry_reopening_inactive" || row.Attempts != 1 || row.Status != "dead" || row.DeliveredAt != nil {
+		if row.LastError != "notification_expiry_reopening_inactive" || row.Attempts != 1 || row.Status != store.NotificationCanceled || row.DeliveredAt != nil {
 			t.Fatalf("obsolete reminder %d state=%s attempts=%d error=%q", n, row.Status, row.Attempts, row.LastError)
 		}
 		body := f.respond(t, row, "review", "requeue", "retry-closed-"+strconv.Itoa(n), http.StatusConflict)
 		if !bytes.Contains(body, []byte("no longer current")) {
 			t.Fatal("manual retry refused without latest-decision guidance")
 		}
-		if again := f.notice(t, key); again.Attempts != 1 || again.Status != "dead" || again.HasRetryHistory {
+		if again := f.notice(t, key); again.Attempts != 1 || again.Status != store.NotificationCanceled || again.HasRetryHistory {
 			t.Fatal("rejected retry changed history")
 		}
 	}

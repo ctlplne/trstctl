@@ -77,20 +77,10 @@ func (c FilesystemCoverage) Complete() bool {
 func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverage, error) {
 	var out []Found
 	var coverage FilesystemCoverage
-	var roots []string
-	for _, root := range s.roots {
-		if root == "" {
-			coverage.Unreadable++
-			continue
-		}
-		absolute, err := filepath.Abs(root)
-		if err != nil {
-			return nil, coverage, err
-		}
-		roots = append(roots, absolute)
+	roots, err := coveredRoots(s.roots, &coverage)
+	if err != nil {
+		return nil, coverage, err
 	}
-	slices.Sort(roots)
-	roots = slices.Compact(roots)
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return out, coverage, err
@@ -145,10 +135,35 @@ func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverag
 	if err := ctx.Err(); err != nil {
 		return out, coverage, err
 	}
-	if len(roots) > 0 {
-		coverage.Scope = crypto.SHA256Hex([]byte(strings.Join(roots, "\x00")))
-	}
+	coverage.Scope = coverageScope(roots)
 	return out, coverage, nil
+}
+
+// coveredRoots are the absolute directories that a scan walks, each once. An empty
+// entry counts as unreadable, so the scan cannot prove that anything is gone.
+func coveredRoots(configured []string, coverage *FilesystemCoverage) ([]string, error) {
+	var roots []string
+	for _, root := range configured {
+		if root == "" {
+			coverage.Unreadable++
+			continue
+		}
+		absolute, err := filepath.Abs(root)
+		if err != nil {
+			return nil, err
+		}
+		roots = append(roots, absolute)
+	}
+	slices.Sort(roots)
+	return slices.Compact(roots), nil
+}
+
+// coverageScope names the set of directories a scan covered without naming them.
+func coverageScope(roots []string) string {
+	if len(roots) == 0 {
+		return ""
+	}
+	return crypto.SHA256Hex([]byte(strings.Join(roots, "\x00")))
 }
 
 // withoutCAs drops the CA certificates. In the trust store of the operating system they are the roots

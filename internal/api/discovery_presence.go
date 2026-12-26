@@ -27,7 +27,7 @@ func (a *API) removedFromSource(ctx context.Context, tenantID string, findings [
 	var certificates []string
 	sources := map[string]bool{}
 	for _, f := range findings {
-		if f.Kind == "x509_certificate" {
+		if f.Kind == "x509_certificate" || f.Kind == "private_key" {
 			certificates = append(certificates, f.ID)
 		}
 		if completeInventoryKind(f.Kind) {

@@ -42,6 +42,8 @@ type DiscoveryFindingFilter struct {
 	// Fingerprints selects every finding that names one of these certificates or keys, so that
 	// a caller with many of them reads once.
 	Fingerprints []string
+	// Text selects findings whose reference, or whose key comment, holds this text.
+	Text string
 	// State "open" keeps the findings that still need a decision and "closed" the others: triaged
 	// ones, and certificates that a later complete scan no longer lists. ExcludeKind leaves out one kind,
 	// such as the roots of a host's trust store.
@@ -100,6 +102,10 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 		args = append(args, f.Fingerprint)
 		fmt.Fprintf(&b, " AND (f.fingerprint = $%d OR f.metadata->>'credential_fingerprint' = $%d)", len(args), len(args))
 	}
+	if f.Text != "" {
+		args = append(args, f.Text)
+		fmt.Fprintf(&b, " AND (strpos(lower(f.ref), lower($%d)) > 0 OR strpos(lower(COALESCE(f.metadata->>'comment', '')), lower($%d)) > 0)", len(args), len(args))
+	}
 	if f.Fingerprints != nil {
 		args = append(args, f.Fingerprints)
 		fmt.Fprintf(&b, " AND f.fingerprint = ANY($%d::text[])", len(args))
@@ -131,7 +137,7 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 // findingIsOpenSQL holds for a finding f that still needs a decision. It is the rule of
 // totalsSQL for a single finding, so a list and its count agree.
 const findingIsOpenSQL = `(f.triage_status IN ('', 'unmanaged')
-	AND NOT (f.kind = 'x509_certificate' AND f.run_id IN (
+	AND NOT (f.kind IN ('x509_certificate', 'private_key') AND f.run_id IN (
 	      SELECT seen.id FROM discovery_runs seen ` + newerFilesystemRun + `
 	       WHERE seen.tenant_id = $1 AND seen.target_results->0->>'kind' = 'filesystem' AND absent.completed_at IS NOT NULL))
 	AND NOT (f.kind = 'mcp_server' AND f.source_id IN (
@@ -366,7 +372,7 @@ func totalsSQL(where string, riskArg int) string {
 		               count(*) FILTER (WHERE in_drift_source) AS drift
 		          FROM (SELECT f.kind, f.risk_score,
 		                       f.triage_status IN ('', 'unmanaged')
-		                         AND NOT (f.kind = 'x509_certificate' AND f.run_id IN (SELECT run_id FROM run_absence))
+		                         AND NOT (f.kind IN ('x509_certificate', 'private_key') AND f.run_id IN (SELECT run_id FROM run_absence))
 		                         AND NOT (f.kind = 'mcp_server' AND f.source_id IN (SELECT source_id FROM inventory_run)
 		                                  AND (f.source_id, f.run_id) NOT IN (SELECT source_id, run_id FROM inventory_run)) AS is_open,
 		                       f.source_id IN (SELECT d.id FROM discovery_sources d WHERE d.tenant_id = $1 AND d.kind = 'drift') AS in_drift_source

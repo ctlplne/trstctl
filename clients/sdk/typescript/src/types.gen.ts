@@ -18875,7 +18875,7 @@ export interface components {
             owner_id?: string;
             /** @description Set with already_known: the owner the certificate keeps. */
             owner_kept?: string;
-            /** @description Every place that serves this certificate, newest first (detail reads only, for a caller with discovery:read): discovery findings with its fingerprint and endpoints where trstctl verified it. */
+            /** @description The places that hold this certificate now, newest first (detail reads only, for a caller with discovery:read): discovery findings that the last scan of their place still showed, and endpoints where trstctl saw it served. A place that nothing has read since stays, with the time it was last seen. */
             places?: {
                 address: string;
                 /** @description Whether trstctl manages the place: a verified endpoint, or a finding that was claimed. */
@@ -18890,6 +18890,8 @@ export interface components {
                  */
                 source: "discovery" | "verified";
             }[];
+            /** @description How many more places hold this certificate than places lists (detail reads only). */
+            places_not_shown?: number;
             /** @description The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known */
             profile_name?: string;
             /**
@@ -18971,10 +18973,14 @@ export interface components {
             /** @enum {string} */
             method: "ca_ledger" | "endpoint";
             /**
-             * @description recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read.
+             * @description recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read; private_address: its name leads to a private address, and the request may be sent again with exactly that address allowed.
              * @enum {string}
              */
-            outcome: "recovered" | "already_held" | "not_found" | "mismatch" | "unreachable";
+            outcome: "recovered" | "already_held" | "not_found" | "mismatch" | "unreachable" | "private_address";
+            /** @description With outcome private_address: the address the name led to. Send allow_private_endpoint with this address alone in private_egress_cidrs to read from it. */
+            private_address?: string;
+            /** @description With outcome private_address: an agent with the network role is online and its scans keep certificates, so a network scan of the endpoint from that agent reads it too. */
+            relay_read_possible?: boolean;
         };
         CertificateDERRecoveryRecord: {
             /** @description The CA mint event that retained the certificate, or the endpoint address that served it. */
@@ -20437,7 +20443,7 @@ export interface components {
             crypto_asset_blast_radius: number;
             evidence_refs: string[];
             /** Format: date-time */
-            expires_at: string;
+            expires_at?: string;
             /** @description Why the certificate's key itself must be replaced (weak, or on the distrust list). */
             key_findings?: string[];
             kind: string;
@@ -20527,7 +20533,7 @@ export interface components {
             /** Format: uuid */
             credential_id: string;
             /** Format: date-time */
-            expires_at: string;
+            expires_at?: string;
             exposure: number;
             /** @description Why the certificate's key itself must be replaced (weak, or on the distrust list). Present, it raises the score to that finding's floor whatever the factors say. */
             key_findings?: string[];
@@ -24761,6 +24767,11 @@ export interface components {
             last_sync?: string;
             objects?: components["schemas"]["KubernetesPostureObject"][];
             rbac_rules: components["schemas"]["KubernetesCSRSupportRule"][];
+            /**
+             * @description Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.
+             * @enum {string}
+             */
+            reason?: "no_cluster";
             recommended_next_actions: string[];
             residuals: string[];
             resource: string;
@@ -24784,6 +24795,11 @@ export interface components {
             /** Format: date-time */
             last_sync?: string;
             objects: components["schemas"]["KubernetesPostureObject"][];
+            /**
+             * @description Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.
+             * @enum {string}
+             */
+            reason?: "no_cluster";
             served: boolean;
             summary: components["schemas"]["KubernetesPostureSummary"];
         };
@@ -24817,6 +24833,11 @@ export interface components {
             /** Format: date-time */
             last_sync?: string;
             objects: components["schemas"]["KubernetesPostureObject"][];
+            /**
+             * @description Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.
+             * @enum {string}
+             */
+            reason?: "no_cluster";
             served: boolean;
             summary: components["schemas"]["KubernetesPostureSummary"];
         };
@@ -24993,6 +25014,11 @@ export interface components {
             last_sync?: string;
             objects?: components["schemas"]["KubernetesPostureObject"][];
             rbac_rules: components["schemas"]["KubernetesCSRSupportRule"][];
+            /**
+             * @description Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.
+             * @enum {string}
+             */
+            reason?: "no_cluster";
             recommended_next_actions: string[];
             residuals: string[];
             resource: string;
@@ -27061,8 +27087,11 @@ export interface components {
             severity?: "low" | "informational" | "warning" | "critical";
             /** @description A warning about a site that was taken out of service. Nothing more is asked or sent about it, and it stays in the history. */
             site_closed?: boolean;
-            /** @enum {string} */
-            status: "pending" | "sent" | "dead" | "read";
+            /**
+             * @description canceled: not sent on purpose, for example because the approval it asked for was answered first.
+             * @enum {string}
+             */
+            status: "pending" | "sent" | "dead" | "read" | "canceled";
             subject?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -33545,6 +33574,8 @@ export interface components {
         SingleOperatorInput: {
             /** @description True to let the only operator of this tenant approve their own requests; false to require another approver. */
             enabled: boolean;
+            /** @description Why; recorded with the change. */
+            reason?: string;
         };
         SlackApp: {
             approval_channel_id?: string;
@@ -50652,6 +50683,8 @@ export interface operations {
                 key_strength?: string;
                 /** @description return only findings that name this certificate or key fingerprint, whatever their kind, and leaked secrets that hold the stored credential with this fingerprint (metadata.credential_fingerprint); colon-separated hex is accepted */
                 fingerprint?: string;
+                /** @description Case-insensitive literal part of the finding's reference or of the comment on an SSH key, at most 256 characters; keep it with a cursor. */
+                q?: string;
                 /** @description true: a first page (no cursor) also returns totals, the counts of every finding the other filters match. Later pages omit them. */
                 totals?: string;
             };
@@ -61476,7 +61509,7 @@ export interface operations {
                 limit?: number;
                 /** @description opaque notification id cursor from a prior page */
                 cursor?: string;
-                /** @description filter by pending, sent, dead, or read */
+                /** @description filter by pending, sent, dead, read, or canceled */
                 status?: string;
                 /** @description a certificate id: only that certificate's expiry case, every team, personal, backup, transfer and recovery notice in it */
                 expiry_case?: string;

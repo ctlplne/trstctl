@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { hasPermission } from "@/lib/access";
 import { certificateDisplayName } from "@/lib/certificatePresentation";
-import { ApiError, api, type Me, type Agent, type Api, type Certificate, type Identity, type Issuer, type SecretMeta } from "@/lib/api";
+import { ApiError, api, type Me, type Agent, type Api, type Certificate, type DiscoveryFinding, type Identity, type Issuer, type SecretMeta } from "@/lib/api";
 
-export type SearchClient = Pick<Api, "certificatePage" | "identityPage"> & Partial<Pick<Api, "agentPage" | "issuers" | "secretPage">>;
-export type GlobalSearchKind = "agent" | "certificate" | "identity" | "issuer" | "secret";
-export type SearchSource = "agents" | "certificates" | "identities" | "issuers" | "secrets";
+export type SearchClient = Pick<Api, "certificatePage" | "identityPage"> & Partial<Pick<Api, "agentPage" | "issuers" | "secretPage" | "discoveryFindings">>;
+export type GlobalSearchKind = "sshKey" | "agent" | "certificate" | "identity" | "issuer" | "secret";
+export type SearchSource = "sshKeys" | "agents" | "certificates" | "identities" | "issuers" | "secrets";
 
 export interface GlobalSearchResult {
   id: string;
@@ -103,8 +103,22 @@ function agentResult(agent: Agent): GlobalSearchResult {
   };
 }
 
+// The comment is what the host's user wrote; it names the key better than its file does.
+function sshKeyResult(finding: DiscoveryFinding): GlobalSearchResult {
+  const comment = String((finding.metadata as Record<string, unknown> | undefined)?.comment ?? "");
+  return {
+    id: `sshKey:${finding.id}`,
+    kind: "sshKey",
+    label: comment || finding.ref,
+    description: comment ? finding.ref : "",
+    to: `/discovery?finding_id=${encodeURIComponent(finding.id)}`,
+    source: "sshKeys",
+  };
+}
+
 function canSearch(user: Me | null | undefined, source: SearchSource): boolean {
-  return hasPermission(user, source === "certificates" ? "certs:read" : `${source}:read`);
+  const permissions: Partial<Record<SearchSource, string>> = { certificates: "certs:read", sshKeys: "discovery:read" };
+  return hasPermission(user, permissions[source] ?? `${source}:read`);
 }
 
 interface SearchTask {
@@ -179,6 +193,18 @@ export async function searchInventory(
     });
   }
 
+  if (client.discoveryFindings) {
+    const read = client.discoveryFindings;
+    tasks.push({
+      source: "sshKeys",
+      page: "/discovery",
+      load: async () => {
+        const page = await read({ kind: "ssh_key", ...search });
+        return { items: (page.items ?? []).map(sshKeyResult), more: Boolean(page.next_cursor) };
+      },
+    });
+  }
+
   const permitted = tasks.filter((task) => allowed(task.source));
   const settled = await Promise.allSettled(permitted.map((task) => task.load()));
   const response: GlobalSearchResponse = { results: [], more: [], unavailableSources: [] };
@@ -214,7 +240,7 @@ export function useGlobalSearch(query: string, options: { user: Me | null | unde
         if (active) setState({ ...response, user, loading: false });
       })
       .catch(() => {
-        const sources: SearchSource[] = ["certificates", "issuers", "identities", "secrets", "agents"];
+        const sources: SearchSource[] = ["certificates", "issuers", "identities", "secrets", "agents", "sshKeys"];
         if (active) setState({ ...emptyResponse, unavailableSources: sources.filter(allowed), user, loading: false });
       });
     return () => {

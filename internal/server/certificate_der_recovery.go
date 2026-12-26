@@ -39,7 +39,7 @@ const (
 	derAlreadyHeld = "already_held"
 	derNotFound    = "not_found"
 	derMismatch    = "mismatch"
-	derUnreachable = "unreachable"
+	derUnreachable = api.DERRecoveryUnreachable
 )
 
 const derRecoveryProbeTimeout = 15 * time.Second
@@ -68,6 +68,13 @@ func (s *Server) RecoverCertificateDER(ctx context.Context, tenantID, certificat
 		der, out.Evidence, out.Outcome, out.Detail, err = s.derFromCALedger(ctx, tenantID, row)
 	default:
 		der, out.Evidence, out.Outcome, out.Detail, err = derFromEndpoint(ctx, row, req, s.tenantPrivateEgressCeiling)
+		var blocked *netsec.BlockedAddressError
+		if errors.As(err, &blocked) {
+			// The name led to a private address. The request handler decides what the
+			// caller learns and whether to offer it.
+			out.Outcome, out.PrivateAddress, out.RelayReadPossible = api.DERRecoveryPrivateAddress, blocked.Host, s.probeScannedCertificates
+			return out, nil
+		}
 	}
 	if err != nil || der == nil {
 		return out, err
@@ -141,6 +148,9 @@ func derFromEndpoint(ctx context.Context, row store.Certificate, req api.Certifi
 		control = netsec.SafeDialControlWithOptions(opts)
 	}
 	res, err := tlsprobe.Probe(ctx, address, tlsprobe.WithDialControl(control), tlsprobe.WithTimeout(derRecoveryProbeTimeout))
+	if private := privateRefusal(err); private != nil {
+		return nil, address, "", "", private
+	}
 	if err != nil {
 		return nil, address, derUnreachable, "the endpoint could not be reached for certificate recovery", nil
 	}
@@ -149,6 +159,20 @@ func derFromEndpoint(ctx context.Context, row store.Certificate, req api.Certifi
 		return nil, address, derMismatch, "the endpoint serves a different certificate", nil
 	}
 	return served, address, "", "", nil
+}
+
+// privateRefusal is the guard's refusal of a private address, which an allowance can
+// cover. Refusals of loopback, link-local or metadata addresses are not returned: there
+// is nothing to offer for them.
+func privateRefusal(err error) *netsec.BlockedAddressError {
+	var blocked *netsec.BlockedAddressError
+	if !errors.As(err, &blocked) {
+		return nil
+	}
+	if ip := net.ParseIP(blocked.Host); ip == nil || !ip.IsPrivate() || netsec.HardBlockedIP(ip) {
+		return nil
+	}
+	return blocked
 }
 
 // normalizedSerial compares serials as lowercase hex without separators or

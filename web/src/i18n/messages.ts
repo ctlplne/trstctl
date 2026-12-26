@@ -6394,6 +6394,10 @@ export const messages = {
     defaultMessage: "Open affected identity",
     description: "Audit event detail link to a recognized identity resource.",
   },
+  "audit.event.openSession": { defaultMessage: "Open privileged session", description: "Audit event detail link to the session it is about." },
+  "audit.event.openApproval": { defaultMessage: "Open approval request", description: "Audit event detail link to the approval it is about." },
+  "audit.event.openAgent": { defaultMessage: "Open affected agent", description: "Audit event detail link to the agent it is about." },
+  "audit.event.openSecrets": { defaultMessage: "Open secrets", description: "Audit event detail link from a secret's event to the secrets page." },
   "audit.event.openOwner": {
     defaultMessage: "Open affected owner",
     description: "Audit event detail link to a recognized owner resource.",
@@ -18887,12 +18891,16 @@ export const messages = {
     defaultMessage: "In use at {count} places",
     description: "Heading over every address that serves one certificate.",
   },
+  "certificates.places.notShown": {
+    defaultMessage: "{count} more places are not shown here. The discovery findings list all of them.",
+    description: "Under the list of places of a certificate when the list is cut off.",
+  },
   "certificates.places.verified": {
-    defaultMessage: "seen in use",
+    defaultMessage: "last seen in use",
     description: "An endpoint where trstctl saw the certificate in use, before the time.",
   },
   "certificates.places.found": {
-    defaultMessage: "found",
+    defaultMessage: "last found",
     description: "A discovery finding of the certificate, before the time.",
   },
   "certificates.places.managed": {
@@ -19303,6 +19311,23 @@ export const messages = {
   "certificateCockpit.detail.bytesFromEndpointAction": {
     defaultMessage: "Read from {address}",
     description: "Recover the certificate from the endpoint the row names.",
+  },
+  "certificateCockpit.detail.bytesPrivate": {
+    defaultMessage:
+      "{address} leads to the private address {private}. trstctl does not connect to private addresses unless you allow one. Read from exactly this address?",
+    description: "Question before reading a certificate from a private address that a name led to.",
+  },
+  "certificateCockpit.detail.bytesPrivateAction": {
+    defaultMessage: "Yes, read from {private}",
+    description: "Allow the one private address and read the certificate from it.",
+  },
+  "certificateCockpit.detail.bytesRelay": {
+    defaultMessage: "An agent in that network can read it instead, with a network scan of this address.",
+    description: "Alternative to letting the control plane connect to a private address.",
+  },
+  "certificateCockpit.detail.bytesRelayAction": {
+    defaultMessage: "Set up a scan from an agent",
+    description: "Link to the discovery page to set up a scan that an agent runs.",
   },
   "certificateCockpit.detail.bytesFromLedger": {
     defaultMessage: "Recovered from the CA record {evidence} on {when}",
@@ -22340,6 +22365,14 @@ export const messages = {
     description: "Human label for a key the inventory weak-key audit found factorable, such as one sharing a prime with another key.",
   },
   "discovery.kind.sshCertificate": { defaultMessage: "SSH certificate", description: "Human label for SSH certificate discovery findings." },
+  "discovery.findings.keyComment": {
+    defaultMessage: "Comment written on the host (not proof of who holds the key)",
+    description: "The comment of an SSH key line in a finding's details.",
+  },
+  "discovery.findings.keyCommentInList": {
+    defaultMessage: "comment on the host: {comment}",
+    description: "The comment of an SSH key line in the list of findings.",
+  },
   "discovery.kind.sshKey": { defaultMessage: "SSH key", description: "Human label for SSH public-key discovery findings." },
   "discovery.kind.oauthGrant": { defaultMessage: "OAuth grant", description: "Human label for OAuth grant discovery findings." },
   "discovery.kind.serviceAccount": { defaultMessage: "Service account", description: "Human label for service-account discovery findings." },
@@ -29112,6 +29145,7 @@ export const messages = {
   "command.source.certificates": { defaultMessage: "Certificates", description: "Kind of record that the command palette searches." },
   "command.source.identities": { defaultMessage: "Identities", description: "Kind of record that the command palette searches." },
   "command.source.issuers": { defaultMessage: "Issuers", description: "Kind of record that the command palette searches." },
+  "command.source.sshKeys": { defaultMessage: "SSH keys", description: "Kind of record that the command palette searches." },
   "command.source.secrets": { defaultMessage: "Secrets", description: "Kind of record that the command palette searches." },
   "command.moreResults": { defaultMessage: "More matches in {source}", description: "Opens the page that lists every match of a search." },
   "command.moreResultsDescription": { defaultMessage: "Only the first matches are shown here", description: "Why the command palette offers the full list." },
@@ -32744,6 +32778,10 @@ export const messages = {
   "notifications.status.dead": {
     defaultMessage: "dead",
     description: "Notification status option.",
+  },
+  "notifications.status.canceled": {
+    defaultMessage: "not needed",
+    description: "Status of a notice that was not sent on purpose.",
   },
   "notifications.count.total": {
     defaultMessage: "{count} notifications",
@@ -38587,6 +38625,19 @@ export const messages = {
   "workloads.kubernetesCSR.rbac": {
     defaultMessage: "Kubernetes RBAC",
     description: "Heading for native Kubernetes CSR RBAC posture.",
+  },
+  "workloads.kubernetesLive.tryAgain": { defaultMessage: "Try again", description: "Repeat a failed read of cluster evidence." },
+  "workloads.kubernetesLive.noCluster": {
+    defaultMessage: "No Kubernetes cluster is connected",
+    description: "Heading when no cluster has ever reported.",
+  },
+  "workloads.kubernetesLive.noClusterDetail": {
+    defaultMessage: "To connect one, install the trstctl agent in the cluster. Its first report appears here.",
+    description: "How to connect a cluster.",
+  },
+  "workloads.kubernetesLive.noClusterGuide": {
+    defaultMessage: "Open the Kubernetes agent guide",
+    description: "Link to the guide that connects a cluster.",
   },
   "workloads.kubernetesCSR.statusFallback": {
     defaultMessage: "certificatesigningrequests/status: update, patch",
@@ -45380,6 +45431,24 @@ export const messages = {
     description: "Offer shown to the only operator beside their own waiting request.",
   },
   "singleOperator.turnOn": { defaultMessage: "Turn on single-operator mode", description: "Action that turns on the single-operator setting." },
+  "singleOperator.turnOn.confirmTitle": { defaultMessage: "Turn on single-operator mode?", description: "Question before loosening the approval rule." },
+  "singleOperator.turnOn.change": {
+    defaultMessage:
+      "The only person who can decide a kind of request may then approve their own request of that kind. This applies to everybody in this organization and is recorded.",
+    description: "What turning the setting on changes.",
+  },
+  "singleOperator.turnOn.onlyYou": {
+    defaultMessage: "Today only you can decide these, so you could approve your own:",
+    description: "Heading over request kinds.",
+  },
+  "singleOperator.turnOn.noneNow": {
+    defaultMessage: "Today there is no kind of request that only you can decide. The mode applies as soon as somebody is the only one.",
+    description: "No kind of request is decided by the person alone.",
+  },
+  "singleOperator.turnOn.shared": { defaultMessage: "These still need a second person:", description: "Heading over request kinds that others decide too." },
+  "singleOperator.turnOn.sharedKind": { defaultMessage: "{kind} (also {names})", description: "A request kind and who else can decide it." },
+  "singleOperator.turnOn.reason": { defaultMessage: "Reason (optional)", description: "Label of the reason recorded with the change." },
+  "singleOperator.turnOn.confirm": { defaultMessage: "Yes, turn it on", description: "Confirm turning on single-operator mode." },
   "singleOperator.turnOff": { defaultMessage: "Turn off single-operator mode", description: "Action that turns off the single-operator setting." },
   "restoreNotice.landmark": {
     defaultMessage: "Restore from backup",

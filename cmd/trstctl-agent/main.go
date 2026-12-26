@@ -32,6 +32,9 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"trstctl.com/trstctl/internal/agent"
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
 	"trstctl.com/trstctl/internal/agent/k8s"
@@ -1082,22 +1085,27 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// background, so a slow file cannot hold out the heartbeat loop (C0417).
 	hostCtx, stopHostScan := inventoryScanContext(ctx)
 	defer stopHostScan() // cancel before the mTLS channel closes on rotation
+	// A report that the control plane did not take waits here and is sent again.
+	resendCtx, stopResend := context.WithCancel(ctx)
+	reports := newInventoryResender(resendCtx, ch)
+	defer reports.wait()
+	defer stopResend() // cancel before the mTLS channel closes on rotation
 	// X2: keystores, TLS libraries, Go programs.
-	startHostCryptoInventory(hostCtx, func(c context.Context) { reportHostCryptoInventory(c, a, ch) })
+	startHostCryptoInventory(hostCtx, func(c context.Context) { reportHostCryptoInventory(c, a, reports) })
 	if hasSSHInventory(o.inventorySSH) {
 		inventoryCtx, stopInventory := context.WithCancel(ctx)
 		defer stopInventory() // cancel this run's scan before closing its mTLS channel on rotation
-		startSSHInventory(inventoryCtx, a, ch, o.inventorySSH)
+		startSSHInventory(inventoryCtx, a, reports, o.inventorySSH)
 	}
 	// C0417: the other start-up inventories run in one background sequence,
 	// each under its own scan deadline, so none holds out the heartbeat loop.
 	otherCtx, stopOther := context.WithCancel(ctx)
 	defer stopOther() // cancel before the mTLS channel closes on rotation
-	startupDone := startInventorySteps(otherCtx, startupInventorySteps(o, a, ch))
+	startupDone := startInventorySteps(otherCtx, startupInventorySteps(o, a, reports))
 	var rescanner *certificateRescanner
 	if len(o.inventoryCertRoots) > 0 {
 		rescanner = startCertificateRescanner(otherCtx, startupDone, o.inventoryRescanEvery, inventoryRescanSettle, minInventoryRescanEvery,
-			func(c context.Context) error { return reportFilesystemInventory(c, a, ch, o.inventoryCertRoots) })
+			func(c context.Context) error { return reportFilesystemInventory(c, a, reports, o.inventoryCertRoots) })
 	}
 
 	stopObserver := startObserver(ctx, a, ch) // X1: passive handshake observation, observer role only
@@ -1589,16 +1597,25 @@ func reportTrustStoreInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 	return reportFoundInventory(ctx, a, ch, agentdiscovery.SourceTrustStore, found, 20, "trust-store inventory")
 }
 
-func reportPrivateKeyInventory(ctx context.Context, a *agent.Agent, ch agent.ChannelClient, roots []string) error {
-	found, err := agentdiscovery.NewPrivateKeySource(roots...).Discover(ctx)
+func reportPrivateKeyInventory(ctx context.Context, _ *agent.Agent, ch agent.ChannelClient, roots []string) error {
+	found, coverage, err := agentdiscovery.NewPrivateKeySource(roots...).Scan(ctx)
 	if err != nil {
 		return err
 	}
-	findings := privateKeyInventoryFindings(found)
-	if len(findings) == 0 {
-		return nil
+	if !coverage.Complete() {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete private-key scan (unparsable files %d, unreadable or oversized entries %d). Check directory access and file sizes, then rescan. Missing files remain unconfirmed.\n", coverage.Malformed, coverage.Unreadable)
 	}
-	resp, err := a.ReportInventory(ctx, ch, agentdiscovery.SourcePrivateKey, findings)
+	if coverage.Scope == "" {
+		return errors.New("no private-key scan roots available")
+	}
+	// An empty report is sent too: it says that the keys seen before are gone.
+	report := &agent.InventoryRequest{SourceKind: agentdiscovery.SourcePrivateKey, Findings: privateKeyInventoryFindings(found),
+		FilesystemScope: coverage.Scope, FilesystemIncomplete: !coverage.Complete()}
+	resp, err := ch.ReportInventory(ctx, report)
+	if status.Code(err) == codes.InvalidArgument && len(report.Findings) > 0 {
+		// An older control plane takes a scope from the certificate scan only.
+		resp, err = ch.ReportInventory(ctx, &agent.InventoryRequest{SourceKind: report.SourceKind, Findings: report.Findings})
+	}
 	if err != nil {
 		return err
 	}

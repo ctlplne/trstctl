@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { deadlineTime } from "@/lib/deadline";
 import { plainCapability } from "@/lib/plainValues";
 import { readRows } from "@/lib/countAcrossPages";
 import { Link, useSearchParams } from "react-router-dom";
@@ -520,8 +521,8 @@ export function Workloads() {
     (risk) => machineKinds.has(risk.kind.toLowerCase()) && (risk.severity === "critical" || risk.severity === "high"),
   );
   const expiringIdentities = identities.filter((identity) => {
-    const expires = new Date(identity.not_after ?? "").getTime();
-    return Number.isFinite(expires) && expires <= overviewNow + 30 * 86_400_000;
+    const expires = deadlineTime(identity.not_after);
+    return expires !== null && expires <= overviewNow + 30 * 86_400_000;
   });
   // Serving a Workload API socket is a host's own choice: most hosts have an agent for
   // their certificates only, so its absence is nothing to attend to.
@@ -855,6 +856,7 @@ export function Workloads() {
             <KubernetesControllerState
               kind="native"
               report={nativeQuery.data}
+              failed={Boolean(nativeQuery.errorValue)}
               loading={nativeQuery.loading}
               onRefresh={nativeQuery.refetch}
               requestUID={requestUID || undefined}
@@ -873,6 +875,7 @@ export function Workloads() {
             <KubernetesControllerState
               kind="cert-manager"
               report={certManagerQuery.data}
+              failed={Boolean(certManagerQuery.errorValue)}
               loading={certManagerQuery.loading}
               onRefresh={certManagerQuery.refetch}
               requestUID={requestUID || undefined}
@@ -890,7 +893,13 @@ export function Workloads() {
               <StatusBadge vocabulary="certificate" value={kubernetesControllerBadgeValue(csrSupport, Boolean(csrSupportError))} />
             </div>
             {csrSupportError && <ErrorState title={t("workloads.kubernetesCSR.errorTitle")}>{csrSupportError}</ErrorState>}
-            <KubernetesControllerState kind="csr" report={csrSupport} loading={csrQuery.loading} onRefresh={csrQuery.refetch} />
+            <KubernetesControllerState
+              kind="csr"
+              report={csrSupport}
+              loading={csrQuery.loading}
+              onRefresh={csrQuery.refetch}
+              failed={Boolean(csrSupportError)}
+            />
             <div className="ui-panel grid gap-4 p-comfortable">
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div>
@@ -907,7 +916,9 @@ export function Workloads() {
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.kubernetesCSR.generated")}</p>
-                  <p className="mt-1 text-sm">{csrSupport ? formatDate(csrSupport.generated_at) : t("workloads.kubernetesCSR.loading")}</p>
+                  <p className="mt-1 text-sm">
+                    {csrSupport ? formatDate(csrSupport.generated_at) : csrSupportError ? "—" : t("workloads.kubernetesCSR.loading")}
+                  </p>
                 </div>
               </div>
               <div className="grid gap-3 lg:grid-cols-3">
@@ -974,6 +985,7 @@ export function Workloads() {
             <KubernetesControllerState
               kind="trust-bundle"
               report={trustBundleSupport}
+              failed={Boolean(trustBundleError)}
               loading={trustBundleQuery.loading}
               onRefresh={trustBundleQuery.refetch}
             />
@@ -993,7 +1005,9 @@ export function Workloads() {
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.trustBundles.generated")}</p>
-                  <p className="mt-1 text-sm">{trustBundleSupport ? formatDate(trustBundleSupport.generated_at) : t("workloads.trustBundles.loading")}</p>
+                  <p className="mt-1 text-sm">
+                    {trustBundleSupport ? formatDate(trustBundleSupport.generated_at) : trustBundleError ? "—" : t("workloads.trustBundles.loading")}
+                  </p>
                 </div>
               </div>
               <div className="grid gap-3 lg:grid-cols-3">

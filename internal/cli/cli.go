@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -400,6 +401,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		cmd.Query = append(slices.Clone(cmd.Query), "expiring_in", "output")
 	}
 	cmdArgs, all := takeAll(cmd, cmdArgs)
+	cmdArgs, yes := takeYes(cmd, cmdArgs)
 	path, query, body, force, err := buildRequest(cmd, cmdArgs, stdin)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
@@ -446,6 +448,15 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "error: CA file: %v\n", err)
 		return 2
 	}
+	if turnsSingleOperatorOn(cmd, body) && !yes {
+		status, current, err := do(ctx, client, *server, http.MethodGet, path, nil, nil, *token, *tenant, "", "")
+		if err != nil || status/100 != 2 {
+			_, _ = fmt.Fprintf(stderr, "error: could not read the setting before changing it: %v\n", cmp.Or(err, errors.New(refusedLine(status, current))))
+			return 1
+		}
+		askSingleOperator(stderr, current)
+		return 2
+	}
 	send := func(query url.Values) (int, []byte, error) {
 		return do(ctx, client, *server, cmd.Method, path, query, body, *token, *tenant, idemKey, cmd.ContentType)
 	}
@@ -466,6 +477,18 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		return 1
 	}
 
+	if found, allowed, asks := privateRecovery(cmd, status, respBody); asks {
+		if !yes {
+			defer askPrivateAddress(stderr, found)
+		} else {
+			// Another body is another request, so it has its own key.
+			body, idemKey = allowed, idemKey+"-private-address"
+			if status, respBody, err = send(query); err != nil {
+				_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+				return 1
+			}
+		}
+	}
 	rememberApprovalKey(memory, status, respBody, idemKey, stderr)
 	if auditExport {
 		if code, handled := finishAuditExport(send, query, outPath, status, respBody, stdout, stderr); handled {
@@ -759,7 +782,7 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		queryNames = append(append([]string(nil), cmd.Query...), "csr")
 	}
 	if cmd.Body == bodyEnabledFlag {
-		queryNames = append(append([]string(nil), cmd.Query...), "enabled")
+		queryNames = append(append([]string(nil), cmd.Query...), "enabled", "reason")
 	}
 	if cmd.Body == bodyUncertainRelease {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason", "acknowledge", "approval_request_id")
@@ -871,7 +894,12 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 			return "", nil, nil, false, fmt.Errorf("%s requires --enabled=true or --enabled=false", strings.Join(cmd.Name, " "))
 		}
 		query.Del("enabled")
-		body, err = json.Marshal(map[string]bool{"enabled": enabled})
+		setting := map[string]any{"enabled": enabled}
+		if reason := strings.TrimSpace(query.Get("reason")); reason != "" {
+			setting["reason"] = reason
+		}
+		query.Del("reason")
+		body, err = json.Marshal(setting)
 		if err != nil {
 			return "", nil, nil, false, err
 		}

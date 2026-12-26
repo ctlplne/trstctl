@@ -117,6 +117,8 @@ type certificateResponse struct {
 	// Places are every place that serves the certificate: discovery findings with
 	// its fingerprint and endpoints where trstctl verified it (detail reads only).
 	Places []certificatePlace `json:"places,omitempty"`
+	// PlacesNotShown counts the places beyond the ones that Places lists.
+	PlacesNotShown int `json:"places_not_shown,omitempty"`
 	// RevocationObservations (A211) are the relay-verified CRL and OCSP answers
 	// that name this certificate (detail reads only).
 	RevocationObservations []RevocationEndpointHealth `json:"revocation_observations,omitempty"`
@@ -732,7 +734,7 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 		}
 	}
 	if applicationSectionAllowed(r.Context(), tenantID, authz.DiscoveryRead) {
-		places, err := a.store.ListCertificatePlaces(r.Context(), tenantID, c.Fingerprint)
+		places, notShown, err := a.store.ListCertificatePlaces(r.Context(), tenantID, c.Fingerprint)
 		if err != nil {
 			a.writeError(w, err)
 			return
@@ -745,6 +747,7 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 			}
 			response.Places = append(response.Places, certificatePlace(p))
 		}
+		response.PlacesNotShown = notShown
 	}
 	if response.RevocationObservations, err = a.certificateRevocationObservations(r.Context(), tenantID, c.ID); err != nil {
 		a.writeError(w, err)

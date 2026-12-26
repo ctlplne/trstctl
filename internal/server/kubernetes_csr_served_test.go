@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -145,8 +146,9 @@ func TestServedKubernetesCertificateSigningRequestCAPK8S04(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant, "certs:read")
 
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/kubernetes/certificate-signing-requests", tok, nil)
-	if status != http.StatusServiceUnavailable {
-		t.Fatalf("Kubernetes CSR posture before report: status %d body %s, want 503", status, body)
+	// No cluster is a normal state: an empty list that says why.
+	if status != http.StatusOK || !bytes.Contains(body, []byte(`"reason":"no_cluster"`)) || !bytes.Contains(body, []byte(`"objects":[]`)) {
+		t.Fatalf("Kubernetes CSR posture before report: status %d body %s", status, body)
 	}
 	seedKubernetesPosture(t, h, projections.KubernetesControllerPostureReported{
 		ReportID:  "33333333-3333-3333-3333-333333333333",

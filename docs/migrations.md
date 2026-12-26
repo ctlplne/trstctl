@@ -666,6 +666,12 @@ Migration 0687 adds `admin_since` to `sso_people` and `set_by_tenant` to
 the first sign-in. A row of permissions that exists at the upgrade has no value there and
 counts as set by the customer.
 
+Migration 0688 moves notices that were not sent on purpose (the approval was answered
+first, the site was closed, or a later reminder took over) from `failed` to `cancelled`,
+the end state that withdrawn commands have already. It changes only such rows and no
+delivery.
+
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

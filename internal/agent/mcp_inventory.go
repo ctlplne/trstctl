@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,6 +50,11 @@ func (a *Agent) ReportMCPInventory(ctx context.Context, ch ChannelClient, roots 
 				Fingerprint: r.Fingerprint, RiskScore: r.RiskScore, Metadata: r.Metadata})
 		}
 		if resp, err = a.ReportInventory(ctx, ch, discovery.SourceMCPClientConfig, findings); err != nil {
+			// A report that is sent again later is recorded as sent once it was taken.
+			var later interface{ WhenSent(func()) }
+			if statePath != "" && errors.As(err, &later) {
+				later.WhenSent(func() { _ = writeMCPInventoryState(statePath, digest) })
+			}
 			return nil, false, err
 		}
 	}

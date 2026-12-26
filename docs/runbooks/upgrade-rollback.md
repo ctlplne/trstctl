@@ -39,6 +39,8 @@ pipelines on a test installation first.
   "Before you upgrade" list in the changelog: register the agent IDs that wait, add
   `bound_subjects` or `bound_claims` to shared issuers, and update receivers that compare a
   SPIFFE ID with punctuation in it.
+- **`trstctl-cli tenant single-operator set --enabled=true` needs `--yes`.** Without it the
+  command shows what would change and ends with exit code 2.
 - **Requests with an unknown field are refused** (`400`, with the field's name). They were
   accepted, and the field had no effect.
 - **Secret rotation schedules run by themselves.** They used to wait for a call to `run-due`,

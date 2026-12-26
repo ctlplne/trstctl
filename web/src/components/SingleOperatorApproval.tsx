@@ -6,6 +6,7 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { useCan } from "@/components/rbac";
+import { SingleOperatorTurnOn } from "@/components/SingleOperatorTurnOn";
 import { Button } from "@/components/ui/button";
 
 /** True when `owner` (a requester, opener or responder) is the signed-in person. */
@@ -127,24 +128,20 @@ export function OnlyOperatorOffer({ wanted, pick }: { wanted: boolean; pick?: Si
     <div role="group" aria-label={t("singleOperator.offer.label")} className="grid gap-2 rounded-control border border-border bg-muted p-3 text-sm">
       <p>{t("singleOperator.offer.body")}</p>
       {isAdministrator ? (
-        <Button
-          type="button"
+        <SingleOperatorTurnOn
+          policy={policy}
           size="sm"
-          variant="outline"
-          className="justify-self-start"
-          disabled={busy}
-          onClick={() => {
+          busy={busy}
+          onConfirm={(reason) => {
             setBusy(true);
             setError("");
             api
-              .putSingleOperator({ enabled: true }, newIdempotencyKey())
+              .putSingleOperator(reason ? { enabled: true, reason } : { enabled: true }, newIdempotencyKey())
               .then((saved) => queryClient.setQueryData(singleOperatorQueryKey, saved))
               .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
               .finally(() => setBusy(false));
           }}
-        >
-          {t("singleOperator.turnOn")}
-        </Button>
+        />
       ) : (
         <p className="text-muted-foreground">{t("singleOperator.adminOnly")}</p>
       )}

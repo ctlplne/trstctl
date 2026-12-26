@@ -189,11 +189,21 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 		(reason == store.StaticRotationClassUntrusted || reason == store.StaticRotationClassRefusedSignIn) {
 		return true
 	}
+	return c.notNeeded(err) ||
+		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed") ||
+		(strings.HasPrefix(c.msg.Destination, "notification.") && reason == store.NotificationNoChannelExpired)
+}
+
+// notNeeded reports a notice that is not sent on purpose: its approval was answered, its
+// site was closed or its reminder was overtaken. It ends as canceled, not as failed.
+func (c claimedOutboxEntry) notNeeded(err error) bool {
+	if err == nil || !IsDefiniteNoEffect(err) || !strings.HasPrefix(c.msg.Destination, "notification.") {
+		return false
+	}
+	reason := persistedDeliveryError(err)
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
 		(c.msg.Destination == notify.DestinationApproval && reason == notify.ApprovalInactive) ||
-		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed") ||
-		reason == store.ClosedSiteNotification ||
-		(strings.HasPrefix(c.msg.Destination, "notification.") && reason == store.NotificationNoChannelExpired)
+		reason == store.ClosedSiteNotification
 }
 
 // CircuitState is the worker-side circuit breaker state for one tenant/destination.
@@ -1108,6 +1118,8 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 			}
 		}
 		switch {
+		case claim.notNeeded(deliverErr):
+			logger.Info("notification not sent: it is no longer needed", attrs...)
 		case class == "notification_receiver_not_configured":
 			// Nothing is broken: the tenant simply has no notification channel yet.
 			// The notice stays pending and delivers once one is configured.
@@ -1479,6 +1491,9 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 		status := "pending"
 		if claim.terminalFailure(o.maxAttempts, deliverErr) {
 			status = "failed"
+			if claim.notNeeded(deliverErr) {
+				status = store.OutboxCanceled
+			}
 		}
 		waits := claim.waitsForOwnSystems(deliverErr)
 		now := o.clockNow()

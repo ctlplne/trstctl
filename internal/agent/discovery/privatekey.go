@@ -3,6 +3,7 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
 	"path/filepath"
@@ -68,14 +69,27 @@ func (s *PrivateKeySource) Kind() string { return SourcePrivateKey }
 
 // Discover locates private-key material and returns classification metadata only.
 func (s *PrivateKeySource) Discover(ctx context.Context) ([]PrivateKeyFound, error) {
+	out, _, err := s.Scan(ctx)
+	return out, err
+}
+
+// Scan is Discover with what the scan covered: only a scan that read every file
+// can prove that a key is gone.
+func (s *PrivateKeySource) Scan(ctx context.Context) ([]PrivateKeyFound, FilesystemCoverage, error) {
 	var out []PrivateKeyFound
-	for _, root := range s.roots {
+	var coverage FilesystemCoverage
+	roots, err := coveredRoots(s.roots, &coverage)
+	if err != nil {
+		return nil, coverage, err
+	}
+	for _, root := range roots {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if err != nil {
+				coverage.Unreadable++
+				return nil
 			}
 			if d.IsDir() {
 				return nil
@@ -84,14 +98,22 @@ func (s *PrivateKeySource) Discover(ctx context.Context) ([]PrivateKeyFound, err
 				return nil // the agent's own decoy (Q6-O1): never opened
 			}
 			fi, ierr := d.Info()
-			if ierr != nil || !fi.Mode().IsRegular() || fi.Size() > s.maxSize {
+			if ierr != nil {
+				coverage.Unreadable++
+				return nil
+			}
+			if !fi.Mode().IsRegular() {
 				return nil
 			}
 			data, rerr := safefile.ReadRegularPath(ctx, path, s.maxSize)
 			if rerr != nil {
+				coverage.Unreadable++
 				return nil
 			}
 			info, perr := cryptoboundary.InspectPrivateKey(data)
+			if perr != nil && bytes.Contains(data, []byte("PRIVATE KEY-----")) {
+				coverage.Malformed++
+			}
 			secret.Wipe(data)
 			if perr != nil {
 				return nil
@@ -112,8 +134,9 @@ func (s *PrivateKeySource) Discover(ctx context.Context) ([]PrivateKeyFound, err
 			return nil
 		})
 		if err != nil {
-			return out, err
+			return out, coverage, err
 		}
 	}
-	return out, nil
+	coverage.Scope = coverageScope(roots)
+	return out, coverage, ctx.Err()
 }

@@ -312,6 +312,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	// The single-operator setting names who set it; the flag is a plain boolean.
 	singleOperator := privacyRules(
 		privacyRule("/enabled", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque),
+		privacyRule("/reason", clear),
 	)
 	// The tenant's provider permissions name who set them; classes and modes
 	// are fixed vocabulary.

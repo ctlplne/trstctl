@@ -1,3 +1,4 @@
+import { deadlineTime } from "@/lib/deadline";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { countAcrossPages, countPhrase } from "@/lib/countAcrossPages";
 import { permissionAnyForPath } from "@/lib/navigation";
@@ -31,8 +32,8 @@ function domainKey(kind: string): "nav.module.certificates" | "nav.module.secret
 }
 
 function riskDeadline(priority: ContextualRiskPriority, t: ReturnType<typeof useTranslation>["t"]): string {
-  const deadline = new Date(priority.expires_at).getTime();
-  if (!Number.isFinite(deadline)) return t("trustOperations.deadline.unknown");
+  const deadline = deadlineTime(priority.expires_at);
+  if (deadline === null) return t("trustOperations.deadline.unknown");
   const days = Math.ceil((deadline - Date.now()) / 86_400_000);
   if (days < 0) return t("trustOperations.deadline.expired");
   if (days === 0) return t("trustOperations.deadline.today");

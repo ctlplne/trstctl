@@ -1181,7 +1181,10 @@ type InventoryCoverage struct {
 	Refused              int
 }
 
-const filesystemIncomplete = "Certificate scan incomplete. Check the agent log for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed."
+const (
+	filesystemIncomplete = "Certificate scan incomplete. Check the agent log for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed."
+	privateKeyIncomplete = "Private-key scan incomplete. Check the agent log for unreadable or unparsable files, then rescan. Missing files remain unconfirmed."
+)
 
 // RecordAgentInventoryWithCoverage commits the scope and success of the
 // scan in the same completion event as the counts. An empty successful
@@ -1191,14 +1194,16 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 	}
 	if scope := coverage.FilesystemScope; scope != "" || coverage.FilesystemIncomplete {
-		if sourceKind != "filesystem" || len(scope) != 64 || strings.ToLower(scope) != scope {
+		// The two scans of files on a host say what they covered; only their findings may.
+		scanned, known := map[string]string{"filesystem": "x509_certificate", "private-key": "private_key"}[sourceKind]
+		if !known || len(scope) != 64 || strings.ToLower(scope) != scope {
 			return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 		}
 		if _, err := hex.DecodeString(scope); err != nil {
 			return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 		}
 		for _, row := range findings {
-			if row.Kind != "x509_certificate" {
+			if row.Kind != scanned {
 				return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 			}
 		}
@@ -1260,7 +1265,7 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 	if err != nil {
 		return store.DiscoveryRun{}, 0, 0, err
 	}
-	if _, err := o.UpsertDiscoverySource(ctx, tenantID, store.DiscoverySource{
+	if err := o.upsertAgentInventorySource(ctx, tenantID, store.DiscoverySource{
 		ID: sourceID, Kind: "agent", Name: sourceName, Config: cfg,
 	}); err != nil {
 		return store.DiscoveryRun{}, 0, 0, err
@@ -1321,6 +1326,9 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 	if coverage.FilesystemIncomplete {
 		status = "partial"
 		msg = filesystemIncomplete
+		if sourceKind == "private-key" {
+			msg = privateKeyIncomplete
+		}
 	}
 	// An empty report (P7-L2: a host with no MCP client configuration left)
 	// is a complete inventory that lists nothing, not a failure.
@@ -1344,6 +1352,29 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		return store.DiscoveryRun{}, recorded, rejected, err
 	}
 	return run, recorded, rejected, nil
+}
+
+// agentSourceFenceWait bounds how long one agent's report waits for another source to be
+// declared.
+const agentSourceFenceWait = 5 * time.Second
+
+// upsertAgentInventorySource declares the source of an agent's report. The fence around a
+// declaration lets one writer per tenant in at a time, so that the quota of sources and the
+// first use of a name are decided once. A fleet reports at the same moment and each turn
+// is short, so a report waits its turn here instead of being sent back.
+func (o *Orchestrator) upsertAgentInventorySource(ctx context.Context, tenantID string, source store.DiscoverySource) error {
+	deadline := time.Now().Add(agentSourceFenceWait)
+	for {
+		_, err := o.UpsertDiscoverySource(ctx, tenantID, source)
+		if !errors.Is(err, store.ErrResourceAdmissionBusy) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // RecordSecretScan records one already-executed code secret-scan batch. The

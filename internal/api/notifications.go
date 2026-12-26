@@ -1769,10 +1769,10 @@ func notificationPageParams(r *http.Request, tenantID string) (limit int, after 
 func parseNotificationStatus(raw string) (string, error) {
 	status := strings.ToLower(strings.TrimSpace(raw))
 	switch status {
-	case "", "pending", "sent", "dead", "read":
+	case "", "pending", "sent", "dead", "read", store.NotificationCanceled:
 		return status, nil
 	default:
-		return "", errStatus(http.StatusBadRequest, "status must be pending, sent, dead, or read")
+		return "", errStatus(http.StatusBadRequest, "status must be pending, sent, dead, read, or canceled")
 	}
 }
 

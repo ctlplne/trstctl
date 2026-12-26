@@ -1059,6 +1059,8 @@ export interface DiscoveryFindingListOptions {
   triageStatus?: DiscoveryTriageFilter;
   /** A172-L2: every finding that names one certificate or key fingerprint. */
   fingerprint?: string;
+  /** Part of the finding's reference or of the comment on an SSH key. */
+  query?: string;
   /** The first page also returns totals: the counts of every finding the other filters match. */
   totals?: boolean;
 }
@@ -4138,6 +4140,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.state) qs.set("state", options.state);
     if (options?.triageStatus) qs.set("triage_status", options.triageStatus);
     if (options?.fingerprint) qs.set("fingerprint", options.fingerprint);
+    if (options?.query) qs.set("q", options.query);
     if (options?.totals) qs.set("totals", "true");
     const suffix = qs.toString();
     return req<DiscoveryFindingList>(`/api/v1/discovery/findings${suffix ? `?${suffix}` : ""}`);

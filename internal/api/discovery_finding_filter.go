@@ -60,6 +60,11 @@ func discoveryFindingFilterFromQuery(r *http.Request) (store.DiscoveryFindingFil
 			return filter, fmt.Errorf("%s must be a lowercase kind name", field.name)
 		}
 	}
+	text, err := searchText(r)
+	if err != nil {
+		return filter, err
+	}
+	filter.Text = text
 	filter.ExcludeKind = strings.TrimSpace(q.Get("exclude_kind"))
 	if filter.ExcludeKind != "" && !discoveryFilterKind.MatchString(filter.ExcludeKind) {
 		return filter, errors.New("exclude_kind must be a lowercase kind name")

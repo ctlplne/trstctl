@@ -246,6 +246,7 @@ func notificationOutboxSelectSQL(where string) string {
 func notificationStatusExpr() string {
 	return `CASE
 	           WHEN o.status = 'failed' THEN 'dead'
+	           WHEN o.status = 'cancelled' THEN 'canceled'
 	           WHEN nr.read_at IS NOT NULL THEN 'read'
 	           WHEN o.status = 'delivered' THEN 'sent'
 	           WHEN o.status = 'processing' THEN 'pending'
@@ -255,7 +256,7 @@ func notificationStatusExpr() string {
 
 func normalizeNotificationInboxStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "pending", "sent", "dead", "read":
+	case "pending", "sent", "dead", "read", NotificationCanceled:
 		return strings.ToLower(strings.TrimSpace(status))
 	default:
 		return ""

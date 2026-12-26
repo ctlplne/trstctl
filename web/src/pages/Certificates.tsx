@@ -2029,7 +2029,7 @@ function CertificateWorkspace() {
                   </dd>
                 )}
               </div>
-              <CertificatePlaces places={detail.places} />
+              <CertificatePlaces places={detail.places} notShown={detail.places_not_shown} />
               <div>
                 <dt className="font-medium text-muted-foreground">
                   {t(replacedCertificate(detail) ? "certificateCockpit.detail.whileInUse" : "certificateCockpit.detail.effectiveOwnership")}

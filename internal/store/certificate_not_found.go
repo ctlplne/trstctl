@@ -110,11 +110,59 @@ func scanPlaceSQL(alias string) string {
 	return "(CASE WHEN " + alias + ".provenance LIKE 'network%' THEN " + alias + ".provenance ELSE " + alias + ".source_id::text || ' ' || " + alias + ".ref END)"
 }
 
+// currentSightingsSQL turns the findings in "read" into "shown": those that their place
+// holds now. A place shows what its last reading found, and a file or key that a complete
+// scan no longer lists shows nothing (filesystemAbsenceJoins). "read" names id, kind and
+// ref, $1 is the tenant, and "shown" has the columns of discovery_findings.
+//
+// The findings of a place are ranked in one pass, and "read" is consulted by hashed lookups
+// only: a join of the two would be planned as a loop over both right after a large scan,
+// before the table's statistics know about it.
+var currentSightingsSQL = `ranked AS MATERIALIZED (
+		       SELECT f.*, f.id IN (SELECT id FROM read) AS wanted,
+		              first_value(f.run_id) OVER (PARTITION BY f.kind, ` + scanPlaceSQL("f") + ` ORDER BY f.last_seen_at DESC, f.id DESC) AS newest_run
+		         FROM discovery_findings f
+		        WHERE f.tenant_id = $1 AND (f.kind IN (SELECT kind FROM read)) IS TRUE AND (f.ref IN (SELECT ref FROM read)) IS TRUE),
+		     shown AS MATERIALIZED (
+		       SELECT df.* FROM ranked df ` + filesystemAbsenceJoins + `
+		        WHERE df.wanted AND df.run_id = df.newest_run AND absent.completed_at IS NULL)`
+
+// notClosedByPersonSQL leaves out a finding df that somebody closed as remediated, until a
+// later scan sees it there again.
+const notClosedByPersonSQL = `(df.triage_status <> 'remediated' OR df.last_seen_at > df.triaged_at)`
+
+// SupersededSightings names the findings among ids whose place a later reading showed to
+// hold something else.
+func (s *Store) SupersededSightings(ctx context.Context, tenantID string, ids []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+		WITH read AS MATERIALIZED (
+		       SELECT df.id, df.kind, df.ref FROM discovery_findings df
+		        WHERE df.tenant_id = $1 AND df.id = ANY($2::uuid[]) AND df.kind IN ('x509_certificate', 'private_key')),
+		     `+currentSightingsSQL+`,
+		     superseded AS (SELECT id FROM read WHERE id NOT IN (SELECT id FROM shown))
+		SELECT id::text FROM superseded`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		var id string
+		_, err = pgx.ForEachRow(rows, []any{&id}, func() error {
+			out[id] = true
+			return nil
+		})
+		return err
+	})
+	return out, err
+}
+
 // certificatesReplacedByScanTx finds the certificates that a network scan showed replaced: the
 // run was the last to read an address, and it read another certificate there than the same source
 // did before. A certificate that some other place still shows stays as it is: a run that reached
-// one of ten servers says nothing about the other nine. A place shows what its last reading
-// found, and a file that a complete scan no longer lists shows nothing (filesystemAbsenceJoins).
+// one of ten servers says nothing about the other nine.
 func (s *Store) certificatesReplacedByScanTx(ctx context.Context, tx pgx.Tx, tenantID, runID string, decided CertificatePresence) ([]CertificateReplacedByScan, error) {
 	rows, err := tx.Query(ctx, `
 		WITH ended AS MATERIALIZED (
@@ -134,19 +182,13 @@ func (s *Store) certificatesReplacedByScanTx(ctx context.Context, tx pgx.Tx, ten
 		        WHERE `+foundByScanOnlySQL+`
 		        ORDER BY c.fingerprint, latest.ref),
 		     read AS MATERIALIZED (
-		       SELECT df.fingerprint, df.source_id, df.run_id, df.kind, `+scanPlaceSQL("df")+` AS place FROM discovery_findings df
+		       SELECT df.id, df.kind, df.ref FROM discovery_findings df
 		        WHERE df.tenant_id = $1 AND df.kind = 'x509_certificate'
 		          AND df.fingerprint IN (SELECT fingerprint FROM replaced UNION ALL SELECT upper(fingerprint) FROM replaced)),
-		     newest AS MATERIALIZED (
-		       SELECT DISTINCT ON (place) `+scanPlaceSQL("f")+` AS place, f.run_id FROM discovery_findings f
-		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.source_id IN (SELECT source_id FROM read)
-		        ORDER BY place, f.last_seen_at DESC, f.id DESC),
-		     shown AS MATERIALIZED (
-		       SELECT DISTINCT lower(df.fingerprint) AS fingerprint
-		         FROM read df JOIN newest ON newest.place = df.place AND newest.run_id = df.run_id `+filesystemAbsenceJoins+`
-		        WHERE absent.completed_at IS NULL)
+		     `+currentSightingsSQL+`,
+		     elsewhere AS (SELECT lower(fingerprint) AS fingerprint FROM shown)
 		SELECT fingerprint, address, successor FROM replaced
-		 WHERE fingerprint NOT IN (SELECT fingerprint FROM shown) ORDER BY fingerprint`, tenantID, runID)
+		 WHERE fingerprint NOT IN (SELECT fingerprint FROM elsewhere) ORDER BY fingerprint`, tenantID, runID)
 	if err != nil {
 		return nil, fmt.Errorf("store: certificates replaced at an address: %w", err)
 	}

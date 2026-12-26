@@ -18,6 +18,13 @@ import (
 // ExpiryReopeningInactive is a local refusal before any receiver was contacted.
 const ExpiryReopeningInactive = "notification_expiry_reopening_inactive"
 
+// OutboxCanceled is the stored end state of a command that was not sent on purpose, and
+// NotificationCanceled is what a person reads for a notice that ended so.
+const (
+	OutboxCanceled       = "cancelled"
+	NotificationCanceled = "canceled"
+)
+
 // NotificationNoChannelExpired is how a notice ends that waited two weeks for a notification channel.
 const NotificationNoChannelExpired = "notification_no_channel_expired"
 

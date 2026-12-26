@@ -49,7 +49,7 @@ type SecurityHeaders struct {
 // A hash allows exactly these bytes and nothing else. It is pinned rather than
 // computed at startup so a change to the shipped script is a deliberate, reviewed
 // edit; TestServedInlineScriptMatchesCSPHash fails if the two drift.
-const webUIBootstrapScriptCSPHash = "'sha256-9f+uH5n0VwM7syyWow/xuGZd4JogQPPPR8yAPlHMo04='"
+const webUIBootstrapScriptCSPHash = "'sha256-WwaWeOuT5NIcgCm+z4FD30s2CAztxSFTnATjTCaensg='"
 
 func securityHeadersMiddleware(cfg SecurityHeaders, next http.Handler) http.Handler {
 	allowed := make(map[string]bool, len(cfg.AllowedOrigins))

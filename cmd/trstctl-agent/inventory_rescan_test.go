@@ -7,9 +7,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func waitForScans(t *testing.T, scans *atomic.Int32, want int32) {
@@ -103,25 +100,5 @@ func TestInventoryRescanEveryValidation(t *testing.T) {
 		if err := validInventoryRescanEvery(every); (err == nil) != ok {
 			t.Errorf("validInventoryRescanEvery(%s) = %v, want ok=%t", every, err, ok)
 		}
-	}
-}
-
-// A report the control plane answers Unavailable is repeated with backoff; any
-// other answer ends it at once.
-func TestInventoryReportRetriesOnlyWhileUnavailable(t *testing.T) {
-	ctx := context.Background()
-	delays := []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
-	answers := []error{status.Error(codes.Unavailable, "busy"), status.Error(codes.Unavailable, "busy"), nil}
-	calls := 0
-	if err := runInventoryReport(ctx, func(context.Context) error { calls++; return answers[calls-1] }, delays); err != nil || calls != 3 {
-		t.Fatalf("busy twice then recorded: err %v after %d calls, want success after 3", err, calls)
-	}
-	calls = 0
-	if err := runInventoryReport(ctx, func(context.Context) error { calls++; return status.Error(codes.Internal, "broken") }, delays); status.Code(err) != codes.Internal || calls != 1 {
-		t.Fatalf("internal error: %v after %d calls, want one call", err, calls)
-	}
-	calls = 0
-	if err := runInventoryReport(ctx, func(context.Context) error { calls++; return status.Error(codes.Unavailable, "busy") }, delays); status.Code(err) != codes.Unavailable || calls != len(delays)+1 {
-		t.Fatalf("always busy: %v after %d calls, want %d", err, calls, len(delays)+1)
 	}
 }

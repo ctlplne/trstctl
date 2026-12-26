@@ -18234,7 +18234,7 @@
             "type": "string"
           },
           "places": {
-            "description": "Every place that serves this certificate, newest first (detail reads only, for a caller with discovery:read): discovery findings with its fingerprint and endpoints where trstctl verified it.",
+            "description": "The places that hold this certificate now, newest first (detail reads only, for a caller with discovery:read): discovery findings that the last scan of their place still showed, and endpoints where trstctl saw it served. A place that nothing has read since stays, with the time it was last seen.",
             "items": {
               "properties": {
                 "address": {
@@ -18270,6 +18270,10 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "places_not_shown": {
+            "description": "How many more places hold this certificate than places lists (detail reads only).",
+            "type": "integer"
           },
           "profile_name": {
             "description": "The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known",
@@ -18474,15 +18478,24 @@
             "type": "string"
           },
           "outcome": {
-            "description": "recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read.",
+            "description": "recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read; private_address: its name leads to a private address, and the request may be sent again with exactly that address allowed.",
             "enum": [
               "recovered",
               "already_held",
               "not_found",
               "mismatch",
-              "unreachable"
+              "unreachable",
+              "private_address"
             ],
             "type": "string"
+          },
+          "private_address": {
+            "description": "With outcome private_address: the address the name led to. Send allow_private_endpoint with this address alone in private_egress_cidrs to read from it.",
+            "type": "string"
+          },
+          "relay_read_possible": {
+            "description": "With outcome private_address: an agent with the network role is online and its scans keep certificates, so a network scan of the endpoint from that agent reads it too.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -23823,7 +23836,6 @@
           "privilege",
           "sensitivity",
           "owner_active",
-          "expires_at",
           "components",
           "priority_reasons",
           "evidence_refs",
@@ -24093,7 +24105,6 @@
           "sensitivity",
           "exposure",
           "owner_active",
-          "expires_at",
           "score",
           "components"
         ],
@@ -38849,6 +38860,13 @@
             },
             "type": "array"
           },
+          "reason": {
+            "description": "Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.",
+            "enum": [
+              "no_cluster"
+            ],
+            "type": "string"
+          },
           "recommended_next_actions": {
             "items": {
               "type": "string"
@@ -38952,6 +38970,13 @@
             },
             "type": "array"
           },
+          "reason": {
+            "description": "Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.",
+            "enum": [
+              "no_cluster"
+            ],
+            "type": "string"
+          },
           "served": {
             "type": "boolean"
           },
@@ -39054,6 +39079,13 @@
               "$ref": "#/components/schemas/KubernetesPostureObject"
             },
             "type": "array"
+          },
+          "reason": {
+            "description": "Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.",
+            "enum": [
+              "no_cluster"
+            ],
+            "type": "string"
           },
           "served": {
             "type": "boolean"
@@ -39632,6 +39664,13 @@
               "$ref": "#/components/schemas/KubernetesCSRSupportRule"
             },
             "type": "array"
+          },
+          "reason": {
+            "description": "Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has.",
+            "enum": [
+              "no_cluster"
+            ],
+            "type": "string"
           },
           "recommended_next_actions": {
             "items": {
@@ -46959,11 +46998,13 @@
             "type": "boolean"
           },
           "status": {
+            "description": "canceled: not sent on purpose, for example because the approval it asked for was answered first.",
             "enum": [
               "pending",
               "sent",
               "dead",
-              "read"
+              "read",
+              "canceled"
             ],
             "type": "string"
           },
@@ -70289,6 +70330,11 @@
           "enabled": {
             "description": "True to let the only operator of this tenant approve their own requests; false to require another approver.",
             "type": "boolean"
+          },
+          "reason": {
+            "description": "Why; recorded with the change.",
+            "maxLength": 500,
+            "type": "string"
           }
         },
         "required": [
@@ -99659,6 +99705,14 @@
             }
           },
           {
+            "description": "Case-insensitive literal part of the finding's reference or of the comment on an SSH key, at most 256 characters; keep it with a cursor.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "true: a first page (no cursor) also returns totals, the counts of every finding the other filters match. Later pages omit them.",
             "in": "query",
             "name": "totals",
@@ -115900,7 +115954,7 @@
             }
           },
           {
-            "description": "filter by pending, sent, dead, or read",
+            "description": "filter by pending, sent, dead, read, or canceled",
             "in": "query",
             "name": "status",
             "schema": {

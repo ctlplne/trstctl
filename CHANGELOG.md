@@ -733,6 +733,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   write there.
 - A key whose file is reserved for a service's group can be destroyed after a compromise. The
   reservation stopped it.
+- An agent sends an inventory report again when the control plane could not take it, for about 18
+  minutes and without another scan. It gave up after three tries, and an SSH, MCP or cryptography
+  report was lost at once.
 
 ### Discovery and inventory
 
@@ -840,6 +843,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A scan refuses RSA keys above 8192 bits before it computes with them, so a hostile server cannot
   keep a scan busy. A certificate that vanished from a file is called replaced only when trstctl
   keeps that file on the same host.
+- A certificate's page lists only the places that hold it now, says when each was last read, and
+  counts the ones it does not list. A file or key that a complete scan no longer finds leaves the
+  page.
+- **Read from** an address says when the name leads to a private address, and asks once whether to
+  read from exactly that one (`trstctl-cli certificates recover-der`, then the same with `--yes`).
+  It used to answer "unreachable".
+- SSH keys show the comment of their file, and the findings list and the search of the console
+  find a key by it (`q`).
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -996,6 +1007,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A Kubernetes trust source can name the service accounts that it accepts. The console changes,
   tests and switches off trust sources. A proof that is used twice is refused as a used proof; the
   answer spoke of the Idempotency-Key.
+- The Workloads page says when no Kubernetes cluster is connected. It showed "Loading" for ever.
 
 ### Notifications and ownership
 
@@ -1132,6 +1144,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   correlation ID, so other records with the same ID were resolved too. A ticket from an earlier
   version is closed when exactly one record matches; otherwise the answer says to close it in
   ServiceNow.
+- A notice that is no longer needed, because its approval was answered or its site was closed,
+  ends as canceled. It counted as a failed delivery.
 
 ### Approvals and access control
 
@@ -1308,6 +1322,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Provider edition: the list of customers no longer empties for a while when the control plane
   catches up with its history, and the Provider page no longer fails when no billing system is
   configured.
+- Turning on single-operator mode shows what it changes and asks once. On the command line,
+  `trstctl-cli tenant single-operator set --enabled=true` needs `--yes` and takes `--reason`.
 
 ### Secrets and connectors
 
@@ -1750,6 +1766,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   same page.
 - Home says that it is still reading, instead of that the summary is unavailable, while its first
   answer is on the way.
+- The console opens without a dark flash, a credential without a date is no longer called expired,
+  and links in the change history lead only to pages that can open them.
 
 ### Command line
 

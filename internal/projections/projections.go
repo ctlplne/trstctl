@@ -858,6 +858,8 @@ type SingleOperatorSet struct {
 	Enabled bool      `json:"enabled"`
 	SetBy   string    `json:"set_by"`
 	SetAt   time.Time `json:"set_at"`
+	// Reason is why, when the operator gave one.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ProviderPermissionsSet is the payload of tenant.provider_permissions.set: the

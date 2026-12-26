@@ -431,6 +431,7 @@ function PaletteButton({ description, label, onClick }: { description: string; l
 }
 
 const sourceLabels: Record<SearchSource, MessageKey> = {
+  sshKeys: "command.source.sshKeys",
   agents: "command.source.agents",
   certificates: "command.source.certificates",
   identities: "command.source.identities",
@@ -450,5 +451,7 @@ function kindLabel(kind: GlobalSearchResult["kind"], t: (key: MessageKey) => str
       return t("search.kind.secret");
     case "agent":
       return "Agent";
+    case "sshKey":
+      return t("discovery.kind.sshKey");
   }
 }

@@ -11,10 +11,11 @@
       // before its bundle loads instead of making the browser report a block.
       globalThis.__zod_globalConfig = { jitless: true };
 
-      // Apply the persisted/system theme before paint to avoid a flash.
+      // Apply the theme before paint to avoid a flash. With none stored it is
+      // light, the same rule as ThemeProvider.
       (function () {
         try {
-          var t = localStorage.getItem("trstctl-theme") || "system";
+          var t = localStorage.getItem("trstctl-theme") || "light";
           var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
           document.documentElement.classList.toggle("dark", dark);
         } catch (e) {}

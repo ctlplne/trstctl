@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -30,11 +31,23 @@ type CertificateDERRecovery struct {
 	CertificateID string `json:"certificate_id"`
 	Fingerprint   string `json:"fingerprint"`
 	Method        string `json:"method"`
-	// Outcome: recovered | already_held | not_found | mismatch | unreachable.
+	// Outcome: recovered | already_held | not_found | mismatch | unreachable | private_address.
 	Outcome  string `json:"outcome"`
 	Evidence string `json:"evidence,omitempty"`
 	Detail   string `json:"detail,omitempty"`
+	// PrivateAddress is the private address that the endpoint's name led to, when the
+	// request may be sent again with exactly that address allowed.
+	PrivateAddress string `json:"private_address,omitempty"`
+	// RelayReadPossible says that an agent in the endpoint's network could read it: an
+	// agent with the network role reported lately, and its sweeps keep certificates.
+	RelayReadPossible bool `json:"relay_read_possible,omitempty"`
 }
+
+// The outcomes that the request handler settles for the caller.
+const (
+	DERRecoveryUnreachable    = "unreachable"
+	DERRecoveryPrivateAddress = "private_address"
+)
 
 // CertificateDERRecoveryRecord is how a certificate's bytes were recovered,
 // on its detail read.
@@ -82,8 +95,38 @@ func (a *API) recoverCertificateDER(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if out.Outcome == DERRecoveryPrivateAddress {
+			if err := a.settlePrivateAddress(ctx, tenantID, &out); err != nil {
+				return 0, nil, err
+			}
+		}
 		return http.StatusOK, out, nil
 	})
+}
+
+// settlePrivateAddress decides what a caller learns when an endpoint's name led to a
+// private address. The address is told only to someone who may allow it, and only when
+// this installation lets a tenant allow it; the guard itself does not change.
+func (a *API) settlePrivateAddress(ctx context.Context, tenantID string, out *CertificateDERRecovery) error {
+	if out.RelayReadPossible {
+		online, err := a.store.CountAgentsWithRole(ctx, tenantID, "network", time.Now().Add(-relayOnlineWindow))
+		if err != nil {
+			return err
+		}
+		out.RelayReadPossible = online > 0
+	}
+	address, err := netip.ParseAddr(out.PrivateAddress)
+	switch {
+	case a.requirePrivateEgressPermission(ctx, tenantID) != nil:
+		out.Detail = "The name leads to a private address. Somebody who may connect to private addresses can read it."
+	case err != nil || a.validateTenantPrivateEgressCIDRs([]string{netip.PrefixFrom(address, address.BitLen()).String()}) != nil:
+		out.Detail = "The name leads to the private address " + out.PrivateAddress + ", which this installation does not let you allow. Ask the operator to add its range to the private networks that tenants may reach."
+	default:
+		out.Detail = "The name leads to the private address " + out.PrivateAddress + "."
+		return nil
+	}
+	out.Outcome, out.PrivateAddress = DERRecoveryUnreachable, ""
+	return nil
 }
 
 // certificateDERRecovery is how a certificate's bytes were recovered, for its

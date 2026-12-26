@@ -2455,7 +2455,8 @@ func componentSchemas() map[string]*Schema {
 			"verified": {Type: "boolean", Description: "whether the destination was seen presenting the certificate after a delivery"},
 			"now":      {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed}, Description: "what the destination holds since"},
 		}, "connector", "target", "at", "verified", "now")},
-		"places": {Type: "array", Description: "Every place that serves this certificate, newest first (detail reads only, for a caller with discovery:read): discovery findings with its fingerprint and endpoints where trstctl verified it.", Items: object(map[string]*Schema{
+		"places_not_shown": {Type: "integer", Description: "How many more places hold this certificate than places lists (detail reads only)."},
+		"places": {Type: "array", Description: "The places that hold this certificate now, newest first (detail reads only, for a caller with discovery:read): discovery findings that the last scan of their place still showed, and endpoints where trstctl saw it served. A place that nothing has read since stays, with the time it was last seen.", Items: object(map[string]*Schema{
 			"source":  {Type: "string", Enum: []string{"discovery", "verified"}, Description: "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served."},
 			"address": str(), "server": {Type: "string", Description: "The discovery source or deployment target that names the place."}, "seen_at": timestamp(),
 			"managed": {Type: "boolean", Description: "Whether trstctl manages the place: a verified endpoint, or a finding that was claimed."},
@@ -2483,9 +2484,11 @@ func componentSchemas() map[string]*Schema {
 	certificateDERRecovery := object(map[string]*Schema{
 		"certificate_id": uuid(), "fingerprint": str(),
 		"method": {Type: "string", Enum: []string{"ca_ledger", "endpoint"}},
-		"outcome": {Type: "string", Enum: []string{"recovered", "already_held", "not_found", "mismatch", "unreachable"},
-			Description: "recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read."},
+		"outcome": {Type: "string", Enum: []string{"recovered", "already_held", "not_found", "mismatch", "unreachable", "private_address"},
+			Description: "recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read; private_address: its name leads to a private address, and the request may be sent again with exactly that address allowed."},
 		"evidence": str(), "detail": str(),
+		"private_address":     {Type: "string", Description: "With outcome private_address: the address the name led to. Send allow_private_endpoint with this address alone in private_egress_cidrs to read from it."},
+		"relay_read_possible": {Type: "boolean", Description: "With outcome private_address: an agent with the network role is online and its scans keep certificates, so a network scan of the endpoint from that agent reads it too."},
 	}, "certificate_id", "fingerprint", "method", "outcome")
 	certificateTransparencyEntry := object(map[string]*Schema{
 		"submission_id": uuid(), "log_url": str(),
@@ -4493,7 +4496,7 @@ func componentSchemas() map[string]*Schema {
 		"owner_id": uuid(), "owner_name": str(), "owner_email": str(),
 		"escalation_recipients": {Type: "array", Items: ref("AlertRecipient")},
 		"has_retry_history":     {Type: "boolean", Description: "A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery."},
-		"status":                {Type: "string", Enum: []string{"pending", "sent", "dead", "read"}},
+		"status":                {Type: "string", Enum: []string{"pending", "sent", "dead", "read", "canceled"}, Description: "canceled: not sent on purpose, for example because the approval it asked for was answered first."},
 		"attempts":              {Type: "integer", Description: "Delivery attempts. A notice that waits for a channel shows 0: nothing was tried."},
 		"waiting_for_channel":   {Type: "boolean", Description: "The notice is pending because this installation has no notification channel. It goes out once a channel is set up under Notifications."},
 		"last_error":            str(), "idempotency_key": str(),
@@ -7678,6 +7681,7 @@ func componentSchemas() map[string]*Schema {
 	}, "organization_name", "organization_named", "guide_complete", "key_backup_confirmed", "first_workload_certificate", "agent_seen", "ca_configured", "second_administrator", "identity_provider_configured")
 	singleOperatorInput := object(map[string]*Schema{
 		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},
+		"reason":  {Type: "string", MaxLength: maxSingleOperatorReason, Description: "Why; recorded with the change."},
 	}, "enabled")
 	localPassphraseChange := object(map[string]*Schema{
 		"current_passphrase": {Type: "string", Format: "password", MaxLength: 512, Description: "The passphrase being replaced."},
@@ -8066,7 +8070,7 @@ func componentSchemas() map[string]*Schema {
 		"expires_at": timestamp(), "score": {Type: "number"},
 		"components":   ref("RiskComponents"),
 		"key_findings": {Type: "array", Items: str(), Description: "Why the certificate's key itself must be replaced (weak, or on the distrust list). Present, it raises the score to that finding's floor whatever the factors say."},
-	}, "credential_id", "subject", "kind", "privilege", "sensitivity", "exposure", "owner_active", "expires_at", "score", "components")
+	}, "credential_id", "subject", "kind", "privilege", "sensitivity", "exposure", "owner_active", "score", "components")
 	credentialRiskList := object(map[string]*Schema{
 		"credentials": {Type: "array", Items: ref("CredentialRisk")},
 		"total":       {Type: "integer", Description: "every credential that the filters let through, listed here or not"},
@@ -8128,7 +8132,7 @@ func componentSchemas() map[string]*Schema {
 		"recommended_action":        str(),
 		"reason":                    {Type: "string", Description: "One sentence that says why this row ranks where it does, for example: Expired 6 days ago and still served at 10.0.0.5:443."},
 		"places":                    {Type: "array", Items: str(), Description: "Every place the credential was seen, endpoints that serve it first."},
-	}, "rank", "credential_id", "subject", "kind", "severity", "contextual_score", "base_score", "blast_radius", "resource_blast_radius", "workload_blast_radius", "credential_blast_radius", "crypto_asset_blast_radius", "weak_crypto_context", "privilege", "sensitivity", "owner_active", "expires_at", "components", "priority_reasons", "evidence_refs", "recommended_action")
+	}, "rank", "credential_id", "subject", "kind", "severity", "contextual_score", "base_score", "blast_radius", "resource_blast_radius", "workload_blast_radius", "credential_blast_radius", "crypto_asset_blast_radius", "weak_crypto_context", "privilege", "sensitivity", "owner_active", "components", "priority_reasons", "evidence_refs", "recommended_action")
 	contextualRiskPriorities := object(map[string]*Schema{
 		"capability":     str(),
 		"generated_at":   timestamp(),
@@ -8946,7 +8950,10 @@ func componentSchemas() map[string]*Schema {
 	kubernetesCSRSupportRule := object(map[string]*Schema{
 		"api_group": str(), "resource": str(), "verbs": {Type: "array", Items: str()}, "scope": str(),
 	}, "api_group", "resource", "verbs")
+	kubernetesNoReportReason := &Schema{Type: "string", Enum: []string{KubernetesNoCluster},
+		Description: "Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has."}
 	kubernetesCertManagerRequests := object(map[string]*Schema{
+		"reason":     kubernetesNoReportReason,
 		"capability": str(), "served": {Type: "boolean"}, "generated_at": timestamp(), "last_sync": timestamp(),
 		"summary":     ref("KubernetesPostureSummary"),
 		"controllers": {Type: "array", Items: ref("KubernetesPostureController")},
@@ -8960,6 +8967,7 @@ func componentSchemas() map[string]*Schema {
 	// in the contract; a current server always emits them from controller-reported
 	// state, and never derives served truth from these legacy descriptors.
 	kubernetesCSRSupport := object(map[string]*Schema{
+		"reason":                   kubernetesNoReportReason,
 		"capability":               str(),
 		"served":                   {Type: "boolean"},
 		"generated_at":             timestamp(),
@@ -8980,6 +8988,7 @@ func componentSchemas() map[string]*Schema {
 		"objects":                  {Type: "array", Items: ref("KubernetesPostureObject")},
 	}, "capability", "served", "generated_at", "api_group", "api_version", "resource", "signer_names", "controller_flow", "rbac_rules", "status_fields", "architecture_controls", "evidence_refs", "residuals", "recommended_next_actions")
 	kubernetesTrustBundleDistribution := object(map[string]*Schema{
+		"reason":                   kubernetesNoReportReason,
 		"capability":               str(),
 		"served":                   {Type: "boolean"},
 		"generated_at":             timestamp(),

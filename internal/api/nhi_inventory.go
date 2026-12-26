@@ -703,6 +703,11 @@ func findingDisplayName(finding store.DiscoveryFinding, meta map[string]any) str
 	if subject := strings.TrimPrefix(metadataString(meta, "subject"), "CN="); subject != "" && finding.Kind == "x509_certificate" && finding.Ref != "" {
 		return subject + " at " + finding.Ref
 	}
+	// An SSH key's comment is what its host's user wrote. It helps to tell whose key it
+	// is, and it proves nothing about who holds it.
+	if comment := metadataString(meta, "comment"); comment != "" && finding.Kind == "ssh_key" {
+		return finding.Ref + " (comment: " + comment + ")"
+	}
 	return finding.Ref
 }
 

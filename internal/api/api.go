@@ -1431,7 +1431,7 @@ func (a *API) routes() []route {
 		{name: "order", typ: "string", desc: "asc (default) or desc by notification ID; retain the same order with each cursor"},
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque notification id cursor from a prior page"},
-		{name: "status", typ: "string", desc: "filter by pending, sent, dead, or read"},
+		{name: "status", typ: "string", desc: "filter by pending, sent, dead, read, or canceled"},
 		{name: "expiry_case", typ: "string", desc: "a certificate id: only that certificate's expiry case, every team, personal, backup, transfer and recovery notice in it"},
 		{name: "include_next_reply", typ: "boolean", desc: "Include the signed-in responder's earliest delivered, unanswered expiry request with time remaining. Independent of page, order and status. Requires notification write access. Omitted by default."},
 	}
@@ -1463,6 +1463,7 @@ func (a *API) routes() []route {
 		{name: "distrust_entry", typ: "string", desc: "return only findings whose reader matched this distrust-list entry"},
 		{name: "key_strength", typ: "string", desc: "weak: return only findings whose reader rated the key weak"},
 		{name: "fingerprint", typ: "string", desc: "return only findings that name this certificate or key fingerprint, whatever their kind, and leaked secrets that hold the stored credential with this fingerprint (metadata.credential_fingerprint); colon-separated hex is accepted"},
+		{name: "q", typ: "string", desc: "Case-insensitive literal part of the finding's reference or of the comment on an SSH key, at most 256 characters; keep it with a cursor."},
 		{name: "totals", typ: "string", desc: "true: a first page (no cursor) also returns totals, the counts of every finding the other filters match. Later pages omit them."},
 	}
 	discoveryDashboardQuery := []param{

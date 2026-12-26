@@ -26,7 +26,7 @@ type CredentialRisk struct {
 	Sensitivity  Sensitivity    `json:"sensitivity"`
 	Exposure     int            `json:"exposure"`
 	OwnerActive  bool           `json:"owner_active"`
-	ExpiresAt    time.Time      `json:"expires_at"`
+	ExpiresAt    time.Time      `json:"expires_at,omitzero"`
 	Score        float64        `json:"score"`
 	Components   Components     `json:"components"`
 	// KeyFindings says why the certificate's key itself must be replaced: it is

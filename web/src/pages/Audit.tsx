@@ -885,6 +885,8 @@ function EventDetail({ event, presentation, filtered }: { event: AuditEvent | nu
   );
 }
 
+const recordID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function affectedResourceLinks(event: AuditEvent, readable: AuditEvent["data"]): Array<{ label: MessageKey; to: string }> {
   const data = readable ?? {};
   const links: Array<{ label: MessageKey; to: string }> = [];
@@ -910,12 +912,26 @@ function affectedResourceLinks(event: AuditEvent, readable: AuditEvent["data"]):
       : event.type === "approval.decision.recorded" && value("expected_resource_kind") === "identity"
         ? value("expected_resource_id")
         : "";
-  const identityID = value("identity_id") || value("credential_id") || (event.type.startsWith("identity.") ? value("id") : requestIdentity);
-  if (identityID) add("audit.event.openIdentity", `/identities?identity=${encodeURIComponent(identityID)}`);
-  const ownerID = value("owner_id") || (event.type.startsWith("owner.") ? value("id") : "");
-  if (ownerID) add("audit.event.openOwner", `/owners?owner=${encodeURIComponent(ownerID)}`);
-  const issuerID = value("issuer_id") || (event.type.startsWith("issuer.") ? value("id") : "");
-  if (issuerID) add("audit.event.openIssuer", `/protocols?issuer=${encodeURIComponent(issuerID)}`);
+  // A link is offered only for what its page can open: a record's UUID. A privileged
+  // session is named "pam:<id>" where an identity would be, and has its own page.
+  const uuid = (candidate: string): string => (recordID.test(candidate) ? candidate : "");
+  const ofType = (prefix: string): string => (event.type.startsWith(prefix) ? value("id") : "");
+  const subject = value("identity_id") || value("credential_id") || ofType("identity.") || requestIdentity;
+  const identityID = uuid(subject);
+  if (identityID) add("audit.event.openIdentity", `/identities?identity=${identityID}`);
+  const sessionID = uuid(subject.startsWith("pam:") ? subject.slice(4) : value("session_id") || ofType("pam.session."));
+  if (sessionID && (subject.startsWith("pam:") || event.type.startsWith("pam.session."))) {
+    add("audit.event.openSession", `/admin/access?session=${sessionID}`);
+  }
+  const approvalID = event.type.startsWith("approval.") ? uuid(value("request_id") || value("id")) : "";
+  if (approvalID) add("audit.event.openApproval", `/approvals?request=${approvalID}`);
+  const agentID = uuid(value("agent_id") || ofType("agent."));
+  if (agentID) add("audit.event.openAgent", `/agents?agent=${agentID}`);
+  if (event.type.startsWith("secret.")) add("audit.event.openSecrets", "/secrets");
+  const ownerID = uuid(value("owner_id") || ofType("owner."));
+  if (ownerID) add("audit.event.openOwner", `/owners?owner=${ownerID}`);
+  const issuerID = uuid(value("issuer_id") || ofType("issuer."));
+  if (issuerID) add("audit.event.openIssuer", `/protocols?issuer=${issuerID}`);
   return links;
 }
 

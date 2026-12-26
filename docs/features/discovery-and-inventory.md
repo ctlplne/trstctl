@@ -346,12 +346,15 @@ identify a certificate by the issuer and serial inside its bytes. **Certificate
 bytes → Look up in this tenant's CA records** (`certificates recover-der <id>` with
 `{"method": "ca_ledger"}`) finds a mint of the tenant's CAs that retained the
 certificate by the row's serial; **Read from host:port** (`{"method": "endpoint"}`)
-reads the certificate that address serves from the control plane — for a private
-address the console sends that one address as the allowed CIDR, which needs
-`egress:private`. Either way the bytes are attached only when they hash to the row's
+reads the certificate that address serves from the control plane. Either way the bytes are attached only when they hash to the row's
 fingerprint and the row held none; the answer says `recovered`, `already_held`,
 `not_found`, `mismatch` (the endpoint serves another certificate) or `unreachable`,
 and the detail then shows where the bytes came from.
+
+If the endpoint's name leads to a private address, trstctl does not connect to it. It names the
+address and asks once whether to read from exactly that one; on the command line, run the same
+command again with `--yes`. This needs the permission to connect to private addresses, and the
+address must be within the private ranges that the operator lets tenants allow.
 
 ### Network discovery (F2) — scanning from an enrolled [network relay](../glossary.md#network-relay)
 

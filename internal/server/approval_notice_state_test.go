@@ -75,7 +75,7 @@ func TestApprovalNoticeStopsAfterDecision(t *testing.T) {
 			if row.DeliveredAt == nil {
 				t.Error("pending notice lost")
 			}
-		} else if row.DeliveredAt != nil || row.OutboxStatus != "failed" || row.Attempts != 1 || row.LastError != "notification_approval_inactive" {
+		} else if row.DeliveredAt != nil || row.OutboxStatus != store.OutboxCanceled || row.Status != store.NotificationCanceled || row.Attempts != 1 || row.LastError != "notification_approval_inactive" {
 			t.Errorf("stale notice after first attempt: status %q, reason %q, tries %d", row.OutboxStatus, row.LastError, row.Attempts)
 		}
 	}

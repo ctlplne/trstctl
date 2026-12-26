@@ -12791,6 +12791,11 @@
     "type": "boolean",
     "required": true,
     "description": "True to let the only operator of this tenant approve their own requests; false to require another approver"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "Why; recorded with the change"
    }
   ]
  },

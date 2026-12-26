@@ -2724,6 +2724,9 @@ function FindingTable({
           <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {!finding.removed_at && <TriagePill status={findingTriageStatus(finding)} />}
             <span>{discoveryFindingKindLabel(t, finding.kind)}</span>
+            {finding.kind === "ssh_key" && metadataString(finding.metadata, ["comment"]) ? (
+              <span>{t("discovery.findings.keyCommentInList", { comment: metadataString(finding.metadata, ["comment"]) })}</span>
+            ) : null}
             {certificateIdentity(finding).ca ? <span className="font-medium">{t("discovery.findings.certificateAuthority")}</span> : null}
             {certificateIdentity(finding).subject ? (
               <span>{t("discovery.findings.certificateSubject", { subject: certificateIdentity(finding).subject })}</span>
@@ -3306,6 +3309,7 @@ function observedCertificateDetails(finding: DiscoveryFinding): Array<{ label: s
     });
   }
   push(translateNow("discovery.findings.observedLocation"), ["location", "address", "endpoint"]);
+  if (finding.kind === "ssh_key") push(translateNow("discovery.findings.keyComment"), ["comment"]);
   return out;
 }
 

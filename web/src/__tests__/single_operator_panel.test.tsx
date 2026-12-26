@@ -76,7 +76,11 @@ describe("SingleOperatorPanel", () => {
 
     expect(await screen.findByText(/Never changed/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Turn on single-operator mode" }));
-    await waitFor(() => expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true }, expect.any(String)));
+    // One question first: nothing has changed yet.
+    expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    await user.type(screen.getByRole("textbox", { name: "Reason (optional)" }), "one administrator");
+    await user.click(screen.getByRole("button", { name: "Yes, turn it on" }));
+    await waitFor(() => expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true, reason: "one administrator" }, expect.any(String)));
   });
 
   it("says it is not available under regulated governance and cannot be turned on", async () => {
@@ -103,6 +107,7 @@ describe("SingleOperatorPanel", () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Turn on single-operator mode" }));
+    await user.click(screen.getByRole("button", { name: "Yes, turn it on" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("single-operator mode is not available under regulated governance");
   });
 });
@@ -188,6 +193,8 @@ describe("OnlyOperatorOffer", () => {
     offer();
     expect(await screen.findByText(/Nobody else can decide this kind of request/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Turn on single-operator mode" }));
+    expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Yes, turn it on" }));
     expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true }, expect.any(String));
     await waitFor(() => expect(screen.queryByRole("group", { name: "Approve on your own" })).not.toBeInTheDocument());
   });
