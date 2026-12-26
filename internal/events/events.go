@@ -121,6 +121,8 @@ type Log struct {
 	eventIDLookups atomic.Uint64
 	// sourceReads counts the retained envelopes read and decoded.
 	sourceReads atomic.Uint64
+	// indexEntriesRead counts the tenant index entries read to find events.
+	indexEntriesRead atomic.Uint64
 	// appendAdmission encloses normalized Append and Import payloads before
 	// either reaches the common JetStream publish path.
 	appendAdmission  AppendAdmission
@@ -1193,6 +1195,10 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 // SourceEnvelopesRead is how many retained envelopes this log has read and
 // decoded. The difference around one command is what the command cost in history.
 func (l *Log) SourceEnvelopesRead() uint64 { return l.sourceReads.Load() }
+
+// TenantIndexEntriesRead is how many tenant index entries readers have read. A
+// replay that steps over entries costs time without reading an envelope.
+func (l *Log) TenantIndexEntriesRead() uint64 { return l.indexEntriesRead.Load() }
 
 // EventAtSequence reads one exact immutable envelope without replaying the
 // prefix before it. Sparse command-side indexes use this after they have already

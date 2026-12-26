@@ -138,7 +138,7 @@ func retainedCertificatesByIssuanceKey(ctx context.Context, log *events.Log, ten
 		if err != nil {
 			return err
 		}
-		return replayTenantTail(readCtx, log, tenantID, from, head,
+		return log.ReplayTenantTailThrough(readCtx, tenantID, from, head,
 			[]string{projections.EventCertificateRecorded}, func(event events.Event) error {
 				var payload projections.CertificateRecorded
 				if err := json.Unmarshal(event.Data, &payload); err != nil {

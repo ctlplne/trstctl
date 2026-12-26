@@ -550,7 +550,7 @@ func (a *API) policyVersions(ctx context.Context, tenantID string) (*policyVersi
 						if from < scope.first {
 							from = scope.first
 						}
-						return a.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+						return a.log.ReplayTenantTailThrough(ctx, tenantID, from, through,
 							[]string{policyVersionAuthoredEventType, policyVersionActivatedEventType, policyVersionRolledBackEventType}, visit)
 					},
 					Fold: func(state **policyVersionState, ev events.Event) error {
@@ -572,7 +572,7 @@ func (a *API) replayPolicyVersions(ctx context.Context, tenantID string, first u
 	if err != nil {
 		return nil, 0, err
 	}
-	err = a.log.ReplayTenantTypesThrough(ctx, tenantID, first, through,
+	err = a.log.ReplayTenantTailThrough(ctx, tenantID, first, through,
 		[]string{policyVersionAuthoredEventType, policyVersionActivatedEventType, policyVersionRolledBackEventType}, func(ev events.Event) error {
 			return foldPolicyVersionEvent(state, tenantID, ev)
 		})

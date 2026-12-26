@@ -142,7 +142,7 @@ func decodeTenantIndexEntry(raw *jetstream.RawStreamMsg) (tenantIndexEntry, erro
 // tenantIndexSeek is the first index position whose source sequence is at or
 // after from, or head+1. The index is written in source order and has no gaps
 // (tenantIndexHead refuses one), so a binary search finds it.
-func tenantIndexSeek(ctx context.Context, index jetstream.Stream, head, from uint64) (uint64, error) {
+func (l *Log) tenantIndexSeek(ctx context.Context, index jetstream.Stream, head, from uint64) (uint64, error) {
 	low, high := uint64(1), head+1
 	for from > 1 && low < high {
 		middle := low + (high-low)/2
@@ -150,6 +150,7 @@ func tenantIndexSeek(ctx context.Context, index jetstream.Stream, head, from uin
 		if err != nil {
 			return 0, err
 		}
+		l.indexEntriesRead.Add(1)
 		entry, err := decodeTenantIndexEntry(raw)
 		if err != nil {
 			return 0, err
@@ -188,7 +189,7 @@ func (l *Log) indexTenantEventsThrough(ctx context.Context, source jetstream.Str
 		from = state.FirstSequence
 	}
 	err = readRetainedThrough(ctx, source, from, through, func(raw *jetstream.RawStreamMsg) error {
-		event, err := l.decodeStored(raw.Data, raw.Sequence)
+		event, err := l.decodeUncounted(raw.Data, raw.Sequence)
 		if err != nil {
 			return err
 		}
@@ -323,7 +324,14 @@ func (l *Log) ReplayTenantThrough(ctx context.Context, tenantID string, from, th
 				return err
 			}
 		}
-		next := uint64(1)
+		var indexHead uint64
+		if _, indexHead, _, err = tenantIndexHead(readCtx, index); err != nil {
+			return err
+		}
+		next, err := l.tenantIndexSeek(readCtx, index, indexHead, from)
+		if err != nil {
+			return err
+		}
 		lastSource := uint64(0)
 		positioned := l.positioned(func(event Event) error {
 			event, err := l.openProtectedEvent(readCtx, event)
@@ -342,6 +350,7 @@ func (l *Log) ReplayTenantThrough(ctx context.Context, tenantID string, from, th
 				if err != nil {
 					return err
 				}
+				l.indexEntriesRead.Add(1)
 				entry, err := decodeTenantIndexEntry(rawIndex)
 				if err != nil {
 					return err

@@ -100,7 +100,7 @@ func (s *vaultCompatState) snapshot(ctx context.Context, tenantID string) (vault
 						if from < scope.first {
 							from = scope.first
 						}
-						return s.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+						return s.log.ReplayTenantTailThrough(ctx, tenantID, from, through,
 							[]string{vaultMountEnabledEventType, vaultMountDisabledEventType, vaultPolicyPutEventType, vaultPolicyDeletedEventType}, visit)
 					},
 					Fold: func(state *vaultCompatSnapshot, ev events.Event) error {
@@ -150,7 +150,7 @@ func (s *vaultCompatState) replaySnapshot(ctx context.Context, tenantID string, 
 	if err != nil {
 		return state, 0, err
 	}
-	err = s.log.ReplayTenantTypesThrough(ctx, tenantID, first, through,
+	err = s.log.ReplayTenantTailThrough(ctx, tenantID, first, through,
 		[]string{vaultMountEnabledEventType, vaultMountDisabledEventType, vaultPolicyPutEventType, vaultPolicyDeletedEventType}, func(ev events.Event) error {
 			s.memo.scannedEvents.Add(1)
 			return foldVaultCompatEvent(&state, tenantID, ev)

@@ -246,9 +246,11 @@ func (o *Orchestrator) catchUpCertificateRecordingTx(ctx context.Context, tx pgx
 			return fail(errors.New("orchestrator: certificate recording identity advanced past the frozen source cut; retry"))
 		}
 	}
-	// The tenant/type source index visits only metadata dependencies. The
-	// source cut and privacy barrier still fence recovery against a rewrite.
-	err = o.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+	// The tenant index visits only this tenant's metadata dependencies, so a
+	// tenant that records rarely does not step over what all others appended
+	// since. The source cut and privacy barrier still fence recovery against a
+	// rewrite.
+	err = o.log.ReplayTenantTailThrough(ctx, tenantID, from, through,
 		projections.CertificateMetadataEventTypes(), visit)
 	if err != nil {
 		return fail(err)
@@ -322,7 +324,7 @@ func (o *Orchestrator) reverifyCertificateHistoryPageTx(ctx context.Context, tx 
 	}
 	page := make([]events.Event, 0, certificateHistoryReverifyPage)
 	pageBytes := 0
-	err := o.log.ReplayTenantTypesThrough(ctx, tenantID, start, end, projections.CertificateMetadataEventTypes(), func(e events.Event) error {
+	err := o.log.ReplayTenantTailThrough(ctx, tenantID, start, end, projections.CertificateMetadataEventTypes(), func(e events.Event) error {
 		if !sameCertificateRecordingTenant(e.TenantID, tenantID) {
 			return nil
 		}

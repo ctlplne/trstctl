@@ -176,7 +176,7 @@ func findRetainedDynamicSecretRevocationIntent(
 	if from > through {
 		return request, attempt, nil
 	}
-	err := log.ReplayTenantTypesThrough(ctx, record.TenantID, from, through, []string{
+	err := log.ReplayTenantTailThrough(ctx, record.TenantID, from, through, []string{
 		projections.EventDynamicSecretLeaseRevocationRequested, projections.EventDynamicSecretLeaseRevocationRetryRequested,
 	}, func(e events.Event) error {
 		var identity struct {

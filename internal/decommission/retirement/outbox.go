@@ -196,7 +196,7 @@ func (h *Handler) replayTenantFrame(ctx context.Context, requested RequestedV1) 
 			return fmt.Errorf("%w: the frozen event prefix is no longer retained", ErrInvalidCommand)
 		}
 		registrationTypes := append([]string{depstate.TypeDependencyRegistered}, depstate.CARegistrationEventTypes()...)
-		return h.log.ReplayTenantTypesThrough(readCtx, requested.TenantID, frozenStream+1, head, registrationTypes,
+		return h.log.ReplayTenantTailThrough(readCtx, requested.TenantID, frozenStream+1, head, registrationTypes,
 			func(ev events.Event) error {
 				found, err := registersKey(ev, requested.KeyID)
 				laterRegistration = laterRegistration || found
@@ -250,7 +250,7 @@ func (h *Handler) replayEvidence(ctx context.Context, requested RequestedV1) ([]
 			return err
 		}
 		registrationTypes := append([]string{depstate.TypeDependencyRegistered}, depstate.CARegistrationEventTypes()...)
-		return h.log.ReplayTenantTypesThrough(readCtx, requested.TenantID,
+		return h.log.ReplayTenantTailThrough(readCtx, requested.TenantID,
 			requested.LedgerPosition+1, head, registrationTypes,
 			func(ev events.Event) error {
 				caRegistrations, err := depstate.CARegistrations(ev)

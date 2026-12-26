@@ -851,7 +851,7 @@ func (s *pqcMigrationService) replayRollbackEvidence(ctx context.Context, tenant
 		if err != nil {
 			return err
 		}
-		return s.log.ReplayTenantTypesThrough(readCtx, tenantID,
+		return s.log.ReplayTenantTailThrough(readCtx, tenantID,
 			s.progress.RunStartSequence(tenantID, runID), head,
 			[]string{
 				projections.EventLicensedCryptoMigrationStarted,
@@ -1623,7 +1623,7 @@ func (h *outboxHandler) replayTLSFindingReceipts(ctx context.Context, tenantID, 
 		if err != nil {
 			return err
 		}
-		return h.log.ReplayTenantTypesThrough(readCtx, tenantID,
+		return h.log.ReplayTenantTailThrough(readCtx, tenantID,
 			h.progress.RunStartSequence(tenantID, runID), head, []string{eventType}, apply)
 	})
 }

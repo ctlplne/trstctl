@@ -118,7 +118,7 @@ func (s *Server) replayStateScopeLocked(ctx context.Context) error {
 	// The direct embedded-log path can use the same source index as the served
 	// registration adapter. Other eventLog implementations keep their contract.
 	if indexed, ok := s.stateLog.(interface {
-		ReplayTenantTypesThrough(context.Context, string, uint64, uint64, []string, func(events.Event) error) error
+		ReplayTenantTailThrough(context.Context, string, uint64, uint64, []string, func(events.Event) error) error
 		LastSequence(context.Context) (uint64, error)
 		WithHistoryRead(context.Context, func(context.Context) error) error
 	}); ok {
@@ -127,7 +127,7 @@ func (s *Server) replayStateScopeLocked(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return indexed.ReplayTenantTypesThrough(readCtx, s.stateTenantID, from, head, StateEventTypes(), apply)
+			return indexed.ReplayTenantTailThrough(readCtx, s.stateTenantID, from, head, StateEventTypes(), apply)
 		})
 	}
 	return s.stateLog.Replay(ctx, from, apply)

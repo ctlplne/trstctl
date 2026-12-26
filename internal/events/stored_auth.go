@@ -61,6 +61,12 @@ func authenticateStoredWith(data []byte, seq uint64, verify func(body, tag []byt
 
 func (l *Log) decodeStored(data []byte, seq uint64) (Event, error) {
 	l.sourceReads.Add(1)
+	return l.decodeUncounted(data, seq)
+}
+
+// decodeUncounted is for index upkeep, which reads every appended event once for
+// all tenants and is not the cost of any one command.
+func (l *Log) decodeUncounted(data []byte, seq uint64) (Event, error) {
 	if err := l.authenticateStored(data, seq); err != nil {
 		return Event{}, err
 	}

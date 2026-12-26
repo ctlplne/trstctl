@@ -24,6 +24,23 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// indexEntriesPerStep bounds the tenant index entries one measured command may
+// read: a few searches and the entries of its own short tail. A replay that steps
+// over history reads at least one entry for every certificate before it.
+const indexEntriesPerStep = 200
+
+// readCost runs one command and returns the event envelopes it read. It fails
+// when the command read more index entries than its own tail explains.
+func readCost(t *testing.T, log *events.Log, step string, command func()) uint64 {
+	t.Helper()
+	envelopes, entries := log.SourceEnvelopesRead(), log.TenantIndexEntriesRead()
+	command()
+	if read := log.TenantIndexEntriesRead() - entries; read > indexEntriesPerStep {
+		t.Errorf("%s read %d tenant index entries, want at most %d", step, read, indexEntriesPerStep)
+	}
+	return log.SourceEnvelopesRead() - envelopes
+}
+
 // The cost of one new certificate and of one revocation, counted as events read
 // from the log, must not grow with the certificates already recorded. Set
 // TRSTCTL_GROWTH_CERTS for a larger size; the times are then logged beside the
@@ -53,19 +70,14 @@ func TestCertificateCommandsReadTheSameAtAnyHistorySize(t *testing.T) {
 	// CMP, attested workloads, GitHub, the agent broker and lifecycle issuance.
 	lookups := func(suffix string) uint64 {
 		t.Helper()
-		// Index what was appended since the last read, so that only the
-		// lookups themselves are counted.
-		if _, err := recoverCertificatesByIssuanceKey(ctx, h.store, h.log, h.tenant, "warm:"+suffix); err != nil {
-			t.Fatal(err)
-		}
-		before := h.log.SourceEnvelopesRead()
-		for _, prefix := range []string{"protocol-issue:", "attested-proof:v1:", "github-attempt:v1:", "broker-issue:", "issue:"} {
-			certs, err := recoverCertificatesByIssuanceKey(ctx, h.store, h.log, h.tenant, prefix+suffix)
-			if err != nil || len(certs) != 0 {
-				t.Fatalf("new key %s: %d certificates, %v", prefix+suffix, len(certs), err)
+		return readCost(t, h.log, "five issuance lookups", func() {
+			for _, prefix := range []string{"protocol-issue:", "attested-proof:v1:", "github-attempt:v1:", "broker-issue:", "issue:"} {
+				certs, err := recoverCertificatesByIssuanceKey(ctx, h.store, h.log, h.tenant, prefix+suffix)
+				if err != nil || len(certs) != 0 {
+					t.Fatalf("new key %s: %d certificates, %v", prefix+suffix, len(certs), err)
+				}
 			}
-		}
-		return h.log.SourceEnvelopesRead() - before
+		})
 	}
 	// A recording now and then re-verifies a page of old history, at most once
 	// a second; measure one that did not, after one that did.
@@ -73,10 +85,12 @@ func TestCertificateCommandsReadTheSameAtAnyHistorySize(t *testing.T) {
 		t.Helper()
 		for attempt := 0; ; attempt++ {
 			record(fmt.Sprintf("protocol-issue:%s-warm-%d", name, attempt))
-			before, reverified := h.log.SourceEnvelopesRead(), d.orch.CertificateHistoryEventsReverified()
-			record(fmt.Sprintf("protocol-issue:%s-measured-%d", name, attempt))
+			reverified := d.orch.CertificateHistoryEventsReverified()
+			read := readCost(t, h.log, "one recording", func() {
+				record(fmt.Sprintf("protocol-issue:%s-measured-%d", name, attempt))
+			})
 			if d.orch.CertificateHistoryEventsReverified() == reverified {
-				return h.log.SourceEnvelopesRead() - before
+				return read
 			}
 			if attempt == 20 {
 				t.Fatal("no recording without a re-verification page")
@@ -124,6 +138,7 @@ func TestCertificateCommandsReadTheSameAtAnyHistorySize(t *testing.T) {
 	var costs []cost
 	seeded := 0
 	for _, size := range sizes {
+		var err error
 		victim := revocable(fmt.Sprintf("victim-%d", size))
 		for ; seeded < size; seeded++ {
 			record(fmt.Sprintf("protocol-issue:seed-%d", seeded))
@@ -134,19 +149,21 @@ func TestCertificateCommandsReadTheSameAtAnyHistorySize(t *testing.T) {
 		c.lookup = lookups(strconv.Itoa(size))
 		lookupTime := time.Since(started) / 5
 
-		before := h.log.SourceEnvelopesRead()
-		started = time.Now()
-		origins, err := d.certificateRevocationOrigins(ctx, h.tenant, []store.Certificate{victim})
-		originTime := time.Since(started)
+		var origins map[string]certificateRevocationOrigin
+		var originTime time.Duration
+		c.origin = readCost(t, h.log, "revocation origin", func() {
+			started := time.Now()
+			origins, err = d.certificateRevocationOrigins(ctx, h.tenant, []store.Certificate{victim})
+			originTime = time.Since(started)
+		})
 		if err != nil || origins[victim.Fingerprint] != (certificateRevocationOrigin{ExternalID: "growth-ca"}) {
 			t.Fatalf("origin = %+v, %v", origins, err)
 		}
-		c.origin = h.log.SourceEnvelopesRead() - before
-		before = h.log.SourceEnvelopesRead()
-		if err := d.orch.RevokeCertificateForCA(ctx, h.tenant, victim.Fingerprint, victim.Serial, "", "superseded", 4, time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
-		c.revocation = h.log.SourceEnvelopesRead() - before
+		c.revocation = readCost(t, h.log, "revocation", func() {
+			if err := d.orch.RevokeCertificateForCA(ctx, h.tenant, victim.Fingerprint, victim.Serial, "", "superseded", 4, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+		})
 		costs = append(costs, c)
 
 		if os.Getenv("TRSTCTL_GROWTH_CERTS") != "" {
@@ -170,6 +187,57 @@ func TestCertificateCommandsReadTheSameAtAnyHistorySize(t *testing.T) {
 		if costs[i] != costs[0] {
 			t.Fatalf("events read grow with history: %d certificates %+v, %d certificates %+v", sizes[0], costs[0], sizes[i], costs[i])
 		}
+	}
+}
+
+// What other tenants append between two certificates of one tenant must cost
+// that tenant nothing: its next certificate is read like its last.
+func TestAQuietTenantsCertificateDoesNotReadOtherTenantsEvents(t *testing.T) {
+	const others = 5000
+	h := newOperatingServedHarness(t, config.Protocols{})
+	d := h.srv.obHandler.(*issuanceDispatcher)
+	ctx := t.Context()
+	busy := uuid.NewString()
+	if err := d.orch.RegisterTenant(ctx, busy, "busy neighbor", uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	record := func(tenantID, key string) {
+		t.Helper()
+		if _, err := d.orch.RecordCertificate(ctx, tenantID, store.Certificate{
+			Subject: "CN=neighbors", Fingerprint: crypto.SHA256Hex([]byte(tenantID + key)), Source: "issued",
+			IssuanceIdempotencyKey: key,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 40 {
+		record(h.tenant, fmt.Sprintf("protocol-issue:quiet-%d", i))
+	}
+	// One certificate of the quiet tenant: the lookup and the recording.
+	issue := func(key string) uint64 {
+		t.Helper()
+		reverified := d.orch.CertificateHistoryEventsReverified()
+		read := readCost(t, h.log, "one certificate of the quiet tenant", func() {
+			certs, err := recoverCertificatesByIssuanceKey(ctx, h.store, h.log, h.tenant, key)
+			if err != nil || len(certs) != 0 {
+				t.Fatalf("new key: %d certificates, %v", len(certs), err)
+			}
+			record(h.tenant, key)
+		})
+		// A page of old history is re-verified at most once a second; it is the
+		// tenant's own and is left out of the comparison.
+		return read - (d.orch.CertificateHistoryEventsReverified() - reverified)
+	}
+	issue("protocol-issue:before-warm")
+	alone := issue("protocol-issue:before")
+	for i := range others {
+		record(busy, fmt.Sprintf("protocol-issue:busy-%d", i))
+	}
+	after := issue("protocol-issue:after")
+	t.Logf("events read for one certificate: %d with no neighbor in between, %d after %d of theirs", alone, after, others)
+	// A re-verification page can end one event past what it counts.
+	if after > alone+2 {
+		t.Fatalf("%d events of another tenant cost this one %d reads instead of %d", others, after, alone)
 	}
 }
 

@@ -249,7 +249,7 @@ type pendingEventID struct {
 // for the broker. Entries of different identities do not depend on each other,
 // so a page of them travels together; settleEventID confirms each one.
 func (l *Log) publishEventID(index jetstream.Stream, epoch string, raw *jetstream.RawStreamMsg) (*pendingEventID, error) {
-	event, err := l.decodeStored(raw.Data, raw.Sequence)
+	event, err := l.decodeUncounted(raw.Data, raw.Sequence)
 	if err != nil {
 		return nil, err
 	}

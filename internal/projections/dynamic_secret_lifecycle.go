@@ -165,7 +165,7 @@ func ValidateRetainedDynamicSecretRevocationSource(ctx context.Context, log *eve
 		EventDynamicSecretLeaseRevocationCompleted, EventDynamicSecretLeaseRevocationFailed,
 		EventDynamicSecretOperationRequested, EventDynamicSecretOperationCompleted, EventDynamicSecretRenewalUnconfirmed,
 	}
-	if err := log.ReplayTenantTypesThrough(ctx, retained.TenantID, 0, retained.Sequence, types, func(event events.Event) error {
+	if err := log.ReplayTenantTailThrough(ctx, retained.TenantID, 0, retained.Sequence, types, func(event events.Event) error {
 		match, err := dynamicSecretLifecycleEventForLease(event, source.LeaseID)
 		if err != nil || !match {
 			return err
@@ -201,7 +201,7 @@ func FindLegacyDynamicSecretIssuedSource(ctx context.Context, log *events.Log, t
 		if err != nil {
 			return err
 		}
-		return log.ReplayTenantTypesThrough(readCtx, tenantID, 0, head, types, func(event events.Event) error {
+		return log.ReplayTenantTailThrough(readCtx, tenantID, 0, head, types, func(event events.Event) error {
 			match, err := dynamicSecretLifecycleEventForLease(event, leaseID)
 			if err != nil || !match {
 				return err

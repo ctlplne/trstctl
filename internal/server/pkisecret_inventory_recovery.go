@@ -294,7 +294,7 @@ func (s *Server) pkiSecretMintForSerial(ctx context.Context, tenantID, serial st
 		if err != nil || head == 0 {
 			return err
 		}
-		return s.log.ReplayTenantTypesThrough(readCtx, tenantID, 1, head, []string{projections.EventCAIssuedCertificate}, func(e events.Event) error {
+		return s.log.ReplayTenantTailThrough(readCtx, tenantID, 1, head, []string{projections.EventCAIssuedCertificate}, func(e events.Event) error {
 			if found {
 				return nil
 			}

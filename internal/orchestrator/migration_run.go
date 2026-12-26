@@ -276,7 +276,7 @@ func (o *Orchestrator) catchUpMigrationRunTx(
 		if err != nil {
 			return err
 		}
-		return o.log.ReplayTenantTypesThrough(readCtx, tenantID, from, head,
+		return o.log.ReplayTenantTailThrough(readCtx, tenantID, from, head,
 			[]string{projections.EventMigrationRunRecorded}, func(ev events.Event) error {
 				var recorded projections.MigrationRunRecorded
 				if err := json.Unmarshal(ev.Data, &recorded); err != nil {

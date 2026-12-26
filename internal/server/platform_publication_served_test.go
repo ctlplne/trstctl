@@ -186,6 +186,10 @@ func TestServedPublicationOverPlainHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, kind, answer := fetch(http.MethodPost, leaf.OCSPServers[0], "application/ocsp-request", request)
+		// The responder's certificate comes with that list; until then the answer is "try later".
+		for deadline := time.Now().Add(30 * time.Second); bytes.Equal(answer, crypto.OCSPTryLaterResponse()) && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			code, kind, answer = fetch(http.MethodPost, leaf.OCSPServers[0], "application/ocsp-request", request)
+		}
 		if code != http.StatusOK || kind != "application/ocsp-response" {
 			t.Fatalf("OCSP at %s = %d %s", leaf.OCSPServers[0], code, kind)
 		}

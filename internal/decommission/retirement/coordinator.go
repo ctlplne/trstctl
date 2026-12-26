@@ -436,7 +436,7 @@ func (c *Coordinator) dependencyChangedBetween(ctx context.Context, tenantID, ke
 		depstate.TypeDependencyErasureDesignated, depstate.TypeReprotectionCompleted,
 		depstate.TypeRevocationCompleted,
 	}, depstate.CARegistrationEventTypes()...)
-	err := c.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+	err := c.log.ReplayTenantTailThrough(ctx, tenantID, from, through,
 		eventTypes, func(ev events.Event) error {
 			if ev.TenantID != tenantID {
 				return nil

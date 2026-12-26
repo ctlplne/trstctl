@@ -186,7 +186,7 @@ func revokeMemberSSHCertificatesFrom(ctx context.Context, log *events.Log, p *ss
 		return 0, err
 	}
 	var open []memberSSHCertificate
-	err = log.ReplayTenantTypesThrough(ctx, tenantID, from, head.LastSequence, []string{"ssh.cert.issued"}, func(e events.Event) error {
+	err = log.ReplayTenantTailThrough(ctx, tenantID, from, head.LastSequence, []string{"ssh.cert.issued"}, func(e events.Event) error {
 		if e.Actor == nil || !slices.Contains(subjects, e.Actor.Subject) {
 			return nil
 		}

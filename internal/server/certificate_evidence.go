@@ -69,7 +69,7 @@ func replayCertificateEvidence(ctx context.Context, st *store.Store, log *events
 		if coverage.VerifiedThrough >= head {
 			return nil
 		}
-		return replayTenantTail(readCtx, log, tenantID, coverage.VerifiedThrough+1, head, types, apply)
+		return log.ReplayTenantTailThrough(readCtx, tenantID, coverage.VerifiedThrough+1, head, types, apply)
 	})
 	return complete, err
 }
@@ -80,23 +80,8 @@ func replayTenantTypes(ctx context.Context, log *events.Log, tenantID string, ty
 		if err != nil {
 			return err
 		}
-		return replayTenantTail(readCtx, log, tenantID, 1, head, types, apply)
+		return log.ReplayTenantTailThrough(readCtx, tenantID, 1, head, types, apply)
 	})
-}
-
-// replayTenantTail reads through the tenant index, so that the cost follows this
-// tenant's events of these types and not what every other tenant appended. An
-// index that trails the head catches up a page per call and reports it before it
-// hands out any event.
-func replayTenantTail(ctx context.Context, log *events.Log, tenantID string, from, through uint64,
-	types []string, apply func(events.Event) error,
-) error {
-	for {
-		err := log.ReplayTenantIndexedTypesThrough(ctx, tenantID, from, through, types, apply)
-		if !errors.Is(err, events.ErrTenantIndexBehind) || ctx.Err() != nil {
-			return err
-		}
-	}
 }
 
 // ledgerMint is the mint event the CA ledger binds a serial to. A row from

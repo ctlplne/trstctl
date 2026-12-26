@@ -34,7 +34,24 @@ func envelopeMetadata(e Event) EnvelopeMetadata {
 	return result
 }
 
-// ReplayTenantMetadataTypesThrough visits source identities for at most sixteen
+// maxIndexedReplayTypes bounds the cursors of one indexed replay. The longest
+// list is the certificate metadata a recording verifies.
+const maxIndexedReplayTypes = 32
+
+// ReplayTenantTailThrough is ReplayTenantIndexedTypesThrough for a command that
+// cannot come back later: it brings a trailing index up to the cut, one page per
+// call, before any event is handed out. An index that stops advancing is
+// refused with ErrTenantIndexBehind.
+func (l *Log) ReplayTenantTailThrough(ctx context.Context, tenantID string, from, through uint64, types []string, fn func(Event) error) error {
+	for pages := through/tenantIndexReadLimit + 8; ; pages-- {
+		err := l.ReplayTenantIndexedTypesThrough(ctx, tenantID, from, through, types, fn)
+		if !errors.Is(err, ErrTenantIndexBehind) || pages == 0 || ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+// ReplayTenantMetadataTypesThrough visits source identities for at most thirty-two
 // event types without opening their protected bodies. Pointers must match the
 // retained source digest, tenant and type. Callers must keep results private until
 // this method succeeds, including its final history-generation check.
@@ -47,7 +64,7 @@ func (l *Log) ReplayTenantMetadataTypesThrough(ctx context.Context, tenantID str
 	})
 }
 
-// ReplayTenantIndexedTypesThrough visits the opened events of at most sixteen
+// ReplayTenantIndexedTypesThrough visits the opened events of at most thirty-two
 // types for one tenant, in source order, through the tenant index. Unlike
 // ReplayTenantTypesThrough it never fetches another tenant's events, so its
 // cost follows the tenant's own history of those types. Callers must keep
@@ -62,7 +79,7 @@ func (l *Log) ReplayTenantIndexedTypesThrough(ctx context.Context, tenantID stri
 
 // indexedReplayTypes is the closed set of event types an indexed replay selects.
 func indexedReplayTypes(types []string) (map[string]bool, error) {
-	if len(types) > 16 {
+	if len(types) > maxIndexedReplayTypes {
 		return nil, errors.New("events: metadata replay requires bounded tenant/type scope")
 	}
 	selected := make(map[string]bool, len(types))
@@ -131,7 +148,7 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 		}
 		// Start at the first index entry at or after from: stepping over the
 		// earlier ones would cost a read for each of them.
-		first, err := tenantIndexSeek(readCtx, index, indexHead, from)
+		first, err := l.tenantIndexSeek(readCtx, index, indexHead, from)
 		if err != nil {
 			return err
 		}
@@ -168,6 +185,7 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 					return nil
 				}
 				cursor := &cursors[pick]
+				l.indexEntriesRead.Add(1)
 				entry, err := decodeTenantIndexEntry(cursor.raw)
 				if err != nil {
 					return err

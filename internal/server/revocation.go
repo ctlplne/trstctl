@@ -325,13 +325,23 @@ func (s *revocationService) observeOCSPNonce(result string) {
 }
 
 func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID string) (store.OCSPResponder, error) {
-	if err := s.catchUp(ctx); err != nil {
-		return store.OCSPResponder{}, err
-	}
 	var active store.OCSPResponder
 	refresh := func(ctx context.Context) error {
 		now := s.now().UTC()
 		current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
+		if err != nil {
+			return err
+		}
+		if found && s.ocspResponderCurrent(current, now) {
+			active = current
+			return nil
+		}
+		// A rotation can be in the log and not yet in the table. Apply it
+		// before deciding that a new responder is needed.
+		if err := s.applyUnprojectedResponder(ctx, tenantID); err != nil {
+			return err
+		}
+		current, found, err = s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
 		if err != nil {
 			return err
 		}
@@ -354,6 +364,41 @@ func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID st
 		return store.OCSPResponder{}, err
 	}
 	return active, nil
+}
+
+// applyUnprojectedResponder projects the tenant's responder rotations above the
+// projection checkpoint. It is what a catch-up would do for this decision,
+// without reading anybody's history: provisioning runs while a certificate or
+// an OCSP client waits.
+func (s *revocationService) applyUnprojectedResponder(ctx context.Context, tenantID string) error {
+	st, ok := s.store.(*store.Store)
+	if !ok || s.log == nil || s.proj == nil {
+		return nil
+	}
+	return s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		from, err := st.ProjectionCheckpoint(readCtx)
+		if err != nil {
+			return err
+		}
+		head, err := s.log.LastSequence(readCtx)
+		if err != nil || from >= head {
+			return err
+		}
+		var rotations []events.Event
+		if err := s.log.ReplayTenantTailThrough(readCtx, tenantID, from+1, head,
+			[]string{projections.EventOCSPResponderRotated}, func(e events.Event) error {
+				rotations = append(rotations, e)
+				return nil
+			}); err != nil {
+			return err
+		}
+		for _, rotation := range rotations {
+			if err := s.proj.Apply(readCtx, rotation); err != nil {
+				return fmt.Errorf("server: project OCSP responder rotation: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 func (s *revocationService) ocspResponderCurrent(active store.OCSPResponder, now time.Time) bool {
