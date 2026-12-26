@@ -704,8 +704,13 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	}
 	if claim.Destination == agentJobKindEndpointRenew && a.completeHostRenewal != nil {
 		if err := a.completeHostRenewal(ctx, info.TenantID, claim.Payload, req.Outcome, &store.RenewalAttempt{JobID: req.JobID, Attempt: req.Attempt}); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return nil, status.Errorf(codes.Unavailable, "complete host-managed lifecycle: %v", err)
+			if lifecycleUndecided(err) {
+				if a.logger != nil {
+					a.logger.Warn("the lifecycle did not take the result of a finished host job yet; the agent sends the report again",
+						slog.String("tenant_id", info.TenantID), slog.Int64("job_id", req.JobID), slog.Int("attempt", req.Attempt),
+						slog.String("cause", err.Error()))
+				}
+				return nil, status.Error(codes.Unavailable, "the lifecycle could not take the result yet; retry the same report")
 			}
 			return a.refuseExecutedReportPermanently(ctx, info, agentID, claim, req, now, err)
 		}

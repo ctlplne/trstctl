@@ -19,6 +19,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -57,6 +58,24 @@ func reportCanNeverBeRecorded(err error) bool {
 		}
 	}
 	return false
+}
+
+// lifecycleUndecided says that the lifecycle gave no answer about a finished host job: the database
+// rolled the change back in favor of another one, was busy or away, or the event log did not take
+// it. That is no refusal. The agent keeps its signed report and sends it again, and the state is
+// read again then, so a change that did arrive is not made twice.
+func lifecycleUndecided(err error) bool {
+	for _, passing := range []error{
+		context.Canceled, context.DeadlineExceeded,
+		store.ErrRestoreInProgress, store.ErrPrivacyHistoryOperationActive,
+		events.ErrPublish, events.ErrStorageFull, events.ErrAppendAdmissionUnavailable,
+		events.ErrGenerationChanged, events.ErrTenantIndexBehind, events.ErrEventIDIndexBehind,
+	} {
+		if errors.Is(err, passing) {
+			return true
+		}
+	}
+	return store.IsTransactionRollback(err) || store.IsBusy(err) || store.IsUnavailable(err) || events.IsBrokerUnavailable(err)
 }
 
 // refusedReports remembers since when each report is refused, on this replica only: an agent keeps

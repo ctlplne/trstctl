@@ -15,13 +15,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/nats-io/nats.go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -145,5 +149,80 @@ func TestOnlyAFinalCauseEndsAJob(t *testing.T) {
 	}
 	if got := refusals.refused("b", start.Add(3*time.Hour)); got != 0 || len(refusals.since) != 1 {
 		t.Errorf("another report has been refused for %s, %d remembered; want none and one", got, len(refusals.since))
+	}
+}
+
+// Two agents reported at the same moment, and PostgreSQL ended one transaction to break a
+// deadlock. The certificate was installed and checked, yet its renewal ended as refused for good.
+// Such an end decides nothing: the agent sends the same report again, and the lifecycle takes it.
+func TestServedFinishedHostJobOutlivesADeadlock(t *testing.T) {
+	ctx := t.Context()
+	h, _, identityID := servedHostRevocationFixture(t)
+	job := claimOneRenewal(t, ctx, h)
+	key, err := crypto.GenerateHostSubjectKey("mail.revocation.test", []string{"mail.revocation.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
+	issued, err := h.client.SignJobCSR(ctx, &transport.SignJobCSRRequest{JobID: job.JobID, Attempt: job.Attempt, CSRDER: key.CSRDER})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := h.srv.agentSvc.(*bulkheadedAgentService).next.(*agentService)
+	complete, calls := service.completeHostRenewal, 0
+	service.completeHostRenewal = func(ctx context.Context, tenantID string, payload []byte, outcome string, attempt *store.RenewalAttempt) error {
+		if calls++; calls == 1 {
+			return fmt.Errorf("store: lock projection tenant quarantine: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
+		}
+		return complete(ctx, tenantID, payload, outcome, attempt)
+	}
+	fixture := hostRotationResultFixture{h: h, job: job, fingerprint: issued.Fingerprint}
+	report := fixture.report(t, transport.JobOutcomeVerified)
+	if _, err := h.client.ReportJobResult(ctx, report); status.Code(err) != codes.Unavailable {
+		t.Fatalf("a deadlock was answered with %v; the agent repeats a report only after Unavailable", err)
+	}
+	taken, err := h.client.ReportJobResult(ctx, report)
+	if err != nil || !taken.Accepted {
+		t.Fatalf("the repeated report: %+v %v", taken, err)
+	}
+	identity, err := h.store.GetIdentity(ctx, h.tenant, identityID)
+	if err != nil || identity.Status != "deployed" {
+		t.Fatalf("identity = %q (%v), want deployed: its certificate is installed and checked", identity.Status, err)
+	}
+	var ended string
+	var refusals int
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT (SELECT status FROM outbox WHERE tenant_id = $1 AND id = $2),
+			(SELECT count(*) FROM connector_delivery_receipts WHERE tenant_id = $1 AND reason = 'lifecycle_transition_refused')`,
+			h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&ended, &refusals)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ended != "delivered" || refusals != 0 {
+		t.Fatalf("job = %s with %d refusals on the identity's timeline, want delivered and none", ended, refusals)
+	}
+}
+
+func TestOnlyAnAnswerOfTheLifecycleIsARefusal(t *testing.T) {
+	database := func(code string) error {
+		return fmt.Errorf("store: write: %w", &pgconn.PgError{Severity: "ERROR", Code: code})
+	}
+	for _, passing := range []error{
+		context.Canceled, context.DeadlineExceeded, database("40P01"), database("40001"), database("55P03"), database("57P01"),
+		&net.OpError{Op: "dial", Err: errors.New("connection refused")},
+		fmt.Errorf("append: %w", events.ErrPublish), fmt.Errorf("append: %w", events.ErrStorageFull),
+		fmt.Errorf("append: %w", nats.ErrNoResponders), store.ErrRestoreInProgress,
+	} {
+		if !lifecycleUndecided(passing) {
+			t.Errorf("%v ended a finished job for good, although nothing was decided", passing)
+		}
+	}
+	for _, refusal := range []error{
+		fmt.Errorf("issued->deployed: %w", orchestrator.ErrInvalidTransition), database("23505"), pgx.ErrNoRows,
+		errors.New("ownership readiness: owner has no current attestation"),
+	} {
+		if lifecycleUndecided(refusal) {
+			t.Errorf("%v was taken for a passing failure, so the agent would repeat its report for ever", refusal)
+		}
 	}
 }
