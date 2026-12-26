@@ -1628,6 +1628,27 @@ old segments are archived.
 
 **Status:** served — `GET /api/v1/audit/events` and `GET /api/v1/audit/export`.
 
+**Sealed values are named and never shown.** Where an event holds a sealed or encrypted
+value, such as the sealed login of a database lease or the private key that a deployment
+carries to its connector, the change history, exports and
+collector deliveries show the field with the word `sealed` in place of the value. One
+exception: records that an audit timestamp covered before this rule keep the form they were
+timestamped in, so the timestamp still verifies against a new export. Treat exports of an
+installation that used audit timestamping before this version as confidential. Archived
+segments and exports made earlier are unchanged and still verify.
+
+**Long histories.** After a start the server reads and checks the retained history of every
+tenant in the background; a search that comes earlier waits for the rest of its own. Later
+searches read only what they show or have to look into. A search by words, or about one
+certificate, looks into every record, so it takes longer the longer the history is: plan about
+five seconds for each 100,000 entries. After two seconds the console says so and lets you stop
+the search.
+
+The server keeps about 130 bytes for each entry in memory and uses at most a quarter of its
+memory limit for them, which is about two million entries with the default of 1 GiB. It refuses
+a search over a longer history with `change_history_too_long` and says what helps: more memory
+(about 512 MiB for each further million entries) or archiving older entries.
+
 **Archived segments are downloadable by their tenant (served).** Once retention has
 archived older records, a tenant fetches its own signed segments without an archive
 custodian: `GET /api/v1/audit/archives` lists them by opaque ID, record range, chain

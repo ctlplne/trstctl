@@ -20,7 +20,6 @@ import (
 	"trstctl.com/trstctl/internal/eventledger"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/privacy"
-	"trstctl.com/trstctl/internal/schedulerhistory"
 )
 
 // Record is one audit entry in the tamper-evident chain. The concrete type lives
@@ -157,6 +156,9 @@ type Service struct {
 	checkpoints CheckpointSource // optional; when set, queries anchor on the latest sealed boundary (R4.4)
 	erasures    PrivacyErasureSource
 	now         func() time.Time
+
+	history        *historyCache
+	recordedSealed bool // every record keeps the sealed values it was recorded with
 }
 
 // Option configures a Service.
@@ -176,10 +178,17 @@ func WithPrivacyErasures(src PrivacyErasureSource) Option {
 	return func(s *Service) { s.erasures = src }
 }
 
+// WithRecordedSealedValues keeps the sealed values that records were stored
+// with. It is only for rebuilding a delivery that was queued, and hashed, before
+// audit views withheld them.
+func WithRecordedSealedValues() Option {
+	return func(s *Service) { s.recordedSealed = true }
+}
+
 // NewService returns an audit service over the event log, signing evidence
 // bundles with signer.
 func NewService(log *events.Log, signer *jose.SigningKey, opts ...Option) *Service {
-	s := &Service{log: log, signer: signer, now: time.Now}
+	s := &Service{log: log, signer: signer, now: time.Now, history: newHistoryCache()}
 	for _, o := range opts {
 		o(s)
 	}
@@ -261,178 +270,7 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 	if err != nil {
 		return nil, "", ArchivedPrefix{}, err
 	}
-	var (
-		seed   string
-		prefix ArchivedPrefix
-		out    []Record
-	)
-	err = s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		head, err := s.log.LastSequence(readCtx)
-		if err != nil {
-			return err
-		}
-		// The retention checkpoint is only a query floor, not permission to skip
-		// safety inspection. Scan the complete retained tenant prefix first, on the
-		// same pinned generation as the eventual filtered result.
-		var scopeOrdinal uint64
-		if err := s.log.ReplayTenantThrough(readCtx, q.TenantID, 1, head, func(e events.Event) error {
-			if e.TenantID != q.TenantID {
-				return nil
-			}
-			scopeOrdinal++
-			unsafe, inspectErr := schedulerhistory.RequiresSanitation(e.Type, e.SchemaVersion, e.Data)
-			if inspectErr != nil || unsafe {
-				return schedulerhistory.ErrSanitationRequired
-			}
-			// Safety inspection above still covers the entire retained history.
-			// Classification, however, must not learn an object's tool from a
-			// record newer than the operator's requested point in time.
-			if (q.AsOfSequence == 0 || scopeOrdinal <= q.AsOfSequence) && (q.Until.IsZero() || !e.Time.After(q.Until)) {
-				toolScope.observe(e)
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-
-		from, chainSeed, tenantOrdinal, err := s.searchSeed(readCtx, q.TenantID)
-		if err != nil {
-			return err
-		}
-		seed = chainSeed
-		if tenantOrdinal > 0 {
-			prefix = ArchivedPrefix{RecordCount: tenantOrdinal, ChainHead: chainSeed}
-		}
-		redactor, err := s.redactor(readCtx, q.TenantID)
-		if err != nil {
-			return err
-		}
-		// A selection by time or sequence alone follows the tenant's full chain
-		// through every record while replaying; a selection by content is a
-		// chain of its own from the archived prefix.
-		follow := !q.ContentFiltered()
-		// keepHashes: a content-filtered result whose records still carry their
-		// full-chain hashes. The chain is followed through every record, as for
-		// an unfiltered read, and each selected record is stamped as it passes.
-		keepHashes := q.FullChainHashes && q.ContentFiltered()
-		tenantHead := chainSeed
-		var before []string
-		var sizes []int
-		var selectedBytes, ringStart int
-		out = []Record{}
-		if err := s.log.ReplayTenantThrough(readCtx, q.TenantID, from, head, func(e events.Event) error {
-			if e.TenantID != q.TenantID { // AN-1: tenant floor before any public cursor advances.
-				return nil
-			}
-			tenantOrdinal++
-			record, redacted, err := redactedRecord(e, redactor, tenantOrdinal)
-			if err != nil {
-				return err
-			}
-			prior := tenantHead
-			if follow || keepHashes {
-				next, err := link(prior, record)
-				if err != nil {
-					return err
-				}
-				tenantHead = next
-				if keepHashes {
-					record.Hash = next
-				}
-			}
-			if !toolScope.matches(redacted) || !q.matches(redacted, tenantOrdinal) {
-				return nil
-			}
-			if q.Limit > 0 && len(out) == q.Limit && !q.Latest {
-				return nil
-			}
-			recordJSON, err := json.Marshal(record)
-			if err != nil {
-				return err
-			}
-			size := len(recordJSON)
-			var view ReadableEvent
-			selectedView := views != nil && e.Protection != nil
-			if selectedView {
-				view = ReadableEvent{Sequence: record.Sequence, ID: record.ID, Data: append(json.RawMessage(nil), redacted.Data...), Actor: redacted.Actor, SensitiveErased: e.SensitiveErased}
-				viewJSON, err := json.Marshal(view)
-				if err != nil {
-					return err
-				}
-				size += len(viewJSON)
-			}
-			if q.Limit > 0 && len(out) == q.Limit {
-				selectedBytes -= sizes[ringStart]
-				if views != nil {
-					delete(views, out[ringStart].Sequence)
-				}
-				out[ringStart] = record
-				sizes[ringStart] = size
-				if follow {
-					before[ringStart] = prior
-				}
-				ringStart = (ringStart + 1) % q.Limit
-			} else {
-				if q.MaxRecords > 0 && len(out) >= q.MaxRecords {
-					return ErrAuditResultTooLarge
-				}
-				out = append(out, record)
-				sizes = append(sizes, size)
-				if follow {
-					before = append(before, prior)
-				}
-			}
-			selectedBytes += size
-			if q.MaxBytes > 0 && selectedBytes > q.MaxBytes {
-				return ErrAuditResultTooLarge
-			}
-			if selectedView {
-				views[record.Sequence] = view
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		if ringStart > 0 {
-			ordered := make([]Record, len(out))
-			copy(ordered, out[ringStart:])
-			copy(ordered[len(out)-ringStart:], out[:ringStart])
-			out = ordered
-			if follow {
-				orderedBefore := make([]string, len(before))
-				copy(orderedBefore, before[ringStart:])
-				copy(orderedBefore[len(before)-ringStart:], before[:ringStart])
-				before = orderedBefore
-			}
-		}
-		// An unbroken run selected without a content filter keeps the hashes
-		// it has in the tenant's full chain: its seed is the chain head just
-		// before its first record, so an anchor taken over the full chain can be
-		// re-checked inside it (FullChain). Any other selection is a chain of
-		// its own, seeded from the archived prefix.
-		if follow && Contiguous(out) {
-			seed = before[0]
-		}
-		// A part after the last record (the log ends at an exact multiple of the part limit)
-		// continues the chain from the head at that position.
-		if follow && len(out) == 0 && q.AfterSequence > 0 {
-			seed = tenantHead
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, "", ArchivedPrefix{}, err
-	}
-	// Hash-link the returned records (R2.1) from the seed chosen above, so a later
-	// tampering of any record is detectable by VerifyChain. Records that were
-	// asked for with their full-chain hashes already carry them.
-	if q.ChainFrom != "" && q.ContentFiltered() {
-		seed = q.ChainFrom
-	}
-	if !q.FullChainHashes || !q.ContentFiltered() {
-		SealFrom(seed, out)
-	}
-	return out, seed, prefix, nil
+	return s.answer(ctx, q, toolScope, views)
 }
 
 // ContentFiltered reports whether the query selects records by what they say
@@ -477,6 +315,12 @@ func FullChain(q Query, records []Record) bool {
 
 // redactedRecord is the audit view of one event at a tenant-local ordinal.
 func redactedRecord(e events.Event, redactor privacy.Redactor, ordinal uint64) (Record, events.Event, error) {
+	return auditRecord(e, redactor, ordinal, true)
+}
+
+// auditRecord builds the view of one event. hideSealed is false only for records
+// that keep the form an earlier timestamp committed to (see recordedThrough).
+func auditRecord(e events.Event, redactor privacy.Redactor, ordinal uint64, hideSealed bool) (Record, events.Event, error) {
 	redacted := e
 	if !redactor.Empty() {
 		redacted.Actor = redactor.RedactActor(e.Actor)
@@ -485,6 +329,11 @@ func redactedRecord(e events.Event, redactor privacy.Redactor, ordinal uint64) (
 	data, err := withoutSecretValueDigest(redacted.Type, redacted.Data)
 	if err != nil {
 		return Record{}, events.Event{}, err
+	}
+	if hideSealed {
+		if data, err = withoutSealedValues(data); err != nil {
+			return Record{}, events.Event{}, err
+		}
 	}
 	redacted.Data = data
 	if record, protected, err := protectedSourceRecord(e, ordinal); err != nil {
@@ -507,36 +356,6 @@ type ChainPosition struct {
 	Type     string
 }
 
-// chainPosition follows the tenant's chain from the archived prefix through the
-// record at tenant-local ordinal through (or the newest record when through is
-// zero), without holding the records.
-func (s *Service) chainPosition(ctx context.Context, tenantID string, from, head uint64, seed string, base uint64, redactor privacy.Redactor, through uint64) (ChainPosition, error) {
-	position := ChainPosition{Sequence: base, Head: seed}
-	errReached := errors.New("audit: chain position reached")
-	err := s.log.ReplayTenantThrough(ctx, tenantID, from, head, func(e events.Event) error {
-		if e.TenantID != tenantID {
-			return nil
-		}
-		if through != 0 && position.Sequence >= through {
-			return errReached
-		}
-		record, _, err := redactedRecord(e, redactor, position.Sequence+1)
-		if err != nil {
-			return err
-		}
-		next, err := link(position.Head, record)
-		if err != nil {
-			return err
-		}
-		position = ChainPosition{Sequence: record.Sequence, Head: next, Time: record.Time, Type: record.Type}
-		return nil
-	})
-	if errors.Is(err, errReached) {
-		err = nil
-	}
-	return position, err
-}
-
 // ChainHead returns the head of the tenant's full audit chain — every record
 // from the archived prefix through the newest, redacted as an export would show
 // it — without holding the records. It is what a periodic anchor timestamps
@@ -549,32 +368,12 @@ func (s *Service) ChainHead(ctx context.Context, tenantID string) (ChainPosition
 	}
 	var position ChainPosition
 	err := s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		head, err := s.log.LastSequence(readCtx)
+		known, err := s.remember(readCtx, tenantID)
 		if err != nil {
 			return err
 		}
-		if err := s.log.ReplayTenantThrough(readCtx, tenantID, 1, head, func(e events.Event) error {
-			if e.TenantID != tenantID {
-				return nil
-			}
-			unsafe, inspectErr := schedulerhistory.RequiresSanitation(e.Type, e.SchemaVersion, e.Data)
-			if inspectErr != nil || unsafe {
-				return schedulerhistory.ErrSanitationRequired
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		from, seed, base, err := s.searchSeed(readCtx, tenantID)
-		if err != nil {
-			return err
-		}
-		redactor, err := s.redactor(readCtx, tenantID)
-		if err != nil {
-			return err
-		}
-		position, err = s.chainPosition(readCtx, tenantID, from, head, seed, base, redactor, 0)
-		return err
+		position = known.head()
+		return known.view.Check(readCtx)
 	})
 	return position, err
 }

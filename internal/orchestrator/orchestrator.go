@@ -18,7 +18,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/cmdbexport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -1542,6 +1541,7 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 	if err != nil {
 		return 0, err
 	}
+	feedBatches := o.newFeedRebuild(log)
 	err = log.Replay(ctx, from+1, func(ev events.Event) (reconcileErr error) {
 		if events.IsLegacyProviderGlobalAudit(ev) {
 			// This retained audit event has no core outbox intent and its old
@@ -1655,20 +1655,11 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 				queued.ChainHead == "" {
 				return fmt.Errorf("orchestrator: reconcile %s (seq %d): queued range authority is incomplete", ev.Type, ev.Sequence)
 			}
-			auditService := audit.NewService(log, nil,
-				audit.WithCheckpoints(o.store), audit.WithPrivacyErasures(o.store))
-			records, seed, err := auditService.SearchWithSeed(ctx, audit.Query{
-				TenantID: ev.TenantID, AfterSequence: queued.StartSequence - 1,
-				AsOfSequence: queued.EndSequence, ExcludeTypePrefixes: []string{"audit.feed."},
-				Limit: queued.RecordCount,
-			})
+			records, seed, err := feedBatches.records(ctx, ev.TenantID, queued)
 			if err != nil {
 				return fmt.Errorf("orchestrator: reconstruct %s (seq %d): %w", ev.Type, ev.Sequence, err)
 			}
-			if seed != queued.PrevHash || len(records) != queued.RecordCount ||
-				records[0].Sequence != queued.StartSequence ||
-				records[len(records)-1].Sequence != queued.EndSequence ||
-				records[len(records)-1].Hash != queued.ChainHead {
+			if !queuedBatchMatches(queued, records, seed) {
 				return fmt.Errorf("orchestrator: reconcile %s (seq %d): reconstructed range changed", ev.Type, ev.Sequence)
 			}
 			entry, err := auditFeedOutboxEntry(ev.TenantID, queued, records)

@@ -98,12 +98,24 @@ func (l *Log) readEventIDEntries(ctx context.Context, index jetstream.Stream, ep
 		}
 		page, err := batch.readLastOf(ctx, slices.Collect(maps.Keys(ids)))
 		if err == nil {
-			for _, raw := range page {
-				entry, err := decodeEventIDEntry(raw, epoch, ids[raw.Subject], l.eventAuth)
-				if err != nil {
-					return nil, err
+			decode := func(verify func(body, tag []byte) error) error {
+				for _, raw := range page {
+					entry, err := decodeEventIDEntry(raw, epoch, ids[raw.Subject], verify)
+					if err != nil {
+						return err
+					}
+					entries[ids[raw.Subject]] = entry
 				}
-				entries[ids[raw.Subject]] = entry
+				return nil
+			}
+			// The key is borrowed once for the batch, not once for each entry.
+			if l.eventAuth == nil {
+				err = decode(nil)
+			} else {
+				err = l.eventAuth.WithVerifier(decode)
+			}
+			if err != nil {
+				return nil, err
 			}
 			return entries, nil
 		}

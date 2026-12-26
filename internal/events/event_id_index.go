@@ -197,26 +197,31 @@ func readEventIDEntry(ctx context.Context, stream jetstream.Stream, epoch, event
 	if err != nil {
 		return eventIDIndexEntry{}, 0, false, err
 	}
-	entry, err := decodeEventIDEntry(raw, epoch, eventID, authenticator)
+	var verify func(body, tag []byte) error
+	if authenticator != nil {
+		verify = authenticator.Verify
+	}
+	entry, err := decodeEventIDEntry(raw, epoch, eventID, verify)
 	if err != nil {
 		return eventIDIndexEntry{}, 0, false, err
 	}
 	return entry, raw.Sequence, true, nil
 }
 
-func decodeEventIDEntry(raw *jetstream.RawStreamMsg, epoch, eventID string, authenticator *eventauth.File) (eventIDIndexEntry, error) {
+func decodeEventIDEntry(raw *jetstream.RawStreamMsg, epoch, eventID string,
+	verify func(body, tag []byte) error) (eventIDIndexEntry, error) {
 	var entry eventIDIndexEntry
 	if err := json.Unmarshal(raw.Data, &entry); err != nil {
 		return eventIDIndexEntry{}, fmt.Errorf("events: decode identity projection entry: %w", err)
 	}
-	if authenticator != nil {
+	if verify != nil {
 		tag := entry.Authentication
 		entry.Authentication = nil
 		canonical, err := json.Marshal(entry)
 		if err != nil {
 			return eventIDIndexEntry{}, err
 		}
-		if err := authenticator.Verify(indexAuthenticationBody(eventIDKeySubject(epoch, eventID), canonical), tag); err != nil {
+		if err := verify(indexAuthenticationBody(eventIDKeySubject(epoch, eventID), canonical), tag); err != nil {
 			return eventIDIndexEntry{}, err
 		}
 		entry.Authentication = tag

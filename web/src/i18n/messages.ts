@@ -27580,6 +27580,30 @@ export const messages = {
     defaultMessage: "Immutable event envelope, signatures, export, retention.",
     description: "Exact evidence and lifecycle boundaries available from the change-history page.",
   },
+  "audit.slow.searching": {
+    defaultMessage: "Still reading the change history. A long history takes more time, above all for the first search and for a search by words.",
+    description: "Shown when a change-history search has run for two seconds.",
+  },
+  "audit.slow.exporting": {
+    defaultMessage: "Still collecting and signing the selected changes. A large selection takes more time.",
+    description: "Shown when a change-history export has run for two seconds.",
+  },
+  "audit.slow.stop": {
+    defaultMessage: "Stop",
+    description: "Button that stops a long change-history read.",
+  },
+  "audit.slow.stoppedTitle": {
+    defaultMessage: "Search stopped",
+    description: "Summary title after the person stopped a change-history search.",
+  },
+  "audit.slow.stoppedBody": {
+    defaultMessage: "No result is shown. Search again, or narrow the time range first.",
+    description: "Summary explanation after the person stopped a change-history search.",
+  },
+  "audit.slow.again": {
+    defaultMessage: "Search again",
+    description: "Button that runs the stopped change-history search again.",
+  },
   "audit.design.searchAction": {
     defaultMessage: "Search activity",
     description: "Primary change-history action.",

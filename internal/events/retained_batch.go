@@ -149,7 +149,7 @@ func (r directBatch) answers(subject string) bool {
 	if len(r.LastOf) > 0 {
 		return slices.Contains(r.LastOf, subject)
 	}
-	return subject != "" && (r.NextFor == "" || r.NextFor == subject)
+	return subject != "" && (r.NextFor == "" || subjectCovered(r.NextFor, subject))
 }
 
 func (s retainedBatchStream) requestBatch(ctx context.Context, batch directBatch) (page []*jetstream.RawStreamMsg, last uint64, complete bool, err error) {
@@ -222,11 +222,11 @@ func (s retainedBatchStream) requestBatch(ctx context.Context, batch directBatch
 			legacyStamp, stampErr := time.Parse(time.RFC3339Nano, msg.Header.Get("Nats-Time-Stamp"))
 			if legacyErr != nil || stampErr != nil || msg.Header.Get("Nats-Stream") != s.name || msg.Header.Get("Nats-Subject") == "" ||
 				subject == "" && legacySequence != from ||
-				subject != "" && (legacySequence < from || msg.Header.Get("Nats-Subject") != subject) {
+				subject != "" && (legacySequence < from || !subjectCovered(subject, msg.Header.Get("Nats-Subject"))) {
 				return nil, 0, false, errors.New("events: invalid legacy direct response")
 			}
 			if subject != "" {
-				return []*jetstream.RawStreamMsg{{Subject: subject, Sequence: legacySequence, Header: msg.Header, Data: msg.Data, Time: legacyStamp}}, legacySequence, false, nil
+				return []*jetstream.RawStreamMsg{{Subject: msg.Header.Get("Nats-Subject"), Sequence: legacySequence, Header: msg.Header, Data: msg.Data, Time: legacyStamp}}, legacySequence, false, nil
 			}
 			return nil, 0, false, errRetainedBatchUnsupported
 		}
@@ -248,6 +248,15 @@ func (s retainedBatchStream) requestBatch(ctx context.Context, batch directBatch
 		})
 		last, previousPending = sequence, pending
 	}
+}
+
+// subjectCovered reports whether subject is one that filter asks for: the
+// filter itself, or a subject below a filter that ends in ".>".
+func subjectCovered(filter, subject string) bool {
+	if prefix, wildcard := strings.CutSuffix(filter, ">"); wildcard && strings.HasSuffix(prefix, ".") {
+		return strings.HasPrefix(subject, prefix)
+	}
+	return subject == filter
 }
 
 func retainedUintHeader(header nats.Header, name string) (uint64, error) {

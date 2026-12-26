@@ -8,14 +8,16 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"trstctl.com/trstctl/internal/issuancerequest"
+	"strings"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/inputtext"
+	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/mcpserver"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/rca"
@@ -97,6 +99,9 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
 			"the event history index is catching up; retry the request (a change with the same Idempotency-Key)").
 			WithExtension("code", "history_index_catching_up"))
+	case errors.Is(err, audit.ErrHistoryTooLong):
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, strings.TrimPrefix(err.Error(), "audit: ")).
+			WithExtension("code", "change_history_too_long"))
 	case errors.As(err, &alreadyGranted):
 		a.writeProblem(w, problem.New(http.StatusConflict, alreadyGranted.Error()).
 			WithExtension("code", orchestrator.ApprovalAlreadyGrantedCode).

@@ -98,3 +98,28 @@ func (f File) Verify(body, tag []byte) error {
 	}
 	return nil
 }
+
+// WithVerifier borrows the key once for a long read of stored envelopes, which
+// would otherwise load it once an envelope. verify may be called from several
+// goroutines and is valid only until visit returns.
+func (f File) WithVerifier(visit func(verify func(body, tag []byte) error) error) error {
+	key, err := secretfile.LoadProtectedExact(f.Path, keySize)
+	if err != nil {
+		return fmt.Errorf("eventauth: load key: %w", err)
+	}
+	defer key.Destroy()
+	return key.Use(func(held []byte) error {
+		return visit(func(body, tag []byte) error {
+			mac := hmac.New(sha256.New, held)
+			if _, err := mac.Write(body); err != nil {
+				return err
+			}
+			expected := mac.Sum(nil)
+			defer secret.Wipe(expected)
+			if len(tag) != sha256.Size || !hmac.Equal(expected, tag) {
+				return ErrAuthentication
+			}
+			return nil
+		})
+	})
+}

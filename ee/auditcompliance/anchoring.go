@@ -88,7 +88,7 @@ func (w *AnchorWorker) anchorTenant(ctx context.Context, tenantID string) (bool,
 		if position.Sequence == 0 || position.Type == auditanchor.EventTypeAnchored {
 			return nil
 		}
-		id := "audit-anchor-" + crypto.SHA256Hex([]byte(fmt.Sprintf("%s\x00%d\x00%s", tenantID, position.Sequence, position.Head)))
+		id := audit.AnchorEventIDPrefix + crypto.SHA256Hex([]byte(fmt.Sprintf("%s\x00%d\x00%s", tenantID, position.Sequence, position.Head)))
 		if _, found, err := w.log.EventByID(scopeCtx, id); err != nil {
 			return fmt.Errorf("find anchor event: %w", err)
 		} else if found {

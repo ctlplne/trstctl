@@ -16,7 +16,7 @@ import { Field } from "@/components/ui/field";
 import { Card } from "@/components/ui/card";
 import { auditToolLabelKey, moduleAuditTool } from "@/lib/navigation";
 import { auditQueryParams } from "@/lib/auditQuery";
-import { AppQueryProvider, useApiQuery, useHasAppQueryProvider } from "@/lib/query";
+import { AppQueryProvider, useApiQuery, useHasAppQueryProvider, useQueryClient } from "@/lib/query";
 import { useAuth } from "@/auth/AuthProvider";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
@@ -27,6 +27,7 @@ import { AuditArchivePanel } from "@/pages/audit/AuditArchivePanel";
 import { AuditLegalHoldsPanel } from "@/pages/audit/AuditLegalHoldsPanel";
 import { AuditReportsPanel } from "@/pages/audit/AuditReportsPanel";
 import { AuditFeedPanel } from "@/pages/audit/AuditFeedPanel";
+import { SlowAuditRead } from "@/pages/audit/SlowAuditRead";
 import { auditPresentation, type AuditPresentation } from "@/pages/audit/presentation";
 
 type Notice = { kind: "permission" | "error"; message: string };
@@ -93,6 +94,18 @@ function AuditWorkspace() {
   const archivedPrefix = result.data?.archived_prefix;
   const readableEvents = result.data?.readable_events ?? noReadableEvents;
   const loading = result.loading || result.fetching;
+  const queryClient = useQueryClient();
+  const [stoppedScope, setStoppedScope] = useState<string | null>(null);
+  // A stopped first read leaves nothing to show; say so instead of showing no changes.
+  const stopped = stoppedScope === scopeKey && !loading && !result.error && events === null;
+  function stopSearch() {
+    setStoppedScope(scopeKey);
+    void queryClient.cancelQueries({ queryKey, exact: true });
+  }
+  function searchAgain() {
+    setStoppedScope(null);
+    result.refetch();
+  }
   const aboutStatement = auditAboutStatement(result.data?.about, t);
   const error = result.errorValue ? noticeFor(result.errorValue, "Could not load audit events") : null;
 
@@ -130,6 +143,7 @@ function AuditWorkspace() {
     }
     if (params.get("limit") === "50") params.delete("limit");
     if (params.get("window") === "latest") params.delete("window");
+    setStoppedScope(null);
     if (params.toString() === searchParams.toString()) result.refetch();
     else setSearchParams(params);
   }
@@ -158,6 +172,11 @@ function AuditWorkspace() {
     }
   }
 
+  function stopExport() {
+    exportController.current?.abort();
+    setBusy(false);
+  }
+
   function updateFilter(key: keyof FilterState, value: string) {
     setFilters((current) => ({ ...current, [key]: value }));
   }
@@ -178,24 +197,30 @@ function AuditWorkspace() {
   const selectedCurrent = selected
     ? (events?.find((event) => event.id === selected.id && event.sequence === selected.sequence && event.hash === selected.hash) ?? null)
     : null;
-  const summaryTitle = loading
-    ? t("audit.design.summaryCheckingTitle")
-    : error
-      ? t("audit.design.summaryUnavailableTitle")
-      : events?.length === 0
-        ? t(archivedPrefix ? "audit.design.summaryArchivedTitle" : "audit.design.summaryEmptyTitle")
-        : events?.length === 1
-          ? t("audit.design.summaryOne")
-          : t("audit.design.summaryMany", { count: String(events?.length ?? 0) });
-  const summaryBody = loading
-    ? t("audit.design.summaryCheckingBody")
-    : error
-      ? t("audit.design.summaryUnavailableBody")
-      : events?.length === 0
-        ? archivedPrefix
-          ? t("audit.design.summaryArchivedBody", { count: String(archivedPrefix.record_count) })
-          : t("audit.design.summaryEmptyBody")
-        : t(applied.window === "latest" ? "audit.design.summaryLatestBoundary" : "audit.design.summaryWindowBoundary", { count: String(events?.length ?? 0) });
+  const summaryTitle = stopped
+    ? t("audit.slow.stoppedTitle")
+    : loading
+      ? t("audit.design.summaryCheckingTitle")
+      : error
+        ? t("audit.design.summaryUnavailableTitle")
+        : events?.length === 0
+          ? t(archivedPrefix ? "audit.design.summaryArchivedTitle" : "audit.design.summaryEmptyTitle")
+          : events?.length === 1
+            ? t("audit.design.summaryOne")
+            : t("audit.design.summaryMany", { count: String(events?.length ?? 0) });
+  const summaryBody = stopped
+    ? t("audit.slow.stoppedBody")
+    : loading
+      ? t("audit.design.summaryCheckingBody")
+      : error
+        ? t("audit.design.summaryUnavailableBody")
+        : events?.length === 0
+          ? archivedPrefix
+            ? t("audit.design.summaryArchivedBody", { count: String(archivedPrefix.record_count) })
+            : t("audit.design.summaryEmptyBody")
+          : t(applied.window === "latest" ? "audit.design.summaryLatestBoundary" : "audit.design.summaryWindowBoundary", {
+              count: String(events?.length ?? 0),
+            });
 
   const auditColumns = useMemo<Array<DataGridColumn<AuditEvent>>>(
     () => [
@@ -297,6 +322,14 @@ function AuditWorkspace() {
           </h2>
           <p className="max-w-3xl text-body text-muted-foreground">{summaryBody}</p>
         </div>
+        <SlowAuditRead active={loading} messageKey="audit.slow.searching" onStop={stopSearch} />
+        {stopped ? (
+          <div>
+            <Button type="button" variant="outline" onClick={searchAgain}>
+              {t("audit.slow.again")}
+            </Button>
+          </div>
+        ) : null}
         {!loading && !error && lastShown ? (
           <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <SummaryFact label={t("audit.design.lastChangeShown")} value={readableEventType(lastShown.type)} />
@@ -524,6 +557,7 @@ function AuditWorkspace() {
               {translateNow("source.export.evidence.caab91492e")}
             </Button>
           </div>
+          <SlowAuditRead active={busy} messageKey="audit.slow.exporting" onStop={stopExport} />
           <p className="max-w-3xl text-sm text-muted-foreground">{t("audit.export.wholeSelection")}</p>
           {filtersChanged ? (
             <p role="status" className="max-w-3xl text-sm font-medium">

@@ -51,6 +51,15 @@ func (s *Service) CollectorDetails(ctx context.Context, tenantID string, records
 		// predecessor. Source matching compares every canonical hash input instead.
 		actual.Hash = ""
 		queued.Hash = ""
+		// A batch queued before sealed values were withheld still carries them;
+		// compare both sides without them.
+		var err error
+		if actual.Data, err = withoutSealedRecordData(actual.Data); err != nil {
+			return nil, err
+		}
+		if queued.Data, err = withoutSealedRecordData(queued.Data); err != nil {
+			return nil, err
+		}
 		actual.Time = actual.Time.UTC()
 		queued.Time = queued.Time.UTC()
 		want, err := json.Marshal(queued)
@@ -72,4 +81,13 @@ func (s *Service) CollectorDetails(ctx context.Context, tenantID string, records
 		}
 	}
 	return out, nil
+}
+
+// withoutSealedRecordData leaves a protected record alone: its ciphertext is the
+// signed form itself, readable by nobody without the tenant's key.
+func withoutSealedRecordData(data json.RawMessage) (json.RawMessage, error) {
+	if bytes.Contains(data, []byte(protectedSourceRecordFormat)) {
+		return data, nil
+	}
+	return withoutSealedValues(data)
 }

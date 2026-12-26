@@ -1937,6 +1937,8 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			// selects exact tenant audit ranges and records outbox intent only;
 			// the bounded audit-feed family performs every collector call.
 			startRuntimeWorker(workCtx, srv.RunAuditFeedScheduler),
+			// Every replica: questions about the change history answer from memory.
+			startRuntimeWorker(workCtx, srv.RunAuditHistoryWarmUp),
 			startRuntimeWorker(workCtx, srv.RunSetupReminders),
 			startRuntimeWorker(workCtx, srv.RunTelemetry),
 			startRuntimeWorker(workCtx, srv.RunDynamicLeaseWorker),

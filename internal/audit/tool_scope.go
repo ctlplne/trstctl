@@ -167,26 +167,61 @@ func (s *auditToolScope) observe(e events.Event) {
 	}
 }
 
-func (s *auditToolScope) matches(e events.Event) bool {
-	if s == nil {
-		return true
-	}
-	if s.types[e.Type] {
-		return true
+// toolMatch says what an event type alone decides about a tool selection.
+type toolMatch uint8
+
+const (
+	toolNever toolMatch = iota
+	toolAlways
+	toolByData
+)
+
+func (s *auditToolScope) typeMatch(eventType string) toolMatch {
+	if s == nil || s.types[eventType] {
+		return toolAlways
 	}
 	for _, prefix := range runtimeToolNamespaces[featureparity.CanonicalTool(s.tool)] {
-		if strings.HasPrefix(e.Type, prefix) {
-			return true
+		if strings.HasPrefix(eventType, prefix) {
+			return toolAlways
 		}
+	}
+	switch s.tool {
+	case string(featureparity.ToolCertificates):
+		if strings.HasPrefix(eventType, "identity.") || eventType == "approval.requested" ||
+			eventType == "approval.decision.recorded" || eventType == "approval.request.status_changed" {
+			return toolByData
+		}
+	case string(featureparity.ToolWorkloadsMachines):
+		if strings.HasPrefix(eventType, "certificate.") || strings.HasPrefix(eventType, "identity.") {
+			return toolByData
+		}
+	}
+	return toolNever
+}
+
+// observes reports whether observe learns anything from events of this type.
+func (s *auditToolScope) observes(eventType string) bool {
+	if s == nil {
+		return false
+	}
+	switch s.tool {
+	case string(featureparity.ToolCertificates):
+		return eventType == "identity.created" || eventType == "approval.requested"
+	case string(featureparity.ToolWorkloadsMachines):
+		return eventType == "identity.created" || eventType == "certificate.recorded"
+	}
+	return false
+}
+
+func (s *auditToolScope) matches(e events.Event) bool {
+	switch s.typeMatch(e.Type) {
+	case toolAlways:
+		return true
+	case toolNever:
+		return false
 	}
 	if s.tool == string(featureparity.ToolCertificates) {
 		return s.matchesCertificateLifecycle(e)
-	}
-	if s.tool != string(featureparity.ToolWorkloadsMachines) {
-		return false
-	}
-	if !strings.HasPrefix(e.Type, "certificate.") && !strings.HasPrefix(e.Type, "identity.") {
-		return false
 	}
 	var object auditObjectCoordinates
 	if json.Unmarshal(e.Data, &object) != nil {
@@ -209,11 +244,6 @@ func (s *auditToolScope) matchesCertificateLifecycle(e events.Event) bool {
 			return obj.Kind == "x509_certificate" && s.objects["identity:"+obj.ID]
 		}
 		return obj.IdentityID != "" && s.objects["identity:"+obj.IdentityID]
-	}
-	switch e.Type {
-	case "approval.requested", "approval.decision.recorded", "approval.request.status_changed":
-	default:
-		return false
 	}
 	var fact certificateApprovalCoordinates
 	if json.Unmarshal(e.Data, &fact) != nil {

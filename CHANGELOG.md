@@ -241,6 +241,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   signing in, and no longer only by a member record. A token made on the host then changes no
   provider permission, gives no approval, adds no member and makes no other token in that
   customer. Permissions that exist at the upgrade count as set by the customer.
+- **The change history, its exports and the deliveries to a collector no longer show sealed
+  values**, such as the sealed login of a database lease or the sealed private key that a
+  deployment carries to its connector. The field reads `sealed`. The chain hashes of a new export
+  therefore differ from an earlier export from the first such record on. Records that an audit
+  timestamp covered before the upgrade keep their form, so that the timestamp still verifies:
+  treat exports with such records as confidential.
 
 ### Certificates and renewals
 
@@ -1598,6 +1604,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A key file that needs its passphrase ranks below a plain one, and the page says why.
 - An audit export about a site also holds who was asked to take responsibility for it and what
   they answered, for its present and its former owners.
+- **The change history answers quickly, also when it is long.** A search for the newest changes,
+  by type or by time reads only what it shows: with 100,000 entries it took minutes and takes
+  milliseconds. A search by words, or about one certificate, still looks into every record. After
+  two seconds the console says that it is reading, and you can stop it.
+- After a start, the control plane reads the change history once in the background. It keeps about
+  130 bytes for each entry in memory, at most a quarter of its memory limit, and refuses a search
+  over a history that does not fit, with the reason.
 
 ### Assistant interface (MCP)
 

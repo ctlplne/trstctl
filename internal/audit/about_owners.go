@@ -24,20 +24,22 @@ func (s *Service) OwnersNamed(ctx context.Context, tenantID string, about *About
 	var owners []string
 	seen := map[string]bool{}
 	err := s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		head, err := s.log.LastSequence(readCtx)
+		known, err := s.remember(readCtx, tenantID)
 		if err != nil {
 			return err
 		}
-		return s.log.ReplayTenantThrough(readCtx, tenantID, 1, head, func(e events.Event) error {
-			if e.TenantID != tenantID || !ownerNamingTypes[e.Type] || !about.mentionedIn(newMentionText(e.Type, e.Data, nil)) {
-				return nil
+		if err := known.visit(readCtx, func(i int) bool { return ownerNamingTypes[known.typeOf(i)] }, func(e events.Event) {
+			if e.TenantID != tenantID || !about.mentionedIn(newMentionText(e.Type, e.Data, nil)) {
+				return
 			}
 			if owner := ownerNamed(e.Type, e.Data); owner != "" && !seen[owner] && len(owners) < maxAboutOwnerRecords {
 				seen[owner] = true
 				owners = append(owners, owner)
 			}
-			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		return known.view.Check(readCtx)
 	})
 	return owners, err
 }

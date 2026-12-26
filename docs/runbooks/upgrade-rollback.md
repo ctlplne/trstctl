@@ -43,6 +43,10 @@ pipelines on a test installation first.
   command shows what would change and ends with exit code 2.
 - **Requests with an unknown field are refused** (`400`, with the field's name). They were
   accepted, and the field had no effect.
+- **The change history and its exports no longer show sealed values.** Fields such as
+  `sealed_credential` read `sealed`. A script that reads them from an export gets that word.
+  The chain hashes of a new export differ from those of an earlier export from the first such
+  record on; records that an audit timestamp already covers keep their form.
 - **Secret rotation schedules run by themselves.** They used to wait for a call to `run-due`,
   so yours may contain some that never ran. List them (`trstctl-cli secrets
   rotation-schedules list`) and pause what must not run (`rotation-schedules pause <id>`), or
