@@ -42,6 +42,7 @@ func startWorkloadAPI(ctx context.Context, o agentOptions, conn *grpc.ClientConn
 			workloadIssueCount.Add(1)
 		},
 	)
+	workloadServer.Store(srv)
 	serveCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -129,6 +130,33 @@ func workloadAPICounters(inv map[string]int64) map[string]int64 {
 		out[enrollProxyUnhealthyKey] = int64(h.Unhealthy)
 	}
 	return out
+}
+
+// workloadServer is the Workload API this process serves, so that a heartbeat
+// can report the entries it has taken and apply the ones it is told.
+var workloadServer atomic.Pointer[workloadapi.Server]
+
+func workloadEntriesReport() *transport.WorkloadEntriesReport {
+	srv := workloadServer.Load()
+	if srv == nil {
+		return nil
+	}
+	return &transport.WorkloadEntriesReport{Applied: srv.AppliedEntries()}
+}
+
+// applyWorkloadEntries takes a new set of entries from the control plane and
+// reports whether there was one, so that the next heartbeat can confirm it at once.
+func applyWorkloadEntries(entries *transport.WorkloadEntries) bool {
+	srv := workloadServer.Load()
+	if srv == nil || entries == nil || entries.Digest == srv.AppliedEntries() {
+		return false
+	}
+	allowed := map[string]string{}
+	for _, entry := range entries.Entries {
+		allowed[entry.SPIFFEID] = entry.Digest
+	}
+	srv.ApplyEntries(entries.Digest, allowed)
+	return true
 }
 
 // workloadAPIEnabled records whether this agent is serving the socket.

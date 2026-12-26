@@ -170,6 +170,10 @@ func (s *Server) issueWorkloadSVID(
 // but an entry that exists and has not been scoped to this node, which reads as
 // "my registration is right there and the workload still cannot get an SVID".
 func workloadSVIDError(err error) error {
+	if errors.Is(err, spiffe.ErrHeld) {
+		return status.Error(codes.PermissionDenied,
+			"this identity was revoked and is held; a person has to release it (trstctl-cli workloads identities release)")
+	}
 	if errors.Is(err, spiffe.ErrNoIdentity) {
 		return status.Error(codes.PermissionDenied,
 			"no registration entry is both matched by these selectors and scoped to this node; "+

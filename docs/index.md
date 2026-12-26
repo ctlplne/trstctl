@@ -64,7 +64,8 @@ where that reader stands.
 Open [Respond to a compromise](journeys/respond-to-compromise.md). It starts with
 evidence preservation and blast-radius discovery, then replaces and revokes in an
 order designed to avoid turning containment into an outage. Keep the
-[incident-response runbook](runbooks/incident-response.md) open during the event.
+[incident-response runbook](runbooks/incident-response.md) and
+[what to do when an identity leaked](runbooks/leaked-identity.md) open during the event.
 
 ### I need assurance evidence
 

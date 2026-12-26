@@ -348,3 +348,28 @@ func (s *Store) WithBrokerAgent(ctx context.Context, tenantID, agentID string, f
 		}
 	}
 }
+
+// BrokerAgentLastIssued is when each agent ID, without letter case, last got an
+// identity.
+func (s *Store) BrokerAgentLastIssued(ctx context.Context, tenantID string) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT lower(broker_issuance->>'agent_id'), max(created_at) FROM certificates
+			WHERE tenant_id = $1 AND issuance_idempotency_key LIKE 'broker-issue:%' AND broker_issuance IS NOT NULL
+			GROUP BY 1`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var agent string
+			var at time.Time
+			if err := rows.Scan(&agent, &at); err != nil {
+				return err
+			}
+			out[agent] = at
+		}
+		return rows.Err()
+	})
+	return out, err
+}

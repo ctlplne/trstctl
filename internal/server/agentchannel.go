@@ -424,6 +424,8 @@ type agentService struct {
 	// FetchWorkloadSVID fails closed, which is the honest answer for a
 	// deployment that has not configured a trust domain.
 	issueWorkloadSVID func(ctx context.Context, tenantID, nodeID string, req *transport.FetchWorkloadSVIDRequest) (*transport.FetchWorkloadSVIDResponse, error)
+	// syncWorkloadEntries tells a host agent which identities it may still serve.
+	syncWorkloadEntries func(ctx context.Context, info mtls.PeerCertInfo, applied string) (*transport.WorkloadEntries, error)
 	// recordDryRun turns a relay's reported plan into a delivery receipt (epic
 	// D5). Nil means dry-run receipts are not recorded and the plan lives only
 	// in the event log.
@@ -1135,6 +1137,15 @@ func (a *agentService) heartbeatResponse(ctx context.Context, info mtls.PeerCert
 	}
 	if req.AgentTimeUnixMilli > 0 {
 		resp.ClockSkewWarning = a.clockPastWarning(req.AgentTimeUnixMilli - at.UnixMilli())
+	}
+	if req.WorkloadEntries != nil && a.syncWorkloadEntries != nil {
+		entries, err := a.syncWorkloadEntries(ctx, info, req.WorkloadEntries.Applied)
+		if err != nil {
+			// The agent keeps what it has and asks again at the next beat.
+			slog.WarnContext(ctx, "agent heartbeat: could not sync workload entries",
+				slog.String("tenant_id", info.TenantID), slog.String("agent", info.CommonName), slog.String("error", err.Error()))
+		}
+		resp.Workload = entries
 	}
 	// An operator changed the roles this agent's next certificate carries. Ask
 	// it to renew now rather than at its scheduled rotation; a failed lookup

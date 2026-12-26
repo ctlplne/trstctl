@@ -81,6 +81,9 @@ const agentCapabilitiesValue = AgentCapabilityHeartbeat + "," + AgentCapabilityR
 // client-certificate SPIFFE SAN (AN-1), so an agent cannot claim another tenant's
 // scope by setting a field.
 type HeartbeatRequest struct {
+	// WorkloadEntries is sent by an agent that serves the Workload API: the set
+	// of entries it has taken. Nil means it serves none, or predates the field.
+	WorkloadEntries *WorkloadEntriesReport `json:"workload_entries,omitempty"`
 	// AgentID is the agent's stable identifier (its certificate common name today).
 	AgentID string `json:"agent_id"`
 	// Version is the agent build version, recorded for fleet/compat visibility.
@@ -240,6 +243,27 @@ type HeartbeatResponse struct {
 	// ClockSkewWarning says the agent's clock reading is further from the
 	// control plane's than the configured warning threshold (A194).
 	ClockSkewWarning bool `json:"clock_skew_warning,omitempty"`
+	// Workload is the set of entries the agent may serve now, sent when it
+	// differs from the one the agent reported. The agent stops serving every
+	// identity that is not in it, or whose digest changed.
+	Workload *WorkloadEntries `json:"workload,omitempty"`
+}
+
+// WorkloadEntriesReport is what an agent says about the entries it has taken.
+type WorkloadEntriesReport struct {
+	Applied string `json:"applied,omitempty"`
+}
+
+// WorkloadEntries is the set of entries a host agent may serve.
+type WorkloadEntries struct {
+	Digest  string          `json:"digest"`
+	Entries []WorkloadEntry `json:"entries,omitempty"`
+}
+
+// WorkloadEntry is one identity and the digest of the terms it is served on.
+type WorkloadEntry struct {
+	SPIFFEID string `json:"spiffe_id"`
+	Digest   string `json:"digest"`
 }
 
 // RenewRequest carries the agent's rotation CSR (DER) for its own client

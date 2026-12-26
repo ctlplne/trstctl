@@ -542,6 +542,13 @@ import type {
   NHIExposureAttackPath,
   NHIPostureAutomation,
   NHIInventory,
+  BrokerAgent,
+  BrokerAgentList,
+  BrokerAgentRegistrationRequest,
+  BrokerAgentResult,
+  BrokerAgentWithdrawal,
+  BrokerAgentWithdrawalPreview,
+  WorkloadRevocationPlan,
   NHIInventoryItem,
   NHIOverPrivilegePosture,
   NHIPolicyCompliance,
@@ -1762,6 +1769,13 @@ export type {
   NHIExposureAttackPath,
   NHIPostureAutomation,
   NHIInventory,
+  BrokerAgent,
+  BrokerAgentList,
+  BrokerAgentRegistrationRequest,
+  BrokerAgentResult,
+  BrokerAgentWithdrawal,
+  BrokerAgentWithdrawalPreview,
+  WorkloadRevocationPlan,
   NHIInventoryItem,
   NHIOverPrivilegePosture,
   NHIPolicyCompliance,
@@ -3026,6 +3040,14 @@ export interface Api {
   retryNHIReviewRevocation(campaignId: string, itemId: string, input: NHIReviewRevocationRetryRequest, idempotencyKey?: string): Promise<NHIReviewCampaign>;
   apiTokens(options?: { limit?: number; cursor?: string; subject?: string; includeRevoked?: boolean }): Promise<APITokenList>;
   createAPIToken(input: APITokenCreateRequest, idempotencyKey?: string): Promise<APITokenCreateResponse>;
+  brokerAgents(cursor?: string): Promise<BrokerAgentList>;
+  registerBrokerAgent(agentID: string, input: BrokerAgentRegistrationRequest, idempotencyKey: string): Promise<BrokerAgentResult>;
+  releaseBrokerAgent(agentID: string, reason: string, idempotencyKey: string): Promise<BrokerAgentResult>;
+  previewBrokerAgentWithdrawal(agentID: string, requester?: string): Promise<BrokerAgentWithdrawalPreview>;
+  withdrawBrokerAgent(agentID: string, input: { reason: string; also_agent_ids?: string[] }, idempotencyKey: string): Promise<BrokerAgentWithdrawal>;
+  previewWorkloadRevocation(spiffeID: string): Promise<WorkloadRevocationPlan>;
+  revokeWorkloadIdentity(spiffeID: string, reason: string, idempotencyKey: string): Promise<WorkloadRevocationPlan>;
+  releaseWorkloadIdentity(spiffeID: string, reason: string, idempotencyKey: string): Promise<void>;
   revokeAPIToken(id: string): Promise<void>;
   erasePrivacySubject(input: PrivacySubjectErasureRequest): Promise<PrivacySubjectErasure>;
   previewPrivacySubjectErasure(input: PrivacySubjectErasureRequest): Promise<PrivacySubjectErasurePreview>;
@@ -4327,6 +4349,27 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   apiTokens: (options) => req<APITokenList>(`/api/v1/access/api-tokens${apiTokensQueryString(options)}`),
   updateOwnProfile: (input, idempotencyKey) => mutate<Member>("PUT", "/api/v1/access/profile", input, idempotencyKey),
   createAPIToken: (input, idempotencyKey) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/api-tokens", input, idempotencyKey),
+  brokerAgents: (cursor) => req<BrokerAgentList>(`/api/v1/broker/agents${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
+  registerBrokerAgent: (agentID, input, idempotencyKey) =>
+    mutate<BrokerAgentResult>("PUT", `/api/v1/broker/agents/${encodeURIComponent(agentID)}`, input, idempotencyKey),
+  releaseBrokerAgent: (agentID, reason, idempotencyKey) =>
+    mutate<BrokerAgentResult>("POST", `/api/v1/broker/agents/${encodeURIComponent(agentID)}/release`, { reason }, idempotencyKey),
+  previewBrokerAgentWithdrawal: (agentID, requester) =>
+    req<BrokerAgentWithdrawalPreview>(
+      `/api/v1/broker/agents/${encodeURIComponent(agentID)}/withdrawal${requester ? `?requester=${encodeURIComponent(requester)}` : ""}`,
+    ),
+  withdrawBrokerAgent: (agentID, input, idempotencyKey) =>
+    mutate<BrokerAgentWithdrawal>("POST", `/api/v1/broker/agents/${encodeURIComponent(agentID)}/withdraw`, input, idempotencyKey),
+  previewWorkloadRevocation: (spiffeID) =>
+    req<WorkloadRevocationPlan>("/api/v1/workloads/identities/revocation-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ spiffe_id: spiffeID }),
+    }),
+  revokeWorkloadIdentity: (spiffeID, reason, idempotencyKey) =>
+    mutate<WorkloadRevocationPlan>("POST", "/api/v1/workloads/identities/revoke", { spiffe_id: spiffeID, reason }, idempotencyKey),
+  releaseWorkloadIdentity: (spiffeID, reason, idempotencyKey) =>
+    mutate<void>("POST", "/api/v1/workloads/identities/release", { spiffe_id: spiffeID, reason }, idempotencyKey),
   revokeAPIToken: (id) => mutate<void>("DELETE", `/api/v1/access/api-tokens/${encodeURIComponent(id)}`),
   erasePrivacySubject: (input) => mutate<PrivacySubjectErasure>("POST", "/api/v1/privacy/subject-erasures", input),
   previewPrivacySubjectErasure: (input) => postRead<PrivacySubjectErasurePreview>("/api/v1/privacy/subject-erasures/preview", input),

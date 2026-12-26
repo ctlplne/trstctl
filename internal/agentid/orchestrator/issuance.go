@@ -236,7 +236,14 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 		RequestedTTL:        time.Duration(s.TTLSeconds) * time.Second,
 		PolicyAttrs:         map[string]any{"designated_class": s.DesignatedClass},
 	}
-	if err := w.driveChainBoundIssuance(ctx, tenantID, s, staged); err != nil {
+	// The ID's fence is the broker's: neither path can take the ID while the
+	// other is issuing under it.
+	if err := w.core.WithBrokerAgent(ctx, tenantID, s.AgentID, func(ctx context.Context) error {
+		if err := coreorch.RefuseTakenAgentID(ctx, w.core, tenantID, s.AgentID); err != nil {
+			return fmt.Errorf("agentid issuance worker: %w", err)
+		}
+		return w.driveChainBoundIssuance(ctx, tenantID, s, staged)
+	}); err != nil {
 		return err
 	}
 	return w.chaseLateRevocation(ctx, tenantID, s.AgentID, preBody)

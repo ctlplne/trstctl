@@ -340,7 +340,7 @@ func issueSVIDLeaf(t *testing.T, caDER []byte, caKey crypto.DigestSigner) ([]byt
 		return nil, err
 	}
 	t.Cleanup(leafKey.Destroy)
-	leaf, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, "spiffe://fixture.test/ns/default/sa/web", 24*time.Hour)
+	leaf, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, "spiffe://fixture.test/ns/default/sa/web", 24*time.Hour, crypto.RevocationPointers{})
 	if err != nil {
 		return nil, fmt.Errorf("SignSVID: %w", err)
 	}

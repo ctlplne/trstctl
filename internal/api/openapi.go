@@ -3295,6 +3295,10 @@ func componentSchemas() map[string]*Schema {
 		"metadata":      {Type: "object"},
 		"not_before":    timestamp(),
 		"not_after":     timestamp(),
+		"may":           {Type: "array", Items: str()},
+		"last_used":     str(),
+		"last_used_at":  timestamp(),
+		"ends_by":       str(),
 		"discovered_at": timestamp(),
 		"created_at":    timestamp(),
 	}, "id", "tenant_id", "kind", "source", "display_name", "status", "metadata", "created_at")
@@ -9814,6 +9818,26 @@ func componentSchemas() map[string]*Schema {
 		"CertificateHealthItem":      certificateHealthItem,
 		"CertificateHealthDashboard": certificateHealthDashboard,
 		"CertificateReport":          certificateReport,
+		"WorkloadCertificate": object(map[string]*Schema{
+			"serial": str(), "not_after": {Type: "string", Format: "date-time"}, "revoked": {Type: "boolean"},
+		}, "serial", "not_after", "revoked"),
+		"WorkloadIdentity": object(map[string]*Schema{
+			"spiffe_id": str(), "host": str(), "entry_present": {Type: "boolean"}, "selectors": {Type: "array", Items: str()},
+			"lifetime_seconds": {Type: "integer"}, "certificates": {Type: "array", Items: ref("WorkloadCertificate")},
+			"last_issued_at": {Type: "string", Format: "date-time"}, "held": {Type: "boolean"}, "held_by": str(),
+			"held_at": {Type: "string", Format: "date-time"}, "reason": str(),
+			"host_took_change_at": {Type: "string", Format: "date-time"}, "host_up_to_date": {Type: "boolean"},
+		}, "spiffe_id", "host", "entry_present", "certificates", "held", "host_up_to_date"),
+		"WorkloadIdentityList": object(map[string]*Schema{"items": {Type: "array", Items: ref("WorkloadIdentity")}}, "items"),
+		"WorkloadIdentityRevokeRequest": object(map[string]*Schema{
+			"spiffe_id": str(), "serial": str(), "reason": str(),
+		}, "spiffe_id"),
+		"WorkloadIdentityReleaseRequest": object(map[string]*Schema{"spiffe_id": str(), "reason": str()}, "spiffe_id", "reason"),
+		"WorkloadRevocationPlan": object(map[string]*Schema{
+			"spiffe_id": str(), "certificates": {Type: "array", Items: ref("WorkloadCertificate")},
+			"hosts": {Type: "array", Items: str()}, "held": {Type: "boolean"},
+			"last_expiry": {Type: "string", Format: "date-time"}, "consequences": {Type: "array", Items: str()},
+		}, "spiffe_id", "certificates", "hosts", "held", "last_expiry", "consequences"),
 		"RevocationNotices": object(map[string]*Schema{
 			"notices": {Type: "array", Items: str(), Description: "One sentence for each kind of CA whose certificates name no revocation address, with the setting that gives them one. Empty when every kind has one."},
 		}, "notices"),

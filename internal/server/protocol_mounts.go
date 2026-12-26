@@ -1252,6 +1252,10 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	if err != nil {
 		return nil, err
 	}
+	pointers, err := s.buildSPIFFERevocation(ctx, c, tenant, caSigner, caCertDER)
+	if err != nil {
+		return nil, err
+	}
 	jwtAlgorithm := spiffeJWTKeyAlgorithm(cfg)
 	jwtSigner, err := s.spiffeJWTSigner(ctx, c, jwtAlgorithm)
 	if err != nil {
@@ -1261,6 +1265,7 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	issuer := &spiffe.CAIssuer{
 		CACertDER: caCertDER,
 		CASigner:  caSigner, // tenant-specific signer-held root (AN-1/AN-4)
+		Status:    pointers,
 		JWTSigner: jwtSigner,
 		JWTKeyID:  projections.WorkloadJWTKeyID(1),
 	}
@@ -1278,6 +1283,10 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	// A default registration entry so the served socket is immediately usable: a
 	// local UDS caller (selector "unix") receives an SVID for the trust domain's
 	// default workload ID. Production registers per-workload entries.
+	x509TTL, err := config.ParseSPIFFEX509TTL(cfg.X509SVIDTTL, config.DefaultSPIFFEX509TTL)
+	if err != nil {
+		return nil, fmt.Errorf("server: protocols.spiffe.x509_svid_ttl: %w", err)
+	}
 	entries := []spiffe.RegistrationEntry{{
 		SPIFFEID:  "spiffe://" + td + "/workload",
 		Selectors: []string{"unix"},
@@ -1288,7 +1297,12 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	// other agent can obtain it and the control plane's own socket never
 	// serves it.
 	for _, e := range cfg.Entries {
+		ttl, err := config.ParseSPIFFEX509TTL(e.X509TTL, x509TTL)
+		if err != nil {
+			return nil, fmt.Errorf("server: protocols.spiffe.entries: %w", err)
+		}
 		entries = append(entries, spiffe.RegistrationEntry{
+			X509TTL:  ttl,
 			SPIFFEID: e.SPIFFEID, Selectors: append([]string(nil), e.Selectors...),
 			ParentID: mtls.AgentSPIFFEID(tenant, e.Agent),
 		})
@@ -1299,7 +1313,14 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		TenantServiceWork: s.store.BeginTenantService,
 		// AN-2: SVID issuance is audited into the event log (the source of truth),
 		// the same adapter the rest of the spine uses.
-		Audit: audit.NewAuditor(s.log),
+		Audit:          audit.NewAuditor(s.log),
+		DefaultX509TTL: x509TTL,
+		Admit: func(ctx context.Context, spiffeID, nodeID string) error {
+			return s.admitWorkloadIdentity(ctx, tenant, spiffeID, nodeID)
+		},
+		Record: func(ctx context.Context, entry spiffe.RegistrationEntry, nodeID string, certDER []byte) error {
+			return s.recordWorkloadIdentity(ctx, tenant, entry, nodeID, certDER)
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -1344,6 +1365,7 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		tenantID:               tenant,
 		registrationEntryCount: len(entries),
 		hostEntries:            slices.Clone(cfg.Entries),
+		entries:                entries,
 		issued:                 newSPIFFEIssuanceLedger(spiffeEntryIDs(cfg.Entries)),
 		bulkheadReady:          pool != nil,
 		localWorkloadsServed:   cfg.ServeLocalWorkloads,

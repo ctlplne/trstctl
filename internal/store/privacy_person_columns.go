@@ -154,6 +154,7 @@ var privacyPersonNameColumns = []string{
 	"tenant_single_operator.set_by",
 	"ticket_intake_schedules.configured_by",
 	"windows_local_account_scans.queued_by",
+	"workload_identities.updated_by",
 }
 
 // privacyFreeTextColumns hold text that somebody wrote.
@@ -222,6 +223,7 @@ var privacyFreeTextColumns = []string{
 	"switching_waves.rollback_reason",
 	"tenant_control_plane_keygen.reason",
 	"workload_attester_trust_sources.revoked_reason",
+	"workload_identities.reason",
 }
 
 // privacyReviewedColumns look like a person by their name and are not in the registry.

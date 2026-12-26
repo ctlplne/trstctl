@@ -3,14 +3,18 @@
 package projections
 
 import (
+	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // EventTokenExchanged records one OAuth token exchange (RFC 8693, M4): which
 // login method verified the subject token, the workload it named, and the
-// JWT-SVID issued for it. Audit evidence only; no read model.
+// JWT-SVID issued for it. The read model keeps when each job last exchanged.
 const EventTokenExchanged = "token.exchanged"
 
 // TokenExchanged is the payload of token.exchanged. SubjectTokenDigest is a
@@ -38,11 +42,21 @@ func init() {
 	knownSchemaVersions[EventTokenExchanged] = map[int]bool{1: true}
 }
 
-// applyTokenExchangedTx accepts the audit-only event.
-func applyTokenExchangedTx(e events.Event) (bool, error) {
+// applyTokenExchangedTx records that the job used its identity now. The event
+// itself stays the audit evidence.
+func (p *Projector) applyTokenExchangedTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
 	if e.Type != EventTokenExchanged {
 		return false, nil
 	}
 	var pl TokenExchanged
-	return true, decode(e, &pl)
+	if err := decode(e, &pl); err != nil {
+		return true, err
+	}
+	if pl.SPIFFEID == "" || pl.Principal == "" {
+		return true, nil
+	}
+	return true, p.store.ApplyCredentialUseTx(ctx, tx, store.CredentialUse{
+		TenantID: e.TenantID, Kind: store.CredentialUsageTokenExchange, CredentialID: pl.SPIFFEID, Principal: pl.Principal,
+		SourceKind: store.CredentialUsageSourceAttestation, Source: pl.Principal, UsedAt: e.Time,
+	}, e.Sequence)
 }

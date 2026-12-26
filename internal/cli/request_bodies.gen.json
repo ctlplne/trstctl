@@ -11075,6 +11075,57 @@
    }
   ]
  },
+ "POST /api/v1/workloads/identities/release": {
+  "schema": "WorkloadIdentityReleaseRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "spiffe_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/workloads/identities/revocation-preview": {
+  "schema": "WorkloadIdentityRevokeRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "serial",
+    "type": "string"
+   },
+   {
+    "name": "spiffe_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/workloads/identities/revoke": {
+  "schema": "WorkloadIdentityRevokeRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "serial",
+    "type": "string"
+   },
+   {
+    "name": "spiffe_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/workloads/jwt-keys/rotate": {
   "schema": "WorkloadJWTKeyRotateRequest",
   "fields": [

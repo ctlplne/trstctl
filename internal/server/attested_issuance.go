@@ -60,6 +60,8 @@ type AttestedIssuanceConfig struct {
 }
 
 type attestedIssuerService struct {
+	// The platform CA's revocation addresses go on every certificate.
+	leafProfile crypto.LeafProfile
 	trustDomain string
 	defaultTTL  time.Duration
 	maxTTL      time.Duration
@@ -76,6 +78,8 @@ type attestedIssuerService struct {
 }
 
 type attestedIssuerDeps struct {
+	// The platform CA's revocation addresses go on every certificate.
+	LeafProfile crypto.LeafProfile
 	Config      AttestedIssuanceConfig
 	Store       *store.Store
 	Log         *events.Log
@@ -124,6 +128,7 @@ func newAttestedIssuerService(d attestedIssuerDeps) (*attestedIssuerService, err
 		d.Audit = auditsink.Nop{}
 	}
 	return &attestedIssuerService{
+		leafProfile: d.LeafProfile,
 		trustDomain: strings.TrimSpace(cfg.TrustDomain),
 		defaultTTL:  cfg.DefaultTTL,
 		maxTTL:      cfg.MaxTTL,

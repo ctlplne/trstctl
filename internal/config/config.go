@@ -1466,6 +1466,9 @@ type SPIFFEProtocol struct {
 	// is where workload identity is delivered. The retention release is over;
 	// this switch is the last, explicit, audited escape hatch.
 	ServeLocalWorkloads bool `json:"serve_local_workloads,omitempty"`
+	// X509SVIDTTL is how long a Workload API X.509 identity lasts, from 5m to
+	// 24h. The default is 1h. A shorter time ends a leaked identity sooner.
+	X509SVIDTTL string `json:"x509_svid_ttl,omitempty"`
 	// OIDCIssuerURL (N5) is the public https base URL at which this control
 	// plane publishes an OpenID issuer per tenant, <base>/oidc/<tenant-id>, so
 	// a cloud (AWS AssumeRoleWithWebIdentity, Google STS, Azure federated
@@ -1531,6 +1534,28 @@ type SPIFFEEntry struct {
 	Selectors []string `json:"selectors"`
 	// Agent is the name the host agent enrolled with.
 	Agent string `json:"agent"`
+	// X509TTL is how long this workload's X.509 identity lasts, from 5m to 24h.
+	// Empty takes protocols.spiffe.x509_svid_ttl.
+	X509TTL string `json:"x509_svid_ttl,omitempty"`
+}
+
+// The range of a Workload API X.509 identity's lifetime, and its default.
+const (
+	MinSPIFFEX509TTL     = 5 * time.Minute
+	MaxSPIFFEX509TTL     = 24 * time.Hour
+	DefaultSPIFFEX509TTL = time.Hour
+)
+
+// ParseSPIFFEX509TTL reads an X.509 identity lifetime. Empty gives fallback.
+func ParseSPIFFEX509TTL(value string, fallback time.Duration) (time.Duration, error) {
+	if strings.TrimSpace(value) == "" {
+		return fallback, nil
+	}
+	ttl, err := time.ParseDuration(strings.TrimSpace(value))
+	if err != nil || ttl < MinSPIFFEX509TTL || ttl > MaxSPIFFEX509TTL {
+		return 0, fmt.Errorf("%q must be a duration from 5m to 24h, such as 15m or 1h", value)
+	}
+	return ttl, nil
 }
 
 // spiffeEntryAgentName is an enrolled agent's name as it appears in its
@@ -1539,13 +1564,16 @@ var spiffeEntryAgentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}
 
 // validateSPIFFEEntries checks protocols.spiffe.entries (B8-D1).
 func validateSPIFFEEntries(p SPIFFEProtocol) []error {
+	var errs []error
+	if _, err := ParseSPIFFEX509TTL(p.X509SVIDTTL, DefaultSPIFFEX509TTL); err != nil {
+		errs = append(errs, fmt.Errorf("protocols.spiffe.x509_svid_ttl: %w", err))
+	}
 	if len(p.Entries) == 0 {
-		return nil
+		return errs
 	}
 	if !p.Enabled {
-		return []error{errors.New("protocols.spiffe.entries needs protocols.spiffe.enabled: the entries are served by its trust domain")}
+		return append(errs, errors.New("protocols.spiffe.entries needs protocols.spiffe.enabled: the entries are served by its trust domain"))
 	}
-	var errs []error
 	seen := map[string]bool{}
 	for i, e := range p.Entries {
 		where := fmt.Sprintf("protocols.spiffe.entries[%d]", i)
@@ -1580,6 +1608,9 @@ func validateSPIFFEEntries(p SPIFFEProtocol) []error {
 		}
 		if !spiffeEntryAgentName.MatchString(e.Agent) {
 			errs = append(errs, fmt.Errorf("%s.agent %q must be the name a host agent enrolled with", where, e.Agent))
+		}
+		if _, err := ParseSPIFFEX509TTL(e.X509TTL, DefaultSPIFFEX509TTL); err != nil {
+			errs = append(errs, fmt.Errorf("%s.x509_svid_ttl: %w", where, err))
 		}
 		key := e.SPIFFEID + "\x00" + e.Agent
 		if seen[key] {
@@ -5110,6 +5141,7 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	setString(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_JWT_KEY_ALGORITHM", &p.SPIFFE.JWTKeyAlgorithm)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_HYBRID_SVIDS_ENABLED", &p.SPIFFE.HybridSVIDs)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_SERVE_LOCAL_WORKLOADS", &p.SPIFFE.ServeLocalWorkloads)
+	setString(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_X509_SVID_TTL", &p.SPIFFE.X509SVIDTTL)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SSH_ENABLED", &p.SSH.Enabled)
 	setString(getenv, "TRSTCTL_PROTOCOLS_SSH_TENANT_ID", &p.SSH.TenantID)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS", &p.SSHUserPrincipals)

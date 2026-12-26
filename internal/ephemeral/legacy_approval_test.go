@@ -42,7 +42,7 @@ func TestRetainedLegacyApprovalPreservesExactCommand(t *testing.T) {
 			if _, err := crypto.ParseSPIFFEID(uri); err == nil {
 				t.Fatal("legacy fixture unexpectedly passes strict SPIFFE parsing")
 			}
-			if _, err := crypto.SignSVID(ca, caKey, leafKey.Public().DER, uri, time.Minute); err == nil {
+			if _, err := crypto.SignSVID(ca, caKey, leafKey.Public().DER, uri, time.Minute, crypto.RevocationPointers{}); err == nil {
 				t.Fatal("new automatic issuance accepted a legacy spelling")
 			}
 			csr, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{URIs: []string{uri}}, leafKey)

@@ -952,7 +952,7 @@ describe("auth + dashboards", () => {
     renderAt("/");
     const dash = await screen.findByRole("region", { name: "Home" });
 
-    expect(await within(dash).findByText("1 managed identity tracked")).toBeInTheDocument();
+    expect(await within(dash).findByText("13 non-human identities tracked")).toBeInTheDocument();
     expect(within(dash).getByText("13 indexed records:")).toBeInTheDocument();
     // Each number opens the list of what it counts.
     const counts: [string, string][] = [

@@ -1500,8 +1500,14 @@ public final class OpenApiSchemas {
       "WorkloadAttesterTrustSourceRotated",
       "WorkloadAttesterTrustSourceTestRequest",
       "WorkloadAttesterTrustSourceTestResult",
+      "WorkloadCertificate",
+      "WorkloadIdentity",
+      "WorkloadIdentityList",
+      "WorkloadIdentityReleaseRequest",
+      "WorkloadIdentityRevokeRequest",
       "WorkloadJWTKey",
       "WorkloadJWTKeyRotateRequest",
-      "WorkloadJWTKeys"
+      "WorkloadJWTKeys",
+      "WorkloadRevocationPlan"
   );
 }

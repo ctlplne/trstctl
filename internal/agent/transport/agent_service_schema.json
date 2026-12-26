@@ -399,6 +399,11 @@
     "HeartbeatRequest": {
       "fields": [
         {
+          "go_type": "*transport.WorkloadEntriesReport",
+          "name": "workload_entries",
+          "presence": "optional"
+        },
+        {
           "go_type": "string",
           "name": "agent_id",
           "presence": "required"
@@ -480,6 +485,11 @@
         {
           "go_type": "bool",
           "name": "clock_skew_warning",
+          "presence": "optional"
+        },
+        {
+          "go_type": "*transport.WorkloadEntries",
+          "name": "workload",
           "presence": "optional"
         }
       ]

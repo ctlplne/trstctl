@@ -458,8 +458,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// Listing the ServiceNow and Jira tickets and closing one make 936, trying the
 	// retirement of a rotation again 937, and checking an external CA 938. Five for the
 	// agents of the broker and testing a trust source make 944.
-	if len(out) != 944 {
-		t.Fatalf("OpenAPI operationIds = %d, want 944", len(out))
+	// The four Workload API identity routes make 948.
+	if len(out) != 948 {
+		t.Fatalf("OpenAPI operationIds = %d, want 948", len(out))
 	}
 	return out
 }

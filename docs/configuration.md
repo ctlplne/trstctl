@@ -6717,6 +6717,72 @@ deployments require revocation publication. Managed CAs use the separate
 `ca.hierarchy_revocation_base_url` setting. Upstream issuers control their own
 extensions.
 
+### Check revocation with standard software
+
+A certificate that names a CRL address can be checked by any standard verifier.
+Fetch the list and the CA certificate, then point the verifier at them. Attested
+certificates, agent identities and ephemeral certificates come from the built-in
+CA. Workload API certificates come from the Workload API CA of the tenant, whose
+list is at another address. Each certificate names its own, so read it from the
+certificate:
+
+```sh
+openssl x509 -in leaf.pem -noout -ext crlDistributionPoints,authorityInfoAccess
+curl -fsS -o ca.crl.der http://pki.example.test/crl/$TENANT.crl          # built-in CA
+curl -fsS -o ca.crl.der http://pki.example.test/crl/$TENANT/spiffe.crl   # Workload API CA
+openssl crl -inform DER -in ca.crl.der -out ca.crl.pem
+```
+
+`ca.pem` is the CA certificate that signed the leaf. Refresh `ca.crl.pem` from a
+scheduled job and reload the server: a server that keeps an old file accepts what
+was revoked since, and most refuse everything once the list is past its next
+update time.
+
+OpenSSL:
+
+```sh
+openssl verify -CAfile ca.pem -CRLfile ca.crl.pem -crl_check leaf.pem
+```
+
+NGINX, for client certificates:
+
+```nginx
+ssl_client_certificate /etc/pki/ca.pem;
+ssl_crl                /etc/pki/ca.crl.pem;
+ssl_verify_client      on;
+```
+
+Apache HTTP Server:
+
+```apache
+SSLCACertificateFile   /etc/pki/ca.pem
+SSLCARevocationFile    /etc/pki/ca.crl.pem
+SSLCARevocationCheck   leaf
+SSLVerifyClient        require
+```
+
+HAProxy:
+
+```haproxy
+bind :443 ssl crt /etc/pki/server.pem ca-file /etc/pki/ca.pem crl-file /etc/pki/ca.crl.pem verify required
+```
+
+**Certificates issued before you set a publication address** name none, and no
+later setting changes a signed certificate. For the built-in CA, a standard
+verifier then refuses them against its list with `different CRL scope`, good and
+revoked alike. After you set the address, replace them: issue new certificates and
+revoke the old ones. Short-lived certificates also end by themselves. Until then,
+ask the status responder directly:
+
+```sh
+openssl ocsp -issuer ca.pem -cert leaf.pem -url http://pki.example.test/ocsp/$TENANT -CAfile ca.pem
+```
+
+A Workload API certificate issued before the address was set is checked by the
+list of its CA as shown above. Certificates of chain-bound agent delegation are
+signed inside the signer by an agent CA that publishes no list: a receiving
+service asks for their status instead (see the agent delegation guide).
+
 ## Served AI surface and model adapter
 
 The AI/RCA/MCP surface is off by default. MCP investigation tools are read-only when
@@ -6867,6 +6933,7 @@ or deactivated work releases its pending share while its event history remains.
 | `TRSTCTL_PROTOCOLS_SPIFFE_OIDC_ISSUER_URL` | — | Public https base URL (no trailing slash, query or user) at which the token-exchange tenant's OpenID issuer is published as `<base>/oidc/<tenant-id>`, so clouds can trust exchanged workload tokens (N5). Empty publishes no issuer. |
 | `TRSTCTL_PROTOCOLS_SPIFFE_JWT_KEY_ALGORITHM` | `ES256` | Algorithm of the JWT-SVID and exchanged-token signing keys the signer creates: `ES256` (ECDSA P-256) or `RS256` (RSA-2048) for a relying party that accepts only RS256 (OD-6). Applies to keys created from then on (the first key and each rotation's); a key already in the signer keeps its algorithm. |
 | `TRSTCTL_PROTOCOLS_SPIFFE_SERVE_LOCAL_WORKLOADS` | `false` | Keep the control plane's own Workload API socket issuing SVIDs to workloads on the control-plane machine (`protocols.spiffe.serve_local_workloads`). Off, the socket serves trust bundles and JWT validation only and refuses `FetchX509SVID`/`FetchJWTSVID`, naming the host agent's `--workload-api-socket`; every refusal and, when on, every issuance is recorded as `spiffe.workload_api.local_socket_used`. The eval profile turns it on. |
+| `TRSTCTL_PROTOCOLS_SPIFFE_X509_SVID_TTL` | `1h` | Lifetime of a Workload API X.509 identity, from `5m` to `24h` (`protocols.spiffe.x509_svid_ttl`; an entry can set its own). |
 | `TRSTCTL_PROTOCOLS_SSH_ENABLED` / `…_TENANT_ID` | `false` / — | Serve the SSH CA JSON endpoints and KRL for the named tenant. |
 
 Before restarting a host that serves CMP, run `trstctl --check-config` as the
@@ -6916,7 +6983,17 @@ The control plane scopes each entry to that agent's own certificate identity,
 so no other agent can obtain it and the control plane's own socket never serves it.
 An entry outside the trust domain, in the reserved `/_trstctl` namespace, with no
 selectors or no agent, or repeated for the same agent is refused at start. Entries are
-read at start, so a change takes a restart.
+read at start, so a change takes a restart. A host agent learns the change at its next
+heartbeat after that restart: it stops serving an identity whose entry is gone, closes
+the streams that carry it and forgets the key, and renews one whose entry changed.
+`trstctl-cli workloads identities list` shows for each host when it took the change.
+To switch an identity off without a restart, revoke it; it stays off until a release
+(see [What to do when an identity leaked](runbooks/leaked-identity.md#workload-api-identity)).
+
+An X.509 identity lasts one hour. Set `protocols.spiffe.x509_svid_ttl`
+(`TRSTCTL_PROTOCOLS_SPIFFE_X509_SVID_TTL`) from `5m` to `24h`, or `x509_svid_ttl`
+on one entry. A workload renews at half of the lifetime. A shorter time ends a
+leaked copy sooner for receivers that do not check revocation, and asks more often.
 
 ## Agent mTLS channel
 

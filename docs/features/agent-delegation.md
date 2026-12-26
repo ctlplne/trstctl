@@ -231,8 +231,8 @@ Content-Type: application/json
   "agent_id": "agent:payments-reconciler",
   "trust_anchor_ref": "root-key-1",
   "designated_class": "agent-worker",
-  "chain": "<base64 encoded preconditions body>",
-  "agent_stack_repr": "<base64 encoded agent-stack JSON representation>",
+  "chain": "<see The request formats below>",
+  "agent_stack_repr": "<see The request formats below>",
   "attestation": "<base64 encoded evidence>",
   "attestation_method": "tpm",
   "scopes": ["read:invoices"],
@@ -337,6 +337,223 @@ exact issuance request. The isolated signer verifies the authorization using
 its operator-installed public verdict key and durably spends its nonce before
 minting. A direct signer peer without that proof receives a signed refusal.
 If the projection or proof custody is unavailable, issuance fails closed.
+
+## A complete example, from the first key to the receiving service
+
+`trstctl-cli agent-delegation build` signs the chain and writes the body of
+`agent-delegation issue`. It runs offline. Here the person `maria` delegates to a
+planner agent, and the planner delegates a smaller part to a reconciler agent.
+
+### 1. Make the keys
+
+Each delegator has an ECDSA P-256 key. In production the root key lives where the
+person's approval does, and each agent makes and keeps its own.
+
+<!-- delegation-example: keys -->
+```sh
+for who in maria planner reconciler; do
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$who.key.pem"
+  openssl pkey -in "$who.key.pem" -pubout -out "$who.pub.pem"
+done
+printf 'You reconcile payments. Use only the tools you are given.\n' > system-prompt.txt
+```
+
+Register `maria.pub.pem` as the root anchor `maria-key` as shown under
+[Use it](#use-it): first on the signer, then through the API.
+
+### 2. Describe the chain
+
+Save this as `delegation.json` and put your tenant ID in `tenant_id`. File names
+are relative to this file.
+
+<!-- delegation-example: spec -->
+```json
+{
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "trust_anchor_ref": "maria-key",
+  "designated_class": "agent-worker",
+  "hops": [
+    {
+      "delegator_id": "user:maria",
+      "delegator_key_id": "maria-key",
+      "delegator_public_key_file": "maria.pub.pem",
+      "delegator_private_key_file": "maria.key.pem",
+      "delegate_id": "agent:planner",
+      "delegate_public_key_file": "planner.pub.pem",
+      "lifetime": "40m",
+      "authority": {
+        "scopes": ["read"],
+        "tools": ["search"],
+        "authority_classes": ["agent-worker"],
+        "resources": [{"kind": "path", "value": "/data"}],
+        "spend": {"amount": 100, "currency": "usd"},
+        "rate": {"limit": 100, "per": "minute"},
+        "depth": 2
+      }
+    },
+    {
+      "delegator_id": "agent:planner",
+      "delegator_key_id": "planner-key",
+      "delegator_public_key_file": "planner.pub.pem",
+      "delegator_private_key_file": "planner.key.pem",
+      "delegate_id": "agent:reconciler",
+      "delegate_public_key_file": "reconciler.pub.pem",
+      "lifetime": "30m",
+      "authority": {
+        "scopes": ["read"],
+        "tools": ["search"],
+        "authority_classes": ["agent-worker"],
+        "resources": [{"kind": "path", "value": "/data"}],
+        "spend": {"amount": 50, "currency": "usd"},
+        "rate": {"limit": 50, "per": "minute"},
+        "depth": 1
+      }
+    }
+  ],
+  "agent_private_key_file": "reconciler.key.pem",
+  "agent_stack": {
+    "system_prompt_file": "system-prompt.txt",
+    "tools": ["search"],
+    "model": {"form": 2, "provider_model_id": "example/model-1", "model_version": "2026-01-01"}
+  },
+  "scopes": ["read"],
+  "ttl_seconds": 1200
+}
+```
+
+A hop may give less than its parent gave, never more. `lifetime` sets the window
+of one hop from now.
+
+### 3. Build and submit
+
+<!-- delegation-example: build -->
+```sh
+trstctl-cli agent-delegation build -f delegation.json --out issuance.json
+```
+
+Submit within ten minutes, because the reconciler's proof of its key expires:
+
+```sh
+trstctl-cli --idempotency-key reconcile-1 agent-delegation issue -f issuance.json
+trstctl-cli agent-delegation issuance get --issuance_id '<issuance_id>'
+trstctl-cli agent-delegation credential get --credential_id '<credential_id>'
+```
+
+### 4. Check at the receiving service
+
+The service pins the tenant's issuing CA
+(`trstctl-cli agent-delegation issuing-ca get`), verifies the credential and asks
+for its status; [Relying services](#relying-services) lists each check.
+
+```sh
+trstctl-cli agent-delegation credential status --credential_id '<credential_id>'
+```
+
+Only `active` is honored.
+
+### 5. Revoke the first link
+
+```sh
+echo '{"subject":"user:maria","reason":"compromise"}' > revocation.json
+trstctl-cli --idempotency-key revoke-maria-1 --force agent-delegation revoke -f revocation.json
+```
+
+Everything that follows from a chain through `user:maria` ends: the status of the
+reconciler's credential turns to `revoked`, and a new issuance along the same
+chain is refused.
+
+### Keys in a KMS or HSM
+
+Give a hop `signature_file` instead of `delegator_private_key_file`, and a fixed
+window in `authority.validity` (`not_before` and `not_after`, Unix seconds)
+instead of `lifetime`. The first run writes `<signature_file>.tosign`. Sign those
+bytes with ECDSA P-256 and SHA-256, save the DER signature as `<signature_file>`,
+and run the command again; it verifies the signature before it uses it. For
+example, `openssl dgst -sha256 -sign key.pem -out hop1.sig hop1.sig.tosign`, or
+the `sign` operation of your KMS or PKCS#11 tool with its ASN.1 (DER) output.
+The agent's own proof takes a key file (`agent_private_key_file`); leave
+`delegate_public_key_file` out of the last hop when the agent's key cannot be in
+a file.
+
+## The request formats
+
+`agent-delegation build` writes these. Write them yourself only if you build
+your own client. Byte fields in JSON are standard base64.
+
+**`chain`** is base64 of this JSON:
+
+| Field | Meaning |
+| --- | --- |
+| `chain` | The hops, root first. Each is `{"record": {...}, "delegator_public_der": "<PKIX>"}`. |
+| `designated_class` | The authority class the last record grants and the credential claims. |
+| `declared_tools` | Every tool in the agent's stack; the last record must grant each. |
+| `head_key_proof` | base64 JSON `{"public_key","issued_at","nonce","signature"}`; needed when the last record commits to a key. |
+| `envelope` | Optional signed task envelope. |
+
+A `record` has `tenant_id`, `delegator_id`, `delegator_key` (`id`,
+`algorithm`, such as `ECDSA-P256`), `delegate_id`, `delegate_key_thumbprint` (SHA-256 of the
+delegate's PKIX public key), `authority`, `depth_remaining`, `validity`
+(`not_before`, `not_after`), `root_anchor` on the first or `parent_digest` on the
+others, optional `task_digest`, and `signature`.
+
+**What is signed.** The signature is ECDSA with SHA-256 (DER) over the record's
+canonical bytes, and `parent_digest` is the SHA-256 of the parent's canonical
+bytes. In the notation below, `str(x)` is the length of `x` as 8 bytes, big
+endian, then `x`; `u64` and `i64` are 8 bytes big endian; a name such as
+`"scopes"` is written with `str`. The record is:
+
+```text
+"agid/delegation/record/v1"            (no length prefix)
+str(lower(trim(tenant_id))) str(delegator_id) str(delegator_key.id)
+str(delegator_key.algorithm) str(delegate_id)
+"delegate_key_thumbprint" str(thumbprint)
+"authority" u64(length of A) A
+"depth_remaining" u64  "validity" i64(not_before) i64(not_after)
+"linkage" then str("root"), or str("parent") str(parent_digest)
+"task_digest" str(task_digest)
+```
+
+`A`, the authority, is below. Scopes, tools, classes and authority classes are
+trimmed, lower-cased, sorted and without repeats; resources are sorted by kind
+and value.
+
+```text
+"agid/authority/v1"                    (no length prefix)
+"scopes" u64(n) str...   "tools" u64(n) str...
+"resources" u64(n) then str(kind) str(value) for each
+"classes" u64(n) str...
+"authority_classes" u64(n) str...      (left out when empty)
+"spend" str(currency) u64(amount)      "rate" str(per) u64(limit)
+"depth" u64   "validity" i64(not_before) i64(not_after)
+```
+
+The head key proof signs the JSON object with these members in this order and no
+spaces: `domain` (`trstctl.agentid.head-key-proof.v1`), `tenant_id`,
+`head_digest`, `subject_repr_sha256` (SHA-256 of the `agent_stack_repr` bytes),
+`issued_at`, `nonce` (32 random bytes).
+
+**`agent_stack_repr`** is base64 of this JSON:
+
+```json
+{
+  "system_prompt_digest": "<base64>",
+  "tool_manifest_digest": "<base64>",
+  "model": {"form": 2, "provider_model_id": "example/model-1", "model_version": "2026-01-01"},
+  "orchestrator": "optional",
+  "runtime": "optional"
+}
+```
+
+`model.form` is `1` with `weights_digest`, or `2` with `provider_model_id` and
+`model_version`. `system_prompt_digest` is SHA-256 of
+`"agid/agentstack/system-prompt/v1"` followed by `str(prompt bytes)`.
+`tool_manifest_digest` is SHA-256 of `"agid/agentstack/tool-manifest/v1"`,
+`u64(n)` and `str(tool)` for each declared tool, trimmed, lower-cased, sorted and
+without repeats.
+
+An agent ID that the agent broker holds for a workload cannot get a chain-bound
+credential: an ID belongs to one workload. Use another ID, or release it
+(`trstctl-cli broker agents release`).
 
 ## Relying services
 

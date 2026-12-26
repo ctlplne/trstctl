@@ -31,6 +31,9 @@ import (
 // entry: the Workload API issues nothing rather than guessing (fail-closed).
 var ErrNoIdentity = errors.New("spiffe: no registered identity for caller selectors")
 
+// ErrHeld is the answer for an identity that was revoked and not yet released.
+var ErrHeld = fmt.Errorf("%w: the identity was revoked and is held until a person releases it", ErrNoIdentity)
+
 // ErrAuditUnavailable means a signed SVID was withheld because its issuance
 // event could not be appended. Callers may retry; public APIs must not expose
 // the underlying event-log error.
@@ -52,6 +55,8 @@ type Issuer interface {
 type CAIssuer struct {
 	CACertDER []byte
 	CASigner  crypto.DigestSigner
+	// Status is where the certificates say their revocation list is published.
+	Status    crypto.RevocationPointers
 	JWTSigner crypto.DigestSigner
 	JWTKeyID  string
 	// JWTKeys, when set, replaces JWTSigner and JWTKeyID with a rotating set
@@ -84,7 +89,7 @@ func (c *CAIssuer) jwtSigningKey(ctx context.Context) (JWTKey, error) {
 
 // SignX509SVID implements Issuer.
 func (c *CAIssuer) SignX509SVID(_ context.Context, spiffeID string, pubDER []byte, ttl time.Duration) ([]byte, error) {
-	return crypto.SignSVID(c.CACertDER, c.CASigner, pubDER, spiffeID, ttl)
+	return crypto.SignSVID(c.CACertDER, c.CASigner, pubDER, spiffeID, ttl, c.Status)
 }
 
 // SignJWTSVID implements Issuer.
@@ -213,6 +218,13 @@ type Config struct {
 	Pool           *bulkhead.Pool    // AN-7; nil runs inline
 	Audit          auditsink.Auditor // AN-2; nil = no-op
 	Graph          *graph.Graph      // F21; nil = not mapped
+	// Admit decides before every signature whether an identity may still be
+	// issued through a node ("" is the control plane's socket). ErrHeld leaves
+	// the identity out of the answer. nil admits all.
+	Admit func(ctx context.Context, spiffeID, nodeID string) error
+	// Record puts an issued X.509 identity on record before it is handed out, with
+	// the issuance event that Audit gets otherwise.
+	Record func(ctx context.Context, entry RegistrationEntry, nodeID string, certDER []byte) error
 }
 
 // Server is the SPIFFE Workload API.
@@ -277,9 +289,9 @@ func (s *Server) fetchX509(ctx context.Context, parentID string, pubDER []byte, 
 			return err
 		}
 		defer release()
-		entries := s.matchedForParent(selectors, parentID)
-		if len(entries) == 0 {
-			return ErrNoIdentity
+		entries, err := s.admitted(ctx, s.matchedForParent(selectors, parentID), parentID)
+		if err != nil {
+			return err
 		}
 		bundle, err := s.cfg.Issuer.X509Bundle(ctx)
 		if err != nil {
@@ -298,7 +310,7 @@ func (s *Server) fetchX509(ctx context.Context, parentID string, pubDER []byte, 
 			if err != nil {
 				return err
 			}
-			if err := s.recordIssued(ctx, "x509", e.SPIFFEID); err != nil {
+			if err := s.recordX509(ctx, e, parentID, certDER); err != nil {
 				return err
 			}
 			out = append(out, X509SVID{SPIFFEID: e.SPIFFEID, CertChain: [][]byte{certDER}, Bundle: bundle, ExpiresAt: notAfter})
@@ -359,9 +371,9 @@ func (s *Server) fetchJWT(ctx context.Context, parentID string, audience, select
 			return err
 		}
 		defer release()
-		entries := s.matchedForParent(selectors, parentID)
-		if len(entries) == 0 {
-			return ErrNoIdentity
+		entries, err := s.admitted(ctx, s.matchedForParent(selectors, parentID), parentID)
+		if err != nil {
+			return err
 		}
 		for _, e := range entries {
 			ttl := e.JWTTTL
@@ -393,6 +405,31 @@ func (s *Server) FetchX509Bundle(ctx context.Context) ([][]byte, error) {
 // FetchJWTBundle returns the JWT trust bundle as a JWKS.
 func (s *Server) FetchJWTBundle(ctx context.Context) (crypto.JWKS, error) {
 	return s.cfg.Issuer.JWTBundle(ctx)
+}
+
+// admitted drops the entries that may not be issued now.
+func (s *Server) admitted(ctx context.Context, entries []RegistrationEntry, nodeID string) ([]RegistrationEntry, error) {
+	if len(entries) == 0 {
+		return nil, ErrNoIdentity
+	}
+	if s.cfg.Admit == nil {
+		return entries, nil
+	}
+	var out []RegistrationEntry
+	for _, e := range entries {
+		err := s.cfg.Admit(ctx, e.SPIFFEID, nodeID)
+		if errors.Is(err, ErrHeld) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	if len(out) == 0 {
+		return nil, ErrHeld
+	}
+	return out, nil
 }
 
 // matchedForParent is matched() scoped to a delivering node (epic B3).
@@ -439,11 +476,31 @@ func (s *Server) matchedForParent(selectors []string, parentID string) []Registr
 	return out
 }
 
+func (s *Server) recordX509(ctx context.Context, e RegistrationEntry, parentID string, certDER []byte) error {
+	if s.cfg.Record == nil {
+		return s.recordIssued(ctx, "x509", e.SPIFFEID)
+	}
+	err := s.cfg.Record(ctx, e, parentID, certDER)
+	if errors.Is(err, ErrHeld) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
+	}
+	s.mapIssued("x509", e.SPIFFEID)
+	return nil
+}
+
 func (s *Server) recordIssued(ctx context.Context, kind, spiffeID string) error {
 	if err := auditsink.Emit(ctx, s.cfg.Audit, nil, "spiffe.svid.issued", s.cfg.TenantID,
 		[]byte(fmt.Sprintf(`{"type":%q,"spiffe_id":%q}`, kind, spiffeID))); err != nil {
 		return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
 	}
+	s.mapIssued(kind, spiffeID)
+	return nil
+}
+
+func (s *Server) mapIssued(kind, spiffeID string) {
 	if s.cfg.Graph != nil {
 		s.cfg.Graph.AddNode(graph.Node{
 			ID:   spiffeID,
@@ -455,7 +512,6 @@ func (s *Server) recordIssued(ctx context.Context, kind, spiffeID string) error 
 			},
 		})
 	}
-	return nil
 }
 
 func (s *Server) run(fn func() error) error {

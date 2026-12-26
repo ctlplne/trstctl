@@ -16,7 +16,8 @@ func (c *Config) RevocationNotices() []string {
 		if c.CA.PublicationHTTPAddr != "" {
 			text += fmt.Sprintf(". This server already serves them on %s; the setting tells the certificates where", c.CA.PublicationHTTPAddr)
 		}
-		notices = append(notices, text+".")
+		notices = append(notices, text+". Certificates issued before you set it keep no address, so replace the ones you may need to revoke. "+
+			"The configuration guide, under \"Check revocation with standard software\", has the commands.")
 	}
 	if c.CA.HierarchyRevocationBaseURL == "" {
 		notices = append(notices, "Certificates from CAs you create in trstctl name no address for revocation lists or status answers, so a relying party cannot check whether one was revoked. "+

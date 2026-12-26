@@ -7051,7 +7051,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyCredentialUsageTx(ctx, tx, e); handled {
 		return err
 	}
-	if handled, err := applyTokenExchangedTx(e); handled {
+	if handled, err := p.applyTokenExchangedTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyLocalSignInTx(ctx, tx, e); handled {
@@ -7085,6 +7085,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return err
 	}
 	if handled, err := p.applyIssuerMoveTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyWorkloadIdentityTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyBrokerAgentTx(ctx, tx, e); handled {

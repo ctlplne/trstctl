@@ -39,7 +39,7 @@ func TestApprovalBindingDecodesScopedSubjectWithoutChangingAuthority(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		certDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, id, time.Minute)
+		certDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, id, time.Minute, crypto.RevocationPointers{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestApprovalBindingValidatesSignedCertificateLifetimeAndIdentity(t *testing
 	if err != nil {
 		t.Fatalf("build approval binding: %v", err)
 	}
-	certDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, approvedTTL)
+	certDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, approvedTTL, crypto.RevocationPointers{})
 	if err != nil {
 		t.Fatalf("sign SVID: %v", err)
 	}

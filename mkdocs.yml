@@ -101,6 +101,7 @@ nav:
           - Uninstall: uninstall.md
       - On-call responder:
           - Incident response: runbooks/incident-response.md
+          - A leaked identity: runbooks/leaked-identity.md
           - Disconnected break-glass: runbooks/disconnected-breakglass.md
           - Outbox dead letters: runbooks/outbox-dead-letters.md
           - Uncertain deliveries: runbooks/uncertain-deliveries.md

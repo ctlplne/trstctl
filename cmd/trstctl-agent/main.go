@@ -2019,6 +2019,7 @@ func (a channelAdapter) Heartbeat(ctx context.Context, req *agent.HeartbeatReque
 		CertSerial: req.CertSerial, Inventory: workloadAPICounters(req.Inventory),
 		// A194: this host's clock, for the control plane to compare.
 		AgentTimeUnixMilli: time.Now().UnixMilli(),
+		WorkloadEntries:    workloadEntriesReport(),
 	}
 	if a.enrollmentProxy != nil {
 		wire.EnrollmentProxy = a.enrollmentProxy()
@@ -2071,6 +2072,9 @@ func (a channelAdapter) Heartbeat(ctx context.Context, req *agent.HeartbeatReque
 	resp, err := a.c.Heartbeat(ctx, wire)
 	if err != nil {
 		return nil, err
+	}
+	if applyWorkloadEntries(resp.Workload) {
+		resp.NextHeartbeatSeconds = 1
 	}
 	return &agent.HeartbeatResponse{
 		TenantID: resp.TenantID, NextHeartbeatSeconds: resp.NextHeartbeatSeconds, RenewCertificate: resp.RenewCertificate,

@@ -328,7 +328,7 @@ func newLabIdentitiesUnder(t *testing.T, h *harness, handle string) *labIdentiti
 		TenantID: h.tenant, Verifier: verifier, Idem: ephemeral.NewMemoryIdempotencer(),
 		Policy: ephemeral.TTLPolicy{Default: 30 * time.Minute},
 		Sign: func(_ context.Context, att attest.Attestation, pubDER []byte, ttl time.Duration) ([]byte, error) {
-			return crypto.SignSVID(caDER, ca, pubDER, labSPIFFEPrefix+att.Subject, ttl)
+			return crypto.SignSVID(caDER, ca, pubDER, labSPIFFEPrefix+att.Subject, ttl, crypto.RevocationPointers{})
 		},
 	})
 	if err != nil {

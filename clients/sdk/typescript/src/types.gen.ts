@@ -13792,6 +13792,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workloads/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the Workload API identities, their unexpired certificates, and whether each host took the latest change */
+        get: operations["listWorkloadIdentities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workloads/identities/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release a held Workload API identity so that it gets certificates again */
+        post: operations["releaseWorkloadIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workloads/identities/revocation-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review what revoking a Workload API identity or one certificate of it does, without changing anything */
+        post: operations["previewWorkloadIdentityRevocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workloads/identities/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a Workload API identity or one certificate of it, and hold it until a release */
+        post: operations["revokeWorkloadIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workloads/jwt-keys": {
         parameters: {
             query?: never;
@@ -26508,9 +26576,14 @@ export interface components {
             /** Format: date-time */
             discovered_at?: string;
             display_name: string;
+            ends_by?: string;
             fingerprint?: string;
             id: string;
             kind: string;
+            last_used?: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            may?: string[];
             metadata: Record<string, never>;
             /** Format: date-time */
             not_after?: string;
@@ -35080,6 +35153,42 @@ export interface components {
             selectors: string[];
             subject: string;
         };
+        WorkloadCertificate: {
+            /** Format: date-time */
+            not_after: string;
+            revoked: boolean;
+            serial: string;
+        };
+        WorkloadIdentity: {
+            certificates: components["schemas"]["WorkloadCertificate"][];
+            entry_present: boolean;
+            held: boolean;
+            /** Format: date-time */
+            held_at?: string;
+            held_by?: string;
+            host: string;
+            /** Format: date-time */
+            host_took_change_at?: string;
+            host_up_to_date: boolean;
+            /** Format: date-time */
+            last_issued_at?: string;
+            lifetime_seconds?: number;
+            reason?: string;
+            selectors?: string[];
+            spiffe_id: string;
+        };
+        WorkloadIdentityList: {
+            items: components["schemas"]["WorkloadIdentity"][];
+        };
+        WorkloadIdentityReleaseRequest: {
+            reason: string;
+            spiffe_id: string;
+        };
+        WorkloadIdentityRevokeRequest: {
+            reason?: string;
+            serial?: string;
+            spiffe_id: string;
+        };
         WorkloadJWTKey: {
             /**
              * Format: date-time
@@ -35114,6 +35223,15 @@ export interface components {
         };
         WorkloadJWTKeys: {
             keys: components["schemas"]["WorkloadJWTKey"][];
+        };
+        WorkloadRevocationPlan: {
+            certificates: components["schemas"]["WorkloadCertificate"][];
+            consequences: string[];
+            held: boolean;
+            hosts: string[];
+            /** Format: date-time */
+            last_expiry: string;
+            spiffe_id: string;
         };
     };
     responses: never;
@@ -76035,6 +76153,174 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkloadAttesterTrustSourceTestResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listWorkloadIdentities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadIdentityList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    releaseWorkloadIdentity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkloadIdentityReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewWorkloadIdentityRevocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkloadIdentityRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadRevocationPlan"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeWorkloadIdentity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkloadIdentityRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadRevocationPlan"];
                 };
             };
             /** @description client error */

@@ -396,6 +396,13 @@ func NonTestCallers(root, name, defFile string, searchRoots []string) ([]CallerR
 	return refs, nil
 }
 
+// externalBuilders are command-line tools that live in this module and are the
+// external consumer of a deferred constructor: they run on the client's machine
+// and no server path reaches them.
+var externalBuilders = map[string]string{
+	"New": "internal/cli/agent_delegation_build.go",
+}
+
 // ControlPlaneCallers returns the non-test callers of a constructor that live OUTSIDE
 // the constructor's own package -- i.e. genuine downstream callers on the cmd/internal/
 // cross-package attach path, excluding same-package helpers (like the verify package's
@@ -411,6 +418,9 @@ func ControlPlaneCallers(root, name, defFile string, searchRoots []string) ([]Ca
 	for _, r := range refs {
 		if pkgPathOfFile(r.File) == defPkg {
 			continue // same-package helper, not a control-plane caller
+		}
+		if defPkg == modulePath+"/internal/agentid/agentstack" && externalBuilders[name] == r.File {
+			continue
 		}
 		out = append(out, r)
 	}

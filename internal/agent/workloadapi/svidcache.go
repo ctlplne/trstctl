@@ -32,6 +32,9 @@ type issued struct {
 	set      *SVIDSet
 	renewAt  time.Time
 	notAfter time.Time
+	// terms is the digest of each entry, as far as this host knew it when it
+	// asked, on which these identities are served.
+	terms map[string]string
 }
 
 // newIssued takes ownership of key. It destroys the key when the set holds no
@@ -83,6 +86,50 @@ func (i *issued) response() (*workloadpb.X509SVIDResponse, error) {
 		})
 	}
 	return resp, nil
+}
+
+func (i *issued) retired() bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.key == nil
+}
+
+// withdrawn says whether one of these identities may no longer be served on the
+// terms it was issued on. It learns the terms of an entry it did not know yet.
+func (i *issued) withdrawn(allowed map[string]string) bool {
+	for _, svid := range i.set.X509 {
+		now, ok := allowed[svid.SPIFFEID]
+		if !ok || (i.terms[svid.SPIFFEID] != "" && i.terms[svid.SPIFFEID] != now) {
+			return true
+		}
+		if i.terms == nil {
+			i.terms = map[string]string{}
+		}
+		i.terms[svid.SPIFFEID] = now
+	}
+	return false
+}
+
+// withdraw forgets the key of every identity that allowed no longer covers, and
+// reports whether there was one.
+func (c *svidCache) withdraw(allowed map[string]string) bool {
+	c.mu.Lock()
+	slots := make([]*svidSlot, 0, len(c.slots))
+	for _, slot := range c.slots {
+		slots = append(slots, slot)
+	}
+	c.mu.Unlock()
+	any := false
+	for _, slot := range slots {
+		// A mint in flight holds this lock; its identities are checked after it.
+		slot.mu.Lock()
+		if slot.cur != nil && slot.cur.withdrawn(allowed) {
+			slot.cur.retire()
+			slot.cur, any = nil, true
+		}
+		slot.mu.Unlock()
+	}
+	return any
 }
 
 // retire wipes the key. A stream that still holds this issued value asks the

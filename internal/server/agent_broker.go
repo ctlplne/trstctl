@@ -51,6 +51,8 @@ type AgentBrokerConfig struct {
 }
 
 type agentBrokerService struct {
+	// The platform CA's revocation addresses go on every certificate.
+	leafProfile crypto.LeafProfile
 	trustDomain string
 	defaultTTL  time.Duration
 	maxTTL      time.Duration
@@ -82,6 +84,8 @@ type agentBrokerService struct {
 }
 
 type agentBrokerDeps struct {
+	// The platform CA's revocation addresses go on every certificate.
+	LeafProfile          crypto.LeafProfile
 	Config               AgentBrokerConfig
 	Store                *store.Store
 	Log                  *events.Log
@@ -152,6 +156,7 @@ func newAgentBrokerService(d agentBrokerDeps) (*agentBrokerService, error) {
 		requireRegistration = *cfg.RequireRegistration
 	}
 	return &agentBrokerService{
+		leafProfile:         d.LeafProfile,
 		requireRegistration: requireRegistration,
 		trustDomain:         strings.TrimSpace(cfg.TrustDomain),
 		defaultTTL:          cfg.DefaultTTL,
@@ -598,7 +603,8 @@ func (s *agentBrokerService) sign(tenantID, agentID string, authorize, claim fun
 		if err := claim(ctx, att); err != nil {
 			return nil, err
 		}
-		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl)
+		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl,
+			tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID).Pointers())
 	}
 }
 

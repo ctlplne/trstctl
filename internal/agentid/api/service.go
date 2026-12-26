@@ -248,6 +248,11 @@ func (s *service) IssueChainBound(ctx context.Context, tenantID string, req Issu
 			}
 		}
 	}
+	if s.store != nil {
+		if err := orchestrator.RefuseTakenAgentID(ctx, s.store, tenantID, req.AgentID); err != nil {
+			return IssueChainBoundResponse{}, err
+		}
+	}
 	issuanceID := events.NewID()
 	payload, err := json.Marshal(issuanceJob{IssuanceID: issuanceID, IssueChainBoundRequest: req})
 	if err != nil {

@@ -7,6 +7,7 @@ import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { SupportAddendumAction } from "@/components/SupportAddendumAction";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { DRPosturePanel } from "@/components/DRPosturePanel";
 import { UpgradePreflightPanel } from "@/components/UpgradePreflightPanel";
 import { DetailDrawer } from "@/components/DetailDrawer";
@@ -320,6 +321,7 @@ export function AdminSystem() {
         description={t("admin.system.description")}
         actions={<AdminHeaderActions />}
       />
+      <RevocationGapNotice />
       {systemError && (
         <p role="alert" className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {systemError}

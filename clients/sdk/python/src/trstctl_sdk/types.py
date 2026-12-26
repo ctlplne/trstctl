@@ -12111,9 +12111,13 @@ NHIInventoryItem = TypedDict(
         'created_at': str,
         'discovered_at': str,
         'display_name': str,
+        'ends_by': str,
         'fingerprint': str,
         'id': str,
         'kind': str,
+        'last_used': str,
+        'last_used_at': str,
+        'may': list[str],
         'metadata': dict[str, Any],
         'not_after': str,
         'not_before': str,
@@ -21127,6 +21131,63 @@ WorkloadAttesterTrustSourceTestResult = TypedDict(
     total=False,
 )
 
+WorkloadCertificate = TypedDict(
+    'WorkloadCertificate',
+    {
+        'not_after': str,
+        'revoked': bool,
+        'serial': str,
+    },
+    total=False,
+)
+
+WorkloadIdentity = TypedDict(
+    'WorkloadIdentity',
+    {
+        'certificates': list[dict[str, Any]],
+        'entry_present': bool,
+        'held': bool,
+        'held_at': str,
+        'held_by': str,
+        'host': str,
+        'host_took_change_at': str,
+        'host_up_to_date': bool,
+        'last_issued_at': str,
+        'lifetime_seconds': int,
+        'reason': str,
+        'selectors': list[str],
+        'spiffe_id': str,
+    },
+    total=False,
+)
+
+WorkloadIdentityList = TypedDict(
+    'WorkloadIdentityList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+WorkloadIdentityReleaseRequest = TypedDict(
+    'WorkloadIdentityReleaseRequest',
+    {
+        'reason': str,
+        'spiffe_id': str,
+    },
+    total=False,
+)
+
+WorkloadIdentityRevokeRequest = TypedDict(
+    'WorkloadIdentityRevokeRequest',
+    {
+        'reason': str,
+        'serial': str,
+        'spiffe_id': str,
+    },
+    total=False,
+)
+
 WorkloadJWTKey = TypedDict(
     'WorkloadJWTKey',
     {
@@ -21153,6 +21214,19 @@ WorkloadJWTKeys = TypedDict(
     'WorkloadJWTKeys',
     {
         'keys': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+WorkloadRevocationPlan = TypedDict(
+    'WorkloadRevocationPlan',
+    {
+        'certificates': list[dict[str, Any]],
+        'consequences': list[str],
+        'held': bool,
+        'hosts': list[str],
+        'last_expiry': str,
+        'spiffe_id': str,
     },
     total=False,
 )

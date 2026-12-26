@@ -162,7 +162,8 @@ func (s *attestedIssuerService) issueFencedAttestation(ctx context.Context, tena
 	if err := json.Unmarshal(preparedJSON, &prepared); err != nil || prepared.VerifiedAt.IsZero() {
 		return api.AttestedSVID{}, errors.New("server: invalid retained attested proof preparation")
 	}
-	certDER, err := crypto.SignSVIDWithPreparation(s.caCertDER, newLeafOperationSigner(ctx, journal, tenantID, key), publicKey, spiffeID, ttl, prepared.Leaf)
+	certDER, err := crypto.SignSVIDWithPreparation(s.caCertDER, newLeafOperationSigner(ctx, journal, tenantID, key), publicKey, spiffeID, ttl, prepared.Leaf,
+		tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID).Pointers())
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("server: sign attested SVID: %w", err)
 	}

@@ -560,7 +560,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "secretscli.inject":
 		return shape(`{"vars":[""]}`), true
 	case "spiffe.svid.issued":
-		return shape(`{"type":"","spiffe_id":""}`), true
+		// The certificate and its host were added later, and a token has none.
+		return shape(`{"type":"","spiffe_id":"","ca_id":"","host":"","entry_digest":"","serial":"","not_after":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/ca_id", "/host", "/entry_digest", "/serial", "/not_after"}}), true
 	case "spiffe.workload_api.local_socket_used":
 		return shape(`{"type":"","detail":""}`), true
 	case "ssh.attested_cert.issued":

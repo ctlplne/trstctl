@@ -31,6 +31,7 @@ const Dashboard = lazyPage(() => import("@/pages/Dashboard"), "Dashboard");
 const TrustOperations = lazyPage(() => import("@/pages/TrustOperations"), "TrustOperations");
 const Certificates = lazyPage(() => import("@/pages/Certificates"), "Certificates");
 const Identities = lazyPage(() => import("@/pages/Identities"), "Identities");
+const AllIdentities = lazyPage(() => import("@/pages/AllIdentities"), "AllIdentities");
 const Owners = lazyPage(() => import("@/pages/Owners"), "Owners");
 const Risk = lazyPage(() => import("@/pages/Risk"), "Risk");
 const Agents = lazyPage(() => import("@/pages/Agents"), "Agents");
@@ -148,6 +149,7 @@ export function AppRoutes() {
           <Route path="certificates" element={<Certificates />} />
           <Route path="certificates/:id" element={<RecordLink list="certificates" param="certificate" />} />
           <Route path="identities" element={<Identities />} />
+          <Route path="identities/all" element={<AllIdentities />} />
           <Route path="identities/:id" element={<RecordLink list="identities" param="identity" />} />
           <Route path="owners" element={<Owners />} />
           <Route path="agents" element={<Agents />} />

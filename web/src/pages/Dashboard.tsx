@@ -505,7 +505,7 @@ function DashboardOverview() {
     attentionTitle = expiryWarning ?? t(expired === null ? "dashboard.attention.quietScores" : "dashboard.attention.healthy");
     attentionDetail = expiryWarning ? t("dashboard.attention.expiredHelp") : expired === null ? "" : t("dashboard.attention.healthyHelp");
   }
-  const machineIdentityCount = recordSummary?.managed_identity_records ?? 0;
+  const machineIdentityCount = recordSummary?.total_records ?? 0;
 
   // Nothing observed means no tile. A verified percentage over an estate
   // nobody has probed would read as an all-clear that nothing earned.
@@ -746,7 +746,7 @@ function DashboardOverview() {
             urgent={expired !== 0 || health.error !== null || (typeof kpis.expiring7d === "number" && kpis.expiring7d > 0)}
           />
           <WorkspaceHealthLink
-            to="/workloads"
+            to="/identities/all"
             icon={<Bot className="h-4 w-4" aria-hidden="true" />}
             workspace={t("nav.space.workload")}
             state={

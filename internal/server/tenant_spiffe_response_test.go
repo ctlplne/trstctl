@@ -94,7 +94,7 @@ func TestTenantServiceSPIFFEResponseIncludesAdditionalIssuerAndSend(t *testing.T
 					return spiffe.AdditionalX509SVID{}, e
 				}
 				defer k.Destroy()
-				der, e := crypto.SignSVID(caDER, key, k.Public().DER, spiffeID, time.Until(expiry))
+				der, e := crypto.SignSVID(caDER, key, k.Public().DER, spiffeID, time.Until(expiry), crypto.RevocationPointers{})
 				if e != nil {
 					return spiffe.AdditionalX509SVID{}, e
 				}

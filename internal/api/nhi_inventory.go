@@ -97,6 +97,14 @@ type nhiInventoryItem struct {
 	NotAfter     *time.Time      `json:"not_after,omitempty"`
 	DiscoveredAt *time.Time      `json:"discovered_at,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
+	// May says what the record may do, as far as trstctl knows it.
+	May []string `json:"may"`
+	// LastUsed is "recorded" with LastUsedAt, "never" where every use would have
+	// been recorded and there is none, or "not_recorded" where nothing can know.
+	LastUsed   string     `json:"last_used"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// EndsBy says what ends it.
+	EndsBy string `json:"ends_by"`
 }
 
 func (a *API) listNHIInventory(w http.ResponseWriter, r *http.Request) {
@@ -457,6 +465,10 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		}
 	}
 
+	if err := a.addWorkloadRecords(ctx, tenantID, add); err != nil {
+		return out, err
+	}
+
 	// An ownership assignment (POST /api/v1/ownership/assignments, or a stale
 	// NHI handoff) names the accountable owner of a record whatever its source
 	// (A101). Identity and certificate rows already carry it through their own
@@ -480,6 +492,7 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		return out, err
 	}
 	for i := range out.Items {
+		describeNHIRecord(&out.Items[i])
 		if out.Items[i].OwnerID == "" {
 			out.WithoutOwnerByKind[out.Items[i].Kind]++
 		}

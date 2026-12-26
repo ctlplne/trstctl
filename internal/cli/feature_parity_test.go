@@ -524,9 +524,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// Listing the ServiceNow and Jira tickets and closing one make 1011, trying a rotation's retirement again 1012, and checking an external CA 1013.
 	// Listing, registering, releasing and withdrawing agents, with the withdrawal
 	// preview, make 1018, and testing a trust source 1019. The provider's overview of every
-	// customer and an erasure receipt make 1021.
-	if len(out) != 1021 {
-		t.Fatalf("CLI commands = %d, want 1021", len(out))
+	// customer and an erasure receipt make 1021. The four Workload API identity commands and
+	// the delegation build command make 1026.
+	if len(out) != 1026 {
+		t.Fatalf("CLI commands = %d, want 1026", len(out))
 	}
 	return out
 }

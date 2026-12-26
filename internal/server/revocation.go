@@ -74,8 +74,10 @@ const (
 // revocationService answers served OCSP queries and generates/serves CRLs for the
 // served issuing CA's leaves, signing through the signer (AN-4).
 type revocationService struct {
-	store           revocationStore
-	managedStatus   statusReader
+	store         revocationStore
+	managedStatus statusReader
+	// tenants, when set, names whose lists the scheduler keeps fresh.
+	tenants         func(context.Context) ([]string, error)
 	managedParentID string
 	log             *events.Log
 	proj            *projections.Projector
@@ -961,7 +963,11 @@ func crlIfNoneMatch(header, etag string) bool {
 // regenerates CRLs that are missing or near expiry. It returns the number of
 // CRLs regenerated.
 func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
-	tenants, err := s.store.TenantsWithIssuedCerts(ctx, s.caID)
+	list := s.tenants
+	if list == nil {
+		list = func(ctx context.Context) ([]string, error) { return s.store.TenantsWithIssuedCerts(ctx, s.caID) }
+	}
+	tenants, err := list(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -1304,12 +1310,16 @@ func (s *revocationService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /crl/{tenant}/delta/{base}", s.crlDeltaHandler())
 	mux.HandleFunc("GET /crl/{tenant}", s.crlHandler())
 	for path, der := range s.issuerPaths {
-		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/pkix-cert")
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
-			_, _ = w.Write(der)
-		})
+		mux.HandleFunc("GET "+path, serveIssuerCertificate(der))
+	}
+}
+
+func serveIssuerCertificate(der []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/pkix-cert")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+		_, _ = w.Write(der)
 	}
 }
 

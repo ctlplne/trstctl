@@ -131,6 +131,7 @@ type API struct {
 
 	defaultProfileName              string
 	revocationNotices               []string
+	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
 	// deploymentTenantCount overrides the store's bounded tenant count in tests.
@@ -375,6 +376,7 @@ type config struct {
 
 	defaultProfileName              string
 	revocationNotices               []string
+	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
 
@@ -905,6 +907,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.platformCA = cfg.platformCA
 	a.defaultProfileName = cfg.defaultProfileName
 	a.revocationNotices = cfg.revocationNotices
+	a.workloadIdentities = cfg.workloadIdentities
 	a.admitTenant = cfg.admitTenant
 	a.bindLifecyclePolicy()
 	if a.auth != nil {

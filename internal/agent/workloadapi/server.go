@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"strings"
@@ -116,6 +117,13 @@ type Server struct {
 	streams *streamLimiter
 	// jwtRefresh is how often an open JWT bundle stream asks the control plane for the keys.
 	jwtRefresh time.Duration
+
+	// The entries the control plane says this host may serve. allowed is nil
+	// until it has said; changed closes when an identity was taken back.
+	entriesMu sync.Mutex
+	allowed   map[string]string
+	applied   string
+	changed   chan struct{}
 }
 
 // New builds the host-local Workload API server.
@@ -123,8 +131,46 @@ func New(up Upstream, onIssue func(string, []string)) *Server {
 	return &Server{
 		up: up, onIssue: onIssue, limiter: newIssueLimiter(issueBurst, issueRefillEvery),
 		cache: newSVIDCache(), streams: newStreamLimiter(maxOpenStreams, maxStreamsPerUID),
-		jwtRefresh: defaultJWTBundleRefresh,
+		jwtRefresh: defaultJWTBundleRefresh, changed: make(chan struct{}),
 	}
+}
+
+// AppliedEntries is the digest of the set of entries this server has taken.
+func (s *Server) AppliedEntries() string {
+	s.entriesMu.Lock()
+	defer s.entriesMu.Unlock()
+	return s.applied
+}
+
+// ApplyEntries takes the set of identities this host may serve, keyed by SPIFFE
+// ID with the digest of each entry's terms. It forgets the keys of identities
+// that are gone or changed and ends or renews the streams that carried them.
+func (s *Server) ApplyEntries(digest string, allowed map[string]string) {
+	s.entriesMu.Lock()
+	s.allowed, s.applied = maps.Clone(allowed), digest
+	if s.allowed == nil {
+		s.allowed = map[string]string{}
+	}
+	current := s.allowed
+	s.entriesMu.Unlock()
+	if s.cache.withdraw(current) {
+		s.entriesMu.Lock()
+		close(s.changed)
+		s.changed = make(chan struct{})
+		s.entriesMu.Unlock()
+	}
+}
+
+func (s *Server) entryTerms() map[string]string {
+	s.entriesMu.Lock()
+	defer s.entriesMu.Unlock()
+	return maps.Clone(s.allowed)
+}
+
+func (s *Server) identitiesChanged() <-chan struct{} {
+	s.entriesMu.Lock()
+	defer s.entriesMu.Unlock()
+	return s.changed
 }
 
 // WithJWTBundleRefresh sets how often an open JWT bundle stream asks the control plane for the
@@ -424,6 +470,7 @@ func (s *Server) mint(selectors []string) func(context.Context) (*issued, error)
 		}
 		callCtx, cancel := context.WithTimeout(ctx, perCallTimeout)
 		defer cancel()
+		terms := s.entryTerms()
 		set, err := s.up.FetchWorkloadSVID(callCtx, key.Public().DER, selectors, nil)
 		if err != nil {
 			key.Destroy()
@@ -437,6 +484,7 @@ func (s *Server) mint(selectors []string) func(context.Context) (*issued, error)
 		if err != nil {
 			return nil, err
 		}
+		is.terms = terms
 		if s.onIssue != nil {
 			for _, svid := range set.X509 {
 				s.onIssue(svid.SPIFFEID, selectors)
@@ -460,10 +508,10 @@ func (s *Server) watchIssued(ctx context.Context, send func(*issued) error) erro
 	}
 	key := peerKey(ctx, selectors)
 	var sent *issued
-	return workloadstream.Loop(ctx, func(ctx context.Context) (time.Duration, error) {
+	return workloadstream.LoopWake(ctx, s.identitiesChanged, func(ctx context.Context) (time.Duration, error) {
 		cur, err := s.cache.current(ctx, key, s.mint(selectors))
 		if err != nil {
-			if sent != nil && time.Now().Before(sent.notAfter) {
+			if sent != nil && !sent.retired() && time.Now().Before(sent.notAfter) {
 				return retryWhileValid, nil
 			}
 			return 0, err

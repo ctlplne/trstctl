@@ -671,6 +671,8 @@ func (p *sshProtocol) signedKRL() ([]byte, error) {
 // path. It is served over the socket by Server.RunSPIFFE (a gRPC service, not on the
 // HTTP mux).
 type spiffeProtocol struct {
+	// entries are the registration entries as the Workload API serves them.
+	entries                []spiffe.RegistrationEntry
 	server                 *spiffe.WorkloadAPIServer
 	socket                 string
 	tenantID               string

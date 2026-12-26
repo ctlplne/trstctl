@@ -683,6 +683,11 @@ blocking other work.
 Migration 0693 lets the notes on an order at an external CA record that the CA refused a
 revocation.
 
+Migration 0694 adds the record of Workload API identities: what each host was given, which
+identities are held, and which set of entries a host has taken. It starts empty and fills
+with the next certificates. Migration 0695 lets the record of use hold jobs that exchange a
+token.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

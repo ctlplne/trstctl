@@ -32,8 +32,16 @@ func (a *API) noteRevocationGap(w http.ResponseWriter, r *http.Request) {
 	if len(a.revocationNotices) == 0 || r.Method != http.MethodPost {
 		return
 	}
-	if r.URL.Path != "/api/v1/identities" && !strings.HasSuffix(r.URL.Path, "/issue") {
+	if !issuesCertificates(r.URL.Path) {
 		return
 	}
 	w.Header().Set("Trstctl-Notice", strings.Join(a.revocationNotices, " "))
+}
+
+func issuesCertificates(path string) bool {
+	switch path {
+	case "/api/v1/identities", "/api/v1/broker/agent-identities", "/api/v1/workloads/attested-issuance", "/api/v1/ephemeral":
+		return true
+	}
+	return strings.HasSuffix(path, "/issue")
 }

@@ -44944,6 +44944,9 @@
           "display_name": {
             "type": "string"
           },
+          "ends_by": {
+            "type": "string"
+          },
           "fingerprint": {
             "type": "string"
           },
@@ -44952,6 +44955,19 @@
           },
           "kind": {
             "type": "string"
+          },
+          "last_used": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "may": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "metadata": {
             "type": "object"
@@ -75513,6 +75529,133 @@
         ],
         "type": "object"
       },
+      "WorkloadCertificate": {
+        "properties": {
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "serial": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "serial",
+          "not_after",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "WorkloadIdentity": {
+        "properties": {
+          "certificates": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadCertificate"
+            },
+            "type": "array"
+          },
+          "entry_present": {
+            "type": "boolean"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "held_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "held_by": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "host_took_change_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "host_up_to_date": {
+            "type": "boolean"
+          },
+          "last_issued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lifetime_seconds": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "selectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spiffe_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "spiffe_id",
+          "host",
+          "entry_present",
+          "certificates",
+          "held",
+          "host_up_to_date"
+        ],
+        "type": "object"
+      },
+      "WorkloadIdentityList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadIdentity"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WorkloadIdentityReleaseRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "spiffe_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "spiffe_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "WorkloadIdentityRevokeRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "spiffe_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "spiffe_id"
+        ],
+        "type": "object"
+      },
       "WorkloadJWTKey": {
         "properties": {
           "activates_at": {
@@ -75580,6 +75723,47 @@
         },
         "required": [
           "keys"
+        ],
+        "type": "object"
+      },
+      "WorkloadRevocationPlan": {
+        "properties": {
+          "certificates": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadCertificate"
+            },
+            "type": "array"
+          },
+          "consequences": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "last_expiry": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "spiffe_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "spiffe_id",
+          "certificates",
+          "hosts",
+          "held",
+          "last_expiry",
+          "consequences"
         ],
         "type": "object"
       }
@@ -137445,6 +137629,239 @@
         ],
         "summary": "Read one proof against a trust source without issuing or recording anything",
         "x-trstctl-permission": "issuers:write"
+      }
+    },
+    "/api/v1/workloads/identities": {
+      "get": {
+        "operationId": "listWorkloadIdentities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadIdentityList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the Workload API identities, their unexpired certificates, and whether each host took the latest change",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/workloads/identities/release": {
+      "post": {
+        "operationId": "releaseWorkloadIdentity",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkloadIdentityReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Release a held Workload API identity so that it gets certificates again",
+        "x-trstctl-permission": "certs:revoke"
+      }
+    },
+    "/api/v1/workloads/identities/revocation-preview": {
+      "post": {
+        "operationId": "previewWorkloadIdentityRevocation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkloadIdentityRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadRevocationPlan"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Review what revoking a Workload API identity or one certificate of it does, without changing anything",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/workloads/identities/revoke": {
+      "post": {
+        "operationId": "revokeWorkloadIdentity",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkloadIdentityRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadRevocationPlan"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke a Workload API identity or one certificate of it, and hold it until a release",
+        "x-trstctl-permission": "certs:revoke"
       }
     },
     "/api/v1/workloads/jwt-keys": {

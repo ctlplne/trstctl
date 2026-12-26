@@ -461,7 +461,8 @@ import (
 // itself set what a provider may do. Without both a customer would count as not claimed again.
 // It also keeps on each certificate receipt the digest of its issuance key and the fingerprint
 // of its evidence. An earlier snapshot restores receipts that are "not filled", and lookups
-// read the history until they are filled.
+// read the history until they are filled. And it keeps the Workload API identities and which of
+// them are held; without that a revoked identity would get a new certificate.
 const SnapshotFormatVersion = 175
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
@@ -546,6 +547,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
 	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves", "itsm_tickets",
 	"external_ca_order_notes", "external_ca_checks", "broker_agents",
+	"workload_identities",
 	"application_catalog_reviews",
 	"cbom_tls_coverage",
 	"ca_account_order_observations",
@@ -1047,6 +1049,7 @@ SELECT jsonb_build_object(
   'external_ca_order_notes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_order_notes t),
   'external_ca_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_checks t),
   'broker_agents', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM broker_agents t),
+  'workload_identities', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM workload_identities t),
   'ownership_role_answers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ownership_role_answers t),
   'installation_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM installation_checks t),
   'expiry_interim_responders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM expiry_interim_responders t),

@@ -591,6 +591,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Validation records in DNS are removed also after a refused or cut-off order and after a restart,
   without touching other values under the name. A removal that fails is tried again and warns
   after a day. A DNS provider's refusal says what the server answered.
+- Attested certificates, agent identities and Workload API certificates name their revocation
+  list, status responder and issuer, so that `openssl`, NGINX and other standard software can
+  check them. The Workload API CA publishes its own list.
 
 ### Hosts and agents
 
@@ -1043,6 +1046,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   tests and switches off trust sources. A proof that is used twice is refused as a used proof; the
   answer spoke of the Idempotency-Key.
 - The Workloads page says when no Kubernetes cluster is connected. It showed "Loading" for ever.
+- A Workload API identity is on record and can be revoked and held, in the console and with
+  `trstctl-cli workloads identities`. Host agents stop serving a removed, changed or revoked
+  identity at their next heartbeat. Its lifetime can be set from 5 minutes to 24 hours
+  (`protocols.spiffe.x509_svid_ttl`, or for one entry).
+- `trstctl-cli agent-delegation build` signs a delegation chain from a small file, and the guide
+  runs from the first key to the receiving service. Chain-bound issuance refuses an agent ID that
+  the agent broker holds for another workload.
 
 ### Notifications and ownership
 
@@ -1651,6 +1661,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   over a history that does not fit, with the reason.
 - One scheduled report that fails no longer stops the others, and one bad row no longer stops
   ticket upkeep, ownership confirmations or reminders of failing renewals.
+- A new page, All non-human identities, lists every identity, key and token with its owner, what
+  it may do, when it was last used and what ends it. Owners can be assigned there, and identities
+  retired after a preview.
 
 ### Assistant interface (MCP)
 

@@ -1353,7 +1353,7 @@ func TestApprovedCertificateRevalidatesSupersessionAfterOutsideRecoveryLookup(t 
 	}
 	defer leafKey.Destroy()
 	const spiffeID = "spiffe://served.test/outside-lookup-race"
-	certificateDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, 10*time.Second)
+	certificateDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, 10*time.Second, crypto.RevocationPointers{})
 	if err != nil {
 		t.Fatalf("sign race test certificate: %v", err)
 	}
@@ -1578,9 +1578,9 @@ func TestCodeSigningColdRebuildKeepsConflictingApprovalUnconsumed(t *testing.T) 
 // issuance must still reject the same legacy URI. No signer or parser is relaxed.
 func signApprovedCertificateFixture(caDER []byte, caKey, leafKey crypto.DigestSigner, spiffeID string, ttl time.Duration, legacy bool) ([]byte, error) {
 	if !legacy {
-		return crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl)
+		return crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl, crypto.RevocationPointers{})
 	}
-	if _, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl); err == nil {
+	if _, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl, crypto.RevocationPointers{}); err == nil {
 		return nil, errors.New("strict automatic issuance accepted a legacy URI")
 	}
 	csr, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{URIs: []string{spiffeID}}, leafKey)

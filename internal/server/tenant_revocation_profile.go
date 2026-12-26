@@ -18,6 +18,7 @@ import (
 // keep serving the certificates that leaves issued before a renewal name.
 func (s *Server) configurePlatformPublication(ctx context.Context, origin string) error {
 	origin = strings.TrimSuffix(origin, "/")
+	s.publicationOrigin = origin
 	path := func(der []byte) string { return "/aia/" + crypto.SHA256Hex(der) + ".cer" }
 	s.revoc.issuerPaths = map[string][]byte{path(s.revoc.caCertDER): s.revoc.caCertDER}
 	if s.store != nil {

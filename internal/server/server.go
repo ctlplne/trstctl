@@ -1003,7 +1003,11 @@ type Server struct {
 	agentHTTPRenewalAddr string
 	// publication is the public revocation and issuer-certificate routes alone,
 	// for the plain-HTTP listener at publicationHTTPAddr (publication_http.go).
-	publication             *http.ServeMux
+	publication *http.ServeMux
+	// publicationOrigin is ca.publication_base_url; spiffeRevoc publishes the
+	// status of the Workload API CA's certificates.
+	publicationOrigin       string
+	spiffeRevoc             *revocationService
 	publicationHTTPAddr     string
 	estMTLSAddr             string
 	serverTLS               config.TLS
@@ -2224,7 +2228,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		defaults = append(defaults, api.WithSetupStatus(s.firstRun.Status))
 	}
 	defaults = append(defaults, api.WithPlatformCACertificate(func() []byte { return s.caCertDER }))
-	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID), api.WithDefaultProfileName(d.DefaultProfile), api.WithRevocationNotices(d.RevocationNotices))
+	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID), api.WithDefaultProfileName(d.DefaultProfile), api.WithRevocationNotices(d.RevocationNotices), api.WithWorkloadIdentities(s))
 	defaults = append(defaults, api.WithTenantAdmission(func(ctx context.Context, allowUnassignedNames bool) error {
 		return admitSecondTenant(ctx, d.Store, d.TenantDNSNamespaces, allowUnassignedNames)
 	}))
@@ -3106,7 +3110,7 @@ func (s *Server) configurePluginSurface(ctx context.Context, d Deps) error {
 func (s *Server) configureAttestedIssuanceSurface(d Deps, idem *orchestrator.Idempotency) error {
 	svc, err := newAttestedIssuerService(attestedIssuerDeps{
 		Config: d.AttestedIssuance, Store: d.Store, Log: d.Log, Orch: s.orch,
-		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
+		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(), LeafProfile: s.leafProfile,
 		Idempotency: idem,
 		Audit:       attestedIssuanceAuditor(d.Log),
 	})
@@ -3120,7 +3124,7 @@ func (s *Server) configureAttestedIssuanceSurface(d Deps, idem *orchestrator.Ide
 func (s *Server) configureAgentBrokerSurface(d Deps) error {
 	svc, err := newAgentBrokerService(agentBrokerDeps{
 		Config: d.AgentBroker, Store: d.Store, Log: d.Log, Orch: s.orch, RegulatedGovernance: d.RegulatedGovernance,
-		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
+		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(), LeafProfile: s.leafProfile,
 		Audit: brokerAuditor(d.Log),
 		// Feature-neutral: forward the chain-bound issuance precondition the EE attach
 		// seam may have set. Nil in Community / core-only, leaving the broker's
@@ -3139,7 +3143,7 @@ func (s *Server) configureEphemeralIssuanceSurface(d Deps, idem *orchestrator.Id
 	svc, err := newEphemeralIssuerService(ephemeralIssuerDeps{
 		Config: d.EphemeralIssuance, Store: d.Store, Log: d.Log, Orch: s.orch,
 		Idem: idem, Outbox: s.outbox,
-		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
+		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(), LeafProfile: s.leafProfile,
 		Audit: attestedIssuanceAuditor(d.Log), RegulatedGovernance: d.RegulatedGovernance,
 	})
 	if err != nil {
@@ -3308,7 +3312,8 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		recoverJobCertificate: s.recoverAgentJobCertificate,
 		completeHostRenewal:   s.completeHostRenewal,
 		// B3: the Workload API moved to the hosts; this is the node API it calls.
-		issueWorkloadSVID: s.issueWorkloadSVID,
+		issueWorkloadSVID:   s.issueWorkloadSVID,
+		syncWorkloadEntries: s.syncWorkloadEntries,
 		// A219: a host's edge journal reconciles through the edge delegation
 		// service the reconcile route uses.
 		reconcileEdgeJournal: s.reconcileEdgeJournal,
@@ -3585,6 +3590,9 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 		revMux := http.NewServeMux()
 		if s.revoc != nil {
 			s.revoc.routes(revMux)
+		}
+		if s.spiffeRevoc != nil {
+			s.spiffeRevoc.spiffeRoutes(revMux)
 		}
 		s.managedCARoutes(revMux)
 		revHandler := revocationLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemRevocationHTTP, revMux))
@@ -5027,6 +5035,14 @@ func (s *Server) RunCRLScheduler(ctx context.Context) {
 				}
 			}
 		}()
+	}
+	if s.spiffeRevoc != nil {
+		spiffeDone := make(chan struct{})
+		go func() {
+			defer close(spiffeDone)
+			s.spiffeRevoc.runScheduler(ctx, report)
+		}()
+		defer func() { <-spiffeDone }()
 	}
 	if s.revoc != nil {
 		s.revoc.runScheduler(ctx, report)

@@ -45,6 +45,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -611,6 +612,9 @@ func issueHandler(a *api.API, svc Service) http.HandlerFunc {
 				opErr = err
 				if errors.Is(err, ErrChainTenantMismatch) {
 					return 0, nil, api.ErrStatus(http.StatusBadRequest, "delegation chain contains a record signed for another tenant")
+				}
+				if errors.Is(err, orchestrator.ErrAgentIDTaken) {
+					return 0, nil, api.ErrStatus(http.StatusForbidden, err.Error())
 				}
 				if errors.Is(err, ErrInvalidIssuanceChain) {
 					return 0, nil, api.ErrStatus(http.StatusBadRequest, "delegation chain encoding is invalid")

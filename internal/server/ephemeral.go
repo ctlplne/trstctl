@@ -46,6 +46,8 @@ type EphemeralIssuanceConfig struct {
 }
 
 type ephemeralIssuerService struct {
+	// The platform CA's revocation addresses go on every certificate.
+	leafProfile       crypto.LeafProfile
 	trustDomain       string
 	defaultTTL        time.Duration
 	maxTTL            time.Duration
@@ -65,16 +67,18 @@ type ephemeralIssuerService struct {
 }
 
 type ephemeralIssuerDeps struct {
-	Config    EphemeralIssuanceConfig
-	Store     *store.Store
-	Log       *events.Log
-	Orch      *orchestrator.Orchestrator
-	Idem      *orchestrator.Idempotency
-	Outbox    *orchestrator.Outbox
-	CASigner  crypto.DigestSigner
-	CACertDER []byte
-	CAID      string
-	Audit     auditsink.Auditor
+	// The platform CA's revocation addresses go on every certificate.
+	LeafProfile crypto.LeafProfile
+	Config      EphemeralIssuanceConfig
+	Store       *store.Store
+	Log         *events.Log
+	Orch        *orchestrator.Orchestrator
+	Idem        *orchestrator.Idempotency
+	Outbox      *orchestrator.Outbox
+	CASigner    crypto.DigestSigner
+	CACertDER   []byte
+	CAID        string
+	Audit       auditsink.Auditor
 	// RegulatedGovernance keeps two approvers when no count is configured.
 	RegulatedGovernance bool
 }
@@ -123,6 +127,7 @@ func newEphemeralIssuerService(d ephemeralIssuerDeps) (*ephemeralIssuerService, 
 		d.Audit = auditsink.Nop{}
 	}
 	return &ephemeralIssuerService{
+		leafProfile:       d.LeafProfile,
 		trustDomain:       strings.TrimSpace(cfg.TrustDomain),
 		defaultTTL:        cfg.DefaultTTL,
 		maxTTL:            cfg.MaxTTL,
@@ -726,7 +731,8 @@ func (s *ephemeralIssuerService) sign(tenantID string) ephemerallib.SignFunc {
 		if err := refuseCompromisedPublicKey(ctx, s.store, tenantID, pubDER); err != nil {
 			return nil, err
 		}
-		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl)
+		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl,
+			tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID).Pointers())
 	}
 }
 

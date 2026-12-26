@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useCan } from "@/components/rbac";
@@ -647,6 +648,8 @@ export function Workloads() {
           ) : null
         }
       />
+
+      <RevocationGapNotice />
 
       {connectedClusters.length > 0 && (
         <section aria-labelledby="workload-clusters-heading" className="ui-panel space-y-3 p-comfortable">

@@ -8755,9 +8755,13 @@ export interface NHIInventoryItem {
   created_at: string;
   discovered_at?: string;
   display_name: string;
+  ends_by?: string;
   fingerprint?: string;
   id: string;
   kind: string;
+  last_used?: string;
+  last_used_at?: string;
+  may?: string[];
   metadata: Record<string, unknown>;
   not_after?: string;
   not_before?: string;
@@ -15189,6 +15193,43 @@ export interface WorkloadAttesterTrustSourceTestResult {
   subject: string;
 }
 
+export interface WorkloadCertificate {
+  not_after: string;
+  revoked: boolean;
+  serial: string;
+}
+
+export interface WorkloadIdentity {
+  certificates: WorkloadCertificate[];
+  entry_present: boolean;
+  held: boolean;
+  held_at?: string;
+  held_by?: string;
+  host: string;
+  host_took_change_at?: string;
+  host_up_to_date: boolean;
+  last_issued_at?: string;
+  lifetime_seconds?: number;
+  reason?: string;
+  selectors?: string[];
+  spiffe_id: string;
+}
+
+export interface WorkloadIdentityList {
+  items: WorkloadIdentity[];
+}
+
+export interface WorkloadIdentityReleaseRequest {
+  reason: string;
+  spiffe_id: string;
+}
+
+export interface WorkloadIdentityRevokeRequest {
+  reason?: string;
+  serial?: string;
+  spiffe_id: string;
+}
+
 export interface WorkloadJWTKey {
   activates_at?: string;
   generation: number;
@@ -15205,4 +15246,13 @@ export interface WorkloadJWTKeyRotateRequest {
 
 export interface WorkloadJWTKeys {
   keys: WorkloadJWTKey[];
+}
+
+export interface WorkloadRevocationPlan {
+  certificates: WorkloadCertificate[];
+  consequences: string[];
+  held: boolean;
+  hosts: string[];
+  last_expiry: string;
+  spiffe_id: string;
 }

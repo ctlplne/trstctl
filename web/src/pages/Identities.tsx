@@ -947,6 +947,9 @@ export function Identities() {
             <a className={buttonVariants()} href="#identity-search">
               {t("identities.find.action")}
             </a>
+            <Link className={buttonVariants({ variant: "outline" })} to="/identities/all">
+              {t("allIdentities.title")}
+            </Link>
             {canIssue ? (
               <Button type="button" variant="outline" onClick={() => setShowForm((visible) => !visible)}>
                 {t("identities.add.action")}

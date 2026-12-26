@@ -331,6 +331,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runCertificateVerifyAssuranceRecord(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"agent-delegation", "build"}) {
+		if commandHelpRequested(rest[2:]) {
+			agentDelegationBuildUsage(stdout)
+			return 0
+		}
+		return runAgentDelegationBuild(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"certificates", "new-request"}) {
 		if commandHelpRequested(rest[2:]) {
 			certificateNewRequestUsage(stdout)

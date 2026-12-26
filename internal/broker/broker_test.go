@@ -52,7 +52,7 @@ func newBroker(t *testing.T, g *graph.Graph, pg PolicyGate, rev Revoker, rec aud
 	caDER, _ := crypto.SelfSignedCACert(ca, "Agent CA", time.Hour)
 	v, _ := attest.NewVerifier(attest.Config{TenantID: "t1", Attestors: []attest.Attestor{stubAtt{}}, Graph: g})
 	sign := func(_ context.Context, att attest.Attestation, pubDER []byte, ttl time.Duration) ([]byte, error) {
-		return crypto.SignSVID(caDER, ca, pubDER, "spiffe://example.org/agent/"+att.Subject, ttl)
+		return crypto.SignSVID(caDER, ca, pubDER, "spiffe://example.org/agent/"+att.Subject, ttl, crypto.RevocationPointers{})
 	}
 	eph, err := ephemeral.New(ephemeral.Config{
 		TenantID: "t1", Verifier: v, Sign: sign,
