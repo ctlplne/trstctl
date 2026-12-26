@@ -57,9 +57,15 @@ func TestUpgradeChecksTheNewSettingsBeforeReplacingThePod(t *testing.T) {
 		"TRSTCTL_POSTGRES_DSN",
 		"TRSTCTL_CA_PUBLICATION_BASE_URL: http://pki.example.com",
 	)
-	// The Job reads the new ConfigMap, not the one that the old pod runs on.
-	if !strings.Contains(upgrade, "name: trstctl-preflight\n") || strings.Count(upgrade, "helm.sh/hook: pre-upgrade") != 2 {
-		t.Errorf("the hook is not a ConfigMap of the new settings and a Job that reads it:\n%s", upgrade)
+	// The Job reads the new ConfigMap, not the one that the old pod runs on, and a network rule
+	// that lets nothing in or out is there before its pod.
+	hooks := func(render string) int { return strings.Count(render, "helm.sh/hook: pre-upgrade") }
+	if !strings.Contains(upgrade, "name: trstctl-preflight\n") || hooks(upgrade) != 3 {
+		t.Errorf("the hook is not a ConfigMap of the new settings, a network rule and a Job:\n%s", upgrade)
+	}
+	open, err := helmTemplate(t, "--is-upgrade", "--set", "networkPolicy.enabled=false")
+	if err != nil || hooks(open) != 2 || strings.Contains(open, "kind: NetworkPolicy") {
+		t.Errorf("without network rules the hook is not a ConfigMap and a Job (%v):\n%s", err, open)
 	}
 	off, err := helmTemplate(t, "--is-upgrade", "--set", "preflight.enabled=false")
 	if err != nil || strings.Contains(off, "preflight") {
