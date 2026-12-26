@@ -514,7 +514,7 @@ func (entry *rememberedEntry) measure(e events.Event, record Record, redacted ev
 		if err != nil {
 			return err
 		}
-		*view.size = uint32(len(wire)) // #nosec G115 -- as above (CWE-190)
+		*view.size = uint32(len(wire)) // #nosec G115 -- a record is far below 4 GiB (CWE-190)
 	}
 	return nil
 }

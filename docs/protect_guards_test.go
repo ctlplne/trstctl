@@ -1450,7 +1450,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		}
 	}
 
-	auditService := read(t, "../internal/audit/audit.go")
+	auditService := read(t, "../internal/audit/audit.go") + read(t, "../internal/audit/history_query.go")
 	for _, want := range []string{
 		"ErrMissingTenant",
 		"func (s *Service) Search(",

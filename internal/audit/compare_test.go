@@ -219,10 +219,10 @@ func compareQuery(r *rand.Rand, tenant string, count int) Query {
 		q.Until = compareBase.Add(time.Duration(r.IntN(count+1)) * time.Minute)
 	}
 	if p(5) {
-		q.AsOfSequence = uint64(1 + r.IntN(count)) // #nosec G115 -- test
+		q.AsOfSequence = uint64(1 + r.IntN(count)) // #nosec G115 -- small counts of a test (CWE-190)
 	}
 	if p(6) {
-		q.AfterSequence = uint64(r.IntN(count)) // #nosec G115 -- test
+		q.AfterSequence = uint64(r.IntN(count)) // #nosec G115 -- small counts of a test (CWE-190)
 	}
 	if p(6) {
 		q.Contains = pick("cert-3", "ADA@example", "admin", "svc-1", "sealed", "digest-", "erased", "zzz", "lease")
@@ -344,11 +344,11 @@ func TestRememberedSearchAnswersAsTheWholeHistoryReadDoes(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		appendCompare(t, log, rand.New(rand.NewPCG(1, 2)), count+60, count+90) // #nosec G404 -- test
+		appendCompare(t, log, rand.New(rand.NewPCG(1, 2)), count+60, count+90) // #nosec G404 -- repeatable test data, not a security decision (CWE-338)
 	}()
 	for range 12 * scale {
 		q := compareQuery(r, compareA, count*3/5)
-		q.AsOfSequence = uint64(1 + r.IntN(count/2)) // #nosec G115 -- test
+		q.AsOfSequence = uint64(1 + r.IntN(count/2)) // #nosec G115 -- small counts of a test (CWE-190)
 		q.Tool = ""
 		assertSameAnswer(t, s, q, "during appends")
 		if _, err := s.Search(context.Background(), Query{TenantID: compareA, Limit: 3, Latest: true}); err != nil {
@@ -460,7 +460,7 @@ func TestRememberedSearchAnswersAsTheWholeHistoryReadDoes(t *testing.T) {
 
 func TestRememberedSearchEndsWhenTheCallerGoesAway(t *testing.T) {
 	log, w := openCompare(t)
-	appendCompare(t, log, rand.New(rand.NewPCG(3, 4)), 0, 60) // #nosec G404 -- test
+	appendCompare(t, log, rand.New(rand.NewPCG(3, 4)), 0, 60) // #nosec G404 -- repeatable test data, not a security decision (CWE-338)
 	s := NewService(log, nil, WithPrivacyErasures(w))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

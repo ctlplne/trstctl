@@ -11,7 +11,7 @@ import (
 
 func TestWarmReadsAPartAtATimeAndAQuestionGoesOnFromThere(t *testing.T) {
 	log, w := openCompare(t)
-	appendCompare(t, log, rand.New(rand.NewPCG(5, 6)), 0, 200) // #nosec G404 -- test
+	appendCompare(t, log, rand.New(rand.NewPCG(5, 6)), 0, 200) // #nosec G404 -- repeatable test data, not a security decision (CWE-338)
 	s := NewService(log, nil, WithCheckpoints(w), WithPrivacyErasures(w))
 	s.history.chunk = 8
 	remembered := func() int { return s.history.slot(compareA).remembered() }
@@ -40,7 +40,7 @@ func TestWarmReadsAPartAtATimeAndAQuestionGoesOnFromThere(t *testing.T) {
 
 func TestAHistoryOverTheBoundIsRefusedAndNotKept(t *testing.T) {
 	log, w := openCompare(t)
-	appendCompare(t, log, rand.New(rand.NewPCG(8, 9)), 0, 120) // #nosec G404 -- test
+	appendCompare(t, log, rand.New(rand.NewPCG(8, 9)), 0, 120) // #nosec G404 -- repeatable test data, not a security decision (CWE-338)
 	s := NewService(log, nil, WithCheckpoints(w), WithPrivacyErasures(w))
 	s.history.chunk, s.history.most = 8, 10
 	if _, err := s.Search(t.Context(), Query{TenantID: compareA, Limit: 5, Latest: true}); !errors.Is(err, ErrHistoryTooLong) {
