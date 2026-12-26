@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package cryptorisk builds the cryptographic risk report: every weak,
-// distrusted or quantum-vulnerable key the tenant has inventoried or discovered,
+// distrusted, quantum-vulnerable or unreadable key the tenant has inventoried or discovered,
 // with what depends on it, the transition deadline that applies, and the
 // migration plan or action that addresses it, in the order to act on, with what
 // changed since the previous report. Build is pure: the API layer reads the
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/cryptoreadiness"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Format names the report.
@@ -35,6 +36,8 @@ const (
 	ExposureWeak              = "weak"
 	ExposureQuantumVulnerable = "quantum_vulnerable"
 	ExposureOutOfPolicy       = "out_of_policy"
+	// ExposureUnknownAlgorithm is a key whose algorithm could not be read.
+	ExposureUnknownAlgorithm = "unknown_algorithm"
 )
 
 // Distrust names the distrust-list entry a key is, or chains to.
@@ -95,6 +98,7 @@ type Summary struct {
 	Distrusted        int `json:"distrusted"`
 	Weak              int `json:"weak"`
 	QuantumVulnerable int `json:"quantum_vulnerable"`
+	UnknownAlgorithm  int `json:"unknown_algorithm"`
 	ReplaceNow        int `json:"replace_now"`
 	Deprecated        int `json:"deprecated"`
 	Upcoming          int `json:"upcoming"`
@@ -281,6 +285,9 @@ func assetItem(a Asset, row cryptoreadiness.Item, hasRow bool, now time.Time) (I
 	if a.OutOfPolicy {
 		exposures = append(exposures, ExposureOutOfPolicy)
 	}
+	if store.CryptoKeyAlgorithmUnknown(a.Kind, a.Algorithm) {
+		exposures = append(exposures, ExposureUnknownAlgorithm)
+	}
 	if len(exposures) == 0 {
 		return Item{}, false
 	}
@@ -366,6 +373,8 @@ func rank(it Item) int {
 		return 4
 	case it.Deadline.DisallowedAfter != 0:
 		return 5
+	case contains(it.Exposures, ExposureUnknownAlgorithm):
+		return 7
 	default:
 		return 6
 	}
@@ -379,6 +388,7 @@ var rankReason = []string{
 	"112-bit strength: deprecated after 2030",
 	"quantum-vulnerable: disallowed after 2035",
 	"out of policy",
+	"unknown algorithm: open the key or ask its owner",
 }
 
 func lessPriority(a, b Item) bool {
@@ -401,6 +411,9 @@ func (s *Summary) add(it Item) {
 	}
 	if contains(it.Exposures, ExposureQuantumVulnerable) {
 		s.QuantumVulnerable++
+	}
+	if contains(it.Exposures, ExposureUnknownAlgorithm) {
+		s.UnknownAlgorithm++
 	}
 	switch it.Deadline.Status {
 	case DeadlineReplaceNow:

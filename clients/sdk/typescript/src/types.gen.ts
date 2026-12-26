@@ -5547,6 +5547,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/discovery/sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a saved discovery source's name or configuration */
+        put: operations["updateDiscoverySource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discovery/sources/{id}/preflight": {
         parameters: {
             query?: never;
@@ -10635,7 +10652,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Rank credentials by composite risk score */
+        /** Rank the certificates in use by composite risk score */
         get: operations["listRiskScores"];
         put?: never;
         post?: never;
@@ -17953,6 +17970,8 @@ export interface components {
             quantum_vulnerable: boolean;
             reasons?: string[];
             strength: string;
+            /** @description The key's algorithm could not be read, so quantum_vulnerable and out_of_policy say nothing about it. */
+            unknown_algorithm?: boolean;
         };
         CBOMCertificateKey: {
             algorithm?: string;
@@ -18039,6 +18058,8 @@ export interface components {
             post_quantum_ready_assets: number;
             quantum_vulnerable_assets: number;
             total_assets: number;
+            /** @description Keys whose algorithm could not be read, such as a private key that needs its passphrase. They are in none of the other counts. */
+            unknown_algorithm_assets: number;
         };
         CBOMReport: {
             failed: number;
@@ -19773,6 +19794,8 @@ export interface components {
         ComplianceInventorySummary: {
             certificates: number;
             crypto_assets: number;
+            /** @description Keys among crypto_assets whose algorithm could not be read. */
+            crypto_assets_unknown_algorithm: number;
             discovery_schedules: number;
             enabled_report_schedules: number;
             frameworks_supported: number;
@@ -20070,6 +20093,8 @@ export interface components {
             workload_blast_radius: number;
         };
         ContextualRiskSummary: {
+            /** @description Certificates among the items analyzed; the list of certificate risk scores ranks exactly these. */
+            certificates_analyzed: number;
             critical: number;
             high: number;
             high_blast_radius: number;
@@ -20255,7 +20280,7 @@ export interface components {
                 how: string;
             };
             evidence_ids: string[];
-            exposures: ("distrusted" | "weak" | "quantum_vulnerable" | "out_of_policy")[];
+            exposures: ("distrusted" | "weak" | "quantum_vulnerable" | "out_of_policy" | "unknown_algorithm")[];
             /** @description certificate:<id> or crypto:<asset id>; stable across reports. */
             key: string;
             key_bits?: number;
@@ -20311,6 +20336,8 @@ export interface components {
                 items: number;
                 quantum_vulnerable: number;
                 replace_now: number;
+                /** @description Keys whose algorithm could not be read; not counted as quantum-vulnerable or weak. */
+                unknown_algorithm: number;
                 upcoming: number;
                 weak: number;
                 with_plan: number;
@@ -20405,6 +20432,19 @@ export interface components {
                     via?: string;
                 }[];
                 renewed: number;
+                /** @description Certificates another one took over from in the period, renewals included. */
+                replaced: number;
+                /** @description At most 10, newest first. */
+                replacements: {
+                    /** Format: date-time */
+                    at: string;
+                    from: string;
+                    /** Format: uuid */
+                    id: string;
+                    site?: string;
+                    subject: string;
+                    to?: string;
+                }[];
                 revoked: number;
             };
             format: string;
@@ -20440,6 +20480,8 @@ export interface components {
             inventory: {
                 active_certificates: number;
                 crypto_assets: number;
+                /** @description Keys among crypto_assets whose algorithm could not be read. */
+                crypto_assets_unknown_algorithm: number;
                 discovery_inventory_rows: number;
                 owned_certificates: number;
                 /** @description Rounded down; absent with no active certificate. */
@@ -50813,6 +50855,53 @@ export interface operations {
         responses: {
             /** @description success */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverySource"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateDiscoverySource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverySourceRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

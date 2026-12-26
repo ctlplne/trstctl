@@ -353,7 +353,8 @@ func customerAssuranceSchemas() map[string]*Schema {
 				"ownership_coverage_percent": count("Rounded down; absent with no active certificate."),
 				"unowned":                    {Type: "array", Items: ref("CustomerAssuranceCertificate"), Description: "Unowned certificates, soonest expiry first, at most 10."},
 				"crypto_assets":              count(""), "discovery_inventory_rows": count(""),
-			}, "active_certificates", "owned_certificates", "unowned", "crypto_assets", "discovery_inventory_rows"),
+				"crypto_assets_unknown_algorithm": count("Keys among crypto_assets whose algorithm could not be read."),
+			}, "active_certificates", "owned_certificates", "unowned", "crypto_assets", "crypto_assets_unknown_algorithm", "discovery_inventory_rows"),
 			"credentials": object(map[string]*Schema{
 				"expiring_within_days": count(""), "expiring": count(""),
 				"expiring_soonest": {Type: "array", Items: ref("CustomerAssuranceCertificate"), Description: "At most 10, soonest first."},
@@ -364,7 +365,11 @@ func customerAssuranceSchemas() map[string]*Schema {
 					"kind": {Type: "string", Enum: []string{"renewal", "delivery"}}, "id": uuid(), "subject": str(), "via": str(),
 					"status": str(), "reason": str(), "at": timestamp(),
 				}, "kind", "id", "subject", "status", "at"), Description: "At most 10, newest first."},
-			}, "expiring_within_days", "expiring", "expiring_soonest", "expired_active", "added", "renewed", "revoked", "failed_renewals", "failed_deliveries", "failures"),
+				"replaced": count("Certificates another one took over from in the period, renewals included."),
+				"replacements": {Type: "array", Items: object(map[string]*Schema{
+					"id": uuid(), "subject": str(), "site": str(), "from": str(), "to": str(), "at": timestamp(),
+				}, "id", "subject", "from", "at"), Description: "At most 10, newest first."},
+			}, "expiring_within_days", "expiring", "expiring_soonest", "expired_active", "added", "renewed", "revoked", "failed_renewals", "failed_deliveries", "failures", "replaced", "replacements"),
 			"verification": object(map[string]*Schema{
 				"verified_deliveries": count(""), "endpoint_observations": count("The latest observation per endpoint and vantage."),
 				"endpoints_matching": count(""), "endpoints_mismatched": count(""), "endpoints_unreachable": count(""),

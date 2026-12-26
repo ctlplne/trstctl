@@ -18,7 +18,7 @@ const summary = {
 describe("U3-3 risk posture dashboard", () => {
   it("summarizes the deduplicated all-projection contract and exposes each source count", () => {
     render(<RiskPosture summary={summary} loading={false} error={null} />);
-    expect(screen.getByText("Unique credentials analyzed")).toBeInTheDocument();
+    expect(screen.getByText("Unique items analyzed")).toBeInTheDocument();
     expect(screen.getByText("Critical urgent")).toBeInTheDocument();
     expect(screen.getByText("Credential-score projection")).toBeInTheDocument();
     expect(screen.getByText("Contextual projection")).toBeInTheDocument();

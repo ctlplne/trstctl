@@ -1713,13 +1713,13 @@ func privateKeyInventoryFindings(found []agentdiscovery.PrivateKeyFound) []agent
 		for k, v := range f.Metadata {
 			meta[k] = v
 		}
-		risk := 85
-		if len(f.WeakReasons) > 0 {
+		weak := len(f.WeakReasons) > 0
+		if weak {
 			// Part 4: a weak key is rated weak with the reason, whatever its algorithm.
 			meta["key_strength"] = "weak"
 			meta["key_weak_reason"] = strings.Join(f.WeakReasons, "; ")
-			risk = 95
 		}
+		risk := agentdiscovery.PrivateKeyRisk(weak, f.Encrypted)
 		findings = append(findings, agent.InventoryFinding{
 			Kind:        "private_key",
 			Ref:         f.Location,

@@ -84,6 +84,7 @@ export function AssuranceResult({ report }: { report: CustomerAssuranceReport })
               value: inventory.ownership_coverage_percent === undefined ? t("audit.reports.notAvailable") : `${inventory.ownership_coverage_percent}%`,
             },
             { label: t("audit.reports.assurance.cryptoAssets"), value: inventory.crypto_assets },
+            { label: t("audit.reports.assurance.unknownAlgorithm"), value: inventory.crypto_assets_unknown_algorithm },
             { label: t("audit.reports.assurance.discoveryRows"), value: inventory.discovery_inventory_rows },
           ]}
         />
@@ -104,10 +105,26 @@ export function AssuranceResult({ report }: { report: CustomerAssuranceReport })
             { label: t("audit.reports.assurance.expiredActive"), value: credentials.expired_active },
             { label: t("audit.reports.assurance.added"), value: credentials.added },
             { label: t("audit.reports.assurance.renewed"), value: credentials.renewed },
+            { label: t("audit.reports.assurance.replaced"), value: credentials.replaced },
             { label: t("audit.reports.assurance.revoked"), value: credentials.revoked },
             { label: t("audit.reports.assurance.failedRenewals"), value: credentials.failed_renewals },
             { label: t("audit.reports.assurance.failedDeliveries"), value: credentials.failed_deliveries },
           ]}
+        />
+        <DataGrid
+          ariaLabel={t("audit.reports.assurance.replacements")}
+          rows={credentials.replacements}
+          columns={[
+            { id: "site", header: t("audit.reports.col.where"), cell: (row) => row.site || "-" },
+            { id: "subject", header: t("audit.reports.col.subject"), cell: (row) => row.subject },
+            { id: "from", header: t("audit.reports.col.from"), cell: (row) => row.from },
+            { id: "to", header: t("audit.reports.col.to"), cell: (row) => row.to || "-" },
+            { id: "at", header: t("audit.reports.col.when"), cell: (row) => formatDateTime(row.at) },
+          ]}
+          getRowId={(row) => row.id}
+          state={credentials.replacements.length === 0 ? "empty" : "ready"}
+          stateTitle={t("audit.reports.assurance.replacementsNone")}
+          emptyStateHeadingAs="h4"
         />
         <DataGrid
           ariaLabel={t("audit.reports.assurance.expiringSoonest")}
@@ -204,6 +221,7 @@ const exposureKeys: Record<string, MessageKey> = {
   weak: "audit.reports.exposure.weak",
   quantum_vulnerable: "audit.reports.exposure.quantumVulnerable",
   out_of_policy: "audit.reports.exposure.outOfPolicy",
+  unknown_algorithm: "audit.reports.exposure.unknownAlgorithm",
 };
 
 const deadlineKeys: Record<string, MessageKey> = {
@@ -252,6 +270,7 @@ export function CryptoRiskResult({ report }: { report: CryptoRiskReport }) {
           { label: t("audit.reports.crypto.distrusted"), value: summary.distrusted },
           { label: t("audit.reports.crypto.weak"), value: summary.weak },
           { label: t("audit.reports.crypto.quantum"), value: summary.quantum_vulnerable },
+          { label: t("audit.reports.crypto.unknownAlgorithm"), value: summary.unknown_algorithm },
           { label: t("audit.reports.crypto.deprecated"), value: summary.deprecated },
           { label: t("audit.reports.crypto.upcoming"), value: summary.upcoming },
           { label: t("audit.reports.crypto.withPlan"), value: summary.with_plan },

@@ -52,6 +52,7 @@ const emptyCBOMProgress: CBOMMigrationProgress = {
   total_assets: 0,
   out_of_policy_assets: 0,
   quantum_vulnerable_assets: 0,
+  unknown_algorithm_assets: 0,
   post_quantum_ready_assets: 0,
   percent_migrated: 0,
 };
@@ -358,6 +359,7 @@ export function Posture() {
         assets={upgradeAssets}
         total={cbomProgress.total_assets}
         needsAttention={cbomProgress.needs_attention_assets}
+        unknownAlgorithm={cbomProgress.unknown_algorithm_assets}
         loading={cbomLoading}
         error={cbomError}
       />
@@ -611,9 +613,19 @@ export function Posture() {
                 <td>{transportLabel(asset)}</td>
                 <td>
                   <StatusBadge
-                    value={asset.out_of_policy ? "out_of_policy" : asset.quantum_vulnerable ? "quantum_vulnerable" : "allowed"}
-                    label={asset.out_of_policy ? "Out of policy" : asset.quantum_vulnerable ? "Quantum vulnerable" : "Allowed"}
-                    tone={asset.out_of_policy ? "critical" : asset.quantum_vulnerable ? "warning" : "success"}
+                    value={
+                      asset.out_of_policy ? "out_of_policy" : asset.quantum_vulnerable ? "quantum_vulnerable" : asset.unknown_algorithm ? "unknown" : "allowed"
+                    }
+                    label={
+                      asset.out_of_policy
+                        ? "Out of policy"
+                        : asset.quantum_vulnerable
+                          ? "Quantum vulnerable"
+                          : asset.unknown_algorithm
+                            ? t("posture.design.unknownAlgorithmBadge")
+                            : "Allowed"
+                    }
+                    tone={asset.out_of_policy ? "critical" : asset.quantum_vulnerable || asset.unknown_algorithm ? "warning" : "success"}
                     vocabulary="risk"
                   />
                 </td>
@@ -734,6 +746,7 @@ function CryptoUpgradeSummary({
   assets,
   total,
   needsAttention,
+  unknownAlgorithm,
   loading,
   error,
   incomplete,
@@ -745,10 +758,12 @@ function CryptoUpgradeSummary({
   total: number;
   /** The server counts each asset once, over every asset, not only the listed ones. */
   needsAttention?: number;
+  unknownAlgorithm: number;
   loading: boolean;
   error: string | null;
 }) {
   const attentionCount = Math.max(needsAttention ?? 0, assets.length);
+  const { t } = useTranslation();
   return (
     <section aria-labelledby="crypto-upgrade-status" className="ui-panel grid gap-4 p-comfortable">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -774,6 +789,8 @@ function CryptoUpgradeSummary({
               tone={attentionCount > 0 ? "critical" : "neutral"}
             />
           </div>
+
+          {unknownAlgorithm > 0 ? <p className="text-sm">{t("posture.design.unknownAlgorithm", { count: unknownAlgorithm })}</p> : null}
 
           {incomplete && assets.length === 0 ? (
             <p className="text-sm">{translateNow("posture.coverage.inconclusive")}</p>
@@ -947,6 +964,7 @@ type AlgorithmRollupRow = {
   total: number;
   quantumVulnerable: number;
   outOfPolicy: number;
+  unknown: number;
   migrationTarget: string;
   migrationStandard: string;
   futureReady: boolean;
@@ -961,6 +979,7 @@ export function rollupByAlgorithm(assets: CBOMAsset[]): AlgorithmRollupRow[] {
       total: 0,
       quantumVulnerable: 0,
       outOfPolicy: 0,
+      unknown: 0,
       // The served inventory carries the target per asset; assets sharing an
       // algorithm share it, so the first non-empty value describes the group.
       migrationTarget: asset.migration_target ?? "",
@@ -970,6 +989,7 @@ export function rollupByAlgorithm(assets: CBOMAsset[]): AlgorithmRollupRow[] {
     row.total += 1;
     if (asset.quantum_vulnerable) row.quantumVulnerable += 1;
     if (asset.out_of_policy) row.outOfPolicy += 1;
+    if (asset.unknown_algorithm) row.unknown += 1;
     if (!row.migrationTarget && asset.migration_target) {
       row.migrationTarget = asset.migration_target;
       row.migrationStandard = asset.migration_standard ?? "";
@@ -1003,15 +1023,17 @@ function AlgorithmRollup({ assets, loading }: { assets: CBOMAsset[]; loading: bo
           </td>
           <td>
             <StatusBadge
-              value={row.outOfPolicy > 0 ? "out_of_policy" : row.quantumVulnerable > 0 ? "quantum_vulnerable" : "ready"}
+              value={row.outOfPolicy > 0 ? "out_of_policy" : row.quantumVulnerable > 0 ? "quantum_vulnerable" : row.unknown > 0 ? "unknown" : "ready"}
               label={
                 row.outOfPolicy > 0
                   ? translateNow("posture.algorithmRollup.outOfPolicyCount", { count: String(row.outOfPolicy) })
                   : row.quantumVulnerable > 0
                     ? translateNow("posture.algorithmRollup.quantumVulnerableCount", { count: String(row.quantumVulnerable) })
-                    : translateNow("posture.algorithmRollup.noExposure")
+                    : row.unknown > 0
+                      ? translateNow("posture.design.unknownAlgorithmBadge")
+                      : translateNow("posture.algorithmRollup.noExposure")
               }
-              tone={row.outOfPolicy > 0 ? "critical" : row.quantumVulnerable > 0 ? "warning" : "success"}
+              tone={row.outOfPolicy > 0 ? "critical" : row.quantumVulnerable > 0 || row.unknown > 0 ? "warning" : "success"}
               vocabulary="risk"
             />
           </td>

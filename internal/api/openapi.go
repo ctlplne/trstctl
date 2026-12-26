@@ -4948,7 +4948,7 @@ func componentSchemas() map[string]*Schema {
 		"subject":   str(),
 		"algorithm": str(),
 		"key_bits":  {Type: "integer"},
-		"exposures": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"distrusted", "weak", "quantum_vulnerable", "out_of_policy"}}},
+		"exposures": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"distrusted", "weak", "quantum_vulnerable", "out_of_policy", "unknown_algorithm"}}},
 		"reasons":   {Type: "array", Items: str()},
 		"distrust":  object(map[string]*Schema{"entry": str(), "how": str()}, "entry", "how"),
 		"dependents": object(map[string]*Schema{
@@ -4974,9 +4974,10 @@ func componentSchemas() map[string]*Schema {
 		"cnsa_2_0": {Type: "string", Description: "What the report does not encode for national security systems."},
 		"summary": object(map[string]*Schema{
 			"items": {Type: "integer"}, "distrusted": {Type: "integer"}, "weak": {Type: "integer"}, "quantum_vulnerable": {Type: "integer"},
-			"replace_now": {Type: "integer"}, "deprecated": {Type: "integer"}, "upcoming": {Type: "integer"},
+			"unknown_algorithm": {Type: "integer", Description: "Keys whose algorithm could not be read; not counted as quantum-vulnerable or weak."},
+			"replace_now":       {Type: "integer"}, "deprecated": {Type: "integer"}, "upcoming": {Type: "integer"},
 			"with_plan": {Type: "integer"}, "without_plan": {Type: "integer"},
-		}, "items", "distrusted", "weak", "quantum_vulnerable", "replace_now", "deprecated", "upcoming", "with_plan", "without_plan"),
+		}, "items", "distrusted", "weak", "quantum_vulnerable", "unknown_algorithm", "replace_now", "deprecated", "upcoming", "with_plan", "without_plan"),
 		"items":       {Type: "array", Items: ref("CryptoRiskItem")},
 		"truncated":   {Type: "boolean", Description: "More keys qualified than the report lists; the summary and changes count every key."},
 		"input_limit": {Type: "string", Description: "Which inputs were read only in part."},
@@ -5830,15 +5831,16 @@ func componentSchemas() map[string]*Schema {
 		"public_key_der": {Type: "string", Format: "byte"},
 	}, "manifest", "signature", "public_key_der")
 	complianceInventorySummary := object(map[string]*Schema{
-		"certificates":             {Type: "integer"},
-		"crypto_assets":            {Type: "integer"},
-		"discovery_schedules":      {Type: "integer"},
-		"report_schedules":         {Type: "integer"},
-		"enabled_report_schedules": {Type: "integer"},
-		"frameworks_supported":     {Type: "integer"},
-		"report_types_supported":   {Type: "integer"},
-		"inventory_rows":           {Type: "integer"},
-	}, "certificates", "crypto_assets", "discovery_schedules", "report_schedules", "enabled_report_schedules", "frameworks_supported", "report_types_supported", "inventory_rows")
+		"certificates":                    {Type: "integer"},
+		"crypto_assets":                   {Type: "integer"},
+		"crypto_assets_unknown_algorithm": {Type: "integer", Description: "Keys among crypto_assets whose algorithm could not be read."},
+		"discovery_schedules":             {Type: "integer"},
+		"report_schedules":                {Type: "integer"},
+		"enabled_report_schedules":        {Type: "integer"},
+		"frameworks_supported":            {Type: "integer"},
+		"report_types_supported":          {Type: "integer"},
+		"inventory_rows":                  {Type: "integer"},
+	}, "certificates", "crypto_assets", "crypto_assets_unknown_algorithm", "discovery_schedules", "report_schedules", "enabled_report_schedules", "frameworks_supported", "report_types_supported", "inventory_rows")
 	complianceInventoryReport := object(map[string]*Schema{
 		"capability":    str(),
 		"generated_at":  timestamp(),
@@ -7955,18 +7957,19 @@ func componentSchemas() map[string]*Schema {
 		"high":        {Type: "integer", Description: "those of them with a high score"},
 	}, "credentials", "total", "critical", "high")
 	contextualRiskSummary := object(map[string]*Schema{
-		"total_analyzed":      {Type: "integer"},
-		"priorities":          {Type: "integer"},
-		"critical":            {Type: "integer"},
-		"high":                {Type: "integer"},
-		"medium":              {Type: "integer"},
-		"low":                 {Type: "integer"},
-		"high_blast_radius":   {Type: "integer"},
-		"weak_crypto_context": {Type: "integer"},
-		"orphaned":            {Type: "integer"},
-		"near_expiry":         {Type: "integer"},
-		"recommendations":     {Type: "integer"},
-	}, "total_analyzed", "priorities", "critical", "high", "medium", "low", "high_blast_radius", "weak_crypto_context", "orphaned", "near_expiry", "recommendations")
+		"certificates_analyzed": {Type: "integer", Description: "Certificates among the items analyzed; the list of certificate risk scores ranks exactly these."},
+		"total_analyzed":        {Type: "integer"},
+		"priorities":            {Type: "integer"},
+		"critical":              {Type: "integer"},
+		"high":                  {Type: "integer"},
+		"medium":                {Type: "integer"},
+		"low":                   {Type: "integer"},
+		"high_blast_radius":     {Type: "integer"},
+		"weak_crypto_context":   {Type: "integer"},
+		"orphaned":              {Type: "integer"},
+		"near_expiry":           {Type: "integer"},
+		"recommendations":       {Type: "integer"},
+	}, "total_analyzed", "certificates_analyzed", "priorities", "critical", "high", "medium", "low", "high_blast_radius", "weak_crypto_context", "orphaned", "near_expiry", "recommendations")
 	urgentRiskProjectionSummary := object(map[string]*Schema{
 		"analyzed": {Type: "integer"},
 		"critical": {Type: "integer"},
@@ -8070,15 +8073,17 @@ func componentSchemas() map[string]*Schema {
 		"quantum_vulnerable_assets": {Type: "integer"},
 		"out_of_policy_assets":      {Type: "integer"},
 		"needs_attention_assets":    {Type: "integer", Description: "Assets that are out of policy or quantum vulnerable, each counted once."},
+		"unknown_algorithm_assets":  {Type: "integer", Description: "Keys whose algorithm could not be read, such as a private key that needs its passphrase. They are in none of the other counts."},
 		"post_quantum_ready_assets": {Type: "integer"},
 		"percent_migrated":          {Type: "number"},
-	}, "total_assets", "quantum_vulnerable_assets", "out_of_policy_assets", "post_quantum_ready_assets", "percent_migrated")
+	}, "total_assets", "quantum_vulnerable_assets", "out_of_policy_assets", "unknown_algorithm_assets", "post_quantum_ready_assets", "percent_migrated")
 	cbomAsset := object(map[string]*Schema{
 		"certificate_fingerprint": {Type: "string", Description: "SHA-256 of the exact leaf observed for this certificate-key finding. Absent on historical or non-certificate observations; absence must not be inferred from a hostname or algorithm."},
 		"id":                      uuid(), "kind": str(), "location": str(), "algorithm": str(),
 		"key_bits": {Type: "integer"}, "protocol": str(), "cipher": str(), "library": str(),
 		"strength": str(), "quantum_vulnerable": {Type: "boolean"}, "out_of_policy": {Type: "boolean"},
-		"reasons": {Type: "array", Items: str()}, "migration_target": str(),
+		"unknown_algorithm": {Type: "boolean", Description: "The key's algorithm could not be read, so quantum_vulnerable and out_of_policy say nothing about it."},
+		"reasons":           {Type: "array", Items: str()}, "migration_target": str(),
 		"migration_standard": str(), "migration_generation": str(),
 		"observed_by":     {Type: "string", Description: "The agent whose report this fact came from; omitted for a fact the control plane read itself."},
 		"observed_at":     {Type: "string", Format: "date-time", Description: "When the fact was last observed."},

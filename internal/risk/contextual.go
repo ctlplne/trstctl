@@ -480,7 +480,7 @@ func scoreDiscoveryFinding(g reacher, finding store.DiscoveryFinding, now time.T
 	verdict := keyposture.FromMetadata(meta)
 	return CredentialRisk{
 		KeyFindings:  keyFindings(verdict),
-		Facts:        Facts{Distrusted: verdict.DistrustEntry, DistrustWhy: verdict.DistrustReason, Reported: reportedRisk(finding)},
+		Facts:        Facts{Distrusted: verdict.DistrustEntry, DistrustWhy: verdict.DistrustReason, Reported: reportedRisk(finding), Locked: lockedKeyFile(finding.Kind, meta)},
 		CredentialID: "discovery:" + finding.ID,
 		Subject:      firstNonEmptyRisk(metadataString(meta, "display_name"), metadataString(meta, "principal"), finding.Ref, finding.Fingerprint, finding.ID),
 		Kind:         kind,
@@ -494,6 +494,11 @@ func scoreDiscoveryFinding(g reacher, finding store.DiscoveryFinding, now time.T
 		GraphNodeID:  nodeID,
 		EvidenceRefs: []string{"discovery.finding:" + finding.ID},
 	}
+}
+
+// lockedKeyFile is a private key file that needs its passphrase.
+func lockedKeyFile(kind string, meta map[string]any) bool {
+	return kind == "private_key" && metadataString(meta, "encrypted") == "true"
 }
 
 // reportedRisk is the risk a detector gave a finding whose kind the ladder does not judge

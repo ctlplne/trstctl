@@ -35,6 +35,10 @@ type CustomerAssuranceFacts struct {
 	AddedInPeriod   int
 	RenewedInPeriod int
 	RevokedInPeriod int
+	// ReplacedInPeriod counts the certificates that another one took over from in the period: by
+	// a renewal, or because a scan read another certificate at the same address.
+	ReplacedInPeriod int
+	Replacements     []AssuranceReplacement
 
 	// FailedRenewals are renewal runs that ended failed in the period;
 	// FailedDeliveries are connector deliveries that failed or whose
@@ -67,6 +71,23 @@ type AssuranceCertificate struct {
 	NotAfter *time.Time
 	Owner    string
 }
+
+// AssuranceReplacement is one certificate that another took over from: where, from what, to
+// what and when. The successor's fields are empty when the record does not name it.
+type AssuranceReplacement struct {
+	ID, Subject, Site     string
+	FromIssuer, FromKey   string
+	FromBits              int
+	SuccessorID, ToIssuer string
+	ToKey                 string
+	ToBits                int
+	At                    time.Time
+}
+
+// replacedSQL holds for a certificate c that another one took over from in [$2, $3).
+// A scan that reads another certificate at the address records replaced_at; a renewal records
+// renewed_at.
+const replacedSQL = `COALESCE(c.replaced_at, c.renewed_at) >= $2 AND COALESCE(c.replaced_at, c.renewed_at) < $3`
 
 // AssuranceFailure is one failed renewal run or connector delivery.
 type AssuranceFailure struct {
@@ -118,6 +139,9 @@ func (s *Store) CustomerAssuranceFacts(ctx context.Context, tenantID string, at,
 			return err
 		}
 		var err error
+		if err = f.readReplacements(ctx, tx, tenantID, from, through); err != nil {
+			return err
+		}
 		if f.ExpiringSoonest, err = assuranceCertificates(ctx, tx, tenantID,
 			`c.not_after > $2 AND c.not_after <= $3`, at, at.Add(expiringWithin)); err != nil {
 			return err
@@ -185,6 +209,42 @@ func assuranceCertificates(ctx context.Context, tx pgx.Tx, tenantID, where strin
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// readReplacements counts and lists the replacements of the period, newest first.
+func (f *CustomerAssuranceFacts) readReplacements(ctx context.Context, tx pgx.Tx, tenantID string, from, through time.Time) error {
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM certificates c WHERE c.tenant_id = $1 AND `+replacedSQL+` AND `+lastingSQL("c"),
+		tenantID, from, through).Scan(&f.ReplacedInPeriod); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT c.id::text, c.subject, COALESCE(NULLIF(c.replaced_at_address, ''), c.deployment_location, ''),
+		        c.issuer, c.key_algorithm, c.key_bits,
+		        COALESCE(n.id::text, ''), COALESCE(n.issuer, ''), COALESCE(n.key_algorithm, ''), COALESCE(n.key_bits, 0),
+		        COALESCE(c.replaced_at, c.renewed_at)
+		   FROM certificates c
+		   LEFT JOIN LATERAL (
+		        SELECT s.id, s.issuer, s.key_algorithm, s.key_bits FROM certificates s
+		         WHERE s.tenant_id = $1 AND (s.replaces_id = c.id OR s.fingerprint = c.replaced_by_fingerprint)
+		         ORDER BY (s.fingerprint = c.replaced_by_fingerprint) DESC, s.created_at DESC, s.id
+		         LIMIT 1) n ON true
+		  WHERE c.tenant_id = $1 AND `+replacedSQL+` AND `+lastingSQL("c")+`
+		  ORDER BY COALESCE(c.replaced_at, c.renewed_at) DESC, c.id
+		  LIMIT `+strconv.Itoa(CustomerAssuranceListLimit), tenantID, from, through)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r AssuranceReplacement
+		if err := rows.Scan(&r.ID, &r.Subject, &r.Site, &r.FromIssuer, &r.FromKey, &r.FromBits,
+			&r.SuccessorID, &r.ToIssuer, &r.ToKey, &r.ToBits, &r.At); err != nil {
+			return err
+		}
+		f.Replacements = append(f.Replacements, r)
+	}
+	return rows.Err()
 }
 
 func assuranceFailures(ctx context.Context, tx pgx.Tx, tenantID string, from, through time.Time) ([]AssuranceFailure, error) {

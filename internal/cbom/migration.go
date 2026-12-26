@@ -2,6 +2,8 @@
 
 package cbom
 
+import "trstctl.com/trstctl/internal/store"
+
 // MigrationTarget names the edition-neutral replacement posture a finding should
 // move toward. Concrete licensed algorithm choices are supplied by ee/ through
 // the InstallLicensedPosture seam.
@@ -53,7 +55,10 @@ type MigrationProgress struct {
 	OutOfPolicyAssets       int `json:"out_of_policy_assets"`
 	// NeedsAttentionAssets counts an asset once when it is out of policy or
 	// quantum vulnerable (the two overlap, so their sum would count it twice).
-	NeedsAttentionAssets   int     `json:"needs_attention_assets"`
+	NeedsAttentionAssets int `json:"needs_attention_assets"`
+	// UnknownAlgorithmAssets are keys whose algorithm could not be read, so they are in
+	// none of the other counts.
+	UnknownAlgorithmAssets int     `json:"unknown_algorithm_assets"`
 	PostQuantumReadyAssets int     `json:"post_quantum_ready_assets"`
 	PercentMigrated        float64 `json:"percent_migrated"`
 }
@@ -71,6 +76,9 @@ func ProgressFor(findings []Finding) MigrationProgress {
 		}
 		if f.Class.OutOfPolicy || f.Class.QuantumVulnerable {
 			p.NeedsAttentionAssets++
+		}
+		if store.CryptoKeyAlgorithmUnknown(string(f.Kind), f.Algorithm) {
+			p.UnknownAlgorithmAssets++
 		}
 		if MigrationTargetFor(f).Generation == GenerationFutureReady {
 			p.PostQuantumReadyAssets++

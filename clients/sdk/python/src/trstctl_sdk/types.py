@@ -4233,6 +4233,7 @@ CBOMAsset = TypedDict(
         'quantum_vulnerable': bool,
         'reasons': list[str],
         'strength': str,
+        'unknown_algorithm': bool,
     },
     total=False,
 )
@@ -4320,6 +4321,7 @@ CBOMMigrationProgress = TypedDict(
         'post_quantum_ready_assets': int,
         'quantum_vulnerable_assets': int,
         'total_assets': int,
+        'unknown_algorithm_assets': int,
     },
     total=False,
 )
@@ -5691,6 +5693,7 @@ ComplianceInventorySummary = TypedDict(
     {
         'certificates': int,
         'crypto_assets': int,
+        'crypto_assets_unknown_algorithm': int,
         'discovery_schedules': int,
         'enabled_report_schedules': int,
         'frameworks_supported': int,
@@ -6010,6 +6013,7 @@ ContextualRiskPriority = TypedDict(
 ContextualRiskSummary = TypedDict(
     'ContextualRiskSummary',
     {
+        'certificates_analyzed': int,
         'critical': int,
         'high': int,
         'high_blast_radius': int,

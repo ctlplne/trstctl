@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -109,7 +110,9 @@ type CustomerInventory struct {
 	OwnershipCoveragePercent *int                  `json:"ownership_coverage_percent,omitempty"`
 	Unowned                  []CustomerCertificate `json:"unowned"`
 	CryptoAssets             int                   `json:"crypto_assets"`
-	DiscoveryInventoryRows   int                   `json:"discovery_inventory_rows"`
+	// CryptoAssetsUnknownAlgorithm are keys among CryptoAssets whose algorithm could not be read.
+	CryptoAssetsUnknownAlgorithm int `json:"crypto_assets_unknown_algorithm"`
+	DiscoveryInventoryRows       int `json:"discovery_inventory_rows"`
 }
 
 // CustomerCertificate names one certificate.
@@ -133,6 +136,20 @@ type CustomerCredentials struct {
 	FailedRenewals     int                   `json:"failed_renewals"`
 	FailedDeliveries   int                   `json:"failed_deliveries"`
 	Failures           []CustomerFailure     `json:"failures"`
+	// Replaced counts the certificates another one took over from in the period, renewals
+	// included; Replacements names the newest of them.
+	Replaced     int                   `json:"replaced"`
+	Replacements []CustomerReplacement `json:"replacements"`
+}
+
+// CustomerReplacement is one certificate replaced in the period.
+type CustomerReplacement struct {
+	ID      string    `json:"id"`
+	Subject string    `json:"subject"`
+	Site    string    `json:"site,omitempty"`
+	From    string    `json:"from"`
+	To      string    `json:"to,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 // CustomerFailure is one failed renewal run or connector delivery.
@@ -230,6 +247,7 @@ var customerMetrics = []customerMetric{
 	{"expiring", "Certificates expiring within 30 days", always(func(r CustomerReport) int { return r.Credentials.Expiring })},
 	{"expired_active", "Expired certificates still active", always(func(r CustomerReport) int { return r.Credentials.ExpiredActive })},
 	{"renewed", "Certificates renewed", always(func(r CustomerReport) int { return r.Credentials.Renewed })},
+	{"replaced", "Certificates replaced", always(func(r CustomerReport) int { return r.Credentials.Replaced })},
 	{"revoked", "Certificates revoked", always(func(r CustomerReport) int { return r.Credentials.Revoked })},
 	{"failed_renewals", "Failed renewals", always(func(r CustomerReport) int { return r.Credentials.FailedRenewals })},
 	{"failed_deliveries", "Failed deliveries", always(func(r CustomerReport) int { return r.Credentials.FailedDeliveries })},
@@ -253,12 +271,14 @@ func BuildCustomerReport(in CustomerInputs) (CustomerReport, error) {
 			ActiveCertificates: f.ActiveCertificates, OwnedCertificates: f.OwnedCertificates,
 			Unowned:      customerCertificates(f.UnownedSoonest),
 			CryptoAssets: in.Inventory.CryptoAssets, DiscoveryInventoryRows: in.Inventory.InventoryRows,
+			CryptoAssetsUnknownAlgorithm: in.Inventory.CryptoAssetsUnknownAlgorithm,
 		},
 		Credentials: CustomerCredentials{
 			ExpiringWithinDays: int(ExpiringWithin / (24 * time.Hour)), Expiring: f.Expiring,
 			ExpiringSoonest: customerCertificates(f.ExpiringSoonest), ExpiredActive: f.ExpiredActive,
 			Added: f.AddedInPeriod, Renewed: f.RenewedInPeriod, Revoked: f.RevokedInPeriod,
 			FailedRenewals: f.FailedRenewals, FailedDeliveries: f.FailedDeliveries, Failures: []CustomerFailure{},
+			Replaced: f.ReplacedInPeriod, Replacements: customerReplacements(f.Replacements),
 		},
 		Verification: CustomerVerification{
 			VerifiedDeliveries: f.VerifiedDeliveries, EndpointObservations: f.EndpointObservations,
@@ -345,6 +365,26 @@ func customerBrand(b branding.Brand) CustomerBrand {
 	return out
 }
 
+func customerReplacements(in []store.AssuranceReplacement) []CustomerReplacement {
+	out := make([]CustomerReplacement, 0, len(in))
+	for _, r := range in {
+		c := CustomerReplacement{ID: r.ID, Subject: r.Subject, Site: r.Site, From: issuedKey(r.FromIssuer, r.FromKey, r.FromBits), At: r.At.UTC()}
+		if r.SuccessorID != "" {
+			c.To = issuedKey(r.ToIssuer, r.ToKey, r.ToBits)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// issuedKey says who issued a certificate and what kind of key it holds.
+func issuedKey(issuer, algorithm string, bits int) string {
+	if bits > 0 && !strings.ContainsAny(algorithm, "0123456789") {
+		algorithm += " " + strconv.Itoa(bits)
+	}
+	return strings.Trim(issuer+", "+algorithm, ", ")
+}
+
 func customerCertificates(in []store.AssuranceCertificate) []CustomerCertificate {
 	out := make([]CustomerCertificate, 0, len(in))
 	for _, c := range in {
@@ -415,6 +455,14 @@ func customerSummary(r CustomerReport) []string {
 	}
 	out = append(out, fmt.Sprintf("In this period %s renewed, %s added to the inventory and %s revoked.",
 		plural(cred.Renewed, "certificate was", "certificates were"), countWas(cred.Added), countWas(cred.Revoked)))
+	if cred.Replaced > 0 {
+		out = append(out, fmt.Sprintf("%s replaced by another one, renewals included; each is listed below with where it was.",
+			plural(cred.Replaced, "certificate was", "certificates were")))
+	}
+	if inv.CryptoAssetsUnknownAlgorithm > 0 {
+		out = append(out, fmt.Sprintf("%s an algorithm that could not be read, such as a private key that needs its passphrase.",
+			plural(inv.CryptoAssetsUnknownAlgorithm, "cryptographic asset has", "cryptographic assets have")))
+	}
 	if cred.FailedRenewals+cred.FailedDeliveries == 0 {
 		out = append(out, "No renewal or delivery failed.")
 	} else {

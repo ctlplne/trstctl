@@ -26,8 +26,8 @@ func TestSummarizeContextualRiskCountsLeadershipSignals(t *testing.T) {
 		{Severity: "medium", OwnerActive: true},
 		{Severity: "low", OwnerActive: false, PriorityReasons: []string{"baseline_risk"}},
 	}
-	got := summarizeContextualRisk(priorities)
-	if got.TotalAnalyzed != 4 || got.Priorities != 4 || got.Critical != 1 || got.High != 1 || got.Medium != 1 || got.Low != 1 {
+	got := summarizeContextualRisk(priorities, 3)
+	if got.CertificatesAnalyzed != 3 || got.TotalAnalyzed != 4 || got.Priorities != 4 || got.Critical != 1 || got.High != 1 || got.Medium != 1 || got.Low != 1 {
 		t.Fatalf("severity summary wrong: %+v", got)
 	}
 	if got.HighBlastRadius != 2 || got.WeakCryptoContext != 1 || got.Orphaned != 2 || got.NearExpiry != 1 || got.Recommendations != 2 {

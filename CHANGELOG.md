@@ -689,6 +689,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   superseded, not "not found", once trstctl has installed its own in the same file.
 - An import preview calls a row incomplete for a missing folder policy only when the file names
   folders, and it takes an address of the form first.last@ for a person.
+- A discovery source can be changed: **Edit** on the page, or `trstctl-cli discovery sources update`.
+  Its runs and findings stay with it, and credential references that no read shows are kept.
+  Creating a source with the name of another one no longer changes that one; it is refused with a
+  hint to the update.
+- A scan run ends when its report is recorded. Recording a large report took longer than the agent
+  waits, and the run stayed `running` until the agent sent the report again.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -1351,6 +1357,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   that one signature cannot hold is written as numbered signed files, as
   `trstctl-cli audit export` does, with the command that checks them together. Filters that were
   changed and not applied are named at the button.
+- The same question gets the same number everywhere. A key whose algorithm cannot be read, such as a
+  key file that needs its passphrase, is counted as unknown in the list of cryptography, on the
+  readiness page, in the risk, assurance and compliance reports and in the CycloneDX export. Two of
+  them called it vulnerable and two not. Where a page and a command rank different things, both say
+  what they count.
+- The assurance report names the certificates replaced in the period: where, from which CA and key to
+  which, and when. It said "renewed: 0" after sites had moved to another CA.
+- A key file that needs its passphrase ranks below a plain one, and the page says why.
 
 ### Assistant interface (MCP)
 

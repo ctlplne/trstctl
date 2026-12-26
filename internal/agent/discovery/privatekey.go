@@ -19,6 +19,22 @@ const SourcePrivateKey = "private-key"
 
 const maxPrivateKeyFileSize = 1 << 20
 
+// LockedKeyRiskReason says why an encrypted key file is rated below a plain one.
+const LockedKeyRiskReason = "needs its passphrase"
+
+// PrivateKeyRisk rates a key file. Whoever reads a plain file holds the key; an encrypted one
+// also needs its passphrase, so it rates lower. A weak key rates higher either way.
+func PrivateKeyRisk(weak, encrypted bool) int {
+	risk := 85
+	if weak {
+		risk = 95
+	}
+	if encrypted {
+		risk -= 25
+	}
+	return risk
+}
+
 // PrivateKeyFound is a metadata-only finding for private-key material. The
 // fingerprint is derived from the public key when the key is parseable.
 type PrivateKeyFound struct {

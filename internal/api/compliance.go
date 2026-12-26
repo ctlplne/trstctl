@@ -264,14 +264,15 @@ type complianceInventoryReport struct {
 }
 
 type complianceInventorySummary struct {
-	Certificates           int `json:"certificates"`
-	CryptoAssets           int `json:"crypto_assets"`
-	DiscoverySchedules     int `json:"discovery_schedules"`
-	ReportSchedules        int `json:"report_schedules"`
-	EnabledReportSchedules int `json:"enabled_report_schedules"`
-	FrameworksSupported    int `json:"frameworks_supported"`
-	ReportTypesSupported   int `json:"report_types_supported"`
-	InventoryRows          int `json:"inventory_rows"`
+	Certificates                 int `json:"certificates"`
+	CryptoAssets                 int `json:"crypto_assets"`
+	CryptoAssetsUnknownAlgorithm int `json:"crypto_assets_unknown_algorithm"`
+	DiscoverySchedules           int `json:"discovery_schedules"`
+	ReportSchedules              int `json:"report_schedules"`
+	EnabledReportSchedules       int `json:"enabled_report_schedules"`
+	FrameworksSupported          int `json:"frameworks_supported"`
+	ReportTypesSupported         int `json:"report_types_supported"`
+	InventoryRows                int `json:"inventory_rows"`
 }
 
 // WithComplianceEvidence wires the served compliance evidence-pack backend.
@@ -677,14 +678,15 @@ func (a *API) getComplianceInventoryReport(w http.ResponseWriter, r *http.Reques
 		Capability:  "CAP-OBS-02",
 		GeneratedAt: time.Now().UTC(),
 		Summary: complianceInventorySummary{
-			Certificates:           counts.Certificates,
-			CryptoAssets:           counts.CryptoAssets,
-			DiscoverySchedules:     counts.DiscoverySchedules,
-			ReportSchedules:        counts.ReportSchedules,
-			EnabledReportSchedules: counts.EnabledReportSchedules,
-			FrameworksSupported:    len(frameworks),
-			ReportTypesSupported:   len(complianceReportTypes),
-			InventoryRows:          counts.InventoryRows,
+			Certificates:                 counts.Certificates,
+			CryptoAssets:                 counts.CryptoAssets,
+			CryptoAssetsUnknownAlgorithm: counts.CryptoAssetsUnknownAlgorithm,
+			DiscoverySchedules:           counts.DiscoverySchedules,
+			ReportSchedules:              counts.ReportSchedules,
+			EnabledReportSchedules:       counts.EnabledReportSchedules,
+			FrameworksSupported:          len(frameworks),
+			ReportTypesSupported:         len(complianceReportTypes),
+			InventoryRows:                counts.InventoryRows,
 		},
 		Frameworks:  frameworks,
 		ReportTypes: append([]string(nil), complianceReportTypes...),

@@ -786,6 +786,7 @@ const previewReaders: Record<string, (launchSearch: string) => unknown> = {
     ],
     migration_progress: {
       total_assets: 2,
+      unknown_algorithm_assets: 0,
       out_of_policy_assets: 1,
       quantum_vulnerable_assets: 1,
       post_quantum_ready_assets: 1,

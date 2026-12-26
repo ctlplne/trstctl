@@ -230,22 +230,25 @@ type CBOMReport struct {
 // CBOMAsset is one customer-readable crypto inventory row with migration posture.
 type CBOMAsset struct {
 	supplier               *store.CBOMSupplierObservation
-	CertificateFingerprint string   `json:"certificate_fingerprint,omitempty"`
-	ID                     string   `json:"id"`
-	Kind                   string   `json:"kind"`
-	Location               string   `json:"location"`
-	Algorithm              string   `json:"algorithm,omitempty"`
-	KeyBits                int      `json:"key_bits,omitempty"`
-	Protocol               string   `json:"protocol,omitempty"`
-	Cipher                 string   `json:"cipher,omitempty"`
-	Library                string   `json:"library,omitempty"`
-	Strength               string   `json:"strength"`
-	QuantumVulnerable      bool     `json:"quantum_vulnerable"`
-	OutOfPolicy            bool     `json:"out_of_policy"`
-	Reasons                []string `json:"reasons,omitempty"`
-	MigrationTarget        string   `json:"migration_target"`
-	MigrationStandard      string   `json:"migration_standard"`
-	MigrationGeneration    string   `json:"migration_generation"`
+	CertificateFingerprint string `json:"certificate_fingerprint,omitempty"`
+	ID                     string `json:"id"`
+	Kind                   string `json:"kind"`
+	Location               string `json:"location"`
+	Algorithm              string `json:"algorithm,omitempty"`
+	KeyBits                int    `json:"key_bits,omitempty"`
+	Protocol               string `json:"protocol,omitempty"`
+	Cipher                 string `json:"cipher,omitempty"`
+	Library                string `json:"library,omitempty"`
+	Strength               string `json:"strength"`
+	QuantumVulnerable      bool   `json:"quantum_vulnerable"`
+	OutOfPolicy            bool   `json:"out_of_policy"`
+	// UnknownAlgorithm says that the key could not be read, so the two verdicts above
+	// say nothing about it.
+	UnknownAlgorithm    bool     `json:"unknown_algorithm,omitempty"`
+	Reasons             []string `json:"reasons,omitempty"`
+	MigrationTarget     string   `json:"migration_target"`
+	MigrationStandard   string   `json:"migration_standard"`
+	MigrationGeneration string   `json:"migration_generation"`
 	// ConfigSource is "default" for a host-config fact a product reaches
 	// only through its built-in default, and ProductVersion the installed
 	// package whose default it is (X2-L7); absent for a stated fact.
@@ -307,7 +310,7 @@ func CBOMInventoryFromAssets(assets []store.CryptoAsset) CBOMInventoryResponse {
 			ID: a.ID, supplier: a.Supplier, Kind: a.Kind, Location: a.Location, Algorithm: a.Algorithm, CertificateFingerprint: a.CertificateFingerprint,
 			KeyBits: a.KeyBits, Protocol: a.Protocol, Cipher: a.Cipher, Library: a.Library,
 			Strength: a.Strength, QuantumVulnerable: a.QuantumVulnerable,
-			OutOfPolicy: a.OutOfPolicy, Reasons: a.Reasons,
+			OutOfPolicy: a.OutOfPolicy, Reasons: a.Reasons, UnknownAlgorithm: store.CryptoKeyAlgorithmUnknown(a.Kind, a.Algorithm),
 			MigrationTarget: target.Algorithm, MigrationStandard: target.Standard,
 			MigrationGeneration: target.Generation, ConfigSource: a.ConfigSource, ProductVersion: a.ProductVersion,
 			ObservedBy: a.ObservedBy, ObservedAt: a.LastObservedAt,

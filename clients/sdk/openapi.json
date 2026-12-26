@@ -16006,6 +16006,10 @@
           },
           "strength": {
             "type": "string"
+          },
+          "unknown_algorithm": {
+            "description": "The key's algorithm could not be read, so quantum_vulnerable and out_of_policy say nothing about it.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -16293,12 +16297,17 @@
           },
           "total_assets": {
             "type": "integer"
+          },
+          "unknown_algorithm_assets": {
+            "description": "Keys whose algorithm could not be read, such as a private key that needs its passphrase. They are in none of the other counts.",
+            "type": "integer"
           }
         },
         "required": [
           "total_assets",
           "quantum_vulnerable_assets",
           "out_of_policy_assets",
+          "unknown_algorithm_assets",
           "post_quantum_ready_assets",
           "percent_migrated"
         ],
@@ -22375,6 +22384,10 @@
           "crypto_assets": {
             "type": "integer"
           },
+          "crypto_assets_unknown_algorithm": {
+            "description": "Keys among crypto_assets whose algorithm could not be read.",
+            "type": "integer"
+          },
           "discovery_schedules": {
             "type": "integer"
           },
@@ -22397,6 +22410,7 @@
         "required": [
           "certificates",
           "crypto_assets",
+          "crypto_assets_unknown_algorithm",
           "discovery_schedules",
           "report_schedules",
           "enabled_report_schedules",
@@ -23523,6 +23537,10 @@
       },
       "ContextualRiskSummary": {
         "properties": {
+          "certificates_analyzed": {
+            "description": "Certificates among the items analyzed; the list of certificate risk scores ranks exactly these.",
+            "type": "integer"
+          },
           "critical": {
             "type": "integer"
           },
@@ -23559,6 +23577,7 @@
         },
         "required": [
           "total_analyzed",
+          "certificates_analyzed",
           "priorities",
           "critical",
           "high",
@@ -24175,7 +24194,8 @@
                 "distrusted",
                 "weak",
                 "quantum_vulnerable",
-                "out_of_policy"
+                "out_of_policy",
+                "unknown_algorithm"
               ],
               "type": "string"
             },
@@ -24386,6 +24406,10 @@
               "replace_now": {
                 "type": "integer"
               },
+              "unknown_algorithm": {
+                "description": "Keys whose algorithm could not be read; not counted as quantum-vulnerable or weak.",
+                "type": "integer"
+              },
               "upcoming": {
                 "type": "integer"
               },
@@ -24404,6 +24428,7 @@
               "distrusted",
               "weak",
               "quantum_vulnerable",
+              "unknown_algorithm",
               "replace_now",
               "deprecated",
               "upcoming",
@@ -24707,6 +24732,45 @@
               "renewed": {
                 "type": "integer"
               },
+              "replaced": {
+                "description": "Certificates another one took over from in the period, renewals included.",
+                "type": "integer"
+              },
+              "replacements": {
+                "description": "At most 10, newest first.",
+                "items": {
+                  "properties": {
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "subject",
+                    "from",
+                    "at"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "revoked": {
                 "type": "integer"
               }
@@ -24721,7 +24785,9 @@
               "revoked",
               "failed_renewals",
               "failed_deliveries",
-              "failures"
+              "failures",
+              "replaced",
+              "replacements"
             ],
             "type": "object"
           },
@@ -24823,6 +24889,10 @@
               "crypto_assets": {
                 "type": "integer"
               },
+              "crypto_assets_unknown_algorithm": {
+                "description": "Keys among crypto_assets whose algorithm could not be read.",
+                "type": "integer"
+              },
               "discovery_inventory_rows": {
                 "type": "integer"
               },
@@ -24846,6 +24916,7 @@
               "owned_certificates",
               "unowned",
               "crypto_assets",
+              "crypto_assets_unknown_algorithm",
               "discovery_inventory_rows"
             ],
             "type": "object"
@@ -99695,6 +99766,83 @@
         "x-trstctl-permission": "discovery:write"
       }
     },
+    "/api/v1/discovery/sources/{id}": {
+      "put": {
+        "operationId": "updateDiscoverySource",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoverySourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverySource"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change a saved discovery source's name or configuration",
+        "x-trstctl-permission": "discovery:write"
+      }
+    },
     "/api/v1/discovery/sources/{id}/preflight": {
       "get": {
         "operationId": "preflightDiscoverySource",
@@ -121712,7 +121860,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Rank credentials by composite risk score",
+        "summary": "Rank the certificates in use by composite risk score",
         "x-trstctl-also-requires": [
           {
             "permission": "certs:read",

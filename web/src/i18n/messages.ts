@@ -21440,6 +21440,27 @@ export const messages = {
     defaultMessage: "Source",
     description: "Column header for discovery finding source.",
   },
+  "discovery.sourceEdit.open": { defaultMessage: "Edit", description: "Button that opens a saved discovery source for changes." },
+  "discovery.sourceEdit.heading": { defaultMessage: "Change {name}", description: "Heading of the form that changes a discovery source." },
+  "discovery.sourceEdit.help": {
+    defaultMessage:
+      "Saving keeps the source's runs and findings. To scan a different kind of thing, create a new source. Stored credential references are kept unless you replace them.",
+    description: "Help above the form that changes a discovery source.",
+  },
+  "discovery.sourceEdit.name": { defaultMessage: "Name", description: "Source name field." },
+  "discovery.sourceEdit.targets": { defaultMessage: "Addresses to scan, one per line", description: "Field listing a source's addresses." },
+  "discovery.sourceEdit.settings": { defaultMessage: "Other settings (JSON)", description: "Field holding the rest of a source's settings." },
+  "discovery.sourceEdit.save": { defaultMessage: "Save changes", description: "Save button of the source form." },
+  "discovery.sourceEdit.cancel": { defaultMessage: "Cancel", description: "Close the source form without saving." },
+  "discovery.sourceEdit.invalidSettings": {
+    defaultMessage: "The settings are not valid JSON. Correct them and save again.",
+    description: "Error when the settings box does not parse.",
+  },
+  "discovery.sourceEdit.failed": { defaultMessage: "The source was not changed", description: "Fallback error when saving a source fails." },
+  "discovery.findings.riskNeedsPassphrase": {
+    defaultMessage: "{score} (needs its passphrase)",
+    description: "Risk of an encrypted private key file, with why it is rated below a plain one.",
+  },
   "discovery.findings.columnRisk": {
     defaultMessage: "Risk",
     description: "Column header for discovery finding risk score.",
@@ -29437,7 +29458,7 @@ export const messages = {
     description: "Compact summary above the contextual risk worklist.",
   },
   "risk.contextual.analyzedSummary": {
-    defaultMessage: "Credentials analyzed: {count}",
+    defaultMessage: "Items analyzed (certificates, keys, identities and findings): {count}. Certificates among them: {certificates}.",
     description: "Compact coverage count beside the contextual risk worklist.",
   },
   "risk.contextual.why": {
@@ -29613,7 +29634,7 @@ export const messages = {
     description: "Accessible label for the canonical urgent risk summary region.",
   },
   "risk.urgent.analyzed": {
-    defaultMessage: "Unique credentials analyzed",
+    defaultMessage: "Unique items analyzed",
     description: "Canonical risk tile for deduplicated analyzed credentials.",
   },
   "risk.urgent.critical": {
@@ -45945,6 +45966,12 @@ export const messages = {
     defaultMessage: "Upgrade status",
     description: "Upgrade summary heading.",
   },
+  "posture.design.unknownAlgorithm": {
+    defaultMessage:
+      "Keys with an unknown algorithm: {count}. They could not be read, for example because they need a passphrase, so they do not count as needing attention or as ready. Ask each key's owner what it is.",
+    description: "Readiness summary line for keys whose algorithm could not be read.",
+  },
+  "posture.design.unknownAlgorithmBadge": { defaultMessage: "Unknown algorithm", description: "Status of a key whose algorithm could not be read." },
   "posture.design.reason.futureRisk": {
     defaultMessage: "Not ready for future quantum threats",
     description: "Future-risk reason.",
@@ -51640,6 +51667,15 @@ export const messages = {
   "audit.reports.exposure.distrusted": { defaultMessage: "Distrusted", description: "Key exposure." },
   "audit.reports.exposure.weak": { defaultMessage: "Weak", description: "Key exposure." },
   "audit.reports.exposure.quantumVulnerable": { defaultMessage: "Quantum-vulnerable", description: "Key exposure." },
+  "audit.reports.exposure.unknownAlgorithm": { defaultMessage: "Unknown algorithm", description: "Key exposure." },
+  "audit.reports.crypto.unknownAlgorithm": { defaultMessage: "Unknown algorithm", description: "Report figure." },
+  "audit.reports.assurance.unknownAlgorithm": { defaultMessage: "Assets with an unknown algorithm", description: "Report figure." },
+  "audit.reports.assurance.replaced": { defaultMessage: "Replaced, renewals included", description: "Report figure." },
+  "audit.reports.assurance.replacements": { defaultMessage: "Certificates replaced, newest first", description: "Table name." },
+  "audit.reports.assurance.replacementsNone": { defaultMessage: "No certificate was replaced in this period", description: "Empty table title." },
+  "audit.reports.col.where": { defaultMessage: "Where", description: "Report column." },
+  "audit.reports.col.from": { defaultMessage: "From", description: "Report column: the replaced certificate's issuer and key." },
+  "audit.reports.col.to": { defaultMessage: "To", description: "Report column: the new certificate's issuer and key." },
   "audit.reports.exposure.outOfPolicy": { defaultMessage: "Outside policy", description: "Key exposure." },
   "audit.reports.deadline.replaceNow": { defaultMessage: "Replace now", description: "Key deadline status." },
   "audit.reports.deadline.deprecated": { defaultMessage: "Deprecated", description: "Key deadline status." },

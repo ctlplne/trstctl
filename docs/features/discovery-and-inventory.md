@@ -1214,6 +1214,11 @@ upgrade at the same path updates the same asset. The CycloneDX export writes eac
 from the agent's finding; the migration workflow does not offer them, since a library is
 upgraded and a key replaced on its host.
 
+A key file that needs its passphrase has an unknown algorithm. The list, the readiness page,
+the risk and assurance reports and the CycloneDX export (property `trstctl:unknown_algorithm`)
+count it on its own: it is neither quantum-vulnerable nor safe. Such a file also ranks below a
+plain key file, because reading it does not yet give the key.
+
 Beside them the agent reads the host's system crypto policy (X2-L6), on Fedora, RHEL and
 their relatives: `/etc/crypto-policies/config` names the policy every TLS library starts
 from (DEFAULT, LEGACY, FUTURE, FIPS, with sub-policies such as `DEFAULT:PQ`), and the
@@ -2076,6 +2081,16 @@ JSON
 trstctl-cli discovery runs start -f run.json
 trstctl-cli discovery runs get <run-id>
 ```
+
+To change a saved source, send its whole definition again, with the same kind:
+
+```sh
+trstctl-cli discovery sources update <source-id> -f source.json
+```
+
+Runs and findings stay with the source. A credential reference that you leave out is kept;
+send an empty string to remove it. Creating a source whose name already exists is refused
+unless the definition is the same as the saved one.
 
 Copy the run ID from the start response. Read that exact run until its status is
 `succeeded`. A `queued` or `running` response is still pending work; a `failed` run

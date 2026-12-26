@@ -1700,6 +1700,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/certificates/{id}/key-attestation", opID: "getCertificateKeyAttestation", summary: "Get a certificate's device-bound custody evidence for offline re-verification", handler: a.getCertificateKeyAttestation, pathParams: idPath, resSchema: "CertificateKeyAttestation", successCode: "200", perm: authz.CertsRead},
 
 		{method: "POST", path: "/api/v1/discovery/sources", opID: "createDiscoverySource", summary: "Create a discovery source", handler: a.createDiscoverySource, reqSchema: "DiscoverySourceRequest", resSchema: "DiscoverySource", successCode: "201", mutation: true, perm: authz.DiscoveryWrite},
+		{method: "PUT", path: "/api/v1/discovery/sources/{id}", opID: "updateDiscoverySource", summary: "Change a saved discovery source's name or configuration", handler: a.updateDiscoverySource, pathParams: idPath, reqSchema: "DiscoverySourceRequest", resSchema: "DiscoverySource", successCode: "200", mutation: true, perm: authz.DiscoveryWrite},
 		{method: "GET", path: "/api/v1/discovery/capabilities", opID: "listDiscoveryCapabilities", summary: "List typed discovery source capabilities and configuration fields", handler: a.listDiscoveryCapabilities, resSchema: "DiscoveryCapabilityCatalog", successCode: "200", perm: authz.DiscoveryRead},
 		{method: "POST", path: "/api/v1/discovery/plans/preview", opID: "previewDiscoveryPlan", summary: "Validate and normalize a state-free discovery plan", handler: a.previewDiscoveryPlan, reqSchema: "DiscoverySourceRequest", resSchema: "DiscoveryPlanPreview", successCode: "200", perm: authz.DiscoveryWrite},
 		{method: "GET", path: "/api/v1/discovery/segments", opID: "listDiscoverySegments", summary: "List the declared discovery segments, the least recently swept first", handler: a.listDiscoverySegments, resSchema: "DiscoverySegmentList", successCode: "200", perm: authz.DiscoveryRead},
@@ -1897,7 +1898,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/migrations/runs/{id}/rollback", opID: "rollbackMigrationRun", summary: "Roll back changed waves newest-first and remove successor trust last", handler: a.rollbackMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
 		{method: "GET", path: "/api/v1/graph/trust-stores/{id}", opID: "graphTrustStores", summary: "List the discovered trust stores that carry a CA's anchor, and the hosts they sit on", handler: a.graphTrustStores, pathParams: graphNodePath, resSchema: "GraphTrustStores", successCode: "200", perm: authz.GraphRead},
 
-		{method: "GET", path: "/api/v1/risk/credentials", opID: "listRiskScores", summary: "Rank credentials by composite risk score", handler: a.listRiskScores, query: []param{
+		{method: "GET", path: "/api/v1/risk/credentials", opID: "listRiskScores", summary: "Rank the certificates in use by composite risk score", handler: a.listRiskScores, query: []param{
 			{name: "sort", typ: "string", desc: "score (default) or expiry"},
 			{name: "min_score", typ: "number", desc: "only credentials with at least this score"},
 			{name: "privilege", typ: "string", desc: "only credentials of at least this privilege: low, standard, high or critical"},

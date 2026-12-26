@@ -1327,6 +1327,7 @@ describe("operational console surface", () => {
       summary: {
         ...emptyContextualRiskPriorities().summary,
         total_analyzed: 2,
+        certificates_analyzed: 1,
         priorities: 2,
         critical: 1,
         high_blast_radius: 1,
@@ -1688,6 +1689,7 @@ describe("operational console surface", () => {
       ...emptyContextualRiskPriorities(),
       summary: {
         total_analyzed: 2,
+        certificates_analyzed: 1,
         priorities: 2,
         critical: 1,
         high: 0,
@@ -1738,7 +1740,7 @@ describe("operational console surface", () => {
     await waitFor(() => expect(apiMock.nhiStaticPosture).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(apiMock.nhiExposurePosture).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("heading", { name: "Highest-risk credentials" })).toBeInTheDocument();
-    expect(screen.getByText("Credentials analyzed: 2")).toBeInTheDocument();
+    expect(screen.getByText("Items analyzed (certificates, keys, identities and findings): 2. Certificates among them: 1.")).toBeInTheDocument();
     expect(screen.getByText("payments-api.prod")).toBeInTheDocument();
     expect(screen.getByText("Wide impact")).toBeInTheDocument();
     expect(screen.getByText("Outdated cryptography")).toBeInTheDocument();
@@ -2033,6 +2035,7 @@ describe("operational console surface", () => {
       ...emptyContextualRiskPriorities(),
       summary: {
         total_analyzed: 1,
+        certificates_analyzed: 1,
         priorities: 1,
         critical: 1,
         high: 0,
@@ -2073,7 +2076,7 @@ describe("operational console surface", () => {
     renderAt("/risk");
 
     expect(await screen.findByText("ssh-key-prod")).toBeInTheDocument();
-    expect(screen.getByText("Credentials analyzed: 1")).toBeInTheDocument();
+    expect(screen.getByText("Items analyzed (certificates, keys, identities and findings): 1. Certificates among them: 1.")).toBeInTheDocument();
     expect(screen.getByText("Wide impact")).toBeInTheDocument();
     expect(screen.getByText("No active owner")).toBeInTheDocument();
     expect(screen.queryByText("Certificates only today")).not.toBeInTheDocument();
@@ -2221,6 +2224,7 @@ function emptyContextualRiskPriorities() {
     coverage: ["credential_risk_scores", "graph_blast_radius", "resource_reachability", "cbom_crypto_context", "owner_and_rotation_context"],
     summary: {
       total_analyzed: 0,
+      certificates_analyzed: 0,
       priorities: 0,
       critical: 0,
       high: 0,

@@ -2836,6 +2836,7 @@ export interface Api {
   createDiscoverySegment(input: DiscoverySegmentRequest, idempotencyKey?: string): Promise<DiscoverySegment>;
   discoverySources(options?: { limit?: number; cursor?: string }): Promise<DiscoverySourceList>;
   createDiscoverySource(input: DiscoverySourceRequest): Promise<DiscoverySource>;
+  updateDiscoverySource(id: string, input: DiscoverySourceRequest): Promise<DiscoverySource>;
   discoverySchedules(options?: { limit?: number; cursor?: string }): Promise<DiscoveryScheduleList>;
   createDiscoverySchedule(input: DiscoveryScheduleRequest): Promise<DiscoverySchedule>;
   getDiscoverySchedule(id: string): Promise<DiscoverySchedule>;
@@ -4074,6 +4075,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   createDiscoverySegment: (input, idempotencyKey) => mutate<DiscoverySegment>("POST", "/api/v1/discovery/segments", input, idempotencyKey),
   discoverySources: (options) => req<DiscoverySourceList>(`/api/v1/discovery/sources${pageQueryString(options)}`),
   createDiscoverySource: (input) => mutate<DiscoverySource>("POST", "/api/v1/discovery/sources", input),
+  updateDiscoverySource: (id, input) => mutate<DiscoverySource>("PUT", `/api/v1/discovery/sources/${encodeURIComponent(id)}`, input),
   discoverySchedules: (options) => req<DiscoveryScheduleList>(`/api/v1/discovery/schedules${pageQueryString(options)}`),
   createDiscoverySchedule: (input) => mutate<DiscoverySchedule>("POST", "/api/v1/discovery/schedules", input),
   getDiscoverySchedule: (id) => req<DiscoverySchedule>(`/api/v1/discovery/schedules/${encodeURIComponent(id)}`),

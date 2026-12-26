@@ -11444,6 +11444,53 @@
    }
   ]
  },
+ "PUT /api/v1/discovery/sources/{id}": {
+  "schema": "DiscoverySourceRequest",
+  "fields": [
+   {
+    "name": "config",
+    "type": "object"
+   },
+   {
+    "name": "kind",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "adcs",
+     "agent",
+     "api_key",
+     "azure_machine_identity",
+     "cloud_access_key",
+     "cloud_certificate",
+     "cloud_kms_key",
+     "cloud_machine_entitlement",
+     "cloud_network_path",
+     "cloud_secret",
+     "credential_compromise",
+     "ct_log",
+     "drift",
+     "gcp_machine_identity",
+     "k8s_ingress_gateway",
+     "load_balancer_tls",
+     "manual",
+     "network",
+     "nhi_behavior",
+     "nhi_cross_surface",
+     "oauth_grant",
+     "pam_signin",
+     "secret_store",
+     "service_account",
+     "ssh",
+     "ssh_trust"
+    ]
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "PUT /api/v1/edge/segments/{segmentID}": {
   "schema": "EdgeSegmentPolicyInput",
   "fields": [

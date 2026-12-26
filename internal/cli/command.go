@@ -418,6 +418,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"access", "cloud", "changes", "execute"}, Method: "POST", Path: "/api/v1/cloud-entitlements/changes/{id}/execute", Body: bodyNone, Summary: "Consume exact human approval and queue a cloud machine change"},
 
 	{Name: []string{"discovery", "sources", "create"}, Method: "POST", Path: "/api/v1/discovery/sources", Body: bodyFile, Summary: "Create a discovery source"},
+	{Name: []string{"discovery", "sources", "update"}, Method: "PUT", Path: "/api/v1/discovery/sources/{id}", Body: bodyFile, Summary: "Change a discovery source's name or configuration"},
 	{Name: []string{"discovery", "capabilities"}, Method: "GET", Path: "/api/v1/discovery/capabilities", Summary: "List typed discovery source capabilities, prerequisites, and configuration fields"},
 	{Name: []string{"discovery", "plans", "preview"}, Method: "POST", Path: "/api/v1/discovery/plans/preview", Body: bodyFile, Summary: "Validate and normalize a discovery plan without saving or scanning"},
 	{Name: []string{"discovery", "segments", "list"}, Method: "GET", Path: "/api/v1/discovery/segments", Summary: "List the declared discovery segments, the least recently swept first"},
@@ -862,7 +863,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"owners", "unowned"}, Method: "GET", Path: "/api/v1/owners/unowned", Query: []string{"limit", "cursor"}, Summary: "List managed identities whose ownership cannot answer an incident question"},
 	{Name: []string{"graph", "query"}, Method: "POST", Path: "/api/v1/graph/query", Body: bodyCypher, Summary: "Run a Cypher-style query"},
 
-	{Name: []string{"risk", "credentials"}, Method: "GET", Path: "/api/v1/risk/credentials", Query: []string{"sort", "min_score", "privilege", "owner", "limit"}, Summary: "Rank credentials by risk score"},
+	{Name: []string{"risk", "credentials"}, Method: "GET", Path: "/api/v1/risk/credentials", Query: []string{"sort", "min_score", "privilege", "owner", "limit"}, Summary: "Rank the certificates in use by risk score"},
 	{Name: []string{"risk", "contextual-priorities"}, Method: "GET", Path: "/api/v1/risk/contextual-priorities", Query: []string{"limit"}, Summary: "Prioritize credential risk with blast-radius context"},
 	// B-4: which identities signed, and did the transparency entry land.
 	{Name: []string{"code-signing", "identities"}, Method: "GET", Path: "/api/v1/code-signing/identities", Summary: "List signing operations with transparency-log verification state"},

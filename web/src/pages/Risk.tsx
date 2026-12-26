@@ -503,7 +503,12 @@ function ContextualRiskPanel({
           {priorities && <p className="mt-1 text-sm text-muted-foreground">{t("risk.contextual.decisionSummary", { count: prioritiesMore.total })}</p>}
         </div>
         {priorities && (
-          <p className="text-caption text-muted-foreground">{t("risk.contextual.analyzedSummary", { count: priorities.summary.total_analyzed })}</p>
+          <p className="text-caption text-muted-foreground">
+            {t("risk.contextual.analyzedSummary", {
+              count: priorities.summary.total_analyzed,
+              certificates: priorities.summary.certificates_analyzed,
+            })}
+          </p>
         )}
       </div>
 

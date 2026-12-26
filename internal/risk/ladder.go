@@ -68,6 +68,9 @@ type Facts struct {
 	// Renewing holds for a certificate that ends soon and that trstctl or its own client renews
 	// in time, so its end is nobody's work.
 	Renewing bool
+	// Locked holds for a key file that needs its passphrase: whoever reads the file does
+	// not hold the key yet.
+	Locked bool
 }
 
 func (f Facts) servedAt() string {
@@ -164,6 +167,10 @@ func classify(in ladderInput) ladderResult {
 	}
 	if rung != RungNone && !in.ownerActive && rung != RungEndingUnowned {
 		x++
+	}
+	if in.facts.Locked {
+		x /= 2
+		reason = strings.TrimSuffix(reason, ".") + ". The key file needs its passphrase, so it ranks below a plain one"
 	}
 	b := rungBands[rung]
 	floor := b.floor

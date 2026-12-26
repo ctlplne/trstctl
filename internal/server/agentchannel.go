@@ -44,6 +44,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/grpcdrain"
@@ -329,8 +330,10 @@ type agentService struct {
 	roleRefusals refusalWindow
 	// refusals remembers the reports that could not be recorded, and recordGrace how long
 	// one of them is refused before its job ends (resultNotRecorded).
-	refusals    refusedReports
-	recordGrace time.Duration
+	refusals refusedReports
+	// scansRecording holds the scan jobs whose reports are being recorded now.
+	scansRecording sync.Map
+	recordGrace    time.Duration
 	// workloadSVIDLimit rate-limits workload SVID fetches per agent (C0276).
 	workloadSVIDLimit workloadSVIDLimiter
 	// gatewayBoundHosts lists the host names of the targets bound to one
@@ -1593,6 +1596,12 @@ findingLoop:
 			// key proven". Keep genuine weaknesses and unsafe file modes at
 			// their reported severity even when this key is managed.
 			risk = 0
+		}
+		if kind == "private_key" && findingMetadata["encrypted"] == "true" {
+			// The control plane decides here too: an older agent rated an encrypted
+			// file like a plain one. The finding says why it rates lower.
+			risk = min(risk, agentdiscovery.PrivateKeyRisk(findingMetadata["key_strength"] == "weak", true))
+			findingMetadata["risk_reason"] = agentdiscovery.LockedKeyRiskReason
 		}
 		if kind == agentTrustStoreFindingKind || kind == "x509_certificate" {
 			// Part 4: the control plane's distrust list decides, not the report.

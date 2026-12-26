@@ -99,6 +99,7 @@ table.report-frame > tbody > tr > td, table.report-frame > tfoot > tr > td { pad
 <tr><th>Active certificates</th><td class="num">{{.R.Inventory.ActiveCertificates}}</td></tr>
 <tr><th>With a named owner</th><td class="num">{{.R.Inventory.OwnedCertificates}}{{with .R.Inventory.OwnershipCoveragePercent}} ({{.}}%){{end}}</td></tr>
 <tr><th>Cryptographic assets</th><td class="num">{{.R.Inventory.CryptoAssets}}</td></tr>
+<tr><th>&hellip; with an algorithm that could not be read</th><td class="num">{{.R.Inventory.CryptoAssetsUnknownAlgorithm}}</td></tr>
 <tr><th>Discovery inventory records</th><td class="num">{{.R.Inventory.DiscoveryInventoryRows}}</td></tr>
 </table>
 {{if .R.Inventory.Unowned}}<p>Certificates without an owner, soonest expiry first:</p>
@@ -113,11 +114,16 @@ table.report-frame > tbody > tr > td, table.report-frame > tfoot > tr > td { pad
 <tr><th>Expiring within {{.R.Credentials.ExpiringWithinDays}} days</th><td class="num">{{.R.Credentials.Expiring}}</td></tr>
 <tr><th>Expired but still active</th><td class="num">{{.R.Credentials.ExpiredActive}}</td></tr>
 <tr><th>Renewed in the period</th><td class="num">{{.R.Credentials.Renewed}}</td></tr>
+<tr><th>Replaced in the period (renewals included)</th><td class="num">{{.R.Credentials.Replaced}}</td></tr>
 <tr><th>Added to the inventory in the period</th><td class="num">{{.R.Credentials.Added}}</td></tr>
 <tr><th>Revoked in the period</th><td class="num">{{.R.Credentials.Revoked}}</td></tr>
 <tr><th>Failed renewals</th><td class="num">{{.R.Credentials.FailedRenewals}}</td></tr>
 <tr><th>Failed deliveries</th><td class="num">{{.R.Credentials.FailedDeliveries}}</td></tr>
 </table>
+{{if .R.Credentials.Replacements}}<p>Replaced, newest first:</p>
+<table><tr><th>Where</th><th>Certificate</th><th>From</th><th>To</th><th>When</th></tr>
+{{range .R.Credentials.Replacements}}<tr><td>{{if .Site}}{{.Site}}{{else}}<span class="muted">not recorded</span>{{end}}</td><td>{{.Subject}}</td><td>{{.From}}</td><td>{{if .To}}{{.To}}{{else}}<span class="muted">not recorded</span>{{end}}</td><td>{{stamp .At}}</td></tr>{{end}}
+</table>{{end}}
 {{if .R.Credentials.ExpiringSoonest}}<p>Expiring soonest:</p>
 <table><tr><th>Certificate</th><th>Owner</th><th>Expires</th></tr>
 {{range .R.Credentials.ExpiringSoonest}}<tr><td>{{.Subject}}</td><td>{{if .Owner}}{{.Owner}}{{else}}<span class="muted">none</span>{{end}}</td><td>{{dayp .NotAfter}}</td></tr>{{end}}

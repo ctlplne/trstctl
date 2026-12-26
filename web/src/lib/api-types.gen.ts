@@ -3017,6 +3017,7 @@ export interface CBOMAsset {
   quantum_vulnerable: boolean;
   reasons?: string[];
   strength: string;
+  unknown_algorithm?: boolean;
 }
 
 export interface CBOMCertificateKey {
@@ -3076,6 +3077,7 @@ export interface CBOMMigrationProgress {
   post_quantum_ready_assets: number;
   quantum_vulnerable_assets: number;
   total_assets: number;
+  unknown_algorithm_assets: number;
 }
 
 export interface CBOMReport {
@@ -4087,6 +4089,7 @@ export interface ComplianceInventoryReport {
 export interface ComplianceInventorySummary {
   certificates: number;
   crypto_assets: number;
+  crypto_assets_unknown_algorithm: number;
   discovery_schedules: number;
   enabled_report_schedules: number;
   frameworks_supported: number;
@@ -4322,6 +4325,7 @@ export interface ContextualRiskPriority {
 }
 
 export interface ContextualRiskSummary {
+  certificates_analyzed: number;
   critical: number;
   high: number;
   high_blast_radius: number;
@@ -4470,7 +4474,7 @@ export interface CryptoRiskItem {
   dependents: { by_kind: Record<string, unknown>; count: number; names: string[]; source: "crypto_readiness" | "blast_radius" };
   distrust?: { entry: string; how: string };
   evidence_ids: string[];
-  exposures: ("distrusted" | "weak" | "quantum_vulnerable" | "out_of_policy")[];
+  exposures: ("distrusted" | "weak" | "quantum_vulnerable" | "out_of_policy" | "unknown_algorithm")[];
   key: string;
   key_bits?: number;
   kind: "certificate" | "crypto_asset";
@@ -4500,7 +4504,7 @@ export interface CryptoRiskReport {
   input_limit?: string;
   items: CryptoRiskItem[];
   sources: string[];
-  summary: { deprecated: number; distrusted: number; items: number; quantum_vulnerable: number; replace_now: number; upcoming: number; weak: number; with_plan: number; without_plan: number };
+  summary: { deprecated: number; distrusted: number; items: number; quantum_vulnerable: number; replace_now: number; unknown_algorithm: number; upcoming: number; weak: number; with_plan: number; without_plan: number };
   tenant_id: string;
   truncated?: boolean;
 }
@@ -4541,13 +4545,13 @@ export interface CustomerAssuranceCertificate {
 export interface CustomerAssuranceReport {
   brand: { accent: string; custom: boolean; footer?: string; logo_data_uri?: string; product_name: string };
   changes: { comparable: boolean; metrics: { current: number; delta: number; key: string; label: string; previous: number; sentence: string }[]; note?: string; previous_generated_at?: string; previous_period_from?: string; previous_period_through?: string };
-  credentials: { added: number; expired_active: number; expiring: number; expiring_soonest: CustomerAssuranceCertificate[]; expiring_within_days: number; failed_deliveries: number; failed_renewals: number; failures: ({ at: string; id: string; kind: "renewal" | "delivery"; reason?: string; status: string; subject: string; via?: string })[]; renewed: number; revoked: number };
+  credentials: { added: number; expired_active: number; expiring: number; expiring_soonest: CustomerAssuranceCertificate[]; expiring_within_days: number; failed_deliveries: number; failed_renewals: number; failures: ({ at: string; id: string; kind: "renewal" | "delivery"; reason?: string; status: string; subject: string; via?: string })[]; renewed: number; replaced: number; replacements: { at: string; from: string; id: string; site?: string; subject: string; to?: string }[]; revoked: number };
   format: string;
   generated_at: string;
   html: string;
   html_sha256: string;
   incidents: { in_period: number; items: ({ evidence?: string; evidence_format?: string; evidence_sha256?: string; id: string; kind: "credential_compromise" | "issuer_compromise"; opened_at: string; phase: string; reason?: string; status: string; updated_at: string })[]; open: number; opened_in_period: number };
-  inventory: { active_certificates: number; crypto_assets: number; discovery_inventory_rows: number; owned_certificates: number; ownership_coverage_percent?: number; unowned: CustomerAssuranceCertificate[] };
+  inventory: { active_certificates: number; crypto_assets: number; crypto_assets_unknown_algorithm: number; discovery_inventory_rows: number; owned_certificates: number; ownership_coverage_percent?: number; unowned: CustomerAssuranceCertificate[] };
   limits: string[];
   period_from: string;
   period_through: string;

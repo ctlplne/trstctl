@@ -154,6 +154,43 @@ func (o *Orchestrator) UpsertDiscoverySegment(ctx context.Context, tenantID stri
 	return o.store.GetDiscoverySegmentByName(ctx, tenantID, name)
 }
 
+// DiscoverySourceNameTaken says that a new source asks for the name of a saved one whose
+// settings differ.
+type DiscoverySourceNameTaken struct{ ID string }
+
+func (e *DiscoverySourceNameTaken) Error() string {
+	return "orchestrator: discovery source name is taken by source " + e.ID
+}
+
+// CreateDiscoverySource records a new source. A request that equals the saved source of the
+// same name returns that source and records nothing; a different one is refused, so creating
+// never changes a source. The caller sets no ID.
+func (o *Orchestrator) CreateDiscoverySource(ctx context.Context, tenantID string, in store.DiscoverySource) (store.DiscoverySource, error) {
+	var result store.DiscoverySource
+	err := o.store.WithTenantResourceCreation(ctx, tenantID, "discovery-source", func(fenced context.Context) error {
+		saved, err := o.store.GetDiscoverySourceByName(fenced, tenantID, strings.TrimSpace(in.Name))
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			result, err = o.upsertDiscoverySourceFenced(fenced, tenantID, in)
+			return err
+		case err != nil:
+			return err
+		case saved.Kind != in.Kind:
+			return ErrDiscoverySourceIdentityConflict
+		case saved.PreparationAuthorized != in.PreparationAuthorized || !sameJSON(saved.Config, in.Config):
+			return &DiscoverySourceNameTaken{ID: saved.ID}
+		}
+		result = saved
+		return nil
+	})
+	return result, err
+}
+
+func sameJSON(a, b json.RawMessage) bool {
+	var left, right any
+	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && reflect.DeepEqual(left, right)
+}
+
 // UpsertDiscoverySource records a tenant discovery source as an event and returns
 // the projected source row. Config is metadata/reference JSON only; API validation
 // rejects inline credential values before calling this command.
@@ -181,7 +218,18 @@ func (o *Orchestrator) upsertDiscoverySourceFenced(ctx context.Context, tenantID
 		return store.DiscoverySource{}, nameErr
 	}
 	if errors.Is(nameErr, pgx.ErrNoRows) {
-		if err := o.guardUnprojectedDiscoveryIdentity(ctx, tenantID, projections.EventDiscoverySourceUpserted, name, id); err != nil {
+		// A rename asks for the ID of a saved source, whose own earlier events are no
+		// competing first declaration: only the new name has to be free.
+		unclaimed := id
+		if id != "" {
+			switch _, err := o.store.GetDiscoverySource(ctx, tenantID, id); {
+			case err == nil:
+				unclaimed = ""
+			case !errors.Is(err, pgx.ErrNoRows):
+				return store.DiscoverySource{}, err
+			}
+		}
+		if err := o.guardUnprojectedDiscoveryIdentity(ctx, tenantID, projections.EventDiscoverySourceUpserted, name, unclaimed); err != nil {
 			return store.DiscoverySource{}, err
 		}
 	}

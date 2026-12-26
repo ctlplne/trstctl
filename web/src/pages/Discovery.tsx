@@ -1,4 +1,5 @@
 import { useAuth } from "@/auth/AuthProvider";
+import { SourceEdit, editableSource } from "./discovery/SourceEdit";
 import { plainValue } from "@/lib/plainValues";
 import { CapabilityTag } from "@/components/CapabilityTag";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
@@ -103,6 +104,13 @@ function distrustedRootRemoval(finding: DiscoveryFinding): DistrustedRootRemoval
     return null;
   }
   return { anchorPath: finding.ref.slice("os/".length), fingerprint: finding.fingerprint, entry: text("distrust_entry"), host: text("host") };
+}
+
+// An encrypted key file rates below a plain one, and the number says why.
+function riskLabel(t: ReturnType<typeof useTranslation>["t"], finding: DiscoveryFinding): string {
+  const score = String(finding.risk_score ?? 0);
+  const locked = finding.kind === "private_key" && (finding.metadata ?? {})["encrypted"] === "true";
+  return locked ? t("discovery.findings.riskNeedsPassphrase", { score }) : score;
 }
 
 // A172-L1: a leaked secret that holds a credential a secret store also holds
@@ -683,6 +691,7 @@ function DiscoveryWorkspace() {
   const [tab, setTab] = useState<DiscoveryTab>(() => discoveryTabFromSearchParam(searchParams.get("tab")));
   const [pendingFocus, setPendingFocus] = useState<"source" | "schedule" | "run" | null>(null);
   const [sources, setSources] = useState<DiscoverySource[]>([]);
+  const [editingSource, setEditingSource] = useState<DiscoverySource | null>(null);
   const [schedules, setSchedules] = useState<DiscoverySchedule[]>([]);
   const [runs, setRuns] = useState<DiscoveryRun[]>([]);
   const [runCursor, setRunCursor] = useState("");
@@ -1533,8 +1542,26 @@ function DiscoveryWorkspace() {
               {translateNow("source.add.a.network.cloud.ct.log.nhi.oauth.servi.1798feb274")}
             </EmptyState>
           ) : (
-            <SourceTable sources={sources} busy={busy} onStart={startRun} activity={sourceActivity} firstRunButtonRef={firstRunButtonRef} />
+            <SourceTable
+              sources={sources}
+              busy={busy}
+              onStart={startRun}
+              activity={sourceActivity}
+              firstRunButtonRef={firstRunButtonRef}
+              onEdit={hasPermission(user, "discovery:write") ? setEditingSource : undefined}
+            />
           )}
+          {editingSource ? (
+            <SourceEdit
+              key={editingSource.id}
+              source={editingSource}
+              onCancel={() => setEditingSource(null)}
+              onSaved={async () => {
+                setEditingSource(null);
+                await load();
+              }}
+            />
+          ) : null}
           <section aria-labelledby="coverage-heading" className="grid gap-3">
             <h3 id="coverage-heading" className="text-title font-semibold">
               {t("discovery.coverage.heading")}
@@ -2207,7 +2234,9 @@ function SourceTable({
   onStart,
   activity,
   firstRunButtonRef,
+  onEdit,
 }: {
+  onEdit?: (source: DiscoverySource) => void;
   sources: DiscoverySource[];
   busy: string | null;
   onStart: (sourceID: string, dryRun?: boolean) => void;
@@ -2296,6 +2325,11 @@ function SourceTable({
           >
             {translateNow("source.dry.run.d5da154d9f")}
           </Button>
+          {onEdit && editableSource(source) ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => onEdit(source)}>
+              {translateNow("discovery.sourceEdit.open")}
+            </Button>
+          ) : null}
         </div>
       ),
     },
@@ -2745,7 +2779,7 @@ function FindingTable({
       id: "risk",
       sortable: true,
       header: t("discovery.findings.columnRisk"),
-      cell: (finding) => finding.risk_score ?? 0,
+      cell: (finding) => riskLabel(t, finding),
     },
   ];
 
@@ -2852,7 +2886,7 @@ function FindingTable({
               value={sourceByID.get(selected.source_id)?.name ?? t("discovery.findings.unknownSource")}
             />
             <FindingDetail label={t("discovery.findings.triageReason")} value={selected.triage_reason || "-"} />
-            <FindingDetail label={t("discovery.findings.columnRisk")} value={String(selected.risk_score ?? 0)} />
+            <FindingDetail label={t("discovery.findings.columnRisk")} value={riskLabel(t, selected)} />
             <FindingDetail label={t("discovery.findings.firstSeen")} value={formatDateTime(selected.first_seen_at || selected.discovered_at)} />
             <FindingDetail label={t("discovery.findings.lastSeen")} value={formatDateTime(selected.last_seen_at || selected.discovered_at)} />
             {selected.seen_count != null && <FindingDetail label={t("discovery.findings.sightings")} value={String(selected.seen_count)} />}

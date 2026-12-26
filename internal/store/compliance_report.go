@@ -88,12 +88,14 @@ func dispatchJSON(v any) (any, error) {
 // ComplianceInventoryCounts is the tenant-scoped inventory summarized by the
 // compliance report API.
 type ComplianceInventoryCounts struct {
-	Certificates           int
-	CryptoAssets           int
-	DiscoverySchedules     int
-	ReportSchedules        int
-	EnabledReportSchedules int
-	InventoryRows          int
+	Certificates int
+	CryptoAssets int
+	// CryptoAssetsUnknownAlgorithm are those of CryptoAssets whose algorithm could not be read.
+	CryptoAssetsUnknownAlgorithm int
+	DiscoverySchedules           int
+	ReportSchedules              int
+	EnabledReportSchedules       int
+	InventoryRows                int
 }
 
 // ApplyComplianceReportScheduleUpsertedTx projects a
@@ -238,14 +240,28 @@ func (s *Store) ComplianceReportSchedulesDue(ctx context.Context, tenantID strin
 func (s *Store) ComplianceInventoryCounts(ctx context.Context, tenantID string) (ComplianceInventoryCounts, error) {
 	var out ComplianceInventoryCounts
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT kind, algorithm, count(*)::integer `+listedCryptoAssetsSQL+` GROUP BY kind, algorithm`, tenantID)
+		if err != nil {
+			return err
+		}
+		var kind, algorithm string
+		var count int
+		if _, err := pgx.ForEachRow(rows, []any{&kind, &algorithm, &count}, func() error {
+			out.CryptoAssets += count
+			if CryptoKeyAlgorithmUnknown(kind, algorithm) {
+				out.CryptoAssetsUnknownAlgorithm += count
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx,
 			`SELECT
 			    (SELECT count(*)::integer FROM certificates WHERE tenant_id = $1),
-			    (SELECT count(*)::integer FROM crypto_assets WHERE tenant_id = $1 AND is_active),
 			    (SELECT count(*)::integer FROM discovery_schedules WHERE tenant_id = $1),
 			    (SELECT count(*)::integer FROM compliance_report_schedules WHERE tenant_id = $1),
 			    (SELECT count(*)::integer FROM compliance_report_schedules WHERE tenant_id = $1 AND enabled)`,
-			tenantID).Scan(&out.Certificates, &out.CryptoAssets, &out.DiscoverySchedules,
+			tenantID).Scan(&out.Certificates, &out.DiscoverySchedules,
 			&out.ReportSchedules, &out.EnabledReportSchedules)
 	})
 	out.InventoryRows = out.Certificates + out.CryptoAssets + out.DiscoverySchedules + out.ReportSchedules

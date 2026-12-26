@@ -986,134 +986,234 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		cfg, err := validateDiscoverySourceRequest(req)
+		in, err := a.admitDiscoverySource(ctx, r, tenantID, req)
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := a.requireDiscoveryCredentialRefsBound(tenantID, strings.TrimSpace(req.Kind), cfg); err != nil {
-			return 0, nil, err
-		}
-		// A235-L2: an SSH collection key or an AD CS bind password the relay
-		// redeems by name; a caller may name only secrets it could read.
-		if err := a.requireSecretReferencesRead(ctx, tenantID, "config", secretReferencesIn(cfg)...); err != nil {
-			return 0, nil, err
-		}
-		kind := strings.TrimSpace(req.Kind)
-		preparationAuthorized := false
-		if kind == k8stls.SourceKind {
-			delivery, err := k8stls.DeliverySettings(cfg)
-			if err != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
-			}
-			if delivery.ClusterAgentID != "" {
-				principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
-				if !ok {
-					return 0, nil, errStatus(http.StatusUnauthorized, "authenticated principal is required")
-				}
-				scope := authz.Scope{TenantID: tenantID}
-				for _, permission := range []authz.Permission{authz.IdentitiesWrite, authz.ConnectorsWrite} {
-					if !principal.Can(permission, scope) {
-						return 0, nil, errStatus(http.StatusForbidden, "bound Kubernetes TLS source preparation requires "+string(permission))
-					}
-					if err := a.checkABAC(ctx, r, principal, permission, scope); err != nil {
-						return 0, nil, err
-					}
-				}
-				preparationAuthorized = true
-			}
-		}
-		if kind == "drift" {
-			if _, _, resolveErr := driftplan.ResolveForTenant(cfg, a.driftRoots, tenantID); resolveErr != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
-			}
-		}
-		// Agent inventory sources are created by the mTLS receiver under a
-		// deterministic agent: name. Letting a generic tenant declaration claim
-		// that name first would block the real host's source/run projection.
-		if reason, reserved := reservedProductDiscoveryDeclaration(kind, req.Name); reserved {
-			return 0, nil, errStatus(http.StatusBadRequest, reason)
-		}
-		if kind == "network" || kind == "ssh" {
-			intent, resolveErr := segmentscan.Resolve(kind, cfg)
-			if resolveErr != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
-			}
-			segment, segmentErr := a.store.GetDiscoverySegmentByName(ctx, tenantID, intent.Segment)
-			if segmentErr != nil {
-				if store.IsNotFound(segmentErr) {
-					return 0, nil, errStatus(http.StatusBadRequest, "segment must be declared before creating a network or SSH source")
-				}
-				return 0, nil, segmentErr
-			}
-			if segment.Excluded {
-				return 0, nil, errStatus(http.StatusBadRequest, "an excluded segment cannot back an executable discovery source")
-			}
-			if err := segmentscan.ValidateDeclaredSegment(intent, segment.Ranges); err != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
-			}
-			if intent.RequiredAgentID != "" {
-				readiness, err := a.orch.DiscoveryNetworkRelayReadiness(ctx, tenantID, intent.RequiredAgentID)
-				if err != nil {
-					return 0, nil, err
-				}
-				if !readiness.Ready {
-					return 0, nil, errStatus(http.StatusBadRequest, readiness.BlockedReason)
-				}
-			}
-		}
-		if kind == sshcollection.SourceKind {
-			var preview discoveryPlanPreviewResponse
-			if err := a.previewSSHCollection(ctx, tenantID, cfg, &preview); err != nil {
-				return 0, nil, err
-			}
-			if !preview.Ready {
-				return 0, nil, errStatus(http.StatusBadRequest, strings.Join(preview.BlockedReasons, "; "))
-			}
-		}
-		if kind == adcsdiscovery.SourceKind {
-			intent, resolveErr := adcsdiscovery.ResolveInventoryIntent(cfg)
-			if resolveErr != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
-			}
-			if intent.RequiredAgentID != "" {
-				agent, agentErr := a.store.GetAgent(ctx, tenantID, intent.RequiredAgentID)
-				if agentErr != nil {
-					return 0, nil, errStatus(http.StatusBadRequest, "relay_agent_id must name an enrolled tenant agent")
-				}
-				if agent.Status == "offboarded" || !sourceKindsContain(agent.Roles, adcsdiscovery.RequiredRoleNetwork) {
-					return 0, nil, errStatus(http.StatusBadRequest, "relay_agent_id must name an active network-role agent")
-				}
-			}
-		}
-		if kind == "ct_log" {
-			if err := validateCTLogSourceURLs(cfg, a.ctLogLoopbackHTTPForTests); err != nil {
-				return 0, nil, err
-			}
-		}
-		privateEgress, err := a.discoveryPrivateEgressRequested(cfg)
+		src, err := a.orch.CreateDiscoverySource(ctx, tenantID, in)
 		if err != nil {
-			return 0, nil, err
-		}
-		if privateEgress {
-			if err := a.requirePrivateEgressPermission(ctx, tenantID); err != nil {
-				return 0, nil, err
-			}
-		}
-		src, err := a.orch.UpsertDiscoverySource(ctx, tenantID, store.DiscoverySource{
-			Kind: kind, Name: strings.TrimSpace(req.Name), Config: cfg,
-			PreparationAuthorized: preparationAuthorized,
-		})
-		if err != nil {
-			if errors.Is(err, orchestrator.ErrDiscoverySourceConfigTooLarge) {
-				return 0, nil, errStatusFrom(http.StatusRequestEntityTooLarge, err)
-			}
-			if errors.Is(err, orchestrator.ErrDiscoverySourceQuota) {
-				return 0, nil, errStatusFrom(http.StatusConflict, err)
-			}
-			return 0, nil, err
+			return 0, nil, discoverySourceWriteError(err)
 		}
 		return http.StatusCreated, toDiscoverySourceResponse(src), nil
 	})
+}
+
+// updateDiscoverySource changes a saved source under the same checks as creating one. A read
+// leaves credential references out of the configuration, so a reference that the request does
+// not mention is kept; an empty one removes it.
+//
+//trstctl:mutation
+func (a *API) updateDiscoverySource(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.discoveryUUIDPathID(w, r)
+	if !ok {
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req discoverySourceRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		stored, err := a.store.GetDiscoverySource(ctx, tenantID, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		if strings.TrimSpace(req.Kind) != stored.Kind {
+			return 0, nil, errStatus(http.StatusConflict, "the kind of a discovery source cannot change, because its runs and findings belong to it; create a new source for the "+strings.TrimSpace(req.Kind)+" kind")
+		}
+		if reason, reserved := reservedProductDiscoveryDeclaration(stored.Kind, stored.Name); reserved {
+			return 0, nil, errStatus(http.StatusBadRequest, reason)
+		}
+		if req.Config, err = keepHiddenConfig(stored.Config, req.Config); err != nil {
+			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+		}
+		in, err := a.admitDiscoverySource(ctx, r, tenantID, req)
+		if err != nil {
+			return 0, nil, err
+		}
+		in.ID = stored.ID
+		src, err := a.orch.UpsertDiscoverySource(ctx, tenantID, in)
+		if err != nil {
+			return 0, nil, discoverySourceWriteError(err)
+		}
+		src.CreatedAt = stored.CreatedAt
+		return http.StatusOK, toDiscoverySourceResponse(src), nil
+	})
+}
+
+func discoverySourceWriteError(err error) error {
+	var taken *orchestrator.DiscoverySourceNameTaken
+	switch {
+	case errors.As(err, &taken):
+		return errStatus(http.StatusConflict, "a discovery source with this name already exists with other settings, so nothing was changed; update source "+taken.ID+", or choose another name")
+	case errors.Is(err, orchestrator.ErrDiscoverySourceConfigTooLarge):
+		return errStatusFrom(http.StatusRequestEntityTooLarge, err)
+	case errors.Is(err, orchestrator.ErrDiscoverySourceQuota):
+		return errStatusFrom(http.StatusConflict, err)
+	}
+	return err
+}
+
+// keepHiddenConfig copies into the requested configuration each field that a read of the stored
+// one leaves out and that the request does not mention. Lists are matched entry by entry, and
+// only when their length is unchanged.
+func keepHiddenConfig(stored, requested json.RawMessage) (json.RawMessage, error) {
+	var was, now any
+	if len(requested) == 0 {
+		requested = json.RawMessage(`{}`)
+	}
+	if err := json.Unmarshal(requested, &now); err != nil {
+		return nil, errors.New("config must be a JSON object")
+	}
+	if err := json.Unmarshal(stored, &was); err != nil {
+		return requested, nil
+	}
+	keepHiddenFields(was, now)
+	return json.Marshal(now)
+}
+
+func keepHiddenFields(was, now any) {
+	switch w := was.(type) {
+	case map[string]any:
+		n, ok := now.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, value := range w {
+			if _, mentioned := n[key]; mentioned {
+				keepHiddenFields(value, n[key])
+			} else if hiddenConfigKey(key) {
+				n[key] = value
+			}
+		}
+	case []any:
+		n, ok := now.([]any)
+		if !ok || len(n) != len(w) {
+			return
+		}
+		for i := range w {
+			keepHiddenFields(w[i], n[i])
+		}
+	}
+}
+
+// admitDiscoverySource applies every check that saving a discovery source needs, for a new
+// source and for a change to one, and returns what to record.
+func (a *API) admitDiscoverySource(ctx context.Context, r *http.Request, tenantID string, req discoverySourceRequest) (store.DiscoverySource, error) {
+	cfg, err := validateDiscoverySourceRequest(req)
+	if err != nil {
+		return store.DiscoverySource{}, err
+	}
+	if err := a.requireDiscoveryCredentialRefsBound(tenantID, strings.TrimSpace(req.Kind), cfg); err != nil {
+		return store.DiscoverySource{}, err
+	}
+	// A235-L2: an SSH collection key or an AD CS bind password the relay
+	// redeems by name; a caller may name only secrets it could read.
+	if err := a.requireSecretReferencesRead(ctx, tenantID, "config", secretReferencesIn(cfg)...); err != nil {
+		return store.DiscoverySource{}, err
+	}
+	kind := strings.TrimSpace(req.Kind)
+	preparationAuthorized := false
+	if kind == k8stls.SourceKind {
+		delivery, err := k8stls.DeliverySettings(cfg)
+		if err != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, err)
+		}
+		if delivery.ClusterAgentID != "" {
+			principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+			if !ok {
+				return store.DiscoverySource{}, errStatus(http.StatusUnauthorized, "authenticated principal is required")
+			}
+			scope := authz.Scope{TenantID: tenantID}
+			for _, permission := range []authz.Permission{authz.IdentitiesWrite, authz.ConnectorsWrite} {
+				if !principal.Can(permission, scope) {
+					return store.DiscoverySource{}, errStatus(http.StatusForbidden, "bound Kubernetes TLS source preparation requires "+string(permission))
+				}
+				if err := a.checkABAC(ctx, r, principal, permission, scope); err != nil {
+					return store.DiscoverySource{}, err
+				}
+			}
+			preparationAuthorized = true
+		}
+	}
+	if kind == "drift" {
+		if _, _, resolveErr := driftplan.ResolveForTenant(cfg, a.driftRoots, tenantID); resolveErr != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, resolveErr)
+		}
+	}
+	// Agent inventory sources are created by the mTLS receiver under a
+	// deterministic agent: name. Letting a generic tenant declaration claim
+	// that name first would block the real host's source/run projection.
+	if reason, reserved := reservedProductDiscoveryDeclaration(kind, req.Name); reserved {
+		return store.DiscoverySource{}, errStatus(http.StatusBadRequest, reason)
+	}
+	if kind == "network" || kind == "ssh" {
+		intent, resolveErr := segmentscan.Resolve(kind, cfg)
+		if resolveErr != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, resolveErr)
+		}
+		segment, segmentErr := a.store.GetDiscoverySegmentByName(ctx, tenantID, intent.Segment)
+		if segmentErr != nil {
+			if store.IsNotFound(segmentErr) {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "segment must be declared before creating a network or SSH source")
+			}
+			return store.DiscoverySource{}, segmentErr
+		}
+		if segment.Excluded {
+			return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "an excluded segment cannot back an executable discovery source")
+		}
+		if err := segmentscan.ValidateDeclaredSegment(intent, segment.Ranges); err != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, err)
+		}
+		if intent.RequiredAgentID != "" {
+			readiness, err := a.orch.DiscoveryNetworkRelayReadiness(ctx, tenantID, intent.RequiredAgentID)
+			if err != nil {
+				return store.DiscoverySource{}, err
+			}
+			if !readiness.Ready {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, readiness.BlockedReason)
+			}
+		}
+	}
+	if kind == sshcollection.SourceKind {
+		var preview discoveryPlanPreviewResponse
+		if err := a.previewSSHCollection(ctx, tenantID, cfg, &preview); err != nil {
+			return store.DiscoverySource{}, err
+		}
+		if !preview.Ready {
+			return store.DiscoverySource{}, errStatus(http.StatusBadRequest, strings.Join(preview.BlockedReasons, "; "))
+		}
+	}
+	if kind == adcsdiscovery.SourceKind {
+		intent, resolveErr := adcsdiscovery.ResolveInventoryIntent(cfg)
+		if resolveErr != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, resolveErr)
+		}
+		if intent.RequiredAgentID != "" {
+			agent, agentErr := a.store.GetAgent(ctx, tenantID, intent.RequiredAgentID)
+			if agentErr != nil {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "relay_agent_id must name an enrolled tenant agent")
+			}
+			if agent.Status == "offboarded" || !sourceKindsContain(agent.Roles, adcsdiscovery.RequiredRoleNetwork) {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "relay_agent_id must name an active network-role agent")
+			}
+		}
+	}
+	if kind == "ct_log" {
+		if err := validateCTLogSourceURLs(cfg, a.ctLogLoopbackHTTPForTests); err != nil {
+			return store.DiscoverySource{}, err
+		}
+	}
+	privateEgress, err := a.discoveryPrivateEgressRequested(cfg)
+	if err != nil {
+		return store.DiscoverySource{}, err
+	}
+	if privateEgress {
+		if err := a.requirePrivateEgressPermission(ctx, tenantID); err != nil {
+			return store.DiscoverySource{}, err
+		}
+	}
+	return store.DiscoverySource{Kind: kind, Name: strings.TrimSpace(req.Name), Config: cfg, PreparationAuthorized: preparationAuthorized}, nil
 }
 
 func (a *API) listDiscoverySources(w http.ResponseWriter, r *http.Request) {
@@ -2248,12 +2348,17 @@ func publicDiscoverySourceConfig(kind string, raw json.RawMessage) json.RawMessa
 	return out
 }
 
+// hiddenConfigKey names a configuration field that no read returns.
+func hiddenConfigKey(key string) bool {
+	refField := strings.HasSuffix(strings.ToLower(strings.ReplaceAll(key, "-", "_")), "_ref")
+	return refField || inlineSecretKey(key) || credentialReferenceField(key)
+}
+
 func redactDiscoveryConfigValue(value any, evidence bool) {
 	switch x := value.(type) {
 	case map[string]any:
 		for key, child := range x {
-			refField := strings.HasSuffix(strings.ToLower(strings.ReplaceAll(key, "-", "_")), "_ref")
-			if inlineSecretKey(key) || ((refField || credentialReferenceField(key)) && (!evidence || key != "credential_ref")) {
+			if hiddenConfigKey(key) && (inlineSecretKey(key) || !evidence || key != "credential_ref") {
 				delete(x, key)
 				continue
 			}

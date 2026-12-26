@@ -452,6 +452,9 @@ func cycloneDXKeyMaterial(k CycloneDXKeyMaterial) CycloneDXAssetJS {
 			{Name: "trstctl:strength", Value: map[bool]string{true: "weak", false: "unrated"}[k.Weak]},
 		},
 	}
+	if !k.Secret && store.CryptoKeyAlgorithmUnknown(string(AssetKeyFile), k.Algorithm) {
+		out.Properties = append(out.Properties, cdxProperty{Name: "trstctl:unknown_algorithm", Value: "true"})
+	}
 	if k.Fingerprint != "" {
 		out.Properties = append(out.Properties, cdxProperty{Name: "trstctl:public_key_fingerprint", Value: k.Fingerprint})
 	}
@@ -546,6 +549,10 @@ func cycloneDXComponent(a CycloneDXAsset) CycloneDXAssetJS {
 		{Name: "trstctl:strength", Value: a.Strength},
 		{Name: "trstctl:quantum_vulnerable", Value: strconv.FormatBool(a.QuantumVulnerable)},
 		{Name: "trstctl:out_of_policy", Value: strconv.FormatBool(a.OutOfPolicy)},
+	}
+	if store.CryptoKeyAlgorithmUnknown(a.Kind, a.Algorithm) {
+		// The two verdicts above say nothing about such a key.
+		c.Properties = append(c.Properties, cdxProperty{Name: "trstctl:unknown_algorithm", Value: "true"})
 	}
 	if a.KeyBits > 0 {
 		c.Properties = append(c.Properties, cdxProperty{Name: "trstctl:key_bits", Value: strconv.Itoa(a.KeyBits)})

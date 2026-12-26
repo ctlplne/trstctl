@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -641,6 +642,15 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 			errors.New("CA re-protection requires a signed verified served-leaf readback"))
 	}
 
+	if claim.Destination == relay.KindDiscoveryRun {
+		recording, done, err := a.holdScanReport(ctx, info.TenantID, agentID, req, now)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		ctx = recording
+	}
+
 	if ingestErr := a.ingestExecutedReport(ctx, info, agentID, claim, req); ingestErr != nil {
 		if claim.Destination == relay.KindWindowsLocalAccountsInventory && errors.Is(ingestErr, errWindowsLocalAccountReportRefused) {
 			if err := a.recordWindowsLocalInventoryFailure(ctx, info, agentID, claim, req, "invalid_native_report"); err != nil {
@@ -742,6 +752,31 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	}
 	a.recordExecutedReportObservations(ctx, info, agentID, claim, req, now)
 	return &transport.ReportJobResultResponse{Accepted: true}, nil
+}
+
+// scanRecordTimeout bounds how long recording one scan's report may take.
+const scanRecordTimeout = 5 * time.Minute
+
+// holdScanReport lets a scan's report be recorded to its end. A report of many findings can take
+// longer than the few seconds the agent waits for the answer. Ending the work with that wait left
+// the findings written and the run "running" until the job was offered again, so the recording
+// keeps going, the claim is extended for it, and a resend meanwhile is told to come back.
+func (a *agentService) holdScanReport(ctx context.Context, tenantID, agentID string,
+	req *transport.ReportJobResultRequest, now time.Time) (context.Context, func(), error) {
+	key := tenantID + "/" + strconv.FormatInt(req.JobID, 10)
+	if _, busy := a.scansRecording.LoadOrStore(key, true); busy {
+		return nil, nil, status.Error(codes.Unavailable, "this scan report is still being recorded; send it again shortly")
+	}
+	recording, cancel := context.WithTimeout(context.WithoutCancel(ctx), scanRecordTimeout)
+	done := func() {
+		cancel()
+		a.scansRecording.Delete(key)
+	}
+	if _, err := a.store.ExtendAgentJobClaim(recording, tenantID, agentID, req.JobID, req.Attempt, now, now.Add(scanRecordTimeout)); err != nil {
+		done()
+		return nil, nil, status.Error(codes.Unavailable, "the job claim could not be extended; send the report again")
+	}
+	return recording, done, nil
 }
 
 // failInconsistentDiscoveryReport retains the signed original, then closes

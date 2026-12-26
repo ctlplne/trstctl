@@ -41,6 +41,7 @@ const assurance = {
     owned_certificates: 100,
     ownership_coverage_percent: 83,
     crypto_assets: 14,
+    crypto_assets_unknown_algorithm: 1,
     discovery_inventory_rows: 77,
     unowned: [{ id: "c1", subject: "orphan.example.test", not_after: "2026-12-20T00:00:00Z" }],
   },
@@ -51,6 +52,8 @@ const assurance = {
     expired_active: 1,
     added: 5,
     renewed: 9,
+    replaced: 1,
+    replacements: [{ id: "r1", subject: "moved.example.test", site: "10.0.0.5:443", from: "Old CA, RSA 2048", to: "New CA, ECDSA 256", at: "2026-11-21T00:00:00Z" }],
     revoked: 2,
     failed_renewals: 1,
     failed_deliveries: 0,
@@ -99,7 +102,7 @@ const risk = {
   sources: [],
   coverage: "Covers certificates and discovered keys only.",
   cnsa_2_0: "National security systems need separate controls.",
-  summary: { items: 1200, distrusted: 0, weak: 3, quantum_vulnerable: 1100, replace_now: 3, deprecated: 0, upcoming: 1097, with_plan: 0, without_plan: 1200 },
+  summary: { items: 1200, distrusted: 0, weak: 3, quantum_vulnerable: 1100, unknown_algorithm: 0, replace_now: 3, deprecated: 0, upcoming: 1097, with_plan: 0, without_plan: 1200 },
   items: [riskItem],
   changes: { comparable: true, added: ["a"], resolved: [], priority_changed: [], deadline_changed: [], plan_changed: [] },
   truncated: true,
@@ -189,6 +192,7 @@ describe("on-demand reports panel", () => {
     expect(files[1].type).toBe("text/html");
     expect(await readBlob(files[1].blob)).toBe(assurance.html);
     expect(await screen.findByRole("status")).toHaveTextContent("Saved trstctl-customer-assurance-2026-12-01.html.");
+    expect(screen.getByText("10.0.0.5:443")).toBeInTheDocument();
   });
 
   it("rejects a number of days the server would refuse before sending it", async () => {
