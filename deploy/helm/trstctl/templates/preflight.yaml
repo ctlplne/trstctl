@@ -24,6 +24,30 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 data:
   {{- toYaml $settings.data | nindent 2 }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# The check opens no connection and its pod holds secrets of the control plane, so nothing goes
+# in or out. The rule is a hook too, made before the pod that it is for.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "trstctl.fullname" . }}-preflight
+  labels:
+    {{- include "trstctl.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "trstctl.name" . }}-preflight
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: preflight
+  policyTypes:
+    - Ingress
+    - Egress
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: Job

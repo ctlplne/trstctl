@@ -113,9 +113,16 @@ func podLabelsOf(o networkPolicyObject) map[string]string {
 }
 
 // A pod that no policy selects is open to every connection, and the backup and restore pods
-// mount more key material than any other pod of the release.
+// mount more key material than any other pod of the release. An upgrade has one pod more, the
+// check of the new settings, which holds the control plane's own secrets.
 func TestEveryPodOfTheChartIsSelectedByANetworkPolicy(t *testing.T) {
-	objects := renderPolicyObjects(t, everyPartOn...)
+	t.Run("first install", func(t *testing.T) { requireAPolicyForEveryPod(t, 4) })
+	t.Run("upgrade", func(t *testing.T) { requireAPolicyForEveryPod(t, 5, "--is-upgrade") })
+}
+
+func requireAPolicyForEveryPod(t *testing.T, atLeast int, extra ...string) {
+	t.Helper()
+	objects := renderPolicyObjects(t, append(slices.Clone(everyPartOn), extra...)...)
 	var policies []networkPolicyObject
 	for _, o := range objects {
 		if o.Kind == "NetworkPolicy" {
@@ -133,8 +140,8 @@ func TestEveryPodOfTheChartIsSelectedByANetworkPolicy(t *testing.T) {
 			t.Errorf("%s/%s (labels %v) is selected by no NetworkPolicy", o.Kind, o.Metadata.Name, labels)
 		}
 	}
-	if pods < 4 {
-		t.Fatalf("rendered %d pods, want the control plane, the signer, the backup job and the restore job", pods)
+	if pods < atLeast {
+		t.Fatalf("rendered %d pods, want at least %d: the control plane, the signer, the backup job, the restore job, and in an upgrade the check of the settings", pods, atLeast)
 	}
 }
 
