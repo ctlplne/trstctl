@@ -56,7 +56,9 @@ func TestGitHubEvidencePreservesLegacyCommandBindings(t *testing.T) {
 		{"ephemeral retained command", "b5e26811863da67edd29281ec1e848fe58cbc02545cc147a6a405aa67e06ecac", func(proof attest.Attestation) (string, error) {
 			return ephemeralApprovedRequestBinding("workflow-caller", workflow, proof)
 		}},
-		{"ephemeral approval", "a7b8a080e3ed5215f2fcf59313ae2487e07a10d7fd36765634989215adbcc06c", func(proof attest.Attestation) (string, error) {
+		// It names the SPIFFE ID, and a subject with punctuation has been written as esc.… since the
+		// release after 0.7.5. An approval of the earlier spelling does not cover the new identity.
+		{"ephemeral approval", "451bb034ed65d7887aca541306943bbdfa1f4b0f2135cfd1f0c532528bf07246", func(proof attest.Attestation) (string, error) {
 			binding, err := issuer.ephemeralApprovalBinding(tenant, workflow, proof)
 			if err != nil {
 				return "", err

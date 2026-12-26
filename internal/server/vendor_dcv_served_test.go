@@ -69,6 +69,7 @@ func TestServedDigiCertDomainValidationCompletesUnattended(t *testing.T) {
 		withDNS01LoopbackEgress(d)
 	})
 	h.srv.acmeDNS01.caaResolver = dns
+	h.srv.acmeDNS01.txtResolvers = []acmesrv.Resolver{dns} // the record is seen here before the CA is asked
 	startServedExternalCADispatcher(t, h)
 	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")
 	issue := func(name, key string) (int, []byte) {
@@ -204,6 +205,7 @@ func TestServedDigiCertWildcardValidatesTheBaseNameUnderWildcardRulesA165L3(t *t
 		withDNS01LoopbackEgress(d)
 	})
 	h.srv.acmeDNS01.caaResolver = dns
+	h.srv.acmeDNS01.txtResolvers = []acmesrv.Resolver{dns} // the record is seen here before the CA is asked
 	startServedExternalCADispatcher(t, h)
 	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")
 	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/store", tok, map[string]any{

@@ -68,6 +68,7 @@ func TestServedSectigoDomainValidationCompletesUnattendedA165L1(t *testing.T) {
 		withDNS01LoopbackEgress(d)
 	})
 	h.srv.acmeDNS01.caaResolver = dns
+	h.srv.acmeDNS01.txtResolvers = []acmesrv.Resolver{dns} // the record is seen here before the CA is asked
 	startServedExternalCADispatcher(t, h)
 	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")
 	issue := func(name, key string) (int, []byte) {
