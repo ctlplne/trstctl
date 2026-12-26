@@ -10,7 +10,8 @@ import { AzureMachineFindingParts } from "./discovery/AzureMachineFindingParts";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent, RefObject } from "react";
 import { CheckCircle2, Activity, ClipboardList, Code2, Play, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Tag, Trash2, Upload, XCircle } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
 import { EmptyState } from "@/components/EmptyState";
 import { PageTabs, tabPanelProps } from "@/components/PageTabs";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
@@ -2910,6 +2911,12 @@ function FindingTable({
           <FindingAnnotation finding={selected} busy={actionBusy} onAnnotate={() => annotateAtProvider(selected)} />
           <FindingSecretMove finding={selected} />
           <FindingHistoryResidue finding={selected} />
+
+          {selected.kind !== "trust-store" && typeof selected.metadata?.distrust_entry === "string" && selected.metadata.distrust_entry ? (
+            <Link className="text-sm text-link underline" to={moveCertificatesPath({ distrust_entry: selected.metadata.distrust_entry })}>
+              {t("move.fromDistrust")}
+            </Link>
+          ) : null}
 
           {(() => {
             const removal = distrustedRootRemoval(selected);

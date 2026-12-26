@@ -9,6 +9,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
 import {
   Building2,
   CheckCircle2,
@@ -1892,6 +1893,15 @@ function ServedAuthoritiesPanel({
       // against a leaf yardstick and is already late against its own.
       { id: "horizon", header: translateNow("source.expiry.horizon.191bec0761"), cell: (authority) => <CAHorizonBadge authority={authority} /> },
       { id: "renew_by", header: translateNow("source.renew.or.re.key.by.00be37d4f2"), cell: (authority) => <CAHorizonRenewBy authority={authority} /> },
+      {
+        id: "move",
+        header: translateNow("move.column"),
+        cell: (authority) => (
+          <Link className="text-link underline" to={moveCertificatesPath({ authority_id: authority.id })} onClick={(event) => event.stopPropagation()}>
+            {translateNow("move.fromAuthority", { name: authority.common_name })}
+          </Link>
+        ),
+      },
     ],
     [],
   );

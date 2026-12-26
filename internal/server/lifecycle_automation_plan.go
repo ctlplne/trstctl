@@ -5,11 +5,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -203,13 +205,61 @@ func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, r
 	if deferral := s.maintenanceWindows.DeferralReason(at); deferral != "" && due {
 		blockers = append(blockers, deferral)
 	}
+	rule, err := s.lifecycleRuleEnd(ctx, tenantID, row)
+	if err != nil {
+		return api.LifecycleAutomationItem{}, err
+	}
+	endsFirst := false
+	if rule.endsAt != nil && row.CertificateEnd != nil {
+		// The next renewal is due now, or when the renewal window of this certificate opens.
+		next := row.CertificateEnd.Add(-s.lifecycleRenewBefore)
+		if next.Before(at) {
+			next = at
+		}
+		if endsFirst = !rule.endsAt.After(next); endsFirst {
+			blockers = append(blockers, "The certificate rule "+rule.name+" ends on "+rule.endsAt.UTC().Format("2006-01-02")+
+				", before the next renewal of this site. From that date it issues nothing. Move its end date, or give this site another rule.")
+		}
+	}
 	return api.LifecycleAutomationItem{
 		IdentityID: row.IdentityID, IdentityName: row.IdentityName, IdentityStatus: row.IdentityStatus,
 		OwnerID: row.OwnerID, OwnerName: row.OwnerName, CertificateID: row.CertificateID,
 		NotAfter: row.CertificateEnd, Due: due, RenewalSource: source, Reason: explanation,
 		LatestRunID: row.LatestRunID, LatestRunStatus: row.LatestRunStatus,
 		RollbackRef: row.RollbackRef, Blockers: blockers,
+		RuleName: rule.name, RuleEndsAt: rule.endsAt, RuleEndsBeforeRenewal: endsFirst,
 	}, nil
+}
+
+type lifecycleRule struct {
+	name   string
+	endsAt *time.Time
+}
+
+// lifecycleRuleEnd reads the end date of the rule that renewals of an identity follow. It is
+// empty for an identity without a rule and for a rule that does not end.
+func (s *Server) lifecycleRuleEnd(ctx context.Context, tenantID string, row store.LifecycleAutomationInventory) (lifecycleRule, error) {
+	if s.orch == nil {
+		return lifecycleRule{}, nil
+	}
+	name, err := s.orch.IdentityProfileName(ctx, tenantID, store.Identity{ID: row.IdentityID, TenantID: tenantID, Attributes: row.Attributes})
+	if err != nil || name == "" {
+		return lifecycleRule{}, err
+	}
+	record, err := s.store.GetActiveProfile(ctx, tenantID, name)
+	if store.IsNotFound(err) {
+		return lifecycleRule{}, nil
+	} else if err != nil {
+		return lifecycleRule{}, err
+	}
+	var spec profile.CertificateProfile
+	if err := json.Unmarshal(record.Spec, &spec); err != nil {
+		return lifecycleRule{}, fmt.Errorf("decode certificate rule %s: %w", name, err)
+	}
+	if spec.EndsAt == nil {
+		return lifecycleRule{}, nil
+	}
+	return lifecycleRule{name: name, endsAt: spec.EndsAt}, nil
 }
 
 // dueRenewals counts the identities of a tenant that the next check would renew.

@@ -283,6 +283,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range switchingWaveSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range issuerMoveSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range extraSchemas {
 		schemas[name] = schema
 	}
@@ -4854,7 +4857,8 @@ func componentSchemas() map[string]*Schema {
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"owner_id": uuid(), "owner_name": str(), "certificate_id": uuid(), "not_after": timestamp(),
 		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "revoked", "not_due", "in_flight", "target_conflict", "unverified_delivery", "paused_by_operator_rollback"}},
-		"reason": str(), "latest_run_id": uuid(), "latest_run_status": str(), "rollback_ref": str(),
+		"reason": str(), "rule_name": str(), "rule_ends_at": {Type: "string", Format: "date-time"}, "rule_ends_before_renewal": {Type: "boolean"},
+		"latest_run_id": uuid(), "latest_run_status": str(), "rollback_ref": str(),
 		"blockers": {Type: "array", Items: str()},
 	}, "identity_id", "identity_name", "identity_status", "owner_id", "owner_name", "certificate_id", "due", "renewal_source", "reason", "blockers")
 	lifecycleAutomationControl := object(map[string]*Schema{

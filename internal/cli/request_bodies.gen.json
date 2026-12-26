@@ -6419,6 +6419,198 @@
    }
   ]
  },
+ "POST /api/v1/lifecycle/issuer-moves": {
+  "schema": "IssuerMoveRequest",
+  "fields": [
+   {
+    "name": "authority_id",
+    "type": "string"
+   },
+   {
+    "name": "connector",
+    "type": "string"
+   },
+   {
+    "name": "distrust_entry",
+    "type": "string"
+   },
+   {
+    "name": "host_profile",
+    "type": "string"
+   },
+   {
+    "name": "issuer",
+    "type": "string"
+   },
+   {
+    "name": "owner_id",
+    "type": "string"
+   },
+   {
+    "name": "preview_digest",
+    "type": "string"
+   },
+   {
+    "name": "profile_name",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sites",
+    "type": "array of object"
+   },
+   {
+    "name": "subject_key_algorithm",
+    "type": "string"
+   },
+   {
+    "name": "to_issuer",
+    "type": "EndpointIssuer",
+    "required": true,
+    "fields": [
+     {
+      "name": "availability",
+      "type": "string"
+     },
+     {
+      "name": "id",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "name",
+      "type": "string"
+     },
+     {
+      "name": "source",
+      "type": "string",
+      "required": true,
+      "enum": [
+       "platform",
+       "private",
+       "external"
+      ]
+     },
+     {
+      "name": "type",
+      "type": "string"
+     }
+    ]
+   }
+  ]
+ },
+ "POST /api/v1/lifecycle/issuer-moves/preview": {
+  "schema": "IssuerMoveRequest",
+  "fields": [
+   {
+    "name": "authority_id",
+    "type": "string"
+   },
+   {
+    "name": "connector",
+    "type": "string"
+   },
+   {
+    "name": "distrust_entry",
+    "type": "string"
+   },
+   {
+    "name": "host_profile",
+    "type": "string"
+   },
+   {
+    "name": "issuer",
+    "type": "string"
+   },
+   {
+    "name": "owner_id",
+    "type": "string"
+   },
+   {
+    "name": "preview_digest",
+    "type": "string"
+   },
+   {
+    "name": "profile_name",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sites",
+    "type": "array of object"
+   },
+   {
+    "name": "subject_key_algorithm",
+    "type": "string"
+   },
+   {
+    "name": "to_issuer",
+    "type": "EndpointIssuer",
+    "required": true,
+    "fields": [
+     {
+      "name": "availability",
+      "type": "string"
+     },
+     {
+      "name": "id",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "name",
+      "type": "string"
+     },
+     {
+      "name": "source",
+      "type": "string",
+      "required": true,
+      "enum": [
+       "platform",
+       "private",
+       "external"
+      ]
+     },
+     {
+      "name": "type",
+      "type": "string"
+     }
+    ]
+   }
+  ]
+ },
+ "POST /api/v1/lifecycle/issuer-moves/{id}/continue": {
+  "schema": "IssuerMoveActionRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sites",
+    "type": "array of integer"
+   }
+  ]
+ },
+ "POST /api/v1/lifecycle/issuer-moves/{id}/rollback": {
+  "schema": "IssuerMoveActionRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sites",
+    "type": "array of integer"
+   }
+  ]
+ },
  "POST /api/v1/managed-keys": {
   "schema": "ManagedKeyGenerateRequest",
   "fields": [
@@ -11082,6 +11274,104 @@
     "type": "array of string",
     "required": true,
     "description": "one or more permissions you hold, from the custom role vocabulary"
+   }
+  ]
+ },
+ "PUT /api/v1/access/targets/{target_type}/{id}": {
+  "schema": "PAMTargetUpdateRequest",
+  "fields": [
+   {
+    "name": "account_secret",
+    "type": "string",
+    "description": "A vaulted database target (A261): the application secret holding the account its sessions sign in as through the gateway; its provider must allow static rotati…"
+   },
+   {
+    "name": "allow_personal_sessions",
+    "type": "boolean",
+    "description": "Permit fresh browser sign-in with independent review on this target"
+   },
+   {
+    "name": "allowed_roles",
+    "type": "array of string"
+   },
+   {
+    "name": "folder",
+    "type": "string",
+    "description": "A folder (A261 part 3) whose access template the target's session requests and check-outs take"
+   },
+   {
+    "name": "gateway_address",
+    "type": "string",
+    "description": "host:port where clients reach the gateway (A254)"
+   },
+   {
+    "name": "gateway_agent_id",
+    "type": "string (uuid)",
+    "description": "The gateway-role agent that serves this target (A254); set with gateway_address"
+   },
+   {
+    "name": "host",
+    "type": "string"
+   },
+   {
+    "name": "host_key_fingerprints",
+    "type": "array of string",
+    "description": "SHA256 fingerprints (as ssh-keygen -l prints them) of the host keys the gateway accepts from a gateway-bound SSH target (A254); one to eight"
+   },
+   {
+    "name": "port",
+    "type": "integer"
+   },
+   {
+    "name": "principals",
+    "type": "array of string"
+   },
+   {
+    "name": "provider_id",
+    "type": "string"
+   },
+   {
+    "name": "revision",
+    "type": "integer",
+    "required": true,
+    "description": "The revision you read"
+   },
+   {
+    "name": "web",
+    "type": "PAMWebConsoleRoute",
+    "fields": [
+     {
+      "name": "ca_pem",
+      "type": "string",
+      "description": "PEM certificates the console's certificate is checked against; none: the system roots"
+     },
+     {
+      "name": "server_name",
+      "type": "string",
+      "description": "the name the console's certificate is checked against; none: the URL's host"
+     },
+     {
+      "name": "sign_in_ca_pem",
+      "type": "string",
+      "description": "PEM certificates the identity provider's certificate is checked against; none: the system roots"
+     },
+     {
+      "name": "sign_in_server_name",
+      "type": "string",
+      "description": "the name the identity provider's certificate is checked against; none: its URL's host"
+     },
+     {
+      "name": "sign_in_url",
+      "type": "string",
+      "description": "the origin of the identity provider the console signs its users in through (A273-O1); a single sign-on follows the console's sign-in to it and no other origin"
+     },
+     {
+      "name": "url",
+      "type": "string",
+      "required": true,
+      "description": "the console's origin (https://host[:port]), or the path it lives under on that origin (A273-O3), without user information, query or fragment (A273)"
+     }
+    ]
    }
   ]
  },

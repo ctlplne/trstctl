@@ -35,6 +35,7 @@ interface BuilderFields {
   allowedEkus: string[];
   maxValidity: string;
   defaultValidity: string;
+  endsOn: string;
   requiresApproval: boolean;
   publicTLS: boolean;
   upstreamExternalCA: string;
@@ -64,6 +65,7 @@ const defaultBuilder: BuilderFields = {
   allowedEkus: ["serverAuth"],
   maxValidity: "2160h",
   defaultValidity: "",
+  endsOn: "",
   requiresApproval: false,
   publicTLS: false,
   upstreamExternalCA: "",
@@ -386,9 +388,11 @@ function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: st
     } else {
       // Never silently drop a policy field entered in the JSON editor.
       try {
-        const { requires_approval: required, allow_wildcards: wildcards, default_owner_id: ownerID, ...rest } = parseSpecText(specText);
-        const previous = buildProfileSpec({ ...fields, requiresApproval: false, allowWildcards: false, defaultOwnerID: "" });
+        const { requires_approval: required, allow_wildcards: wildcards, default_owner_id: ownerID, ends_at: endsAt, ...rest } = parseSpecText(specText);
+        const previous = buildProfileSpec({ ...fields, requiresApproval: false, allowWildcards: false, defaultOwnerID: "", endsOn: "" });
+        const endsOn = typeof endsAt === "string" ? endsAt.slice(0, 10) : "";
         if (
+          (endsAt !== undefined && endsAt !== endOfRule(endsOn)) ||
           (required !== undefined && typeof required !== "boolean") ||
           (wildcards !== undefined && typeof wildcards !== "boolean") ||
           (ownerID !== undefined && typeof ownerID !== "string") ||
@@ -401,6 +405,7 @@ function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: st
         setFields({
           ...fields,
           requiresApproval: required === true,
+          endsOn,
           allowWildcards: wildcards === true,
           defaultOwnerID: typeof ownerID === "string" ? ownerID : "",
         });
@@ -501,6 +506,15 @@ function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: st
               <p id="edit-rule-default-lifetime-hint" className="text-sm text-muted-foreground">
                 {translateNow("profiles.defaultLifetime.hint")}
               </p>
+              <RuleEndField
+                day={typeof edited?.ends_at === "string" ? edited.ends_at.slice(0, 10) : ""}
+                onChange={(day) => {
+                  if (!edited) return;
+                  const next: Record<string, unknown> = { ...edited, ends_at: endOfRule(day) };
+                  if (!day) delete next.ends_at;
+                  setSpecText(formatSpec(next));
+                }}
+              />
             </div>
           ) : (
             <div className="flex flex-wrap gap-2" role="group" aria-label={translateNow("source.profile.authoring.mode.4bba88d160")}>
@@ -730,6 +744,7 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
           {translateNow("profiles.defaultLifetime.hint")}
         </span>
       </label>
+      <RuleEndField day={fields.endsOn} onChange={(endsOn) => onChange({ ...fields, endsOn })} />
       <div className="space-y-1 text-sm md:col-span-2">
         <label className="inline-flex items-center gap-2 font-medium">
           <Checkbox
@@ -1297,6 +1312,19 @@ function ProfileRestoreList({ title, items }: { title: string; items: string[] }
   );
 }
 
+/** A rule that ends on a day stops at the start of that day, in UTC. */
+function endOfRule(day: string): string {
+  return `${day}T00:00:00Z`;
+}
+
+function RuleEndField({ day, onChange }: { day: string; onChange: (day: string) => void }) {
+  return (
+    <Field label={translateNow("profiles.ends.field")} description={translateNow(day ? "profiles.ends.after" : "profiles.ends.never")}>
+      {(control) => <Input {...control} type="date" value={day} onChange={(e) => onChange(e.target.value)} />}
+    </Field>
+  );
+}
+
 function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   const spec: ProfileSpec = {};
   if (fields.allowedKeyAlgorithms.length > 0) spec.allowed_key_algorithms = fields.allowedKeyAlgorithms;
@@ -1305,6 +1333,7 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.allowedEkus.length > 0) spec.allowed_ekus = fields.allowedEkus;
   if (fields.maxValidity.trim()) spec.max_validity = fields.maxValidity.trim();
   if (fields.defaultValidity.trim()) spec.default_validity = fields.defaultValidity.trim();
+  if (fields.endsOn) spec.ends_at = endOfRule(fields.endsOn);
   if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
   if (fields.managedCAID) spec.managed_ca_id = fields.managedCAID;

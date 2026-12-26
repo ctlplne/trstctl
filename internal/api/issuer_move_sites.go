@@ -1,0 +1,527 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"net"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+
+	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/keyposture"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// Where the certificates of one authority are installed. A managed site has a destination
+// and an identity. A found site is a certificate file that an agent's scan read on a host,
+// with the key file the same agent read beside it. Everything else is listed with the
+// reason it cannot be moved from here and what would change that.
+
+const (
+	issuerSiteManaged    = "managed"
+	issuerSiteFound      = "found"
+	issuerSiteCannotMove = "cannot_move"
+
+	// issuerSitePage bounds each read while the estate is walked.
+	issuerSitePage = 500
+)
+
+// issuerMoveSelector names whose certificates move: exactly one field is set.
+type issuerMoveSelector struct {
+	DistrustEntry string `json:"distrust_entry,omitempty"`
+	Issuer        string `json:"issuer,omitempty"`
+	AuthorityID   string `json:"authority_id,omitempty"`
+}
+
+type issuerSite struct {
+	Key           string `json:"key"`
+	Kind          string `json:"kind"`
+	Name          string `json:"name"`
+	CertificateID string `json:"certificate_id"`
+	Fingerprint   string `json:"fingerprint"`
+	OwnerID       string `json:"owner_id,omitempty"`
+	IdentityID    string `json:"identity_id,omitempty"`
+	TargetID      string `json:"target_id,omitempty"`
+	TargetName    string `json:"target_name,omitempty"`
+	Connector     string `json:"connector,omitempty"`
+	AgentID       string `json:"agent_id,omitempty"`
+	AgentName     string `json:"agent_name,omitempty"`
+	CertPath      string `json:"cert_path,omitempty"`
+	KeyPath       string `json:"key_path,omitempty"`
+	Address       string `json:"address,omitempty"`
+	CurrentKey    string `json:"current_key,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+type issuerSiteList struct {
+	Authority  string       `json:"authority"`
+	IssuerName string       `json:"issuer_name"`
+	Items      []issuerSite `json:"items"`
+	Total      int          `json:"total"`
+	Truncated  bool         `json:"truncated,omitempty"`
+}
+
+// issuerMatch resolves a selector to its stable name, the name shown to people, and the
+// test a certificate has to pass.
+func (a *API) issuerMatch(ctx context.Context, tenantID string, sel issuerMoveSelector) (string, string, func(store.Certificate) bool, error) {
+	set := 0
+	for _, v := range []string{sel.DistrustEntry, sel.Issuer, sel.AuthorityID} {
+		if strings.TrimSpace(v) != "" {
+			set++
+		}
+	}
+	if set != 1 || len(sel.DistrustEntry) > 256 || len(sel.Issuer) > 1024 {
+		return "", "", nil, errStatus(http.StatusBadRequest, "name whose certificates move with exactly one of distrust_entry, issuer or authority_id")
+	}
+	switch {
+	case sel.DistrustEntry != "":
+		discovered, _, err := a.discoveredKeyVerdicts(ctx, tenantID)
+		if err != nil {
+			return "", "", nil, err
+		}
+		entry := strings.TrimSpace(sel.DistrustEntry)
+		return "distrust:" + entry, entry, func(c store.Certificate) bool {
+			return strings.EqualFold(rogueCertificateVerdict(c, discovered).DistrustEntry, entry)
+		}, nil
+	case sel.Issuer != "":
+		return "issuer:" + sel.Issuer, sel.Issuer, func(c store.Certificate) bool { return c.Issuer == sel.Issuer }, nil
+	}
+	if !validUUIDText(sel.AuthorityID) {
+		return "", "", nil, errStatus(http.StatusBadRequest, "authority_id must be a UUID")
+	}
+	ca, err := a.store.GetCAAuthority(ctx, tenantID, sel.AuthorityID)
+	if err != nil {
+		return "", "", nil, err
+	}
+	der, err := certinfo.LeafDER([]byte(ca.CertificatePEM))
+	if err != nil {
+		return "", "", nil, err
+	}
+	authority, err := certinfo.Inspect(der)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return "authority:" + ca.ID, ca.CommonName, func(c store.Certificate) bool {
+		if c.Issuer != authority.Subject {
+			return false
+		}
+		// Two authorities can share a name; the key identifiers tell them apart.
+		info, ok := certificateFacts(c)
+		return !ok || info.AuthorityKeyID == "" || authority.SubjectKeyID == "" || info.AuthorityKeyID == authority.SubjectKeyID
+	}, nil
+}
+
+// certificateFacts reads the recorded bytes of a certificate, when the inventory has them.
+func certificateFacts(c store.Certificate) (certinfo.Info, bool) {
+	der := c.CertificateDER
+	if len(c.CertificatePEM) > 0 {
+		if parsed, err := certinfo.LeafDER(c.CertificatePEM); err == nil {
+			der = parsed
+		}
+	}
+	if len(der) == 0 {
+		return certinfo.Info{}, false
+	}
+	info, err := certinfo.Inspect(der)
+	return info, err == nil
+}
+
+// siteDNSName is the name an endpoint binding issues for a replaced certificate.
+func siteDNSName(c store.Certificate) string {
+	for _, san := range c.SANs {
+		if net.ParseIP(san) == nil && !strings.ContainsAny(san, "@:/ ") {
+			return san
+		}
+	}
+	if cn := keyposture.CommonName(c.Subject); cn != "" && !strings.ContainsAny(cn, "@:/ ") {
+		return cn
+	}
+	return ""
+}
+
+// issuerCertificates returns the current server certificates the match selects, by fingerprint.
+func (a *API) issuerCertificates(ctx context.Context, tenantID string, match func(store.Certificate) bool) (map[string]store.Certificate, error) {
+	out := map[string]store.Certificate{}
+	after := store.ZeroUUID
+	for {
+		page, err := a.store.ListCertificatesPage(ctx, tenantID, after, nil, issuerSitePage, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range page {
+			// A certificate that signed itself is an authority or nobody's: it was not issued to a site.
+			if c.Status == "revoked" || c.Status == "superseded" || c.Subject == c.Issuer || !match(c) {
+				continue
+			}
+			if info, ok := certificateFacts(c); ok && info.IsCA {
+				continue
+			}
+			out[strings.ToLower(c.Fingerprint)] = c
+		}
+		if len(page) < issuerSitePage {
+			return out, nil
+		}
+		after = page[len(page)-1].ID
+	}
+}
+
+// managedIssuerSites are the destinations that serve one of the certificates. The second
+// result holds every certificate file that a destination already writes, so a scan of that
+// file is not listed as a second site.
+func (a *API) managedIssuerSites(ctx context.Context, tenantID string, certs map[string]store.Certificate) ([]issuerSite, map[string]bool, error) {
+	type destination struct {
+		name, connector            string
+		agentID, certPath, keyPath string
+	}
+	targets, err := a.store.ListDeploymentTargets(ctx, tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	destinations := make(map[string]destination, len(targets))
+	for _, target := range targets {
+		var cfg struct {
+			AgentID  string `json:"required_agent_id"`
+			CertPath string `json:"cert_path"`
+			KeyPath  string `json:"key_path"`
+		}
+		if len(target.Config) > 0 {
+			if err := json.Unmarshal(target.Config, &cfg); err != nil {
+				return nil, nil, err
+			}
+		}
+		destinations[target.ID] = destination{target.Name, target.Type, cfg.AgentID, cfg.CertPath, cfg.KeyPath}
+	}
+	var sites []issuerSite
+	written := map[string]bool{}
+	after := ""
+	for {
+		page, err := a.store.LifecycleAutomationInventoryAfter(ctx, tenantID, after, issuerSitePage)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range page {
+			to, bound := destinations[row.TargetID]
+			if !bound {
+				continue
+			}
+			if to.certPath != "" {
+				written[to.agentID+"\x00"+to.certPath] = true
+			}
+			cert, affected := certs[strings.ToLower(row.CertificateFingerprint)]
+			if !affected {
+				continue
+			}
+			site := issuerSite{Key: "identity:" + row.IdentityID, Kind: issuerSiteManaged, Name: row.IdentityName,
+				CertificateID: cert.ID, Fingerprint: cert.Fingerprint, OwnerID: row.OwnerID, IdentityID: row.IdentityID,
+				TargetID: row.TargetID, TargetName: to.name, Connector: to.connector, AgentID: to.agentID,
+				CertPath: to.certPath, KeyPath: to.keyPath}
+			if row.IdentityStatus == "renewing" {
+				site.Kind, site.Reason = issuerSiteCannotMove, "A renewal of this site is running. List the sites again when it has finished."
+			}
+			sites = append(sites, site)
+		}
+		if len(page) < issuerSitePage {
+			return sites, written, nil
+		}
+		after = page[len(page)-1].IdentityID
+	}
+}
+
+// sightings are the places the scans still see one certificate.
+type sightings struct {
+	files     []issuerSite
+	addresses []string
+	// authority is true when a reader found the certificate to be a CA certificate, which
+	// sits in a chain file and is not a site.
+	authority bool
+}
+
+type issuerScan struct {
+	api     *API
+	tenant  string
+	agents  map[string]store.Agent
+	sources map[string]store.DiscoverySource
+}
+
+func (a *API) newIssuerScan(ctx context.Context, tenantID string) (*issuerScan, error) {
+	scan := &issuerScan{api: a, tenant: tenantID, agents: map[string]store.Agent{}, sources: map[string]store.DiscoverySource{}}
+	afterID := store.ZeroUUID
+	page, err := a.store.ListAgentsPage(ctx, tenantID, nil, afterID, issuerSitePage)
+	for {
+		if err != nil {
+			return nil, err
+		}
+		for _, agent := range page {
+			scan.agents[agent.Name] = agent
+		}
+		if len(page) < issuerSitePage {
+			return scan, nil
+		}
+		last := page[len(page)-1]
+		page, err = a.store.ListAgentsPage(ctx, tenantID, &last.CreatedAt, last.ID, issuerSitePage)
+	}
+}
+
+func (s *issuerScan) source(ctx context.Context, id string) (store.DiscoverySource, error) {
+	if source, ok := s.sources[id]; ok {
+		return source, nil
+	}
+	source, err := s.api.store.GetDiscoverySource(ctx, s.tenant, id)
+	if err != nil {
+		return source, err
+	}
+	s.sources[id] = source
+	return source, nil
+}
+
+// findings reads every finding that names one of the fingerprints, many of them at a time.
+func (s *issuerScan) findings(ctx context.Context, filter store.DiscoveryFindingFilter, fingerprints []string, use func(store.DiscoveryFinding) error) error {
+	for chunk := range slices.Chunk(fingerprints, issuerSitePage) {
+		filter.Fingerprints = chunk
+		after := store.ZeroUUID
+		for {
+			page, err := s.api.store.ListDiscoveryFindingsFiltered(ctx, s.tenant, filter, after, issuerSitePage)
+			if err != nil {
+				return err
+			}
+			for _, row := range page {
+				if err := use(row); err != nil {
+					return err
+				}
+			}
+			if len(page) < issuerSitePage {
+				break
+			}
+			after = page[len(page)-1].ID
+		}
+	}
+	return nil
+}
+
+// sightings reads where the scans still see each of the certificates.
+func (s *issuerScan) sightings(ctx context.Context, fingerprints []string) (map[string]*sightings, error) {
+	out := make(map[string]*sightings, len(fingerprints))
+	for _, fingerprint := range fingerprints {
+		out[fingerprint] = &sightings{}
+	}
+	type foundFile struct {
+		issuerSite
+		fingerprint, spki string
+	}
+	var files []foundFile
+	err := s.findings(ctx, store.DiscoveryFindingFilter{State: "open", ExcludeKind: "trust-store"}, fingerprints, func(row store.DiscoveryFinding) error {
+		seen := out[row.Fingerprint]
+		source, err := s.source(ctx, row.SourceID)
+		if err != nil {
+			return err
+		}
+		var cfg struct {
+			Agent      string `json:"agent"`
+			SourceKind string `json:"source_kind"`
+		}
+		if len(source.Config) > 0 {
+			_ = json.Unmarshal(source.Config, &cfg)
+		}
+		if source.Kind != "agent" || cfg.SourceKind != "filesystem" {
+			if _, _, err := net.SplitHostPort(row.Ref); err == nil && !slices.Contains(seen.addresses, row.Ref) {
+				seen.addresses = append(seen.addresses, row.Ref)
+			}
+			return nil
+		}
+		agent, ok := s.agents[cfg.Agent]
+		if !ok {
+			return nil
+		}
+		var meta struct {
+			SPKI string `json:"spki_sha256"`
+			IsCA string `json:"is_ca"`
+		}
+		if len(row.Metadata) > 0 {
+			_ = json.Unmarshal(row.Metadata, &meta)
+		}
+		if meta.IsCA == "true" {
+			seen.authority = true
+			return nil
+		}
+		site := issuerSite{Key: "file:" + agent.ID + ":" + row.Ref, Kind: issuerSiteFound, AgentID: agent.ID,
+			AgentName: agent.Name, CertPath: row.Ref}
+		if !slices.Contains(agent.Roles, "host") {
+			site.Kind, site.Reason = issuerSiteCannotMove, "Agent "+agent.Name+" cannot install certificates. Start it with the host role, then list the sites again."
+		}
+		files = append(files, foundFile{site, row.Fingerprint, meta.SPKI})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	spkis := map[string]bool{}
+	for _, f := range files {
+		if f.spki != "" {
+			spkis[f.spki] = true
+		}
+	}
+	keys, err := s.keyFiles(ctx, slices.Sorted(maps.Keys(spkis)))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		f.KeyPath = keys[agentKey{f.AgentID, f.spki}]
+		out[f.fingerprint].files = append(out[f.fingerprint].files, f.issuerSite)
+	}
+	for _, seen := range out {
+		sort.Strings(seen.addresses)
+	}
+	return out, nil
+}
+
+// agentKey is a public key that one agent found.
+type agentKey struct{ agentID, spki string }
+
+// keyFiles holds, for each public key, the one private key file that an agent read for it.
+// Two such files on one host leave the choice to a person.
+func (s *issuerScan) keyFiles(ctx context.Context, spkis []string) (map[agentKey]string, error) {
+	found := map[agentKey]string{}
+	several := map[agentKey]bool{}
+	err := s.findings(ctx, store.DiscoveryFindingFilter{Kind: "private_key"}, spkis, func(row store.DiscoveryFinding) error {
+		var meta struct {
+			AgentID string `json:"agent_id"`
+		}
+		if json.Unmarshal(row.Metadata, &meta) != nil {
+			return nil
+		}
+		key := agentKey{meta.AgentID, row.Fingerprint}
+		if path, ok := found[key]; ok && path != row.Ref {
+			several[key] = true
+		}
+		found[key] = row.Ref
+		return nil
+	})
+	for key := range several {
+		delete(found, key)
+	}
+	return found, err
+}
+
+// issuerSites lists every site of the selected certificates in a stable order.
+func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSelector) (issuerSiteList, error) {
+	authority, name, match, err := a.issuerMatch(ctx, tenantID, sel)
+	if err != nil {
+		return issuerSiteList{}, err
+	}
+	out := issuerSiteList{Authority: authority, IssuerName: name, Items: []issuerSite{}}
+	certs, err := a.issuerCertificates(ctx, tenantID, match)
+	if err != nil || len(certs) == 0 {
+		return out, err
+	}
+	managed, written, err := a.managedIssuerSites(ctx, tenantID, certs)
+	if err != nil {
+		return out, err
+	}
+	scan, err := a.newIssuerScan(ctx, tenantID)
+	if err != nil {
+		return out, err
+	}
+	fingerprints := make([]string, 0, len(certs))
+	for fingerprint := range certs {
+		fingerprints = append(fingerprints, fingerprint)
+	}
+	sort.Strings(fingerprints)
+	places, err := scan.sightings(ctx, fingerprints)
+	if err != nil {
+		return out, err
+	}
+	for _, fingerprint := range fingerprints {
+		cert, seen := certs[fingerprint], places[fingerprint]
+		if seen.authority {
+			continue
+		}
+		current, _ := certificateKeySize(cert)
+		managedHere := 0
+		for i := range managed {
+			if strings.EqualFold(managed[i].Fingerprint, fingerprint) {
+				managedHere++
+				managed[i].CurrentKey = current
+				if len(seen.addresses) == 1 {
+					managed[i].Address = seen.addresses[0]
+				}
+				out.Items = append(out.Items, managed[i])
+			}
+		}
+		for _, site := range seen.files {
+			if written[site.AgentID+"\x00"+site.CertPath] {
+				continue
+			}
+			site.CertificateID, site.Fingerprint, site.CurrentKey = cert.ID, cert.Fingerprint, current
+			site.Name = siteDNSName(cert)
+			if cert.OwnerID != nil {
+				site.OwnerID = *cert.OwnerID
+			}
+			// One address and one file belong together; with more of either, a person says which.
+			if len(seen.addresses) == 1 && len(seen.files) == 1 {
+				site.Address = seen.addresses[0]
+			}
+			if site.Name == "" {
+				site.Kind, site.Reason = issuerSiteCannotMove, "The certificate names no DNS name, so a replacement cannot be requested for it. Set up the replacement on the Destinations page."
+			}
+			out.Items = append(out.Items, site)
+		}
+		// A file that a destination already writes holds a newer certificate than the scan read.
+		if managedHere > 0 || len(seen.files) > 0 {
+			continue
+		}
+		site := issuerSite{Key: "certificate:" + cert.ID, Kind: issuerSiteCannotMove, Name: siteDNSName(cert),
+			CertificateID: cert.ID, Fingerprint: cert.Fingerprint, CurrentKey: current,
+			Address: strings.Join(seen.addresses, ", ")}
+		if len(seen.addresses) > 0 {
+			site.Reason = "Seen only over the network. No agent's file scan found this certificate. Run an agent with a certificate scan on that host, then list the sites again. If the address is an appliance, add it on the Destinations page."
+		} else {
+			site.Address = cert.DeploymentLocation
+			site.Reason = "No destination and no file scan holds this certificate. Run an agent with a certificate scan where it is installed, or add its destination on the Destinations page."
+		}
+		out.Items = append(out.Items, site)
+	}
+	return firstIssuerSites(out), nil
+}
+
+// firstIssuerSites keeps as many sites as one move holds. Those that can move come first, so
+// that running the move again reaches the rest however many cannot.
+func firstIssuerSites(list issuerSiteList) issuerSiteList {
+	list.Total = len(list.Items)
+	order := []string{issuerSiteManaged, issuerSiteFound, issuerSiteCannotMove}
+	slices.SortStableFunc(list.Items, func(a, b issuerSite) int {
+		return slices.Index(order, a.Kind) - slices.Index(order, b.Kind)
+	})
+	if len(list.Items) > maxEndpointBindingBatch {
+		list.Items, list.Truncated = list.Items[:maxEndpointBindingBatch], true
+	}
+	return list
+}
+
+// hostFileConnector reports whether a connector installs certificate files through a host agent.
+func hostFileConnector(name string) bool {
+	vantage, shipped := connector.ShippedTargetVantage(name)
+	return shipped && vantage == connector.VantageHostAgent
+}
+
+func (a *API) listIssuerMoveSites(w http.ResponseWriter, r *http.Request, tenantID string) {
+	q := r.URL.Query()
+	list, err := a.issuerSites(r.Context(), tenantID, issuerMoveSelector{DistrustEntry: q.Get("distrust_entry"),
+		Issuer: q.Get("issuer"), AuthorityID: q.Get("authority_id")})
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, list)
+}
+
+// issuerMovePermissions are the reads a site list discloses besides certificates.
+func issuerMovePermissions() []conditionalPermission {
+	return requiredTenantPermissions(authz.DiscoveryRead, authz.ConnectorsRead)
+}

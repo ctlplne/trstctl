@@ -847,6 +847,38 @@ the list says while it is narrowed. The same filter also lists every leaked secr
 holds the stored credential with that fingerprint (A172-L1, below), and a leak's detail
 has **Show where this credential is stored**.
 
+**Moving every certificate of one authority.** Start from a distrust finding, an authority on
+**Certificate authorities** (**Move certificates of …**), or **Certificates** filtered by issuer
+(**Move these to another authority**). The page lists every site: a destination that trstctl
+manages, or a certificate file that an agent's scan read on a host, with the key file the same
+agent found beside it. A site that was only seen over the network, has no agent or no
+certificate file is listed with the reason and what would change that. Choose the new authority,
+the rule, an owner for sites without one, the key type and, for scanned files, the service. One
+review covers all sites and one confirmation starts them. Each site then goes through its own
+endpoint binding, with that binding's checks and approvals. The move is kept on the server, so a
+reload or a second browser shows the same progress; only the person who reviewed it can continue
+it after an approval. **Roll back** restores the certificate that each installed site had before.
+The old certificates are not revoked: revoke them at their authority once the sites have changed.
+A move lists at most 100 sites; run it again for the rest. When two scanned hosts share one DNS
+name, move one first and add the other on the Destinations page. Rollback needs a destination
+whose connector can restore a predecessor; where it cannot, the page says why.
+
+On the command line:
+
+```sh
+trstctl-cli lifecycle issuer-moves sites --distrust_entry "<entry name>"
+trstctl-cli lifecycle issuer-moves preview -f move.json    # returns digest
+trstctl-cli lifecycle issuer-moves start -f move.json      # the same body plus preview_digest
+trstctl-cli lifecycle issuer-moves get <move id>
+trstctl-cli lifecycle issuer-moves continue <move id>      # after an approval, or to try again
+trstctl-cli lifecycle issuer-moves rollback <move id> -f reason.json
+```
+
+```json
+{"distrust_entry": "<entry name>", "to_issuer": {"source": "private", "id": "<authority id>"},
+ "connector": "nginx", "owner_id": "<owner id>"}
+```
+
 **Removing a distrusted root.** When the control plane's distrust list names a
 trust-store anchor itself (for example emSign ECC Root CA - G3, by key), the finding
 can be removed from the host through trust distribution:

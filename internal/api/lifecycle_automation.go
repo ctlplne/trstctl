@@ -73,6 +73,12 @@ type LifecycleAutomationItem struct {
 	LatestRunStatus string     `json:"latest_run_status,omitempty"`
 	RollbackRef     string     `json:"rollback_ref,omitempty"`
 	Blockers        []string   `json:"blockers"`
+	// RuleName and RuleEndsAt name the identity's certificate rule when it has an end date.
+	// RuleEndsBeforeRenewal is true when that date comes before the next renewal, which the
+	// rule would then refuse.
+	RuleName              string     `json:"rule_name,omitempty"`
+	RuleEndsAt            *time.Time `json:"rule_ends_at,omitempty"`
+	RuleEndsBeforeRenewal bool       `json:"rule_ends_before_renewal,omitempty"`
 }
 
 type LifecycleAutomationControl struct {

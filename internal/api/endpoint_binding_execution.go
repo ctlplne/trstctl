@@ -130,65 +130,79 @@ func (a *API) createEndpointBinding(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if req.Target != nil {
-			// A235-L2: an inline destination's references, as for a target.
-			if err := a.requireSecretReferencesReadIn(ctx, tenantID, "target.config", req.Target.Config); err != nil {
-				return 0, nil, err
-			}
-		}
-		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-		requestJSON, err := json.Marshal(struct {
-			Subject string
-			Request endpointBindingRequest
-		}{principal.Subject, req})
+		out, _, err := a.bindEndpoint(ctx, tenantID, req, key)
 		if err != nil {
 			return 0, nil, err
 		}
-		binding := crypto.SHA256Hex(requestJSON)
-		keyDigest := crypto.SHA256Hex([]byte(key))
-		snapshot, err := a.endpointEnrollmentSnapshot(ctx, tenantID, keyDigest, binding, req)
-		if err != nil {
-			return 0, nil, err
-		}
-		prepared, err := a.prepareEndpointEnrollment(ctx, tenantID, keyDigest, binding, req, snapshot)
-		if err != nil {
-			return 0, nil, err
-		}
-		identity := prepared.Identity
-		if identity.Status == string(orchestrator.StateRequested) {
-			// The identity's immutable issued transition proves the exact raw
-			// request key even after the HTTP result was lost and the worker
-			// advanced its lifecycle. This branch only recovers a receipt.
-			_, acceptedErr := a.store.GetIdentityIssuanceResult(ctx, tenantID, identity.ID, key)
-			if acceptedErr != nil {
-				if !store.IsNotFound(acceptedErr) {
-					return 0, nil, acceptedErr
-				}
-				if err := a.validateEndpointEnrollmentSnapshot(ctx, tenantID, req, snapshot); err != nil {
-					return 0, nil, err
-				}
-				transition := transitionRequest{To: string(orchestrator.StateIssued), Reason: endpointBindingReason(req), ExpectedVersion: &prepared.Version, reviewedIdentity: &prepared.Identity}
-				if _, _, err := a.executeIdentityTransition(ctx, tenantID, principal, identity.ID, transition, key, snapshot.Preview); err != nil {
-					return 0, nil, err
-				}
-			}
-			// Return the accepted command snapshot, independent of how quickly
-			// background issuance updates validity or deployment metadata.
-			identity.Status = string(orchestrator.StateIssued)
-		} else if snapshot.Preview.ReplacedIdentity == nil {
-			return 0, nil, errStatus(http.StatusConflict, "prepared identity already advanced without this enrollment receipt; inspect its issuance history")
-		}
-		a.askNamedPeople(ctx, tenantID, req.OwnerID)
-		// EnsureEndpointReplacement validates the complete original and exact
-		// reviewed successor binding. An already-accepted successor is read
-		// here; no approval is reused and no issuance is queued again.
-		return http.StatusCreated, endpointBindingResponse{
-			Identity: acceptedIssuanceResponse(identity), ReplacedIdentityID: req.ReplaceIdentityID,
-			Target: toDeploymentTargetResponse(prepared.Target), Issuer: snapshot.Preview.Issuer,
-			PreviewFingerprint:     snapshot.Preview.RequestFingerprint,
-			QueuedLifecycleIntents: []string{"ca.issue", "connector.deploy"}, RenewalIntent: "ca.renew",
-		}, nil
+		return http.StatusCreated, out, nil
 	})
+}
+
+// bindEndpoint creates one reviewed binding under its idempotency key, with every check
+// of the ordinary command. When the command stops after preparing the identity, for
+// example to wait for an approval, the prepared identity and destination are returned
+// with the error so that a caller can show where it stopped.
+func (a *API) bindEndpoint(ctx context.Context, tenantID string, req endpointBindingRequest, key string) (endpointBindingResponse, endpointEnrollmentPrepared, error) {
+	var none endpointBindingResponse
+	var prepared endpointEnrollmentPrepared
+	if req.Target != nil {
+		// A235-L2: an inline destination's references, as for a target.
+		if err := a.requireSecretReferencesReadIn(ctx, tenantID, "target.config", req.Target.Config); err != nil {
+			return none, prepared, err
+		}
+	}
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	requestJSON, err := json.Marshal(struct {
+		Subject string
+		Request endpointBindingRequest
+	}{principal.Subject, req})
+	if err != nil {
+		return none, prepared, err
+	}
+	binding := crypto.SHA256Hex(requestJSON)
+	keyDigest := crypto.SHA256Hex([]byte(key))
+	snapshot, err := a.endpointEnrollmentSnapshot(ctx, tenantID, keyDigest, binding, req)
+	if err != nil {
+		return none, prepared, err
+	}
+	prepared, err = a.prepareEndpointEnrollment(ctx, tenantID, keyDigest, binding, req, snapshot)
+	if err != nil {
+		return none, prepared, err
+	}
+	identity := prepared.Identity
+	if identity.Status == string(orchestrator.StateRequested) {
+		// The identity's immutable issued transition proves the exact raw
+		// request key even after the HTTP result was lost and the worker
+		// advanced its lifecycle. This branch only recovers a receipt.
+		_, acceptedErr := a.store.GetIdentityIssuanceResult(ctx, tenantID, identity.ID, key)
+		if acceptedErr != nil {
+			if !store.IsNotFound(acceptedErr) {
+				return none, prepared, acceptedErr
+			}
+			if err := a.validateEndpointEnrollmentSnapshot(ctx, tenantID, req, snapshot); err != nil {
+				return none, prepared, err
+			}
+			transition := transitionRequest{To: string(orchestrator.StateIssued), Reason: endpointBindingReason(req), ExpectedVersion: &prepared.Version, reviewedIdentity: &prepared.Identity}
+			if _, _, err := a.executeIdentityTransition(ctx, tenantID, principal, identity.ID, transition, key, snapshot.Preview); err != nil {
+				return none, prepared, err
+			}
+		}
+		// Return the accepted command snapshot, independent of how quickly
+		// background issuance updates validity or deployment metadata.
+		identity.Status = string(orchestrator.StateIssued)
+	} else if snapshot.Preview.ReplacedIdentity == nil {
+		return none, prepared, errStatus(http.StatusConflict, "prepared identity already advanced without this enrollment receipt; inspect its issuance history")
+	}
+	a.askNamedPeople(ctx, tenantID, req.OwnerID)
+	// EnsureEndpointReplacement validates the complete original and exact
+	// reviewed successor binding. An already-accepted successor is read
+	// here; no approval is reused and no issuance is queued again.
+	return endpointBindingResponse{
+		Identity: acceptedIssuanceResponse(identity), ReplacedIdentityID: req.ReplaceIdentityID,
+		Target: toDeploymentTargetResponse(prepared.Target), Issuer: snapshot.Preview.Issuer,
+		PreviewFingerprint:     snapshot.Preview.RequestFingerprint,
+		QueuedLifecycleIntents: []string{"ca.issue", "connector.deploy"}, RenewalIntent: "ca.renew",
+	}, prepared, nil
 }
 
 func (a *API) endpointEnrollmentSnapshot(ctx context.Context, tenantID, keyDigest, binding string, req endpointBindingRequest) (endpointEnrollmentSnapshot, error) {

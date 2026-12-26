@@ -628,6 +628,10 @@ Migration 0678 adds `revision` and `updated_at` to `pam_targets`: how often the 
 privileged target were saved, and when they last changed. A target that exists at the upgrade
 starts at revision 1 and counts as never changed.
 
+Migration 0679 creates the table `issuer_moves`: the moves of every certificate that one
+authority issued, each with its reviewed sites. It is a read model of the events
+`issuer.move.started` and `issuer.move.site_recorded`, and it is empty after the upgrade.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

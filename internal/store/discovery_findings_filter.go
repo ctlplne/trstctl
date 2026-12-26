@@ -39,6 +39,9 @@ type DiscoveryFindingFilter struct {
 	// whatever its kind (A172-L2), and every leaked secret that holds the
 	// stored credential it fingerprints (A172-L1).
 	Fingerprint string
+	// Fingerprints selects every finding that names one of these certificates or keys, so that
+	// a caller with many of them reads once.
+	Fingerprints []string
 	// State "open" keeps the findings that still need a decision and "closed" the others: triaged
 	// ones, and certificates that a later complete scan no longer lists. ExcludeKind leaves out one kind,
 	// such as the roots of a host's trust store.
@@ -94,6 +97,10 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 		// scanner's location.
 		args = append(args, f.Fingerprint)
 		fmt.Fprintf(&b, " AND (f.fingerprint = $%d OR f.metadata->>'credential_fingerprint' = $%d)", len(args), len(args))
+	}
+	if f.Fingerprints != nil {
+		args = append(args, f.Fingerprints)
+		fmt.Fprintf(&b, " AND f.fingerprint = ANY($%d::text[])", len(args))
 	}
 	if f.KeyVerdict {
 		b.WriteString(" AND (COALESCE(f.metadata->>'distrust_entry', '') <> '' OR f.metadata->>'key_strength' = 'weak')")

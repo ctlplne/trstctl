@@ -5,6 +5,7 @@ import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "rea
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { Link as RouterLink, useSearchParams, type LinkProps } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
 import { permissionAnyForPath } from "@/lib/navigation";
 import { Activity, AlertTriangle, FilePlus2, PlugZap, Send, ShieldCheck } from "lucide-react";
 import {
@@ -1589,6 +1590,11 @@ function CertificateWorkspace() {
                             ))}
                           </select>
                         </label>
+                        {issuerFilter !== "all" && (
+                          <RouterLink className="self-end text-sm text-link underline" to={moveCertificatesPath({ issuer: issuerFilter })}>
+                            {t("move.fromIssuer")}
+                          </RouterLink>
+                        )}
                         {profileOptions.length > 0 && (
                           <label className="grid gap-1 text-sm font-medium" htmlFor="cert-profile-filter">
                             {translateNow("source.profile.filter.d447429270")}

@@ -5609,6 +5609,7 @@ CodeSigningPreview = TypedDict(
         'required_permission': str,
         'secret_data_handling': str,
         'signing_algorithm': str,
+        'transparency': str,
         'transparency_destination': str,
         'verification_steps': list[str],
     },
@@ -5654,6 +5655,7 @@ CodeSigningSignature = TypedDict(
         'operation_id': str,
         'public_key_der': str,
         'signature': str,
+        'transparency': str,
         'transparency_destination': str,
     },
     total=False,
@@ -9765,6 +9767,71 @@ IssuerList = TypedDict(
     total=False,
 )
 
+IssuerMove = TypedDict(
+    'IssuerMove',
+    {
+        'authority': str,
+        'can_continue': bool,
+        'created_at': str,
+        'created_by': str,
+        'id': str,
+        'issuer_name': str,
+        'sites': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+IssuerMoveActionRequest = TypedDict(
+    'IssuerMoveActionRequest',
+    {
+        'reason': str,
+        'sites': list[int],
+    },
+    total=False,
+)
+
+IssuerMoveList = TypedDict(
+    'IssuerMoveList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+IssuerMovePreview = TypedDict(
+    'IssuerMovePreview',
+    {
+        'authority': str,
+        'blocked': int,
+        'digest': str,
+        'issuer_name': str,
+        'items': list[dict[str, Any]],
+        'movable': int,
+        'total': int,
+        'truncated': bool,
+    },
+    total=False,
+)
+
+IssuerMoveRequest = TypedDict(
+    'IssuerMoveRequest',
+    {
+        'authority_id': str,
+        'connector': str,
+        'distrust_entry': str,
+        'host_profile': str,
+        'issuer': str,
+        'owner_id': str,
+        'preview_digest': str,
+        'profile_name': str,
+        'reason': str,
+        'sites': list[dict[str, Any]],
+        'subject_key_algorithm': str,
+        'to_issuer': dict[str, Any],
+    },
+    total=False,
+)
+
 IssuerRequest = TypedDict(
     'IssuerRequest',
     {
@@ -9773,6 +9840,18 @@ IssuerRequest = TypedDict(
         'kind': str,
         'name': str,
         'public_key': str,
+    },
+    total=False,
+)
+
+IssuerSiteList = TypedDict(
+    'IssuerSiteList',
+    {
+        'authority': str,
+        'issuer_name': str,
+        'items': list[dict[str, Any]],
+        'total': int,
+        'truncated': bool,
     },
     total=False,
 )
@@ -10339,6 +10418,9 @@ LifecycleAutomationItem = TypedDict(
         'reason': str,
         'renewal_source': str,
         'rollback_ref': str,
+        'rule_ends_at': str,
+        'rule_ends_before_renewal': bool,
+        'rule_name': str,
     },
     total=False,
 )
@@ -15127,6 +15209,7 @@ PAMTarget = TypedDict(
         'provider_id': str,
         'registered_at': str,
         'registered_by': str,
+        'revision': int,
         'source': str,
         'target_type': str,
         'web': dict[str, Any],
@@ -15175,6 +15258,26 @@ PAMTargetRequest = TypedDict(
         'principals': list[str],
         'provider_id': str,
         'target_type': str,
+        'web': dict[str, Any],
+    },
+    total=False,
+)
+
+PAMTargetUpdateRequest = TypedDict(
+    'PAMTargetUpdateRequest',
+    {
+        'account_secret': str,
+        'allow_personal_sessions': bool,
+        'allowed_roles': list[str],
+        'folder': str,
+        'gateway_address': str,
+        'gateway_agent_id': str,
+        'host': str,
+        'host_key_fingerprints': list[str],
+        'port': int,
+        'principals': list[str],
+        'provider_id': str,
+        'revision': int,
         'web': dict[str, Any],
     },
     total=False,
@@ -17653,12 +17756,14 @@ SSHStatus = TypedDict(
     {
         'attestors': list[str],
         'authority_key': str,
+        'host_principals': list[str],
         'host_principals_configured': bool,
         'krl_version': int,
         'revocation_reach': dict[str, Any],
         'revoked_count': int,
         'served': bool,
         'tenant_id': str,
+        'user_principals': list[str],
         'user_principals_configured': bool,
     },
     total=False,

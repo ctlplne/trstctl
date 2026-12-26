@@ -21700,7 +21700,8 @@
               "verified",
               "pending",
               "failed",
-              "not-published"
+              "not-published",
+              "not_logged"
             ],
             "type": "string"
           },
@@ -22116,6 +22117,13 @@
           "signing_algorithm": {
             "type": "string"
           },
+          "transparency": {
+            "description": "present when the installation publishes to no transparency log",
+            "enum": [
+              "not_logged"
+            ],
+            "type": "string"
+          },
           "transparency_destination": {
             "type": "string"
           },
@@ -22254,6 +22262,13 @@
           },
           "signature": {
             "format": "byte",
+            "type": "string"
+          },
+          "transparency": {
+            "description": "present when the installation publishes to no transparency log",
+            "enum": [
+              "not_logged"
+            ],
             "type": "string"
           },
           "transparency_destination": {
@@ -37163,6 +37178,387 @@
         ],
         "type": "object"
       },
+      "IssuerMove": {
+        "properties": {
+          "authority": {
+            "type": "string"
+          },
+          "can_continue": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issuer_name": {
+            "type": "string"
+          },
+          "sites": {
+            "items": {
+              "properties": {
+                "approval_request_id": {
+                  "type": "string"
+                },
+                "can_retry": {
+                  "type": "boolean"
+                },
+                "can_rollback": {
+                  "type": "boolean"
+                },
+                "current_key": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "new_key": {
+                  "type": "string"
+                },
+                "ordinal": {
+                  "type": "integer"
+                },
+                "place": {
+                  "type": "string"
+                },
+                "rollback_refused": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "cannot_move",
+                    "not_started",
+                    "waiting_approval",
+                    "issuing",
+                    "installed",
+                    "served",
+                    "failed",
+                    "rolling_back",
+                    "rolled_back"
+                  ],
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ordinal",
+                "key",
+                "name",
+                "place",
+                "state",
+                "can_retry",
+                "can_rollback"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "authority",
+          "issuer_name",
+          "created_by",
+          "created_at",
+          "can_continue",
+          "sites"
+        ],
+        "type": "object"
+      },
+      "IssuerMoveActionRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "sites": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "IssuerMoveList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "authority": {
+                  "type": "string"
+                },
+                "awaiting_approval": {
+                  "type": "integer"
+                },
+                "cannot_move": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "created_by": {
+                  "type": "string"
+                },
+                "failed": {
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "issuer_name": {
+                  "type": "string"
+                },
+                "not_started": {
+                  "type": "integer"
+                },
+                "requested": {
+                  "type": "integer"
+                },
+                "sites": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "authority",
+                "issuer_name",
+                "created_by",
+                "created_at",
+                "sites",
+                "requested",
+                "awaiting_approval",
+                "failed",
+                "not_started",
+                "cannot_move"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "IssuerMovePreview": {
+        "properties": {
+          "authority": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "integer"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "issuer_name": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "agent_id": {
+                  "type": "string"
+                },
+                "agent_name": {
+                  "type": "string"
+                },
+                "cert_path": {
+                  "type": "string"
+                },
+                "certificate_id": {
+                  "type": "string"
+                },
+                "connector": {
+                  "type": "string"
+                },
+                "current_key": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "key_path": {
+                  "type": "string"
+                },
+                "key_type_changes": {
+                  "type": "boolean"
+                },
+                "kind": {
+                  "enum": [
+                    "managed",
+                    "found",
+                    "cannot_move"
+                  ],
+                  "type": "string"
+                },
+                "movable": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "needs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "new_key": {
+                  "type": "string"
+                },
+                "owner_id": {
+                  "type": "string"
+                },
+                "preview": {
+                  "$ref": "#/components/schemas/EndpointBindingPreview"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string"
+                },
+                "target_name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "kind",
+                "name",
+                "certificate_id",
+                "fingerprint",
+                "movable"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "movable": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "authority",
+          "issuer_name",
+          "digest",
+          "items",
+          "movable",
+          "blocked",
+          "total"
+        ],
+        "type": "object"
+      },
+      "IssuerMoveRequest": {
+        "properties": {
+          "authority_id": {
+            "type": "string"
+          },
+          "connector": {
+            "type": "string"
+          },
+          "distrust_entry": {
+            "type": "string"
+          },
+          "host_profile": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "preview_digest": {
+            "type": "string"
+          },
+          "profile_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sites": {
+            "items": {
+              "properties": {
+                "cert_path": {
+                  "type": "string"
+                },
+                "connector": {
+                  "type": "string"
+                },
+                "host_profile": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "key_path": {
+                  "type": "string"
+                },
+                "owner_id": {
+                  "type": "string"
+                },
+                "skip": {
+                  "type": "boolean"
+                },
+                "verify_address": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "subject_key_algorithm": {
+            "type": "string"
+          },
+          "to_issuer": {
+            "$ref": "#/components/schemas/EndpointIssuer"
+          }
+        },
+        "required": [
+          "to_issuer"
+        ],
+        "type": "object"
+      },
       "IssuerRequest": {
         "properties": {
           "chain": {
@@ -37191,6 +37587,100 @@
         "required": [
           "kind",
           "name"
+        ],
+        "type": "object"
+      },
+      "IssuerSiteList": {
+        "properties": {
+          "authority": {
+            "type": "string"
+          },
+          "issuer_name": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "agent_id": {
+                  "type": "string"
+                },
+                "agent_name": {
+                  "type": "string"
+                },
+                "cert_path": {
+                  "type": "string"
+                },
+                "certificate_id": {
+                  "type": "string"
+                },
+                "connector": {
+                  "type": "string"
+                },
+                "current_key": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "key_path": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "managed",
+                    "found",
+                    "cannot_move"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "owner_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string"
+                },
+                "target_name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "kind",
+                "name",
+                "certificate_id",
+                "fingerprint"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "authority",
+          "issuer_name",
+          "items",
+          "total"
         ],
         "type": "object"
       },
@@ -38974,6 +39464,16 @@
             "type": "string"
           },
           "rollback_ref": {
+            "type": "string"
+          },
+          "rule_ends_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "rule_ends_before_renewal": {
+            "type": "boolean"
+          },
+          "rule_name": {
             "type": "string"
           }
         },
@@ -54823,6 +55323,10 @@
           "registered_by": {
             "type": "string"
           },
+          "revision": {
+            "description": "how many times a registered target was saved; a change names it",
+            "type": "integer"
+          },
           "source": {
             "enum": [
               "operator",
@@ -54989,6 +55493,70 @@
         "required": [
           "id",
           "target_type"
+        ],
+        "type": "object"
+      },
+      "PAMTargetUpdateRequest": {
+        "properties": {
+          "account_secret": {
+            "description": "A vaulted database target (A261): the application secret holding the account its sessions sign in as through the gateway; its provider must allow static rotation of that secret's role, which must be the target's only allowed role.",
+            "type": "string"
+          },
+          "allow_personal_sessions": {
+            "description": "Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence.",
+            "type": "boolean"
+          },
+          "allowed_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "folder": {
+            "description": "A folder (A261 part 3) whose access template the target's session requests and check-outs take.",
+            "type": "string"
+          },
+          "gateway_address": {
+            "description": "host:port where clients reach the gateway (A254).",
+            "type": "string"
+          },
+          "gateway_agent_id": {
+            "description": "The gateway-role agent that serves this target (A254); set with gateway_address.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "host_key_fingerprints": {
+            "description": "SHA256 fingerprints (as ssh-keygen -l prints them) of the host keys the gateway accepts from a gateway-bound SSH target (A254); one to eight.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "principals": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "revision": {
+            "description": "The revision you read. A target changed since then answers 409.",
+            "type": "integer"
+          },
+          "web": {
+            "$ref": "#/components/schemas/PAMWebConsoleRoute"
+          }
+        },
+        "required": [
+          "revision"
         ],
         "type": "object"
       },
@@ -63301,6 +63869,13 @@
           "authority_key": {
             "type": "string"
           },
+          "host_principals": {
+            "description": "The host names a certificate may carry. Present only for a caller who may issue certificates.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "host_principals_configured": {
             "description": "The host name allowlist has entries. Preview still checks each requested name.",
             "type": "boolean"
@@ -63320,6 +63895,13 @@
           "tenant_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "user_principals": {
+            "description": "The login names a certificate may carry. Present only for a caller who may issue certificates.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "user_principals_configured": {
             "description": "The direct SSH login allowlist has entries. Preview still checks each requested login.",
@@ -83000,7 +83582,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Register an immutable tenant privileged access target",
+        "summary": "Register a tenant privileged access target",
         "x-trstctl-permission": "access:targets.write"
       }
     },
@@ -83069,6 +83651,90 @@
         ],
         "summary": "Get one privileged access target",
         "x-trstctl-permission": "access:read"
+      },
+      "put": {
+        "operationId": "updatePAMTarget",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the target type",
+            "in": "path",
+            "name": "target_type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "target id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PAMTargetUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PAMTarget"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change a registered target at the revision you read; its ID and type stay, and requests reviewed before the change must be made again",
+        "x-trstctl-permission": "access:targets.write"
       }
     },
     "/api/v1/access/targets/{target_type}/{id}/disable": {
@@ -108780,6 +109446,505 @@
             "when": "always"
           }
         ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves": {
+      "get": {
+        "operationId": "listIssuerMoves",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMoveList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List moves, newest first: who started each, and how many sites were requested, wait for approval or failed when last run. Read one move for live progress.",
+        "x-trstctl-permission": "connectors:read"
+      },
+      "post": {
+        "operationId": "startIssuerMove",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuerMoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMove"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Start a reviewed move: create each site's endpoint binding with its checks and approvals. The same preview digest continues the same move.",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "discovery:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves/preview": {
+      "post": {
+        "operationId": "previewIssuerMove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuerMoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMovePreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Review a move of one authority's certificates to another: each site's endpoint binding with its own preview, or why it cannot be moved. Changes nothing.",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "discovery:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write",
+        "x-trstctl-read-only": true
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves/sites": {
+      "get": {
+        "operationId": "listIssuerMoveSites",
+        "parameters": [
+          {
+            "description": "certificates that match this distrust-list entry",
+            "in": "query",
+            "name": "distrust_entry",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "certificates with exactly this issuer name",
+            "in": "query",
+            "name": "issuer",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "certificates issued by this certificate authority of trstctl",
+            "in": "query",
+            "name": "authority_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerSiteList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List where the certificates of one authority are installed: managed destinations, files that agent scans found, and sites that cannot be moved with the reason",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "discovery:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves/{id}": {
+      "get": {
+        "operationId": "getIssuerMove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMove"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get one move and each site's progress: waiting for approval, issuing, installed, served, failed or rolled back",
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves/{id}/continue": {
+      "post": {
+        "operationId": "continueIssuerMove",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuerMoveActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMove"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Continue a move after an approval, or try failed sites again. Only the person who reviewed it can.",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves/{id}/rollback": {
+      "post": {
+        "operationId": "rollbackIssuerMove",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuerMoveActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMove"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Roll back installed sites of a move to the certificate each had before, and hold their automatic renewal",
         "x-trstctl-permission": "connectors:write"
       }
     },

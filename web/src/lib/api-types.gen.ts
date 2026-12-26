@@ -3917,7 +3917,7 @@ export interface CodeSigningIdentity {
   request_hash: string;
   requested_by?: string;
   status: string;
-  transparency: "verified" | "pending" | "failed" | "not-published";
+  transparency: "verified" | "pending" | "failed" | "not-published" | "not_logged";
   transparency_error?: string;
   transparency_hint?: string;
   updated_at: string;
@@ -4029,6 +4029,7 @@ export interface CodeSigningPreview {
   required_permission: string;
   secret_data_handling: string;
   signing_algorithm?: string;
+  transparency?: "not_logged";
   transparency_destination?: string;
   verification_steps: string[];
 }
@@ -4062,6 +4063,7 @@ export interface CodeSigningSignature {
   operation_id?: string;
   public_key_der: string;
   signature: string;
+  transparency?: "not_logged";
   transparency_destination?: string;
 }
 
@@ -7063,12 +7065,65 @@ export interface IssuerList {
   next_cursor?: string;
 }
 
+export interface IssuerMove {
+  authority: string;
+  can_continue: boolean;
+  created_at: string;
+  created_by: string;
+  id: string;
+  issuer_name: string;
+  sites: ({ approval_request_id?: string; can_retry: boolean; can_rollback: boolean; current_key?: string; detail?: string; identity_id?: string; key: string; name: string; new_key?: string; ordinal: number; place: string; rollback_refused?: string; state: "cannot_move" | "not_started" | "waiting_approval" | "issuing" | "installed" | "served" | "failed" | "rolling_back" | "rolled_back"; target_id?: string })[];
+}
+
+export interface IssuerMoveActionRequest {
+  reason?: string;
+  sites?: number[];
+}
+
+export interface IssuerMoveList {
+  items: { authority: string; awaiting_approval: number; cannot_move: number; created_at: string; created_by: string; failed: number; id: string; issuer_name: string; not_started: number; requested: number; sites: number }[];
+}
+
+export interface IssuerMovePreview {
+  authority: string;
+  blocked: number;
+  digest: string;
+  issuer_name: string;
+  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; key_type_changes?: boolean; kind: "managed" | "found" | "cannot_move"; movable: boolean; name: string; needs?: string[]; new_key?: string; owner_id?: string; preview?: EndpointBindingPreview; reason?: string; target_id?: string; target_name?: string })[];
+  movable: number;
+  total: number;
+  truncated?: boolean;
+}
+
+export interface IssuerMoveRequest {
+  authority_id?: string;
+  connector?: string;
+  distrust_entry?: string;
+  host_profile?: string;
+  issuer?: string;
+  owner_id?: string;
+  preview_digest?: string;
+  profile_name?: string;
+  reason?: string;
+  sites?: { cert_path?: string; connector?: string; host_profile?: string; key: string; key_path?: string; owner_id?: string; skip?: boolean; verify_address?: string }[];
+  subject_key_algorithm?: string;
+  to_issuer: EndpointIssuer;
+}
+
 export interface IssuerRequest {
   chain?: string[];
   internal?: boolean;
   kind: "x509_ca" | "ssh_ca";
   name: string;
   public_key?: string;
+}
+
+export interface IssuerSiteList {
+  authority: string;
+  issuer_name: string;
+  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; kind: "managed" | "found" | "cannot_move"; name: string; owner_id?: string; reason?: string; target_id?: string; target_name?: string })[];
+  total: number;
+  truncated?: boolean;
 }
 
 export interface KMIPClient {
@@ -7479,6 +7534,9 @@ export interface LifecycleAutomationItem {
   reason: string;
   renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
   rollback_ref?: string;
+  rule_ends_at?: string;
+  rule_ends_before_renewal?: boolean;
+  rule_name?: string;
 }
 
 export interface LifecycleAutomationPlan {
@@ -10907,6 +10965,7 @@ export interface PAMTarget {
   provider_id?: string;
   registered_at?: string;
   registered_by?: string;
+  revision?: number;
   source: "operator" | "tenant";
   target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" | "windows_local" | "netdevice" | "account" | "breakglass" | "webconsole";
   web?: PAMWebConsoleRoute;
@@ -10939,6 +10998,22 @@ export interface PAMTargetRequest {
   principals?: string[];
   provider_id?: string;
   target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" | "windows_local" | "netdevice" | "account" | "breakglass" | "webconsole";
+  web?: PAMWebConsoleRoute;
+}
+
+export interface PAMTargetUpdateRequest {
+  account_secret?: string;
+  allow_personal_sessions?: boolean;
+  allowed_roles?: string[];
+  folder?: string;
+  gateway_address?: string;
+  gateway_agent_id?: string;
+  host?: string;
+  host_key_fingerprints?: string[];
+  port?: number;
+  principals?: string[];
+  provider_id?: string;
+  revision: number;
   web?: PAMWebConsoleRoute;
 }
 
@@ -12729,12 +12804,14 @@ export interface SSHRevokeCertificateRequest {
 export interface SSHStatus {
   attestors?: string[];
   authority_key?: string;
+  host_principals?: string[];
   host_principals_configured?: boolean;
   krl_version: number;
   revocation_reach?: SSHRevocationReach;
   revoked_count: number;
   served: boolean;
   tenant_id: string;
+  user_principals?: string[];
   user_principals_configured?: boolean;
 }
 

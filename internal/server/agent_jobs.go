@@ -1842,6 +1842,33 @@ func jobReceiptStatement(info mtls.PeerCertInfo, req *transport.ReportJobResultR
 	}
 }
 
+// adoptedFromStranger reports whether a certificate found on the host belongs to an
+// identity that the delivering one has nothing to do with. A replacement takes over the
+// files of the identity it replaces, so that identity's certificate is its predecessor,
+// and a rollback of the replacement restores it.
+func (a *agentService) adoptedFromStranger(ctx context.Context, tenantID, identityID, fingerprint string) (bool, error) {
+	bound, err := a.store.CertificateBoundToAnotherIdentity(ctx, tenantID, identityID, fingerprint)
+	if err != nil || !bound {
+		return bound, err
+	}
+	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+	if err != nil {
+		return false, err
+	}
+	var attrs struct {
+		Replaces string `json:"endpoint_replaces_identity_id"`
+	}
+	if len(identity.Attributes) > 0 {
+		if err := json.Unmarshal(identity.Attributes, &attrs); err != nil {
+			return false, err
+		}
+	}
+	if attrs.Replaces == "" {
+		return true, nil
+	}
+	return a.store.CertificateBoundToAnotherIdentity(ctx, tenantID, attrs.Replaces, fingerprint)
+}
+
 // recordAdoptedHostPredecessor records the pair a host agent found installed
 // before its first deploy to the target and retained for rollback (A45). The
 // signed fingerprint must match the public leaf that travels beside it; the
@@ -1873,7 +1900,7 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	// delivered to another target); the receipt names it without re-recording.
 	if _, err := a.store.GetCertificateByFingerprint(ctx, info.TenantID, fingerprint); err == nil {
 		if intent.IdentityID != "" {
-			bound, err := a.store.CertificateBoundToAnotherIdentity(ctx, info.TenantID, intent.IdentityID, fingerprint)
+			bound, err := a.adoptedFromStranger(ctx, info.TenantID, intent.IdentityID, fingerprint)
 			if err != nil {
 				return "", err
 			}

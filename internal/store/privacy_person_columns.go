@@ -82,6 +82,7 @@ var privacyPersonNameColumns = []string{
 	"issuance_requests.decided_by",
 	"issuance_requests.issued_by",
 	"issuance_requests.requester",
+	"issuer_moves.created_by",
 	"machine_auth_method_overrides.updated_by",
 	"machine_sessions.revoked_by",
 	"mdm_check_in_waves.requested_by",

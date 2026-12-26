@@ -1804,7 +1804,7 @@ export interface paths {
         /** List tenant and operator privileged access targets */
         get: operations["listPAMTargets"];
         put?: never;
-        /** Register an immutable tenant privileged access target */
+        /** Register a tenant privileged access target */
         post: operations["registerPAMTarget"];
         delete?: never;
         options?: never;
@@ -1821,7 +1821,8 @@ export interface paths {
         };
         /** Get one privileged access target */
         get: operations["getPAMTarget"];
-        put?: never;
+        /** Change a registered target at the revision you read; its ID and type stay, and requests reviewed before the change must be made again */
+        put: operations["updatePAMTarget"];
         post?: never;
         delete?: never;
         options?: never;
@@ -7698,6 +7699,109 @@ export interface paths {
         put?: never;
         /** Review the exact issuer, custody, destination, and effects without changing state */
         post: operations["previewEndpointBinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/issuer-moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List moves, newest first: who started each, and how many sites were requested, wait for approval or failed when last run. Read one move for live progress. */
+        get: operations["listIssuerMoves"];
+        put?: never;
+        /** Start a reviewed move: create each site's endpoint binding with its checks and approvals. The same preview digest continues the same move. */
+        post: operations["startIssuerMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/issuer-moves/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review a move of one authority's certificates to another: each site's endpoint binding with its own preview, or why it cannot be moved. Changes nothing. */
+        post: operations["previewIssuerMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/issuer-moves/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List where the certificates of one authority are installed: managed destinations, files that agent scans found, and sites that cannot be moved with the reason */
+        get: operations["listIssuerMoveSites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/issuer-moves/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one move and each site's progress: waiting for approval, issuing, installed, served, failed or rolled back */
+        get: operations["getIssuerMove"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/issuer-moves/{id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Continue a move after an approval, or try failed sites again. Only the person who reviewed it can. */
+        post: operations["continueIssuerMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/issuer-moves/{id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Roll back installed sites of a move to the certificate each had before, and hold their automatic renewal */
+        post: operations["rollbackIssuerMove"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19605,7 +19709,7 @@ export interface components {
             requested_by?: string;
             status: string;
             /** @enum {string} */
-            transparency: "verified" | "pending" | "failed" | "not-published";
+            transparency: "verified" | "pending" | "failed" | "not-published" | "not_logged";
             transparency_error?: string;
             transparency_hint?: string;
             /** Format: date-time */
@@ -19726,6 +19830,11 @@ export interface components {
             required_permission: string;
             secret_data_handling: string;
             signing_algorithm?: string;
+            /**
+             * @description present when the installation publishes to no transparency log
+             * @enum {string}
+             */
+            transparency?: "not_logged";
             transparency_destination?: string;
             verification_steps: string[];
         };
@@ -19767,6 +19876,11 @@ export interface components {
             public_key_der: string;
             /** Format: byte */
             signature: string;
+            /**
+             * @description present when the installation publishes to no transparency log
+             * @enum {string}
+             */
+            transparency?: "not_logged";
             transparency_destination?: string;
         };
         ComplianceEvidencePack: {
@@ -23981,6 +24095,109 @@ export interface components {
             items: components["schemas"]["Issuer"][];
             next_cursor?: string;
         };
+        IssuerMove: {
+            authority: string;
+            can_continue: boolean;
+            /** Format: date-time */
+            created_at: string;
+            created_by: string;
+            id: string;
+            issuer_name: string;
+            sites: {
+                approval_request_id?: string;
+                can_retry: boolean;
+                can_rollback: boolean;
+                current_key?: string;
+                detail?: string;
+                identity_id?: string;
+                key: string;
+                name: string;
+                new_key?: string;
+                ordinal: number;
+                place: string;
+                rollback_refused?: string;
+                /** @enum {string} */
+                state: "cannot_move" | "not_started" | "waiting_approval" | "issuing" | "installed" | "served" | "failed" | "rolling_back" | "rolled_back";
+                target_id?: string;
+            }[];
+        };
+        IssuerMoveActionRequest: {
+            reason?: string;
+            sites?: number[];
+        };
+        IssuerMoveList: {
+            items: {
+                authority: string;
+                awaiting_approval: number;
+                cannot_move: number;
+                /** Format: date-time */
+                created_at: string;
+                created_by: string;
+                failed: number;
+                id: string;
+                issuer_name: string;
+                not_started: number;
+                requested: number;
+                sites: number;
+            }[];
+        };
+        IssuerMovePreview: {
+            authority: string;
+            blocked: number;
+            digest: string;
+            issuer_name: string;
+            items: {
+                address?: string;
+                agent_id?: string;
+                agent_name?: string;
+                cert_path?: string;
+                certificate_id: string;
+                connector?: string;
+                current_key?: string;
+                fingerprint: string;
+                identity_id?: string;
+                key: string;
+                key_path?: string;
+                key_type_changes?: boolean;
+                /** @enum {string} */
+                kind: "managed" | "found" | "cannot_move";
+                movable: boolean;
+                name: string;
+                needs?: string[];
+                new_key?: string;
+                owner_id?: string;
+                preview?: components["schemas"]["EndpointBindingPreview"];
+                reason?: string;
+                target_id?: string;
+                target_name?: string;
+            }[];
+            movable: number;
+            total: number;
+            truncated?: boolean;
+        };
+        IssuerMoveRequest: {
+            authority_id?: string;
+            connector?: string;
+            distrust_entry?: string;
+            host_profile?: string;
+            issuer?: string;
+            owner_id?: string;
+            preview_digest?: string;
+            profile_name?: string;
+            reason?: string;
+            sites?: {
+                cert_path?: string;
+                connector?: string;
+                host_profile?: string;
+                key: string;
+                key_path?: string;
+                owner_id?: string;
+                skip?: boolean;
+                verify_address?: string;
+            }[];
+            subject_key_algorithm?: string;
+            to_issuer: components["schemas"]["EndpointIssuer"];
+        };
         IssuerRequest: {
             chain?: string[];
             internal?: boolean;
@@ -23988,6 +24205,32 @@ export interface components {
             kind: "x509_ca" | "ssh_ca";
             name: string;
             public_key?: string;
+        };
+        IssuerSiteList: {
+            authority: string;
+            issuer_name: string;
+            items: {
+                address?: string;
+                agent_id?: string;
+                agent_name?: string;
+                cert_path?: string;
+                certificate_id: string;
+                connector?: string;
+                current_key?: string;
+                fingerprint: string;
+                identity_id?: string;
+                key: string;
+                key_path?: string;
+                /** @enum {string} */
+                kind: "managed" | "found" | "cannot_move";
+                name: string;
+                owner_id?: string;
+                reason?: string;
+                target_id?: string;
+                target_name?: string;
+            }[];
+            total: number;
+            truncated?: boolean;
         };
         KMIPClient: {
             /** Format: date-time */
@@ -24509,6 +24752,10 @@ export interface components {
             /** @enum {string} */
             renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
             rollback_ref?: string;
+            /** Format: date-time */
+            rule_ends_at?: string;
+            rule_ends_before_renewal?: boolean;
+            rule_name?: string;
         };
         LifecycleAutomationPlan: {
             capability: string;
@@ -28949,6 +29196,8 @@ export interface components {
             /** Format: date-time */
             registered_at?: string;
             registered_by?: string;
+            /** @description how many times a registered target was saved; a change names it */
+            revision?: number;
             /** @enum {string} */
             source: "operator" | "tenant";
             /** @enum {string} */
@@ -28990,6 +29239,31 @@ export interface components {
             provider_id?: string;
             /** @enum {string} */
             target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" | "windows_local" | "netdevice" | "account" | "breakglass" | "webconsole";
+            web?: components["schemas"]["PAMWebConsoleRoute"];
+        };
+        PAMTargetUpdateRequest: {
+            /** @description A vaulted database target (A261): the application secret holding the account its sessions sign in as through the gateway; its provider must allow static rotation of that secret's role, which must be the target's only allowed role. */
+            account_secret?: string;
+            /** @description Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence. */
+            allow_personal_sessions?: boolean;
+            allowed_roles?: string[];
+            /** @description A folder (A261 part 3) whose access template the target's session requests and check-outs take. */
+            folder?: string;
+            /** @description host:port where clients reach the gateway (A254). */
+            gateway_address?: string;
+            /**
+             * Format: uuid
+             * @description The gateway-role agent that serves this target (A254); set with gateway_address.
+             */
+            gateway_agent_id?: string;
+            host?: string;
+            /** @description SHA256 fingerprints (as ssh-keygen -l prints them) of the host keys the gateway accepts from a gateway-bound SSH target (A254); one to eight. */
+            host_key_fingerprints?: string[];
+            port?: number;
+            principals?: string[];
+            provider_id?: string;
+            /** @description The revision you read. A target changed since then answers 409. */
+            revision: number;
             web?: components["schemas"]["PAMWebConsoleRoute"];
         };
         PAMTerminal: {
@@ -31285,6 +31559,8 @@ export interface components {
         SSHStatus: {
             attestors?: string[];
             authority_key?: string;
+            /** @description The host names a certificate may carry. Present only for a caller who may issue certificates. */
+            host_principals?: string[];
             /** @description The host name allowlist has entries. Preview still checks each requested name. */
             host_principals_configured?: boolean;
             krl_version: number;
@@ -31293,6 +31569,8 @@ export interface components {
             served: boolean;
             /** Format: uuid */
             tenant_id: string;
+            /** @description The login names a certificate may carry. Present only for a caller who may issue certificates. */
+            user_principals?: string[];
             /** @description The direct SSH login allowlist has entries. Preview still checks each requested login. */
             user_principals_configured?: boolean;
         };
@@ -40039,6 +40317,56 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PAMTarget"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updatePAMTarget: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description the target type */
+                target_type: string;
+                /** @description target id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PAMTargetUpdateRequest"];
+            };
+        };
         responses: {
             /** @description success */
             200: {
@@ -56902,6 +57230,310 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EndpointBindingPreview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listIssuerMoves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMoveList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startIssuerMove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssuerMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMove"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewIssuerMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssuerMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMovePreview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listIssuerMoveSites: {
+        parameters: {
+            query?: {
+                /** @description certificates that match this distrust-list entry */
+                distrust_entry?: string;
+                /** @description certificates with exactly this issuer name */
+                issuer?: string;
+                /** @description certificates issued by this certificate authority of trstctl */
+                authority_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerSiteList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getIssuerMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMove"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    continueIssuerMove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IssuerMoveActionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMove"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rollbackIssuerMove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssuerMoveActionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMove"];
                 };
             };
             /** @description client error */

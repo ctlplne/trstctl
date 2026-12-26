@@ -981,181 +981,187 @@ func (a *API) rollbackConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		target, err := a.store.GetDeploymentTarget(ctx, tenantID, targetID)
-		if err != nil {
-			return 0, nil, err
-		}
-		if err := requireDeploymentTargetEnabled(target); err != nil {
-			return 0, nil, err
-		}
-		var identityID *string
-		fingerprint := ""
-		if strings.TrimSpace(req.IdentityID) != "" {
-			identityID = &req.IdentityID
-			identity, err := a.store.GetIdentity(ctx, tenantID, req.IdentityID)
-			if err != nil {
-				return 0, nil, err
-			}
-			if err := requireIdentityConnectorCompatible(identity, target); err != nil {
-				return 0, nil, err
-			}
-			if err := requireIdentityBoundForRollback(identity, target); err != nil {
-				return 0, nil, err
-			}
-			certs, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
-			if err != nil {
-				return 0, nil, err
-			}
-			if len(certs) > 0 {
-				fingerprint = certs[len(certs)-1].Fingerprint
-			}
-		}
-		reason := strings.TrimSpace(req.Reason)
-		if reason == "" {
-			reason = "operator rollback"
-		}
-		// D4/AUD32: this EXECUTES where it can.
-		//
-		// For a host target, the predecessor is the last certificate this
-		// exact agent proved serving before the new deployment. Issuance
-		// ancestry can differ after a successful rollback. Where the connector
-		// family can address an installed object
-		// separately from uploading one, the rollback is queued as a real
-		// connector.rollback job a network relay claims and performs as a
-		// re-bind. A host connector instead routes to the exact host agent whose
-		// encrypted local ledger holds the predecessor bundle; the control plane
-		// never receives that bundle or its key.
-		//
-		// A family without either execution model is refused below; it never gets
-		// a rollback-shaped success receipt.
-		predecessor := resolvePredecessorCertificate(ctx, a.store, tenantID, identityID)
-		var rollbackRef string
-		if !connector.CanExecuteRollback(target.Type) {
-			msg := "this connector family has no executable rollback route; no rollback receipt was recorded"
-			if why := connector.RollbackUnsupportedReason(target.Type); why != "" {
-				msg += ". " + why
-			}
-			return 0, nil, errStatus(http.StatusConflict, msg)
-		}
-		if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) {
-			// A re-bind family whose target does not name the binding deploys
-			// in place and leaves nothing to re-bind; refuse here rather than
-			// queue work its executor would decline (the same refusal
-			// rollback_readiness reports).
-			if why := rebindBindingMissing(target.Type, target.Config); why != "" {
-				return 0, nil, errStatus(http.StatusConflict, why+"; no rollback was queued or recorded")
-			}
-		}
-		if a.orch == nil {
-			return 0, nil, errors.New("connector rollback orchestrator is not configured")
-		}
-		statusReason := "rollback_queued_for_agent_execution"
-		var requiredAgentID string
-		if connector.CanRollbackOnHost(target.Type) {
-			evidence, found, evidenceErr := a.reviewedHostDeployment(ctx, tenantID, target.ID)
-			err = evidenceErr
-			if err != nil {
-				return 0, nil, err
-			}
-			if !found {
-				return 0, nil, errStatus(http.StatusConflict,
-					"no successful enrolled host-agent deploy owns a predecessor for this target; no rollback was queued or recorded")
-			}
-			if strings.TrimSpace(req.IdentityID) != "" && evidence.IdentityID != strings.TrimSpace(req.IdentityID) {
-				return 0, nil, errStatus(http.StatusConflict,
-					"the latest host deploy belongs to a different identity; no rollback was queued or recorded")
-			}
-			requiredAgentID = evidence.AgentID
-			req.IdentityID = evidence.IdentityID
-			if req.IdentityID != "" {
-				identityID = &req.IdentityID
-			}
-			fingerprint = evidence.Fingerprint
-			if evidence.PredecessorFingerprint == "" {
-				return 0, nil, errStatus(http.StatusConflict,
-					"this host has no confirmed prior served certificate for the same identity and target; no rollback was queued or recorded")
-			}
-			previous, previousErr := a.store.GetCertificateByFingerprint(ctx, tenantID, evidence.PredecessorFingerprint)
-			if previousErr != nil {
-				return 0, nil, previousErr
-			}
-			predecessor = predecessorCertificate{Serial: previous.Serial, Fingerprint: previous.Fingerprint}
-		}
-		if predecessor.Fingerprint == "" {
-			return 0, nil, errStatus(http.StatusConflict,
-				"this target has no predecessor certificate to restore; no rollback receipt was recorded")
-		}
-		if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) && identityID != nil {
-			// C0321: issuance ancestry is not delivery history. A re-bind
-			// restores only a certificate a connector delivered to this target.
-			delivered, err := a.store.TargetDeliveredFingerprint(ctx, tenantID, target.ID, *identityID, predecessor.Fingerprint)
-			if err != nil {
-				return 0, nil, err
-			}
-			if !delivered {
-				return 0, nil, errStatus(http.StatusConflict,
-					"no successful delivery of the predecessor certificate to this target is recorded for this identity; no rollback was queued or recorded")
-			}
-		}
-
-		// Execution uses the configured route; receipt text names the destination.
-		rollbackTarget := orchestrator.DeploymentRoute(target)
-		if strings.TrimSpace(rollbackTarget) == "" {
-			rollbackTarget = target.Name
-		}
-		if connector.CanRollbackOnHost(target.Type) {
-			rollbackRef = "queued for exact enrolled host-agent execution on " + target.Name +
-				": restore predecessor certificate serial " + predecessor.Serial +
-				" (fingerprint " + predecessor.Fingerprint + ") from that agent's encrypted local ledger. " +
-				"The predecessor key never passes through the control plane. " +
-				"The agent reloads the service and reverifies the configured listener; missing or mismatched local state fails closed."
-		} else if a.rollbackExecutesOnControlPlane(ctx, tenantID, target.Type) {
-			statusReason = "rollback_queued_for_control_plane_execution"
-			rollbackRef = "queued for control-plane execution on " + target.Name +
-				": re-bind to the predecessor certificate serial " + predecessor.Serial +
-				" (fingerprint " + predecessor.Fingerprint + ") through the provider API, where this family's deploys also run. " +
-				"No key is uploaded. Whether that object still exists in the provider is verified when it runs; " +
-				"if it is gone the rollback fails rather than reporting success."
-		} else {
-			rollbackRef = "queued for enrolled network-relay execution on " + target.Name +
-				": re-bind to the predecessor certificate serial " + predecessor.Serial +
-				" (fingerprint " + predecessor.Fingerprint + "). No key is uploaded. " +
-				"Whether that object is still installed on the target is verified by the relay when it runs; " +
-				"if it is gone the rollback fails rather than reporting success."
-		}
-		queued, receipt, err := a.orch.RequestConnectorRollbackWithReceipt(ctx, tenantID, orchestrator.ConnectorRollbackRequest{
-			Connector: target.Type, Target: rollbackTarget, TargetID: target.ID,
-			IdentityID: strings.TrimSpace(req.IdentityID), TargetConfig: target.Config, TargetRevision: target.RevisionID,
-			PredecessorFingerprint: predecessor.Fingerprint, PredecessorSerial: predecessor.Serial,
-			SuccessorFingerprint: fingerprint, RequiredAgentID: requiredAgentID, Reason: reason,
-			// A45: an appliance predecessor delivered before fingerprint naming
-			// sits under the target-derived name; the relay tries the
-			// fingerprint-named object first and says which one it re-bound to.
-			AllowLegacyObject: connector.CanRollback(target.Type),
-		}, store.ConnectorDeliveryReceipt{
-			IdentityID: identityID, Target: target.Name, Reason: statusReason, Detail: reason,
-			RollbackRef: rollbackRef, IdempotencyKey: idempotencyKey,
-		})
-		if errors.Is(err, store.ErrUnsafeRollback) {
-			return 0, nil, errStatus(http.StatusConflict, store.ErrUnsafeRollback.Error())
-		}
-		if err != nil {
-			return 0, nil, err
-		}
-		if !queued.Queued {
-			return 0, nil, errStatus(http.StatusConflict,
-				"a rollback for this target and predecessor exists and could not be re-queued; "+
-					"inspect the connector delivery receipts for its outcome before retrying")
-		}
-		// B4-8: an operator's rollback holds automatic renewal of this identity on
-		// this target until an operator resumes it; its other targets keep renewing.
-		if pausedIdentity := strings.TrimSpace(req.IdentityID); pausedIdentity != "" {
-			if err := a.orch.PauseIdentityRenewal(ctx, tenantID, pausedIdentity, target.ID, "operator rollback: "+reason); err != nil {
-				return 0, nil, err
-			}
-		}
-		return http.StatusOK, toConnectorDeliveryResponse(receipt), nil
+		return a.queueTargetRollback(ctx, tenantID, targetID, req, idempotencyKey)
 	})
+}
+
+// queueTargetRollback queues the restore of a destination's predecessor certificate and
+// holds the identity's automatic renewal there, with every check of the command.
+func (a *API) queueTargetRollback(ctx context.Context, tenantID, targetID string, req connectorTargetActionRequest, idempotencyKey string) (int, any, error) {
+	target, err := a.store.GetDeploymentTarget(ctx, tenantID, targetID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := requireDeploymentTargetEnabled(target); err != nil {
+		return 0, nil, err
+	}
+	var identityID *string
+	fingerprint := ""
+	if strings.TrimSpace(req.IdentityID) != "" {
+		identityID = &req.IdentityID
+		identity, err := a.store.GetIdentity(ctx, tenantID, req.IdentityID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := requireIdentityConnectorCompatible(identity, target); err != nil {
+			return 0, nil, err
+		}
+		if err := requireIdentityBoundForRollback(identity, target); err != nil {
+			return 0, nil, err
+		}
+		certs, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
+		if err != nil {
+			return 0, nil, err
+		}
+		if len(certs) > 0 {
+			fingerprint = certs[len(certs)-1].Fingerprint
+		}
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator rollback"
+	}
+	// D4/AUD32: this EXECUTES where it can.
+	//
+	// For a host target, the predecessor is the last certificate this
+	// exact agent proved serving before the new deployment. Issuance
+	// ancestry can differ after a successful rollback. Where the connector
+	// family can address an installed object
+	// separately from uploading one, the rollback is queued as a real
+	// connector.rollback job a network relay claims and performs as a
+	// re-bind. A host connector instead routes to the exact host agent whose
+	// encrypted local ledger holds the predecessor bundle; the control plane
+	// never receives that bundle or its key.
+	//
+	// A family without either execution model is refused below; it never gets
+	// a rollback-shaped success receipt.
+	predecessor := resolvePredecessorCertificate(ctx, a.store, tenantID, identityID)
+	var rollbackRef string
+	if !connector.CanExecuteRollback(target.Type) {
+		msg := "this connector family has no executable rollback route; no rollback receipt was recorded"
+		if why := connector.RollbackUnsupportedReason(target.Type); why != "" {
+			msg += ". " + why
+		}
+		return 0, nil, errStatus(http.StatusConflict, msg)
+	}
+	if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) {
+		// A re-bind family whose target does not name the binding deploys
+		// in place and leaves nothing to re-bind; refuse here rather than
+		// queue work its executor would decline (the same refusal
+		// rollback_readiness reports).
+		if why := rebindBindingMissing(target.Type, target.Config); why != "" {
+			return 0, nil, errStatus(http.StatusConflict, why+"; no rollback was queued or recorded")
+		}
+	}
+	if a.orch == nil {
+		return 0, nil, errors.New("connector rollback orchestrator is not configured")
+	}
+	statusReason := "rollback_queued_for_agent_execution"
+	var requiredAgentID string
+	if connector.CanRollbackOnHost(target.Type) {
+		evidence, found, evidenceErr := a.reviewedHostDeployment(ctx, tenantID, target.ID)
+		err = evidenceErr
+		if err != nil {
+			return 0, nil, err
+		}
+		if !found {
+			return 0, nil, errStatus(http.StatusConflict,
+				"no successful enrolled host-agent deploy owns a predecessor for this target; no rollback was queued or recorded")
+		}
+		if strings.TrimSpace(req.IdentityID) != "" && evidence.IdentityID != strings.TrimSpace(req.IdentityID) {
+			return 0, nil, errStatus(http.StatusConflict,
+				"the latest host deploy belongs to a different identity; no rollback was queued or recorded")
+		}
+		requiredAgentID = evidence.AgentID
+		req.IdentityID = evidence.IdentityID
+		if req.IdentityID != "" {
+			identityID = &req.IdentityID
+		}
+		fingerprint = evidence.Fingerprint
+		if evidence.PredecessorFingerprint == "" {
+			return 0, nil, errStatus(http.StatusConflict,
+				"this host has no confirmed prior served certificate for the same identity and target; no rollback was queued or recorded")
+		}
+		previous, previousErr := a.store.GetCertificateByFingerprint(ctx, tenantID, evidence.PredecessorFingerprint)
+		if previousErr != nil {
+			return 0, nil, previousErr
+		}
+		predecessor = predecessorCertificate{Serial: previous.Serial, Fingerprint: previous.Fingerprint}
+	}
+	if predecessor.Fingerprint == "" {
+		return 0, nil, errStatus(http.StatusConflict,
+			"this target has no predecessor certificate to restore; no rollback receipt was recorded")
+	}
+	if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) && identityID != nil {
+		// C0321: issuance ancestry is not delivery history. A re-bind
+		// restores only a certificate a connector delivered to this target.
+		delivered, err := a.store.TargetDeliveredFingerprint(ctx, tenantID, target.ID, *identityID, predecessor.Fingerprint)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !delivered {
+			return 0, nil, errStatus(http.StatusConflict,
+				"no successful delivery of the predecessor certificate to this target is recorded for this identity; no rollback was queued or recorded")
+		}
+	}
+
+	// Execution uses the configured route; receipt text names the destination.
+	rollbackTarget := orchestrator.DeploymentRoute(target)
+	if strings.TrimSpace(rollbackTarget) == "" {
+		rollbackTarget = target.Name
+	}
+	if connector.CanRollbackOnHost(target.Type) {
+		rollbackRef = "queued for exact enrolled host-agent execution on " + target.Name +
+			": restore predecessor certificate serial " + predecessor.Serial +
+			" (fingerprint " + predecessor.Fingerprint + ") from that agent's encrypted local ledger. " +
+			"The predecessor key never passes through the control plane. " +
+			"The agent reloads the service and reverifies the configured listener; missing or mismatched local state fails closed."
+	} else if a.rollbackExecutesOnControlPlane(ctx, tenantID, target.Type) {
+		statusReason = "rollback_queued_for_control_plane_execution"
+		rollbackRef = "queued for control-plane execution on " + target.Name +
+			": re-bind to the predecessor certificate serial " + predecessor.Serial +
+			" (fingerprint " + predecessor.Fingerprint + ") through the provider API, where this family's deploys also run. " +
+			"No key is uploaded. Whether that object still exists in the provider is verified when it runs; " +
+			"if it is gone the rollback fails rather than reporting success."
+	} else {
+		rollbackRef = "queued for enrolled network-relay execution on " + target.Name +
+			": re-bind to the predecessor certificate serial " + predecessor.Serial +
+			" (fingerprint " + predecessor.Fingerprint + "). No key is uploaded. " +
+			"Whether that object is still installed on the target is verified by the relay when it runs; " +
+			"if it is gone the rollback fails rather than reporting success."
+	}
+	queued, receipt, err := a.orch.RequestConnectorRollbackWithReceipt(ctx, tenantID, orchestrator.ConnectorRollbackRequest{
+		Connector: target.Type, Target: rollbackTarget, TargetID: target.ID,
+		IdentityID: strings.TrimSpace(req.IdentityID), TargetConfig: target.Config, TargetRevision: target.RevisionID,
+		PredecessorFingerprint: predecessor.Fingerprint, PredecessorSerial: predecessor.Serial,
+		SuccessorFingerprint: fingerprint, RequiredAgentID: requiredAgentID, Reason: reason,
+		// A45: an appliance predecessor delivered before fingerprint naming
+		// sits under the target-derived name; the relay tries the
+		// fingerprint-named object first and says which one it re-bound to.
+		AllowLegacyObject: connector.CanRollback(target.Type),
+	}, store.ConnectorDeliveryReceipt{
+		IdentityID: identityID, Target: target.Name, Reason: statusReason, Detail: reason,
+		RollbackRef: rollbackRef, IdempotencyKey: idempotencyKey,
+	})
+	if errors.Is(err, store.ErrUnsafeRollback) {
+		return 0, nil, errStatus(http.StatusConflict, store.ErrUnsafeRollback.Error())
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if !queued.Queued {
+		return 0, nil, errStatus(http.StatusConflict,
+			"a rollback for this target and predecessor exists and could not be re-queued; "+
+				"inspect the connector delivery receipts for its outcome before retrying")
+	}
+	// B4-8: an operator's rollback holds automatic renewal of this identity on
+	// this target until an operator resumes it; its other targets keep renewing.
+	if pausedIdentity := strings.TrimSpace(req.IdentityID); pausedIdentity != "" {
+		if err := a.orch.PauseIdentityRenewal(ctx, tenantID, pausedIdentity, target.ID, "operator rollback: "+reason); err != nil {
+			return 0, nil, err
+		}
+	}
+	return http.StatusOK, toConnectorDeliveryResponse(receipt), nil
 }
 
 // predecessorCertificate is the credential a rollback binds back to.

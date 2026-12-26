@@ -2127,6 +2127,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.pamBrowserRoutes()...)      // see pam_browser.go
 	routes = append(routes, a.switchingImportRoutes()...) // see switching_imports.go
 	routes = append(routes, a.switchingWaveRoutes()...)   // see switching_waves.go
+	routes = append(routes, a.issuerMoveRoutes()...)      // see issuer_moves.go
 	routes = append(routes, a.adcsDecisionRoutes()...)    // see adcs_decisions.go
 	routes = append(routes, a.mdmCheckInRoutes()...)      // see mdm_check_ins.go
 	routes = append(routes, a.mdmCheckInWaveRoutes()...)  // see mdm_check_in_waves.go

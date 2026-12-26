@@ -1,4 +1,6 @@
 import { ExternalCAStatus } from "@/components/ExternalCAStatus";
+import { Link } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
 import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
 import { useState } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
@@ -233,7 +235,10 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
                     ) : null}
                     {finding.distrust ? (
                       <span className="mt-1 block max-w-[24rem] text-xs text-destructive">
-                        {t(rogueDistrustHowKey(finding.distrust.how), { entry: finding.distrust.entry })}
+                        {t(rogueDistrustHowKey(finding.distrust.how), { entry: finding.distrust.entry })}{" "}
+                        <Link className="text-link underline" to={moveCertificatesPath({ distrust_entry: finding.distrust.entry })}>
+                          {t("move.fromDistrust")}
+                        </Link>
                       </span>
                     ) : null}
                   </td>

@@ -349,6 +349,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A renewal that waits for an agent names it: "The renewal waits for agent web3, which has not
   answered since ...", with what to do. The identity's page said only that a renewal was queued or
   running, also while the server that had to install it was away.
+- **Move everything that one authority issued.** From a distrust finding, a certificate authority
+  or the certificate list filtered by issuer, the console (and `trstctl-cli lifecycle
+  issuer-moves`) lists every managed destination and every certificate file an agent's scan found,
+  reviews them together and moves them with one confirmation. Each site keeps its own checks and
+  approvals, progress stays on the server, and installed sites roll back to the certificate they
+  had.
+- Rolling back a replaced site now works when the host found the replaced site's certificate in
+  the files it wrote.
+- The rule editor in the console has a field for the end date, and the renewal plan names the
+  sites whose rule ends before their next renewal.
 
 ### Certificate authorities
 
