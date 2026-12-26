@@ -1,0 +1,1 @@
+import{t as n}from"./transport-Dl0BscmZ.js";function e(e,a){return a?e instanceof n&&403===e.status?"denied":e instanceof n&&[404,501,503].includes(e.status)?"unavailable":e?"failed":"ok":"denied"}function a(n,e){return"denied"===n?"permission-denied":e?"loading":"unavailable"===n?"unavailable":"failed"===n?"error":void 0}export{e as n,a as t};
