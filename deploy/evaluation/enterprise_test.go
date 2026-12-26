@@ -33,7 +33,8 @@ func TestEnterpriseEvaluationExampleIsAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	filled := t.TempDir() + "/enterprise.json"
-	if err := os.WriteFile(filled, []byte(strings.ReplaceAll(string(example), "00000000-0000-0000-0000-000000000000", "3b7f0c52-5a5e-4a0e-9d5c-6f5b0e6f8a11")), 0o600); err != nil {
+	content := strings.ReplaceAll(string(example), "00000000-0000-0000-0000-000000000000", "3b7f0c52-5a5e-4a0e-9d5c-6f5b0e6f8a11")
+	if err := os.WriteFile(filled, []byte(content), 0o600); err != nil { // #nosec G703 -- a file in the test's own temporary folder (CWE-22)
 		t.Fatal(err)
 	}
 	env["TRSTCTL_CONFIG_FILE"] = filled

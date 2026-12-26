@@ -7867,6 +7867,9 @@ func testMigration0624PAMPersonalSessionsRequireOptIn(t *testing.T) {
                        ($2, 'postgres', 'new', 'operator', now(), true)`, tenantA, tenantB); err != nil {
 				t.Fatalf("insert restored and new PAM targets: %v", err)
 			}
+			// The store reads the columns that a later migration adds to this table.
+			_, later := splitMigrationsAtVersion(t, 678)
+			applyMigrationFiles(t, ctx, pool, []migrationFile{later})
 			st, err := corestore.Open(ctx, pool.Config().ConnString())
 			if err != nil {
 				t.Fatal(err)

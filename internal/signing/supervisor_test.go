@@ -178,7 +178,7 @@ func TestSupervisorWaitsForASlowSignerAndNotForADeadOne(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	program := func(name, script string) string {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { // #nosec G306 -- the test runs this script (CWE-276)
 			t.Fatal(err)
 		}
 		return path
