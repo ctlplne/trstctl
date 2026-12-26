@@ -34,6 +34,19 @@ func (o *Orchestrator) RecordEndpointVerificationWithEventID(ctx context.Context
 	return o.recordEndpointVerification(ctx, tenantID, eventID, observation)
 }
 
+// LocalExpectationStands reports whether a host's listener still has to serve the certificate
+// that a repeated check was asked about. The host's last delivery decides that; a destination
+// that nobody has seen yet has only the question.
+func (o *Orchestrator) LocalExpectationStands(ctx context.Context, tenantID, endpointID, fingerprint, address string) (bool, error) {
+	var stands bool
+	err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		current, at, err := o.store.HostEndpointExpectationTx(ctx, tx, tenantID, endpointID)
+		stands = current == "" || current == fingerprint && at == address
+		return err
+	})
+	return stands, err
+}
+
 // The SQL projection and notification intent share one commit. NATS retains
 // the signed observation and alert snapshot if that transaction fails.
 func (o *Orchestrator) recordEndpointVerification(ctx context.Context, tenantID, eventID string, observation projections.EndpointVerificationObserved) error {
@@ -65,6 +78,9 @@ func (o *Orchestrator) recordEndpointVerification(ctx context.Context, tenantID,
 				return err
 			}
 			candidate.AlertLastGoodAt = lastGood
+			if candidate.EndpointName, err = o.store.EndpointNameTx(ctx, tx, tenantID, observation.EndpointID); err != nil {
+				return err
+			}
 		}
 		payload, err := json.Marshal(candidate)
 		if err != nil {

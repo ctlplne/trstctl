@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,6 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -126,6 +131,7 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 			local[row.EndpointID] = row
 		}
 	}
+	sweep := endpointSweep{server: s, tenantID: tenantID, agents: map[string]bool{}, local: map[string][]relay.EndpointExpectation{}}
 	seen := map[string]bool{}
 	// The completed, route-bound delivery supersedes an older relay
 	// expectation, including after rollback. Reserve the ordinary batch
@@ -141,7 +147,7 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 		if deployed, ok := local[r.EndpointID]; ok {
 			r = deployed
 		}
-		if seen[r.EndpointID] || r.Address == "" || r.ExpectedFingerprint == "" {
+		if seen[r.EndpointID] || r.Address == "" || r.ExpectedFingerprint == "" || sweep.full(r.Address, len(intent.Endpoints)) {
 			continue
 		}
 		seen[r.EndpointID] = true
@@ -155,12 +161,19 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 			// second sweep, and the alarm would silence itself.
 			Fingerprint: r.ExpectedFingerprint,
 		}
-		if err := s.addEndpointVerificationTargetContext(ctx, tenantID, &expectation); err != nil {
+		target, err := s.addEndpointVerificationTargetContext(ctx, tenantID, &expectation)
+		if err != nil {
 			return 0, err
 		}
-		intent.Endpoints = append(intent.Endpoints, expectation)
-		if len(intent.Endpoints) >= endpointVerificationBatch {
-			break
+		own, err := sweep.byHost(ctx, target, expectation)
+		if err != nil {
+			return 0, err
+		}
+		if own {
+			continue
+		}
+		if len(intent.Endpoints) < endpointVerificationBatch {
+			intent.Endpoints = append(intent.Endpoints, expectation)
 		}
 	}
 	// A244-L1: a destination nothing has observed yet. Its target names the
@@ -179,8 +192,16 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 			}
 			seen[d.TargetID] = true
 			expectation := relay.EndpointExpectation{EndpointID: d.TargetID, Address: d.Address, Fingerprint: d.Fingerprint}
-			if err := s.addEndpointVerificationTargetContext(ctx, tenantID, &expectation); err != nil {
+			target, err := s.addEndpointVerificationTargetContext(ctx, tenantID, &expectation)
+			if err != nil {
 				return 0, err
+			}
+			own, err := sweep.byHost(ctx, target, expectation)
+			if err != nil {
+				return 0, err
+			}
+			if own {
+				continue
 			}
 			intent.Endpoints = append(intent.Endpoints, expectation)
 		}
@@ -191,7 +212,7 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 			Connector: target.Connector, Fingerprint: target.Fingerprint,
 		})
 	}
-	if len(intent.Endpoints) == 0 {
+	if len(intent.Endpoints) == 0 && len(sweep.local) == 0 {
 		return 0, nil
 	}
 
@@ -221,12 +242,115 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 				return err
 			}
 		}
-		return nil
+		return sweep.queueLocal(ctx, tx, bucket)
 	})
 	if err != nil {
 		return 0, err
 	}
-	return len(intent.Endpoints), nil
+	return len(intent.Endpoints) + sweep.localCount, nil
+}
+
+// endpointSweep collects the listeners that only their own machine can reach. Such an address,
+// 127.0.0.1:443 for example, means another machine to a relay, which then reports a healthy
+// server as unreachable. The host's own agent repeats these checks, each about its own listeners.
+type endpointSweep struct {
+	server     *Server
+	tenantID   string
+	agents     map[string]bool // whether an agent can take the work, by agent
+	local      map[string][]relay.EndpointExpectation
+	localCount int
+	looked     int
+}
+
+// full reports whether this sweep has no room for one more listener at address. Both halves
+// have the bound of one job. The list starts with what was not seen well for longest, so the
+// next sweeps take what this one leaves.
+func (e *endpointSweep) full(address string, relayed int) bool {
+	if relay.LocalAddress(address) {
+		return e.localCount >= endpointVerificationBatch || e.looked >= 4*endpointVerificationBatch
+	}
+	return relayed >= endpointVerificationBatch
+}
+
+// byHost takes a listener that only the destination's own host can reach and reports whether
+// it is one. Without an agent that can look, nobody does until the next delivery.
+func (e *endpointSweep) byHost(ctx context.Context, target *store.DeploymentTarget, want relay.EndpointExpectation) (bool, error) {
+	if target == nil || !relay.LocalAddress(want.Address) {
+		return false, nil
+	}
+	e.looked++
+	agentID := hostAgentOf(*target)
+	if agentID == "" {
+		return false, nil // a relay delivers there and means its own machine
+	}
+	able, known := e.agents[agentID]
+	if !known {
+		agent, err := e.server.store.GetAgent(ctx, e.tenantID, agentID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		able = err == nil && agent.OffboardedAt == nil && agentTakes(agent, relay.KindEndpointLocalVerify)
+		e.agents[agentID] = able
+	}
+	if able {
+		e.local[agentID] = append(e.local[agentID], want)
+		e.localCount++
+	}
+	return true, nil
+}
+
+// queueLocal asks each host once. A host that still has the last question, because it is off,
+// gets no second one.
+func (e *endpointSweep) queueLocal(ctx context.Context, tx pgx.Tx, bucket string) error {
+	for _, agentID := range slices.Sorted(maps.Keys(e.local)) {
+		open, err := e.server.store.AgentHasOpenWorkTx(ctx, tx, e.tenantID, relay.KindEndpointLocalVerify, agentID)
+		if err != nil {
+			return err
+		}
+		if open {
+			continue
+		}
+		payload, err := json.Marshal(relay.EndpointVerifyIntent{Vantage: transport.VantageLocal, Endpoints: e.local[agentID]})
+		if err != nil {
+			return err
+		}
+		if _, err := e.server.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
+			TenantID: e.tenantID, Destination: relay.KindEndpointLocalVerify,
+			IdempotencyKey: "endpoint-local-verify:" + bucket + ":" + agentID, Payload: payload,
+			EffectLane: "endpoint-local-verify:" + agentID, RequiredAgentRole: mtls.AgentRoleHost, RequiredAgentID: agentID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hostAgentOf names the agent that does a destination's work on its own machine. It is empty
+// where a relay or the control plane does it.
+func hostAgentOf(target store.DeploymentTarget) string {
+	if vantage, known := connector.EffectiveTargetVantage(target.Type, target.Config); !known || vantage != connector.VantageHostAgent {
+		return ""
+	}
+	id, err := connector.TargetHostAgentID(target.Config)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+// agentTakes reports whether an agent says that it ships a kind of work and was started with
+// what the kind needs. An older agent says nothing about a kind it does not know.
+func agentTakes(agent store.Agent, kind string) bool {
+	if !slices.Contains(agent.Roles, mtls.AgentRoleHost) {
+		return false
+	}
+	var report transport.ExecutorReport
+	if len(agent.Executors) == 0 || json.Unmarshal(agent.Executors, &report) != nil {
+		return false
+	}
+	return slices.ContainsFunc(report.Kinds, func(k transport.ExecutorKind) bool {
+		return k.Kind == kind && len(k.MissingFlags) == 0
+	})
 }
 
 // A retained fingerprint does not describe the connection protocol. Registered
@@ -234,25 +358,27 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 // tenant. Legacy observations without a target retain their direct-TLS contract.
 // The expected fingerprint remains the control plane's expectation, never the
 // last observed certificate. Each sweep is bounded to 50 target lookups.
-func (s *Server) addEndpointVerificationTargetContext(ctx context.Context, tenantID string, want *relay.EndpointExpectation) error {
+//
+// It returns the target, or nil for an observation without one.
+func (s *Server) addEndpointVerificationTargetContext(ctx context.Context, tenantID string, want *relay.EndpointExpectation) (*store.DeploymentTarget, error) {
 	if _, err := uuid.Parse(want.EndpointID); err != nil {
-		return nil
+		return nil, nil
 	}
 	target, err := s.store.GetDeploymentTarget(ctx, tenantID, want.EndpointID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var config struct {
 		ServerName string `json:"verify_server_name"`
 	}
 	if err := json.Unmarshal(target.Config, &config); err != nil {
-		return err
+		return nil, err
 	}
 	want.Connector, want.ServerName = target.Type, config.ServerName
-	return nil
+	return &target, nil
 }
 
 func (s *Server) effectiveEndpointVerificationInterval() time.Duration {

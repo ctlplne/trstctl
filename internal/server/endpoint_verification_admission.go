@@ -29,6 +29,10 @@ func validateEndpointVerificationReport(jobPayload []byte, reportJSON, evidenceD
 	if len(intent.Endpoints) == 0 || len(intent.Endpoints) > endpointVerificationBatch {
 		return report, errors.New("endpoint verification command has an invalid endpoint count")
 	}
+	vantage := transport.VantageRelay
+	if intent.Vantage != "" {
+		vantage = intent.Vantage
+	}
 	if err := decodeStrictJSON([]byte(reportJSON), &report); err != nil {
 		return report, errors.New("endpoint verification report cannot be decoded")
 	}
@@ -64,7 +68,7 @@ func validateEndpointVerificationReport(jobPayload []byte, reportJSON, evidenceD
 		}
 		delete(expected, result.EndpointID)
 		tr := result.Transcript
-		if tr.Address != strings.TrimSpace(want.Address) || tr.ServerName != strings.TrimSpace(want.ServerName) || tr.ExpectedFingerprint != normalizeVerificationFingerprint(want.Fingerprint) || tr.Vantage != transport.VantageRelay || tr.ExpectedSANDigest != transport.SANSetDigest(want.DNSNames) || tr.ExpectedChainDigest != transport.ChainDigest(want.ChainFingerprints) {
+		if tr.Address != strings.TrimSpace(want.Address) || tr.ServerName != strings.TrimSpace(want.ServerName) || tr.ExpectedFingerprint != normalizeVerificationFingerprint(want.Fingerprint) || tr.Vantage != vantage || tr.ExpectedSANDigest != transport.SANSetDigest(want.DNSNames) || tr.ExpectedChainDigest != transport.ChainDigest(want.ChainFingerprints) {
 			return report, errors.New("endpoint verification report differs from the claimed target, identity, or vantage")
 		}
 		if tr.ObservedAtUnix <= 0 {

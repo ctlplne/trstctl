@@ -6824,7 +6824,10 @@ read-only check of whether a stopped listener can come back that a replacement
 reads after a containment. Enabling `endpoint.renew` also enables
 `endpoint.installation_check`, the read-only check that a certificate the
 requester installed is in place with its own key and served on the listener
-before managed renewal starts.
+before managed renewal starts. Enabling `endpoint.renew`, `connector.deploy` or
+`endpoint.verify` also enables `endpoint.local_verify`, the hourly check in which a
+host's own agent looks again at a listener that only that host can reach, such as
+`127.0.0.1:443`.
 
 Empty is the default and means the job ledger is served but hands nothing out.
 Enable a kind when its agent-side executor ships; enabling one earlier fills the

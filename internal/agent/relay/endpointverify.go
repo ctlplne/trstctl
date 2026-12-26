@@ -5,6 +5,8 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,6 +40,25 @@ import (
 // material and a claimed job would never be allowed to hold it.
 const KindEndpointVerify = "endpoint.verify"
 
+// KindEndpointLocalVerify is the same look, by a host's own agent, at a listener of its own
+// machine. An address such as 127.0.0.1:443 means another machine to every relay, so nobody
+// else can repeat the check that the agent made when it delivered. The host's agent looks at
+// nothing but its own machine, and its report says that it looked from there.
+const KindEndpointLocalVerify = "endpoint.local_verify"
+
+// LocalAddress reports whether address means the machine that looks at it.
+func LocalAddress(address string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
 // EndpointVerifyIntent is the payload for one verification sweep.
 //
 // A LIST, because a sweep across a segment amortises one claim over many
@@ -45,6 +66,9 @@ const KindEndpointVerify = "endpoint.verify"
 // on the work.
 type EndpointVerifyIntent struct {
 	Endpoints []EndpointExpectation `json:"endpoints"`
+	// Vantage is local for a host's look at its own listeners (KindEndpointLocalVerify) and
+	// empty for a relay's sweep.
+	Vantage transport.Vantage `json:"vantage,omitempty"`
 	// TimeoutSeconds bounds each handshake. Zero uses the package default.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 	// Pilot names the PQC pilot wave this sweep is the probe for (A28). The
@@ -147,6 +171,17 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 		return false
 	}
 
+	vantage := transport.VantageRelay
+	if job.Kind == KindEndpointLocalVerify {
+		vantage = transport.VantageLocal
+		for _, want := range intent.Endpoints {
+			if !LocalAddress(want.Address) {
+				report(ctx, ch, job, OutcomeFailed, "a host checks only listeners of its own machine")
+				return false
+			}
+		}
+	}
+
 	timeout := verify.DefaultTimeout
 	if intent.TimeoutSeconds > 0 {
 		timeout = time.Duration(intent.TimeoutSeconds) * time.Second
@@ -161,7 +196,7 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 		res, err := verify.Endpoint(ctx, verify.Request{
 			Address:      want.Address,
 			ServerName:   want.ServerName,
-			Vantage:      transport.VantageRelay,
+			Vantage:      vantage,
 			Timeout:      timeout,
 			PreHandshake: connectorTLSNegotiation(want.Connector),
 			DialControl:  egressControl(dialControl),
@@ -180,7 +215,7 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 				EndpointID: want.EndpointID,
 				Transcript: transport.ProbeTranscript{
 					Address:        addressOrPlaceholder(want.Address),
-					Vantage:        transport.VantageRelay,
+					Vantage:        vantage,
 					Error:          transport.SanitizeProbeError(err),
 					ObservedAtUnix: time.Now().UTC().Unix(),
 				},

@@ -137,6 +137,7 @@ func ClaimableKinds() []string {
 		KindEndpointPurge,
 		KindEndpointRecoveryCheck,
 		KindEndpointInstallationCheck,
+		KindEndpointLocalVerify,
 		KindConnectorTakedown,
 		KindPQCPosture, KindPQCPostureRollback,
 		// A64: an entitlement right-size whose binding names a network relay.
@@ -374,7 +375,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// A verification sweep reads what listeners publicly present, so like the
 	// two above it redeems nothing and is routed before the credential step
 	// (D2).
-	if job.Kind == KindEndpointVerify {
+	if job.Kind == KindEndpointVerify || job.Kind == KindEndpointLocalVerify {
 		return runEndpointVerify(ctx, ch, job)
 	}
 	// I2: the CMDB read manages its own redemption — the token reference it

@@ -116,6 +116,13 @@ func ShippedJobKinds() []ShippedJobKind {
 			Roles: []string{mtls.AgentRoleHost},
 		},
 		{
+			// Repeat, from the host itself, the check of a listener that only this machine
+			// can reach. It needs no host profile: it reads what the listener presents.
+			Kind:  KindEndpointLocalVerify,
+			Flags: []string{"--relay-claim"},
+			Roles: []string{mtls.AgentRoleHost},
+		},
+		{
 			// A210: after containment, the same enrolled host reports whether
 			// its profile pins an action that restores the listener (digests
 			// only) and what the listener serves now. Read-only.

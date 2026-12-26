@@ -89,6 +89,9 @@ var agentJobKindAllowlist = map[string]bool{
 	// The read-only installation check of a requester-installed certificate.
 	// It is enabled with endpoint.renew (see AgentClaimableJobKinds).
 	relay.KindEndpointInstallationCheck: true,
+	// A host's repeated look at its own listeners. It is enabled with the kinds that put
+	// certificates on hosts, and with endpoint.verify (see AgentClaimableJobKinds).
+	relay.KindEndpointLocalVerify: true,
 	// A64: the entitlement right-size for bindings that name a relay.
 	relay.KindConnectorRightSize: true,
 	// D5: the dry-run. It is a first-class job kind rather than a flag on
@@ -603,6 +606,11 @@ func AgentClaimableJobKinds(configured []string) map[string]bool {
 	// begins. It changes nothing on the host and reports digests only.
 	if out[agentJobKindEndpointRenew] {
 		out[relay.KindEndpointInstallationCheck] = true
+	}
+	// An agent that puts a certificate on its host looks at the listener afterwards. The
+	// repeated look, for a listener that only the host can reach, asks for no more trust.
+	if out[agentJobKindEndpointRenew] || out["connector.deploy"] || out[relay.KindEndpointVerify] {
+		out[relay.KindEndpointLocalVerify] = true
 	}
 	return out
 }
@@ -1124,7 +1132,7 @@ func (a *agentService) ingestExecutedReport(
 			return errors.New("deployment verification receiver is not configured")
 		}
 		return a.recordDeployVerification(ctx, info.TenantID, info.CommonName, claim, req)
-	case relay.KindEndpointVerify:
+	case relay.KindEndpointVerify, relay.KindEndpointLocalVerify:
 		if a.recordEndpointVerification == nil {
 			return errors.New("endpoint verification receiver is not configured")
 		}

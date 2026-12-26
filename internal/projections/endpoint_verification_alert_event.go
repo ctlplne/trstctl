@@ -20,6 +20,9 @@ type EndpointVerificationObservedWithAlert struct {
 	AlertRequired         bool      `json:"alert_required"`
 	AlertLastGoodAt       time.Time `json:"alert_last_good_at,omitzero"`
 	SupersededExpectation bool      `json:"superseded_expectation,omitempty"`
+	// EndpointName is the destination's name when the alert was decided. An address such as
+	// 127.0.0.1:443 names no server.
+	EndpointName string `json:"endpoint_name,omitempty"`
 }
 
 func (v EndpointVerificationObservedWithAlert) ValidateAlert() error {

@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,13 +25,41 @@ func (s *Store) CurrentEndpointExpectationTx(ctx context.Context, tx pgx.Tx, ten
 	if len(reviewed) == 1 {
 		return reviewed[0].Fingerprint, reviewed[0].Address, nil
 	}
+	return s.HostEndpointExpectationTx(ctx, tx, tenantID, endpointID)
+}
+
+// HostEndpointExpectationTx returns the certificate that a host's own listener has to serve and
+// the listener's address, as the host's last delivery left them. Both are empty without one.
+func (s *Store) HostEndpointExpectationTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID string) (string, string, error) {
 	var fingerprint, address string
-	err = tx.QueryRow(ctx, `SELECT expected_fingerprint, address FROM endpoint_verifications
+	err := tx.QueryRow(ctx, `SELECT expected_fingerprint, address FROM endpoint_verifications
 	 WHERE tenant_id=$1 AND endpoint_id=$2 AND vantage='local'`, tenantID, endpointID).Scan(&fingerprint, &address)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", nil
 	}
 	return fingerprint, address, err
+}
+
+// EndpointNameTx returns the name of the destination that an endpoint belongs to, or "" for an
+// endpoint without one.
+func (s *Store) EndpointNameTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID string) (string, error) {
+	var name string
+	err := tx.QueryRow(ctx, `SELECT name FROM deployment_targets WHERE tenant_id=$1 AND id::text=$2`,
+		tenantID, endpointID[strings.LastIndex(endpointID, "/")+1:]).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+// AgentHasOpenWorkTx reports whether work of one kind still waits for this very agent or is
+// under way there.
+func (s *Store) AgentHasOpenWorkTx(ctx context.Context, tx pgx.Tx, tenantID, destination, agentID string) (bool, error) {
+	var open bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox
+	 WHERE tenant_id=$1 AND destination=$2 AND required_agent_id=$3::uuid AND status IN ('pending','processing'))`,
+		tenantID, destination, agentID).Scan(&open)
+	return open, err
 }
 
 // EndpointVerificationLastGoodTx snapshots the control plane's own observation
