@@ -86,7 +86,7 @@ func TestServedWorkloadIdentityIsRecordedRevokedHeldAndReleased(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if life := info.NotAfter.Sub(time.Now()); life > 5*time.Minute || life < 4*time.Minute {
+		if life := time.Until(info.NotAfter); life > 5*time.Minute || life < 4*time.Minute {
 			t.Fatalf("lifetime = %v, want the entry's 5m", life)
 		}
 		serials = append(serials, info.SerialNumber)

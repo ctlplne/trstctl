@@ -3,9 +3,7 @@
 package mtls
 
 import (
-	"bytes"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"os"
 	"sync"
@@ -39,7 +37,7 @@ type reloadingServerCert struct {
 func newReloadingServerCert(certFile, keyFile string) (*reloadingServerCert, error) {
 	r := &reloadingServerCert{certFile: certFile, keyFile: keyFile}
 	r.interval.Store(int64(defaultReloadCheckInterval))
-	cert, err := loadServedPair(certFile, keyFile)
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
 		return nil, fmt.Errorf("mtls: load server certificate: %w", err)
 	}
@@ -50,24 +48,6 @@ func newReloadingServerCert(certFile, keyFile string) (*reloadingServerCert, err
 	r.current.Store(&cert)
 	r.certMod, r.keyMod = certMod, keyMod
 	return r, nil
-}
-
-// loadServedPair loads the pair a server presents. A server sends its leaf and
-// the intermediates: a client has its own copy of the root and ignores one that
-// is sent, so a root at the end of the file is left out.
-func loadServedPair(certFile, keyFile string) (tls.Certificate, error) {
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	for len(cert.Certificate) > 1 {
-		last, err := x509.ParseCertificate(cert.Certificate[len(cert.Certificate)-1])
-		if err != nil || !bytes.Equal(last.RawSubject, last.RawIssuer) || last.CheckSignatureFrom(last) != nil {
-			break
-		}
-		cert.Certificate = cert.Certificate[:len(cert.Certificate)-1]
-	}
-	return cert, nil
 }
 
 func (r *reloadingServerCert) statPair() (time.Time, time.Time, error) {
@@ -106,7 +86,7 @@ func (r *reloadingServerCert) maybeReload() {
 	if certMod.Equal(r.certMod) && keyMod.Equal(r.keyMod) {
 		return
 	}
-	cert, err := loadServedPair(r.certFile, r.keyFile)
+	cert, err := tls.LoadX509KeyPair(r.certFile, r.keyFile)
 	if err != nil {
 		return // mismatched/corrupt pair mid-rotation: keep the good pair
 	}

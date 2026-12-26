@@ -2166,7 +2166,6 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The evaluation page lists every setting each capability needs, and
   `deploy/evaluation/enterprise.env` holds them all, commented out (the Linux packages install
   it). `trstctl --check-config` now refuses attested issuance without a trust domain.
-- A certificate file that ends with its root is served without the root (`server.tls.mode=file`).
 
 ### Fixes that fit nowhere else
 

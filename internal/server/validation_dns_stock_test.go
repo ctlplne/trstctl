@@ -176,7 +176,7 @@ func (l stockValidationLab) txt(t *testing.T, name string) []string {
 	defer cancel()
 	values, err := acmesrv.NewValidationResolver(l.bind).LookupTXT(ctx, name)
 	var lookup *net.DNSError
-	if err != nil && !(errors.As(err, &lookup) && lookup.IsNotFound) {
+	if err != nil && (!errors.As(err, &lookup) || !lookup.IsNotFound) {
 		t.Fatalf("read %s: %v", name, err)
 	}
 	slices.Sort(values)

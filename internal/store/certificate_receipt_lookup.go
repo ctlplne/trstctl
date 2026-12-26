@@ -77,13 +77,18 @@ type CertificateReceiptPosition struct {
 	EventID  string
 }
 
+// storedSequence is a log position as PostgreSQL keeps it.
+func storedSequence(sequence uint64) int64 {
+	return int64(min(sequence, math.MaxInt64)) // #nosec G115 -- held to the column's range right here (CWE-190)
+}
+
 // CertificateEvidencePositions lists, in source order, the receipted events at
 // or below through whose evidence names one of the fingerprints.
 func (s *Store) CertificateEvidencePositions(ctx context.Context, tenantID string, fingerprints []string, through uint64) ([]CertificateReceiptPosition, error) {
 	var out []CertificateReceiptPosition
 	err := s.tenantQuery(ctx, tenantID, `SELECT event_sequence,event_id FROM certificate_metadata_receipts
 		WHERE tenant_id=$1 AND evidence_fingerprint=ANY($2::text[]) AND evidence_fingerprint <> '' AND event_sequence<=$3
-		ORDER BY event_sequence`, []any{tenantID, fingerprints, int64(min(through, math.MaxInt64))}, func(rows pgx.Rows) error {
+		ORDER BY event_sequence`, []any{tenantID, fingerprints, storedSequence(through)}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var sequence int64
 			var p CertificateReceiptPosition
@@ -104,7 +109,7 @@ func (s *Store) UnfilledCertificateReceipts(ctx context.Context, tenantID string
 	var out []CertificateReceiptPosition
 	err := s.tenantQuery(ctx, tenantID, `SELECT event_sequence,event_id FROM certificate_metadata_receipts
 		WHERE tenant_id=$1 AND issuance_key_digest IS NULL AND event_sequence<=$2
-		ORDER BY event_sequence LIMIT $3`, []any{tenantID, int64(min(through, math.MaxInt64)), CertificateMetadataReceiptBatchLimit}, func(rows pgx.Rows) error {
+		ORDER BY event_sequence LIMIT $3`, []any{tenantID, storedSequence(through), CertificateMetadataReceiptBatchLimit}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var sequence int64
 			var p CertificateReceiptPosition
@@ -152,11 +157,11 @@ func (s *Store) FillCertificateReceipts(ctx context.Context, tenantID string, ba
 				continue
 			}
 			filled[fill.Event.Sequence] = true
-			updates.Queue(update, tenantID, int64(min(fill.Event.Sequence, math.MaxInt64)), fill.Event.ID, fill.IssuanceKeyDigest, fill.EvidenceFingerprint)
+			updates.Queue(update, tenantID, storedSequence(fill.Event.Sequence), fill.Event.ID, fill.IssuanceKeyDigest, fill.EvidenceFingerprint)
 		}
 		for _, p := range batch {
 			if !filled[p.Sequence] {
-				updates.Queue(update, tenantID, int64(min(p.Sequence, math.MaxInt64)), p.EventID, "", "")
+				updates.Queue(update, tenantID, storedSequence(p.Sequence), p.EventID, "", "")
 			}
 		}
 		return tx.SendBatch(ctx, updates).Close()
@@ -170,7 +175,7 @@ func (s *Store) CertificateRecoveryPointLags(ctx context.Context, tenantID strin
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificate_metadata_watermarks
 			WHERE tenant_id=$1 AND latest_sequence - least(recovered_through, recheck_from-1) > $2)`,
-			tenantID, int64(min(lag, math.MaxInt64))).Scan(&lags)
+			tenantID, storedSequence(lag)).Scan(&lags)
 	})
 	return lags, err
 }

@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4256 annotated sites across 36 rules. Each row is
+4259 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1264,7 +1264,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (688 sites)
+### G115 — CWE-190 Integer overflow or wraparound (690 sites)
 
 | Location | Reason |
 |---|---|
@@ -1754,6 +1754,7 @@ not this file.
 | `internal/store/ca_upstream_standing_approval.go:94` | non-negative by constraint (CWE-190) |
 | `internal/store/certificate_der_recovery.go:54` | event sequences fit int64 (CWE-190) |
 | `internal/store/certificate_der_recovery.go:68` | positive by constraint (CWE-190) |
+| `internal/store/certificate_receipt_lookup.go:82` | held to the column's range right here (CWE-190) |
 | `internal/store/certificate_reprotection_recovery.go:32` | MaxInt64 bound above rejects narrowing (CWE-190). |
 | `internal/store/certificate_sct.go:63` | positive by constraint (CWE-190) |
 | `internal/store/certificate_sct.go:91` | event sequences fit int64 (CWE-190) |
@@ -1877,6 +1878,7 @@ not this file.
 | `internal/store/secret_rotation_schedule.go:391` | checked against MaxInt64 above (CWE-190). |
 | `internal/store/secret_rotation_schedule.go:487` | validateBoundSecretRotationScheduleRun rejects values above MaxInt64 (CWE-190). |
 | `internal/store/secret_rotation_schedule.go:511` | validateBoundSecretRotationScheduleRun rejects values above MaxInt64 (CWE-190). |
+| `internal/store/single_operator_secret_project_test.go:28` | one of two (CWE-190) |
 | `internal/store/slack_app.go:52` | bounded above (CWE-190) |
 | `internal/store/snapshot.go:1096` | the projection sequence is stored in a PostgreSQL bigint throughout this file (CWE-190) |
 | `internal/store/snapshot.go:1116` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
@@ -2166,7 +2168,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:192` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (527 sites)
+### G204 — CWE-78 OS command injection (526 sites)
 
 | Location | Reason |
 |---|---|
@@ -2506,7 +2508,6 @@ not this file.
 | `internal/server/lab_openldap_test.go:122` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/lab_openldap_test.go:170` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/lab_openldap_test.go:195` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/leaf_revocation_pointers_served_test.go:174` | test tool and test files |
 | `internal/server/mcp_authorization_keycloak_test.go:125` | test executes the reference binary it built itself (CWE-78) |
 | `internal/server/mcp_authorization_keycloak_test.go:357` | test builds the in-repo reference module (CWE-78) |
 | `internal/server/mcp_authorization_keycloak_test.go:372` | test executes the reference binary it built itself (CWE-78) |
@@ -2867,7 +2868,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1019 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1018 sites)
 
 | Location | Reason |
 |---|---|
@@ -3625,7 +3626,6 @@ not this file.
 | `internal/server/keyless_projector_test.go:88` | a source file of this repository (CWE-22) |
 | `internal/server/kmip_client_registration_served_test.go:232` | test-generated TLS material in the test's temp dir (CWE-22) |
 | `internal/server/lab_openldap_test.go:71` | the test's own temp file (CWE-22) |
-| `internal/server/leaf_revocation_pointers_served_test.go:216` | this repository's own sources |
 | `internal/server/m0055_private_copy_served_test.go:49` | test reads its own tempdir path (CWE-22) |
 | `internal/server/m0055_third_party_swap_served_test.go:47` | test reads its own tempdir path (CWE-22) |
 | `internal/server/machine_session_self_end_served_test.go:207` | the test's own temp file (CWE-22) |
@@ -4309,7 +4309,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1451` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:1036` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (214 sites)
+### G703 — CWE-22 Path traversal (taint) (216 sites)
 
 | Location | Reason |
 |---|---|
@@ -4442,6 +4442,8 @@ not this file.
 | `internal/server/decoy_files_container_lab_q6o1_test.go:50` | the lab runner's build output (CWE-22) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:64` | disposable lab configuration the kind node reads (CWE-22) |
 | `internal/server/enrollment_relay_served_test.go:54` | the parent test supplies a freshly created public-CA fixture path to this helper process (CWE-22). |
+| `internal/server/leaf_revocation_pointers_served_test.go:153` | a folder that the person who runs this test names (CWE-22) |
+| `internal/server/leaf_revocation_pointers_served_test.go:170` | the test's own folder and fixed names (CWE-22) |
 | `internal/server/m0055_private_copy_served_test.go:58` | test-owned temp path |
 | `internal/server/m0055_third_party_swap_served_test.go:31` | test-owned temp path |
 | `internal/server/m0055_third_party_swap_served_test.go:56` | test-owned temp path |
@@ -4612,7 +4614,7 @@ not this file.
 | `internal/server/vault_dynamic_credentials_cloud_test.go:181` | test calls the cluster its runner named (CWE-918) |
 | `tools/dodcensus/proof/launched.go:1926` | developer tool calling the endpoint it was pointed at (CWE-918) |
 
-### G705 — CWE-79 Cross-site scripting (taint) (46 sites)
+### G705 — CWE-79 Cross-site scripting (taint) (47 sites)
 
 | Location | Reason |
 |---|---|
@@ -4625,6 +4627,7 @@ not this file.
 | `internal/ca/letsencrypt/acmefake/acmefake.go:615` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/connector/fortigate/fortigatetest/fortigatetest.go:241` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/dns/akamai/akamai_test.go:139` | test writes fixture bytes to its own recorder/local server (CWE-79) |
+| `internal/dns/route53/r53test/r53test.go:175` | a stand-in answers the test's own client with XML (CWE-79) |
 | `internal/dynsecret/access_test.go:83` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/dynsecret/access_test.go:91` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/dynsecret/aws_honeytoken_trail_queue_test.go:88` | test writes fixture bytes to its own local server (CWE-79) |

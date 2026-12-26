@@ -168,7 +168,7 @@ func (b *backend) validateEndpoint() error {
 // requested lifetime: its terms are whole days.
 func ValidateValidity(ttl time.Duration) error {
 	if ttl > 0 && ttl < 24*time.Hour {
-		return fmt.Errorf("Sectigo Certificate Manager terms are whole days and cannot express a %s certificate; select a compatible profile or issuing authority", ttl)
+		return fmt.Errorf("sectigo: the terms are whole days and cannot express a %s certificate; select a compatible profile or issuing authority", ttl)
 	}
 	return nil
 }

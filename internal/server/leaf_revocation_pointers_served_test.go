@@ -150,7 +150,7 @@ func TestServedEveryLeafKindIsCheckedByStandardSoftware(t *testing.T) {
 			dir := t.TempDir()
 			if proofDir != "" {
 				dir = filepath.Join(proofDir, k.name, stage)
-				if err := os.MkdirAll(dir, 0o700); err != nil {
+				if err := os.MkdirAll(dir, 0o700); err != nil { // #nosec G703 -- a folder that the person who runs this test names (CWE-22)
 					t.Fatal(err)
 				}
 			}
@@ -167,11 +167,11 @@ func TestServedEveryLeafKindIsCheckedByStandardSoftware(t *testing.T) {
 				files["key.pem"] = private
 			}
 			for name, content := range files {
-				if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil { // #nosec G703 -- the test's own folder and fixed names (CWE-22)
 					t.Fatal(err)
 				}
 			}
-			out, err := exec.CommandContext(t.Context(), openssl, "verify", "-CAfile", filepath.Join(dir, "ca.pem"), // #nosec G204 -- test tool and test files
+			out, err := exec.CommandContext(t.Context(), openssl, "verify", "-CAfile", filepath.Join(dir, "ca.pem"), // #nosec G204,G702 -- a fixed tool on files that this test wrote (CWE-78)
 				"-CRLfile", filepath.Join(dir, "crl.pem"), "-crl_check", filepath.Join(dir, "leaf.pem")).CombinedOutput()
 			return string(out), err
 		}
@@ -213,7 +213,7 @@ func TestNoServedPathSignsAnIdentityCertificateWithoutStatusAddresses(t *testing
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
 			}
-			source, err := os.ReadFile(path) // #nosec G304 -- this repository's own sources
+			source, err := os.ReadFile(path) // #nosec G304,G122 -- reads this repository's own sources (CWE-22)
 			if err == nil && empty.Match(source) {
 				t.Errorf("%s signs an identity certificate with no status addresses", path)
 			}

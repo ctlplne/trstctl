@@ -172,7 +172,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			"</ResourceRecords></ResourceRecordSet>"
 	}
 	w.Header().Set("Content-Type", "text/xml")
-	_, _ = io.WriteString(w, `<?xml version="1.0"?><ListResourceRecordSetsResponse><ResourceRecordSets>`+set+
+	_, _ = io.WriteString(w, `<?xml version="1.0"?><ListResourceRecordSetsResponse><ResourceRecordSets>`+set+ // #nosec G705 -- a stand-in answers the test's own client with XML (CWE-79)
 		`</ResourceRecordSets></ListResourceRecordSetsResponse>`)
 }
 

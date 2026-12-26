@@ -25,9 +25,10 @@ func TestOnlyWritersEndSingleOperatorStandingInARestrictedProject(t *testing.T) 
 		}
 	}
 	for i, subject := range []string{"jane", "olivia"} {
+		sequence := uint64(i + 1) // #nosec G115 -- one of two (CWE-190)
 		if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 			return st.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{TenantID: tenantA, Subject: subject, Roles: []string{"admin"}, Source: "manual", Status: "active",
-				CreatedAt: now, UpdatedAt: now, EventSequence: uint64(i + 1)})
+				CreatedAt: now, UpdatedAt: now, EventSequence: sequence})
 		}); err != nil {
 			t.Fatal(err)
 		}
