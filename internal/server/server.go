@@ -3186,6 +3186,19 @@ func (s *Server) configurePAMSurface(d Deps) error {
 				}
 				return s.api.QueueVaultedAccountRotation(ctx, tenantID, providerID, key, currentAccount, requestID, revealedAt, revealedVersion)
 			},
+			retire: func(ctx context.Context, tenantID, commandID string) error {
+				if s.api == nil {
+					return errors.New("server: the secrets API is not served")
+				}
+				_, err := s.api.RetryStaticRotationRetirement(ctx, tenantID, commandID)
+				return err
+			},
+			reaches: func(ctx context.Context, tenantID, providerID, key, currentAccount, shown string) (bool, string) {
+				if s.api == nil {
+					return true, ""
+				}
+				return s.api.VaultedRotationReaches(ctx, tenantID, providerID, key, currentAccount, shown)
+			},
 			native: func(tenantID, providerID, role string) bool {
 				return s.api != nil && s.api.NativeWindowsAccountBound(tenantID, providerID, role)
 			},

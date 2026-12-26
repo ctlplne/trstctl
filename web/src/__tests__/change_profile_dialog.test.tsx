@@ -57,4 +57,32 @@ describe("changing the certificate profile of an identity", () => {
     expect(change.mock.calls[1][1]).toEqual({ profile_name: "six-minutes", reason: "short lifetimes", preview: false });
     expect(onChanged).toHaveBeenCalledOnce();
   });
+
+  it("shows the request that the change waits for and repeats the same command after it", async () => {
+    const refusal = new Error("dual control: approval_required:identity_profile request_id=11111111-2222-3333-4444-555555555555 intent_digest=ab: waits");
+    change
+      .mockResolvedValueOnce({ ...answer(true), change_approval_required: true })
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce(answer(false));
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+            <ChangeProfileDialog identity={{ id: "id-1", name: "a.example.test" }} onClose={() => undefined} />
+          </IntlProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Certificate profile"), "six-minutes");
+    await user.type(screen.getByLabelText("Why does this identity change profile?"), "short lifetimes");
+    await user.click(screen.getByRole("button", { name: "Review the change" }));
+    expect(await screen.findByText("A second person must approve this change before it applies.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Change the profile" }));
+    expect(await screen.findByText(/Waiting for approval of request 11111111-2222-3333-4444-555555555555/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open approvals" })).toHaveAttribute("href", "/approvals");
+    await user.click(screen.getByRole("button", { name: "Change the profile" }));
+    expect(await screen.findByText("What was changed")).toBeInTheDocument();
+    expect(change.mock.calls[2][2]).toBe(change.mock.calls[1][2]);
+  });
 });

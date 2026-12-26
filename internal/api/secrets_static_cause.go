@@ -74,7 +74,7 @@ func (a *API) staticRotationDeliveryState(ctx context.Context, cmd store.SecretS
 		return nil
 	}
 	attempt, err := a.store.GetOutboxAttemptByKey(ctx, cmd.TenantID, store.SecretStaticRotationDestination,
-		store.SecretStaticRotationOutboxIdempotencyKey(cmd.TenantEpoch, cmd.ID))
+		cmd.OutboxKey())
 	if err != nil {
 		if store.IsNotFound(err) {
 			return nil

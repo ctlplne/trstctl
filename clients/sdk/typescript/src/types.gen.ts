@@ -11985,6 +11985,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/secrets/rotations/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try the predecessor retirement of a rotation again */
+        post: operations["retryStaticSecretRotationRetirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/secrets/scans": {
         parameters: {
             query?: never;
@@ -16457,7 +16474,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -16471,7 +16488,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -23616,6 +23633,8 @@ export interface components {
         IdentityProfileResult: {
             /** @description The profile asks a second person to approve each issuance. */
             approval_required: boolean;
+            /** @description The change waits for a second person, because the present profile or the deployment asks for approval. */
+            change_approval_required: boolean;
             /** @description False when the identity follows this profile already. */
             changed: boolean;
             /**
@@ -29750,7 +29769,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -29779,7 +29798,7 @@ export interface components {
             required_approvals: number;
             resource_id: string;
             /** @enum {string} */
-            resource_kind: "identity" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+            resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
             resource_name: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
@@ -70150,6 +70169,49 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretStaticRotation"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retryStaticSecretRotationRetirement: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
             path: {
                 id: string;
             };

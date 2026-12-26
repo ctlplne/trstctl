@@ -208,6 +208,10 @@ func TestACheckInNeedsNoSecondReviewToEndTheShownPassword(t *testing.T) {
 	if !a.storedPasswordSignsIn() {
 		t.Error("the stored password does not sign in")
 	}
+	// An account that is rotated in place was changed, so nothing is left to try.
+	if due, err := a.h.store.ListPAMCheckoutsNotRetired(context.Background(), time.Now().Add(30*24*time.Hour), "", 10); err != nil || len(due) != 0 {
+		t.Errorf("a retired check-out of an account rotated in place is due: %+v, %v", due, err)
+	}
 	if open := a.reviews(store.ApprovalStatusPending); len(open) != 0 {
 		t.Errorf("the review of the finished rotation still waits: %+v", open)
 	}

@@ -259,6 +259,13 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	identityProfileChanged := privacyRules(
 		privacyRule("/identity_id", opaque), privacyRule("/profile_name", opaque),
 		privacyRule("/previous_profile_name", opaque), privacyRule("/reason", clear),
+		privacyRule("/approval/request_id", opaque), privacyRule("/approval/intent_digest", opaque),
+		privacyRule("/approval/requester", exact), privacyRule("/approval/resource_kind", opaque),
+		privacyRule("/approval/resource_id", opaque), privacyRule("/approval/action", opaque),
+		privacyRule("/approval/from_state", opaque), privacyRule("/approval/to_state", opaque),
+		privacyRule("/approval/target_version", opaque), privacyRule("/approval/required_approvals", opaque),
+		privacyRule("/approval/reason", clear), privacyRule("/approval/evidence_refs/*", clear),
+		privacyRule("/approval/issuance", opaque),
 	)
 	ownershipExceptionRevoked := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/revoked_by", exact),

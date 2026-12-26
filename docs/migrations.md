@@ -632,6 +632,15 @@ Migration 0679 creates the table `issuer_moves`: the moves of every certificate 
 authority issued, each with its reviewed sites. It is a read model of the events
 `issuer.move.started` and `issuer.move.site_recorded`, and it is empty after the upgrade.
 
+Migration 0680 creates the table `itsm_tickets`: the tickets that trstctl has in ServiceNow
+and Jira, with the ID that the system gave each of them. It is a read model of the event
+`itsm.ticket.recorded`, and it is empty after the upgrade: a ticket from before is still
+found by the event that asked for it.
+
+Migration 0681 adds `retire_attempt` to `secret_static_rotation_commands`: how often the
+retirement of the previous account was tried again. It is 0 for every rotation that exists
+at the upgrade.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

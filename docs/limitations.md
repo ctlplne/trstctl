@@ -6230,8 +6230,13 @@ when off, requiring a KEK when on):
   built.
   Boundaries: the secret name must equal the provider role; verification is a
   connection test for databases and `not_available` for AWS IAM access keys; a
-  `rollback_failed` or `retire_pending` command needs an operator to retire the
-  leftover credential at the provider (no retry route yet); approval-gated
+  `rollback_failed` command needs an operator to retire the leftover credential at
+  the provider. A `retire_pending` retirement can be tried again, except for a
+  `dynamic-lease:` rotation and a step of a coordinated service-account change. A
+  check-out whose account was skipped by a rotation is reported once and is not
+  retired automatically: remove the account at the target. The same holds when
+  somebody changed or deleted the secret by hand before trstctl retired the
+  account: trstctl reports it and rotates nothing over that change; approval-gated
   tenants must approve the worker's cutover write. `dynamic-lease:<provider>` runs
   the same durable command on a configured PostgreSQL, MySQL or Redis provider:
   stage issues a new lease of `ttl_seconds` (required, at most the provider's

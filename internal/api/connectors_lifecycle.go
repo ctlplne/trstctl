@@ -1362,6 +1362,15 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
+	continued := req.PoolIdentityID
+	if existingResp != nil {
+		continued = existingResp.ID
+	} else if replacedResp != nil {
+		continued = replacedResp.ID
+	}
+	if err := a.refuseReviewDroppedByBinding(ctx, tenantID, continued, profileRequirement); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
 	if err := a.validateEndpointProfileMetadata(ctx, tenantID, []string{req.IdentityName}, issuer, profileRequirement, subjectAlgorithm); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}

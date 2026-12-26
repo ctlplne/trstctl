@@ -9302,6 +9302,7 @@ IdentityProfileResult = TypedDict(
     'IdentityProfileResult',
     {
         'approval_required': bool,
+        'change_approval_required': bool,
         'changed': bool,
         'effective_ttl_seconds': int,
         'identity_id': str,

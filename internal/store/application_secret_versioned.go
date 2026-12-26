@@ -329,14 +329,14 @@ func (s *Store) SecretVersionCredentialState(ctx context.Context, tenantID, name
 		err := tx.QueryRow(ctx, `
 			SELECT id::text, phase, updated_at FROM secret_static_rotation_commands
 			 WHERE tenant_id = $1 AND secret_key = $2
-			   AND ((expected_version = $3 AND phase IN ('completed', 'retire_pending'))
+			   AND ((expected_version = $3 AND (phase IN ('completed', 'retire_pending') OR phase = 'verified' AND retire_attempt > 0))
 			     OR (result_version = $3 AND phase = 'rolled_back'))
 			 ORDER BY updated_at DESC, id LIMIT 1`, tenantID, name, version).Scan(&id, &phase, &at)
 		switch {
 		case err == nil:
 			out = SecretCredentialState{State: SecretCredentialRetired, CommandID: id, At: at}
 			switch phase {
-			case SecretStaticRotationRetirePending:
+			case SecretStaticRotationRetirePending, SecretStaticRotationVerified:
 				out.State = SecretCredentialRetiring
 			case SecretStaticRotationRolledBack:
 				out.State = SecretCredentialRevoked

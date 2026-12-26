@@ -2028,7 +2028,18 @@ echo '{"profile_name":"six-minutes","reason":"short lifetimes for this site","pr
 ```
 
 Send it again without `preview` to apply it. The certificate that is valid now stays; the next
-issuance and every renewal follow the new profile. A claim you do not use needs no
+issuance and every renewal follow the new profile.
+
+When the present profile of the identity, or the deployment, asks for approval, the change
+waits for it. This holds in both directions, because the new profile decides who reviews later
+issuance and revocation. Sending the change answers with `approval_required` and the request
+ID. The request names the identity, the old and the new profile and your reason; somebody
+else with `certs:issue` decides it under **Approvals** (or, in single-operator mode, you, as
+everywhere). Then send the same change again. A new endpoint binding or a replacement cannot
+get around this: it is refused when it would put the site under a profile without review
+while the present profile of the identity asks for one.
+
+A claim you do not use needs no
 certificate: close the identity with `trstctl-cli identities close`, which retires it without
 issuing or revoking anything.
 

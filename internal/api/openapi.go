@@ -1431,16 +1431,17 @@ func componentSchemas() map[string]*Schema {
 		"preview":      {Type: "boolean", Description: "Say what would change and change nothing."},
 	}, "profile_name", "reason")
 	identityProfileResult := object(map[string]*Schema{
-		"identity_id":           uuid(),
-		"name":                  str(),
-		"preview":               {Type: "boolean"},
-		"previous_profile_name": {Type: "string", Description: "The profile the identity followed before; empty when it had none."},
-		"profile_name":          str(),
-		"changed":               {Type: "boolean", Description: "False when the identity follows this profile already."},
-		"approval_required":     {Type: "boolean", Description: "The profile asks a second person to approve each issuance."},
-		"effective_ttl_seconds": {Type: "integer", Format: "int64", Description: "The lifetime of the next certificate under this profile."},
-		"steps":                 {Type: "array", Items: str()},
-	}, "identity_id", "name", "preview", "profile_name", "changed", "approval_required", "effective_ttl_seconds", "steps")
+		"identity_id":              uuid(),
+		"name":                     str(),
+		"preview":                  {Type: "boolean"},
+		"previous_profile_name":    {Type: "string", Description: "The profile the identity followed before; empty when it had none."},
+		"profile_name":             str(),
+		"changed":                  {Type: "boolean", Description: "False when the identity follows this profile already."},
+		"change_approval_required": {Type: "boolean", Description: "The change waits for a second person, because the present profile or the deployment asks for approval."},
+		"approval_required":        {Type: "boolean", Description: "The profile asks a second person to approve each issuance."},
+		"effective_ttl_seconds":    {Type: "integer", Format: "int64", Description: "The lifetime of the next certificate under this profile."},
+		"steps":                    {Type: "array", Items: str()},
+	}, "identity_id", "name", "preview", "profile_name", "changed", "approval_required", "change_approval_required", "effective_ttl_seconds", "steps")
 	identityCloseItem := object(map[string]*Schema{
 		"identity_id": uuid(),
 		"name":        str(),

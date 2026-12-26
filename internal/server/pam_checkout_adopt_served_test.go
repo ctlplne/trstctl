@@ -125,4 +125,8 @@ func TestServedCheckInAdoptsTheRotationAlreadyInFlightA261L1(t *testing.T) {
 	if err := signsIn(revealed.Credential); err == nil || !strings.Contains(err.Error(), "password authentication failed") {
 		t.Fatalf("after the adopted rotation the revealed credential signs in: %v", err)
 	}
+	// A two-account role retires the account that was shown, so nothing is left to try.
+	if due, err := h.store.ListPAMCheckoutsNotRetired(f.ctx, time.Now().Add(30*24*time.Hour), "", 10); err != nil || len(due) != 0 {
+		t.Errorf("a retired check-out of a two-account role is due: %+v, %v", due, err)
+	}
 }

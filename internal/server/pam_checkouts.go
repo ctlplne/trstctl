@@ -57,6 +57,11 @@ type pamAccountRotation struct {
 	// version is adopted (A261-L1).
 	queue func(ctx context.Context, tenantID, providerID, key, currentAccount, requestID string,
 		revealedAt time.Time, revealedVersion int) (string, error)
+	// retire tries the retirement of a rotation that is retire_pending again.
+	retire func(ctx context.Context, tenantID, commandID string) error
+	// reaches says whether another rotation can still retire the account
+	// reference that was shown, and how that reference may be named to people.
+	reaches func(ctx context.Context, tenantID, providerID, key, currentAccount, shown string) (bool, string)
 	// native says whether a provider rotates a role as one exact Windows
 	// local account on its enrolled host (A268).
 	native func(tenantID, providerID, role string) bool
@@ -499,9 +504,10 @@ func (s *pamService) expireCheckouts(ctx context.Context, now time.Time) {
 // not retired.
 const checkoutRetireEvery = time.Minute
 
-// retireShownCredentials queues another rotation for each check-out that has ended and whose
-// credential may still sign in, because the rotation it ended with did not replace it. The
-// first time, it raises an alert.
+// retireShownCredentials works on each check-out that has ended and whose credential may
+// still sign in. It tries a pending retirement of the shown account again, or queues another
+// rotation when one can still reach that account and nobody has changed the secret by hand.
+// The first time, it raises an alert.
 func (s *pamService) retireShownCredentials(ctx context.Context, now time.Time) {
 	if s.checkoutExpiryMu != nil { // set by newPAMService
 		s.checkoutExpiryMu.Lock()
@@ -517,15 +523,45 @@ func (s *pamService) retireShownCredentials(ctx context.Context, now time.Time) 
 			return
 		}
 		s.checkoutRetireTenant = c.TenantID
-		why := ""
-		if last, found, err := s.store.LatestSecretStaticRotationCommandForKey(ctx, c.TenantID, c.AccountSecret); err == nil && found {
-			why = last.Error
+		why, ref := s.retireShownCredential(ctx, c)
+		s.alertCheckout(ctx, c.TenantID, func() (orchestrator.Entry, error) { return pamCheckoutNotRetiredAlert(c, ref, why) })
+	}
+}
+
+// retireShownCredential takes the next step for one such check-out. It returns why the
+// account is still there and the account reference in the form an alert may name.
+func (s *pamService) retireShownCredential(ctx context.Context, c store.PAMCheckout) (why, ref string) {
+	last, found, err := s.store.LatestSecretStaticRotationCommandForKey(ctx, c.TenantID, c.AccountSecret)
+	if err == nil && found {
+		why = last.Error
+	}
+	reaches := true
+	value, _, account, err := s.vaultedAccount(ctx, c.TenantID, c.TargetType, c.AccountSecret)
+	secret.Wipe(value)
+	if err != nil {
+		account = ""
+	}
+	if c.ShownRef != "" && s.rotation.reaches != nil {
+		reaches, ref = s.rotation.reaches(ctx, c.TenantID, c.ProviderID, c.AccountSecret, account, c.ShownRef)
+	}
+	switch {
+	case c.RetryRotationID != "" && s.rotation.retire != nil:
+		if held, err := s.store.GetSecretStaticRotationCommand(ctx, c.TenantID, c.RetryRotationID); err == nil {
+			why = held.Error
 		}
+		if err := s.rotation.retire(ctx, c.TenantID, c.RetryRotationID); err != nil {
+			why = api.ErrorDetail(err)
+		}
+	case c.SecretChanged:
+		why = "the stored secret was changed or deleted by hand since, so no rotation writes over it"
+	case !reaches:
+		why = "no rotation of this secret can reach that account any more"
+	default:
 		if _, err := s.queueCheckoutRotation(ctx, c); err != nil {
 			why = api.ErrorDetail(err)
 		}
-		s.alertCheckout(ctx, c.TenantID, func() (orchestrator.Entry, error) { return pamCheckoutNotRetiredAlert(c, why) })
 	}
+	return why, ref
 }
 
 // alertCheckoutRotationBlocked raises the one critical alert a check-out
@@ -558,18 +594,29 @@ func (s *pamService) alertCheckout(ctx context.Context, tenantID string, build f
 }
 
 // pamCheckoutNotRetiredAlert says that a check-out ended and what it showed still signs in.
-func pamCheckoutNotRetiredAlert(c store.PAMCheckout, why string) (orchestrator.Entry, error) {
+func pamCheckoutNotRetiredAlert(c store.PAMCheckout, ref, why string) (orchestrator.Entry, error) {
 	if why == "" {
 		why = "it ended without a reason"
+	}
+	account := "the account that was shown"
+	if ref != "" {
+		account = "the account " + ref
+	}
+	next := "trstctl tries again at growing intervals, at least once a day, where a rotation can still reach that account."
+	if c.SecretChanged {
+		next = "trstctl cannot tell whether the account still works. Check at the target."
+	}
+	if c.RetryRotationID != "" {
+		next = fmt.Sprintf("trstctl tries the retirement of rotation %s again at growing intervals, at least once a day. "+
+			"You can also try it yourself once the cause is gone.", c.RetryRotationID)
 	}
 	key := "pam-checkout-not-retired:" + c.RequestID
 	payload, err := json.Marshal(notify.Alert{
 		Kind: notify.KindCheckoutRotationBlocked, TenantID: c.TenantID, OperationID: key,
 		Subject: c.TargetType + "/" + c.TargetID, Severity: notify.AlertSeverityCritical,
-		Detail: fmt.Sprintf("Check-out %s of %s/%s, shown to %s, has ended, and its credential still signs in: the rotation that "+
-			"retires it did not replace it (%s). Another rotation is tried at growing intervals, at least once a day. Restore the "+
-			"account's rotation provider or role, or change the password at the target and store the new one.",
-			c.RequestID, c.TargetType, c.TargetID, c.RequestedBy, why),
+		Detail: fmt.Sprintf("Check-out %s of %s/%s, shown to %s, has ended, and %s still signs in or still exists: the rotation "+
+			"that should retire it did not (%s). %s Or remove it at the target, or change its password there.",
+			c.RequestID, c.TargetType, c.TargetID, c.RequestedBy, account, why, next),
 	})
 	if err != nil {
 		return orchestrator.Entry{}, err

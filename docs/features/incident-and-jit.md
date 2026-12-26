@@ -1098,7 +1098,15 @@ always something a rotation can retire.
 A credential cannot be revealed while a rotation of its account is running. If a custodian or
 a schedule rotates the account after the reveal, that rotation replaces the revealed version,
 so checking in (or the deadline) adopts it: the check-out ends at once and names that rotation
-as the one that retires its credential, rather than waiting for it to finish.
+as the one that retires its credential, rather than waiting for it to finish. A rotation that
+would leave the shown account alive is not adopted.
+
+A check-out counts as retired only when a rotation completed that retired the account that was
+shown, or changed that account in place. When the retirement fails at the target (the rotation
+reads `retire_pending`), the check-out worker tries the same retirement again at growing
+intervals, from ten minutes to a day, and raises one critical alert that names the account.
+You can try it yourself once the cause is gone (`trstctl-cli secrets rotations retire
+<rotation-id>`), or remove the account at the target.
 
 If the deadline passes and no rotation can be queued, for example because the account's
 rotation provider was removed or no longer rotates the role, the check-out stays revealed (the
@@ -2345,7 +2353,9 @@ its deadline, rotates the password at the identity provider, and the grant waits
 post-incident review by someone else (`trstctl-cli access emergency review`). The rotation
 reports `completed` only after Okta, Entra ID or Google Workspace accepts a request to
 end the account's sessions and supported OAuth grants. If that call fails, the rotation
-stays `retire_pending`: retry its retirement and treat the released session as live.
+stays `retire_pending`: try its retirement again
+(`trstctl-cli secrets rotations retire <rotation-id>`, or **Try retirement again** in the
+rotation history) and treat the released session as live until it reports `completed`.
 Provider APIs have propagation and application-session limits; see
 [Break-glass identity provider limitations](../limitations.md#break-glass-identity-provider-accounts-a272--built-against-stand-ins).
 

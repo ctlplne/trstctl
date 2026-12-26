@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Can } from "@/components/rbac";
 import { RotationProof } from "./RotationProof";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type SecretStaticRotation as Job, type SecretStaticRotationList } from "@/lib/api";
+import { apiProblemMessage } from "@/lib/apiProblem";
+import { newIdempotencyKey } from "@/lib/apiTransport";
 
 const commandID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -125,6 +127,42 @@ function FailureCause({ job }: { job: Job }) {
   );
 }
 
+// RetryRetirement asks the worker for one more try at retiring the previous
+// credential of a rotation that stopped there.
+function RetryRetirement({ id, onAsked }: { id: string; onAsked: () => void }) {
+  const { t } = useTranslation();
+  const key = useRef<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function retry() {
+    key.current ??= newIdempotencyKey();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.retrySecretRotationRetirement(id, key.current);
+      key.current = null;
+      onAsked();
+    } catch (cause) {
+      setError(apiProblemMessage(cause, t("secrets.rotationHistory.retireFailed")));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="grid gap-2">
+      <p className="text-muted-foreground">{t("secrets.rotationHistory.retireHelp")}</p>
+      <Button type="button" className="w-fit" variant="outline" disabled={busy} onClick={() => void retry()}>
+        {t("secrets.rotationHistory.retire")}
+      </Button>
+      {error && (
+        <p role="alert" className="text-risk-critical">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type Prepare = { onPrepare?: (job: Job) => void };
 function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
   const { t, formatDateTime } = useTranslation();
@@ -232,6 +270,17 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
                 </div>
               )}
             <ApplicationEvidence job={job} />
+            {job.phase === "retire_pending" && job.terminal && !/^(connector:|dynamic-lease:)/.test(job.provider) && commandID.test(job.id) && (
+              <Can permission="secrets:write">
+                <RetryRetirement
+                  id={job.id}
+                  onAsked={() => {
+                    setResult({ state: "loading" });
+                    setRequest((n) => n + 1);
+                  }}
+                />
+              </Can>
+            )}
             {job.phase === "completed" &&
               job.terminal &&
               job.credential_valid &&

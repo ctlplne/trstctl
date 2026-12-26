@@ -198,7 +198,7 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 			"Secret scanning requires the native secret store and a configured scanner.")
 	case "previewSecretCreate", "previewSecretAccess", "createSecret", "importSecrets", "listSecrets", "getSecret", "getSecretVersion", "recoverSecretAt", "rotateSecret", "deleteSecret",
 		"listDeletedSecrets", "restoreDeletedSecret", "purgeDeletedSecret",
-		"previewStaticSecretRotation", "rotateStaticSecret", "listStaticSecretRotations", "getStaticSecretRotation",
+		"previewStaticSecretRotation", "rotateStaticSecret", "listStaticSecretRotations", "getStaticSecretRotation", "retryStaticSecretRotationRetirement",
 		"previewAWSHoneyToken", "createAWSHoneyToken", "listAWSHoneyTokens", "getAWSHoneyToken", "rearmAWSHoneyToken", "retireAWSHoneyToken",
 		"createSecretRotationSchedule", "listSecretRotationSchedules", "getSecretRotationSchedule", "runDueSecretRotationSchedules",
 		"pauseSecretRotationSchedule", "resumeSecretRotationSchedule", "retireSecretRotationSchedule",

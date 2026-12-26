@@ -3326,6 +3326,7 @@ export interface Api {
   runSecretRotation(input: SecretRotationRequest, idempotencyKey?: string): Promise<SecretRotation>;
   secretRotations(options?: { limit?: number; cursor?: string }): Promise<SecretStaticRotationList>;
   secretRotation(id: string): Promise<SecretStaticRotation>;
+  retrySecretRotationRetirement(id: string, idempotencyKey: string): Promise<SecretStaticRotation>;
   createSecretRotationSchedule(input: SecretRotationScheduleRequest): Promise<SecretRotationSchedule>;
   secretRotationSchedules(options?: { limit?: number; cursor?: string }): Promise<SecretRotationScheduleList>;
   getSecretRotationSchedule(id: string): Promise<SecretRotationSchedule>;
@@ -4775,6 +4776,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   runSecretRotation: (input, idempotencyKey) => mutate<SecretRotation>("POST", "/api/v1/secrets/rotations", input, idempotencyKey),
   secretRotations: (options) => req<SecretStaticRotationList>(`/api/v1/secrets/rotations${pageQueryString(options)}`, { cache: "no-store" }),
   secretRotation: (id) => req<SecretStaticRotation>(`/api/v1/secrets/rotations/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  retrySecretRotationRetirement: (id, idempotencyKey) =>
+    mutate<SecretStaticRotation>("POST", `/api/v1/secrets/rotations/${encodeURIComponent(id)}/retire`, undefined, idempotencyKey),
   createSecretRotationSchedule: (input) => mutate<SecretRotationSchedule>("POST", "/api/v1/secrets/rotation-schedules", input),
   secretRotationSchedules: (options) => req<SecretRotationScheduleList>(`/api/v1/secrets/rotation-schedules${pageQueryString(options)}`),
   getSecretRotationSchedule: (id) => req<SecretRotationSchedule>(`/api/v1/secrets/rotation-schedules/${encodeURIComponent(id)}`),

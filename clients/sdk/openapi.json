@@ -10320,6 +10320,7 @@
               "rotate",
               "revoke",
               "sign",
+              "change",
               "revoke_certificates",
               "revoke_identities",
               "revoke_ca_certificates",
@@ -10412,6 +10413,7 @@
               "rotate",
               "revoke",
               "sign",
+              "change",
               "revoke_certificates",
               "revoke_identities",
               "revoke_ca_certificates",
@@ -35464,6 +35466,10 @@
             "description": "The profile asks a second person to approve each issuance.",
             "type": "boolean"
           },
+          "change_approval_required": {
+            "description": "The change waits for a second person, because the present profile or the deployment asks for approval.",
+            "type": "boolean"
+          },
           "changed": {
             "description": "False when the identity follows this profile already.",
             "type": "boolean"
@@ -35504,6 +35510,7 @@
           "profile_name",
           "changed",
           "approval_required",
+          "change_approval_required",
           "effective_ttl_seconds",
           "steps"
         ],
@@ -57079,6 +57086,7 @@
               "rotate",
               "revoke",
               "sign",
+              "change",
               "revoke_certificates",
               "revoke_identities",
               "revoke_ca_certificates",
@@ -57191,6 +57199,7 @@
           "resource_kind": {
             "enum": [
               "identity",
+              "identity_profile",
               "ca_authority",
               "revocation_set",
               "ephemeral",
@@ -57286,6 +57295,9 @@
             "rotate",
             "revoke",
             "sign"
+          ],
+          "identity_profile": [
+            "change"
           ],
           "managed_key": [
             "managedkey:rotate",
@@ -128644,6 +128656,73 @@
         ],
         "summary": "Read one durable static-provider or dynamic-lease rotation command",
         "x-trstctl-permission": "secrets:read"
+      }
+    },
+    "/api/v1/secrets/rotations/{id}/retire": {
+      "post": {
+        "operationId": "retryStaticSecretRotationRetirement",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretStaticRotation"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Try the predecessor retirement of a rotation again",
+        "x-trstctl-permission": "secrets:write"
       }
     },
     "/api/v1/secrets/scans": {

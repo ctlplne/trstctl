@@ -485,7 +485,7 @@ func (d *secretIntegrationOutboxDispatcher) bindStaticRotationOutbox(ctx context
 	}
 	if command.TenantEpoch != wire.TenantEpoch || command.OutboxID != m.ID ||
 		m.Destination != store.SecretStaticRotationDestination ||
-		m.IdempotencyKey != store.SecretStaticRotationOutboxIdempotencyKey(wire.TenantEpoch, wire.ID) ||
+		m.IdempotencyKey != command.OutboxKey() ||
 		(m.EffectLane != "" && m.EffectLane != "dynsecret.provider:"+command.Provider) {
 		return command, errors.New("server: static rotation dispatch does not match its projected command")
 	}

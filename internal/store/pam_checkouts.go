@@ -30,6 +30,13 @@ type PAMCheckout struct {
 	Status                     string
 	EndedAt                    *time.Time
 	EndedBy, RotationCommandID string
+	// ShownRef and RetryRotationID are set only by ListPAMCheckoutsNotRetired:
+	// the account reference that was live at the reveal, when a rotation names
+	// it, and the rotation whose retirement of it can be tried again.
+	ShownRef, RetryRotationID string
+	// SecretChanged says, in the same list, that somebody has changed or deleted
+	// the stored secret by hand since the reveal.
+	SecretChanged bool
 }
 
 const pamCheckoutColumns = `request_id::text, target_type, target_id, provider_id, account_secret, secret_version, requested_by, reason,
@@ -88,39 +95,106 @@ func (s *Store) CheckoutEndsWithRotation(ctx context.Context, tenantID, rotation
 	return ends, err
 }
 
-// ListPAMCheckoutsNotRetired lists ended check-outs whose credential may still sign in: every
-// rotation of the account since it was shown ended, and none of them replaced it. The wait
-// before the next try doubles with each one, from ten minutes to a day. A secret that somebody
-// has changed by hand since is left alone. Each tenant gets a share of one pass.
+// shownRotationRefSQL selects the account reference that was live when the
+// check-out c was revealed, as the newest rotation from before the reveal left
+// it: the published or restored account when that rotation wrote the version that
+// was shown, else what its phase says. It selects no row, or NULL, when no
+// rotation names the account.
+const shownRotationRefSQL = `SELECT NULLIF(CASE
+	         WHEN p.result_version > 0 AND p.result_version = c.secret_version THEN p.new_ref
+	         WHEN p.restored_version > 0 AND p.restored_version = c.secret_version THEN p.old_ref
+	         WHEN p.phase IN ('completed', 'retire_pending') THEN p.new_ref
+	         WHEN p.phase = 'rollback_failed' THEN ''
+	         ELSE p.old_ref
+	       END, 'none') AS ref
+	  FROM (SELECT * FROM secret_static_rotation_commands p
+	         WHERE p.tenant_id = c.tenant_id AND p.secret_key = c.account_secret AND p.provider = c.provider_id
+	           AND p.created_at < c.revealed_at
+	         ORDER BY p.created_at DESC, p.id DESC LIMIT 1) p`
+
+// endsShownAccessSQL says that the rotation r, when it completed, ended what the
+// check-out c showed: it retired that account, or it changed it in place after
+// the reveal. shown.ref is NULL when nothing names the account; every rotation
+// since the reveal then counts.
+const endsShownAccessSQL = `r.tenant_id = c.tenant_id AND r.secret_key = c.account_secret AND r.terminal_at >= c.revealed_at
+	 AND (shown.ref IS NULL AND r.created_at >= c.revealed_at
+	      OR r.provider = c.provider_id AND (r.old_ref = shown.ref
+	         OR r.result_version > c.secret_version AND (r.single_phase_acknowledged OR r.new_ref = shown.ref)))`
+
+// RevealedRotationReference returns the account reference that was live when a
+// check-out was revealed, or "" when no rotation names it.
+func (s *Store) RevealedRotationReference(ctx context.Context, tenantID, providerID, key string,
+	revealedAt time.Time, revealedVersion int) (string, error) {
+	var ref string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT coalesce((SELECT shown.ref FROM
+			(SELECT $1::uuid AS tenant_id, $2::text AS provider_id, $3::text AS account_secret,
+			        $4::timestamptz AS revealed_at, $5::integer AS secret_version) c
+			LEFT JOIN LATERAL (`+shownRotationRefSQL+`) shown ON true
+			WHERE c.tenant_id = $1::uuid), '')`,
+			tenantID, providerID, key, revealedAt.UTC(), revealedVersion).Scan(&ref)
+	})
+	return ref, err
+}
+
+// ListPAMCheckoutsNotRetired lists ended check-outs whose credential may still sign in: no
+// rotation that completed since the reveal retired the account that was shown or changed it
+// in place, and no rotation of the secret runs. The wait before the next try doubles with
+// each one, from ten minutes to a day. A check-out whose secret somebody has changed or
+// deleted by hand since is listed and marked: no rotation may write over that, and a person
+// has to look at the target. Each tenant gets five of one pass; those rows come last, and the
+// order of the others changes, so that rows which only a person can settle do not keep the
+// rest out.
 func (s *Store) ListPAMCheckoutsNotRetired(ctx context.Context, now time.Time, afterTenant string, limit int) ([]PAMCheckout, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx,
-		//trstctl:system-query — a cross-tenant read by design: the check-out worker finds every tenant's ended check-outs whose rotation did not retire what was shown (tenant_id, request and target; no credential); each rotation then runs under that check-out's own tenant's RLS context.
-		`SELECT c.tenant_id::text, `+pamCheckoutColumns+` FROM tenants t
+		//trstctl:system-query — a cross-tenant read by design: the check-out worker finds every tenant's ended check-outs whose rotation did not retire what was shown (tenant_id, request, target and account reference; no credential); each rotation then runs under that check-out's own tenant's RLS context.
+		`SELECT c.tenant_id::text, `+pamCheckoutColumns+`, c.shown_ref, c.retry_rotation_id, c.secret_changed FROM tenants t
 		  CROSS JOIN LATERAL (
-		    SELECT c.* FROM pam_checkouts c
-		      JOIN secret_store k ON k.tenant_id = c.tenant_id AND k.name = c.account_secret
+		    SELECT c.*, coalesce(shown.ref, '') AS shown_ref, coalesce(held.id::text, '') AS retry_rotation_id,
+		           (k.name IS NULL OR k.created_at > c.revealed_at OR k.version > GREATEST(c.secret_version, since.version)) AS secret_changed
+		      FROM pam_checkouts c
+		      LEFT JOIN secret_store k ON k.tenant_id = c.tenant_id AND k.name = c.account_secret
+		      LEFT JOIN LATERAL (`+shownRotationRefSQL+`) shown ON true
+		      LEFT JOIN LATERAL (
+		        SELECT r.id, r.retire_attempt, r.created_at, r.terminal_at FROM secret_static_rotation_commands r
+		         WHERE r.phase = 'retire_pending' AND `+endsShownAccessSQL+`
+		         ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+		      ) held ON true
 		     CROSS JOIN LATERAL (
-		       SELECT count(*) AS tries, bool_or(r.phase = 'completed') AS retired,
-		              bool_or(r.phase NOT IN ('completed', 'failed', 'rolled_back', 'rollback_failed', 'retire_pending')) AS running,
-		              max(r.terminal_at) AS last_end,
+		       SELECT count(*) + coalesce(sum(r.retire_attempt), 0) AS tries, max(r.terminal_at) AS last_end,
 		              max(GREATEST(r.expected_version, r.result_version, r.restored_version)) AS version
 		         FROM secret_static_rotation_commands r
 		        WHERE r.tenant_id = c.tenant_id AND r.secret_key = c.account_secret AND r.created_at >= c.revealed_at
-		     ) r
-		     WHERE c.tenant_id = t.tenant_id AND c.status IN ('checked_in', 'expired') AND r.tries > 0
-		       AND NOT r.retired AND NOT r.running AND k.version <= GREATEST(c.secret_version, r.version)
-		       AND r.last_end + LEAST(interval '10 minutes' * (1 << LEAST(r.tries - 1, 8)::int), interval '24 hours') <= $1
-		     ORDER BY c.ended_at, c.request_id LIMIT 5
+		     ) since
+		     WHERE c.tenant_id = t.tenant_id AND c.status IN ('checked_in', 'expired') AND since.tries > 0
+		       AND NOT EXISTS (SELECT 1 FROM secret_static_rotation_commands r WHERE r.phase = 'completed' AND `+endsShownAccessSQL+`)
+		       AND NOT EXISTS (SELECT 1 FROM secret_static_rotation_commands r
+		            WHERE r.tenant_id = c.tenant_id AND r.secret_key = c.account_secret
+		              AND r.phase NOT IN ('completed', 'failed', 'rolled_back', 'rollback_failed', 'retire_pending'))
+		       AND GREATEST(since.last_end, held.terminal_at) + LEAST(interval '10 minutes' * (1 << LEAST(since.tries - 1
+		             + CASE WHEN held.created_at < c.revealed_at THEN held.retire_attempt ELSE 0 END, 8)::int), interval '24 hours') <= $1
+		     ORDER BY (held.id IS NULL AND (k.name IS NULL OR k.created_at > c.revealed_at OR k.version > GREATEST(c.secret_version, since.version))),
+		              md5(c.request_id::text || $1::text) LIMIT 5
 		  ) c
 		  ORDER BY (c.tenant_id::text > $2) DESC, c.tenant_id, c.ended_at, c.request_id LIMIT $3`, now.UTC(), afterTenant, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanDuePAMCheckoutRows(rows)
+	var out []PAMCheckout
+	for rows.Next() {
+		var c PAMCheckout
+		if err := rows.Scan(&c.TenantID, &c.RequestID, &c.TargetType, &c.TargetID, &c.ProviderID, &c.AccountSecret, &c.SecretVersion, &c.RequestedBy,
+			&c.Reason, &c.ApprovalRequestID, &c.RevealedAt, &c.ExpiresAt, &c.Status, &c.EndedAt, &c.EndedBy, &c.RotationCommandID,
+			&c.ShownRef, &c.RetryRotationID, &c.SecretChanged); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // ListPAMCheckouts lists the tenant's check-outs, newest first.

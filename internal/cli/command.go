@@ -1040,6 +1040,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"secrets", "rotations", "run"}, Method: "POST", Path: "/api/v1/secrets/rotations", Body: bodyFile, Summary: "Queue a worker-owned connector:<target>, static-provider or dynamic-lease:<provider> secret rotation"},
 	{Name: []string{"secrets", "rotations", "list"}, Method: "GET", Path: "/api/v1/secrets/rotations", Query: []string{"key", "limit", "cursor"}, Summary: "List durable static-provider and dynamic-lease rotation commands and their phases"},
 	{Name: []string{"secrets", "rotations", "get"}, Method: "GET", Path: "/api/v1/secrets/rotations/{id}", Summary: "Read one durable static-provider or dynamic-lease rotation command"},
+	{Name: []string{"secrets", "rotations", "retire"}, Method: "POST", Path: "/api/v1/secrets/rotations/{id}/retire", Body: bodyNone, Summary: "Try the predecessor retirement of a retire_pending rotation again"},
 	{Name: []string{"secrets", "rotation-schedules", "create"}, Method: "POST", Path: "/api/v1/secrets/rotation-schedules", Body: bodyFile, Summary: "Create a scheduled connector:<target> or static-provider secret rotation"},
 	{Name: []string{"secrets", "rotation-schedules", "list"}, Method: "GET", Path: "/api/v1/secrets/rotation-schedules", Query: []string{"limit", "cursor"}, Summary: "List scheduled secret rotations"},
 	{Name: []string{"secrets", "rotation-schedules", "get"}, Method: "GET", Path: "/api/v1/secrets/rotation-schedules/{id}", Summary: "Read one scheduled secret rotation"},

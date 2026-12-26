@@ -4402,7 +4402,8 @@ maps its role to a `totp` provider in the same tenant that allows the same role 
 never the seed), and `hardware_key_holders` maps the role to who holds its hardware
 security keys (one to ten one-line entries; the keys stay with them).
 The rotation reaches `completed` only after the provider accepts session and token
-retirement. A refusal leaves it `retire_pending` for an operator to retry; it must not
+retirement. A refusal leaves it `retire_pending`. Once the cause is fixed, try the
+retirement again with `trstctl-cli secrets rotations retire <id>`; it must not
 be treated as a safe end to an emergency release.
 
 Dynamic `type` values are `postgresql`, `mysql`, `mongodb`, `aws-sts` (`aws-iam`),

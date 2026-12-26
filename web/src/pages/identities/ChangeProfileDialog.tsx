@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,23 +22,34 @@ export function ChangeProfileDialog({ identity, onClose, onChanged }: { identity
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState<string | null>(null);
+  // One key for the change itself: the same command goes on after its approval.
+  const changeKey = useRef<string | null>(null);
   const profileRef = useRef<HTMLInputElement>(null);
   const ready = profile.trim() !== "" && reason.trim() !== "";
 
   async function send(review: boolean) {
     setBusy(true);
     setError(null);
+    setWaiting(null);
+    if (!review) changeKey.current ??= newIdempotencyKey();
     try {
       const result = await api.changeIdentityProfile(
         identity.id,
         { profile_name: profile.trim(), reason: reason.trim(), preview: review },
-        newIdempotencyKey(),
+        review ? newIdempotencyKey() : (changeKey.current ?? newIdempotencyKey()),
       );
       setPreview(result);
       setDone(!review);
       if (!review) onChanged?.();
     } catch (err) {
-      setError(apiProblemMessage(err, t("identityProfile.failed")));
+      const reason = apiProblemMessage(err, t("identityProfile.failed"));
+      const pending = /approval_required:identity_profile request_id=([0-9a-f-]{36})/.exec(reason);
+      if (pending) setWaiting(pending[1]);
+      else {
+        changeKey.current = null;
+        setError(reason);
+      }
     } finally {
       setBusy(false);
     }
@@ -70,6 +82,8 @@ export function ChangeProfileDialog({ identity, onClose, onChanged }: { identity
           onChange={(event) => {
             setProfile(event.target.value);
             setPreview(null);
+            setWaiting(null);
+            changeKey.current = null;
           }}
         />
       </label>
@@ -85,7 +99,11 @@ export function ChangeProfileDialog({ identity, onClose, onChanged }: { identity
           className="min-h-20 font-normal"
           value={reason}
           disabled={done}
-          onChange={(event) => setReason(event.target.value)}
+          onChange={(event) => {
+            setReason(event.target.value);
+            setWaiting(null);
+            changeKey.current = null;
+          }}
         />
       </label>
       {preview && (
@@ -97,7 +115,16 @@ export function ChangeProfileDialog({ identity, onClose, onChanged }: { identity
             ))}
           </ul>
           {preview.approval_required && <p className="mt-2 text-status-warning">{t("identityProfile.approval")}</p>}
+          {!done && preview.change_approval_required && <p className="mt-2 text-status-warning">{t("identityProfile.changeApproval")}</p>}
         </div>
+      )}
+      {waiting && (
+        <p role="status" className="mt-3 text-status-warning">
+          {t("identityProfile.waiting", { request: waiting })}{" "}
+          <Link className="text-brand-accent underline" to="/approvals">
+            {t("identityProfile.openApprovals")}
+          </Link>
+        </p>
       )}
       {error && (
         <p role="alert" className="mt-3 font-medium text-risk-critical">

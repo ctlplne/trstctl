@@ -781,6 +781,18 @@ type IdentityProfileChanged struct {
 	Profile    string `json:"profile_name"`
 	Previous   string `json:"previous_profile_name,omitempty"`
 	Reason     string `json:"reason"`
+	// Approval is the independent review that the change used, when the present
+	// profile or the deployment asked for one.
+	Approval *store.OperationApprovalUse `json:"approval,omitempty"`
+}
+
+// IdentityProfileApprovalState names a side of a reviewed profile change: the
+// profile, or the deployment's default for an identity that names none.
+func IdentityProfileApprovalState(profile string) string {
+	if profile == "" {
+		return "deployment default"
+	}
+	return profile
 }
 
 // AgentUpgradeRingDispatched records one ring's dispatch: which agents were
@@ -3840,6 +3852,10 @@ type SecretStaticRotationAdvanced struct {
 	// RetireNotBefore is the approved retirement deadline, fixed when the
 	// successor verifies (A240).
 	RetireNotBefore *time.Time `json:"retire_not_before,omitempty"`
+	// RetireAttempt numbers a later try of a retirement that ended as
+	// retire_pending. The event that goes back from retire_pending to verified
+	// asks for that try.
+	RetireAttempt int `json:"retire_attempt,omitempty"`
 }
 
 type SecretRotationScheduleUpserted struct {
@@ -7461,6 +7477,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
+		if use := pl.Approval; use != nil {
+			if use.ResourceKind != "identity_profile" || use.ResourceID != pl.IdentityID || use.Action != "change" ||
+				use.FromState != IdentityProfileApprovalState(pl.Previous) || use.ToState != pl.Profile || use.Reason != pl.Reason {
+				return fmt.Errorf("projections: %s does not match its approval", e.Type)
+			}
+			if err := p.store.ConsumeOperationApprovalTx(ctx, tx, e.TenantID, *use, e.ID, e.Time); err != nil {
+				return err
+			}
+		}
 		return p.store.ApplyIdentityProfileChangedTx(ctx, tx, e.TenantID, pl.IdentityID, pl.Profile)
 	case EventOwnershipConflictResolved:
 		var pl OwnershipConflictResolved
@@ -9701,8 +9726,17 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" || pl.FromPhase == "" || pl.Phase == "" {
 			return fmt.Errorf("projections: %s requires id, from_phase and phase", e.Type)
 		}
+		if pl.FromPhase == store.SecretStaticRotationRetirePending {
+			if pl.Phase != store.SecretStaticRotationVerified {
+				return fmt.Errorf("projections: %s from retire_pending can only verify again", e.Type)
+			}
+			return p.store.ApplySecretStaticRotationRetirementRetriedTx(ctx, tx, store.SecretStaticRotationAdvance{
+				TenantID: e.TenantID, ID: pl.ID, TenantEpoch: pl.TenantEpoch, RetireAttempt: pl.RetireAttempt, At: e.Time,
+			})
+		}
 		err := p.store.ApplySecretStaticRotationAdvancedTx(ctx, tx, store.SecretStaticRotationAdvance{
-			TenantID: e.TenantID, ID: pl.ID, TenantEpoch: pl.TenantEpoch, FromPhase: pl.FromPhase, Phase: pl.Phase,
+			RetireAttempt: pl.RetireAttempt,
+			TenantID:      e.TenantID, ID: pl.ID, TenantEpoch: pl.TenantEpoch, FromPhase: pl.FromPhase, Phase: pl.Phase,
 			ProviderType: pl.ProviderType, NewRef: pl.NewRef, SealedNew: pl.SealedNew, SealedOld: pl.SealedOld, SealedPreparation: pl.SealedPreparation,
 			ResultVersion: pl.ResultVersion, RestoredVersion: pl.RestoredVersion, VerifyMode: pl.VerifyMode,
 			Error: pl.Error, NewExpiresAt: pl.NewExpiresAt, RetireNotBefore: pl.RetireNotBefore, At: e.Time,

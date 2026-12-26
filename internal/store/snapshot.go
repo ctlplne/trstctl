@@ -453,7 +453,8 @@ import (
 // proposed for the certificate that took the place.
 // Version 173 keeps how often a privileged target was changed, and the moves of every
 // certificate of one authority.
-// Version 174 keeps the tickets in ServiceNow and Jira.
+// Version 174 keeps the tickets in ServiceNow and Jira, and how often the retirement of a
+// rotated account was tried again.
 const SnapshotFormatVersion = 174
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"

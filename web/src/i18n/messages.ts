@@ -8533,6 +8533,18 @@ export const messages = {
     defaultMessage: "The previous credential may still work. Check retirement at the provider.",
     description: "Provider rotation job history and application verification.",
   },
+  "secrets.rotationHistory.retire": {
+    defaultMessage: "Try retirement again",
+    description: "Button that asks for another try of retiring the previous credential.",
+  },
+  "secrets.rotationHistory.retireHelp": {
+    defaultMessage: "Fix the cause at the provider first. Until it succeeds, treat the previous credential as active.",
+    description: "Text beside the button that tries a retirement again.",
+  },
+  "secrets.rotationHistory.retireFailed": {
+    defaultMessage: "The retirement could not be tried again. Refresh the rotation and check your access.",
+    description: "Fallback error when asking for another retirement try fails.",
+  },
   "secrets.rotationHistory.version": {
     defaultMessage: "Replacement published as version {version}.",
     description: "Provider rotation job history and application verification.",
@@ -27247,6 +27259,14 @@ export const messages = {
   "approvals.design.consequence.startPqcMigrationRun": {
     defaultMessage: "The reviewed cryptography migration can begin. Check the target algorithms and affected systems.",
     description: "Approval inbox explanation for pqc_migration_run start.",
+  },
+  "approvals.design.action.changeIdentityProfile": {
+    defaultMessage: "Change the certificate profile of {resource}",
+    description: "Approval inbox title for identity_profile change.",
+  },
+  "approvals.design.consequence.changeIdentityProfile": {
+    defaultMessage: "Issuance, renewal and revocation of this identity follow the new profile. It may ask for fewer approvals than the present one.",
+    description: "Approval inbox explanation for identity_profile change.",
   },
   "approvals.design.action.promote": { defaultMessage: "Promote the secret for {resource}", description: "Approval inbox title for secret_promotion promote." },
   "approvals.design.consequence.promote": {
@@ -53211,6 +53231,15 @@ export const messages = {
   "identityProfile.willChange": { defaultMessage: "What changes", description: "Heading of the review." },
   "identityProfile.done": { defaultMessage: "What was changed", description: "Heading after the change." },
   "identityProfile.approval": { defaultMessage: "This profile asks a second person to approve each issuance.", description: "Review note." },
+  "identityProfile.changeApproval": {
+    defaultMessage: "A second person must approve this change before it applies.",
+    description: "Review note when the present profile or the deployment asks for approval.",
+  },
+  "identityProfile.waiting": {
+    defaultMessage: "Waiting for approval of request {request}. When somebody else has approved it, choose Change the profile again.",
+    description: "Shown after asking for a profile change that needs approval.",
+  },
+  "identityProfile.openApprovals": { defaultMessage: "Open approvals", description: "Link to the approvals page." },
   "identityProfile.failed": {
     defaultMessage: "The profile did not change. Check the name of an active profile and try again.",
     description: "Refusal of the profile change.",

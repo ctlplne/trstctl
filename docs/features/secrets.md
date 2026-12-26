@@ -1601,8 +1601,12 @@ AWS IAM has no side-effect-free proof and records `verify_mode: not_available`);
 **retire** revokes the predecessor at the provider. For a native provider, use the
 reference recorded for this secret's current version and provider, or a reference
 that the provider can tie to the role's configured account. Use `old_ref: none`
-to start managing a credential without retiring an earlier one. A two-account
-rotation requires the account that consumers currently use. An older command that
+to start managing a credential without retiring an earlier one. Once a rotation has
+made the account that is in use, a role that gets a new account each time refuses
+`none` and names the reference to use instead. A role that is rotated in place
+keeps accepting it, and a schedule made with `none` retires the account of the run
+before from its second run on. A two-account rotation requires the account that
+consumers currently use. An older command that
 already published its successor keeps that credential live and reports
 `retire_pending` if the worker lacks proof to retire the predecessor.
 Native commands bind the vault publication and the provider configuration at
@@ -1631,6 +1635,16 @@ domain between phases (AN-8). A verification that still fails on its third worke
 attempt rolls back: the predecessor is restored as a new version and the successor
 revoked (`rolled_back`); a restore that fails ends in `rollback_failed`; a retirement
 that exhausts the outbox budget leaves the successor live as `retire_pending`.
+Fix the cause at the target, then try the retirement again: **Try retirement again**
+in the rotation history, `trstctl-cli secrets rotations retire <id>`, or
+`POST /api/v1/secrets/rotations/{id}/retire`. It needs the same rights as starting a
+rotation, asks for no second review, and the worker calls the provider as it did the
+first time. It is refused when it could end a credential that is in use again: for an
+account that is rotated in place or one of a pair, once a newer rotation has run, and
+for any account when the secret holds the old credential again.
+A check-out ends the access only when the account that was shown is retired, or
+changed in place. Until then trstctl tries its pending retirement again at growing
+intervals and raises one critical alert that names the account.
 If an inverse succeeds and publication is interrupted, the worker resumes that
 vault write without repeating the inverse. If a restore fails before the worker
 authorizes publication, it releases its unused vault reservation so an authorized

@@ -180,6 +180,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   is older than the chart.
 - A ServiceNow correlation ID with `^` or a line break, or longer than 100 characters, is refused
   (`400`). `^` joins conditions in a ServiceNow query, so such an ID could reach other records.
+- A rotation with `old_ref: none` is refused (`409`) once trstctl itself made the account that the
+  secret uses now; the answer names the reference to set. `none` left that account alive. Roles
+  that are rotated in place and roles with a pair of accounts take it as before, and a schedule
+  made with `none` retires the account of its last run.
 
 ### Certificates and renewals
 
@@ -1157,6 +1161,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   request**. Before, the button was disabled beside an open request.
 - An API token limited to one authority and one rule is refused on the Vault-compatible routes
   too.
+- Changing the certificate profile of an identity waits for an approval when the present profile
+  or the deployment asks for one. One person could move an identity to a profile without a review
+  and then issue or revoke alone. A new destination or a replacement cannot drop the review
+  either.
 
 ### Secrets and connectors
 
@@ -1359,6 +1367,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `code_signing.rekor.allow_private_cidrs`.
 - A refused SSH principal now comes with the names that are allowed and the setting that adds one,
   and the SSH certificate form shows them to people who may issue.
+- A check-out ends only when the account that was shown is retired, or changed in place. A
+  rotation that retired another account counted too, so a person who may change secrets could keep
+  what they had seen. An account whose secret was changed or deleted by hand is reported.
+- A retirement that the target refused (`retire_pending`) can be tried again: **Try retirement
+  again** in the rotation history, `trstctl-cli secrets rotations retire`, and by itself for a
+  check-out. The next rotation retired the next account, and the refused one lived on.
 
 ### Risk, compliance and audit
 

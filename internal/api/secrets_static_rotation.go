@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -124,6 +125,10 @@ func staticRotationAAD(tenantID, commandID, part string) []byte {
 }
 
 func staticRotationEventID(cmd store.SecretStaticRotationCommand, phase string) string {
+	// Each later try of a retirement ends with events of its own.
+	if cmd.RetireAttempt > 0 && (phase == store.SecretStaticRotationCompleted || phase == store.SecretStaticRotationRetirePending) {
+		phase += "#" + strconv.Itoa(cmd.RetireAttempt)
+	}
 	return applicationSecretMutationEventID(cmd.TenantID, cmd.TenantEpoch, cmd.Key, "static-rotation:"+phase, cmd.ID)
 }
 
@@ -215,6 +220,9 @@ func (a *API) queueStaticSecretRotationUnderCatalog(
 	if err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	}
+	if err := a.refuseForgottenStaticPredecessor(ctx, tenantID, current, provider, req.OldRef, receiverAuthority); err != nil {
+		return store.SecretStaticRotationCommand{}, err
+	}
 	oldRef, err := a.admitStaticRotationPredecessor(ctx, tenantID, epoch, current, provider, req.OldRef, receiverAuthority)
 	if err != nil {
 		return store.SecretStaticRotationCommand{}, err
@@ -298,6 +306,7 @@ func (a *API) advanceStaticRotation(ctx context.Context, cmd store.SecretStaticR
 	adv.ID = cmd.ID
 	adv.TenantEpoch = cmd.TenantEpoch
 	adv.FromPhase = cmd.Phase
+	adv.RetireAttempt = cmd.RetireAttempt
 	return a.appendAndProjectStaticRotation(ctx, cmd.TenantID, staticRotationEventID(cmd, adv.Phase), projections.EventSecretStaticRotationAdvanced, adv)
 }
 
@@ -1052,6 +1061,15 @@ func (a *API) retireStaticRotation(ctx context.Context, cmd store.SecretStaticRo
 	if err := a.holdStaticRotationRetirement(ctx, cmd); err != nil {
 		return err
 	}
+	if cmd.RetireAttempt > 0 {
+		// Things may have changed since this try was asked for.
+		var refused *apiError
+		if err := a.checkStaticRetirementRetry(ctx, cmd); errors.As(err, &refused) {
+			return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationRetirePending, Error: refused.detail})
+		} else if err != nil {
+			return err
+		}
+	}
 	_, nativeHost := provider.(dynsecret.PreparedHostStaticRotationProvider)
 	coordinatedInPlace := cmd.DependentChangeID != ""
 	if coordinatedInPlace {
@@ -1221,7 +1239,7 @@ func (a *API) getStaticSecretRotation(w http.ResponseWriter, r *http.Request) {
 	// Read the exact worker receipt only for an authorized detail request.
 	// Lists stay bounded and a historical success never inherits a later failure.
 	if cmd.OutboxID > 0 && (cmd.Phase == store.SecretStaticRotationVerified || cmd.Phase == store.SecretStaticRotationRetirePending) {
-		attempt, err := a.store.GetOutboxAttemptByKey(r.Context(), tenantID, store.SecretStaticRotationDestination, store.SecretStaticRotationOutboxIdempotencyKey(cmd.TenantEpoch, cmd.ID))
+		attempt, err := a.store.GetOutboxAttemptByKey(r.Context(), tenantID, store.SecretStaticRotationDestination, cmd.OutboxKey())
 		if err != nil && !store.IsNotFound(err) {
 			a.writeError(w, err)
 			return
@@ -1431,7 +1449,7 @@ func (a *API) queueVaultedAccountRotation(ctx context.Context, tenantID, provide
 		// This one ended and the credential still signs in: the next one follows it.
 		idempotencyKey += ":after:" + existing.ID
 	}
-	if adopted, ok, err := a.inFlightRotationRetiringReveal(ctx, tenantID, providerID, key, revealedAt, revealedVersion); err != nil {
+	if adopted, ok, err := a.inFlightRotationRetiringReveal(ctx, tenantID, providerID, key, currentAccount, revealedAt, revealedVersion); err != nil {
 		return "", err
 	} else if ok {
 		return adopted, nil
@@ -1458,8 +1476,9 @@ func (a *API) queueVaultedAccountRotation(ctx context.Context, tenantID, provide
 // inFlightRotationRetiringReveal finds the account's rotation still in flight
 // that retires what a check-out revealed (A261-L1): queued at or after the
 // reveal, by the account's own provider, replacing exactly the revealed
-// version. Anything else is not adopted, and the in-flight refusal stands.
-func (a *API) inFlightRotationRetiringReveal(ctx context.Context, tenantID, providerID, key string,
+// version, and retiring the account that was shown. Anything else is not
+// adopted, and the in-flight refusal stands.
+func (a *API) inFlightRotationRetiringReveal(ctx context.Context, tenantID, providerID, key, currentAccount string,
 	revealedAt time.Time, revealedVersion int) (string, bool, error) {
 	if revealedAt.IsZero() || revealedVersion <= 0 {
 		return "", false, nil
@@ -1470,6 +1489,10 @@ func (a *API) inFlightRotationRetiringReveal(ctx context.Context, tenantID, prov
 	}
 	if latest.Provider != providerID || latest.ExpectedVersion != revealedVersion || latest.CreatedAt.Before(revealedAt) {
 		return "", false, nil
+	}
+	ends, err := a.staticRotationEndsShownAccess(ctx, latest, currentAccount, revealedAt, revealedVersion)
+	if err != nil || !ends {
+		return "", false, err
 	}
 	return latest.ID, true, nil
 }

@@ -91,6 +91,8 @@ type ApprovalOperation struct {
 // exact resource and action pair, never the two enums separately.
 var approvalOperations = []ApprovalOperation{
 	{"identity", []string{"issue", "rotate", "revoke", "sign"}, ApprovalCertificates},
+	// The certificate profile of an identity decides which of its changes are reviewed.
+	{"identity_profile", []string{"change"}, ApprovalCertificates},
 	{"ca_authority", []string{"issue"}, ApprovalCertificates},
 	// One approval covers one named set of certificates or identities that a command revokes.
 	{"revocation_set", []string{"revoke_certificates", "revoke_identities"}, ApprovalCertificates},

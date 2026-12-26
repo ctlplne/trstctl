@@ -219,6 +219,15 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
+		if getErr == nil && providerErr == nil {
+			var denial *apiError
+			if err := a.refuseForgottenStaticPredecessor(r.Context(), tenantID, current, provider, req.OldRef, ""); errors.As(err, &denial) {
+				plan.Blockers = append(plan.Blockers, denial.detail)
+			} else if err != nil {
+				a.writeError(w, err)
+				return
+			}
+		}
 		if latest, found, err := a.store.LatestSecretStaticRotationCommandForKey(r.Context(), tenantID, req.Key); err != nil {
 			a.writeError(w, err)
 			return

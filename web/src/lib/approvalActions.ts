@@ -101,6 +101,9 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
     ssh_trust_rollout: ["approvals.design.action.applySshTrustRollout", "approvals.design.consequence.applySshTrustRollout"],
     secret_scoped_sync: ["approvals.design.action.applySecretScopedSync", "approvals.design.consequence.applySecretScopedSync"],
   },
+  change: {
+    identity_profile: ["approvals.design.action.changeIdentityProfile", "approvals.design.consequence.changeIdentityProfile"],
+  },
   adopt: {
     ssh_krl_adoption: ["approvals.design.action.adopt", "approvals.design.consequence.adopt"],
   },

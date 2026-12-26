@@ -28,6 +28,7 @@ const { apiMock } = vi.hoisted(() => ({
     runSecretRotation: vi.fn(),
     secretRotations: vi.fn(),
     secretRotation: vi.fn(),
+    retrySecretRotationRetirement: vi.fn(),
     createSecretRotationSchedule: vi.fn(),
     secretRotationSchedules: vi.fn(),
     runDueSecretRotations: vi.fn(),
@@ -2517,6 +2518,17 @@ describe("secrets surface", () => {
     await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
     expect(await screen.findByText(/Failed: The target could not be reached\./)).toBeVisible();
     expect(screen.getByText("verify_failed")).toBeVisible();
+  });
+  it("asks for another try of a pending retirement and reads the rotation again", async () => {
+    const pending = { ...lastRotation, phase: "retire_pending", terminal: true };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [pending] });
+    apiMock.secretRotation.mockResolvedValueOnce(pending).mockResolvedValueOnce({ ...pending, phase: "verified", terminal: false });
+    apiMock.retrySecretRotationRetirement.mockResolvedValueOnce({ ...pending, phase: "verified", terminal: false });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await user.click(await screen.findByRole("button", { name: "Try retirement again" }));
+    expect(apiMock.retrySecretRotationRetirement).toHaveBeenCalledWith(commandID, expect.any(String));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try retirement again" })).toBeNull());
   });
   it("drops static retirement terms when switching to a connector and rejects a preview for another secret", async () => {
     const { user, form, review } = await formForStatic();

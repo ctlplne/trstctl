@@ -169,3 +169,14 @@ func TestMigration0678KeepsTargetsAtTheirFirstRevision(t *testing.T) {
 		`INSERT INTO pam_targets (tenant_id, target_type, id, host, port, principals, registered_by, registered_at)
 		 VALUES ($1, 'ssh', 'bastion', 'bastion.internal', 22, '{deploy}', 'op@example.test', '2026-12-01T08:00:00Z')`)
 }
+
+// 0681 counts how often a retirement was tried again. A rotation from before it was tried once.
+func TestMigration0681KeepsRotationsWithoutAnotherTry(t *testing.T) {
+	addedColumnKeepsRows(t, 681, "secret_static_rotation_commands", "retire_attempt", "0",
+		`INSERT INTO secret_static_rotation_commands
+		 (tenant_id, id, tenant_epoch, provider, provider_type, secret_key, old_ref, new_ref, phase, expected_version, result_version,
+		  sealed_new, verify_mode, idempotency_key_digest, request_binding, created_at, updated_at, terminal_at)
+		 VALUES ($1, '66690000-0000-4000-8000-0000000000e1', 'epoch-1', 'pg-main', 'postgresql', 'db/reporting', 'role:old', 'role:new',
+		  'retire_pending', 2, 3, '\x0102'::bytea, 'connected', repeat('a', 64), repeat('b', 64),
+		  '2026-12-01T08:00:00Z', '2026-12-01T08:05:00Z', '2026-12-01T08:05:00Z')`)
+}
