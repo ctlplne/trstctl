@@ -131,6 +131,9 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		Samples:     make([]SoakSample, 0, opts.Samples),
 	}
+	if opts.Sleep {
+		flushSetupWrites()
+	}
 	start := time.Now().UTC()
 	var previousStart time.Time
 	var queueRejectsTotal float64

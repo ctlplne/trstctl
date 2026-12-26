@@ -54,8 +54,8 @@ func TestFilesDestinationOnAHost(t *testing.T) {
 				t.Fatal(err)
 			}
 			profile := connector.LocalOpsConfig{AllowedRoots: []string{root}, Actions: []connector.LocalAction{
-				{LogicalName: "ok", Command: "/usr/bin/true"}, {LogicalName: "ok-too", Command: "/usr/bin/true"},
-				{LogicalName: "bad", Command: "/usr/bin/false"},
+				trueAction("ok", false), trueAction("ok-too", false),
+				falseAction("bad"),
 			}}
 			_, err = relay.ExecuteOnHost(t.Context(), profile, relay.DeployIntent{Connector: "files", Target: "redis",
 				TargetID: "files-target", TargetConfig: raw, Fingerprint: fingerprint}, material)

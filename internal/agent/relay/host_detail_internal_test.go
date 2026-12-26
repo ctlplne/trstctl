@@ -53,7 +53,11 @@ func TestProfileWithVariablesMustBeOwnerOnly(t *testing.T) {
 	}
 	root := t.TempDir()
 	path := filepath.Join(t.TempDir(), "profile.json")
-	body := `{"allowed_roots":["` + root + `"],"actions":[{"logical_name":"r","command":"/usr/bin/true","env":{"HOME":"/tmp"}}]}`
+	program, err := filepath.EvalSymlinks("/usr/bin/true") // a link on some systems, which a profile may not name
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"allowed_roots":["` + root + `"],"actions":[{"logical_name":"r","command":"` + program + `","env":{"HOME":"/tmp"}}]}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
