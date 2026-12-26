@@ -1191,6 +1191,7 @@ public final class OpenApiSchemas {
       "RemediationPlaybookRunList",
       "RemediationPlaybookRunRequest",
       "RenewalSLO",
+      "RenewalWait",
       "ReportSigningKey",
       "ResponseIntegrationDestinationRequest",
       "ResponseIntegrationDispatch",

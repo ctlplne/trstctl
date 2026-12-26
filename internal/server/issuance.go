@@ -497,6 +497,15 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			}
 		}
 		if strings.HasPrefix(m.Destination, "notification.") {
+			if d.store != nil {
+				closed, err := d.store.NotificationSiteClosed(ctx, m.TenantID, m.Destination, m.Payload)
+				if err != nil {
+					return orchestrator.DefiniteNoEffect(err)
+				}
+				if closed {
+					return orchestrator.DefiniteNoEffect(siteClosedNotice{})
+				}
+			}
 			if m.Destination == notify.DestinationExpiry && strings.HasPrefix(m.IdempotencyKey, notify.ExpiryTeamReopeningPrefix) {
 				if err := notify.CheckTeamReopening(ctx, d.store, m.TenantID, m.IdempotencyKey, m.Payload); err != nil {
 					return orchestrator.DefiniteNoEffect(err)
@@ -2341,3 +2350,9 @@ func (a *agentService) retainedEvidenceID(ctx context.Context, kind, tenantID, i
 	}
 	return id, nil
 }
+
+// siteClosedNotice ends a warning that was still queued when its site was taken out of service.
+type siteClosedNotice struct{}
+
+func (siteClosedNotice) Error() string             { return "the site was taken out of service" }
+func (siteClosedNotice) SafeDeliveryClass() string { return store.ClosedSiteNotification }

@@ -27,6 +27,7 @@ import type {
   RotationRun,
 } from "@/lib/api";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { renewalWaitText } from "./renewalWaits";
 import type { Locale, MessageKey } from "@/i18n/messages";
 import { calendarDays, formatDayRange } from "@/i18n/format";
 import {
@@ -372,8 +373,8 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       // The server knows which certificates renew by themselves. Of the others on this page,
       // only one with a failure that the list of recent runs shows needs a person.
       if (props.attention) {
-        if (!attentionIDs.has(certificate.id) && !renewalFailure && !deploymentFailure) return null;
-      } else if (!urgentExpiry && !renewalFailure && !deploymentFailure && hasOwner && (!ownerObserved || reachable)) return null;
+        if (!attentionIDs.has(certificate.id) && !certificate.renewal_waits && !renewalFailure && !deploymentFailure) return null;
+      } else if (!urgentExpiry && !certificate.renewal_waits && !renewalFailure && !deploymentFailure && hasOwner && (!ownerObserved || reachable)) return null;
 
       const deadline = certificateDeadline(certificate.not_after, now, t);
 
@@ -383,6 +384,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       if (expired) reasons.push(t("certificateCockpit.reason.expired"));
       else if (expiresWithinDays(certificate.not_after, now, 7)) reasons.push(t("certificateCockpit.reason.sevenDays"));
       else if (expiresWithinDays(certificate.not_after, now, 30)) reasons.push(t("certificateCockpit.reason.thirtyDays"));
+      if (certificate.renewal_waits) reasons.push(renewalWaitText(t, formatDateTime, certificate.renewal_waits));
       if (renewalFailure) reasons.push(t("certificateCockpit.reason.renewalFailed"));
       if (deploymentIssueState === "failed")
         reasons.push(
@@ -446,8 +448,9 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         environment: environmentFor(certificate, owner),
         deadline,
         rotation: automation === "rotated" && !deploymentFailure ? run : undefined,
-        automationLabel:
-          automation === "client-renewed"
+        automationLabel: certificate.renewal_waits
+          ? t("certificateCockpit.automation.waiting")
+          : automation === "client-renewed"
             ? t("certificates.clientRenewal.renews", { client: certificate.client_renewal ?? "" })
             : automation === "rotated"
               ? t("certificateCockpit.automation.managed-unverified")

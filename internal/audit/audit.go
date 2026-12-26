@@ -615,7 +615,7 @@ func (q Query) matches(e events.Event, tenantSequence uint64) bool {
 	if q.Contains != "" && !text.mentions(q.Contains) {
 		return false
 	}
-	if q.About != nil && !q.About.mentionedIn(text) {
+	if q.About != nil && !q.About.selects(e.Type, e.Data, text) {
 		return false
 	}
 	if _, ok := q.AnyEventIDs[e.ID]; ok && e.ID != "" {

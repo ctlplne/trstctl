@@ -16,6 +16,11 @@ Close the sites for real by sending the same request without `preview`. One comm
 - retires the identity, which ends its endpoint check and the warnings about it;
 - removes the destination when no other site uses it.
 
+Closing a site also ends what was open about it. Expiry requests that wait for an answer are
+passed on to nobody, warnings that are still queued are not sent, and the alerts about the site
+read **Closed**. A certificate file that a scan still finds on the host ranks low, as a file that
+you can delete.
+
 The history stays. The command asks first for everything it needs, and changes nothing before:
 
 - **Rights.** Closing a site needs `identities:write` and the right to revoke (`certs:issue` or

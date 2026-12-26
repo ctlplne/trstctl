@@ -476,6 +476,9 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		}
 	}
 	shareCertificateOwners(out.Items)
+	if err := a.shareIdentityOwners(ctx, tenantID, out.Items); err != nil {
+		return out, err
+	}
 	for i := range out.Items {
 		if out.Items[i].OwnerID == "" {
 			out.WithoutOwnerByKind[out.Items[i].Kind]++
@@ -502,6 +505,27 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		return a.ID < b.ID
 	})
 	return out, nil
+}
+
+// shareIdentityOwners gives a certificate record without an owner the owner of the identity
+// that the certificate belongs to, such as each renewal that an agent finds on its host.
+func (a *API) shareIdentityOwners(ctx context.Context, tenantID string, items []nhiInventoryItem) error {
+	var unowned []string
+	for _, item := range items {
+		if item.Kind == "certificate" && item.OwnerID == "" && item.Fingerprint != "" {
+			unowned = append(unowned, item.Fingerprint)
+		}
+	}
+	owners, err := a.store.IdentityOwnersOfFingerprints(ctx, tenantID, unowned)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].Kind == "certificate" && items[i].OwnerID == "" {
+			items[i].OwnerID = owners[items[i].Fingerprint]
+		}
+	}
+	return nil
 }
 
 // shareCertificateOwners gives every record of one certificate the owner that any of them

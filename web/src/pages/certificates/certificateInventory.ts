@@ -58,6 +58,11 @@ export function ownerIsReachable(owner: Owner): boolean {
   return Boolean(owner.email?.trim() || owner.escalation_chain.some((entry) => entry.trim()));
 }
 
+/** A certificate that a newer one replaced. Its owner is who was responsible while it was in use. */
+export function replacedCertificate(certificate: Certificate): boolean {
+  return certificate.status === "superseded" || Boolean(certificate.replaced_by_id);
+}
+
 export function effectiveOwnershipLabel(owner: Owner): string {
   if (!owner.ownership_complete) {
     if (!owner.application_id?.trim() && !owner.environment?.trim()) return translateNow("certificateCockpit.detail.noApplicationOrEnvironment");

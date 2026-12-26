@@ -189,6 +189,15 @@ func (a *API) auditAbout(ctx context.Context, tenantID, about string) (*audit.Ab
 		}
 	}
 	stmt := audit.NewAbout(about, found.Matched, name, ids, cut)
+	// Who was responsible for a site stands in records that name the owner record, not the
+	// site. A certificate asked for by itself is no site, so no owner record is followed for it.
+	if len(found.IdentityIDs) > 0 && a.audit != nil {
+		former, err := a.audit.OwnersNamed(ctx, tenantID, stmt)
+		if err != nil {
+			return nil, err
+		}
+		stmt.FollowOwners(append(former, found.OwnerIDs...))
+	}
 	if len(cut) > 0 {
 		stmt.Note = "More " + strings.Join(cut, ", ") + " belong to this than a selection resolves; the oldest are left out."
 	}

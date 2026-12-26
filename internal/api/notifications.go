@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,7 +77,9 @@ type notificationResponse struct {
 	// Recovered marks a notice whose trouble ended: a failed renewal whose identity was deployed again, or a
 	// wrong-certificate alert whose endpoint was then found right:
 	// the incident ended, and the notice stays in the history.
-	Recovered  bool                           `json:"recovered,omitempty"`
+	Recovered bool `json:"recovered,omitempty"`
+	// SiteClosed marks a warning about a site that was taken out of service.
+	SiteClosed bool                           `json:"site_closed,omitempty"`
 	Deliveries []notificationDeliveryResponse `json:"deliveries,omitempty"`
 }
 
@@ -1127,6 +1130,10 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, noticeResponse(r.Context(), row, views[row.ID]))
 	}
+	if err := a.nameNoticeOwners(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	next := ""
 	if len(rows) == limit {
 		next = encodeNotificationCursor(tenantID, rows[len(rows)-1].ID)
@@ -1181,13 +1188,12 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := noticeResponse(r.Context(), row, views[row.ID])
-	// A personal notice keeps the owner's name out of its stored message. Somebody who may read
-	// owners sees the name that the owner record has now; an address is only in that record.
-	if response.OwnerID != "" && response.OwnerName == "" && applicationSectionAllowed(r.Context(), tenantID, authz.OwnersRead) {
-		if owner, err := a.store.GetOwner(r.Context(), tenantID, response.OwnerID); err == nil {
-			response.OwnerName = owner.Name
-		}
+	named := []notificationResponse{response}
+	if err := a.nameNoticeOwners(r.Context(), tenantID, named); err != nil {
+		a.writeError(w, err)
+		return
 	}
+	response = named[0]
 	include := r.URL.Query()["include_renewal_path"]
 	if len(include) > 1 || (len(include) == 1 && include[0] != "true" && include[0] != "false") {
 		a.writeError(w, errStatus(http.StatusBadRequest, "include_renewal_path must be true or false and supplied once"))
@@ -1291,6 +1297,9 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, store.ErrExpiryReopeningInactive) {
 				return 0, nil, errStatus(http.StatusConflict, store.ErrExpiryReopeningInactive.Error())
+			}
+			if errors.Is(err, store.ErrNotificationSiteClosed) {
+				return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationSiteClosed.Error())
 			}
 			if errors.Is(err, store.ErrNotificationTestChanged) {
 				return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationTestChanged.Error())
@@ -1792,6 +1801,40 @@ func decodeNotificationCursor(tenantID, cursor string) (int64, error) {
 	return id, nil
 }
 
+// deletedOwnerName stands for the name of an owner record that no longer exists.
+const deletedOwnerName = "A deleted owner record"
+
+// nameNoticeOwners fills in the owner's name where a stored message holds only the record's ID,
+// as a personal request does. Somebody who may read owners sees the name that the record has
+// now; an address is only in that record.
+func (a *API) nameNoticeOwners(ctx context.Context, tenantID string, items []notificationResponse) error {
+	nameless := func(item notificationResponse) bool { return item.OwnerID != "" && item.OwnerName == "" }
+	if !slices.ContainsFunc(items, nameless) || !applicationSectionAllowed(ctx, tenantID, authz.OwnersRead) {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if nameless(item) {
+			ids = append(ids, item.OwnerID)
+		}
+	}
+	names, err := a.store.OwnerNames(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if !nameless(items[i]) {
+			continue
+		}
+		if name, ok := names[items[i].OwnerID]; ok {
+			items[i].OwnerName = name
+		} else {
+			items[i].OwnerName = deletedOwnerName
+		}
+	}
+	return nil
+}
+
 func toNotificationResponse(row store.NotificationOutboxRecord) notificationResponse {
 	var alert notify.Alert
 	_ = json.Unmarshal(row.Payload, &alert)
@@ -1860,6 +1903,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		ReadAt:                 row.ReadAt,
 		CertificateRenewed:     row.CertificateRenewed,
 		Recovered:              row.IncidentEnded,
+		SiteClosed:             row.SiteClosed,
 	}
 }
 

@@ -32,9 +32,11 @@ type homeAttentionResponse struct {
 	EndedServed    *homeCountResponse `json:"ended_served,omitempty"`
 	RenewalsFailed *int               `json:"renewals_failed,omitempty"`
 	RenewalsHeld   *int               `json:"renewals_held,omitempty"`
-	RevokedServed  *int               `json:"revoked_served,omitempty"`
-	OwnersLapsed   *int               `json:"owners_lapsed,omitempty"`
-	LapsedSites    *int               `json:"lapsed_sites,omitempty"`
+	// RenewalsWaiting lists the sites whose renewal waits for an agent that does not answer.
+	RenewalsWaiting []renewalWait `json:"renewals_waiting,omitempty"`
+	RevokedServed   *int          `json:"revoked_served,omitempty"`
+	OwnersLapsed    *int          `json:"owners_lapsed,omitempty"`
+	LapsedSites     *int          `json:"lapsed_sites,omitempty"`
 	// RulesEnding lists the certificate rules that end within two weeks, with the identities that
 	// follow each. Left out when the reader may not read rules.
 	RulesEnding []homeRuleEnding `json:"rules_ending,omitempty"`
@@ -108,6 +110,10 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 	}
 	if withOwners {
 		out.OwnersLapsed, out.LapsedSites = &counts.OwnersLapsed, &counts.LapsedSites
+	}
+	if out.RenewalsWaiting, err = a.renewalWaits(r.Context(), tenantID, nil, time.Now().UTC()); err != nil {
+		a.writeError(w, err)
+		return
 	}
 	if a.approvalPermissionAuthorized(r, principal, tenantID, authz.ProfilesRead) {
 		if out.RulesEnding, err = a.rulesEnding(r, tenantID, time.Now().UTC()); err != nil {

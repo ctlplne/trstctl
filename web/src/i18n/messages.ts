@@ -18931,6 +18931,7 @@ export const messages = {
   "certificateCockpit.deadline.expiredMany": { defaultMessage: "Expired {count} days ago", description: "Certificate expired several days ago." },
   "certificateCockpit.deadline.one": { defaultMessage: "Expires in 1 day", description: "Certificate expires in one day." },
   "certificateCockpit.deadline.many": { defaultMessage: "Expires in {count} days", description: "Certificate expires in several days." },
+  "certificateCockpit.automation.waiting": { defaultMessage: "Renewal waits", description: "A renewal that cannot go on until its agent answers." },
   "certificateCockpit.automation.failed": { defaultMessage: "Renewal failed", description: "Verified failed certificate automation state." },
   "certificateCockpit.automation.delayed": { defaultMessage: "Renewal delayed", description: "Long-running certificate automation state." },
   "certificateCockpit.automation.running": { defaultMessage: "Renewal in progress", description: "Running certificate automation state." },
@@ -19247,6 +19248,11 @@ export const messages = {
     defaultMessage:
       "Each SCT is checked against the public key named for its log when the certificate was submitted, and inclusion is proven against a tree head the log signed. A log submitted to without a key keeps its SCT unverified.",
     description: "Explains how SCTs and inclusion are verified.",
+  },
+  "certificateCockpit.detail.whileInUse": { defaultMessage: "Responsible while it was in use", description: "Owner of a replaced certificate." },
+  "certificateCockpit.detail.siteOwnerNow": {
+    defaultMessage: "Responsible for the site now",
+    description: "Current owner of the identity of a replaced certificate.",
   },
   "certificateCockpit.detail.current": { defaultMessage: "Current ownership", description: "Current and attested certificate ownership state." },
   "certificateCockpit.detail.noApplicationOrEnvironment": {
@@ -33095,6 +33101,27 @@ export const messages = {
     defaultMessage: "The receiver did not answer in time. Check the network path and the receiver's load.",
     description: "Why a notification could not be delivered, and what to check.",
   },
+  "renewalWaits.since": {
+    defaultMessage: "Renewal waits for agent {agent}, offline since {date}.",
+    description: "A queued or running renewal whose agent stopped answering.",
+  },
+  "renewalWaits.never": {
+    defaultMessage: "Renewal waits for agent {agent}, which does not answer.",
+    description: "A queued or running renewal whose agent cannot take it and has no time of last answer.",
+  },
+  "renewalWaits.next": {
+    defaultMessage: "Start the agent on its host, or give the destination another agent.",
+    description: "What to do about a renewal that waits for an agent.",
+  },
+  "home.attention.renewalWaits": {
+    defaultMessage: "{site}: renewal waits for agent {agent}, which does not answer.",
+    description: "Home line for one site whose renewal cannot proceed.",
+  },
+  "notifications.siteClosed": {
+    defaultMessage: "The site was taken out of service, so this warning is closed. It stays in the history.",
+    description: "Why a warning about a retired identity asks for nothing.",
+  },
+  "notifications.siteClosedBadge": { defaultMessage: "Closed", description: "History status of a warning about a site that was taken out of service." },
   "notifications.recovered": {
     defaultMessage: "Recovered",
     description: "History status of a renewal failure that a later renewal fixed.",

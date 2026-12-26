@@ -59,6 +59,8 @@ type NotificationOutboxRecord struct {
 	// was deployed again afterward, or a wrong-certificate alert whose endpoint was checked and
 	// found right.
 	IncidentEnded bool
+	// SiteClosed is true for a warning about a site that was taken out of service.
+	SiteClosed bool
 }
 
 // NotificationReadReceipt is the payload projected from notification.read.
@@ -113,7 +115,10 @@ func (s *Store) ListNotificationOutboxCasePage(ctx context.Context, tenantID str
 			}
 			out = append(out, r)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return s.markClosedSitesTx(ctx, tx, tenantID, out)
 	})
 	return out, err
 }
@@ -122,7 +127,7 @@ func (s *Store) ListNotificationOutboxCasePage(ctx context.Context, tenantID str
 func (s *Store) GetNotificationOutbox(ctx context.Context, tenantID string, id int64) (NotificationOutboxRecord, error) {
 	var out NotificationOutboxRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		r, err := getNotificationOutboxTx(ctx, tx, tenantID, id)
+		r, err := s.getNotificationOutboxTx(ctx, tx, tenantID, id)
 		if err != nil {
 			return err
 		}
@@ -150,13 +155,19 @@ func (s *Store) ApplyNotificationReadTx(ctx context.Context, tx pgx.Tx, rec Noti
 	return err
 }
 
-func getNotificationOutboxTx(ctx context.Context, tx pgx.Tx, tenantID string, id int64) (NotificationOutboxRecord, error) {
+func (s *Store) getNotificationOutboxTx(ctx context.Context, tx pgx.Tx, tenantID string, id int64) (NotificationOutboxRecord, error) {
 	row := tx.QueryRow(ctx, notificationOutboxSelectSQL(`
 		  WHERE o.tenant_id = $1
 		    AND o.id = $2
 		    AND o.destination LIKE 'notification.%'`),
 		tenantID, id)
-	return scanNotificationOutbox(row)
+	record, err := scanNotificationOutbox(row)
+	if err != nil {
+		return record, err
+	}
+	records := []NotificationOutboxRecord{record}
+	err = s.markClosedSitesTx(ctx, tx, tenantID, records)
+	return records[0], err
 }
 
 type notificationOutboxScanner interface {

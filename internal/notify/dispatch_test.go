@@ -613,3 +613,12 @@ func TestExpiryNoticeNamesUTC(t *testing.T) {
 		t.Fatalf("CA message = %q", got)
 	}
 }
+
+// An owner record's ID tells a reader nothing, so no message shows one in place of a name.
+func TestFormatMessageNeverShowsAnOwnerIDAsTheOwner(t *testing.T) {
+	const id = "3b569a49-1111-2222-3333-444444444444"
+	team := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "portal.test", OwnerID: id})
+	if strings.Contains(team, id) {
+		t.Errorf("message shows the owner ID: %q", team)
+	}
+}

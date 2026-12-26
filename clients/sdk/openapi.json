@@ -11737,6 +11737,14 @@
             "description": "What a reader needs to know in words: nothing found, or what was left out.",
             "type": "string"
           },
+          "owner_records": {
+            "description": "The owner records that the site's identities had, present and former. Only records about those owner records themselves are selected for them.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "rule": {
             "description": "The rule that selects a record.",
             "type": "string"
@@ -18011,6 +18019,9 @@
               "inconsistent"
             ],
             "type": "string"
+          },
+          "renewal_waits": {
+            "$ref": "#/components/schemas/RenewalWait"
           },
           "replaced_at": {
             "description": "When the scan that showed the replacement finished.",
@@ -30718,6 +30729,10 @@
           "enroll_path": {
             "type": "string"
           },
+          "public_origin": {
+            "description": "The address people reach this installation at (server.public_origin). Absent when none is set.",
+            "type": "string"
+          },
           "roles": {
             "items": {
               "enum": [
@@ -33891,6 +33906,13 @@
           "renewals_held": {
             "description": "Sites whose renewal is on hold.",
             "type": "integer"
+          },
+          "renewals_waiting": {
+            "description": "Sites whose renewal is queued or running and waits for an agent that does not answer.",
+            "items": {
+              "$ref": "#/components/schemas/RenewalWait"
+            },
+            "type": "array"
           },
           "revoked_served": {
             "description": "Sites that still serve a revoked certificate that needs replacing.",
@@ -46452,6 +46474,10 @@
             ],
             "type": "string"
           },
+          "site_closed": {
+            "description": "A warning about a site that was taken out of service. Nothing more is asked or sent about it, and it stays in the history.",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "pending",
@@ -58679,6 +58705,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "identity_count": {
+            "description": "How many identities that are neither revoked nor retired are issued and renewed under the rule. Only the list carries it.",
+            "type": "integer"
+          },
           "issuing_ca": {
             "description": "Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it.",
             "type": "string"
@@ -58690,14 +58720,19 @@
             "$ref": "#/components/schemas/CertificateProfileSpec"
           },
           "used_by": {
-            "description": "Where the active version of the rule is used: the deployment default, SCEP challenge policies and ACME external account keys that name it. Only the list carries it.",
+            "description": "Where the active version of the rule is used: the deployment default, SCEP challenge policies, ACME external account keys and identities that name it. At most 10 identities are listed; identity_count counts them all. Identities are left out for a caller without identities:read. Only the list carries it.",
             "items": {
               "properties": {
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
                 "kind": {
                   "enum": [
                     "deployment_default",
                     "scep_challenge_policy",
-                    "acme_external_account_key"
+                    "acme_external_account_key",
+                    "identity"
                   ],
                   "type": "string"
                 },
@@ -60680,6 +60715,40 @@
           "budget_remaining_percent",
           "breached",
           "guidance"
+        ],
+        "type": "object"
+      },
+      "RenewalWait": {
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "detail": {
+            "description": "Who the renewal waits for, why, and what to do.",
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "description": "When the agent stopped answering. Left out for an agent that never answered.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity_id",
+          "name",
+          "agent_id",
+          "agent_name",
+          "detail"
         ],
         "type": "object"
       },

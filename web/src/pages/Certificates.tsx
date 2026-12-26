@@ -48,6 +48,7 @@ import { AcceptProposedOwner } from "@/components/ownership/AcceptProposedOwner"
 import { acceptanceKey } from "@/components/ownership/OwnerResponsibility";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
 import { ClientRenewalNote } from "./certificates/ClientRenewalNote";
+import { renewalWaitText } from "@/components/certs/renewalWaits";
 import { PublicCertificateDownload } from "./certificates/PublicCertificateDownload";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
@@ -92,6 +93,7 @@ import {
   certificateTeamID,
   certificateTeamLabel,
   effectiveOwnershipLabel,
+  replacedCertificate,
   certificateProtocol,
   ownerIsReachable,
   teamFacetOptions,
@@ -1935,6 +1937,14 @@ function CertificateWorkspace() {
                       : t("source.unknown.b764cdc0ea")}
                 </dd>
               </div>
+              {detail.renewal_waits && (
+                <div className="md:col-span-2">
+                  <dt className="font-medium text-muted-foreground">{t("certificateCockpit.automation.waiting")}</dt>
+                  <dd>
+                    {renewalWaitText(t, formatDateTime, detail.renewal_waits)} {t("renewalWaits.next")}
+                  </dd>
+                </div>
+              )}
               {detail.status === "revoked" && (
                 <>
                   <div>
@@ -2020,7 +2030,9 @@ function CertificateWorkspace() {
               </div>
               <CertificatePlaces places={detail.places} />
               <div>
-                <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.effectiveOwnership")}</dt>
+                <dt className="font-medium text-muted-foreground">
+                  {t(replacedCertificate(detail) ? "certificateCockpit.detail.whileInUse" : "certificateCockpit.detail.effectiveOwnership")}
+                </dt>
                 <dd>
                   {(() => {
                     if (!detail.owner_id && detail.proposed_owner_id)
@@ -2052,17 +2064,17 @@ function CertificateWorkspace() {
                         <CertificateLink className="text-primary underline" to={`/owners?owner=${encodeURIComponent(detail.owner_id)}`}>
                           {owner?.name || detail.owner_id}
                         </CertificateLink>
-                        {detail.owner_acceptance && (
+                        {!replacedCertificate(detail) && detail.owner_acceptance && (
                           <span className={detail.owner_acceptance === "accepted" ? "text-xs text-status-success" : "text-xs text-risk-critical"}>
                             {t(acceptanceKey(detail.owner_acceptance))}
                           </span>
                         )}
-                        {canAssignOwner && (
+                        {canAssignOwner && !replacedCertificate(detail) && (
                           <Button type="button" size="sm" variant="outline" className="w-fit" onClick={() => setAssignmentIDs(["certificate/" + detail.id])}>
                             {t("owners.role.reassign")}
                           </Button>
                         )}
-                        {owner ? (
+                        {replacedCertificate(detail) ? null : owner ? (
                           <span className="text-xs text-muted-foreground">
                             {effectiveOwnershipLabel(owner)} ·{" "}
                             {ownerIsReachable(owner) ? t("certificateCockpit.detail.reachable") : t("certificateCockpit.detail.noAlertContact")}
@@ -2075,6 +2087,25 @@ function CertificateWorkspace() {
                   })()}
                 </dd>
               </div>
+              {replacedCertificate(detail) &&
+                (() => {
+                  const ownerID = certificateIdentity(detail, identities)?.owner_id;
+                  if (!ownerID) return null;
+                  return (
+                    <div>
+                      <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.siteOwnerNow")}</dt>
+                      <dd>
+                        {canReadOwners ? (
+                          <CertificateLink className="text-primary underline" to={`/owners?owner=${encodeURIComponent(ownerID)}`}>
+                            {ownerByID.get(ownerID)?.name || t("identities.owner.unavailable")}
+                          </CertificateLink>
+                        ) : (
+                          t("certificateCockpit.owner.unchecked")
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })()}
               <div className="md:col-span-2">
                 <dt className="flex items-center justify-between gap-2 font-medium text-muted-foreground">
                   {translateNow("source.renewal.history.771f739290")}
@@ -2410,7 +2441,11 @@ function certificateColumns(
         return (
           <span className="grid gap-0.5">
             <span>{label}</span>
-            {owner ? <span className="text-xs text-muted-foreground">{effectiveOwnershipLabel(owner)}</span> : null}
+            {owner ? (
+              <span className="text-xs text-muted-foreground">
+                {replacedCertificate(c) ? translateNow("certificateCockpit.detail.whileInUse") : effectiveOwnershipLabel(owner)}
+              </span>
+            ) : null}
           </span>
         );
       },
@@ -2446,7 +2481,11 @@ function certificateColumns(
       header: "Needs attention",
       className: "whitespace-nowrap align-middle",
       cell: (c) =>
-        c.revocation_pending ? (
+        c.renewal_waits ? (
+          <span className="block max-w-[18rem] whitespace-normal text-xs text-risk-critical">
+            {renewalWaitText(translateNow, formatDateTimePolicy, c.renewal_waits)}
+          </span>
+        ) : c.revocation_pending ? (
           <StatusBadge value="pending" label={translateNow("certificates.revocation.authorityPendingLabel")} tone="warning" />
         ) : c.status === "active" && c.expected_ephemeral_expiry ? (
           <span className="text-muted-foreground">{translateNow(meantToEndText(c, "expectedExpiry"))}</span>

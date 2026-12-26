@@ -25,6 +25,7 @@ var (
 	ErrExpiryResponder    = errors.New("only the current designated responder may decide this notice")
 	ErrExpiryState        = errors.New("this delivery is no longer awaiting that decision")
 	ErrExpiryBackup       = errors.New("no eligible backup remains in the attested chain")
+	ErrExpirySiteClosed   = fmt.Errorf("%w: the site was taken out of service, so this warning needs no answer", ErrExpiryState)
 	ErrExpiryBackupAccess = errors.New("handoff refused. The current responder is unchanged. Ask an administrator to check the backup's notification permissions for reading and responding, then try again")
 )
 
@@ -130,6 +131,17 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 		if row.Destination != notify.DestinationExpiryOwner || json.Unmarshal(row.Payload, &a) != nil || a.Response == nil ||
 			a.Kind != notify.KindCertificateExpiry || a.TenantID != tenant || a.Recipient == nil || a.Response.ResponderRef != row.ResponderRef {
 			return ErrExpiryState
+		}
+		if row.SiteClosed {
+			// Nothing is asked of anybody about a closed site, so its timer ends without
+			// passing the request on.
+			if !automatic {
+				return ErrExpirySiteClosed
+			}
+			if row.ExpiryDue != nil {
+				return o.store.CompleteExpiryResponseTx(ctx, tx, tenant, id)
+			}
+			return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
 		}
 		if !automatic {
 			if row.ResponderRef != actor || row.ExpiryTransferred {

@@ -84,6 +84,13 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 		if automatic && (prior == nil || prior.State != "resolved") {
 			return nil
 		}
+		if row.SiteClosed {
+			// A closed site serves nothing that could reopen the case.
+			if !automatic {
+				return ErrExpirySiteClosed
+			}
+			return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
+		}
 		if !automatic && (row.ResponderRef != actor || row.ExpiryTransferred) {
 			return ErrExpiryResponder
 		}

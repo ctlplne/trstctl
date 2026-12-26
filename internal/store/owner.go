@@ -292,6 +292,18 @@ func (s *Store) ListOwnersPage(ctx context.Context, tenantID, afterID string, li
 	return out, err
 }
 
+// OwnerNames returns the names of the given owner records. One that no longer exists is missing.
+func (s *Store) OwnerNames(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
+	names := make(map[string]string, len(ids))
+	err := s.tenantQuery(ctx, tenantID, `SELECT id::text, name FROM owners WHERE tenant_id = $1 AND id::text = ANY($2::text[])`,
+		[]any{tenantID, ids}, func(rows pgx.Rows) error {
+			var id, name string
+			_, err := pgx.ForEachRow(rows, []any{&id, &name}, func() error { names[id] = name; return nil })
+			return err
+		})
+	return names, err
+}
+
 // ListOwnersByNames resolves only the owner names present in one bounded CMDB
 // page. The old reconcile loaded the first 500 owner UUIDs, so a matching owner
 // at UUID position 501 was permanently invisible no matter how many CMDB pages

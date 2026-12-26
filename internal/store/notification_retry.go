@@ -23,6 +23,9 @@ const NotificationNoChannelExpired = "notification_no_channel_expired"
 
 var ErrExpiryReopeningInactive = errors.New("this expiry reminder is no longer current. Review the latest certificate decision")
 
+// ErrNotificationSiteClosed refuses to send a warning about a site that was taken out of service.
+var ErrNotificationSiteClosed = errors.New("the site was taken out of service, so this warning is not sent")
+
 func InactiveExpiryReminder(destination, key, reason string) bool {
 	return reason == ExpiryReopeningInactive && (destination == "notification.expiry_owner" && strings.HasPrefix(key, "expiry-reopened-owner:") ||
 		destination == "notification.expiry" && strings.HasPrefix(key, "expiry-reopened:"))
@@ -68,7 +71,7 @@ func NotificationFailureClass(raw string) string {
 	switch raw {
 	case "notification_receiver_not_configured", NotificationNoChannelExpired, "notification_destination_blocked",
 		"notification_expiry_contact_changed", "notification_test_destination_changed",
-		"notification_receipt_binding_conflict", "notification_approval_inactive", "external_delivery_timeout",
+		"notification_receipt_binding_conflict", "notification_approval_inactive", "external_delivery_timeout", ClosedSiteNotification,
 		"external_delivery_canceled", "delivery_deferred",
 		NotificationMailUnreachable, NotificationMailNameNotFound, NotificationMailTLSRefused,
 		NotificationMailSignInRefused, NotificationMailRecipientRefused, NotificationMailRefused,
@@ -107,6 +110,9 @@ func (s *Store) lockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant s
 	if InactiveExpiryReminder(destination, key, reason) {
 		return r, false, ErrExpiryReopeningInactive
 	}
+	if reason == ClosedSiteNotification {
+		return r, false, ErrNotificationSiteClosed
+	}
 	if destination == "notification.test" && reason == "notification_test_destination_changed" {
 		return r, false, ErrNotificationTestChanged
 	}
@@ -144,7 +150,7 @@ func (s *Store) ApplyNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant,
 		return fmt.Errorf("store: invalid notification retry")
 	}
 	current, eligible, err := s.LockNotificationRetryTx(ctx, tx, tenant, id)
-	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrNotificationNotDead) || errors.Is(err, ErrExpiryReopeningInactive) || errors.Is(err, ErrNotificationTestChanged) || errors.Is(err, ErrNotificationAlreadyProcessing) {
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrNotificationNotDead) || errors.Is(err, ErrExpiryReopeningInactive) || errors.Is(err, ErrNotificationSiteClosed) || errors.Is(err, ErrNotificationTestChanged) || errors.Is(err, ErrNotificationAlreadyProcessing) {
 		return nil
 	}
 	if err != nil {

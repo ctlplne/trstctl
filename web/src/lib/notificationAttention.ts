@@ -34,6 +34,7 @@ export function inactiveExpiryReminder(notification: Notification): boolean {
 
 export function stoppedNotice(notification: Notification) {
   if (inactiveExpiryReminder(notification)) return "notifications.failure.inactiveReminder";
+  if (notification.last_error === "notification_site_closed") return "notifications.siteClosed";
   if (
     notification.kind === "approval.requested" &&
     notification.destination === "notification.approval" &&
@@ -110,6 +111,7 @@ export function mailFailureKey(reason: Notification["last_error"]): MessageKey |
 }
 
 export function deliveryFailureKey(reason: Notification["last_error"]) {
+  if (reason === "notification_site_closed") return "notifications.siteClosed";
   if (reason === "notification_approval_inactive") return "notifications.approval.inactive";
   if (reason === "notification_expiry_reopening_inactive") return "notifications.failure.inactiveReminder";
   if (reason === "notification_test_destination_changed") return "notifications.failure.changed";
@@ -161,6 +163,8 @@ export function withExpiryOwner(notice: Notification, page: Notification[]): Not
 function needsAttention(notification: Notification): boolean {
   // Keep canceled mail in History. It must never outrank the current warning.
   if (stoppedNotice(notification)) return false;
+  // Nothing is left to do about a site that was taken out of service.
+  if (notification.site_closed) return false;
   // A warning about a certificate that a newer one has replaced is settled.
   if (notification.certificate_renewed) return false;
   // A failed renewal that was retried and verified has ended. It stays in the history.

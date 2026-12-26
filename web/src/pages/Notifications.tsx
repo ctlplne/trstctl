@@ -980,7 +980,8 @@ export function Notifications() {
                 </Button>
               </ErrorState>
             ) : null}
-            {detail.response ? (
+            {detail.site_closed ? <p className="text-sm">{t("notifications.siteClosed")}</p> : null}
+            {detail.response && !detail.site_closed ? (
               <ExpiryResponsePanel
                 key={detail.id}
                 notification={detail}
@@ -2049,6 +2050,8 @@ function NotificationsTable({
       cell: (notification) =>
         stoppedNotice(notification) ? (
           <StatusBadge value="stopped" label={t("notifications.failure.stopped")} tone="neutral" />
+        ) : notification.site_closed ? (
+          <StatusBadge value="closed" label={t("notifications.siteClosedBadge")} tone="neutral" />
         ) : notification.recovered ? (
           <StatusBadge value="recovered" label={t("notifications.recovered")} tone="success" />
         ) : notification.waiting_for_channel ? (
@@ -2154,7 +2157,7 @@ function NotificationFailureHelp({ alert }: { alert: Notification }) {
 }
 
 function EscalationSummary({ notification }: { notification: Notification }) {
-  const owner = notification.owner_email || notification.owner_name || notification.owner_id;
+  const owner = notification.owner_email || notification.owner_name;
   const approvers = (notification.escalation_recipients ?? [])
     .filter((recipient) => recipient.kind === "approver")
     .map(recipientLabel)

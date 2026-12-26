@@ -216,6 +216,21 @@ const (
 	defaultAgentPresenceHeartbeatInterval = 30 * time.Second
 )
 
+// agentAbsentSince is when an agent that stopped answering was last there, or nil for an agent
+// that is online or that was never there.
+func agentAbsentSince(a store.Agent, now time.Time, heartbeatInterval time.Duration) *time.Time {
+	presence := agentPresenceFor(a, now, heartbeatInterval)
+	if presence.OfflineSince == nil {
+		return nil
+	}
+	since, err := time.Parse(time.RFC3339Nano, *presence.OfflineSince)
+	if err != nil {
+		return nil
+	}
+	since = since.UTC()
+	return &since
+}
+
 // AgentAbsence says why an agent does not take its work now, by the rule of the agent list. It
 // is empty for an agent that is online.
 func AgentAbsence(a store.Agent, now time.Time, heartbeatInterval time.Duration) string {

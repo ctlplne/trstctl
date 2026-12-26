@@ -44,6 +44,9 @@ var rungBands = map[Rung]band{
 // file is a smaller risk than the same certificate answering connections.
 const unservedDrop = 30
 
+// closedSiteScore ranks the leftover file of a closed site below everything that needs work.
+const closedSiteScore = 5
+
 // Facts are what the ladder reads about a credential beyond its six-factor score.
 type Facts struct {
 	// Places lists every place the credential was seen, endpoints first. Served lists
@@ -71,6 +74,9 @@ type Facts struct {
 	// Locked holds for a key file that needs its passphrase: whoever reads the file does
 	// not hold the key yet.
 	Locked bool
+	// ClosedSite holds for a certificate file that is left on a host after its site was taken
+	// out of service. Nothing uses it, so what is left is to delete it.
+	ClosedSite bool
 }
 
 func (f Facts) servedAt() string {
@@ -116,6 +122,9 @@ func classify(in ladderInput) ladderResult {
 	// the same host reaches many credentials, and must not lift each of them to the top.
 	weak := in.facts.Weak
 	weakAround := max(in.weakContext, in.facts.WeakContext)
+	if in.facts.ClosedSite {
+		return ladderResult{rung: RungNone, score: closedSiteScore, reason: "The site was taken out of service. The file can be deleted"}
+	}
 	switch {
 	case hasExpiry && untilExpiry <= 0:
 		rung, x = RungExpired, 1+float64(-untilExpiry/(24*time.Hour))/45

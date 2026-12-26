@@ -111,3 +111,45 @@ func TestAboutStatesALargeSetByCountAndDigest(t *testing.T) {
 		t.Fatalf("statement = %+v, want count and digest without the list", about)
 	}
 }
+
+// A selection about a site also takes the records about the owner records that its identities
+// had, so that who was asked and who answered is in it, and nothing else of those owners.
+func TestAboutFollowsTheOwnerRecordsOfASite(t *testing.T) {
+	ctx := t.Context()
+	log := openLog(t)
+	for _, event := range [][2]string{
+		{"identity.created", `{"id":"ident-one","name":"site01.web.test","owner_id":"owner-former"}`},
+		{"owner.created", `{"id":"owner-former","name":"Former"}`},
+		{"ownership.role_answered", `{"owner_id":"owner-former","answer":"accepted"}`},
+		{"ownership.assigned", `{"owner_id":"owner-present","inventory_ids":["identity/ident-one"]}`},
+		{"ownership.role_asked", `{"owner_id":"owner-present","role":"owner"}`},
+		{"ownership.assigned", `{"owner_id":"owner-present","inventory_ids":["identity/ident-two"]}`},
+		{"certificate.recorded", `{"id":"cert-two","owner_id":"owner-present"}`},
+		{"ownership.role_asked", `{"owner_id":"owner-other","role":"owner"}`},
+	} {
+		if _, err := log.Append(ctx, events.Event{Type: event[0], TenantID: tenantA, Data: []byte(event[1])}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := newService(t, log)
+	about := audit.NewAbout("site01.web.test", "name", "site01.web.test", []string{"ident-one"}, nil)
+	owners, err := svc.OwnersNamed(ctx, tenantA, about)
+	if err != nil {
+		t.Fatal(err)
+	}
+	about.FollowOwners(owners)
+	if fmt.Sprint(about.OwnerRecords) != "[owner-former owner-present]" {
+		t.Fatalf("statement = %+v, want both owner records named", about)
+	}
+	got, err := svc.Search(ctx, audit.Query{TenantID: tenantA, About: about})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sequences []uint64
+	for _, r := range got {
+		sequences = append(sequences, r.Sequence)
+	}
+	if fmt.Sprint(sequences) != "[1 2 3 4 5]" {
+		t.Fatalf("selected %v, want the site's records and those about its owner records only", sequences)
+	}
+}

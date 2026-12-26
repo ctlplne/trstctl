@@ -154,7 +154,7 @@ func (s *Store) LockExpiryNoticeTx(ctx context.Context, tx pgx.Tx, tenant string
 	if err := tx.QueryRow(ctx, `SELECT id FROM outbox WHERE tenant_id=$1 AND id=$2 AND destination LIKE 'notification.%' FOR UPDATE`, tenant, id).Scan(&locked); err != nil {
 		return NotificationOutboxRecord{}, err
 	}
-	return getNotificationOutboxTx(ctx, tx, tenant, locked)
+	return s.getNotificationOutboxTx(ctx, tx, tenant, locked)
 }
 
 const acceptedResponderChanged = `(m.status='offboarded' OR m.last_event_sequence>d.last_event_sequence OR EXISTS (
@@ -282,21 +282,33 @@ func (s *Store) NextExpiryReply(ctx context.Context, tenantID, responderRef stri
 	}
 	var result *NotificationOutboxRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		row, err := scanNotificationOutbox(tx.QueryRow(ctx, notificationOutboxSelectSQL(`
+		rows, err := tx.Query(ctx, notificationOutboxSelectSQL(`
 			WHERE o.tenant_id = $1 AND o.expiry_responder_ref = $2
 			  AND o.destination = 'notification.expiry_owner'
 			  AND o.status = 'delivered' AND o.delivered_at IS NOT NULL
 			  AND o.expiry_due_at > now() AND decision.notice_key IS NULL
 			  AND responder.status = 'active' AND NOT `+expiryTransferredSQL+`
 			ORDER BY o.expiry_due_at, o.id
-			LIMIT 1`), tenantID, responderRef))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
+			LIMIT 20`), tenantID, responderRef)
 		if err != nil {
 			return err
 		}
-		result = &row
+		waiting, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (NotificationOutboxRecord, error) {
+			return scanNotificationOutbox(row)
+		})
+		if err != nil {
+			return err
+		}
+		if err := s.markClosedSitesTx(ctx, tx, tenantID, waiting); err != nil {
+			return err
+		}
+		// A request about a closed site waits for no answer.
+		for i := range waiting {
+			if !waiting[i].SiteClosed {
+				result = &waiting[i]
+				break
+			}
+		}
 		return nil
 	})
 	return result, err

@@ -3,7 +3,9 @@
 package audit
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,7 +18,9 @@ import (
 const MaxListedAboutIdentifiers = 100
 
 // AboutRule is the rule a reader applies to check an "about" selection.
-const AboutRule = "A record is selected when its type, data or actor text contains, ignoring case, the name or one of the identifiers."
+const AboutRule = "A record is selected when its type, data or actor text contains, ignoring case, the name or one of the identifiers. " +
+	"A record about one of the listed owner records itself (created, changed, deleted, confirmed, asked to be confirmed, " +
+	"or a person asked to answer or answering) is selected too."
 
 // About states a selection of the records about one thing: what was asked and
 // the identifiers it was resolved to. The signed bundle carries it, so a reader
@@ -42,8 +46,67 @@ type About struct {
 	// Note says in words what a reader needs to know: that nothing is known by
 	// the asked text, or what was left out.
 	Note string `json:"note,omitempty"`
+	// OwnerRecords are the owner records that the site's identities had, present and former.
+	// Only records about those owner records themselves are selected for them.
+	OwnerRecords []string `json:"owner_records,omitempty"`
 
 	terms []string
+}
+
+// ownerRecordTypes are the records about an owner record itself. A record that moves other
+// certificates or sites of the same owner is not among them.
+var ownerRecordTypes = map[string]bool{
+	"owner.created": true, "owner.updated": true, "owner.deleted": true, "owner.ownership_attested": true,
+	"owner.reattestation.requested": true, "ownership.role_asked": true, "ownership.role_answered": true,
+}
+
+// ownerNamingTypes are the records that say which owner record a site's identity or certificate had.
+var ownerNamingTypes = map[string]bool{"identity.created": true, "ownership.assigned": true, "certificate.recorded": true}
+
+// FollowOwners adds the owner records whose own records the selection takes too.
+func (a *About) FollowOwners(owners []string) {
+	if !a.Found() || len(owners) == 0 {
+		return
+	}
+	set := make(map[string]struct{}, len(owners))
+	for _, id := range owners {
+		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	a.OwnerRecords = make([]string, 0, len(set))
+	for id := range set {
+		a.OwnerRecords = append(a.OwnerRecords, id)
+	}
+	sort.Strings(a.OwnerRecords)
+}
+
+// ownerNamed is the owner record that a record's data names: "owner_id", or the "id" of the
+// owner record that the data is.
+func ownerNamed(typ string, data []byte) string {
+	var named struct {
+		OwnerID string `json:"owner_id"`
+		ID      string `json:"id"`
+	}
+	if json.Unmarshal(data, &named) != nil {
+		return ""
+	}
+	if named.OwnerID == "" && strings.HasPrefix(typ, "owner.") {
+		return strings.ToLower(named.ID)
+	}
+	return strings.ToLower(named.OwnerID)
+}
+
+// selects reports whether the selection takes the record.
+func (a *About) selects(typ string, data []byte, text mentionText) bool {
+	if a.mentionedIn(text) {
+		return true
+	}
+	if len(a.OwnerRecords) == 0 || !ownerRecordTypes[typ] {
+		return false
+	}
+	_, followed := slices.BinarySearch(a.OwnerRecords, ownerNamed(typ, data))
+	return followed
 }
 
 // NewAbout builds the statement for a selection and the terms the records are
@@ -97,6 +160,9 @@ func (a *About) mentionedIn(text mentionText) bool {
 func (a *About) Check() error {
 	if a == nil {
 		return nil
+	}
+	if !sort.StringsAreSorted(a.OwnerRecords) {
+		return errors.New("audit: bundle selection lists its owner records out of order")
 	}
 	if a.Identifiers == nil {
 		return nil

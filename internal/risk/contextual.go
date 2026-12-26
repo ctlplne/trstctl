@@ -99,6 +99,11 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 		if err != nil {
 			return nil, nil, err
 		}
+		// A closed site's certificate can stay active until its revocation is published.
+		closed, err := st.ClosedSiteFingerprints(ctx, tenantID, certificateFingerprints(page))
+		if err != nil {
+			return nil, nil, err
+		}
 		for _, c := range page {
 			if err := ctx.Err(); err != nil {
 				return nil, nil, err
@@ -108,6 +113,7 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 			}
 			base := scoreCertificate(g, c, now, use.ownCA(c))
 			certificates = append(certificates, base)
+			base.Facts.ClosedSite = closed[strings.ToLower(c.Fingerprint)]
 			base.Facts.OnlyFiles = !managedIssuanceSource(c.Source) && !use.ownCA(c)
 			base.Facts.Renewing = use.renewing[strings.ToLower(c.Fingerprint)]
 			if c.DeploymentLocation != "" {
@@ -224,6 +230,10 @@ func contextualDiscoveryRows(
 		if err != nil {
 			return nil, err
 		}
+		closed, err := st.ClosedSiteFingerprints(ctx, tenantID, findingFingerprints(page))
+		if err != nil {
+			return nil, err
+		}
 		for _, finding := range page {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -253,6 +263,8 @@ func contextualDiscoveryRows(
 				continue
 			}
 			base := scoreDiscoveryFinding(g, finding, now, assigned)
+			// A file of a closed site is a chore. One that an endpoint still answers with is not.
+			base.Facts.ClosedSite = closed[fingerprint] && !servedByEndpoint(finding)
 			if assigned {
 				base.EvidenceRefs = append(base.EvidenceRefs, "ownership.assignment:"+assignment.SourceEventID)
 			}
@@ -292,12 +304,13 @@ func (r *rankedRow) addPlace(finding store.DiscoveryFinding, now time.Time) {
 		// endpoint answers with it.
 		if servedByEndpoint(finding) && !slices.Contains(r.base.Facts.Served, place) {
 			r.base.Facts.Served = append(r.base.Facts.Served, place)
-			r.base.Facts.OnlyFiles = false
+			r.base.Facts.OnlyFiles, r.base.Facts.ClosedSite = false, false
 			r.priority = contextualPriority(r.base, r.impact, now)
 		}
 		return
 	}
 	if servedByEndpoint(finding) {
+		r.base.Facts.ClosedSite = false
 		r.base.Facts.Places = append([]string{place}, r.base.Facts.Places...)
 		r.base.Facts.Served = append(r.base.Facts.Served, place)
 		r.base.Facts.OnlyFiles = false
@@ -344,6 +357,27 @@ func certificateFinding(finding store.DiscoveryFinding) bool {
 // connection with.
 func servedByEndpoint(finding store.DiscoveryFinding) bool {
 	return strings.HasPrefix(finding.Provenance, "network-relay:") || strings.HasPrefix(finding.Provenance, "network:")
+}
+
+func certificateFingerprints(page []store.Certificate) []string {
+	fingerprints := make([]string, 0, len(page))
+	for _, c := range page {
+		if c.Fingerprint != "" {
+			fingerprints = append(fingerprints, strings.ToLower(c.Fingerprint))
+		}
+	}
+	return fingerprints
+}
+
+// findingFingerprints names the certificates that a page of findings shows.
+func findingFingerprints(page []store.DiscoveryFinding) []string {
+	var fingerprints []string
+	for _, finding := range page {
+		if certificateFinding(finding) && finding.Fingerprint != "" {
+			fingerprints = append(fingerprints, strings.ToLower(finding.Fingerprint))
+		}
+	}
+	return fingerprints
 }
 
 func findingIDs(page []store.DiscoveryFinding) []string {
@@ -590,10 +624,17 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 		KeyFindings:            base.KeyFindings,
 		PriorityReasons:        reasons,
 		EvidenceRefs:           evidenceRefs,
-		RecommendedAction:      contextualAction(score, totalBlast, weakCrypto, base.OwnerActive, len(base.KeyFindings) > 0),
+		RecommendedAction:      recommendedAction(base, score, totalBlast, weakCrypto),
 		Reason:                 result.reason,
 		Places:                 places,
 	}
+}
+
+func recommendedAction(base CredentialRisk, score float64, blastRadius, weakCrypto int) string {
+	if base.Facts.ClosedSite {
+		return "Delete the certificate and key files of the closed site from the host."
+	}
+	return contextualAction(score, blastRadius, weakCrypto, base.OwnerActive, len(base.KeyFindings) > 0)
 }
 
 // ladderFacts is the credential's facts with its key verdict worded for the ladder.

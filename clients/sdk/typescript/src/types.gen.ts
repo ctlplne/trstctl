@@ -16805,6 +16805,8 @@ export interface components {
             name?: string;
             /** @description What a reader needs to know in words: nothing found, or what was left out. */
             note?: string;
+            /** @description The owner records that the site's identities had, present and former. Only records about those owner records themselves are selected for them. */
+            owner_records?: string[];
             /** @description The rule that selects a record. */
             rule: string;
         };
@@ -18651,6 +18653,7 @@ export interface components {
              * @enum {string}
              */
             public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
+            renewal_waits?: components["schemas"]["RenewalWait"];
             /**
              * Format: date-time
              * @description When the scan that showed the replacement finished.
@@ -22295,6 +22298,8 @@ export interface components {
             agent_server: string;
             agent_server_name: string;
             enroll_path?: string;
+            /** @description The address people reach this installation at (server.public_origin). Absent when none is set. */
+            public_origin?: string;
             roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
             token: string;
         };
@@ -23111,6 +23116,8 @@ export interface components {
             renewals_failed?: number;
             /** @description Sites whose renewal is on hold. */
             renewals_held?: number;
+            /** @description Sites whose renewal is queued or running and waits for an agent that does not answer. */
+            renewals_waiting?: components["schemas"]["RenewalWait"][];
             /** @description Sites that still serve a revoked certificate that needs replacing. */
             revoked_served?: number;
             /** @description Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules. */
@@ -26724,6 +26731,8 @@ export interface components {
             serial?: string;
             /** @enum {string} */
             severity?: "low" | "informational" | "warning" | "critical";
+            /** @description A warning about a site that was taken out of service. Nothing more is asked or sent about it, and it stays in the history. */
+            site_closed?: boolean;
             /** @enum {string} */
             status: "pending" | "sent" | "dead" | "read";
             subject?: string;
@@ -30098,14 +30107,18 @@ export interface components {
             ends_at?: string;
             /** Format: uuid */
             id: string;
+            /** @description How many identities that are neither revoked nor retired are issued and renewed under the rule. Only the list carries it. */
+            identity_count?: number;
             /** @description Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it. */
             issuing_ca?: string;
             name: string;
             spec?: components["schemas"]["CertificateProfileSpec"];
-            /** @description Where the active version of the rule is used: the deployment default, SCEP challenge policies and ACME external account keys that name it. Only the list carries it. */
+            /** @description Where the active version of the rule is used: the deployment default, SCEP challenge policies, ACME external account keys and identities that name it. At most 10 identities are listed; identity_count counts them all. Identities are left out for a caller without identities:read. Only the list carries it. */
             used_by?: {
+                /** Format: uuid */
+                id?: string;
                 /** @enum {string} */
-                kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key";
+                kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key" | "identity";
                 name?: string;
             }[];
             version: number;
@@ -30626,6 +30639,20 @@ export interface components {
             target_percent: number;
             total: number;
             window_days: number;
+        };
+        RenewalWait: {
+            agent_id: string;
+            agent_name: string;
+            /** @description Who the renewal waits for, why, and what to do. */
+            detail: string;
+            /** Format: uuid */
+            identity_id: string;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the agent stopped answering. Left out for an agent that never answered.
+             */
+            since?: string;
         };
         ReportSigningKey: {
             /** Format: byte */

@@ -49,6 +49,8 @@ type AuditAbout struct {
 	IdentityIDs  []string
 	Certificates []AuditAboutCertificate
 	TargetIDs    []string
+	// OwnerIDs are the owner records that the identities and certificates have now.
+	OwnerIDs []string
 	// The *Cut fields say that more objects than the limit exist; only the
 	// newest ones are listed above.
 	IdentitiesCut, CertificatesCut, TargetsCut bool
@@ -155,6 +157,11 @@ func resolveAuditAbout(ctx context.Context, tx pgx.Tx, tenantID, about string) (
 		identities, out.IdentitiesCut = identities[:AuditAboutMaxIdentities], true
 	}
 	out.IdentityIDs, out.Certificates = identities, certs
+	owners, err := auditAboutOwners(ctx, tx, tenantID, identities, certs)
+	if err != nil {
+		return out, err
+	}
+	out.OwnerIDs = owners
 	if withTarget && len(identities) > 0 {
 		if out.TargetIDs, err = auditAboutTargets(ctx, tx, tenantID, identities); err != nil {
 			return out, err
@@ -248,6 +255,20 @@ func auditAboutIdentitiesOfCertificates(ctx context.Context, tx pgx.Tx, tenantID
 		out = mergeStrings(out, bound[id])
 	}
 	return out, nil
+}
+
+func auditAboutOwners(ctx context.Context, tx pgx.Tx, tenantID string, identityIDs []string, certs []AuditAboutCertificate) ([]string, error) {
+	ids := make([]string, 0, len(certs))
+	for _, c := range certs {
+		ids = append(ids, c.ID)
+	}
+	rows, err := tx.Query(ctx, `SELECT owner_id::text FROM identities WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND owner_id IS NOT NULL
+		 UNION SELECT owner_id::text FROM certificates WHERE tenant_id = $1 AND id = ANY($3::uuid[]) AND owner_id IS NOT NULL
+		 ORDER BY 1`, tenantID, identityIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func auditAboutTargets(ctx context.Context, tx pgx.Tx, tenantID string, identityIDs []string) ([]string, error) {

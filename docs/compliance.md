@@ -90,6 +90,12 @@ to its identity, and an identity's ID to its certificates and targets. The revoc
 a certificate, which names only the certificate ID, and the start of a renewal, which
 names only the identity ID, are in the file.
 
+The people who were responsible are named in records about the owner record, not about the
+site. The export therefore also takes the records about each owner record that the site's
+identities had, now or before: created, changed, asked to be confirmed, and who was asked to
+accept responsibility and what they answered. It takes nothing else of those owners, and the
+bundle lists the owner records it followed (`owner_records`).
+
 The signed bundle states the selection: what was asked, what it turned out to be, the
 rule, and the identifiers (up to 100; a larger set is stated by its count and a SHA-256
 digest). `trstctl-cli audit verify` prints it from the verified bundle, so a reader can

@@ -153,6 +153,8 @@ type certificateResponse struct {
 	// DERRecovery is how those bytes were recovered for a row that recorded
 	// none (detail reads only).
 	DERRecovery *CertificateDERRecoveryRecord `json:"der_recovery,omitempty"`
+	// RenewalWaits is set while a renewal of this certificate waits for an agent that does not answer.
+	RenewalWaits *renewalWait `json:"renewal_waits,omitempty"`
 }
 
 // certificateDeployment is one destination that trstctl put a certificate on.
@@ -682,7 +684,7 @@ func (a *API) addCertificateFacts(ctx context.Context, tenantID string, certs []
 			item.NeedsAction = &needsAction
 		}
 	}
-	return nil
+	return a.addRenewalWaits(ctx, tenantID, certs, items, at)
 }
 
 func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, tenantID string, c store.Certificate, includePublicChain bool) {

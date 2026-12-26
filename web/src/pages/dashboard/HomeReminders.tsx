@@ -159,6 +159,15 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
     if ((data.renewals_held ?? 0) > 0)
       rows.push({ key: "held", to: "/identities?attention=held", text: t("home.attention.held", { count: data.renewals_held ?? 0 }) });
   }
+  if (lines.includes("renewals")) {
+    for (const wait of (data.renewals_waiting ?? []).slice(0, 3)) {
+      rows.push({
+        key: "waits-" + wait.identity_id,
+        to: `/identities?identity=${encodeURIComponent(wait.identity_id)}`,
+        text: t("home.attention.renewalWaits", { site: wait.name, agent: wait.agent_name }),
+      });
+    }
+  }
   if (lines.includes("revoked") && (data.revoked_served ?? 0) > 0) {
     rows.push({ key: "revoked", to: "/identities?attention=revoked", text: t("home.attention.revoked", { count: data.revoked_served ?? 0 }) });
   }

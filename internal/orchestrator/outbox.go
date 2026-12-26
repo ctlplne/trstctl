@@ -183,6 +183,7 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
 		(c.msg.Destination == notify.DestinationApproval && reason == notify.ApprovalInactive) ||
 		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed") ||
+		reason == store.ClosedSiteNotification ||
 		(strings.HasPrefix(c.msg.Destination, "notification.") && reason == store.NotificationNoChannelExpired)
 }
 
@@ -1772,7 +1773,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 		case "external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed", "external_ca_protocol_failed",
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
-			"external_ca_dns01_unconfigured", "external_delivery_timeout", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive,
+			"external_ca_dns01_unconfigured", "external_delivery_timeout", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive, store.ClosedSiteNotification,
 			"postgres_session_termination_denied",
 			store.NotificationMailUnreachable, store.NotificationMailNameNotFound, store.NotificationMailTLSRefused,
 			store.NotificationMailSignInRefused, store.NotificationMailRecipientRefused, store.NotificationMailRefused,

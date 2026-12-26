@@ -361,6 +361,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   sites whose rule ends before their next renewal.
 - Lists of identities that share a name say where each one is installed, and a certificate rule
   counts and links the identities issued under it.
+- The certificate list, its details, the lifecycle cockpit and Home say which agent a renewal
+  waits for, since when it has not answered, and what to do.
 
 ### Certificate authorities
 
@@ -971,6 +973,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   for which the address means another machine, and warned about healthy servers as unreachable.
   Agents of 0.7.5 and earlier do not know this work and are not asked.
 - A warning about an endpoint names the destination next to its address.
+- Closing a site ends its warnings. Requests that wait for an answer are passed on to nobody,
+  warnings that are still queued are not sent, and the alerts read **Closed**. A certificate that
+  a scan still reads at an address keeps its warnings.
+- Alerts, mails and chat messages name the owner instead of showing the ID of the owner record. A
+  certificate that a host renewed and a scan found again has the owner of its site, and a replaced
+  certificate says who was responsible while it was in use.
 
 ### Approvals and access control
 
@@ -1394,6 +1402,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The assurance report names the certificates replaced in the period: where, from which CA and key to
   which, and when. It said "renewed: 0" after sites had moved to another CA.
 - A key file that needs its passphrase ranks below a plain one, and the page says why.
+- An audit export about a site also holds who was asked to take responsibility for it and what
+  they answered, for its present and its former owners.
 
 ### Assistant interface (MCP)
 

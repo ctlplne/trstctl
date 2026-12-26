@@ -1967,6 +1967,7 @@ export interface AuditAbout {
   matched: string;
   name?: string;
   note?: string;
+  owner_records?: string[];
   rule: string;
 }
 
@@ -3449,6 +3450,7 @@ export interface Certificate {
   profile_name?: string;
   proposed_owner_id?: string;
   public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
+  renewal_waits?: RenewalWait;
   replaced_at?: string;
   replaced_at_address?: string;
   replaced_by_id?: string;
@@ -5829,6 +5831,7 @@ export interface EnrollmentToken {
   agent_server: string;
   agent_server_name: string;
   enroll_path?: string;
+  public_origin?: string;
   roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
   token: string;
 }
@@ -6513,6 +6516,7 @@ export interface HomeAttention {
   ownership_lapse_stops_renewal: boolean;
   renewals_failed?: number;
   renewals_held?: number;
+  renewals_waiting?: RenewalWait[];
   revoked_served?: number;
   rules_ending?: { ends_at: string; identities: number; name: string }[];
 }
@@ -9155,6 +9159,7 @@ export interface Notification {
   routing_policy_id?: string;
   serial?: string;
   severity?: "low" | "informational" | "warning" | "critical";
+  site_closed?: boolean;
   status: "pending" | "sent" | "dead" | "read";
   subject?: string;
   tenant_id: string;
@@ -11749,10 +11754,11 @@ export interface Profile {
   ended?: boolean;
   ends_at?: string;
   id: string;
+  identity_count?: number;
   issuing_ca?: string;
   name: string;
   spec?: CertificateProfileSpec;
-  used_by?: ({ kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key"; name?: string })[];
+  used_by?: ({ id?: string; kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key" | "identity"; name?: string })[];
   version: number;
   warnings?: string[];
 }
@@ -12097,6 +12103,15 @@ export interface RenewalSLO {
   target_percent: number;
   total: number;
   window_days: number;
+}
+
+export interface RenewalWait {
+  agent_id: string;
+  agent_name: string;
+  detail: string;
+  identity_id: string;
+  name: string;
+  since?: string;
 }
 
 export interface ReportSigningKey {

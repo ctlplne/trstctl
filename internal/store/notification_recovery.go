@@ -154,5 +154,5 @@ func (s *Store) ReopenedExpiryNoticeTx(ctx context.Context, tx pgx.Tx, tenant, c
  AND o.status='delivered' AND o.expiry_responder_ref=d.actor_ref FOR SHARE OF o,d`, tenant, certificate, version).Scan(&id); err != nil {
 		return NotificationOutboxRecord{}, err
 	}
-	return getNotificationOutboxTx(ctx, tx, tenant, id)
+	return s.getNotificationOutboxTx(ctx, tx, tenant, id)
 }

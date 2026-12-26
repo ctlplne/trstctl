@@ -2323,8 +2323,14 @@ func componentSchemas() map[string]*Schema {
 	kubernetesCertificateProvenance.Description = "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID, or to a trstctl Certificate. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint."
 	inventoryStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "expired", "not_yet_valid", "not_found", "trust_anchor"}, Description: "Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment."}
 	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "not_found", "trust_anchor"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
+	renewalWaitSchema := object(map[string]*Schema{
+		"identity_id": uuid(), "name": str(), "agent_id": str(), "agent_name": str(),
+		"since":  {Type: "string", Format: "date-time", Description: "When the agent stopped answering. Left out for an agent that never answered."},
+		"detail": {Type: "string", Description: "Who the renewal waits for, why, and what to do."},
+	}, "identity_id", "name", "agent_id", "agent_name", "detail")
 	certificate := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "owner_id": uuid(), "subject": str(),
+		"renewal_waits":         ref("RenewalWait"),
 		"owner_acceptance":      {Type: "string", Enum: []string{"accepted", "not_answered", "declined", "offboarded", "not_asked"}, Description: "Whether the person responsible in the owner record accepted. Read the owner's responsibility for the reason."},
 		"identity_ids":          {Type: "array", Items: uuid(), Description: "Managing identities proved by retained issuance or successful delivery evidence. Returned by certificate inventory list/detail reads. Absent means no resolved binding; multiple values require explicit selection. Never inferred from a name or owner."},
 		"kubernetes_provenance": {Type: "array", Items: ref("KubernetesCertificateProvenance"), Description: "Exact authenticated cert-manager request/Certificate UID observations for this issued fingerprint; absent when unobserved. Not deployment verification."},
@@ -4416,6 +4422,7 @@ func componentSchemas() map[string]*Schema {
 		"failure_target":  {Type: "string", Description: "The host and port the installation is set to use for that channel. Never an address with a path, a token or an answer body."},
 		"failure_detail":  {Type: "string", Description: "The short code the receiver answered with, such as SMTP 550 or HTTP 503."},
 		"created_at":      timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),
+		"site_closed":         {Type: "boolean", Description: "A warning about a site that was taken out of service. Nothing more is asked or sent about it, and it stays in the history."},
 		"certificate_renewed": {Type: "boolean", Description: "An expiry notice whose certificate a newer certificate has replaced. It no longer needs attention."},
 		"recovered":           {Type: "boolean", Description: "A renewal-failure notice whose identity was deployed again after it. The incident ended: it no longer needs attention and stays in the history."},
 		"deliveries":          {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
@@ -4449,12 +4456,13 @@ func componentSchemas() map[string]*Schema {
 		"first_ends_at": timestamp(),
 	}, "count")
 	homeAttention := object(map[string]*Schema{
-		"ended_served":    ref("HomeCount"),
-		"renewals_failed": {Type: "integer", Description: "Sites whose renewal failed."},
-		"renewals_held":   {Type: "integer", Description: "Sites whose renewal is on hold."},
-		"revoked_served":  {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
-		"owners_lapsed":   {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
-		"lapsed_sites":    {Type: "integer", Description: "Sites in service that those owner records stand for."},
+		"ended_served":     ref("HomeCount"),
+		"renewals_failed":  {Type: "integer", Description: "Sites whose renewal failed."},
+		"renewals_held":    {Type: "integer", Description: "Sites whose renewal is on hold."},
+		"revoked_served":   {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
+		"renewals_waiting": {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
+		"owners_lapsed":    {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
+		"lapsed_sites":     {Type: "integer", Description: "Sites in service that those owner records stand for."},
 		"rules_ending": {Type: "array", Description: "Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules.", Items: object(map[string]*Schema{
 			"name": str(), "ends_at": timestamp(), "identities": {Type: "integer"},
 		}, "name", "ends_at", "identities")},
@@ -5581,6 +5589,7 @@ func componentSchemas() map[string]*Schema {
 		"name":               {Type: "string", Description: "The text records are matched on when a name was asked."},
 		"identifiers":        {Type: "array", Items: str(), Description: "The identity IDs, certificate IDs, fingerprints, serials and target IDs the text resolved to, sorted. Listed up to 100; a larger set is stated by identifier_count and identifiers_digest."},
 		"identifier_count":   {Type: "integer"},
+		"owner_records":      {Type: "array", Items: uuid(), Description: "The owner records that the site's identities had, present and former. Only records about those owner records themselves are selected for them."},
 		"identifiers_digest": {Type: "string", Description: "SHA-256 of the sorted identifiers, one per line."},
 		"cut":                {Type: "array", Items: str(), Description: "Kinds of object (identities, certificates, targets) of which more exist than the selection resolves; the oldest are left out."},
 		"note":               {Type: "string", Description: "What a reader needs to know in words: nothing found, or what was left out."},
@@ -9677,6 +9686,7 @@ func componentSchemas() map[string]*Schema {
 		"FirstIssuanceRetry":                    firstIssuanceRetry,
 		"IdentityDeploymentEvidence":            identityDeploymentEvidence,
 		"Certificate":                           certificate,
+		"RenewalWait":                           renewalWaitSchema,
 		"CertificateKeyObservation":             certificateKeyObservation,
 		"VerificationSuggestions":               verificationSuggestions,
 		"VerificationSuggestion":                verificationSuggestion,

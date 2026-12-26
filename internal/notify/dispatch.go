@@ -11,10 +11,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/branding"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // S10.2 — the notification template. notify already defines the Alert vocabulary and
@@ -416,6 +419,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	// The failed host job is shown as the tenant's own number, whichever shape
 	// the retained alert was written in (C0543).
 	alert = alert.ForTenant(alert.TenantID).WithoutUnassignedContacts()
+	alert.OwnerName = d.ownerNameFor(ctx, alert)
 	channels, route, err := d.effectiveChannels(ctx, alert)
 	// The binding authorizes delivery only. Generic webhooks serialize
 	// the alert and must never receive an internal routing identifier.
@@ -1140,7 +1144,27 @@ func ownerLabel(a Alert) string {
 		// already says what the reader owns, and a bare ID tells them nothing.
 		return ""
 	}
+	if _, err := uuid.Parse(a.OwnerID); err == nil {
+		return ""
+	}
 	return a.OwnerID
+}
+
+// ownerNameFor is the name to give the reader where a queued alert holds only the owner record's
+// ID, as the last warning of an unanswered request does.
+func (d *Dispatcher) ownerNameFor(ctx context.Context, a Alert) string {
+	if a.OwnerName != "" || a.OwnerEmail != "" || a.OwnerID == "" || a.Response != nil || d.expiryOwners == nil || d.expiryOwners.store == nil {
+		return a.OwnerName
+	}
+	owner, err := d.expiryOwners.store.GetOwner(ctx, a.TenantID, a.OwnerID)
+	if store.IsNotFound(err) {
+		return "a deleted owner record"
+	}
+	if err != nil {
+		// The alert matters more than the name of its owner.
+		return ""
+	}
+	return owner.Name
 }
 
 // Conform exercises a Notifier: it must report a name and deliver a well-formed alert
