@@ -411,14 +411,14 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "application.ticket_stopped":
 		return shape(`{"request_id":"","reason":""}`), true
 	case "itsm.ticket.requested":
-		return shape(`{"id":"","instance_url":"","table":"","token_ref":"","short_description":"","description":"","category":"","urgency":"","impact":"","correlation_id":"","allow_private_endpoint":true,"private_egress_cidrs":[""],"requested_by":""}`,
+		return shape(`{"id":"","instance_url":"","table":"","token_ref":"","short_description":"","description":"","category":"","urgency":"","impact":"","correlation_id":"","allow_private_endpoint":true,"private_egress_cidrs":[""],"requested_by":"","certificate_id":"","incident_id":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{
-				"/description", "/category", "/urgency", "/impact", "/correlation_id",
+				"/certificate_id", "/incident_id", "/description", "/category", "/urgency", "/impact", "/correlation_id",
 				"/allow_private_endpoint", "/private_egress_cidrs", "/requested_by",
 			}}), true
 	case "itsm.ticket.close_requested":
-		return shape(`{"ticket_id":"","instance_url":"","table":"","token_ref":"","correlation_id":"","close_notes":"","allow_private_endpoint":true,"private_egress_cidrs":[""]}`,
-			catalogPrivacyShapeOptions{Optional: []string{"/correlation_id", "/allow_private_endpoint", "/private_egress_cidrs"}}), true
+		return shape(`{"ticket_id":"","instance_url":"","table":"","token_ref":"","correlation_id":"","close_notes":"","allow_private_endpoint":true,"private_egress_cidrs":[""],"system":"","transition":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/correlation_id", "/allow_private_endpoint", "/private_egress_cidrs", "/system", "/transition"}}), true
 	case "lifecycle.renewal.deferred":
 		return shape(`{"reason":"","deferred_at":"","window_open":""}`), true
 	case "mcp.tool.call":

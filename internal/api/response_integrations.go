@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,6 +24,7 @@ type responseIntegrationDispatchRequest struct {
 	Summary          string                                  `json:"summary"`
 	Severity         string                                  `json:"severity"`
 	CorrelationID    string                                  `json:"correlation_id"`
+	CertificateID    string                                  `json:"certificate_id"`
 	EvidenceRefs     []string                                `json:"evidence_refs"`
 	Destinations     []responseIntegrationDestinationRequest `json:"destinations"`
 }
@@ -57,6 +59,7 @@ type responseIntegrationQueuedDestinationResponse struct {
 	Status         string `json:"status"`
 	OutboxID       int64  `json:"outbox_id"`
 	IdempotencyKey string `json:"idempotency_key"`
+	TicketID       string `json:"ticket_id,omitempty"`
 }
 
 //trstctl:mutation
@@ -98,8 +101,17 @@ func (a *API) responseIntegrationDispatchCommand(ctx context.Context, tenantID s
 	if len(req.Destinations) == 0 {
 		return orchestrator.ResponseIntegrationDispatch{}, errStatus(http.StatusBadRequest, "at least one destination is required")
 	}
+	if err := errors.Join(
+		checkTicketLine("title", title, 250, ""),
+		checkTicketText("summary", req.Summary, 4000),
+		checkTicketLine("correlation_id", req.CorrelationID, 100, "^"),
+		checkTicketSubject("certificate_id", req.CertificateID),
+	); err != nil {
+		return orchestrator.ResponseIntegrationDispatch{}, errStatusFrom(http.StatusBadRequest, err)
+	}
 	out := orchestrator.ResponseIntegrationDispatch{
-		IncidentID: strings.TrimSpace(req.IncidentID), RemediationRunID: strings.TrimSpace(req.RemediationRunID),
+		CertificateID: strings.TrimSpace(req.CertificateID),
+		IncidentID:    strings.TrimSpace(req.IncidentID), RemediationRunID: strings.TrimSpace(req.RemediationRunID),
 		Title: title, Summary: strings.TrimSpace(req.Summary), Severity: strings.TrimSpace(req.Severity),
 		CorrelationID: strings.TrimSpace(req.CorrelationID), EvidenceRefs: cleanAPIStringList(req.EvidenceRefs),
 		Destinations: make([]orchestrator.ResponseIntegrationDestination, 0, len(req.Destinations)),
@@ -249,7 +261,7 @@ func toResponseIntegrationDispatchResponse(q orchestrator.ResponseIntegrationQue
 	for _, dst := range q.Destinations {
 		resp.Destinations = append(resp.Destinations, responseIntegrationQueuedDestinationResponse{
 			ID: dst.ID, Provider: dst.Provider, Destination: dst.Destination, Status: dst.Status,
-			OutboxID: tenantview.MaskID(q.TenantID, tenantview.OutboxID, dst.OutboxID), IdempotencyKey: dst.IdempotencyKey,
+			OutboxID: tenantview.MaskID(q.TenantID, tenantview.OutboxID, dst.OutboxID), IdempotencyKey: dst.IdempotencyKey, TicketID: dst.TicketID,
 		})
 	}
 	return resp

@@ -178,6 +178,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   image's own checker before the working pod is replaced: a refused setting fails the upgrade and
   the old pod goes on. `preflight.enabled=false` turns that off, for instance with an image that
   is older than the chart.
+- A ServiceNow correlation ID with `^` or a line break, or longer than 100 characters, is refused
+  (`400`). `^` joins conditions in a ServiceNow query, so such an ID could reach other records.
 
 ### Certificates and renewals
 
@@ -985,6 +987,17 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Alerts, mails and chat messages name the owner instead of showing the ID of the owner record. A
   certificate that a host renewed and a scan found again has the owner of its site, and a replaced
   certificate says who was responsible while it was in use.
+- ServiceNow and Jira can be chosen as notification channels. trstctl keeps one ticket for one
+  case (an ending certificate, a failing renewal, an endpoint with the wrong certificate), adds a
+  note when the case gets worse, and closes the ticket when it ends. A retry or a restart opens no
+  second one. See [ticket channels](docs/configuration.md#ticket-channels).
+- The certificate, the incident and the Notifications page show their ServiceNow and Jira tickets
+  with number and state, and **Close ticket** ends one with a reason. On the command line:
+  `trstctl-cli itsm tickets list` and `close`.
+- Closing a ServiceNow ticket changes only the record that trstctl opened. It searched by
+  correlation ID, so other records with the same ID were resolved too. A ticket from an earlier
+  version is closed when exactly one record matches; otherwise the answer says to close it in
+  ServiceNow.
 
 ### Approvals and access control
 

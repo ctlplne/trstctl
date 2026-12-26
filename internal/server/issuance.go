@@ -30,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/itsm"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
@@ -289,6 +290,8 @@ type issuanceDispatcher struct {
 	// incident-close workers re-match each queued row against them before they
 	// resolve its token (CR-008).
 	serviceNowBindings []api.ServiceNowBinding
+	// ticketChannels resolves the tenant's ticket channels, to close their tickets.
+	ticketChannels notify.ChannelResolver
 	// billingSync is the Provider's configured billing targets (MSP-2).
 	billingSync config.ProviderBillingSync
 	// alertObservers see each alert before its channels (MSP-3).
@@ -452,7 +455,7 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 		return d.handleRMMAction(ctx, m)
 	case orchestrator.DestinationDocRecord:
 		return d.handleDocRecord(ctx, m)
-	case orchestrator.DestinationITSMServiceNowClose:
+	case orchestrator.DestinationITSMServiceNowClose, orchestrator.DestinationITSMJiraClose, orchestrator.DestinationITSMTicketRead:
 		return d.handleServiceNowClose(ctx, m)
 	case orchestrator.DestinationResponseSplunk:
 		return d.handleSplunkResponseIntegration(ctx, m)
@@ -645,6 +648,30 @@ func (d *issuanceDispatcher) DeliverTerminalFailure(ctx context.Context, m orche
 	}
 	if m.Destination == orchestrator.DestinationPSATicket {
 		return d.failPSATicketTerminal(ctx, m, cause)
+	}
+	switch m.Destination {
+	case orchestrator.DestinationITSMServiceNow:
+		var p orchestrator.ServiceNowTicketRequest
+		if json.Unmarshal(m.Payload, &p) != nil {
+			return nil
+		}
+		return d.failTicketTerminal(ctx, m, p.ID, itsm.ServiceNow, cause)
+	case orchestrator.DestinationResponseJira:
+		var p orchestrator.ResponseIntegrationPayload
+		if json.Unmarshal(m.Payload, &p) != nil {
+			return nil
+		}
+		return d.failTicketTerminal(ctx, m, p.TicketID, itsm.Jira, cause)
+	case orchestrator.DestinationITSMServiceNowClose, orchestrator.DestinationITSMJiraClose:
+		var p orchestrator.ServiceNowCloseRequest
+		if json.Unmarshal(m.Payload, &p) != nil {
+			return nil
+		}
+		system := itsm.ServiceNow
+		if m.Destination == orchestrator.DestinationITSMJiraClose {
+			system = itsm.Jira
+		}
+		return d.failTicketTerminal(ctx, m, p.TicketID, system, cause)
 	}
 	// A cloud-store member's spent row is its failed receipt (A166-L4).
 	if handled, err := d.failCloudStoreMigrationTerminal(ctx, m); handled || err != nil {

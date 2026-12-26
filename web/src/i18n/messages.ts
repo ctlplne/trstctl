@@ -31995,6 +31995,16 @@ export const messages = {
     defaultMessage: "The server could take over delivery after deletion. Ask the administrator to confirm the shared destination first.",
     description: "Fallback is unknown on a server without destination disclosure.",
   },
+  "notifications.channels.servicenowSetup": {
+    defaultMessage:
+      "Enter the instance address, such as https://example.service-now.com, and name a secret that holds the account's token or user:password. trstctl keeps one incident for each ending certificate, failing renewal or wrong endpoint, and closes it when the case ends. A test opens one ticket and closes it.",
+    description: "How to configure and try a ServiceNow ticket channel.",
+  },
+  "notifications.channels.jiraSetup": {
+    defaultMessage:
+      "Enter the project's address, such as https://your-site.atlassian.net/projects/SEC, and name a secret that holds email:api-token or a token. The account needs to browse, create, comment on and transition issues. trstctl keeps one issue for each case and closes it when the case ends. A test opens one issue and closes it.",
+    description: "How to configure and try a Jira issue channel.",
+  },
   "notifications.channels.slackSetup": {
     defaultMessage:
       "The Slack incoming webhook URL is a secret. Paste the HTTPS URL for the intended conversation. Leave the credential reference empty for Slack. Save with enabled checked, then queue a test and check the conversation for the test subject.",
@@ -53396,6 +53406,42 @@ export const messages = {
   "incidents.closure.refresh": { defaultMessage: "Check again", description: "Closing an incident and resolving its ServiceNow incident." },
   "incidents.closure.open": { defaultMessage: "This incident is open.", description: "Closing an incident and resolving its ServiceNow incident." },
   "incidents.closure.openLabel": { defaultMessage: "Close incident {id}", description: "Closing an incident and resolving its ServiceNow incident." },
+  "tickets.cancel": { defaultMessage: "Keep it open", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.close": { defaultMessage: "Close ticket", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.closeFailed": { defaultMessage: "The ticket could not be closed", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.closeLabel": { defaultMessage: "Close ticket {number}", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.confirm": { defaultMessage: "Close {number}", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.confirmTitle": { defaultMessage: "Close ticket {number}?", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.heading": { defaultMessage: "Tickets", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.loadFailed": { defaultMessage: "Tickets could not be loaded", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.name": { defaultMessage: "{system} {number}", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.noNumber": { defaultMessage: "(no number yet)", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.reason": { defaultMessage: "Reason", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.reasonHelp": {
+    defaultMessage: "trstctl writes this into the ticket.",
+    description: "Tickets in ServiceNow and Jira for a certificate or incident.",
+  },
+  "tickets.refresh": { defaultMessage: "Refresh", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.stateRead": {
+    defaultMessage: "State in the ticket system: {state} (last change {time})",
+    description: "Tickets in ServiceNow and Jira for a certificate or incident.",
+  },
+  "tickets.stateUnread": {
+    defaultMessage: "The ticket system has not reported a state yet.",
+    description: "Tickets in ServiceNow and Jira for a certificate or incident.",
+  },
+  "tickets.status.closed": { defaultMessage: "Closed", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.status.closing": { defaultMessage: "Closing", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.status.failed": { defaultMessage: "Not opened", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.status.open": { defaultMessage: "Open", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.status.opening": { defaultMessage: "Opening", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.system.jira": { defaultMessage: "Jira", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.system.servicenow": { defaultMessage: "ServiceNow", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.transition": { defaultMessage: "Jira transition (optional)", description: "Tickets in ServiceNow and Jira for a certificate or incident." },
+  "tickets.transitionHelp": {
+    defaultMessage: "Leave empty to use the transition that ends the issue.",
+    description: "Tickets in ServiceNow and Jira for a certificate or incident.",
+  },
   "incidents.closure.action": { defaultMessage: "Close this incident", description: "Closing an incident and resolving its ServiceNow incident." },
   "incidents.closure.needsPermission": {
     defaultMessage: "You may not close incidents. Ask an administrator for the incident write permission.",

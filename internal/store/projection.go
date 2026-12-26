@@ -976,7 +976,7 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	"rehearsal_scenarios", "rehearsal_runs",
 	// A251: projected from the access.bundle.* events.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
-	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves",
+	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves", "itsm_tickets",
 	"application_catalog_reviews",
 	"cbom_tls_coverage",
 	"ca_account_order_observations",

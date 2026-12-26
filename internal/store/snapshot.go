@@ -453,7 +453,8 @@ import (
 // proposed for the certificate that took the place.
 // Version 173 keeps how often a privileged target was changed, and the moves of every
 // certificate of one authority.
-const SnapshotFormatVersion = 173
+// Version 174 keeps the tickets in ServiceNow and Jira.
+const SnapshotFormatVersion = 174
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -535,7 +536,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"rehearsal_scenarios", "rehearsal_runs",
 	// Format 78: A251's access bundles; grants reference their bundle.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
-	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves",
+	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves", "itsm_tickets",
 	"application_catalog_reviews",
 	"cbom_tls_coverage",
 	"ca_account_order_observations",
@@ -1050,6 +1051,7 @@ SELECT jsonb_build_object(
   'access_bundle_standing_approvals', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM access_bundle_standing_approvals t),
   'provider_billing_sync_pushes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_billing_sync_pushes t),
   'provider_psa_tickets', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_psa_tickets t),
+  'itsm_tickets', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM itsm_tickets t),
   'provider_rmm_devices', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_rmm_devices t),
   'provider_doc_records', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_doc_records t),
   'ssh_certificate_revocations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ssh_certificate_revocations t),

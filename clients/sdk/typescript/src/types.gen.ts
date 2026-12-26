@@ -7448,6 +7448,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/itsm/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the ServiceNow and Jira tickets trstctl opened, with the state last read */
+        get: operations["listTickets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/itsm/tickets/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a ServiceNow or Jira ticket that trstctl opened, through the outbox */
+        post: operations["closeTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kmip/clients": {
         parameters: {
             query?: never;
@@ -26786,7 +26820,7 @@ export interface components {
              * @description The channel's family. It equals id.
              * @enum {string}
              */
-            channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
+            channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem" | "servicenow" | "jira";
             credential_ref?: string;
             enabled?: boolean;
             endpoint_url?: string;
@@ -26794,7 +26828,7 @@ export interface components {
              * @description The channel's family. A tenant has one channel per family, so the id is the family and equals channel_type.
              * @enum {string}
              */
-            id?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
+            id?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem" | "servicenow" | "jira";
             label?: string;
         };
         NotificationChannelTest: {
@@ -30689,6 +30723,8 @@ export interface components {
             tenant_id: string;
         };
         ResponseIntegrationDispatchRequest: {
+            /** @description the certificate the dispatch is about; its tickets show there */
+            certificate_id?: string;
             correlation_id?: string;
             destinations: components["schemas"]["ResponseIntegrationDestinationRequest"][];
             evidence_refs?: string[];
@@ -30706,6 +30742,8 @@ export interface components {
             outbox_id: number;
             provider: string;
             status: string;
+            /** @description the ticket a ServiceNow or Jira destination opens; close it by this ID */
+            ticket_id?: string;
         };
         RestoreNotice: {
             /** Format: date-time */
@@ -33107,9 +33145,13 @@ export interface components {
         ServiceNowTicketRequest: {
             allow_private_endpoint?: boolean;
             category?: string;
+            /** @description the certificate the ticket is about; the console shows the ticket there */
+            certificate_id?: string;
             correlation_id?: string;
             description?: string;
             impact?: string;
+            /** @description the incident the ticket is about */
+            incident_id?: string;
             instance_url: string;
             short_description: string;
             /** @enum {string} */
@@ -33927,6 +33969,31 @@ export interface components {
             source_id: string;
             status: string;
         };
+        Ticket: {
+            certificate_id?: string;
+            channel?: string;
+            id: string;
+            incident_id?: string;
+            number?: string;
+            /** Format: date-time */
+            opened_at: string;
+            problem?: string;
+            /** @description the state as the ticket system last answered it */
+            state?: string;
+            /** @enum {string} */
+            status: "opening" | "open" | "closing" | "closed" | "failed";
+            summary?: string;
+            /** @enum {string} */
+            system: "servicenow" | "jira";
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TicketCloseRequest: {
+            /** @description why the ticket is closed; written into the ticket (at most 1000 characters) */
+            reason: string;
+            /** @description Jira only: the name or ID of the transition; without it, the one that ends the issue */
+            transition?: string;
+        };
         TicketIntakeInput: {
             allow_private_endpoint?: boolean;
             enabled?: boolean;
@@ -33988,6 +34055,9 @@ export interface components {
         };
         TicketIntakeScheduleList: {
             items: components["schemas"]["TicketIntakeSchedule"][];
+        };
+        TicketList: {
+            items: components["schemas"]["Ticket"][];
         };
         TokenIntrospection: {
             /** @description false for a token that is not this tenant's, was altered or has expired; the other fields appear only when true */
@@ -56554,6 +56624,97 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ServiceNowTicketCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ITSMTicket"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTickets: {
+        parameters: {
+            query?: {
+                /** @description only the tickets of this certificate */
+                certificate_id?: string;
+                /** @description only the tickets of this incident */
+                incident_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    closeTicket: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description ticket id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketCloseRequest"];
             };
         };
         responses: {

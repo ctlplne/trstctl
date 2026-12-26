@@ -5820,6 +5820,11 @@
   "schema": "ResponseIntegrationDispatchRequest",
   "fields": [
    {
+    "name": "certificate_id",
+    "type": "string",
+    "description": "the certificate the dispatch is about; its tickets show there"
+   },
+   {
     "name": "correlation_id",
     "type": "string"
    },
@@ -6089,6 +6094,11 @@
     "type": "string"
    },
    {
+    "name": "certificate_id",
+    "type": "string",
+    "description": "the certificate the ticket is about; the console shows the ticket there"
+   },
+   {
     "name": "correlation_id",
     "type": "string"
    },
@@ -6099,6 +6109,11 @@
    {
     "name": "impact",
     "type": "string"
+   },
+   {
+    "name": "incident_id",
+    "type": "string",
+    "description": "the incident the ticket is about"
    },
    {
     "name": "instance_url",
@@ -6138,6 +6153,22 @@
     "type": "string",
     "required": true,
     "description": "What to write on the ticket when it is resolved"
+   }
+  ]
+ },
+ "POST /api/v1/itsm/tickets/{id}/close": {
+  "schema": "TicketCloseRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "why the ticket is closed; written into the ticket (at most 1000 characters)"
+   },
+   {
+    "name": "transition",
+    "type": "string",
+    "description": "Jira only: the name or ID of the transition; without it, the one that ends the issue"
    }
   ]
  },
@@ -7281,7 +7312,9 @@
      "webhook",
      "pagerduty",
      "opsgenie",
-     "siem"
+     "siem",
+     "servicenow",
+     "jira"
     ],
     "description": "The channel's family"
    },
@@ -7306,7 +7339,9 @@
      "webhook",
      "pagerduty",
      "opsgenie",
-     "siem"
+     "siem",
+     "servicenow",
+     "jira"
     ],
     "description": "The channel's family"
    },
@@ -12090,7 +12125,9 @@
      "webhook",
      "pagerduty",
      "opsgenie",
-     "siem"
+     "siem",
+     "servicenow",
+     "jira"
     ],
     "description": "The channel's family"
    },
@@ -12115,7 +12152,9 @@
      "webhook",
      "pagerduty",
      "opsgenie",
-     "siem"
+     "siem",
+     "servicenow",
+     "jira"
     ],
     "description": "The channel's family"
    },

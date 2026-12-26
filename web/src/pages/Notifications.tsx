@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { TicketsPanel } from "@/components/TicketsPanel";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { useAuth } from "@/auth/AuthProvider";
 import { SavedRoute } from "./notifications/SavedRoute";
@@ -135,7 +136,7 @@ const digestOptions = [
 const testSeverityOptions: TestSeverity[] = ["critical", "warning", "informational", "low"];
 // A98: the families a tenant may author. Each delivers in its own wire shape
 // with the referenced tenant secret; email and SMS are operator-configured.
-const channelTypeOptions = ["slack", "msteams", "webhook", "pagerduty", "opsgenie", "siem"] as const;
+const channelTypeOptions = ["slack", "msteams", "webhook", "pagerduty", "opsgenie", "siem", "servicenow", "jira"] as const;
 const notificationQueryKey = ["alert-center", "notifications"] as const;
 const channelQueryKey = ["alert-center", "channels"] as const;
 const policyQueryKey = ["alert-center", "routing-policies"] as const;
@@ -1231,6 +1232,7 @@ export function Notifications() {
           </div>
         </Dialog>
       )}
+      <TicketsPanel />
     </section>
   );
 }
@@ -1512,6 +1514,8 @@ function ChannelAuthoring({
         />
       </div>
       {form.channelType === "slack" && <p className="text-sm">{t("notifications.channels.slackSetup")}</p>}
+      {form.channelType === "servicenow" && <p className="text-sm">{t("notifications.channels.servicenowSetup")}</p>}
+      {form.channelType === "jira" && <p className="text-sm">{t("notifications.channels.jiraSetup")}</p>}
       <p className="text-sm text-muted-foreground">{t("notifications.channels.familyDelivery")}</p>
       {editing ? <p className="text-sm text-muted-foreground">{t("notifications.channels.reenterWriteOnly")}</p> : null}
       <div className="flex flex-wrap items-center gap-3">

@@ -15,6 +15,9 @@ import type {
   CodeSigningRekorBundle,
   IncidentCloseRequest,
   IncidentClosure,
+  ITSMTicket,
+  TicketCloseRequest,
+  TicketList,
   KeyVaultDisable,
   KeyVaultDisableList,
   KeyVaultDisableRequest,
@@ -46,6 +49,14 @@ export const listKeyVaultDisables = (certificateID: string, signal?: AbortSignal
 
 export const disableKeyVaultCertificate = (certificateID: string, body: KeyVaultDisableRequest, idempotencyKey?: string) =>
   mutate<KeyVaultDisable>("POST", `/api/v1/certificates/${enc(certificateID)}/key-vault-disable`, body, idempotencyKey);
+
+export const listTickets = ({ certificateId, incidentId }: { certificateId?: string; incidentId?: string }, signal?: AbortSignal) =>
+  req<TicketList>(`/api/v1/itsm/tickets${certificateId ? `?certificate_id=${enc(certificateId)}` : incidentId ? `?incident_id=${enc(incidentId)}` : ""}`, {
+    signal,
+  });
+
+export const closeTicket = (ticketID: string, body: TicketCloseRequest, idempotencyKey?: string) =>
+  mutate<ITSMTicket>("POST", `/api/v1/itsm/tickets/${enc(ticketID)}/close`, body, idempotencyKey);
 
 export const getIncidentClosure = (executionID: string, signal?: AbortSignal) =>
   req<IncidentClosure>(`/api/v1/incidents/executions/${enc(executionID)}/closure`, { signal });

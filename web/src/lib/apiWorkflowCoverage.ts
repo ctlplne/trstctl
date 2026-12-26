@@ -643,6 +643,22 @@ export const apiWorkflowCoverage = [
     rationale: "Incidents \u2192 an execution's proof shows who closed the incident, the resolution, and the state of the ServiceNow resolution.",
   },
   {
+    path: "/api/v1/itsm/tickets",
+    route: "/certificates",
+    owner: "SURFACE/certificates",
+    kind: "console-flow",
+    workflow: "See the tickets of a certificate or incident",
+    rationale: "The certificate detail, an incident's proof and the Notifications page list the ServiceNow and Jira tickets with number and state.",
+  },
+  {
+    path: "/api/v1/itsm/tickets/{id}/close",
+    route: "/certificates",
+    owner: "SURFACE/certificates",
+    kind: "console-flow",
+    workflow: "Close a ticket",
+    rationale: "Close ticket, beside each open ticket of a certificate or incident, closes it in ServiceNow or Jira with a reason.",
+  },
+  {
     path: "/api/v1/mdm/{mdm}/devices/{id}/check-in/approval-requests",
     route: "/protocols",
     owner: "SURFACE/protocols",

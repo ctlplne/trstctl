@@ -541,6 +541,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"remediation", "playbook-runs", "get"}, Method: "GET", Path: "/api/v1/remediation/playbook-runs/{id}", Summary: "Get a remediation playbook run evidence pack"},
 	{Name: []string{"remediation", "owner-actions", "list"}, Method: "GET", Path: "/api/v1/remediation/owner-actions", Query: []string{"owner_id"}, Summary: "List owner-driven self-remediation actions"},
 	{Name: []string{"remediation", "owner-actions", "accept"}, Method: "POST", Path: "/api/v1/remediation/owner-actions/{id}/accept", Body: bodyFile, Summary: "Accept an owner-driven self-remediation action"},
+	{Name: []string{"itsm", "tickets", "list"}, Method: "GET", Path: "/api/v1/itsm/tickets", Query: []string{"certificate_id", "incident_id"}, Summary: "List the ServiceNow and Jira tickets trstctl opened, with the state last read"},
+	{Name: []string{"itsm", "tickets", "close"}, Method: "POST", Path: "/api/v1/itsm/tickets/{id}/close", Body: bodyFile, Summary: "Close a ServiceNow or Jira ticket that trstctl opened"},
 	{Name: []string{"itsm", "servicenow", "tickets", "close"}, Method: "POST", Path: "/api/v1/itsm/servicenow/tickets/{id}/close", Body: bodyFile, Summary: "Resolve a ServiceNow ticket that trstctl opened, by the id that creating it returned"},
 	{Name: []string{"itsm", "servicenow", "tickets", "create"}, Method: "POST", Path: "/api/v1/itsm/servicenow/tickets", Body: bodyFile, Summary: "Queue a ServiceNow ITSM ticket through the outbox"},
 	{Name: []string{"breakglass", "issue-preview"}, Method: "POST", Path: "/api/v1/breakglass/issue-ceremonies/preview", Body: bodyFile, ReadOnly: true, Summary: "Review emergency request and deployment quorum readiness without effects"},

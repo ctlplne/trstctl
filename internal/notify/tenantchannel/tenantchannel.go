@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/itsm"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/notify/opsgenie"
@@ -29,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/notify/siem"
 	"trstctl.com/trstctl/internal/notify/slack"
 	"trstctl.com/trstctl/internal/notify/teams"
+	"trstctl.com/trstctl/internal/notify/ticket"
 	"trstctl.com/trstctl/internal/notify/webhook"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -42,7 +44,7 @@ type Channel interface {
 
 // TenantFamilies are the channel families a tenant may author. Each delivers
 // in that family's own wire shape.
-var TenantFamilies = []string{"slack", "msteams", "webhook", "pagerduty", "opsgenie", "siem"}
+var TenantFamilies = []string{"slack", "msteams", "webhook", "pagerduty", "opsgenie", "siem", "servicenow", "jira"}
 
 // Family canonicalises a channel family name the way the API does.
 func Family(name string) string {
@@ -95,6 +97,10 @@ func Describe(family string) string {
 		return "tenant-authored PagerDuty Events API v2 trigger with the referenced routing key"
 	case "opsgenie":
 		return "tenant-authored OpsGenie Alert API create with the referenced API key"
+	case "servicenow":
+		return "one ServiceNow ticket per case, with the referenced account"
+	case "jira":
+		return "one Jira issue per case, with the referenced account"
 	case "siem":
 		return "tenant-authored SIEM collector event, bearer-authenticated when a credential is referenced"
 	case "email", "sms":
@@ -120,7 +126,8 @@ func (c *channel) Release() {
 // of it and destroys it on Release or on any error. client is an injected
 // transport (tests); nil keeps each family's SSRF-safe default and its
 // public-HTTPS endpoint check.
-func Build(row store.NotificationChannel, credential *secret.Buffer, client notify.HTTPDoer) (Channel, error) {
+// A ticket family also needs tickets, the record of which ticket a case has.
+func Build(row store.NotificationChannel, credential *secret.Buffer, client notify.HTTPDoer, tickets ...ticket.Ledger) (Channel, error) {
 	fail := func(err error) (Channel, error) {
 		if credential != nil {
 			credential.Destroy()
@@ -140,6 +147,27 @@ func Build(row store.NotificationChannel, credential *secret.Buffer, client noti
 			return nil, fmt.Errorf("%s: a credential reference is required and none resolved", family)
 		}
 		return credential.Bytes(), nil
+	}
+	if family == itsm.ServiceNow || family == itsm.Jira {
+		key, err := needCredential()
+		if err != nil {
+			return fail(err)
+		}
+		if client == nil {
+			if err := netsec.ValidatePublicHTTPSURL(endpoint); err != nil {
+				return fail(fmt.Errorf("%s: validate endpoint: %w", family, err))
+			}
+			client = netsec.SafeClient(10 * time.Second)
+		}
+		var ledger ticket.Ledger
+		if len(tickets) > 0 {
+			ledger = tickets[0]
+		}
+		ch, err := ticket.New(family, family, endpoint, key, client, ledger, credential.Destroy)
+		if err != nil {
+			return fail(err)
+		}
+		return ch, nil
 	}
 	out := &channel{}
 	if credential != nil {

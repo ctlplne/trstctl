@@ -1768,6 +1768,22 @@ trstctl-cli incidents response-integrations dispatch -f response-dispatch.json
 }
 ```
 
+The `correlation_id` is a label that your own tools can search for. Several tickets may carry
+the same one; closing a ticket in trstctl closes that record alone, named by the ID that
+ServiceNow or Jira returned when it was opened. Each ServiceNow and Jira destination returns a
+`ticket_id`. The incident and the certificate (`certificate_id`) show those tickets in the
+console with their number, their last read state and **Close ticket**:
+
+```bash
+trstctl-cli itsm tickets list
+trstctl-cli itsm tickets close <ticket_id> -f close.json
+```
+
+`close.json` is `{"reason":"replaced and verified"}`. For Jira, add `"transition":"Resolve"` to
+name the transition; without it, trstctl takes the one that ends the issue, and an issue that
+somebody already closed counts as done. To have tickets open and close by themselves, set up a
+[ticket channel](../configuration.md#ticket-channels).
+
 Queue a ServiceNow incident ticket from the same response surface:
 
 ```bash

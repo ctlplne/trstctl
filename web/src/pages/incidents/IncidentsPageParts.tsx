@@ -4,6 +4,7 @@ import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import type { FleetReissuanceRun, IncidentExecution } from "@/lib/api";
 import { humanizeStatus } from "@/lib/statusVocab";
 import { IncidentClosurePanel } from "./IncidentClosurePanel";
+import { TicketsPanel } from "@/components/TicketsPanel";
 
 // S-C17 (extracted per R-09 before editing the Incidents monolith): a
 // compromise execution reported a bare `phase` string like
@@ -134,6 +135,7 @@ export function IncidentExecutionProof({ execution }: { execution: IncidentExecu
           </section>
         </div>
         {opened ? <IncidentClosurePanel executionId={execution.id} /> : null}
+        {opened ? <TicketsPanel incidentId={execution.id} /> : null}
       </div>
     </details>
   );

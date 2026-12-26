@@ -13,8 +13,10 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/itsm"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secrettext"
 )
 
@@ -79,46 +81,22 @@ func (d *issuanceDispatcher) handleJiraResponseIntegration(ctx context.Context, 
 	}
 	tokenBytes := []byte(token)
 	defer secret.Wipe(tokenBytes)
-	issueType := strings.TrimSpace(p.IssueType)
-	if issueType == "" {
-		issueType = "Task"
+	summary, description := strings.TrimSpace(p.Title), responseIntegrationDescription(m.TenantID, p)
+	// A row queued before tickets were recorded has no ticket ID: its own key names it.
+	ticketID := p.TicketID
+	if ticketID == "" {
+		ticketID = m.IdempotencyKey
 	}
-	body := map[string]any{
-		"fields": map[string]any{
-			"project":   map[string]string{"key": strings.TrimSpace(p.ProjectKey)},
-			"issuetype": map[string]string{"name": issueType},
-			"summary":   strings.TrimSpace(p.Title),
-			"description": map[string]any{
-				"type":    "doc",
-				"version": 1,
-				"content": []map[string]any{{
-					"type": "paragraph",
-					"content": []map[string]string{{
-						"type": "text",
-						"text": responseIntegrationDescription(m.TenantID, p),
-					}},
-				}},
-			},
-		},
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	defer secret.Wipe(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("server: build Jira response integration request: %w", err)
-	}
-	req.Header.Set("Authorization", secrettext.Prefixed("Bearer ", tokenBytes))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Idempotency-Key", m.IdempotencyKey)
-	req.Header.Set("X-Trstctl-Idempotency-Key", m.IdempotencyKey)
+	conn := itsm.Conn{System: itsm.Jira, BaseURL: strings.TrimSuffix(endpoint, "/rest/api/3/issue"),
+		Project: strings.TrimSpace(p.ProjectKey), IssueType: p.IssueType, Credential: tokenBytes, Client: client,
+		IdempotencyKey: m.IdempotencyKey}
 	if p.CorrelationID != "" {
-		req.Header.Set("X-Trstctl-Correlation-ID", p.CorrelationID)
+		conn.Header = map[string]string{"X-Trstctl-Correlation-ID": p.CorrelationID}
 	}
-	return doResponseIntegrationRequest(client, req, "Jira response integration")
+	return d.openTicket(ctx, m, conn, itsm.Ticket{Summary: summary, Description: description},
+		projections.ITSMTicketRecorded{TicketID: ticketID, System: itsm.Jira, IncidentID: p.IncidentID, Summary: summary,
+			Source: ticketSourceResponse, URL: conn.BaseURL, TokenRef: p.TokenRef,
+			AllowPrivateEndpoint: p.AllowPrivateEndpoint, PrivateEgressCIDRs: p.PrivateEgressCIDRs})
 }
 
 func responseIntegrationEvent(tenantID string, p orchestrator.ResponseIntegrationPayload) map[string]any {

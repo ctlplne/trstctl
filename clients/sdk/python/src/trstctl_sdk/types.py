@@ -16868,6 +16868,7 @@ ResponseIntegrationDispatch = TypedDict(
 ResponseIntegrationDispatchRequest = TypedDict(
     'ResponseIntegrationDispatchRequest',
     {
+        'certificate_id': str,
         'correlation_id': str,
         'destinations': list[dict[str, Any]],
         'evidence_refs': list[str],
@@ -16889,6 +16890,7 @@ ResponseIntegrationQueuedDestination = TypedDict(
         'outbox_id': int,
         'provider': str,
         'status': str,
+        'ticket_id': str,
     },
     total=False,
 )
@@ -19363,9 +19365,11 @@ ServiceNowTicketRequest = TypedDict(
     {
         'allow_private_endpoint': bool,
         'category': str,
+        'certificate_id': str,
         'correlation_id': str,
         'description': str,
         'impact': str,
+        'incident_id': str,
         'instance_url': str,
         'short_description': str,
         'table': str,
@@ -20098,6 +20102,34 @@ ThirdPartySecretScanReceipt = TypedDict(
     total=False,
 )
 
+Ticket = TypedDict(
+    'Ticket',
+    {
+        'certificate_id': str,
+        'channel': str,
+        'id': str,
+        'incident_id': str,
+        'number': str,
+        'opened_at': str,
+        'problem': str,
+        'state': str,
+        'status': str,
+        'summary': str,
+        'system': str,
+        'updated_at': str,
+    },
+    total=False,
+)
+
+TicketCloseRequest = TypedDict(
+    'TicketCloseRequest',
+    {
+        'reason': str,
+        'transition': str,
+    },
+    total=False,
+)
+
 TicketIntakeInput = TypedDict(
     'TicketIntakeInput',
     {
@@ -20160,6 +20192,14 @@ TicketIntakeSchedule = TypedDict(
 
 TicketIntakeScheduleList = TypedDict(
     'TicketIntakeScheduleList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+TicketList = TypedDict(
+    'TicketList',
     {
         'items': list[dict[str, Any]],
     },

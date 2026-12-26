@@ -1903,8 +1903,8 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 				}
 				inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
 					TenantID:       ev.TenantID,
-					Destination:    DestinationITSMServiceNowClose,
-					IdempotencyKey: ServiceNowTicketCloseKey(request.TicketID),
+					Destination:    ticketCloseDestination(request.System),
+					IdempotencyKey: ticketCloseKey(request.TicketID, ev.ID, ev.TenantID),
 					Payload:        ev.Data,
 				})
 				if err != nil {

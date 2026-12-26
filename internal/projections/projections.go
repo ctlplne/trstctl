@@ -4578,6 +4578,7 @@ type RemediationPlaybookRunRecorded struct {
 type ResponseIntegrationDispatched struct {
 	ID               string                                     `json:"id"`
 	IncidentID       string                                     `json:"incident_id,omitempty"`
+	CertificateID    string                                     `json:"certificate_id,omitempty"`
 	RemediationRunID string                                     `json:"remediation_run_id,omitempty"`
 	Title            string                                     `json:"title"`
 	Summary          string                                     `json:"summary,omitempty"`
@@ -7106,6 +7107,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return err
 	}
 	if handled, err := p.applySwitchingWaveTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyITSMTicketTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyIssuerMoveTx(ctx, tx, e); handled {

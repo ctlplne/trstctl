@@ -1491,6 +1491,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addSwitchingImportPrivacyPolicies(policies)
 	addSwitchingWavePrivacyPolicies(policies)
 	addIssuerMovePrivacyPolicies(policies)
+	addITSMTicketPrivacyPolicies(policies)
 	policies[privacyEventPolicyKey{EventApplicationCatalogReviewed, 1}] = applicationCatalogPolicy()
 	policies[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyRules(
 		privacyRule("/identity_id", events.PrivacyFieldOpaqueExact), privacyRule("/review_id", events.PrivacyFieldOpaqueExact),
@@ -2220,6 +2221,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addSwitchingImportPrivacyShapes(shapes)
 	addSwitchingWavePrivacyShapes(shapes)
 	addIssuerMovePrivacyShapes(shapes)
+	addITSMTicketPrivacyShapes(shapes)
 	shapes[privacyEventPolicyKey{EventApplicationCatalogReviewed, 1}] = privacyPayloadShape[ApplicationCatalogReviewed]()
 	shapes[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyPayloadShape[store.ApplicationRecheck]()
 	shapes[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyPayloadShape[ApplicationBackendsReviewed]()

@@ -24,9 +24,11 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/itsm"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/notify/tenantchannel"
+	"trstctl.com/trstctl/internal/notify/ticket"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -449,6 +451,14 @@ func notificationChannelFromRequest(tenantID, pathID string, req notificationCha
 	if credentialRef != "" {
 		if _, err := credref.Parse(credentialRef); err != nil {
 			return store.NotificationChannel{}, errStatus(http.StatusBadRequest, "credential_ref must name a canonical tenant secret")
+		}
+	}
+	if enabled && (channelType == itsm.ServiceNow || channelType == itsm.Jira) {
+		if _, err := ticket.ParseEndpoint(channelType, endpointURL); err != nil {
+			return store.NotificationChannel{}, errStatusFrom(http.StatusBadRequest, err)
+		}
+		if credentialRef == "" {
+			return store.NotificationChannel{}, errStatus(http.StatusBadRequest, "credential_ref is required: name the secret that holds the account's token, or user:password")
 		}
 	}
 	return store.NotificationChannel{
@@ -1924,6 +1934,8 @@ func notificationChannelCatalog(configured []string) []notificationChannelRespon
 		{ID: "pagerduty", Label: "PagerDuty", Category: "incident", Description: "PagerDuty Events API alert delivery"},
 		{ID: "opsgenie", Label: "OpsGenie", Category: "incident", Description: "OpsGenie alert delivery"},
 		{ID: "webhook", Label: "Webhook", Category: "webhook", Description: "Generic HMAC-signed webhook alert delivery"},
+		{ID: "servicenow", Label: "ServiceNow tickets", Category: "ticket", Description: "One ServiceNow ticket per case, closed when the case ends"},
+		{ID: "jira", Label: "Jira issues", Category: "ticket", Description: "One Jira issue per case, closed when the case ends"},
 	}
 	seen := make(map[string]bool, len(base))
 	for i := range base {

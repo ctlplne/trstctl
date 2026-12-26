@@ -328,7 +328,7 @@ func TestMCPToolDescriptionsNameWhatAValueMustLookLike(t *testing.T) {
 		t.Fatalf("status %d", code)
 	}
 	for tool, wants := range map[string][]string{
-		"rest_create_notification_channel":        {"body.id: The channel's family", "(One of slack, msteams, webhook, pagerduty, opsgenie, siem)"},
+		"rest_create_notification_channel":        {"body.id: The channel's family", "(One of slack, msteams, webhook, pagerduty, opsgenie, siem, servicenow, jira)"},
 		"rest_create_notification_routing_policy": {"body.id: A UUID", "body.scope_kind: One of manual, global, workspace, owner, asset"},
 		"rest_apply_change_set":                   {"body.plan_digest (required)"},
 		"rest_delete_owner":                       {"path_params.id (required): A UUID"},

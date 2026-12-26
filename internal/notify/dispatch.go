@@ -59,6 +59,27 @@ type RecipientChannel interface {
 	AddressesRecipients() bool
 }
 
+// CaseChannel is a channel that follows cases, such as a ticket system: it takes
+// only the alerts that are about one.
+type CaseChannel interface {
+	Carries(Alert) bool
+}
+
+// carrying drops the channels that do not take this alert.
+func carrying(channels []Notifier, alert Alert) []Notifier {
+	out := make([]Notifier, 0, len(channels))
+	for _, ch := range channels {
+		if cc, ok := ch.(CaseChannel); ok && !cc.Carries(alert) {
+			if ephemeral, ok := ch.(interface{ Release() }); ok {
+				ephemeral.Release()
+			}
+			continue
+		}
+		out = append(out, ch)
+	}
+	return out
+}
+
 // AddressesRecipients reports whether any of channels delivers an alert to
 // its named Recipient.
 func AddressesRecipients(channels []Notifier) bool {
@@ -437,6 +458,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		// Channel resolution happens before any send.
 		return Settled(err)
 	}
+	channels = carrying(channels, alert)
 	if len(channels) == 0 {
 		return noReceiverError{}
 	}

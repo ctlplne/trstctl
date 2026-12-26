@@ -22,7 +22,7 @@ import (
 
 func TestTenantNotificationFactoryUsesOnlyTheRowsTenantGrant(t *testing.T) {
 	policy := tenantNotificationEgress{"a": {netip.MustParsePrefix("10.40.0.0/16")}}
-	factory := policy.factory(nil)
+	factory := policy.factory(nil, nil)
 	for _, tc := range []struct {
 		tenant, endpoint string
 		allowed          bool

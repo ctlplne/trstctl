@@ -40,6 +40,7 @@ import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
 import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { Select } from "@/components/ui/select";
 import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
+import { TicketsPanel } from "@/components/TicketsPanel";
 import { CertificatePlaces } from "@/pages/certificates/CertificatePlaces";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
@@ -2239,6 +2240,7 @@ function CertificateWorkspace() {
                 </dd>
               </div>
             </dl>
+            <TicketsPanel certificateId={detail.id} />
           </>
         )}
       </DetailDrawer>

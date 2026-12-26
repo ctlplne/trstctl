@@ -1843,14 +1843,21 @@ That binding cannot authorize a control-plane ticket or response dispatch.
 The control plane never polls the CMDB directly. The legacy `env:` default
 above is for ticket dispatch and cannot activate CMDB reconciliation.
 
-To resolve a ticket that trstctl opened, run `trstctl-cli itsm servicenow tickets close <id> -f
-close.json` with `{"close_notes":"..."}`, where `<id>` is the `id` that creating the ticket
-returned. The close goes through the outbox with the idempotency key of the request, to the
-instance, table and credential that the ticket was opened with. Closing a ticket again with the
-same notes changes nothing. ServiceNow does not open a ticket by itself when a certificate nears
-its end: a notification channel does not include it. A ConnectWise target with `tickets` does:
-it opens one ticket for the alert, notes later alerts on it and closes it when the alert's
-condition clears (see the ConnectWise target below).
+To resolve a ticket that trstctl opened, press **Close ticket** where the console shows it, or
+run `trstctl-cli itsm tickets close <id> -f close.json` with `{"reason":"..."}` (for ServiceNow,
+`itsm servicenow tickets close` with `{"close_notes":"..."}` does the same). `<id>` is the `id`
+that creating the ticket returned, or one from `trstctl-cli itsm tickets list`. The close goes
+through the outbox to the instance, table and credential that the ticket was opened with, and
+changes only the record whose `sys_id` ServiceNow returned then, whatever correlation ID other
+records carry. A ticket that somebody already resolved or closed stays as it is. Closing a ticket
+again with the same notes changes nothing.
+
+A ticket opened before trstctl kept record IDs is looked up by its exact correlation ID and the
+time it was asked for, and closed only when exactly one record matches. Otherwise the ticket
+shows that you have to close it in ServiceNow. A correlation ID cannot hold `^` (it joins
+conditions in a ServiceNow query) or line breaks, and has at most 100 characters.
+
+For tickets that open and close by themselves, set up a [ticket channel](#ticket-channels).
 
 Each binding serves the tenant it names and no other: a second tenant that
 tickets into the same instance needs its own binding. A queued ticket or incident
@@ -1858,6 +1865,57 @@ closure is matched again against the current bindings when it is delivered, as t
 API matched it: a binding withdrawn, made relay-only, made private or public, or
 naming another token stops it with nothing sent, and a private row reaches only the
 CIDRs its binding grants at that moment.
+
+Organizations that share one ServiceNow instance also share what its account may do there.
+trstctl closes and reads only the records it opened for the organization that asks, but a person
+who may open tickets writes into the shared instance with that account. Where organizations must
+not reach each other's records at all, give each its own account and its own binding, or its own
+instance.
+
+## Ticket channels
+
+A notification channel of type `servicenow` or `jira` keeps one ticket for one case:
+
+| Case | Opened by | Note added when | Closed when |
+| --- | --- | --- | --- |
+| A certificate is ending | the first expiry warning | a later warning is more urgent | the certificate is replaced or revoked, and no site still serves it |
+| A renewal fails | the first failed attempt | a further attempt fails | the identity is deployed again, or retired |
+| An endpoint serves the wrong certificate, or cannot be reached | the first such check | the alert becomes more severe | a later check from the same place finds it right |
+
+Other notices do not become tickets. trstctl checks for ended cases on the same schedule as its
+expiry warnings. It reads the state of each open ticket about once an hour. A retry, a restart or
+a second notice of the same case never opens a second ticket: each ticket carries a marker, and
+trstctl looks for it before it creates one. Closing a ticket yourself does not stop the
+watching: if the case gets worse, a new ticket opens.
+
+**Set up the account.** Store its token in the workspace's secrets, then name it as
+`secret://name`. A value with a colon (`user:password`, or a Jira Cloud `email:api-token`) is
+sent as basic authentication; anything else is sent as a bearer token.
+
+- ServiceNow: an account that may create, read and update records of the table (the `itil` role
+  covers `incident`). The channel address is the instance, such as
+  `https://example.service-now.com`; end it in `/api/now/table/change_request` or
+  `/api/now/table/sc_task` for another table.
+- Jira Cloud (REST API 3): an account with **Browse projects**, **Create issues**, **Transition
+  issues** and **Add comments** in the project. The channel address is the project's address,
+  such as `https://your-site.atlassian.net/projects/SEC`; add `?issuetype=Incident` for another
+  issue type than Task. The issue type needs the **Labels** field on its create screen.
+
+The address must be HTTPS and public, or inside a private range that the operator granted to the
+workspace, as for every workspace channel.
+
+**What the ticket looks like.** The title is `trstctl: ` and the notice, such as
+`trstctl: Certificate expiring: CN=pay.example.com`. The description is the whole notice.
+ServiceNow gets category `security`, urgency and impact from the severity, and the marker in
+`correlation_id` and `correlation_display`. Jira gets the marker as a label.
+
+**Try it.** Add the channel on **Notifications**, then send its test message. It opens one
+ticket named `trstctl test ticket` and closes it right away, which proves the address, the
+credential and the right to close. A failure shows on the channel like any other delivery
+failure.
+
+Jira's search can lag a few seconds behind a create. After a create with no answer, trstctl waits
+15 seconds before it creates again.
 
 ## Application ticket bridge
 

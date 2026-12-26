@@ -40,6 +40,10 @@ type ServiceNowCloseRequest struct {
 	CloseNotes           string   `json:"close_notes"`
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint,omitempty"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs,omitempty"`
+	// System is "jira" for a Jira issue and empty for ServiceNow; Transition names the
+	// Jira transition that ends it.
+	System     string `json:"system,omitempty"`
+	Transition string `json:"transition,omitempty"`
 }
 
 // IncidentCorrelationID is the correlation a trstctl incident's ServiceNow

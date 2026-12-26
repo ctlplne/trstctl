@@ -9190,11 +9190,11 @@ export interface NotificationChannelList {
 }
 
 export interface NotificationChannelRequest {
-  channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
+  channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem" | "servicenow" | "jira";
   credential_ref?: string;
   enabled?: boolean;
   endpoint_url?: string;
-  id?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem";
+  id?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem" | "servicenow" | "jira";
   label?: string;
 }
 
@@ -12144,6 +12144,7 @@ export interface ResponseIntegrationDispatch {
 }
 
 export interface ResponseIntegrationDispatchRequest {
+  certificate_id?: string;
   correlation_id?: string;
   destinations: ResponseIntegrationDestinationRequest[];
   evidence_refs?: string[];
@@ -12161,6 +12162,7 @@ export interface ResponseIntegrationQueuedDestination {
   outbox_id: number;
   provider: string;
   status: string;
+  ticket_id?: string;
 }
 
 export interface RestoreNotice {
@@ -13971,9 +13973,11 @@ export interface ServiceNowTicketCloseRequest {
 export interface ServiceNowTicketRequest {
   allow_private_endpoint?: boolean;
   category?: string;
+  certificate_id?: string;
   correlation_id?: string;
   description?: string;
   impact?: string;
+  incident_id?: string;
   instance_url: string;
   short_description: string;
   table?: "incident" | "change_request" | "sc_task";
@@ -14472,6 +14476,26 @@ export interface ThirdPartySecretScanReceipt {
   status: string;
 }
 
+export interface Ticket {
+  certificate_id?: string;
+  channel?: string;
+  id: string;
+  incident_id?: string;
+  number?: string;
+  opened_at: string;
+  problem?: string;
+  state?: string;
+  status: "opening" | "open" | "closing" | "closed" | "failed";
+  summary?: string;
+  system: "servicenow" | "jira";
+  updated_at: string;
+}
+
+export interface TicketCloseRequest {
+  reason: string;
+  transition?: string;
+}
+
 export interface TicketIntakeInput {
   allow_private_endpoint?: boolean;
   enabled?: boolean;
@@ -14526,6 +14550,10 @@ export interface TicketIntakeSchedule {
 
 export interface TicketIntakeScheduleList {
   items: TicketIntakeSchedule[];
+}
+
+export interface TicketList {
+  items: Ticket[];
 }
 
 export interface TokenIntrospection {

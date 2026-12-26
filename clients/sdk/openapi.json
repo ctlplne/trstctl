@@ -46637,7 +46637,9 @@
               "webhook",
               "pagerduty",
               "opsgenie",
-              "siem"
+              "siem",
+              "servicenow",
+              "jira"
             ],
             "type": "string"
           },
@@ -46658,7 +46660,9 @@
               "webhook",
               "pagerduty",
               "opsgenie",
-              "siem"
+              "siem",
+              "servicenow",
+              "jira"
             ],
             "type": "string"
           },
@@ -60870,6 +60874,10 @@
       },
       "ResponseIntegrationDispatchRequest": {
         "properties": {
+          "certificate_id": {
+            "description": "the certificate the dispatch is about; its tickets show there",
+            "type": "string"
+          },
           "correlation_id": {
             "type": "string"
           },
@@ -60931,6 +60939,10 @@
             "type": "string"
           },
           "status": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "description": "the ticket a ServiceNow or Jira destination opens; close it by this ID",
             "type": "string"
           }
         },
@@ -69409,6 +69421,10 @@
           "category": {
             "type": "string"
           },
+          "certificate_id": {
+            "description": "the certificate the ticket is about; the console shows the ticket there",
+            "type": "string"
+          },
           "correlation_id": {
             "type": "string"
           },
@@ -69416,6 +69432,10 @@
             "type": "string"
           },
           "impact": {
+            "type": "string"
+          },
+          "incident_id": {
+            "description": "the incident the ticket is about",
             "type": "string"
           },
           "instance_url": {
@@ -72287,6 +72307,84 @@
         ],
         "type": "object"
       },
+      "Ticket": {
+        "properties": {
+          "certificate_id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "incident_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "state": {
+            "description": "the state as the ticket system last answered it",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "opening",
+              "open",
+              "closing",
+              "closed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "system": {
+            "enum": [
+              "servicenow",
+              "jira"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "system",
+          "status",
+          "opened_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "TicketCloseRequest": {
+        "properties": {
+          "reason": {
+            "description": "why the ticket is closed; written into the ticket (at most 1000 characters)",
+            "type": "string"
+          },
+          "transition": {
+            "description": "Jira only: the name or ID of the transition; without it, the one that ends the issue",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "TicketIntakeInput": {
         "properties": {
           "allow_private_endpoint": {
@@ -72489,6 +72587,20 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/TicketIntakeSchedule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "TicketList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Ticket"
             },
             "type": "array"
           }
@@ -108537,6 +108649,148 @@
           }
         ],
         "summary": "Resolve a ServiceNow ticket that trstctl opened, through the outbox",
+        "x-trstctl-permission": "incidents:write"
+      }
+    },
+    "/api/v1/itsm/tickets": {
+      "get": {
+        "operationId": "listTickets",
+        "parameters": [
+          {
+            "description": "only the tickets of this certificate",
+            "in": "query",
+            "name": "certificate_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "only the tickets of this incident",
+            "in": "query",
+            "name": "incident_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the ServiceNow and Jira tickets trstctl opened, with the state last read",
+        "x-trstctl-permission": "incidents:read"
+      }
+    },
+    "/api/v1/itsm/tickets/{id}/close": {
+      "post": {
+        "operationId": "closeTicket",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "ticket id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketCloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ITSMTicket"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Close a ServiceNow or Jira ticket that trstctl opened, through the outbox",
         "x-trstctl-permission": "incidents:write"
       }
     },

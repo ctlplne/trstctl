@@ -455,8 +455,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 			t.Fatalf("OpenAPI %s %s = %v, want %s", want.method, want.path, op["operationId"], want.id)
 		}
 	}
-	if len(out) != 934 {
-		t.Fatalf("OpenAPI operationIds = %d, want 934", len(out))
+	// Listing the ServiceNow and Jira tickets and closing one make 936.
+	if len(out) != 936 {
+		t.Fatalf("OpenAPI operationIds = %d, want 936", len(out))
 	}
 	return out
 }

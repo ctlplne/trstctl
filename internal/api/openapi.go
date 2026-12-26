@@ -265,6 +265,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range incidentCloseSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range ticketSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range keyVaultDisableSchemas() {
 		schemas[name] = schema
 	}
@@ -5244,6 +5247,8 @@ func componentSchemas() map[string]*Schema {
 		"impact":                 str(),
 		"correlation_id":         str(),
 		"allow_private_endpoint": {Type: "boolean"},
+		"certificate_id":         {Type: "string", Description: "the certificate the ticket is about; the console shows the ticket there"},
+		"incident_id":            {Type: "string", Description: "the incident the ticket is about"},
 	}, "instance_url", "token_ref", "short_description")
 	serviceNowTicketCloseReq := object(map[string]*Schema{
 		"close_notes": {Type: "string", Description: "What to write on the ticket when it is resolved. The instance, table and credential are those the ticket was opened with."},
@@ -5262,6 +5267,7 @@ func componentSchemas() map[string]*Schema {
 		"private_egress_cidrs":   {Type: "array", Items: str()},
 	}, "provider")
 	responseIntegrationDispatchReq := object(map[string]*Schema{
+		"certificate_id":     {Type: "string", Description: "the certificate the dispatch is about; its tickets show there"},
 		"incident_id":        str(),
 		"remediation_run_id": str(),
 		"title":              str(),
@@ -5278,6 +5284,7 @@ func componentSchemas() map[string]*Schema {
 		"status":          str(),
 		"outbox_id":       {Type: "integer"},
 		"idempotency_key": str(),
+		"ticket_id":       {Type: "string", Description: "the ticket a ServiceNow or Jira destination opens; close it by this ID"},
 	}, "id", "provider", "destination", "status", "outbox_id", "idempotency_key")
 	responseIntegrationDispatch := object(map[string]*Schema{
 		"id":              str(),
