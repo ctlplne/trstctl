@@ -494,11 +494,16 @@ func (a *API) getSSHStatus(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+	a.writeJSON(w, http.StatusOK, sshStatusFor(r.Context(), tenantID, status))
+}
+
+// sshStatusFor leaves the names that a certificate may carry to callers who may issue one.
+func sshStatusFor(ctx context.Context, tenantID string, status SSHStatus) SSHStatus {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	if !principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) {
 		status.HostPrincipals, status.UserPrincipals = nil, nil
 	}
-	a.writeJSON(w, http.StatusOK, status)
+	return status
 }
 
 func (a *API) previewSSHCertificate(w http.ResponseWriter, r *http.Request) {
@@ -630,7 +635,7 @@ func (a *API) revokeSSHCertificate(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		out, err := a.sshWorkflow.RevokeSSHCertificate(ctx, tenantID, idempotencyKey, req)
-		return http.StatusOK, out, err
+		return http.StatusOK, sshStatusFor(ctx, tenantID, out), err
 	})
 }
 
