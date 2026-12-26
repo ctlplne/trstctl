@@ -52,6 +52,7 @@ var notFoundSentinels = []struct {
 	{"store.ErrAccessBundleNotFound", store.ErrAccessBundleNotFound},
 	{"store.ErrWindowsLocalAccountScanNotFound", store.ErrWindowsLocalAccountScanNotFound},
 	{"store.ErrSwitchingWaveNotFound", store.ErrSwitchingWaveNotFound},
+	{"store.ErrIssuerMoveNotFound", store.ErrIssuerMoveNotFound},
 	{"store.ErrSecretScopedSyncNotFound", store.ErrSecretScopedSyncNotFound},
 	{"store.ErrProfileEditApprovalNotFound", store.ErrProfileEditApprovalNotFound},
 	{"store.ErrIssuanceRequestNotFound", store.ErrIssuanceRequestNotFound},

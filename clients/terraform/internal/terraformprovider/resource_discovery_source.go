@@ -70,7 +70,6 @@ func (r *discoverySourceResource) Metadata(_ context.Context, req resource.Metad
 }
 
 func (r *discoverySourceResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = rschema.Schema{
 		MarkdownDescription: "A place that trstctl scans for certificates, with the schedule that runs the scan again and again. " +
 			"trstctl has no way to delete a source: destroying this resource retires its schedule and leaves the source, with its findings, in place.",
@@ -82,12 +81,11 @@ func (r *discoverySourceResource) Schema(_ context.Context, _ resource.SchemaReq
 			},
 			"name": rschema.StringAttribute{
 				Required:            true,
-				PlanModifiers:       replace,
-				MarkdownDescription: "Source name. It is unique in the tenant.",
+				MarkdownDescription: "Source name. It is unique in the tenant. A new name renames the source, which keeps its findings.",
 			},
 			"kind": rschema.StringAttribute{
 				Required:            true,
-				PlanModifiers:       replace,
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 				MarkdownDescription: "Kind of source, for example `network`, `ct_log`, `cloud_certificate` or `ssh`.",
 			},
 			"config_json": rschema.StringAttribute{
@@ -245,8 +243,8 @@ func (r *discoverySourceResource) Create(ctx context.Context, req resource.Creat
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	// The API saves a source under an existing name as a change of that source,
-	// so a create must not meet one.
+	// The API answers a create that equals a saved source with that source, so a create
+	// must not meet one that somebody else set up.
 	same, err := r.client.FindDiscoverySources(ctx, strings.TrimSpace(plan.Name.ValueString()))
 	if err != nil {
 		resp.Diagnostics.AddError("Create trstctl discovery source", err.Error())
@@ -357,13 +355,15 @@ func (r *discoverySourceResource) Update(ctx context.Context, req resource.Updat
 	}
 	plan.ID = state.ID
 	plan.ScheduleID, plan.ScheduleName = state.ScheduleID, state.ScheduleName
-	if !sameJSON([]byte(plan.ConfigJSON.ValueString()), []byte(state.ConfigJSON.ValueString())) {
+	if !plan.Name.Equal(state.Name) || !sameJSON([]byte(plan.ConfigJSON.ValueString()), []byte(state.ConfigJSON.ValueString())) {
 		key, err := newCallKey("discovery-source", "update", state.ID.ValueString())
 		if err != nil {
 			resp.Diagnostics.AddError("Update trstctl discovery source", err.Error())
 			return
 		}
-		got, err := r.client.SaveDiscoverySource(ctx, plan.source(), key)
+		changed := plan.source()
+		changed.ID = state.ID.ValueString()
+		got, err := r.client.SaveDiscoverySource(ctx, changed, key)
 		if err != nil {
 			resp.Diagnostics.AddError("Update trstctl discovery source", err.Error())
 			return

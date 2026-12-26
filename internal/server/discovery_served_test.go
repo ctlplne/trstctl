@@ -20,6 +20,8 @@ import (
 	"trstctl.com/trstctl/internal/crypto/sshtestserver"
 )
 
+// A name belongs to one source: creating the same again returns it, creating something else
+// under its name is refused and names it, and a change keeps its id.
 func TestServedDiscoverySourceUpsertRetryKeepsTenantNameIdentity(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	tok := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
@@ -31,12 +33,10 @@ func TestServedDiscoverySourceUpsertRetryKeepsTenantNameIdentity(t *testing.T) {
 		t.Fatalf("declare retry segment: status %d body %s", status, body)
 	}
 
-	create := func(idem, target string) struct {
-		ID     string          `json:"id"`
-		Config json.RawMessage `json:"config"`
-	} {
+	const sources = "/api/v1/discovery/sources"
+	save := func(method, path, idem, target string, want int) (id string, answer string) {
 		t.Helper()
-		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/discovery/sources", tok, idem, map[string]any{
+		status, body := secretsReqKey(t, h, method, path, tok, idem, map[string]any{
 			"name": "retry-safe-source",
 			"kind": "network",
 			"config": map[string]any{
@@ -44,23 +44,28 @@ func TestServedDiscoverySourceUpsertRetryKeepsTenantNameIdentity(t *testing.T) {
 				"segment": "retry-segment",
 			},
 		})
-		if status != http.StatusCreated {
-			t.Fatalf("upsert discovery source: status %d body %s", status, body)
+		if status != want {
+			t.Fatalf("%s discovery source for %s: status %d, want %d, body %s", method, target, status, want, body)
 		}
 		var source struct {
-			ID     string          `json:"id"`
-			Config json.RawMessage `json:"config"`
+			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(body, &source); err != nil {
 			t.Fatal(err)
 		}
-		return source
+		return source.ID, string(body)
 	}
 
-	first := create("discovery-name-upsert-first", "first.example.test:443")
-	second := create("discovery-name-upsert-second", "second.example.test:443")
-	if first.ID == "" || second.ID != first.ID {
-		t.Fatalf("same tenant/name changed source identity: first=%q second=%q", first.ID, second.ID)
+	const first, second = "first.example.test:443", "second.example.test:443"
+	id, _ := save(http.MethodPost, sources, "discovery-name-first", first, http.StatusCreated)
+	if again, _ := save(http.MethodPost, sources, "discovery-name-again", first, http.StatusCreated); id == "" || again != id {
+		t.Fatalf("the same source created twice has the ids %q and %q", id, again)
+	}
+	if _, refusal := save(http.MethodPost, sources, "discovery-name-second", second, http.StatusConflict); !strings.Contains(refusal, id) {
+		t.Fatalf("the refusal does not name the source to update: %s", refusal)
+	}
+	if changed, answer := save(http.MethodPut, sources+"/"+id, "discovery-name-change", second, http.StatusOK); changed != id || !strings.Contains(answer, second) {
+		t.Fatalf("the change of source %s answered %s", id, answer)
 	}
 
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/discovery/sources?limit=10", tok, nil)
@@ -75,7 +80,7 @@ func TestServedDiscoverySourceUpsertRetryKeepsTenantNameIdentity(t *testing.T) {
 	if err := json.Unmarshal(body, &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Items) != 1 || listed.Items[0].ID != first.ID {
+	if len(listed.Items) != 1 || listed.Items[0].ID != id {
 		t.Fatalf("same tenant/name produced duplicate sources: %+v", listed.Items)
 	}
 }

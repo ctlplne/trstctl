@@ -647,6 +647,10 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 		if err != nil {
 			return nil, err
 		}
+		if done == nil {
+			// Another send of this report has just ended. What it left decides this one.
+			return a.acceptExecutedReport(ctx, info, agentID, req, now)
+		}
 		defer done()
 		ctx = recording
 	}
@@ -754,23 +758,37 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	return &transport.ReportJobResultResponse{Accepted: true}, nil
 }
 
-// scanRecordTimeout bounds how long recording one scan's report may take.
-const scanRecordTimeout = 5 * time.Minute
+// scanRecordTimeout bounds how long recording one scan's report may take, and
+// scanResendWait how long a second send of the same report waits for it.
+const (
+	scanRecordTimeout = 5 * time.Minute
+	scanResendWait    = 15 * time.Second
+)
 
 // holdScanReport lets a scan's report be recorded to its end. A report of many findings can take
 // longer than the few seconds the agent waits for the answer. Ending the work with that wait left
 // the findings written and the run "running" until the job was offered again, so the recording
-// keeps going, the claim is extended for it, and a resend meanwhile is told to come back.
+// keeps going and the claim is extended for it. A second send meanwhile waits; when the first has
+// ended, both the function that ends the hold and the error are nil.
 func (a *agentService) holdScanReport(ctx context.Context, tenantID, agentID string,
 	req *transport.ReportJobResultRequest, now time.Time) (context.Context, func(), error) {
 	key := tenantID + "/" + strconv.FormatInt(req.JobID, 10)
-	if _, busy := a.scansRecording.LoadOrStore(key, true); busy {
-		return nil, nil, status.Error(codes.Unavailable, "this scan report is still being recorded; send it again shortly")
+	ended := make(chan struct{})
+	if first, busy := a.scansRecording.LoadOrStore(key, ended); busy {
+		wait, stop := context.WithTimeout(ctx, scanResendWait)
+		defer stop()
+		select {
+		case <-first.(chan struct{}):
+			return nil, nil, nil
+		case <-wait.Done():
+			return nil, nil, status.Error(codes.Unavailable, "this scan report is still being recorded; send it again shortly")
+		}
 	}
 	recording, cancel := context.WithTimeout(context.WithoutCancel(ctx), scanRecordTimeout)
 	done := func() {
 		cancel()
 		a.scansRecording.Delete(key)
+		close(ended)
 	}
 	if _, err := a.store.ExtendAgentJobClaim(recording, tenantID, agentID, req.JobID, req.Attempt, now, now.Add(scanRecordTimeout)); err != nil {
 		done()

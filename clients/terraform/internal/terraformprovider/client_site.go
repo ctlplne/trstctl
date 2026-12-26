@@ -323,12 +323,15 @@ type DiscoverySource struct {
 	Config json.RawMessage `json:"config,omitempty"`
 }
 
-// SaveDiscoverySource creates the source, or changes the settings of the one
-// that already has this name and kind.
+// SaveDiscoverySource creates the source, or changes the one whose id it carries.
 func (c *Client) SaveDiscoverySource(ctx context.Context, in DiscoverySource, key string) (DiscoverySource, error) {
-	in.ID = ""
+	method, path := routeCreateDiscoverySourceMethod, routeCreateDiscoverySourcePath
+	if in.ID != "" {
+		method, path = routeUpdateDiscoverySourceMethod, pathWith(routeUpdateDiscoverySourcePath, "id", in.ID)
+		in.ID = ""
+	}
 	var out DiscoverySource
-	err := c.do(ctx, routeCreateDiscoverySourceMethod, routeCreateDiscoverySourcePath, in, key, &out)
+	err := c.do(ctx, method, path, in, key, &out)
 	return out, err
 }
 

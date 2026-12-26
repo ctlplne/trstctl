@@ -76,6 +76,8 @@ const (
 	routeCloseIdentitiesPath                    = "/api/v1/identities/close"
 	routeCreateDiscoverySourceMethod            = "POST"
 	routeCreateDiscoverySourcePath              = "/api/v1/discovery/sources"
+	routeUpdateDiscoverySourceMethod            = "PUT"
+	routeUpdateDiscoverySourcePath              = "/api/v1/discovery/sources/{id}"
 	routeListDiscoverySourcesMethod             = "GET"
 	routeListDiscoverySourcesPath               = "/api/v1/discovery/sources"
 	routeCreateDiscoveryScheduleMethod          = "POST"
@@ -151,6 +153,7 @@ var terraformProviderOperationIDs = []string{
 	"retireDiscoverySchedule",
 	"rotateSecret",
 	"updateConnectorTarget",
+	"updateDiscoverySource",
 	"updateNotificationChannel",
 	"updateNotificationRoutingPolicy",
 	"updateOwner",

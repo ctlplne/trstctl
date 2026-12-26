@@ -711,7 +711,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A discovery source can be changed: **Edit** on the page, or `trstctl-cli discovery sources update`.
   Its runs and findings stay with it, and credential references that no read shows are kept.
   Creating a source with the name of another one no longer changes that one; it is refused with a
-  hint to the update.
+  hint to the update. The same source again returns the saved one, and adds the permission to prepare
+  deliveries when the caller has it. Terraform changes and renames a source where it is.
 - A scan run ends when its report is recorded. Recording a large report took longer than the agent
   waits, and the run stayed `running` until the agent sent the report again.
 - A scan refuses RSA keys above 8192 bits before it computes with them, so a hostile server cannot

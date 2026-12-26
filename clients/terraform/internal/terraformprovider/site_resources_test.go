@@ -346,18 +346,49 @@ func TestEndpointRefusesWhatTheServerWouldRefuse(t *testing.T) {
 }
 
 func scanConfig(url, interval, enabled string) string {
+	return namedScanConfig(url, "lan-tls", "10.0.0.0/30", interval, enabled)
+}
+
+func namedScanConfig(url, name, cidr, interval, enabled string) string {
 	sched := ""
 	if interval != "" {
 		sched = fmt.Sprintf("schedule_interval = %q\n  schedule_enabled = %s", interval, enabled)
 	}
 	return providerBlock(url) + fmt.Sprintf(`
 resource "trstctl_discovery_source" "lan" {
-  name        = "lan-tls"
+  name        = %q
   kind        = "network"
-  config_json = jsonencode({ segment = "lan", cidr = "10.0.0.0/30", ports = [443] })
+  config_json = jsonencode({ segment = "lan", cidr = %q, ports = [443] })
   %s
 }
-`, sched)
+`, name, cidr, sched)
+}
+
+// New settings and a new name change the source where it is, so its findings and its schedule
+// stay with it.
+func TestDiscoverySourceIsChangedWhereItIs(t *testing.T) {
+	f, srv := newFake(t)
+	is := func(name, cidr string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.sources) != 1 || len(f.schedules) != 1 {
+				return fmt.Errorf("%d sources and %d schedules, want one of each", len(f.sources), len(f.schedules))
+			}
+			for _, s := range f.sources {
+				if config, _ := s["config"].(map[string]any); s["name"] != name || config["cidr"] != cidr {
+					return fmt.Errorf("source = %v, want %s with %s", s, name, cidr)
+				}
+			}
+			return nil
+		}
+	}
+	runPluginTest(t, f, srv, []resource.TestStep{
+		{Config: scanConfig(srv.URL, "24h", "true"), Check: is("lan-tls", "10.0.0.0/30")},
+		{Config: namedScanConfig(srv.URL, "lan-tls", "10.0.1.0/30", "24h", "true"), Check: is("lan-tls", "10.0.1.0/30")},
+		{Config: namedScanConfig(srv.URL, "branch-tls", "10.0.1.0/30", "24h", "true"), Check: is("branch-tls", "10.0.1.0/30")},
+		{Config: namedScanConfig(srv.URL, "branch-tls", "10.0.1.0/30", "24h", "true"), PlanOnly: true},
+	})
 }
 
 func TestDiscoverySourceKeepsItsScheduleInStep(t *testing.T) {

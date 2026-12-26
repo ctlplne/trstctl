@@ -164,7 +164,8 @@ func (e *DiscoverySourceNameTaken) Error() string {
 
 // CreateDiscoverySource records a new source. A request that equals the saved source of the
 // same name returns that source and records nothing; a different one is refused, so creating
-// never changes a source. The caller sets no ID.
+// never changes a source's settings. The same settings from someone who may also prepare
+// deliveries add that permission. The caller sets no ID.
 func (o *Orchestrator) CreateDiscoverySource(ctx context.Context, tenantID string, in store.DiscoverySource) (store.DiscoverySource, error) {
 	var result store.DiscoverySource
 	err := o.store.WithTenantResourceCreation(ctx, tenantID, "discovery-source", func(fenced context.Context) error {
@@ -177,8 +178,11 @@ func (o *Orchestrator) CreateDiscoverySource(ctx context.Context, tenantID strin
 			return err
 		case saved.Kind != in.Kind:
 			return ErrDiscoverySourceIdentityConflict
-		case saved.PreparationAuthorized != in.PreparationAuthorized || !sameJSON(saved.Config, in.Config):
+		case !sameJSON(saved.Config, in.Config):
 			return &DiscoverySourceNameTaken{ID: saved.ID}
+		case in.PreparationAuthorized && !saved.PreparationAuthorized:
+			result, err = o.upsertDiscoverySourceFenced(fenced, tenantID, in)
+			return err
 		}
 		result = saved
 		return nil

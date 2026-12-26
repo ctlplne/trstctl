@@ -454,7 +454,8 @@ resource "trstctl_discovery_source" "lan" {
 `schedule_interval` is at least `1m`; leave it out to scan only when someone starts a run. A new interval
 retires the schedule and starts another one, because trstctl cannot change an interval.
 `schedule_enabled = false` pauses the schedule. A schedule that someone retired in the console shows as a
-difference, and `apply` starts a new one. A create refuses a name that another source has, so the provider
+difference, and `apply` starts a new one. A new `name` or `config_json` changes the source where it is, so
+it keeps its findings; a new `kind` starts another source. A create refuses a name that another source has, so the provider
 never changes a source that you did not write; it takes back the one that a destroy of the same settings left.
 Import a source by its id or name; the import takes over its schedule when it has exactly one that is active.
 

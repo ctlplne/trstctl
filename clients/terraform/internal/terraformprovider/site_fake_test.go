@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -280,15 +281,27 @@ func (f *fakeTrstctl) discoveryRoute(w http.ResponseWriter, r *http.Request, par
 	switch {
 	case r.URL.Path == "/api/v1/discovery/sources" && r.Method == http.MethodPost:
 		for id, s := range f.sources {
-			if s["name"] == body["name"] {
-				s["config"] = body["config"]
-				f.reply(w, 201, f.sources[id])
-				return
+			switch {
+			case s["name"] != body["name"]:
+				continue
+			case reflect.DeepEqual(s["config"], body["config"]):
+				f.reply(w, 201, s)
+			default:
+				f.reply(w, 409, map[string]any{"status": 409, "detail": "a discovery source with this name already exists with other settings, so nothing was changed; update source " + id + ", or choose another name"})
 			}
+			return
 		}
 		id := f.id("source")
 		f.sources[id] = map[string]any{"id": id, "kind": body["kind"], "name": body["name"], "config": body["config"]}
 		f.reply(w, 201, f.sources[id])
+	case strings.HasPrefix(r.URL.Path, "/api/v1/discovery/sources/") && r.Method == http.MethodPut:
+		s, ok := f.sources[strings.TrimPrefix(r.URL.Path, "/api/v1/discovery/sources/")]
+		if !ok {
+			f.reply(w, 404, map[string]any{"status": 404, "detail": "discovery source not found"})
+			return
+		}
+		s["name"], s["config"] = body["name"], body["config"]
+		f.reply(w, 200, s)
 	case r.URL.Path == "/api/v1/discovery/sources":
 		items := []any{}
 		for _, s := range f.sources {

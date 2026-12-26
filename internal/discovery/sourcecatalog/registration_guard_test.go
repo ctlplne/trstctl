@@ -20,6 +20,7 @@ func TestEveryDiscoverySourceRegistrationHasOwnerClassification(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
 	expected := map[string]string{
 		"internal/api/discovery.go:createDiscoverySource":                             "tenant-authored generic declaration",
+		"internal/api/discovery.go:updateDiscoverySource":                             "tenant-authored change of a generic declaration",
 		"internal/api/ct_monitoring.go:updateCTMonitoring":                            "tenant-authored CT declaration",
 		"internal/api/secrets_scanning.go:ingestThirdPartySecretScan":                 "product-owned third-party secret scan",
 		"internal/api/secrets_scanning.go:queueSecretRepoScan":                        "product-owned repository secret scan (authenticated and provider-signed webhooks)",
@@ -61,7 +62,7 @@ func TestEveryDiscoverySourceRegistrationHasOwnerClassification(t *testing.T) {
 						return true
 					}
 					selector, ok := call.Fun.(*ast.SelectorExpr)
-					if ok && selector.Sel.Name == "UpsertDiscoverySource" {
+					if ok && (selector.Sel.Name == "UpsertDiscoverySource" || selector.Sel.Name == "CreateDiscoverySource") {
 						found[filepath.ToSlash(rel)+":"+fn.Name.Name] = true
 					}
 					return true
