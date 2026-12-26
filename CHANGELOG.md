@@ -714,6 +714,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   hint to the update.
 - A scan run ends when its report is recorded. Recording a large report took longer than the agent
   waits, and the run stayed `running` until the agent sent the report again.
+- A scan refuses RSA keys above 8192 bits before it computes with them, so a hostile server cannot
+  keep a scan busy. A certificate that vanished from a file is called replaced only when trstctl
+  keeps that file on the same host.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -854,6 +857,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The Kubernetes pages name the resources in full (`clusterissuers.trstctl.com`), say that
   cert-manager issues nothing without an approver, what nginx does when its Secret changes, and
   that `kind load docker-image` cannot load an image pinned by digest.
+- With `networkPolicy.enabled`, the pod that checks the settings before a chart upgrade has a
+  network rule that lets nothing in or out.
 
 ### Notifications and ownership
 
@@ -1136,6 +1141,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   decide it (`issuers:write`).
 - In single-operator mode the only operator can open their own waiting change from **Review
   request**. Before, the button was disabled beside an open request.
+- An API token limited to one authority and one rule is refused on the Vault-compatible routes
+  too.
 
 ### Secrets and connectors
 
