@@ -16,11 +16,15 @@ import (
 )
 
 func TestFailedActionDetailHasNoSecretInIt(t *testing.T) {
+	passwordFile := "/etc/tool.pw"
+	if runtime.GOOS == "windows" {
+		passwordFile = `C:\ProgramData\tool.pw`
+	}
 	said := strings.Join([]string{
 		"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ", "-----END PRIVATE KEY-----",
 		"login with password=hunter2222", "store password was correct-horse-battery",
 		"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9w", "pg_ctl: PGDATA unset",
-		"cannot open amqp://guest:rabbit-hole@127.0.0.1/", "usage: tool --admin-token s3cr3t-value --password-file /etc/tool.pw run",
+		"cannot open amqp://guest:rabbit-hole@127.0.0.1/", "usage: tool --admin-token s3cr3t-value --password-file " + passwordFile + " run",
 	}, "\n")
 	text := redactFailure(said, Material{"secret://store": []byte("correct-horse-battery")})
 	for _, secret := range []string{"MIIEvQ", "hunter2222", "correct-horse", "QUJDREVG", "rabbit-hole", "s3cr3t-value"} {
@@ -28,7 +32,7 @@ func TestFailedActionDetailHasNoSecretInIt(t *testing.T) {
 			t.Errorf("%q survived in %q", secret, text)
 		}
 	}
-	for _, useful := range []string{"pg_ctl: PGDATA unset", "amqp://", "@127.0.0.1/", "--password-file /etc/tool.pw run"} {
+	for _, useful := range []string{"pg_ctl: PGDATA unset", "amqp://", "@127.0.0.1/", "--password-file " + passwordFile + " run"} {
 		if !strings.Contains(text, useful) {
 			t.Errorf("%q was lost: %q", useful, text)
 		}

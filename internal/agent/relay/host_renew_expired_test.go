@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,7 +118,9 @@ func TestHostRenewalSurvivesAJobThatEnded(t *testing.T) {
 
 			ch := &datedRenewChannel{age: tc.age}
 			ch.jobs = []relay.Job{renewJob(t, intent)}
-			if got := run(ch, tc.reload); got.outcome != relay.OutcomeFailed || got.detail != tc.wantDetail {
+			// The command that stands for a failing one prints its usage on some systems.
+			got := run(ch, tc.reload)
+			if phrase, _, _ := strings.Cut(got.detail, "\nDetail from the host:"); got.outcome != relay.OutcomeFailed || phrase != tc.wantDetail {
 				t.Fatalf("first job = %s %q, want failed %q", got.outcome, got.detail, tc.wantDetail)
 			}
 			if installed(certPath) != current || installed(keyPath) != currentKey {
