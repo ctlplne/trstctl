@@ -244,13 +244,13 @@ function CodeSigningSetup() {
     },
   };
   return (
-    <div className="grid gap-2 text-sm">
+    <div className="grid grid-cols-1 gap-2 text-sm">
       <p>{t("codesign.off.minimal")}</p>
-      <pre aria-label={t("codesign.off.settingsLabel")} className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+      <pre aria-label={t("codesign.off.settingsLabel")} className="whitespace-pre-wrap wrap-anywhere rounded-control bg-muted p-2 text-xs">
         <code>{JSON.stringify(settings, null, 2)}</code>
       </pre>
       <p>{t("codesign.off.withLog")}</p>
-      <pre aria-label={t("codesign.off.logLabel")} className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+      <pre aria-label={t("codesign.off.logLabel")} className="whitespace-pre-wrap wrap-anywhere rounded-control bg-muted p-2 text-xs">
         <code>{JSON.stringify(withLog, null, 2)}</code>
       </pre>
     </div>
