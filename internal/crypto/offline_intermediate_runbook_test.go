@@ -39,7 +39,7 @@ func TestRunbookOpenSSLCommandMakesAnAcceptedOfflineIntermediate(t *testing.T) {
 	dir := t.TempDir()
 	run := func(name string, args ...string) {
 		t.Helper()
-		cmd := exec.Command(name, args...)
+		cmd := exec.Command(name, args...) // #nosec G204 -- openssl and the shell commands of the runbook, in the test's own folder (CWE-78)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
@@ -54,7 +54,7 @@ func TestRunbookOpenSSLCommandMakesAnAcceptedOfflineIntermediate(t *testing.T) {
 
 	der := func(file string) []byte {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join(dir, file))
+		data, err := os.ReadFile(filepath.Join(dir, file)) // #nosec G304 -- a file that the test made in its own folder (CWE-22)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +65,7 @@ func TestRunbookOpenSSLCommandMakesAnAcceptedOfflineIntermediate(t *testing.T) {
 		return block.Bytes
 	}
 	run("openssl", "pkey", "-in", "intermediate-key.pem", "-pubout", "-outform", "DER", "-out", "intermediate.pub.der")
-	public, err := os.ReadFile(filepath.Join(dir, "intermediate.pub.der"))
+	public, err := os.ReadFile(filepath.Join(dir, "intermediate.pub.der")) // #nosec G304 -- a file that the test made in its own folder (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
