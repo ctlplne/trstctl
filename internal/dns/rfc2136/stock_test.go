@@ -37,13 +37,15 @@ func TestStockBINDAcceptsTheKeyThatTSIGKeygenPrints(t *testing.T) {
 	if _, err := docker(t, "version", "--format", "{{.Server.Version}}"); err != nil {
 		t.Skipf("docker is required to run the stock BIND: %v", err)
 	}
-	key, err := docker(t, "run", "--rm", "--entrypoint", "tsig-keygen", stockBINDImage, "-a", "hmac-sha256", "update-key")
+	said, err := docker(t, "run", "--rm", "--entrypoint", "tsig-keygen", stockBINDImage, "-a", "hmac-sha256", "update-key")
 	if err != nil {
-		t.Fatalf("tsig-keygen: %v %s", err, key)
+		t.Fatalf("tsig-keygen: %v %s", err, said)
 	}
+	// Where the image is new, Docker says first that it fetches it.
+	key := regexp.MustCompile(`(?s)key "update-key" \{.*\};`).Find(said)
 	match := regexp.MustCompile(`secret "([^"]+)"`).FindSubmatch(key)
 	if match == nil {
-		t.Fatalf("tsig-keygen printed no secret: %s", key)
+		t.Fatalf("tsig-keygen printed no key: %s", said)
 	}
 	dir := t.TempDir()
 	files := map[string]string{
