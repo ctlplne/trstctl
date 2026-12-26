@@ -37540,6 +37540,10 @@
                 "cert_path": {
                   "type": "string"
                 },
+                "confirmed": {
+                  "description": "A person knows that this host serves the site. A site that only a file scan found is moved only with it, because the scan is the word of that host's own agent.",
+                  "type": "boolean"
+                },
                 "connector": {
                   "type": "string"
                 },

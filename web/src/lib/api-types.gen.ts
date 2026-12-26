@@ -7109,7 +7109,7 @@ export interface IssuerMoveRequest {
   preview_digest?: string;
   profile_name?: string;
   reason?: string;
-  sites?: { cert_path?: string; connector?: string; host_profile?: string; key: string; key_path?: string; owner_id?: string; skip?: boolean; verify_address?: string }[];
+  sites?: { cert_path?: string; confirmed?: boolean; connector?: string; host_profile?: string; key: string; key_path?: string; owner_id?: string; skip?: boolean; verify_address?: string }[];
   subject_key_algorithm?: string;
   to_issuer: EndpointIssuer;
 }

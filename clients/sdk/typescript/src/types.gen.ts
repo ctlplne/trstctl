@@ -24194,6 +24194,8 @@ export interface components {
             reason?: string;
             sites?: {
                 cert_path?: string;
+                /** @description A person knows that this host serves the site. A site that only a file scan found is moved only with it, because the scan is the word of that host's own agent. */
+                confirmed?: boolean;
                 connector?: string;
                 host_profile?: string;
                 key: string;
