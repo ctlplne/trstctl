@@ -313,6 +313,7 @@ describe("certificate inventory server search", () => {
   });
 
   it("clears hidden bulk selections when the search changes", async () => {
+    account.permissions.push("identities:write");
     apiMock.certificatePage.mockImplementation(({ query }: { query?: string }) => Promise.resolve(page(query || "initial")));
     mount();
     const checkbox = await screen.findByRole("checkbox", { name: "Select CN=initial" });

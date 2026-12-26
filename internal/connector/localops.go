@@ -465,32 +465,64 @@ func ReadLocalFile(config LocalOpsConfig, path string) ([]byte, error) {
 }
 
 func (o *localOps) WriteFile(path string, data []byte) error {
-	clean, err := o.allowedPath(path)
-	if err != nil {
-		return err
-	}
-	if _, reserved := o.readGroups[clean]; reserved {
-		return refusedPath("connector: service_read_groups reserves this file for its configured service")
-	}
-	return atPath(clean, o.writeConfined(clean, data))
+	return o.WriteFiles([]FileWrite{{Path: path, Data: data}})
 }
 
-// writeConfined writes data to clean through the root handle: the temporary
-// file is created and renamed relative to the handle, never by path.
-func (o *localOps) writeConfined(clean string, data []byte) error {
-	handle, rel, err := o.openConfined(clean)
-	if err != nil {
-		return err
+func (o *localOps) WriteFiles(files []FileWrite) error {
+	set := make([]FileWrite, len(files))
+	for i, file := range files {
+		clean, err := o.allowedPath(file.Path)
+		if err != nil {
+			return err
+		}
+		if _, reserved := o.readGroups[clean]; reserved {
+			return refusedPath("connector: service_read_groups reserves this file for its configured service")
+		}
+		set[i] = FileWrite{Path: clean, Data: file.Data}
 	}
-	defer func() { _ = handle.Close() }()
-	tmpRel, err := stageCredential(handle, rel, data, 0)
-	if err != nil {
-		return err
+	return o.writeConfined(set)
+}
+
+// writeConfined prepares every file beside its place, on disk, before it renames
+// the first one. Each is created and renamed relative to a handle of the approved
+// root, never by path.
+func (o *localOps) writeConfined(files []FileWrite) (err error) {
+	type prepared struct {
+		handle             *os.Root
+		clean, rel, staged string
 	}
-	if err := handle.Rename(tmpRel, rel); err != nil {
-		return errors.Join(err, handle.Remove(tmpRel))
+	var set []*prepared
+	defer func() {
+		for _, f := range set {
+			if f.staged != "" {
+				err = errors.Join(err, f.handle.Remove(f.staged))
+			}
+			_ = f.handle.Close()
+		}
+	}()
+	for _, file := range files {
+		handle, rel, err := o.openConfined(file.Path)
+		if err != nil {
+			return atPath(file.Path, err)
+		}
+		f := &prepared{handle: handle, clean: file.Path, rel: rel}
+		set = append(set, f)
+		if f.staged, err = stageCredential(handle, rel, file.Data, 0); err != nil {
+			return atPath(file.Path, err)
+		}
 	}
-	return syncLocalDirectory(filepath.Dir(clean))
+	for _, f := range set {
+		if err := f.handle.Rename(f.staged, f.rel); err != nil {
+			return atPath(f.clean, err)
+		}
+		f.staged = ""
+	}
+	for _, f := range set {
+		if err := syncLocalDirectory(filepath.Dir(f.clean)); err != nil {
+			return atPath(f.clean, err)
+		}
+	}
+	return nil
 }
 
 // stageCredential sets any approved group on the open file before sync. The

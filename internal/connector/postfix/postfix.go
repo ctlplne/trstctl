@@ -104,10 +104,13 @@ func (c *Connector) Deploy(_ context.Context, sb connector.Sandbox, dep connecto
 		c.observe(dep.Target, "noop")
 		return nil
 	}
-	for _, f := range files {
-		if err := sb.WriteFile(f.path, f.data); err != nil {
-			return c.failWithRollback(sb, old, dep.Target, "write "+f.label, err, nil)
-		}
+	// Both daemons start a process for new connections and read the files then.
+	set := make([]connector.FileWrite, len(files))
+	for i, f := range files {
+		set[i] = connector.FileWrite{Path: f.path, Data: f.data}
+	}
+	if err := connector.WriteFiles(sb, set); err != nil {
+		return c.failWithRollback(sb, old, dep.Target, "write the certificate and key files", err, nil)
 	}
 	for _, svc := range c.services() {
 		if len(svc.cfg.ValidateCommand) == 0 {

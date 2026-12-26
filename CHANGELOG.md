@@ -469,6 +469,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   confirmation, or cannot be moved from here.
 - Importing certificates and handing them over keep their request across a reload of the page, so
   that asking again is answered once.
+- Postfix and Dovecot get their certificate and key at nearly the same moment. A Postfix process
+  that started between the two files found a pair that does not match and offered no encryption
+  until the reload that followed.
 
 ### Certificate authorities
 

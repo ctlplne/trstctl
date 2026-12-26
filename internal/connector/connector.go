@@ -94,6 +94,34 @@ type Sandbox interface {
 	Request(req *http.Request) (*http.Response, error)
 }
 
+// FileWrite is one file of a set that is only valid together.
+type FileWrite struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+}
+
+// FileSetWriter is the optional capability of a Sandbox or an Ops to replace a
+// set of files at nearly the same moment.
+type FileSetWriter interface {
+	WriteFiles(files []FileWrite) error
+}
+
+// WriteFiles writes files that are only valid together, such as a certificate
+// and its key. On a host every file is prepared before the first one changes: a
+// file that cannot be written leaves the others as they were, and a service that
+// starts a process between two of them does not find a pair that does not match.
+func WriteFiles(sb Sandbox, files []FileWrite) error {
+	if set, ok := sb.(FileSetWriter); ok {
+		return set.WriteFiles(files)
+	}
+	for _, f := range files {
+		if err := sb.WriteFile(f.Path, f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Ops performs the raw deployment operations a Sandbox gates. Production wires
 // real network/filesystem/exec; tests and conformance wire MemoryOps.
 type Ops interface {
@@ -181,6 +209,24 @@ func (s *sandbox) WriteFile(path string, data []byte) error {
 		return ErrDenied
 	}
 	return s.keepRefusal(s.ops.WriteFile(path, data))
+}
+
+func (s *sandbox) WriteFiles(files []FileWrite) error {
+	for _, f := range files {
+		if !s.grant.Allows(pluginhost.CapFSWrite, f.Path) {
+			s.denied++
+			return ErrDenied
+		}
+	}
+	if set, ok := s.ops.(FileSetWriter); ok {
+		return s.keepRefusal(set.WriteFiles(files))
+	}
+	for _, f := range files {
+		if err := s.ops.WriteFile(f.Path, f.Data); err != nil {
+			return s.keepRefusal(err)
+		}
+	}
+	return nil
 }
 
 func (s *sandbox) Exec(name string, args ...string) error {

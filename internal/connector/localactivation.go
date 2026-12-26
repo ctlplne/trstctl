@@ -84,6 +84,16 @@ func (a *localActivation) WriteFile(path string, data []byte) error {
 	return atPath(path, a.stage(path, data))
 }
 
+// WriteFiles stages each file like WriteFile; publish installs the whole set.
+func (a *localActivation) WriteFiles(files []FileWrite) error {
+	for _, f := range files {
+		if err := a.WriteFile(f.Path, f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *localActivation) stage(path string, data []byte) error {
 	if a.published {
 		return errors.New("connector: unexpected write after configuration check")
@@ -169,23 +179,25 @@ func (a *localActivation) publish(ctx context.Context) error {
 			return errors.New("connector: missing staged credentials")
 		}
 		for _, f := range a.files {
-			if err := f.check(f.rel, f.prior); err != nil {
+			if err := errors.Join(f.check(f.rel, f.prior), f.check(f.staged, f.next)); err != nil {
 				return err
 			}
-			if err := f.check(f.staged, f.next); err != nil {
-				return err
-			}
+		}
+		// Nothing slow between two renames: a service may read the files at any
+		// moment, and they are only valid together.
+		for _, f := range a.files {
 			if err := f.root.Rename(f.staged, f.rel); err != nil {
 				return atPath(f.clean, err)
 			}
 			f.staged, f.installed = "", true
+		}
+		for _, f := range a.files {
 			if err := syncLocalDirectory(filepath.Dir(f.clean)); err != nil {
 				return err
 			}
 		}
 		a.published = true
 	}
-
 	return nil
 }
 

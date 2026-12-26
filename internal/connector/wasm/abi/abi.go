@@ -111,23 +111,26 @@ type Error struct {
 
 // Sandbox operations a guest may ask the host to perform.
 const (
-	SandboxSend      = "send"
-	SandboxReadFile  = "read_file"
-	SandboxWriteFile = "write_file"
-	SandboxExec      = "exec"
-	SandboxHTTP      = "http"
+	SandboxSend       = "send"
+	SandboxReadFile   = "read_file"
+	SandboxWriteFile  = "write_file"
+	SandboxWriteFiles = "write_files"
+	SandboxExec       = "exec"
+	SandboxHTTP       = "http"
 )
 
 // SandboxOp is one Sandbox operation the connector made inside the guest.
 type SandboxOp struct {
-	Op      string       `json:"op"`
-	Target  string       `json:"target,omitempty"`
-	Payload []byte       `json:"payload,omitempty"`
-	Path    string       `json:"path,omitempty"`
-	Data    []byte       `json:"data,omitempty"`
-	Name    string       `json:"name,omitempty"`
-	Args    []string     `json:"args,omitempty"`
-	Request *HTTPRequest `json:"request,omitempty"`
+	Op      string `json:"op"`
+	Target  string `json:"target,omitempty"`
+	Payload []byte `json:"payload,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Data    []byte `json:"data,omitempty"`
+	// Files is the set of write_files.
+	Files   []connector.FileWrite `json:"files,omitempty"`
+	Name    string                `json:"name,omitempty"`
+	Args    []string              `json:"args,omitempty"`
+	Request *HTTPRequest          `json:"request,omitempty"`
 }
 
 // HTTPRequest is the part of an *http.Request a connector controls.

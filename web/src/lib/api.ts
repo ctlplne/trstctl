@@ -4360,12 +4360,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     ),
   withdrawBrokerAgent: (agentID, input, idempotencyKey) =>
     mutate<BrokerAgentWithdrawal>("POST", `/api/v1/broker/agents/${encodeURIComponent(agentID)}/withdraw`, input, idempotencyKey),
-  previewWorkloadRevocation: (spiffeID) =>
-    req<WorkloadRevocationPlan>("/api/v1/workloads/identities/revocation-preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ spiffe_id: spiffeID }),
-    }),
+  previewWorkloadRevocation: (spiffeID) => postRead<WorkloadRevocationPlan>("/api/v1/workloads/identities/revocation-preview", { spiffe_id: spiffeID }),
   revokeWorkloadIdentity: (spiffeID, reason, idempotencyKey) =>
     mutate<WorkloadRevocationPlan>("POST", "/api/v1/workloads/identities/revoke", { spiffe_id: spiffeID, reason }, idempotencyKey),
   releaseWorkloadIdentity: (spiffeID, reason, idempotencyKey) =>

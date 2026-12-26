@@ -31,7 +31,7 @@ func TestN0136ConfinedFileOpsRefuseADirectorySwappedForASymlink(t *testing.T) {
 	if got, err := ops.readConfined(swapped); err == nil {
 		t.Fatalf("read followed the swapped directory out of the root: %q", got)
 	}
-	if err := ops.writeConfined(filepath.Join(canonicalRoot, "sub", "new.pem"), []byte("x")); err == nil {
+	if err := ops.writeConfined([]FileWrite{{Path: filepath.Join(canonicalRoot, "sub", "new.pem"), Data: []byte("x")}}); err == nil {
 		t.Fatal("write followed the swapped directory out of the root")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "new.pem")); err == nil {

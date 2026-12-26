@@ -45,7 +45,7 @@ describe("quiet confidence v2", () => {
 
   it("contains wide operational tables and exposes them to keyboard users", () => {
     expect(certificateSource).toContain('className="min-w-0 max-w-full"');
-    expect(lifecycleSource).toContain('<ScrollableTableRegion label={t("certificateCockpit.queue.title")}');
+    expect(lifecycleSource).toContain('<ScrollableTableRegion label={t("grid.scrollableColumns", { label: t("certificateCockpit.queue.title") })}');
     expect(secretsSource).toContain('<ScrollableTableRegion label={t("secrets.grant.ledgerCaption")}');
   });
 

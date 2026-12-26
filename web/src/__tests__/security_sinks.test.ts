@@ -91,13 +91,14 @@ describe("SPA security sinks (SURFACE-I01)", () => {
     expect(offenders, `internal ticket ID(s) found in user-facing UI:\n${offenders.join("\n")}`).toEqual([]);
   });
 
-  it("stores no auth token in localStorage/sessionStorage (only the theme uses storage)", () => {
+  it("stores no auth token in localStorage/sessionStorage (only preferences and open requests use storage)", () => {
     const offenders: string[] = [];
     for (const f of files) {
       const body = readFileSync(f, "utf8");
       const rel = path.relative(SRC, f);
-      // No sessionStorage anywhere.
-      if (/\bsessionStorage\b/.test(body)) {
+      // sessionStorage only for the request keys of commands that have no answer yet: a random
+      // key and the digest of a review, for a quarter of an hour, never the request itself.
+      if (/\bsessionStorage\b/.test(body) && !rel.includes("openCommands")) {
         offenders.push(`${rel}: uses sessionStorage`);
       }
       // localStorage is allowed only for the theme preference, DataGrid view metadata,

@@ -17,7 +17,7 @@ import (
 )
 
 func TestLocalActivationInterrupted(t *testing.T) {
-	for _, scenario := range []string{"second-write", "cancel", "partial-publish", "intervening-edit"} {
+	for _, scenario := range []string{"second-write", "cancel", "edit-before-publish", "partial-publish", "intervening-edit"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			raw, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{dir}})
@@ -54,11 +54,21 @@ func TestLocalActivationInterrupted(t *testing.T) {
 				if err := a.WriteFile(key, []byte("fixture")); err != nil {
 					t.Fatal(err)
 				}
+				// The host stopped between the two renames.
+				first := a.files[0]
+				if err := first.root.Rename(first.staged, first.rel); err != nil {
+					t.Fatal(err)
+				}
+				first.staged, first.installed = "", true
+			case "edit-before-publish":
+				if err := a.WriteFile(key, []byte("fixture")); err != nil {
+					t.Fatal(err)
+				}
 				if err := host.WriteFile(key, []byte("operator")); err != nil {
 					t.Fatal(err)
 				}
-				if err := a.ExecContext(ctx, "validate", nil); err == nil || !a.files[0].installed || a.files[1].installed {
-					t.Fatalf("expected interruption between renames: %v", err)
+				if err := a.ExecContext(ctx, "validate", nil); err == nil || a.files[0].installed || a.files[1].installed {
+					t.Fatalf("an operator's edit of one file must keep the whole set out: %v", err)
 				}
 				if got, err := host.ReadFile(key); err != nil || !bytes.Equal(got, []byte("operator")) {
 					t.Fatal("overwrote an operator's new file")

@@ -189,6 +189,11 @@ func (s *sandbox) WriteFile(path string, data []byte) error {
 	return err
 }
 
+func (s *sandbox) WriteFiles(files []connector.FileWrite) error {
+	_, err := s.do(abi.SandboxOp{Op: abi.SandboxWriteFiles, Files: files})
+	return err
+}
+
 func (s *sandbox) Exec(name string, args ...string) error {
 	_, err := s.do(abi.SandboxOp{Op: abi.SandboxExec, Name: name, Args: args})
 	return err

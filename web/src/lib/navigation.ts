@@ -162,6 +162,7 @@ export const navSpaces: NavSpace[] = [
         items: [
           { to: "/workloads", labelKey: "nav.item.workloads", icon: "spiffe", mode: "real", featureIds: ["F25", "F30", "F61"] },
           { to: "/identities", labelKey: "nav.item.identities", icon: "identity", mode: "real", featureIds: ["F4", "F6", "F59"] },
+          { to: "/identities/all", labelKey: "allIdentities.title", icon: "identity", mode: "real", featureIds: ["F59"] },
         ],
       },
       {

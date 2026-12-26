@@ -24,6 +24,7 @@ const { bootstrapFixture } = vi.hoisted(() => {
     "certs:issue",
     "certs:read",
     "certs:request",
+    "certs:write",
     "connectors:read",
     "discovery:read",
     "graph:read",

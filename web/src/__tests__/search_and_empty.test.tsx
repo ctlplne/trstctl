@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import * as auth from "@/auth/AuthProvider";
 import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -356,7 +356,12 @@ describe("guiding empty states", () => {
 });
 
 describe("certificate inventory gap closure", () => {
+  let session: { mockRestore: () => void };
   beforeEach(() => {
+    session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...renderHook(auth.useAuth).result.current,
+      user: { tenant_id: "tenant-1", subject: "inventory-editor", permissions: ["certs:read", "certs:write"] },
+    });
     apiMock.certificatePage.mockReset();
     apiMock.certificateHealth.mockReset();
     apiMock.getCertificate.mockReset();
@@ -365,6 +370,7 @@ describe("certificate inventory gap closure", () => {
     apiMock.revocationHealth.mockReset();
     apiMock.submitCertificateTransparency.mockReset();
   });
+  afterEach(() => session.mockRestore());
 
   it("loads server-side pages, applies expiring_before, and reaches the no-more-pages state", async () => {
     apiMock.certificatePage.mockImplementation(async (options) => {
