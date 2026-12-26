@@ -204,8 +204,8 @@ function actionsFor(state: string, unconfirmed = false): Action[] {
     case "issued":
       return [
         // A certificate that is installed and not confirmed can be renewed at any time.
-        ...(unconfirmed ? [{ label: translateNow("source.renew.90c1689b0b"), to: "renewing" as const }] : []),
-        { label: translateNow("source.deploy.4c236daafb"), to: "deployed" },
+        // It is on its server already: Deploy would only mark it deployed unchecked.
+        unconfirmed ? { label: translateNow("source.renew.90c1689b0b"), to: "renewing" } : { label: translateNow("source.deploy.4c236daafb"), to: "deployed" },
         { label: translateNow("source.revoke.87e6d00bbf"), to: "revoked" },
       ];
     case "deployed":

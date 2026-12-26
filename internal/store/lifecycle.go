@@ -77,6 +77,16 @@ func (s *Store) ListExpiringActiveCertificates(ctx context.Context, tenantID str
 // servedEndpointSQL holds for an identity i whose endpoint counts for expiry alerts.
 const servedEndpointSQL = `(i.kind = 'x509_certificate' AND i.status NOT IN ('revoked', 'retired') AND i.status <> 'requested')`
 
+// handedOverSQL is a subquery with the identities of tenant $1 whose site serves the
+// certificate of the identity that replaced them. The old record stays until a person revokes
+// it, and nothing about its certificate concerns the site any more. The subquery names no
+// outer row, so the successors are read once for all sites.
+const handedOverSQL = `(SELECT successor.attributes->>'endpoint_replaces_identity_id' FROM identities successor
+	 WHERE successor.tenant_id = $1 AND successor.attributes->>'endpoint_replaces_identity_id' IS NOT NULL
+	   AND successor.status IN ('deployed', 'renewing', 'renewal_failed'))`
+
+const notHandedOverSQL = `i.id::text NOT IN ` + handedOverSQL
+
 // expiryAlertSQL holds for a certificate c whose end somebody should hear about: the one
 // in service. That is not always the newest. A renewal that was signed and not installed,
 // a delivery that failed or a rollback leaves the old certificate on its endpoint, while
@@ -113,12 +123,16 @@ func (s *Store) ListAlertableCertificates(ctx context.Context, tenantID string, 
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`WITH every AS MATERIALIZED (
-			   SELECT `+lastServedFingerprintSQL+` AS fingerprint FROM identities i WHERE i.tenant_id = $1 AND `+servedEndpointSQL+`),
+			   SELECT `+lastServedFingerprintSQL+` AS fingerprint FROM identities i WHERE i.tenant_id = $1 AND `+servedEndpointSQL+` AND `+notHandedOverSQL+`),
 			 proved AS MATERIALIZED (SELECT fingerprint FROM every WHERE fingerprint IS NOT NULL),
+			 handed_over AS MATERIALIZED (
+			   SELECT r.fingerprint FROM connector_delivery_receipts r
+			    WHERE r.tenant_id = $1 AND r.destination = 'connector.deploy' AND r.fingerprint <> '' AND r.identity_id::text = ANY (ARRAY`+handedOverSQL+`)),
 			 `+managedServedSQL(estateWide)+`, `+clientRenewalSQL(2, "$4::float8", estateWide)+`
 			 SELECT `+certificateColumns+`
 			   FROM certificates c
 			  WHERE c.tenant_id = $1 AND c.not_after >= $2 AND c.not_after < $3 AND `+expiryAlertSQL+`
+			    AND (c.fingerprint NOT IN (SELECT fingerprint FROM handed_over) OR c.fingerprint IN (SELECT fingerprint FROM proved))
 			  ORDER BY c.not_after`,
 			tenantID, now, before, before.Sub(now).Seconds())
 		if err != nil {

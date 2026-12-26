@@ -53359,7 +53359,7 @@ export const messages = {
   },
   "identities.installationCheck.next": {
     defaultMessage:
-      "Start the service or correct the destination's check address. trstctl checks again by itself, and at once when you save the destination. It renews the certificate at the usual time.",
+      "Start the service or correct the destination's check address. trstctl checks again by itself, and at once when you save the destination. It renews the certificate at the usual time. Deploy is not offered, because the certificate is on the server already: use Retry delivery to install it again, or Renew for a new one.",
     description: "What to do about an unconfirmed installation.",
   },
   "identities.attentionFilter.revoked": { defaultMessage: "Showing the sites that still serve a revoked certificate.", description: "Home line." },

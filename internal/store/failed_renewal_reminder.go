@@ -65,7 +65,7 @@ func (s *Store) ListFailingRenewals(ctx context.Context, tenantID string, limit 
 			   FROM identities i
 			   JOIN certificates c ON c.tenant_id = i.tenant_id AND c.fingerprint = `+lastServedFingerprintSQL+`
 			  WHERE i.tenant_id = $1 AND i.status = 'renewal_failed' AND i.kind = 'x509_certificate'
-			    AND c.not_after IS NOT NULL AND c.not_before IS NOT NULL
+			    AND c.not_after IS NOT NULL AND c.not_before IS NOT NULL AND `+notHandedOverSQL+`
 			  ORDER BY c.not_after, i.id LIMIT $2`, tenantID, limit)
 		if err != nil {
 			return err

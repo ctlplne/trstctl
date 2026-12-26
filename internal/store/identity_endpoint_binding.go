@@ -30,11 +30,13 @@ type IdentityEndpointIssuer struct {
 var ErrIdentityEnrollmentConflict = errors.New("identity cannot be enrolled with this owner and issuer")
 
 // ValidateEndpointReplacementSource requires the exact managed listener. A
-// replacement retains the DNS name but is a separate credential lifecycle.
-func ValidateEndpointReplacementSource(identity Identity, name, targetID string) error {
+// replacement retains the DNS name but is a separate credential lifecycle. unconfirmed says
+// that the identity still reads issued although its certificate is installed.
+func ValidateEndpointReplacementSource(identity Identity, name, targetID string, unconfirmed bool) error {
 	if (identity.Kind != KindX509Certificate && identity.Kind != "x509") ||
-		(identity.Status != "deployed" && identity.Status != "renewal_failed" && identity.Status != "revoked") {
-		return fmt.Errorf("%w: replacement requires a deployed, renewal_failed, or revoked X.509 identity", ErrIdentityEnrollmentConflict)
+		(identity.Status != "deployed" && identity.Status != "renewal_failed" && identity.Status != "revoked" &&
+			(identity.Status != "issued" || !unconfirmed)) {
+		return fmt.Errorf("%w: replacement requires an X.509 identity that is deployed, renewal_failed, revoked or installed and not confirmed", ErrIdentityEnrollmentConflict)
 	}
 	var attrs struct {
 		TargetID string `json:"deployment_target_id"`

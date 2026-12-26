@@ -30,6 +30,8 @@ type ContainmentIntent struct {
 	IdentityID          string `json:"identity_id"`
 	ExpectedFingerprint string `json:"expected_fingerprint"`
 	RequiredAgentID     string `json:"required_agent_id"`
+	// Connector says, with the port, what the listener speaks before TLS.
+	Connector string `json:"connector,omitempty"`
 }
 
 const (
@@ -195,6 +197,7 @@ func runContainment(ctx context.Context, ch Channel, profile connector.LocalOpsC
 			Address: binding.Address, ServerName: binding.ServerName,
 			Vantage: transport.VantageLocal, Timeout: verify.DefaultTimeout,
 			NativeProbeExecutable: profile.TLSProbeOpenSSL,
+			PreHandshake:          listenerNegotiation(intent.Connector, binding.Address, ""),
 			Expect:                certinfo.Expectation{SHA256Fingerprint: intent.ExpectedFingerprint},
 		})
 		return observed.Transcript, probeErr

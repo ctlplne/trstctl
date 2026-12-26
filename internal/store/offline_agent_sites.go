@@ -36,7 +36,7 @@ const offlineAgentSitesSQL = `
 	   AND i.attributes->>'deployment_target_id' = dt.id::text
 	  JOIN certificates c ON c.tenant_id = a.tenant_id AND c.fingerprint = ` + lastServedFingerprintSQL + `
 	 WHERE a.tenant_id = $1 AND a.offboarded_at IS NULL AND a.last_seen_at IS NOT NULL AND a.last_seen_at < $2
-	   AND c.not_after IS NOT NULL AND c.not_before IS NOT NULL
+	   AND c.not_after IS NOT NULL AND c.not_before IS NOT NULL AND ` + notHandedOverSQL + `
 	 GROUP BY a.id, a.name, a.last_seen_at
 	 ORDER BY min(c.not_after), a.id`
 

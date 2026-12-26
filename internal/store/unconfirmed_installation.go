@@ -77,7 +77,8 @@ type UnconfirmedInstallation struct {
 }
 
 // UnconfirmedInstallationsQuery reads a tenant's unconfirmed sites; $2 narrows it to some
-// identities and $3 bounds it. It is exported so that a test can hold it to its plan.
+// identities and $3 bounds it. A site that was given to a replacement is the replacement's
+// to confirm. It is exported so that a test can hold it to its plan.
 const UnconfirmedInstallationsQuery = `
 			WITH failed AS MATERIALIZED (
 			  SELECT f.* FROM connector_delivery_receipts f
@@ -104,6 +105,9 @@ const UnconfirmedInstallationsQuery = `
 			 WHERE i.tenant_id = $1 AND i.kind = 'x509_certificate'
 			   AND i.status IN ('issued', 'deployed', 'renewing', 'renewal_failed')
 			   AND i.attributes->>'deployment_target_id' = t.id::text
+			   AND i.id::text NOT IN (SELECT replacement.attributes->>'endpoint_replaces_identity_id' FROM identities replacement
+			         WHERE replacement.tenant_id = $1 AND replacement.attributes->>'endpoint_replaces_identity_id' IS NOT NULL
+			           AND replacement.status IN ('issued', 'deployed', 'renewing', 'renewal_failed'))
 			 ORDER BY r.updated_at, i.id
 			 LIMIT $3`
 
@@ -112,25 +116,50 @@ const UnconfirmedInstallationsQuery = `
 func (s *Store) ListUnconfirmedInstallations(ctx context.Context, tenantID string, ids []string, limit int) ([]UnconfirmedInstallation, error) {
 	var out []UnconfirmedInstallation
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, UnconfirmedInstallationsQuery, tenantID, ids, limit)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var u UnconfirmedInstallation
-			if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.OwnerID, &u.Attributes,
-				&u.TargetID, &u.TargetName, &u.Target, &u.Connector, &u.TargetConfig, &u.TargetChangedAt,
-				&u.Fingerprint, &u.NotBefore, &u.NotAfter,
-				&u.ReceiptKey, &u.OutboxID, &u.CommandQueuedAt, &u.Since,
-				&u.Address, &u.Reached, &u.Mismatch, &u.CheckedAt, &u.Seen, &u.SeenAddress); err != nil {
-				return err
-			}
-			out = append(out, u)
-		}
-		return rows.Err()
+		var err error
+		out, err = listUnconfirmedInstallationsTx(ctx, tx, tenantID, ids, limit)
+		return err
 	})
 	return out, err
+}
+
+func listUnconfirmedInstallationsTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string, limit int) ([]UnconfirmedInstallation, error) {
+	rows, err := tx.Query(ctx, UnconfirmedInstallationsQuery, tenantID, ids, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UnconfirmedInstallation
+	for rows.Next() {
+		var u UnconfirmedInstallation
+		if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.OwnerID, &u.Attributes,
+			&u.TargetID, &u.TargetName, &u.Target, &u.Connector, &u.TargetConfig, &u.TargetChangedAt,
+			&u.Fingerprint, &u.NotBefore, &u.NotAfter,
+			&u.ReceiptKey, &u.OutboxID, &u.CommandQueuedAt, &u.Since,
+			&u.Address, &u.Reached, &u.Mismatch, &u.CheckedAt, &u.Seen, &u.SeenAddress); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// InstalledUnconfirmed reports whether the identity's certificate is installed and no
+// check has confirmed it.
+func (s *Store) InstalledUnconfirmed(ctx context.Context, tenantID, identityID string) (bool, error) {
+	var yes bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		yes, err = s.InstalledUnconfirmedTx(ctx, tx, tenantID, identityID)
+		return err
+	})
+	return yes, err
+}
+
+// InstalledUnconfirmedTx is InstalledUnconfirmed inside the caller's transaction.
+func (s *Store) InstalledUnconfirmedTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) (bool, error) {
+	sites, err := listUnconfirmedInstallationsTx(ctx, tx, tenantID, []string{identityID}, 1)
+	return len(sites) == 1, err
 }
 
 // TenantsWithUnconfirmedInstallations lists the tenants that may have an unconfirmed site.

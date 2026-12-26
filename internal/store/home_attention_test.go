@@ -94,4 +94,41 @@ func TestHomeAttentionCountsWhatItsListShows(t *testing.T) {
 	if err != nil || hidden.OwnersLapsed != 0 || hidden.LapsedSites != 0 {
 		t.Fatalf("owner lines without the right: %+v %v", hidden, err)
 	}
+
+	// Every site above gets a replacement. The old record counts until the replacement is in service.
+	replaced, err := s.ListIdentitiesPageForAttention(ctx, tenantA, store.HomeLapsed, now, cadence, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		status string
+		want   store.HomeAttention
+		alerts int
+	}{
+		{"issued", got, 1},
+		{"deployed", store.HomeAttention{}, 0},
+	} {
+		for i, old := range replaced {
+			if err := s.UpsertIdentity(ctx, store.Identity{ID: fmt.Sprintf("23000000-0000-4000-8000-0000000002%02d", i), TenantID: tenantA, OwnerID: ownerID,
+				Name: old.Name, Kind: store.KindX509Certificate, Status: step.status, Attributes: []byte(`{"endpoint_replaces_identity_id":"` + old.ID + `"}`)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		after, err := s.HomeAttention(ctx, tenantA, now, cadence, false)
+		if err != nil || after.RenewalsFailed != step.want.RenewalsFailed || after.RenewalsHeld != step.want.RenewalsHeld ||
+			after.EndedServed.Count != step.want.EndedServed.Count || after.RevokedServed != step.want.RevokedServed {
+			t.Fatalf("counts with replacements that are %s: %+v %v, want %+v", step.status, after, err, step.want)
+		}
+		for _, kind := range []string{store.HomeEnded, store.HomeRevoked, store.HomeFailed, store.HomeHeld} {
+			list, err := s.ListIdentitiesPageForAttention(ctx, tenantA, kind, now, cadence, "", 100)
+			if err != nil || (step.alerts == 0 && len(list) != 0) {
+				t.Fatalf("%s list with replacements that are %s: %+v %v", kind, step.status, list, err)
+			}
+		}
+		// "well-now" ends in two days. Once another certificate serves there, nobody is warned about it.
+		ending, err := s.ListAlertableCertificates(ctx, tenantA, now, now.Add(72*time.Hour))
+		if err != nil || len(ending) != step.alerts {
+			t.Fatalf("certificates to warn about with replacements that are %s: %+v %v", step.status, ending, err)
+		}
+	}
 }

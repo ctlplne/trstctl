@@ -3,7 +3,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -16,8 +18,10 @@ import (
 
 	agentrelay "trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -33,7 +37,7 @@ func unconfirmedHost(t *testing.T, dnsName string) *healingHost {
 			{Kind: agentJobKindEndpointRenew}, {Kind: agentrelay.KindEndpointLocalVerify}}}}); err != nil {
 		t.Fatal(err)
 	}
-	h.token = seedScopedToken(t, h.store, h.tenant, "identities:read", "identities:write", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read")
+	h.token = seedScopedToken(t, h.store, h.tenant, "identities:read", "identities:write", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "owners:read")
 	return h
 }
 
@@ -95,6 +99,76 @@ func (h *healingHost) pointAt(address string, autoRollback bool) {
 	next := h.target
 	next.Config = raw
 	if h.target, err = h.srv.orch.UpsertDeploymentTarget(h.t.Context(), h.tenant, next); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// interrupted is the host's agent with a chance to act just before a job's last report:
+// meet decides whether the report is sent at all.
+type interrupted struct {
+	*servedHostRelayChannel
+	meet func(send func() (bool, error)) (bool, error)
+}
+
+func (c interrupted) ReportJobResult(ctx context.Context, jobID int64, attempt int, outcome, detail, evidence string) (bool, error) {
+	send := func() (bool, error) {
+		return c.servedHostRelayChannel.ReportJobResult(ctx, jobID, attempt, outcome, detail, evidence)
+	}
+	if outcome == transport.JobOutcomeAuthorizeRollback || outcome == transport.JobOutcomeExtend {
+		return send()
+	}
+	return c.meet(send)
+}
+
+// A host renewal reports with the custody of the key it made.
+func (c interrupted) ReportJobResultWithCustody(ctx context.Context, jobID int64, attempt int,
+	outcome, detail, evidence, fingerprint string, record custody.Record) (bool, error) {
+	return c.meet(func() (bool, error) {
+		return c.servedHostRelayChannel.ReportJobResultWithCustody(ctx, jobID, attempt, outcome, detail, evidence, fingerprint, record)
+	})
+}
+
+func (c interrupted) ReportHostRenewResultWithCustody(ctx context.Context, jobID int64, attempt int,
+	outcome, detail, evidence, fingerprint string, record custody.Record, connectorName, target, binding string) (bool, error) {
+	return c.meet(func() (bool, error) {
+		return c.servedHostRelayChannel.ReportHostRenewResultWithCustody(ctx, jobID, attempt, outcome, detail, evidence, fingerprint, record, connectorName, target, binding)
+	})
+}
+
+// passMeeting is pass for an agent whose last report meets meet.
+func (h *healingHost) passMeeting(label string, meet func(func() (bool, error)) (bool, error)) *servedHostRelayChannel {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(h.t.Context(), 90*time.Second)
+	defer cancel()
+	profile := connector.LocalOpsConfig{AllowedRoots: []string{h.root},
+		Actions: []connector.LocalAction{{LogicalName: "nginx", Command: regularHostCommand(h.t, h.reload), Timeout: 5 * time.Second}}}
+	channel := &servedHostRelayChannel{client: h.client, identity: h.identity}
+	if _, err := agentrelay.RunOnceWithSelfUpgradeAndHostRollback(ctx, interrupted{channel, meet}, http.DefaultClient, profile, nil, nil, h.state, 1, 60); err != nil {
+		h.t.Fatalf("%s: agent pass: %v", label, err)
+	}
+	return channel
+}
+
+// lapse ends the lease of the waiting job, as an outage of the control plane does.
+func (h *healingHost) lapse(destination string) {
+	h.t.Helper()
+	if err := h.store.WithTenant(h.t.Context(), h.tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(h.t.Context(), `UPDATE outbox SET claim_expires_at = now() - interval '1 second', agent_next_attempt_at = now() - interval '1 second'
+		   WHERE tenant_id = $1 AND destination = $2 AND status = 'pending'`, h.tenant, destination)
+		return err
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// read decodes a successful GET.
+func (h *healingHost) read(path string, into any) {
+	h.t.Helper()
+	code, body := secretsReq(h.t, h.servedHarness, http.MethodGet, path, h.token, nil)
+	if code != http.StatusOK {
+		h.t.Fatalf("GET %s = %d %s", path, code, body)
+	}
+	if err := json.Unmarshal(body, into); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -359,6 +433,12 @@ func TestServedUnconfirmedSiteRenewsOnRequest(t *testing.T) {
 	if code != http.StatusOK || json.Unmarshal(body, &view) != nil || view.Renewal.NextAction != "renew before expiry" {
 		t.Fatalf("next action = %d %s", code, body)
 	}
+	// Deploy says what to use instead.
+	code, body = secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/identities/"+h.identityID+"/transitions/preview", h.token,
+		map[string]any{"to": "deployed", "reason": "deploy by hand"})
+	if !strings.Contains(string(body), "Use Retry delivery") {
+		t.Fatalf("deploy preview = %d %s", code, body)
+	}
 	jobs := h.hostJobs()
 	h.startRenewal("renew-by-hand")
 	h.start(address, h.configured("cert_path"), h.configured("key_path"))
@@ -368,6 +448,65 @@ func TestServedUnconfirmedSiteRenewsOnRequest(t *testing.T) {
 	}
 	if h.status() != "deployed" || h.hostJobs() != jobs+1 || h.served() == before {
 		t.Fatalf("site %s, jobs %d", h.status(), h.hostJobs())
+	}
+}
+
+// A replacement takes the site over: its certificate is the one to confirm, and the
+// identity it replaced is neither looked for, warned about nor deployable any more.
+func TestServedReplacementTakesOverAnUnconfirmedSite(t *testing.T) {
+	h := unconfirmedHost(t, "handed-over.example.test")
+	address := deadAddress(t)
+	h.pointAt(address, false)
+	h.installUnchecked()
+	replaced, err := h.store.GetIdentity(t.Context(), h.tenant, h.identityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, key string, request map[string]any) (out map[string]any) {
+		t.Helper()
+		code, body := secretsReqKey(t, h.servedHarness, http.MethodPost, path, h.token, key, request)
+		if code != http.StatusOK && code != http.StatusCreated {
+			t.Fatalf("POST %s = %d %s", path, code, body)
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	request := map[string]any{"owner_id": replaced.OwnerID, "identity_name": replaced.Name, "target_id": h.target.ID, "replace_identity_id": replaced.ID,
+		"issuer": map[string]any{"source": "platform", "id": "trstctl-issuing-ca"}, "reason": "move to a new certificate"}
+	request["preview_fingerprint"] = post("/api/v1/lifecycle/endpoint-bindings/preview", "replace-preview", request)["request_fingerprint"]
+	binding := post("/api/v1/lifecycle/endpoint-bindings", "replace", request)
+	h.identityID = binding["identity"].(map[string]any)["id"].(string)
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.start(address, h.configured("cert_path"), h.configured("key_path"))
+	before := h.served()
+	if channel := h.pass("the replacement"); channel.lastOutcome != transport.JobOutcomeVerified {
+		t.Fatalf("outcome %q %q", channel.lastOutcome, channel.lastDetail)
+	}
+	if h.status() != "deployed" || h.served() == before {
+		t.Fatalf("the replacement is %s and the listener still presents the old certificate: %t", h.status(), h.served() == before)
+	}
+	sites, err := h.store.ListUnconfirmedInstallations(t.Context(), h.tenant, nil, 10)
+	if err != nil || len(sites) != 0 {
+		t.Fatalf("unconfirmed sites after the handover: %+v %v", sites, err)
+	}
+	if n := h.checks(time.Now().Add(time.Hour)); n != 0 {
+		t.Fatalf("%d looks queued for the certificate that was replaced", n)
+	}
+	h.warned("after the handover", "")
+	// Its end concerns nobody either: the only certificate to warn about is the one in service.
+	end := h.serving().NotAfter
+	ending, err := h.store.ListAlertableCertificates(t.Context(), h.tenant, end.Add(-24*time.Hour), end.Add(24*time.Hour))
+	if err != nil || len(ending) != 1 || ending[0].Fingerprint != h.served() {
+		t.Fatalf("certificates to warn about: %+v %v", ending, err)
+	}
+	code, body := secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/identities/"+replaced.ID+"/transitions/preview", h.token,
+		map[string]any{"to": "deployed", "reason": "deploy by hand"})
+	if !strings.Contains(string(body), h.identityID+" replaced this one") {
+		t.Fatalf("deploying the old certificate again: %d %s", code, body)
 	}
 }
 
@@ -394,9 +533,71 @@ func TestServedResumeAfterRestoreRenewsTheRestoredCertificate(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("restore = %d %s", code, body)
 	}
-	if channel := h.pass("restore"); !channel.lastAccepted || h.served() != restored {
-		t.Fatalf("restore: outcome %q accepted %v", channel.lastOutcome, channel.lastAccepted)
+	// The first attempt restores, and its report never arrives before the lease ends.
+	h.passMeeting("restore during an outage", func(func() (bool, error)) (bool, error) {
+		h.lapse("connector.rollback")
+		return false, errors.New("the control plane is away")
+	})
+	if h.served() != restored {
+		t.Fatal("the first attempt did not restore")
 	}
+	// The second attempt finds the old certificate in place. The result cannot be stored at
+	// first, so the job stays open; the same report, sent after the lease ran out, is taken.
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := h.store.SystemPool().Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE FUNCTION refuse_restore_result() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'receipts are away'; END $$`)
+	exec(`CREATE TRIGGER refuse_restore_result BEFORE INSERT ON connector_delivery_receipts FOR EACH ROW
+	        WHEN (NEW.status = 'rolled_back') EXECUTE FUNCTION refuse_restore_result()`)
+	channel := h.passMeeting("restore again", func(send func() (bool, error)) (bool, error) {
+		if accepted, err := send(); err == nil {
+			t.Fatalf("a result that was not stored was answered accepted=%t", accepted)
+		}
+		exec(`DROP TRIGGER refuse_restore_result ON connector_delivery_receipts`)
+		h.lapse("connector.rollback")
+		return send()
+	})
+	if !channel.lastAccepted || h.count(`destination = 'connector.rollback' AND status = 'delivered'`) != 1 {
+		t.Fatalf("the resent report: accepted %v %v", channel.lastAccepted, channel.lastReportErr)
+	}
+	var results []string
+	if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
+		rows, err := tx.Query(t.Context(), `SELECT status || ' ' || fingerprint FROM connector_delivery_receipts
+		   WHERE tenant_id = $1 AND destination = 'connector.rollback' AND idempotency_key LIKE '%:rollback-result'`, h.tenant)
+		if err != nil {
+			return err
+		}
+		results, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	}); err != nil || len(results) != 1 || results[0] != "rolled_back "+restored {
+		t.Fatalf("restore results = %q %v", results, err)
+	}
+	certificate, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Home and the lifecycle report follow the certificate that came back.
+	follow := func(label string, held int) {
+		t.Helper()
+		var home struct {
+			Held int `json:"renewals_held"`
+		}
+		var plan struct {
+			Items []struct {
+				CertificateID string   `json:"certificate_id"`
+				Blockers      []string `json:"blockers"`
+			} `json:"items"`
+		}
+		h.read("/api/v1/home/attention", &home)
+		h.read("/api/v1/lifecycle/automation-plan", &plan)
+		if home.Held != held || len(plan.Items) != 1 || plan.Items[0].CertificateID != certificate.ID || len(plan.Items[0].Blockers) != held {
+			t.Fatalf("%s: home holds %d, plan %+v", label, home.Held, plan.Items)
+		}
+	}
+	follow("after the restore", 1)
 	code, body = secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/identities/"+h.identityID+"/renewal/resume", h.token,
 		"resume", map[string]any{"target_id": h.target.ID})
 	if code != http.StatusOK {
@@ -417,6 +618,7 @@ func TestServedResumeAfterRestoreRenewsTheRestoredCertificate(t *testing.T) {
 		view.Renewal.NextAction == "blocked" {
 		t.Fatalf("after the resume the application view reads %d %s", code, body)
 	}
+	follow("after the resume", 0)
 	// The restored certificate's own end decides: it is due in its last third.
 	if n, err := h.srv.runLifecycleOnceAt(t.Context(), time.Now().Add(lastThird)); err != nil || n != 1 {
 		t.Fatalf("the sweep after the resume renewed %d (%v)", n, err)
@@ -471,6 +673,16 @@ func TestServedUnconfirmedSiteSurvivesAttemptsThatChangedNothing(t *testing.T) {
 	}
 	h.warned("after two attempts that changed nothing", "unreachable")
 	h.reload = regularHostCommand(t, "/usr/bin/true")
+	// The control plane is away while the agent works, and the lease ends.
+	h.dueNow()
+	h.passMeeting("attempt whose report is lost", func(func() (bool, error)) (bool, error) {
+		h.lapse("endpoint.renew")
+		return false, errors.New("the control plane is away")
+	})
+	if h.count(`destination = 'endpoint.renew' AND status = 'pending'`) != 1 {
+		t.Fatal("the lost report ended the job")
+	}
+	h.warned("after a lost claim", "unreachable")
 
 	// The job is still the one to run again, and the listener still decides.
 	h.dueNow()

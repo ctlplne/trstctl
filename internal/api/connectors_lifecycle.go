@@ -1322,7 +1322,11 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		if err != nil {
 			return endpointBindingPreviewResponse{}, err
 		}
-		if err := store.ValidateEndpointReplacementSource(replaced, req.IdentityName, req.TargetID); err != nil {
+		unconfirmed, err := a.store.InstalledUnconfirmed(ctx, tenantID, replaced.ID)
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+		if err := store.ValidateEndpointReplacementSource(replaced, req.IdentityName, req.TargetID, unconfirmed); err != nil {
 			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
 		}
 		resp, err := a.observedIdentity(ctx, tenantID, replaced)

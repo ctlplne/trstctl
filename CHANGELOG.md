@@ -433,6 +433,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   certificate has ended.
 - A retried delivery whose attempts end before the installation no longer replaces the record of
   what is on the host. The site is still checked, and **Retry delivery** stays available.
+- The result of a restore, and of a target test, is no longer lost when it cannot be stored or
+  when the agent reports after its lease ran out. The job stays open and the agent sends the
+  report again.
+- A certificate that is installed and not confirmed can be replaced as well as renewed. **Deploy**
+  is refused for it, with the action to use instead.
+- Containment, its recovery check and the other listener checks on a host use the same STARTTLS
+  rules as delivery.
+- A site that got a replacement identity no longer warns through its old one: "ends soon",
+  "not confirmed", "renewal failed" and "serves a revoked certificate" follow the certificate
+  that is in service. The old identity cannot be deployed over its replacement by mistake.
 - **Review restore** shows when the certificate that comes back ends, and warns when that is soon
   or past.
 - The result of a finished renewal is taken again when the database was busy, away or ended a

@@ -36,6 +36,9 @@ type RecoveryCheckIntent struct {
 	TargetRevision      string   `json:"target_revision"`
 	RequiredAgentID     string   `json:"required_agent_id"`
 	RevokedFingerprints []string `json:"revoked_fingerprints,omitempty"`
+	// Connector and Protocol say what the listener speaks before TLS.
+	Connector string `json:"connector,omitempty"`
+	Protocol  string `json:"protocol,omitempty"`
 }
 
 // What the host's profile says about the target's recovery.
@@ -142,7 +145,8 @@ func runRecoveryCheck(ctx context.Context, ch Channel, profile connector.LocalOp
 		observed, err := verify.Endpoint(ctx, verify.Request{
 			Address: binding.Address, ServerName: binding.ServerName, Vantage: transport.VantageLocal,
 			Timeout: verify.DefaultTimeout, NativeProbeExecutable: profile.TLSProbeOpenSSL,
-			Expect: certinfo.Expectation{},
+			PreHandshake: listenerNegotiation(intent.Connector, binding.Address, intent.Protocol),
+			Expect:       certinfo.Expectation{},
 		})
 		return observed.Transcript, err
 	})

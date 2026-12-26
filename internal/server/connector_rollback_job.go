@@ -5,9 +5,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
@@ -91,9 +94,13 @@ func rollbackVerificationDetail(agentDetail string) string {
 // outcome is the relay's own terminal outcome, already verified by the signed
 // receipt gate (epic A1) before this runs — so what is recorded here is a claim
 // the agent signed, not a claim the control plane invented about itself.
-func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string, jobID int64, attempt int, idempotencyKey, payloadJSON, outcome, reason string) {
+//
+// A result that is not recorded is an error: the job stays open and the agent sends the
+// same report again. Without it the inventory goes on naming a certificate that no
+// server presents.
+func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string, jobID int64, attempt int, idempotencyKey, payloadJSON, outcome, reason string) error {
 	if s.orch == nil {
-		return
+		return errors.New("restore result receiver is unavailable")
 	}
 	// The job payload names the connector, the target and the predecessor. It
 	// carries no certificate and no key — that is the property that made the
@@ -108,10 +115,10 @@ func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string
 	if err := json.Unmarshal([]byte(payloadJSON), &req); err != nil {
 		// An agent reporting something this cannot read is version skew, not a
 		// rollback result. Recording it either way would be a guess.
-		return
+		return status.Errorf(codes.InvalidArgument, "read the queued restore: %v", err)
 	}
 
-	status := servedstatus.ConnectorRolledBack
+	result := servedstatus.ConnectorRolledBack
 	receiptReason := "rolled_back"
 	detail := "agent " + agentName + " restored the predecessor certificate serial " + req.PredecessorSerial +
 		" and completed the connector reload."
@@ -135,7 +142,7 @@ func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string
 				req.PredecessorSerial + "). That object's contents were not re-read: verify the listener independently."
 		}
 	case transport.JobOutcomeVerifyFailed:
-		status = servedstatus.ConnectorRollbackFailed
+		result = servedstatus.ConnectorRollbackFailed
 		receiptReason = "rollback_restore_reverify_failed"
 		detail += " The restore ran, but the same agent's listener re-verification failed." + rollbackVerificationDetail(reason)
 	default:
@@ -146,14 +153,14 @@ func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string
 		// it. An unrecognized reason falls to refused — the fail-closed
 		// direction, since we cannot substantiate contact we did not observe.
 		if transport.RollbackReasonContactedTarget(reason) {
-			status = servedstatus.ConnectorRollbackFailed
+			result = servedstatus.ConnectorRollbackFailed
 			receiptReason = "rollback_failed"
 			detail = "the agent reached the target and the rollback operation did not succeed: " + reason
 			if save := deviceSaveFailure("connector.rollback", reason); save != "" {
 				detail = save
 			}
 		} else {
-			status = servedstatus.ConnectorRollbackRefused
+			result = servedstatus.ConnectorRollbackRefused
 			receiptReason = "rollback_refused"
 			detail = "the agent declined before contacting the target: " + reason
 		}
@@ -170,15 +177,13 @@ func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string
 	if value := strings.TrimSpace(req.IdentityID); value != "" {
 		identityID = &value
 	}
-	if err := s.orch.RecordConnectorRollbackResult(ctx, tenantID, idempotencyKey, attempt, store.ConnectorDeliveryReceipt{
+	return s.orch.RecordConnectorRollbackResult(ctx, tenantID, idempotencyKey, attempt, store.ConnectorDeliveryReceipt{
 		ID: receiptID, OutboxID: outboxPtr(jobID), IdentityID: identityID,
 		Destination: "connector.rollback", Connector: req.Connector, Target: req.Target,
 		Fingerprint: req.PredecessorFingerprint,
-		Status:      status, Attempts: attempt, Reason: receiptReason, Detail: detail,
+		Status:      result, Attempts: attempt, Reason: receiptReason, Detail: detail,
 		// A distinct key from the queueing receipt: "we asked" and "it
 		// happened" are different facts and both belong in the chain.
 		IdempotencyKey: idempotencyKey + ":rollback-result",
-	}); err != nil {
-		return
-	}
+	})
 }

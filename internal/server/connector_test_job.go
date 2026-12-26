@@ -5,10 +5,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -217,9 +220,9 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorTest(ctx context.Context
 // records dry_run_blocked with the failing step's reason. Neither claims a
 // deploy happened, because none did — the dry-run path never invokes a
 // connector's Deploy at all.
-func (s *Server) dryRunReceipt(ctx context.Context, tenantID, agentName, idempotencyKey, planJSON string) {
+func (s *Server) dryRunReceipt(ctx context.Context, tenantID, agentName, idempotencyKey, planJSON string) error {
 	if s.orch == nil {
-		return
+		return errors.New("target test receiver is unavailable")
 	}
 	var plan struct {
 		Connector string `json:"connector"`
@@ -236,7 +239,7 @@ func (s *Server) dryRunReceipt(ctx context.Context, tenantID, agentName, idempot
 	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
 		// A relay that reported something this cannot read is a version skew,
 		// not a test result. Recording it as either outcome would be a guess.
-		return
+		return status.Errorf(codes.InvalidArgument, "read the reported plan: %v", err)
 	}
 
 	receiptStatus := servedstatus.ConnectorTestBlocked
@@ -258,15 +261,14 @@ func (s *Server) dryRunReceipt(ctx context.Context, tenantID, agentName, idempot
 		detail = "target path is ready for a future credential-bearing action. That action would: " + strings.Join(plan.WouldMutate, "; ") + ". This target preview does not check whether a selected identity can supply fresh key material"
 	}
 
-	if _, err := s.orch.RecordConnectorDelivery(ctx, tenantID, store.ConnectorDeliveryReceipt{
+	_, err := s.orch.RecordConnectorDelivery(ctx, tenantID, store.ConnectorDeliveryReceipt{
 		Destination: "connector.test", Connector: plan.Connector, Target: plan.Target,
 		Status: receiptStatus, Attempts: 1, Reason: reason, Detail: detail,
 		// A distinct key from the queueing receipt: both belong in the evidence
 		// chain, because "we asked" and "here is the answer" are different facts.
 		IdempotencyKey: idempotencyKey + ":result",
-	}); err != nil {
-		return
-	}
+	})
+	return err
 }
 
 const (

@@ -73,7 +73,11 @@ func (o *Orchestrator) EnsureEndpointReplacementWithProfile(ctx context.Context,
 	if err := store.ValidateIdentityEndpointIssuer(created, issuer); err != nil {
 		return store.Identity{}, err
 	}
-	if err := store.ValidateEndpointReplacementSource(reviewed, created.Name, target.ID); err != nil {
+	unconfirmed, err := o.store.InstalledUnconfirmed(ctx, tenantID, reviewed.ID)
+	if err != nil {
+		return store.Identity{}, err
+	}
+	if err := store.ValidateEndpointReplacementSource(reviewed, created.Name, target.ID, unconfirmed); err != nil {
 		return store.Identity{}, err
 	}
 	err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
@@ -197,7 +201,11 @@ func (o *Orchestrator) validateEndpointReplacementIssuanceTx(ctx context.Context
 	if binding.Version != strconv.FormatUint(version, 10) || binding.Snapshot != crypto.SHA256Hex(raw) {
 		return fmt.Errorf("%w: original identity changed before replacement issuance; preview again", store.ErrIdentityEnrollmentConflict)
 	}
-	if err := store.ValidateEndpointReplacementSource(original, identity.Name, attrs["deployment_target_id"]); err != nil {
+	unconfirmed, err := o.store.InstalledUnconfirmedTx(ctx, tx, tenantID, original.ID)
+	if err != nil {
+		return err
+	}
+	if err := store.ValidateEndpointReplacementSource(original, identity.Name, attrs["deployment_target_id"], unconfirmed); err != nil {
 		return err
 	}
 	if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, attrs["deployment_target_id"]); err != nil {

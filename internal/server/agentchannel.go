@@ -427,7 +427,7 @@ type agentService struct {
 	// recordDryRun turns a relay's reported plan into a delivery receipt (epic
 	// D5). Nil means dry-run receipts are not recorded and the plan lives only
 	// in the event log.
-	recordDryRun func(ctx context.Context, tenantID, agent, idempotencyKey, plan string)
+	recordDryRun func(ctx context.Context, tenantID, agent, idempotencyKey, plan string) error
 	// recordCMDBSync turns a relay's CMDB observation into ownership
 	// reconciliation (I2). The control plane has no CMDB fetch path.
 	recordCMDBSync func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
@@ -481,7 +481,7 @@ type agentService struct {
 	recordDeployVerification func(ctx context.Context, tenantID, agent string, claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest) error
 	// recordRollback turns a relay's re-bind report into a delivery receipt
 	// (epic D4). Nil means rollback results live only in the event log.
-	recordRollback func(ctx context.Context, tenantID, agent string, jobID int64, attempt int, idempotencyKey, payload, outcome, reason string)
+	recordRollback func(ctx context.Context, tenantID, agent string, jobID int64, attempt int, idempotencyKey, payload, outcome, reason string) error
 	// recordRightSize turns a relay's verified right-size report, or its
 	// closed failure phrase, into the operation's terminal receipt (A64).
 	recordRightSize func(ctx context.Context, tenantID string, jobID int64, attempt int, payload []byte, result *relay.RightSizeReport, failure string) error

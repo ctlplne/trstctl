@@ -627,6 +627,11 @@ func AgentClaimableJobKinds(configured []string) map[string]bool {
 // belongs beside itself.
 func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerCertInfo,
 	agentID string, req *transport.ReportJobResultRequest, now time.Time) (*transport.ReportJobResultResponse, error) {
+	// A restore that was done is a fact about the server, also when the lease ran
+	// out while the control plane was away. Nobody else took the job: record it.
+	if err := a.store.RenewLapsedRestoreClaim(ctx, info.TenantID, agentID, req.JobID, req.Attempt, now, now.Add(agentJobDefaultLease)); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "keep the restore's claim: %v", err)
+	}
 	claim, held, err := a.store.AgentJobClaimForResult(ctx, info.TenantID, agentID, req.JobID, req.Attempt, now)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "load agent job claim: %v", err)
@@ -716,6 +721,10 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 		}
 	}
 
+	if err := a.recordExecutedReportResult(ctx, info, claim, req); err != nil {
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record signed job result")
+	}
+
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
 		return nil, status.Error(codes.Unavailable, "signed job receipt could not be stored; retry the same report")
 	}
@@ -761,6 +770,29 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	}
 	a.recordExecutedReportObservations(ctx, info, agentID, claim, req, now)
 	return &transport.ReportJobResultResponse{Accepted: true}, nil
+}
+
+// recordExecutedReportResult records the answers that a job's receipt is: a restore and a
+// target test. It runs before the claim is retired, so that the agent sends the report
+// again when the answer could not be stored.
+func (a *agentService) recordExecutedReportResult(ctx context.Context, info mtls.PeerCertInfo,
+	claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest) error {
+	switch {
+	case claim.Destination == "connector.test" && a.recordDryRun != nil:
+		// D5: a dry run's whole output is its plan. C0487: the receipt names the
+		// connector and target the control plane queued, never the ones the agent
+		// says it tested.
+		if plan, ok := dryRunPlanForJob(claim.Payload, req.Detail); ok {
+			return a.recordDryRun(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, plan)
+		}
+	case claim.Destination == "connector.rollback" && a.recordRollback != nil:
+		// D4: the receipt is written from the job payload rather than from the
+		// agent's report, so an agent cannot name another target as fact. An executed
+		// report may carry the closed legacy-object phrase (A45).
+		return a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt,
+			claim.IdempotencyKey, req.Outcome, strings.TrimSpace(req.Detail))
+	}
+	return nil
 }
 
 // scanRecordTimeout bounds how long recording one scan's report may take, and
@@ -874,7 +906,7 @@ func (a *agentService) failRefusedRevocationReport(ctx context.Context, info mtl
 // these callbacks add audit and verification observations.
 func (a *agentService) recordExecutedReportObservations(ctx context.Context, info mtls.PeerCertInfo, agentID string,
 	claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest, now time.Time) {
-	destination, idemKey := claim.Destination, claim.IdempotencyKey
+	destination := claim.Destination
 	// The receipt travels WITH the event, not beside it. An event that says
 	// an agent executed a deploy, with the agent's own signature over that
 	// exact claim in the same row, is checkable by anyone later. Store the
@@ -907,33 +939,12 @@ func (a *agentService) recordExecutedReportObservations(ctx context.Context, inf
 	}
 	a.attachJobReceipt(executed, info, req)
 	a.recordAgentJobEvent(ctx, info.TenantID, "agent.job.executed", executed)
-	// D5: a dry-run's whole output is its plan, and the relay carries it in
-	// Detail. It becomes a delivery receipt an operator can read rather than
-	// an event nobody looks at, and the status distinguishes "a deploy would
-	// work" from "a deploy would not" — reporting only that the JOB
-	// succeeded would bury the answer the operator asked for.
-	if destination == "connector.test" && a.recordDryRun != nil {
-		// C0487: the receipt names the connector and target the control
-		// plane queued, never the ones the agent says it tested.
-		if plan, ok := dryRunPlanForJob(claim.Payload, req.Detail); ok {
-			a.recordDryRun(ctx, info.TenantID, info.CommonName, idemKey, plan)
-		}
-	}
 	// D2 + D4: the deploy applied and the listener is not serving it. That is
 	// the one condition under which a rollback is unambiguously the right
 	// response, and it is the decision D4's executed re-bind was waiting for.
 	// Opt-in per target — see maybeAutoRollbackAfterVerifyFailure.
 	if req.Outcome == transport.JobOutcomeVerifyFailed && (destination == "connector.deploy" || destination == agentJobKindEndpointRenew) {
 		a.maybeAutoRollbackAfterVerifyFailure(ctx, info.TenantID, agentID, claim, req.CredentialFingerprint)
-	}
-	// D4: a re-bind that actually happened. The receipt is written from the
-	// JOB payload rather than from the agent's report, because the payload
-	// is what the control plane itself queued — an agent cannot name a
-	// different target in its result and have that recorded as fact.
-	if destination == "connector.rollback" && a.recordRollback != nil {
-		// An executed report may carry the closed legacy-object phrase (A45);
-		// verified reports carry their transcript, which the receipt ignores.
-		a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt, idemKey, req.Outcome, strings.TrimSpace(req.Detail))
 	}
 }
 
@@ -1405,6 +1416,15 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	}
 	a.reportHeldKeyFailure(ctx, info, claim, req.JobID, detail)
 	permanent, terminalReason := a.failedJobDisposition(ctx, info, claim, req, migrationHandled, detail)
+	if claim.Destination == "connector.rollback" && a.recordRollback != nil {
+		// The agent's reported detail is a closed-set reason for this kind, so it
+		// classifies contact. It is not free text and is not rendered as the
+		// agent's words.
+		if err := a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt, claim.IdempotencyKey,
+			transport.JobOutcomeFailed, strings.TrimSpace(req.Detail)); err != nil {
+			return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record failed restore result")
+		}
+	}
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
 		return nil, status.Error(codes.Unavailable, "signed job receipt could not be stored; retry the same report")
 	}
@@ -1439,15 +1459,6 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 		}
 	}
 
-	if ok && a.recordRollback != nil {
-		if dest, derr := a.store.AgentJobDestination(ctx, info.TenantID, req.JobID); derr == nil && dest == "connector.rollback" {
-			// The agent's reported detail is a closed-set reason for this
-			// kind, so it classifies contact. It is not free text and is
-			// not rendered as the agent's words.
-			a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt, "",
-				transport.JobOutcomeFailed, strings.TrimSpace(req.Detail))
-		}
-	}
 	if ok {
 		history := a.agentDetailForHistory(ctx, info.TenantID, agentID, req)
 		a.logFailedJob(info, claim, req, history, permanent)
@@ -2051,18 +2062,18 @@ func (a *agentService) attachJobReceipt(payload map[string]any, info mtls.PeerCe
 // control plane queued; a receipt built from what an agent said would let an
 // agent name a target it was never given and have that written into the
 // tenant's evidence chain as fact.
-func (a *agentService) recordRollbackFromJob(ctx context.Context, tenantID, agentName string, jobID int64, attempt int, idemKey, outcome, reason string) {
+func (a *agentService) recordRollbackFromJob(ctx context.Context, tenantID, agentName string, jobID int64, attempt int, idemKey, outcome, reason string) error {
 	if a.store == nil || a.recordRollback == nil {
-		return
+		return errors.New("restore result receiver is not configured")
 	}
 	payload, key, err := a.store.AgentJobPayload(ctx, tenantID, jobID)
 	if err != nil {
-		return
+		return err
 	}
 	if idemKey == "" {
 		idemKey = key
 	}
-	a.recordRollback(ctx, tenantID, agentName, jobID, attempt, idemKey, string(payload), outcome, reason)
+	return a.recordRollback(ctx, tenantID, agentName, jobID, attempt, idemKey, string(payload), outcome, reason)
 }
 
 // recordVerifiedReceipt stores the verified statement, signature and signer

@@ -416,6 +416,11 @@ that successor before starting another replacement. Reviewing or retrying the sa
 unchanged request remains safe and recovers its existing identity; execution still
 rechecks the original and successor while holding the original's database lock.
 
+Once the replacement is in service, Home, the expiry warnings and the checks of the site
+follow the replacement. The old identity warns about nothing any more and cannot be deployed
+again. Its certificate stays valid until it ends or you revoke it: revoke the old identity
+when no client needs the old certificate.
+
 One destination has one active certificate writer. Enrollment and replacement
 review name a competing identity and return HTTP 409 before queuing issuance;
 execution checks again while locking that destination. A legacy destination with
@@ -627,6 +632,10 @@ verification interval, and at once when you save the destination, for example wi
 the host itself. When the installed certificate is found, the site becomes deployed, and a
 renewal that was on hold is finished. A site that a person paused, closed or restored stays
 as that person left it.
+
+You can also renew it by hand at any time, replace it, or use **Retry delivery** to install the
+same certificate again. **Deploy** is not offered, because the certificate is on the server
+already.
 
 The site is renewed at its usual time all the same, so that it does not run out while nobody
 can check it. You are warned at the first failure, and once more when the certificate has a

@@ -98,6 +98,7 @@ func adoptReprotectPredecessor(ctx context.Context, profile connector.LocalOpsCo
 		return fmt.Errorf("verify served predecessor: %w", err)
 	}
 	observed, err := tlsprobe.ProbeWithNativeFallback(probeCtx, profile.TLSProbeOpenSSL, intent.VerifyAddress,
+		tlsprobe.WithPreHandshake(listenerNegotiation(intent.Connector, intent.VerifyAddress, verifyProtocolOf(intent.TargetConfig))),
 		tlsprobe.WithTimeout(10*time.Second), tlsprobe.WithServerName(intent.VerifyServerName))
 	if err != nil || len(observed.PeerCertificates) == 0 {
 		if err == nil {

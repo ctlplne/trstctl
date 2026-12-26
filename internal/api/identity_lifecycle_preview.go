@@ -534,6 +534,25 @@ func (a *API) renewsUnconfirmed(ctx context.Context, tenantID string, identity s
 // be queued, waiting for an agent, or failed. Never use a matching DNS name
 // or owner as evidence that this identity obtained a certificate.
 func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id string) (string, error) {
+	// What is installed and not confirmed must not be marked deployed by hand: say
+	// which action does what this one cannot.
+	sites, err := a.store.ListUnconfirmedInstallations(ctx, tenantID, []string{id}, 1)
+	if err != nil {
+		return "", err
+	}
+	if len(sites) == 1 {
+		if !time.Now().Before(sites[0].NotAfter) {
+			return "The installed certificate has ended, so deploying it again cannot help. Use Renew: it installs a new one.", nil
+		}
+		return "This certificate is installed already and only its check is missing. Use Retry delivery on its receipt to install it again, or Renew for a new one. The site becomes deployed when a check sees the certificate.", nil
+	}
+	replacement, err := a.store.ActiveEndpointReplacement(ctx, tenantID, id)
+	if err != nil {
+		return "", err
+	}
+	if replacement != "" {
+		return "Identity " + replacement + " replaced this one at its destination, so deploying this certificate would put the old one back. Revoke this identity when the replacement is in service.", nil
+	}
 	cert, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, id)
 	if err != nil {
 		return "", err

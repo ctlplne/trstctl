@@ -226,7 +226,9 @@ export function EndpointBindingWorkflow({
       identity.attributes?.deployment_target_id === targetID &&
       (!selectedTargetVerificationName || identity.name === selectedTargetVerificationName),
   );
-  const replacementCandidates = destinationIdentities.filter((identity) => ["deployed", "renewal_failed", "revoked"].includes(identity.status));
+  const replacementCandidates = destinationIdentities.filter(
+    (identity) => ["deployed", "renewal_failed", "revoked"].includes(identity.status) || (identity.status === "issued" && identity.installation_check),
+  );
   const poolSources = identities
     .filter((identity) => identity.id !== latestPoolSource?.id)
     .concat(latestPoolSource ? [latestPoolSource] : [])

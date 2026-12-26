@@ -30,13 +30,13 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var status, lane string
 		var currentAttempt int
-		var completed, released bool
+		var completed, released, claimed bool
 		err := tx.QueryRow(ctx, `SELECT status, claim_attempts,
     claim_completed_at IS NOT NULL,
-    claimed_by_agent_id IS NULL AND last_error IS NOT NULL, created_at, effect_lane
+    claimed_by_agent_id IS NULL AND last_error IS NOT NULL, claimed_by_agent_id IS NOT NULL, created_at, effect_lane
    FROM outbox WHERE tenant_id=$1 AND id=$2 AND destination=$3 AND idempotency_key=$4
    FOR UPDATE`, tenantID, *r.OutboxID, DestinationConnectorRollback, jobKey).
-			Scan(&status, &currentAttempt, &completed, &released, &r.CommandQueuedAt, &lane)
+			Scan(&status, &currentAttempt, &completed, &released, &claimed, &r.CommandQueuedAt, &lane)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -47,7 +47,10 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 		// claim increments that counter. Both boundaries invalidate the old result.
 		terminal := completed && (status == "delivered" || status == "failed")
 		retryFailure := status == "pending" && released && r.Status != "rolled_back"
-		if currentAttempt != attempt || (!terminal && !retryFailure) || (r.Status == "rolled_back" && status != "delivered") {
+		// A signed result is recorded while its attempt still holds the job, before the
+		// claim is retired: a result that could not be stored leaves the job open.
+		held := status == "pending" && claimed && !completed
+		if currentAttempt != attempt || (!terminal && !retryFailure && !held) || (r.Status == "rolled_back" && status != "delivered" && !held) {
 			return nil
 		}
 		if r.ID == "" {

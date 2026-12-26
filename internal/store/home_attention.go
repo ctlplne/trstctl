@@ -48,14 +48,16 @@ const (
 	HomeUnconfirmed = "unconfirmed"
 )
 
+const homeSiteSQL = servedEndpointSQL + ` AND ` + notHandedOverSQL
+
 var homeAttentionClauses = map[string]string{
-	HomeEnded: servedEndpointSQL + ` AND EXISTS (SELECT 1 FROM certificates c
+	HomeEnded: homeSiteSQL + ` AND EXISTS (SELECT 1 FROM certificates c
 		 WHERE c.tenant_id = i.tenant_id AND c.fingerprint = ` + lastServedFingerprintSQL + ` AND c.status <> 'revoked'
 		   AND c.not_after < $2 AND ` + lastingSQL("c") + `)`,
-	HomeFailed:      servedEndpointSQL + ` AND i.status = 'renewal_failed'`,
-	HomeHeld:        servedEndpointSQL + ` AND i.status <> 'renewal_failed' AND coalesce(i.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb`,
-	HomeUnconfirmed: servedEndpointSQL + ` AND ` + unconfirmedFingerprintSQL + ` IS NOT NULL`,
-	HomeRevoked:     servedEndpointSQL + ` AND EXISTS (SELECT 1 FROM certificates c WHERE c.tenant_id = i.tenant_id AND ` + revokedButServedSQL + `)`,
+	HomeFailed:      homeSiteSQL + ` AND i.status = 'renewal_failed'`,
+	HomeHeld:        homeSiteSQL + ` AND i.status <> 'renewal_failed' AND coalesce(i.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb`,
+	HomeUnconfirmed: homeSiteSQL + ` AND ` + unconfirmedFingerprintSQL + ` IS NOT NULL`,
+	HomeRevoked:     homeSiteSQL + ` AND EXISTS (SELECT 1 FROM certificates c WHERE c.tenant_id = i.tenant_id AND ` + revokedButServedSQL + `)`,
 	HomeLapsed: `i.status IN ('deployed', 'renewing', 'renewal_failed') AND EXISTS (SELECT 1 FROM owners o
 		 WHERE o.tenant_id = i.tenant_id AND o.id = i.owner_id AND o.ownership_verified_at IS NOT NULL
 		   AND o.ownership_verified_at + make_interval(secs => $3) <= $2)`,
@@ -108,7 +110,7 @@ func (s *Store) ListIdentitiesPageForAttention(ctx context.Context, tenantID, ki
 var homeAttentionSQL = `WITH site AS MATERIALIZED (
 	  SELECT i.status, i.attributes, ` + lastServedFingerprintSQL + ` AS fingerprint,
 	         ` + unconfirmedFingerprintSQL + ` IS NOT NULL AS unconfirmed
-	    FROM identities i WHERE i.tenant_id = $1 AND ` + servedEndpointSQL + `),
+	    FROM identities i WHERE i.tenant_id = $1 AND ` + homeSiteSQL + `),
 	seen AS (
 	  SELECT site.status, coalesce(site.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb AS held, c.not_after,
 	         site.unconfirmed, c.status <> 'revoked' AND c.not_after < $2 AND ` + lastingSQL("c") + ` AS ended, ` + replacedWhenRevokedSQL + ` AS revoked
