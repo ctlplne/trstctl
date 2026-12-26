@@ -90,9 +90,13 @@ func (s *Server) LifecycleAutomationPlan(ctx context.Context, tenantID string, a
 	plan.Summary.OutboxPending = outbox.Pending
 	plan.Summary.OutboxProcessing = outbox.Processing
 	plan.Summary.OutboxFailed = outbox.Failed
+	agents, err := s.renewingAgents(ctx, tenantID, rows)
+	if err != nil {
+		return api.LifecycleAutomationPlan{}, err
+	}
 	cutoff := at.Add(s.lifecycleRenewBefore)
 	for _, row := range rows {
-		item, err := s.lifecycleAutomationItem(ctx, tenantID, row, at, shared)
+		item, err := s.lifecycleAutomationItem(ctx, tenantID, row, at, shared, agents)
 		if err != nil {
 			return api.LifecycleAutomationPlan{}, err
 		}
@@ -118,13 +122,34 @@ func (s *Server) LifecycleAutomationItem(ctx context.Context, tenantID, identity
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	item, err := s.lifecycleAutomationItem(ctx, tenantID, rows[0], at.UTC(), map[string]bool{rows[0].TargetID: rows[0].TargetID != ""})
+	agents, err := s.renewingAgents(ctx, tenantID, rows[:1])
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.lifecycleAutomationItem(ctx, tenantID, rows[0], at.UTC(), map[string]bool{rows[0].TargetID: rows[0].TargetID != ""}, agents)
 	return &item, err
 }
 
+// renewingAgents returns, by destination, the agents that have to carry out the renewals which
+// are queued or running among rows.
+func (s *Server) renewingAgents(ctx context.Context, tenantID string, rows []store.LifecycleAutomationInventory) (map[string]store.Agent, error) {
+	var destinations []string
+	for _, row := range rows {
+		if row.TargetID != "" && renewalInFlight(row) {
+			destinations = append(destinations, row.TargetID)
+		}
+	}
+	return s.store.DestinationAgents(ctx, tenantID, destinations)
+}
+
+func renewalInFlight(row store.LifecycleAutomationInventory) bool {
+	return row.IdentityStatus == "renewing" || row.PendingRenewal
+}
+
 // lifecycleAutomationItem says what the scheduler does next with one identity, and what
-// holds it. shared names the destinations that more than one identity may write to.
-func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, row store.LifecycleAutomationInventory, at time.Time, shared map[string]bool) (api.LifecycleAutomationItem, error) {
+// holds it. shared names the destinations that more than one identity may write to, agents
+// the ones that carry out a renewal which is queued or running (renewingAgents).
+func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, row store.LifecycleAutomationInventory, at time.Time, shared map[string]bool, agents map[string]store.Agent) (api.LifecycleAutomationItem, error) {
 	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenantID, store.Certificate{
 		ID: row.CertificateID, Fingerprint: row.CertificateFingerprint,
 		IssuingExternalCAID: row.CertificateExternalCAID,
@@ -143,11 +168,19 @@ func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, r
 		explanation = "Delivery or verification failed. The certificate the endpoint serves is still unconfirmed."
 		blockers = append(blockers, "Repair the destination or its verifier. In identity details, check the target and fingerprint. Use Retry delivery when available to reuse the issued certificate. Otherwise review the failed delivery in connector health. Confirm the certificate served before resuming automatic renewal.")
 	}
-	if row.IdentityStatus == "renewing" || row.PendingRenewal {
+	if renewalInFlight(row) {
 		due = false
 		source = "in_flight"
 		explanation = "Renewal is already queued or running."
-		blockers = append(blockers, "The existing renewal is still queued or running; follow its retry evidence before starting another renewal.")
+		blocker := "The existing renewal is still queued or running; follow its retry evidence before starting another renewal."
+		if agent, named := agents[row.TargetID]; named {
+			if absence := api.AgentAbsence(agent, at, s.agentHeartbeatInterval); absence != "" {
+				explanation = "Renewal waits for agent " + agent.Name + ", which " + absence + "."
+				blocker = "The renewal waits for agent " + agent.Name + ", which " + absence + ". Start the agent on its host, or give the destination another agent. " +
+					"The renewal then goes on by itself. Until then the endpoint serves the certificate it has."
+			}
+		}
+		blockers = append(blockers, blocker)
 	}
 	if pausedTarget, paused := orchestrator.RenewalPausedTarget(store.Identity{Attributes: row.Attributes}); paused {
 		due = false

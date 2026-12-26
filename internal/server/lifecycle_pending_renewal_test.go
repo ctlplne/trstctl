@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,10 @@ func TestLifecycleSchedulerDoesNotOverlapHostRenewalRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &Server{store: h.store, orch: h.orch, lifecycleRenewBefore: 24 * time.Hour}
+	host, err := h.store.GetAgent(ctx, h.tenant, hostID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	due := cert.NotAfter.Add(-12 * time.Hour)
 	if n, err := srv.runLifecycleOnceAt(ctx, due); err != nil || n != 1 {
 		t.Fatalf("first renewal queued=%d error=%v", n, err)
@@ -88,6 +93,26 @@ func TestLifecycleSchedulerDoesNotOverlapHostRenewalRetry(t *testing.T) {
 		if err != nil || len(plan.Items) != 1 || plan.Items[0].IdentityID != ident.ID ||
 			plan.Items[0].Due || plan.Items[0].RenewalSource != "in_flight" || len(plan.Items[0].Blockers) == 0 {
 			t.Fatalf("%s retry is not explained as in-flight work: %+v error=%v", status, plan, err)
+		}
+		// The page names the agent that the renewal waits for, once it stops answering.
+		silent := due.Add(-10 * time.Minute)
+		for _, agent := range []struct {
+			heard time.Time
+			want  string
+		}{
+			{due, "still queued or running"},
+			{silent, "waits for agent " + host.Name + ", which has not answered since " + silent.UTC().Format("January 2, 2006, 15:04 UTC")},
+		} {
+			if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `UPDATE agents SET last_seen_at=$2 WHERE tenant_id=$1 AND id=$3`, h.tenant, agent.heard, hostID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			item, err := srv.LifecycleAutomationItem(ctx, h.tenant, ident.ID, due)
+			if err != nil || item == nil || len(item.Blockers) != 1 || !strings.Contains(item.Blockers[0], agent.want) {
+				t.Fatalf("%s retry, agent last heard at %s: %+v error=%v; want %q", status, agent.heard, item, err, agent.want)
+			}
 		}
 		// Other lifecycle work (for example expiry notification) may remain
 		// pending. The host job must contribute to its actual status bucket.

@@ -281,6 +281,30 @@ func (s *Store) SharedTargets(ctx context.Context, tenantID string) (map[string]
 		 GROUP BY 1 HAVING count(*) > 1`)
 }
 
+// DestinationAgents returns, by destination, the enrolled agent that a destination names for
+// its work. A destination that names none is left out.
+func (s *Store) DestinationAgents(ctx context.Context, tenantID string, targetIDs []string) (map[string]Agent, error) {
+	out := map[string]Agent{}
+	if len(targetIDs) == 0 {
+		return out, nil
+	}
+	err := s.tenantQuery(ctx, tenantID, `SELECT target.id::text, agent.id::text, agent.name, agent.status, agent.last_seen_at, agent.offboarded_at
+		  FROM deployment_targets AS target
+		  JOIN agents AS agent ON agent.tenant_id = $1 AND agent.tenant_id = target.tenant_id
+		   AND agent.id::text = target.config->>'required_agent_id'
+		 WHERE target.tenant_id = $1 AND target.id::text = ANY($2::text[])`,
+		[]any{tenantID, targetIDs}, func(rows pgx.Rows) error {
+			var targetID string
+			agent := Agent{TenantID: tenantID}
+			_, err := pgx.ForEachRow(rows, []any{&targetID, &agent.ID, &agent.Name, &agent.Status, &agent.LastSeenAt, &agent.OffboardedAt}, func() error {
+				out[targetID] = agent
+				return nil
+			})
+			return err
+		})
+	return out, err
+}
+
 // textSet collects a query's only column. It leaves NULL out.
 func (s *Store) textSet(ctx context.Context, tenantID, query string) (map[string]bool, error) {
 	out := map[string]bool{}

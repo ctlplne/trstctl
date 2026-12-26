@@ -216,6 +216,27 @@ const (
 	defaultAgentPresenceHeartbeatInterval = 30 * time.Second
 )
 
+// AgentAbsence says why an agent does not take its work now, by the rule of the agent list. It
+// is empty for an agent that is online.
+func AgentAbsence(a store.Agent, now time.Time, heartbeatInterval time.Duration) string {
+	presence := agentPresenceFor(a, now, heartbeatInterval)
+	switch presence.State {
+	case agentPresenceOnline:
+		return ""
+	case agentPresenceStale:
+		since, err := time.Parse(time.RFC3339Nano, *presence.OfflineSince)
+		if err != nil {
+			return "has not answered lately"
+		}
+		return "has not answered since " + since.UTC().Format("January 2, 2006, 15:04 UTC")
+	case agentPresenceOffboarded:
+		return "is offboarded"
+	case agentPresenceClockSkew:
+		return "reports a time that lies ahead of this server's clock"
+	}
+	return "has not connected yet"
+}
+
 func agentPresenceFor(a store.Agent, now time.Time, heartbeatInterval time.Duration) agentPresenceResponse {
 	now = now.UTC()
 	if heartbeatInterval <= 0 {
