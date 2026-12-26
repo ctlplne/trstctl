@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/servedstatus"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -138,7 +139,7 @@ func (s *Server) confirmInstallation(ctx context.Context, tenant string, site st
 			ID: evidenceID("installation-confirmed", tenant, key, site.OutboxID), IdentityID: &identityID,
 			Destination: "connector.deploy", Connector: site.Connector, Target: site.Target,
 			BoundTargetID: site.TargetID, CommandQueuedAt: queuedAt, Fingerprint: site.Fingerprint,
-			Status: "verified", Attempts: 1, Reason: "endpoint_serving_deployed_identity",
+			Status: servedstatus.ConnectorVerified, Attempts: 1, Reason: "endpoint_serving_deployed_identity",
 			Detail:         "a later check found this certificate at " + site.SeenAddress,
 			RollbackRef:    "restore previous certificate for " + site.Target,
 			IdempotencyKey: key,

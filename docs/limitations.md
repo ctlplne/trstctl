@@ -8333,7 +8333,8 @@ and the challenge is accepted as soon as that call returns, so a zone whose
 nameservers are slow to converge can have its authorization marked invalid and
 the order retried rather than waiting. The operator-run preflight
 (`POST /api/v1/acme/dns-01/preflight`) reads the challenge TXT record from live
-DNS through the control plane's resolver (or compares values the caller supplies,
+DNS through the control plane's resolver, or through the one set in
+`protocols.acme_validation.resolver` (or compares values the caller supplies,
 which its answer labels `caller_supplied`), and a provider's qualification run
 publishes a probe record and waits until that resolver sees it; but both are
 checks an operator runs, and neither gates a challenge before the authority
