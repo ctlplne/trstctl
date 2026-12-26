@@ -667,6 +667,17 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 		// rollback or purge, never through the generic lifecycle mutation.
 		evType, ok = transitionEvents[edge{from, to}]
 	}
+	if from == StateIssued && to == StateRenewing {
+		// Only a certificate that is on its host and that no check has found may be
+		// renewed before it counts as deployed. Waiting could let the site run out.
+		unconfirmed, err := o.store.ListUnconfirmedInstallations(ctx, tenantID, []string{identityID}, 1)
+		if err != nil {
+			return err
+		}
+		if len(unconfirmed) == 1 {
+			evType, ok = transitionEvents[edge{from, to}]
+		}
+	}
 	if !ok {
 		return &TransitionError{IdentityID: identityID, From: from, To: to}
 	}

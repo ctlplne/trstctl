@@ -803,7 +803,7 @@ func DryRunOnHost(
 		reachability = probeEndpoint(ctx, client, plan.Endpoint)
 	} else {
 		plan.Endpoint = strings.TrimSpace(intent.VerifyAddress)
-		reachability = probeHostListenerWithNative(ctx, plan.Endpoint, strings.TrimSpace(intent.VerifyServerName), connectorTLSNegotiation(intent.Connector), profile.TLSProbeOpenSSL)
+		reachability = probeHostListenerWithNative(ctx, plan.Endpoint, strings.TrimSpace(intent.VerifyServerName), listenerNegotiation(intent.Connector, plan.Endpoint, verifyProtocolOf(intent.TargetConfig)), profile.TLSProbeOpenSSL)
 	}
 	plan.Steps = append(plan.Steps, reachability)
 	if reachability.Status == StepFailed {

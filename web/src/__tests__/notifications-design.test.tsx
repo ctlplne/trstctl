@@ -42,6 +42,12 @@ vi.mock("@/lib/api", async (original) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
+// The tickets on this page have their own request and their own test.
+vi.mock("@/lib/heldActionsApi", async (original) => ({
+  ...(await original<typeof import("@/lib/heldActionsApi")>()),
+  listTickets: vi.fn().mockResolvedValue({ items: [] }),
+}));
+
 const catalog = [
   { id: "email", label: "Email", category: "smtp", configured: false, delivery: "notification.* outbox fanout" },
   { id: "slack", label: "Slack", category: "chat", configured: false, delivery: "notification.* outbox fanout" },
@@ -655,7 +661,7 @@ describe("Global Alert Center", () => {
     await user.click(await screen.findByRole("tab", { name: "Delivery failures (1)" }));
     expect(await screen.findByText("Waiting for a channel")).toBeInTheDocument();
     expect(screen.queryByText("0 / 10")).not.toBeInTheDocument();
-    expect(screen.queryByText("Automatic retry pending")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sending this notice again")).not.toBeInTheDocument();
   });
 
   it("opens delivery evidence at its heading and keeps keyboard focus inside the dialog", async () => {
@@ -1017,7 +1023,7 @@ describe("Global Alert Center", () => {
     expect(screen.getByText("Delivery attempts need attention")).toBeVisible();
     expect(screen.getByText("Waiting for another attempt · 3")).toBeVisible();
     expect(screen.queryByText(/A delivery exhausted its retries/)).not.toBeInTheDocument();
-    expect(screen.getAllByText("Automatic retry pending")).toHaveLength(3);
+    expect(screen.getAllByText("Sending this notice again")).toHaveLength(3);
     await user.click(screen.getByRole("tab", { name: "Delivery failures (3)" }));
     for (const x of [blocked, read, test]) expect(screen.getByText(x.subject)).toBeVisible();
     for (const x of [queued, accepted, sent]) expect(screen.queryByText(x.subject)).not.toBeInTheDocument();

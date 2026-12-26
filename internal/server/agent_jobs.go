@@ -1014,13 +1014,26 @@ func (a *agentService) recordAgentConnectorDelivery(
 		}
 	}
 	receiptID := evidenceID("connector-delivery", info.TenantID, claim.IdempotencyKey, req.JobID)
+	receiptKey, outboxID := claim.IdempotencyKey, outboxPtr(req.JobID)
+	if failed && a.store != nil {
+		// An attempt that did not get as far as the installation says nothing about
+		// what an earlier attempt of this job put on the host. It gets its own receipt.
+		installed, err := a.store.JobInstalledCertificate(ctx, info.TenantID, req.JobID)
+		if err != nil {
+			return err
+		}
+		if installed {
+			receiptKey = fmt.Sprintf("%s:failed-attempt:%d", claim.IdempotencyKey, req.Attempt)
+			receiptID, outboxID = evidenceID("connector-delivery", info.TenantID, receiptKey, req.JobID), nil
+		}
+	}
 	eventKey := fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt)
 	eventID, err := a.retainedEvidenceID(ctx, "connector-delivery-agent-event", info.TenantID, eventKey, req.JobID)
 	if err != nil {
 		return err
 	}
 	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID, eventID, store.ConnectorDeliveryReceipt{
-		ID: receiptID, OutboxID: outboxPtr(req.JobID), IdentityID: identityID,
+		ID: receiptID, OutboxID: outboxID, IdentityID: identityID,
 		// endpoint.renew is the agent job kind, not an operator-facing delivery
 		// destination. Both first host issuance and later renewal are certificate
 		// deliveries and belong to the same identity-bound connector.deploy
@@ -1031,7 +1044,7 @@ func (a *agentService) recordAgentConnectorDelivery(
 		Attempts: req.Attempt, Reason: reason,
 		Detail:             detail,
 		RollbackRef:        rollbackRef,
-		IdempotencyKey:     claim.IdempotencyKey,
+		IdempotencyKey:     receiptKey,
 		AdoptedPredecessor: adopted,
 	})
 	if err != nil {

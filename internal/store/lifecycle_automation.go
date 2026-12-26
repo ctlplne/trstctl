@@ -205,7 +205,9 @@ SELECT i.id::text, i.name, i.status, i.owner_id::text, o.name,
   ) AS run ON true
  WHERE i.tenant_id = $1
    AND i.kind = 'x509_certificate'
-   AND i.status IN ('deployed', 'renewing', 'renewal_failed')
+   AND (i.status IN ('deployed', 'renewing', 'renewal_failed')
+     -- Installed and not confirmed: it has a next renewal like any site in service.
+     OR (i.status = 'issued' AND ` + unconfirmedFingerprintSQL + ` IS NOT NULL))
    AND NOT EXISTS (SELECT 1 FROM identities replacement
      WHERE replacement.tenant_id = $1 AND replacement.tenant_id = i.tenant_id
        AND replacement.attributes->>'endpoint_replaces_identity_id' = i.id::text

@@ -4,6 +4,7 @@ package relay
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -62,6 +63,49 @@ func TestLocalAddress(t *testing.T) {
 	} {
 		if got := LocalAddress(address); got != want {
 			t.Errorf("LocalAddress(%q) = %t; want %t", address, got, want)
+		}
+	}
+}
+
+// A name or address of this machine is its own, so a host may look there; no other one is.
+func TestOwnName(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addresses {
+		network, ok := a.(*net.IPNet)
+		if !ok || network.IP.IsLoopback() || network.IP.IsLinkLocalUnicast() {
+			continue
+		}
+		if own := net.JoinHostPort(network.IP.String(), "443"); !ownName(t.Context(), own) {
+			t.Errorf("this machine's %s reads as another machine", own)
+		}
+	}
+	for _, elsewhere := range []string{"192.0.2.10:443", "nowhere.invalid:443", "127.0.0.1"} {
+		if ownName(t.Context(), elsewhere) {
+			t.Errorf("%s reads as this machine", elsewhere)
+		}
+	}
+}
+
+func TestListenerNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		connector, address, protocol string
+		upgrades                     bool
+	}{
+		{"postfix", "mail.example.test:25", "", true},
+		{"postfix", "127.0.0.1:587", "", true},
+		{"postfix", "127.0.0.1:143", "", true},
+		{"postfix", "127.0.0.1:993", "", false},
+		{"nginx", "127.0.0.1:443", "", false},
+		{"nginx", "127.0.0.1:389", "", true},
+		{"postfix", "127.0.0.1:25", "tls", false},
+		{"postfix", "127.0.0.1:2525", "smtp", true},
+		{"postgresql", "127.0.0.1:6432", "", true},
+	} {
+		if got := listenerNegotiation(tc.connector, tc.address, tc.protocol) != nil; got != tc.upgrades {
+			t.Errorf("%+v: upgrades = %t", tc, got)
 		}
 	}
 }

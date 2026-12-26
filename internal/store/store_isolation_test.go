@@ -274,7 +274,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		"internal/store/lifecycle.go":                                1,
 		"internal/store/renewal_recovery.go":                         1,
 		"internal/store/itsm_tickets.go":                             1,
-		"internal/store/revoked_in_service.go":                       2,
+		// The installation checks ask which tenants have a site whose certificate no
+		// check has confirmed; tenant ids only, each site is then read under RLS.
+		"internal/store/unconfirmed_installation.go": 1,
+		"internal/store/revoked_in_service.go":       2,
 		// AUD-109: startup/rebuild must compare every tenant's terminal
 		// secret-sync SQL receipt with retained event history before any worker
 		// can run, so that inventory is deliberately deployment-wide and exposes

@@ -1868,6 +1868,7 @@ export function Connectors() {
             </ConnectorDetailRow>
             <ConnectorDetailRow term={translateNow("source.reason.f81ab834de")}>{reason}</ConnectorDetailRow>
           </dl>
+          <RestoredCertificateEnd notAfter={targetReadiness?.predecessor_not_after} />
           <p className="mx-5 rounded-control border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm">
             {t("connectors.recovery.dialogBoundary")}
           </p>
@@ -2026,4 +2027,19 @@ function circuitStateTone(state: OutboxCircuit["state"]) {
   if (state === "closed") return "success";
   if (state === "open") return "critical";
   return "warning";
+}
+
+/** When the certificate that a restore brings back ends, with a warning when that is soon or past. */
+function RestoredCertificateEnd({ notAfter }: { notAfter?: string }) {
+  const { t, formatDateTime } = useTranslation();
+  const [now] = useState(() => Date.now());
+  if (!notAfter) return null;
+  const left = Date.parse(notAfter) - now;
+  const date = formatDateTime(notAfter);
+  if (left > 14 * 24 * 60 * 60 * 1000) return <p className="mx-5 mb-2 text-sm">{t("connectors.recovery.endsOn", { date })}</p>;
+  return (
+    <p role="alert" className="mx-5 mb-2 rounded-control border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm font-medium">
+      {t(left > 0 ? "connectors.recovery.endsSoon" : "connectors.recovery.ended", { date })}
+    </p>
+  );
 }

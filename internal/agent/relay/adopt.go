@@ -107,7 +107,7 @@ func verifyInstalledHostChain(ctx context.Context, profile connector.LocalOpsCon
 		Address: intent.VerifyAddress, ServerName: intent.VerifyServerName,
 		Vantage: transport.VantageLocal, Expect: expect, Timeout: verify.DefaultTimeout,
 		NativeProbeExecutable: profile.TLSProbeOpenSSL,
-		PreHandshake:          connectorTLSNegotiation(intent.Connector),
+		PreHandshake:          listenerNegotiation(intent.Connector, intent.VerifyAddress, ""),
 	}
 	// This is an observation, not a reload. Any mismatch disqualifies the
 	// pair immediately, even when a later worker might serve the right leaf.

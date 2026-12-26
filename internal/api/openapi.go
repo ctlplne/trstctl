@@ -1355,6 +1355,17 @@ func componentSchemas() map[string]*Schema {
 			s.Description = "On a single identity read. While status is renewal_failed: the newest renewal that did not complete, and why; retry renewal (a transition to renewing) starts a new attempt. While status is renewing: present only when the renewal waits for the signer or the event log, and goes on by itself."
 			return s
 		}(),
+		"installation_check": func() *Schema {
+			s := object(map[string]*Schema{
+				"destination": {Type: "string", Description: "The deployment target the certificate was installed on."},
+				"address":     {Type: "string", Description: "Where trstctl looked. Absent when the failed check left no observation."},
+				"found":       {Type: "string", Enum: []string{"unreachable", "another_certificate", "not_checked"}, Description: "What it saw there."},
+				"since":       timestamp(),
+				"checked_at":  timestamp(),
+			}, "destination", "found", "since")
+			s.Description = "Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time."
+			return s
+		}(),
 	}, "id", "kind", "name", "owner_id", "status")
 	identityReq := object(map[string]*Schema{
 		"kind": {Type: "string", Enum: identityKinds}, "name": str(), "owner_id": uuid(),
@@ -4172,7 +4183,7 @@ func componentSchemas() map[string]*Schema {
 	}, "name", "connector")
 	rollbackReadiness := object(map[string]*Schema{
 		"model": {Type: "string", Enum: []string{"re-bind", "host", "none"}}, "ready": {Type: "boolean"}, "reason": str(),
-		"identity_id": uuid(), "predecessor_fingerprint": str(), "predecessor_serial": str(),
+		"identity_id": uuid(), "predecessor_fingerprint": str(), "predecessor_serial": str(), "predecessor_not_after": timestamp(),
 	}, "model", "ready")
 	deploymentTarget := object(map[string]*Schema{
 		"rollback_readiness": rollbackReadiness,
@@ -4524,14 +4535,15 @@ func componentSchemas() map[string]*Schema {
 		"first_ends_at": timestamp(),
 	}, "count")
 	homeAttention := object(map[string]*Schema{
-		"ended_served":         ref("HomeCount"),
-		"renewals_failed":      {Type: "integer", Description: "Sites whose renewal failed."},
-		"renewals_held":        {Type: "integer", Description: "Sites whose renewal is on hold."},
-		"refused_certificates": {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
-		"revoked_served":       {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
-		"renewals_waiting":     {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
-		"owners_lapsed":        {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
-		"lapsed_sites":         {Type: "integer", Description: "Sites in service that those owner records stand for."},
+		"ended_served":              ref("HomeCount"),
+		"renewals_failed":           {Type: "integer", Description: "Sites whose renewal failed."},
+		"renewals_held":             {Type: "integer", Description: "Sites whose renewal is on hold."},
+		"refused_certificates":      {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
+		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
+		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
+		"renewals_waiting":          {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
+		"owners_lapsed":             {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
+		"lapsed_sites":              {Type: "integer", Description: "Sites in service that those owner records stand for."},
 		"rules_ending": {Type: "array", Description: "Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules.", Items: object(map[string]*Schema{
 			"name": str(), "ends_at": timestamp(), "identities": {Type: "integer"},
 		}, "name", "ends_at", "identities")},
@@ -4930,8 +4942,9 @@ func componentSchemas() map[string]*Schema {
 	}, "status", "renew_before", "renew_before_seconds", "alert_before", "alert_before_seconds", "interval", "interval_seconds", "ari_first", "maintenance_window_status")
 	lifecycleAutomationSummary := object(map[string]*Schema{
 		"monitored": {Type: "integer"}, "due_now": {Type: "integer"}, "renewal_failed": {Type: "integer"},
-		"outbox_pending": {Type: "integer"}, "outbox_processing": {Type: "integer"}, "outbox_failed": {Type: "integer"},
-	}, "monitored", "due_now", "renewal_failed", "outbox_pending", "outbox_processing", "outbox_failed")
+		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found, other than failed renewals."},
+		"outbox_pending":            {Type: "integer"}, "outbox_processing": {Type: "integer"}, "outbox_failed": {Type: "integer"},
+	}, "monitored", "due_now", "renewal_failed", "installations_unconfirmed", "outbox_pending", "outbox_processing", "outbox_failed")
 	lifecycleAutomationItem := object(map[string]*Schema{
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"owner_id": uuid(), "owner_name": str(), "certificate_id": uuid(), "not_after": timestamp(),

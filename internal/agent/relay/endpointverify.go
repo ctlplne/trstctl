@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -59,6 +60,34 @@ func LocalAddress(address string) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
+// ownName reports whether every address behind a listener's name belongs to this machine,
+// so that looking there reaches no other one.
+func ownName(ctx context.Context, address string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil || host == "" {
+		return false
+	}
+	lookup, cancel := context.WithTimeout(ctx, verify.DefaultTimeout)
+	defer cancel()
+	found, err := net.DefaultResolver.LookupIPAddr(lookup, host)
+	if err != nil || len(found) == 0 {
+		return false
+	}
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, ip := range found {
+		if !slices.ContainsFunc(own, func(a net.Addr) bool {
+			network, ok := a.(*net.IPNet)
+			return ok && network.IP.Equal(ip.IP)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 // EndpointVerifyIntent is the payload for one verification sweep.
 //
 // A LIST, because a sweep across a segment amortises one claim over many
@@ -106,6 +135,8 @@ type EndpointExpectation struct {
 	// Connector selects a known application's TLS negotiation. Empty retains
 	// direct TLS for legacy jobs; PostgreSQL requires its SSLRequest exchange.
 	Connector string `json:"connector,omitempty"`
+	// Protocol is the destination's verify_protocol, when it has one.
+	Protocol string `json:"protocol,omitempty"`
 	// Fingerprint is the expected leaf SHA-256, hex.
 	Fingerprint string `json:"fingerprint"`
 	// DNSNames and ChainFingerprints are optional. Absent means NOT CHECKED —
@@ -175,7 +206,7 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 	if job.Kind == KindEndpointLocalVerify {
 		vantage = transport.VantageLocal
 		for _, want := range intent.Endpoints {
-			if !LocalAddress(want.Address) {
+			if !LocalAddress(want.Address) && !ownName(ctx, want.Address) {
 				report(ctx, ch, job, OutcomeFailed, "a host checks only listeners of its own machine")
 				return false
 			}
@@ -198,7 +229,7 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 			ServerName:   want.ServerName,
 			Vantage:      vantage,
 			Timeout:      timeout,
-			PreHandshake: connectorTLSNegotiation(want.Connector),
+			PreHandshake: listenerNegotiation(want.Connector, want.Address, want.Protocol),
 			DialControl:  egressControl(dialControl),
 			Expect: certinfo.Expectation{
 				SHA256Fingerprint: want.Fingerprint,

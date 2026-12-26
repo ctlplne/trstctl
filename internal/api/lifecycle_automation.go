@@ -50,12 +50,15 @@ type LifecycleAutomationScheduler struct {
 }
 
 type LifecycleAutomationSummary struct {
-	Monitored        int `json:"monitored"`
-	DueNow           int `json:"due_now"`
-	RenewalFailed    int `json:"renewal_failed"`
-	OutboxPending    int `json:"outbox_pending"`
-	OutboxProcessing int `json:"outbox_processing"`
-	OutboxFailed     int `json:"outbox_failed"`
+	Monitored     int `json:"monitored"`
+	DueNow        int `json:"due_now"`
+	RenewalFailed int `json:"renewal_failed"`
+	// InstallationsUnconfirmed counts sites whose installed certificate no check has
+	// found, other than those already counted as a failed renewal.
+	InstallationsUnconfirmed int `json:"installations_unconfirmed"`
+	OutboxPending            int `json:"outbox_pending"`
+	OutboxProcessing         int `json:"outbox_processing"`
+	OutboxFailed             int `json:"outbox_failed"`
 }
 
 type LifecycleAutomationItem struct {

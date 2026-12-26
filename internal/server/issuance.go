@@ -1218,6 +1218,18 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 // lifecycle identity. Owner plus DNS name is a compatibility fallback, not an
 // identity key: retained estates can contain several endpoints with both.
 func (d *issuanceDispatcher) activeRenewalCertificates(ctx context.Context, tenantID string, ident store.Identity) ([]store.Certificate, error) {
+	// What was installed and never confirmed is what the host has, expired or not.
+	site, unconfirmed, err := unconfirmedInstallation(ctx, d.store, tenantID, ident.ID)
+	if err != nil {
+		return nil, fmt.Errorf("server: resolve installed certificate for identity %s: %w", ident.ID, err)
+	}
+	if unconfirmed {
+		installed, err := d.store.GetCertificateByFingerprint(ctx, tenantID, site.Fingerprint)
+		if err != nil {
+			return nil, fmt.Errorf("server: load installed certificate for identity %s: %w", ident.ID, err)
+		}
+		return []store.Certificate{installed}, nil
+	}
 	certs, err := d.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, ident.OwnerID, ident.Name)
 	if err != nil {
 		return nil, fmt.Errorf("server: find issued certs for identity %s: %w", ident.ID, err)

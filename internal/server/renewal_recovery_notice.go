@@ -109,7 +109,9 @@ func renewalRecoveryNoticeKey(r store.RenewalRecovery) string {
 
 func renewalRecoveryNotice(tenant string, r store.RenewalRecovery, owner store.Owner) notify.Alert {
 	how := "a retried renewal issued and deployed a new certificate."
-	if !r.NewCertificate() {
+	if r.Reason == store.RenewalServedConfirmedReason {
+		how = "a later check found the new certificate at its listener."
+	} else if !r.NewCertificate() {
 		how = "an operator accepted the certificate it serves and cleared the failure; no new certificate was issued."
 	}
 	return notify.Alert{

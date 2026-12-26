@@ -33137,8 +33137,8 @@ export const messages = {
     description: "What to do when a notice waits because no notification channel exists.",
   },
   "notifications.failure.retryAutomation": {
-    defaultMessage: "Automatic retry pending",
-    description: "A previous attempt failed and the command is still eligible to run.",
+    defaultMessage: "Sending this notice again",
+    description: "A previous attempt to send the notice failed and it is still eligible to be sent.",
   },
   "notifications.failure.retryCount": {
     defaultMessage: "Waiting for another attempt · {count}",
@@ -34233,6 +34233,18 @@ export const messages = {
     defaultMessage:
       "Queueing is not success. trstctl reports restored only after the required agent or relay performs the recovery; a missing predecessor or unsupported route fails closed.",
     description: "Execution and evidence boundary in the connector restore dialog.",
+  },
+  "connectors.recovery.endsOn": {
+    defaultMessage: "The certificate that comes back ends on {date}.",
+    description: "Restore review.",
+  },
+  "connectors.recovery.endsSoon": {
+    defaultMessage: "The certificate that comes back ends on {date}, which is soon. After the restore, resume renewal at once.",
+    description: "Restore review warning.",
+  },
+  "connectors.recovery.ended": {
+    defaultMessage: "The certificate that comes back ended on {date}. Clients will refuse it until you resume renewal and a new one is installed.",
+    description: "Restore review warning.",
   },
   "connectors.recovery.confirm": {
     defaultMessage: "Queue restore",
@@ -53264,6 +53276,35 @@ export const messages = {
   "identities.attentionFilter.ended": { defaultMessage: "Showing the sites that serve a certificate that has ended.", description: "Home line." },
   "identities.attentionFilter.failed": { defaultMessage: "Showing the sites whose renewal failed.", description: "Home line." },
   "identities.attentionFilter.held": { defaultMessage: "Showing the sites whose renewal is on hold.", description: "Home line." },
+  "identities.attentionFilter.unconfirmed": {
+    defaultMessage: "Showing the sites whose new certificate is installed but not confirmed.",
+    description: "Home line.",
+  },
+  "identities.installationCheck.row": {
+    defaultMessage: "Installed, not confirmed. Renewals go on.",
+    description: "Warning in the identity list.",
+  },
+  "identities.installationCheck.installed": {
+    defaultMessage: "The new certificate is installed on {destination}, but no check has confirmed that the service uses it.",
+    description: "Warning on the identity page.",
+  },
+  "identities.installationCheck.unreachable": {
+    defaultMessage: "trstctl looked at {address} and got no TLS answer.",
+    description: "What the check saw.",
+  },
+  "identities.installationCheck.other": {
+    defaultMessage: "trstctl looked at {address} and saw another certificate.",
+    description: "What the check saw.",
+  },
+  "identities.installationCheck.notChecked": {
+    defaultMessage: "No check has looked at the service yet.",
+    description: "What the check saw.",
+  },
+  "identities.installationCheck.next": {
+    defaultMessage:
+      "Start the service or correct the destination's check address. trstctl checks again by itself, and at once when you save the destination. It renews the certificate at the usual time.",
+    description: "What to do about an unconfirmed installation.",
+  },
   "identities.attentionFilter.revoked": { defaultMessage: "Showing the sites that still serve a revoked certificate.", description: "Home line." },
   "identities.attentionFilter.lapsed": { defaultMessage: "Showing the sites of owner records whose confirmation ended.", description: "Home line." },
   "home.attention.ended": {
@@ -53277,6 +53318,11 @@ export const messages = {
   },
   "home.attention.failed": { defaultMessage: "{count, plural, one {# renewal failed} other {# renewals failed}}.", description: "Home line." },
   "home.attention.held": { defaultMessage: "{count, plural, one {# renewal is on hold} other {# renewals are on hold}}.", description: "Home line." },
+  "home.attention.unconfirmed": {
+    defaultMessage:
+      "{count, plural, one {# site has a new certificate that no check has confirmed} other {# sites have a new certificate that no check has confirmed}}.",
+    description: "Home line.",
+  },
   "home.attention.revoked": {
     defaultMessage: "{count, plural, one {# site still serves a revoked certificate} other {# sites still serve a revoked certificate}}.",
     description: "Home line.",

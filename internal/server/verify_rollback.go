@@ -109,6 +109,15 @@ func (a *agentService) maybeAutoRollbackAfterVerifyFailure(ctx context.Context, 
 		return
 	}
 
+	if intent.IdentityID != "" {
+		// Nothing shows that an older certificate is better for a site that no check
+		// ever passed: the new one stays, and is checked again.
+		allowed, err := a.store.InstallationRollbackAllowed(ctx, tenantID, intent.IdentityID, predecessor.Fingerprint)
+		if err != nil || !allowed {
+			return
+		}
+	}
+
 	route := strings.TrimSpace(intent.Target)
 	if route == "" {
 		route = target.Name

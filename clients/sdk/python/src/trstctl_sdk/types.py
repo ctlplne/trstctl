@@ -9113,6 +9113,7 @@ HomeAttention = TypedDict(
     'HomeAttention',
     {
         'ended_served': dict[str, Any],
+        'installations_unconfirmed': int,
         'lapsed_sites': int,
         'owners_lapsed': int,
         'ownership_lapse_stops_renewal': bool,
@@ -9255,6 +9256,7 @@ Identity = TypedDict(
         'attributes': dict[str, Any],
         'created_at': str,
         'id': str,
+        'installation_check': dict[str, Any],
         'installed_on': dict[str, Any],
         'inventory_state': str,
         'issuance_failure_code': str,
@@ -10582,6 +10584,7 @@ LifecycleAutomationSummary = TypedDict(
     'LifecycleAutomationSummary',
     {
         'due_now': int,
+        'installations_unconfirmed': int,
         'monitored': int,
         'outbox_failed': int,
         'outbox_pending': int,

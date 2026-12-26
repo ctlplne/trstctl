@@ -655,6 +655,9 @@ Migration 0684 adds `allowed_service_accounts` to `workload_attester_trust_sourc
 empty for the trust sources that exist at the upgrade, which then accept every service
 account as before.
 
+Migration 0685 adds an index on the deliveries whose check failed. It is built without
+blocking other work, and changes no row.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

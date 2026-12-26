@@ -25,6 +25,8 @@ type HomeAttention struct {
 	// RenewalsFailed counts sites whose renewal failed, and RenewalsHeld those whose renewal is on hold.
 	RenewalsFailed int
 	RenewalsHeld   int
+	// Unconfirmed counts sites whose installed certificate no check has found yet.
+	Unconfirmed int
 	// RevokedServed counts sites that still serve a revoked certificate that needs replacing.
 	RevokedServed int
 	// OwnersLapsed counts owner records whose confirmation ended, and LapsedSites the sites in
@@ -42,15 +44,18 @@ const (
 	HomeHeld    = "held"
 	HomeRevoked = "revoked"
 	HomeLapsed  = "lapsed"
+
+	HomeUnconfirmed = "unconfirmed"
 )
 
 var homeAttentionClauses = map[string]string{
 	HomeEnded: servedEndpointSQL + ` AND EXISTS (SELECT 1 FROM certificates c
 		 WHERE c.tenant_id = i.tenant_id AND c.fingerprint = ` + lastServedFingerprintSQL + ` AND c.status <> 'revoked'
 		   AND c.not_after < $2 AND ` + lastingSQL("c") + `)`,
-	HomeFailed:  servedEndpointSQL + ` AND i.status = 'renewal_failed'`,
-	HomeHeld:    servedEndpointSQL + ` AND i.status <> 'renewal_failed' AND coalesce(i.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb`,
-	HomeRevoked: servedEndpointSQL + ` AND EXISTS (SELECT 1 FROM certificates c WHERE c.tenant_id = i.tenant_id AND ` + revokedButServedSQL + `)`,
+	HomeFailed:      servedEndpointSQL + ` AND i.status = 'renewal_failed'`,
+	HomeHeld:        servedEndpointSQL + ` AND i.status <> 'renewal_failed' AND coalesce(i.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb`,
+	HomeUnconfirmed: servedEndpointSQL + ` AND ` + unconfirmedFingerprintSQL + ` IS NOT NULL`,
+	HomeRevoked:     servedEndpointSQL + ` AND EXISTS (SELECT 1 FROM certificates c WHERE c.tenant_id = i.tenant_id AND ` + revokedButServedSQL + `)`,
 	HomeLapsed: `i.status IN ('deployed', 'renewing', 'renewal_failed') AND EXISTS (SELECT 1 FROM owners o
 		 WHERE o.tenant_id = i.tenant_id AND o.id = i.owner_id AND o.ownership_verified_at IS NOT NULL
 		   AND o.ownership_verified_at + make_interval(secs => $3) <= $2)`,
@@ -101,16 +106,18 @@ func (s *Store) ListIdentitiesPageForAttention(ctx context.Context, tenantID, ki
 // site was last proved to serve is a lookup for each. Its conditions are those of homeAttentionClauses,
 // which TestHomeAttentionCountsWhatItsListShows holds together.
 var homeAttentionSQL = `WITH site AS MATERIALIZED (
-	  SELECT i.status, i.attributes, ` + lastServedFingerprintSQL + ` AS fingerprint
+	  SELECT i.status, i.attributes, ` + lastServedFingerprintSQL + ` AS fingerprint,
+	         ` + unconfirmedFingerprintSQL + ` IS NOT NULL AS unconfirmed
 	    FROM identities i WHERE i.tenant_id = $1 AND ` + servedEndpointSQL + `),
 	seen AS (
 	  SELECT site.status, coalesce(site.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb AS held, c.not_after,
-	         c.status <> 'revoked' AND c.not_after < $2 AND ` + lastingSQL("c") + ` AS ended, ` + replacedWhenRevokedSQL + ` AS revoked
+	         site.unconfirmed, c.status <> 'revoked' AND c.not_after < $2 AND ` + lastingSQL("c") + ` AS ended, ` + replacedWhenRevokedSQL + ` AS revoked
 	    FROM site LEFT JOIN certificates c ON c.tenant_id = $1 AND c.fingerprint = site.fingerprint)
 	SELECT count(*) FILTER (WHERE ended), min(not_after) FILTER (WHERE ended),
 	       count(*) FILTER (WHERE status = 'renewal_failed'),
 	       count(*) FILTER (WHERE status <> 'renewal_failed' AND held),
-	       count(*) FILTER (WHERE revoked)
+	       count(*) FILTER (WHERE revoked),
+	       count(*) FILTER (WHERE unconfirmed)
 	  FROM seen`
 
 // HomeAttention reads the counts in one tenant transaction. cadence is how long a confirmation
@@ -120,7 +127,7 @@ func (s *Store) HomeAttention(ctx context.Context, tenantID string, now time.Tim
 	now = now.UTC()
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, homeAttentionSQL, tenantID, now).Scan(&out.EndedServed.Count, &out.EndedServed.FirstEndsAt,
-			&out.RenewalsFailed, &out.RenewalsHeld, &out.RevokedServed); err != nil {
+			&out.RenewalsFailed, &out.RenewalsHeld, &out.RevokedServed, &out.Unconfirmed); err != nil {
 			return err
 		}
 		if !withOwners {

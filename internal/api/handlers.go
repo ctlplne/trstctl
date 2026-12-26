@@ -161,6 +161,9 @@ type identityResponse struct {
 	// RenewalFailure says why the last host renewal did not complete (A36),
 	// on the identity read while it is renewal_failed.
 	RenewalFailure *identityRenewalFailureResponse `json:"renewal_failure,omitempty"`
+	// InstallationCheck is set while the installed certificate has not been found at
+	// its listener, on lists and on the identity read.
+	InstallationCheck *identityInstallationCheckResponse `json:"installation_check,omitempty"`
 	// InstalledOn tells apart identities that share a name: the server and the
 	// destination that hold this certificate. Set on lists, for a caller with connectors:read.
 	InstalledOn *identityInstallPlaceResponse `json:"installed_on,omitempty"`
@@ -170,6 +173,44 @@ type identityInstallPlaceResponse struct {
 	Server      string `json:"server,omitempty"`
 	Destination string `json:"destination"`
 	Address     string `json:"address,omitempty"`
+}
+
+// identityInstallationCheckResponse says where trstctl looked for an installed certificate
+// and what it found there.
+type identityInstallationCheckResponse struct {
+	Destination string     `json:"destination"`
+	Address     string     `json:"address,omitempty"`
+	Found       string     `json:"found"`
+	Since       time.Time  `json:"since"`
+	CheckedAt   *time.Time `json:"checked_at,omitempty"`
+}
+
+// installationChecks reads the unconfirmed installations among ids, by identity.
+func (a *API) installationChecks(ctx context.Context, tenantID string, ids []string) (map[string]*identityInstallationCheckResponse, error) {
+	out := map[string]*identityInstallationCheckResponse{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	sites, err := a.store.ListUnconfirmedInstallations(ctx, tenantID, ids, len(ids))
+	if err != nil {
+		return nil, err
+	}
+	for _, site := range sites {
+		if site.Seen {
+			continue
+		}
+		check := &identityInstallationCheckResponse{Destination: site.TargetName, Address: site.Address,
+			Found: "not_checked", Since: site.Since.UTC(), CheckedAt: site.CheckedAt}
+		switch {
+		case site.Address == "":
+		case !site.Reached:
+			check.Found = "unreachable"
+		default:
+			check.Found = "another_certificate"
+		}
+		out[site.IdentityID] = check
+	}
+	return out, nil
 }
 
 // identityRenewalFailureResponse is the plain cause of a failed host renewal
@@ -202,6 +243,15 @@ func identityRenewalPauses(it store.Identity) []identityRenewalPauseResponse {
 func (a *API) observedIdentity(ctx context.Context, tenantID string, it store.Identity) (identityResponse, error) {
 	response := toIdentityResponse(it)
 	if it.NeedsIssuanceEvidence() {
+		checks, err := a.installationChecks(ctx, tenantID, []string{it.ID})
+		if err != nil {
+			return identityResponse{}, err
+		}
+		if check := checks[it.ID]; check != nil {
+			// A certificate that is on its host is proof that it was issued.
+			response.Status, response.InstallationCheck = it.Status, check
+			return response, nil
+		}
 		states, err := a.store.IdentityIssuanceStates(ctx, tenantID, []string{it.ID})
 		if err != nil {
 			return identityResponse{}, err
@@ -753,6 +803,12 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	response.TerminalTargetState = pending[it.ID]
 	response.TerminalPending = response.TerminalTargetState != ""
+	checks, err := a.installationChecks(r.Context(), tenantID, []string{it.ID})
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	response.InstallationCheck = checks[it.ID]
 	if it.Status == "renewal_failed" || it.Status == "renewing" {
 		failure, found, err := a.store.LatestRenewalFailure(r.Context(), tenantID, it.ID, it.Status == "renewing")
 		if err != nil {
@@ -871,15 +927,23 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	checks, err := a.installationChecks(r.Context(), tenantID, ids)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	for _, it := range idents {
 		response := toIdentityResponse(it)
-		if it.NeedsIssuanceEvidence() {
+		if it.NeedsIssuanceEvidence() && checks[it.ID] != nil {
+			response.Status = it.Status
+		} else if it.NeedsIssuanceEvidence() {
 			response.Status = states[it.ID].Status
 			response.IssuanceFailureCode = states[it.ID].FailureCode
 			response.IssuanceFailureDetail = states[it.ID].FailureDetail
 		}
 		response.TerminalTargetState = pending[it.ID]
 		response.TerminalPending = response.TerminalTargetState != ""
+		response.InstallationCheck = checks[it.ID]
 		e, found := evidence[it.ID]
 		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID])
 		if place, ok := places[it.ID]; ok {

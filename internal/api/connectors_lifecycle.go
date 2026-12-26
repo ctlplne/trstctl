@@ -631,6 +631,14 @@ func (a *API) getConnectorTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	response := toDeploymentTargetResponse(target)
 	readiness := a.rollbackReadiness(r.Context(), tenantID, target)
+	if readiness.PredecessorFingerprint != "" {
+		previous, err := a.store.GetCertificateByFingerprint(r.Context(), tenantID, readiness.PredecessorFingerprint)
+		if err != nil && !store.IsNotFound(err) {
+			a.writeError(w, err)
+			return
+		}
+		readiness.PredecessorNotAfter = previous.NotAfter
+	}
 	response.RollbackReadiness = &readiness
 	response.RenewalPausedIdentities, err = a.store.PausedIdentityIDsOnTarget(r.Context(), tenantID, target.ID)
 	if err != nil {
@@ -1926,6 +1934,12 @@ func validateDeploymentTargetRequest(req deploymentTargetRequest) (deploymentTar
 	}
 	if err := unknownTargetFieldError(req.Connector, cfgObject); err != nil {
 		return deploymentTargetRequest{}, err
+	}
+	if value, set := cfgObject[relay.VerifyProtocolKey]; set {
+		if protocol, ok := value.(string); !ok || !relay.KnownVerifyProtocol(protocol) {
+			return deploymentTargetRequest{}, errStatus(http.StatusBadRequest,
+				"verify_protocol must be tls, smtp, imap, pop3, ldap, postgresql or mysql")
+		}
 	}
 	return req, nil
 }

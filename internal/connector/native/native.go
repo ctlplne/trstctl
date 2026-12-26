@@ -167,7 +167,7 @@ var targetFields = map[string]map[string]bool{
 // and the remote object's name (connector.RouteConfigKeys). The connector has no
 // use for them, so DecodeTarget passes over them.
 var platformFields = fields(append(connector.RouteConfigKeys(),
-	"verify_address", "verify_server_name", "verify_private_egress_cidrs", "strict_chain", "observed_addresses")...)
+	"verify_address", "verify_server_name", "verify_protocol", "verify_private_egress_cidrs", "strict_chain", "observed_addresses")...)
 
 // assignmentFields say which agent carries a target's work. The control plane
 // never honors them, so DecodeTarget refuses them; a saved target may hold them.

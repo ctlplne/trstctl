@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/store"
@@ -31,6 +32,8 @@ type rollbackReadiness struct {
 	IdentityID             string `json:"identity_id,omitempty"`
 	PredecessorFingerprint string `json:"predecessor_fingerprint,omitempty"`
 	PredecessorSerial      string `json:"predecessor_serial,omitempty"`
+	// PredecessorNotAfter is when the certificate that would come back ends.
+	PredecessorNotAfter *time.Time `json:"predecessor_not_after,omitempty"`
 }
 
 // rollbackReadinessInputs are the resolved facts the verdict is computed from,

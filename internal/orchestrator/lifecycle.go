@@ -40,7 +40,7 @@ type edge struct{ from, to State }
 // from this map is an invalid transition.
 //
 //	requested      -> issued | retired (a claim never used)
-//	issued         -> deployed | revoked
+//	issued         -> deployed | renewing (installation not confirmed) | revoked
 //	deployed       -> issued (verified rollback only) | renewing | revoked
 //	renewing       -> deployed | renewal_failed | revoked
 //	renewal_failed -> renewing | deployed | revoked
@@ -53,6 +53,8 @@ var transitionEvents = map[edge]string{
 	{StateIssued, StateRevoked}:    "identity.revoked",
 	{StateDeployed, StateIssued}:   "identity.undeployed",
 	{StateDeployed, StateRenewing}: "identity.renewing",
+	// Only for a site whose installation no check has confirmed; see transition.
+	{StateIssued, StateRenewing}:   "identity.renewing",
 	{StateDeployed, StateRevoked}:  "identity.revoked",
 	{StateRenewing, StateDeployed}: "identity.renewed",
 	{StateRenewing, StateRevoked}:  "identity.revoked",
@@ -76,6 +78,7 @@ var sideEffects = map[edge]string{
 	{StateIssued, StateDeployed}:        "connector.deploy",
 	{StateDeployed, StateIssued}:        "connector.rollback",
 	{StateDeployed, StateRenewing}:      "ca.renew",
+	{StateIssued, StateRenewing}:        "ca.renew",
 	{StateRenewing, StateDeployed}:      "connector.deploy",
 	{StateIssued, StateRevoked}:         "revocation.publish",
 	{StateDeployed, StateRevoked}:       "revocation.publish",
@@ -87,10 +90,16 @@ var sideEffects = map[edge]string{
 	{StateRenewalFailed, StateRevoked}:  "revocation.publish",
 }
 
+// restrictedEdge holds for the edges that no generic lifecycle request may take: a verified
+// host rollback or purge, and the renewal of an installation that nobody confirmed.
+func restrictedEdge(from, to State) bool {
+	return from == StateDeployed && to == StateIssued || from == StateIssued && to == StateRenewing
+}
+
 // CanTransition reports whether from -> to is a valid lifecycle transition.
 func CanTransition(from, to State) bool {
-	if from == StateDeployed && to == StateIssued {
-		return false // only the verified host rollback receiver may use this edge
+	if restrictedEdge(from, to) {
+		return false
 	}
 	_, ok := transitionEvents[edge{from, to}]
 	return ok
@@ -99,7 +108,7 @@ func CanTransition(from, to State) bool {
 // EventTypeFor returns the event type emitted by a valid transition, and whether
 // the transition is valid.
 func EventTypeFor(from, to State) (string, bool) {
-	if from == StateDeployed && to == StateIssued {
+	if restrictedEdge(from, to) {
 		return "", false
 	}
 	t, ok := transitionEvents[edge{from, to}]
@@ -128,7 +137,7 @@ func sideEffectFor(from, to State) (string, bool) {
 // enqueue. It is intentionally read-only: operator previews use the same
 // registry as execution instead of maintaining a second, drift-prone table.
 func SideEffectFor(from, to State) (string, bool) {
-	if from == StateDeployed && to == StateIssued {
+	if restrictedEdge(from, to) {
 		return "", false
 	}
 	return sideEffectFor(from, to)

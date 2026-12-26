@@ -146,7 +146,11 @@ export function LifecycleAutomationPanel({
             </div>
             <Metric label={t("identities.automation.monitored")} value={plan.summary.monitored} />
             <Metric label={t("identities.automation.dueNow")} value={plan.summary.due_now} to="#lifecycle-pending" />
-            <Metric label={t("identities.automation.failed")} value={plan.summary.renewal_failed + plan.summary.outbox_failed} to="#lifecycle-pending" />
+            <Metric
+              label={t("identities.automation.failed")}
+              value={plan.summary.renewal_failed + (plan.summary.installations_unconfirmed ?? 0) + plan.summary.outbox_failed}
+              to="#lifecycle-pending"
+            />
           </div>
 
           <div className="grid min-w-0 gap-2 wrap-break-word text-sm text-muted-foreground">

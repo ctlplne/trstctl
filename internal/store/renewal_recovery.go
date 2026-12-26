@@ -15,6 +15,10 @@ import (
 // the certificate the endpoint serves.
 const RenewalRetryDeployedReason = "host-generated renewal retry deployed"
 
+// RenewalServedConfirmedReason is the reason that transition carries when a later
+// check found the failed renewal's new certificate at its listener.
+const RenewalServedConfirmedReason = "a check found the renewed certificate at its listener"
+
 // RenewalRecovery is an identity that returned to deployed after a failed
 // renewal: a new certificate was deployed, by a renewal started again or by the
 // failed job's own next attempt, or an operator accepted the certificate the
@@ -32,7 +36,7 @@ type RenewalRecovery struct {
 
 // NewCertificate reports whether the recovery deployed a new certificate.
 func (r RenewalRecovery) NewCertificate() bool {
-	return r.From != "renewal_failed" || r.Reason == RenewalRetryDeployedReason
+	return r.From != "renewal_failed" || r.Reason == RenewalRetryDeployedReason || r.Reason == RenewalServedConfirmedReason
 }
 
 // A recovery is a transition into deployed with a renewal failure after the

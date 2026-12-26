@@ -613,11 +613,28 @@ The receipt describes the final connection. This sample covers the
 configured address. Check each backend separately when a load balancer
 can route traffic to several hosts.
 
+### When the check of an installation fails
+
+The certificate is on the host by then, but nothing shows that the service uses it. The site
+is not counted as deployed. Home, the identity list and the site's page say so, with the
+address that was checked and what was seen there.
+
+The host's agent looks again after 30 seconds, 2, 5, 15 and 30 minutes, then every
+verification interval, and at once when you save the destination, for example with a corrected
+`verify_address`. These looks only read. A network agent looks at an address that is not on
+the host itself. When the installed certificate is found, the site becomes deployed, and a
+renewal that was on hold is finished. A site that a person paused, closed or restored stays
+as that person left it.
+
+The site is renewed at its usual time all the same, so that it does not run out while nobody
+can check it. You are warned at the first failure, and once more when the certificate has a
+third of its life left and still nothing has confirmed it.
+
 For a host that supports restoring its previous files, set
 `auto_rollback_on_verify_failure` to `true` in the target configuration
 before starting a renewal. The default is off. When a host-generated
 certificate fails its live check, the control plane can request a restore
-from the same agent. It checks the target revision, the certificate issued
+from the same agent, if an earlier check of that site has passed. It checks the target revision, the certificate issued
 for that job and the prior delivery. A changed target or missing predecessor
 requires operator review. A failed command alone does not trigger a restore.
 
@@ -1451,6 +1468,10 @@ reload the page and review that change first.
 
 ### Resume renewal after restoring a certificate
 
+**Review restore** shows when the certificate that comes back ends. It warns when that is
+within 14 days or already past. The next renewal after you resume follows that certificate:
+when it is due or has ended, the renewal starts at once.
+
 1. Open **Connectors** and expand **Destinations and safe actions**. Select
    the destination. Check the restore result and compare its receipt with
    the certificate that the listener serves. The newest certificate in
@@ -1610,6 +1631,15 @@ Any target also takes the keys trstctl reads itself: `verify_address`,
 `observed_addresses` for the listener check after a deploy. A cloud certificate
 store target saved with a key that neither trstctl nor its connector reads is
 refused, naming the key and the ones the connector takes.
+
+**Listeners that start in plain text.** Every check of a listener, after a deploy, in the
+repeated and scheduled looks, in a target test and after a restore, speaks TLS from the first
+byte, or first asks for TLS in the listener's own protocol: SMTP and IMAP `STARTTLS`, POP3
+`STLS`, LDAP StartTLS, PostgreSQL and MySQL. `postgresql` and `mysql` destinations use their
+own protocol on any port. Otherwise the port of `verify_address` decides: 25 and 587 are SMTP,
+143 is IMAP, 110 is POP3 and 389 is LDAP. Every other port is TLS from the first byte. When
+that is not so, set `verify_protocol` to `smtp`, `imap`, `pop3`, `ldap`, `postgresql`,
+`mysql` or `tls`.
 
 **AWS Certificate Manager targets.** The access key needs `acm:ImportCertificate`.
 A `listener_arn` target also needs `acm:AddTagsToCertificate`,

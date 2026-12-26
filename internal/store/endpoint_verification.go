@@ -32,8 +32,11 @@ func (s *Store) CurrentEndpointExpectationTx(ctx context.Context, tx pgx.Tx, ten
 // the listener's address, as the host's last delivery left them. Both are empty without one.
 func (s *Store) HostEndpointExpectationTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID string) (string, string, error) {
 	var fingerprint, address string
-	err := tx.QueryRow(ctx, `SELECT expected_fingerprint, address FROM endpoint_verifications
-	 WHERE tenant_id=$1 AND endpoint_id=$2 AND vantage='local'`, tenantID, endpointID).Scan(&fingerprint, &address)
+	// A destination whose check address was corrected is served at the new one.
+	err := tx.QueryRow(ctx, `SELECT ev.expected_fingerprint, coalesce(nullif(btrim(t.config->>'verify_address'), ''), ev.address)
+	   FROM endpoint_verifications ev
+	   LEFT JOIN deployment_targets t ON t.tenant_id = ev.tenant_id AND t.id::text = ev.endpoint_id
+	  WHERE ev.tenant_id=$1 AND ev.endpoint_id=$2 AND ev.vantage='local'`, tenantID, endpointID).Scan(&fingerprint, &address)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", nil
 	}

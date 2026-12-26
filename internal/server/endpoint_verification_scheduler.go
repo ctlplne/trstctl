@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -138,6 +139,14 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 	// for unrelated work so a large review cannot displace it.
 	for _, target := range reviewed {
 		seen[target.EndpointID] = true
+	}
+	// A site whose installation nobody confirmed is looked at on its own schedule.
+	unconfirmed, err := s.store.ListUnconfirmedInstallations(ctx, tenantID, nil, installationCheckBatch)
+	if err != nil {
+		return 0, err
+	}
+	for _, site := range unconfirmed {
+		seen[site.TargetID] = true
 	}
 	intent := relay.EndpointVerifyIntent{}
 	for _, r := range rows {
@@ -372,12 +381,18 @@ func (s *Server) addEndpointVerificationTargetContext(ctx context.Context, tenan
 		return nil, err
 	}
 	var config struct {
+		Address    string `json:"verify_address"`
 		ServerName string `json:"verify_server_name"`
+		Protocol   string `json:"verify_protocol"`
 	}
 	if err := json.Unmarshal(target.Config, &config); err != nil {
 		return nil, err
 	}
-	want.Connector, want.ServerName = target.Type, config.ServerName
+	want.Connector, want.ServerName, want.Protocol = target.Type, config.ServerName, config.Protocol
+	// A corrected check address is where the listener is now.
+	if address := strings.TrimSpace(config.Address); address != "" {
+		want.Address = address
+	}
 	return &target, nil
 }
 

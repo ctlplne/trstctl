@@ -81,7 +81,7 @@ func newHealingHost(t *testing.T, dnsName, maxValidity string, issuer func(*role
 	t.Helper()
 	serverLog := &lockedBuffer{}
 	options = append(options, func(d *Deps) { d.Logger = slog.New(slog.NewJSONHandler(serverLog, nil)) })
-	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{agentJobKindEndpointRenew}, options...)
+	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{agentJobKindEndpointRenew, agentrelay.KindEndpointLocalVerify, "connector.rollback"}, options...)
 	ctx := t.Context()
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "heal", Status: "active"}); err != nil {
 		t.Fatal(err)

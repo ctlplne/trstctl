@@ -26233,6 +26233,10 @@
               "predecessor_fingerprint": {
                 "type": "string"
               },
+              "predecessor_not_after": {
+                "format": "date-time",
+                "type": "string"
+              },
               "predecessor_serial": {
                 "type": "string"
               },
@@ -34252,6 +34256,10 @@
           "ended_served": {
             "$ref": "#/components/schemas/HomeCount"
           },
+          "installations_unconfirmed": {
+            "description": "Sites whose installed certificate no check has found at its listener yet.",
+            "type": "integer"
+          },
           "lapsed_sites": {
             "description": "Sites in service that those owner records stand for.",
             "type": "integer"
@@ -34660,6 +34668,42 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "installation_check": {
+            "description": "Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time.",
+            "properties": {
+              "address": {
+                "description": "Where trstctl looked. Absent when the failed check left no observation.",
+                "type": "string"
+              },
+              "checked_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "destination": {
+                "description": "The deployment target the certificate was installed on.",
+                "type": "string"
+              },
+              "found": {
+                "description": "What it saw there.",
+                "enum": [
+                  "unreachable",
+                  "another_certificate",
+                  "not_checked"
+                ],
+                "type": "string"
+              },
+              "since": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "destination",
+              "found",
+              "since"
+            ],
+            "type": "object"
           },
           "installed_on": {
             "properties": {
@@ -40048,6 +40092,10 @@
           "due_now": {
             "type": "integer"
           },
+          "installations_unconfirmed": {
+            "description": "Sites whose installed certificate no check has found, other than failed renewals.",
+            "type": "integer"
+          },
           "monitored": {
             "type": "integer"
           },
@@ -40068,6 +40116,7 @@
           "monitored",
           "due_now",
           "renewal_failed",
+          "installations_unconfirmed",
           "outbox_pending",
           "outbox_processing",
           "outbox_failed"
@@ -104413,7 +104462,7 @@
             }
           },
           {
-            "description": "Optional line of Home: ended, failed, held, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent.",
+            "description": "Optional line of Home: ended, failed, held, unconfirmed, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent.",
             "in": "query",
             "name": "attention",
             "schema": {

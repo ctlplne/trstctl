@@ -56,7 +56,8 @@ const hostRetryEvidenceSQL = `
    AND r.destination='connector.deploy' AND r.status='delivered'
    AND r.reason='agent_delivered_verification_failed'
    AND ((o.status='delivered' AND o.claim_completed_at IS NOT NULL AND o.delivered_at IS NOT NULL
-          AND o.claim_attempts=r.attempts AND o.claimed_by_agent_id=o.required_agent_id)
+          AND o.claim_attempts>=r.attempts AND o.claimed_by_agent_id=o.required_agent_id)
+     OR (o.status='failed' AND o.claim_attempts>=r.attempts)
      OR (o.status='pending' AND o.claim_completed_at IS NULL AND o.delivered_at IS NULL
           AND o.claim_attempts>=r.attempts))
    AND i.attributes->>'deployment_target_id'=t.id::text
@@ -71,6 +72,8 @@ const hostRetryEvidenceSQL = `
    AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts newer
                    WHERE newer.tenant_id=r.tenant_id AND newer.bound_target_id=t.id
                      AND newer.destination IN ('connector.deploy','connector.rollback')
+                     -- An attempt that failed did not change what the host holds.
+                     AND newer.status<>'failed' 
                      AND newer.latest_event_sequence>v.latest_event_sequence)
    AND NOT EXISTS (SELECT 1 FROM outbox other WHERE other.tenant_id=r.tenant_id
                    AND other.id<>o.id AND (other.id>o.id OR other.status IN ('pending','processing'))
@@ -187,14 +190,14 @@ func (s *Store) RequeueHostDeliveryTx(ctx context.Context, tx pgx.Tx, tenantID, 
 	if err != nil {
 		return err
 	}
-	if review.status != "delivered" || review.HostDeliveryRetry != expected {
+	if review.status != "delivered" && review.status != "failed" || review.HostDeliveryRetry != expected {
 		return ErrHostRetryChanged
 	}
 	tag, err := tx.Exec(ctx, `UPDATE outbox SET status='pending', next_attempt_at=now(), agent_next_attempt_at=now(),
       claimed_by_agent_id=NULL, claim_expires_at=NULL, claim_completed_at=NULL, delivered_at=NULL,
       worker_id=NULL, lease_until=NULL, last_error=NULL
-      WHERE tenant_id=$1 AND id=$2 AND destination='endpoint.renew' AND status='delivered'
-        AND claim_attempts=$3 AND agent_recalled_at IS NULL`, tenantID, review.jobID, expected.Attempt)
+      WHERE tenant_id=$1 AND id=$2 AND destination='endpoint.renew' AND status IN ('delivered','failed')
+        AND claim_attempts>=$3 AND agent_recalled_at IS NULL`, tenantID, review.jobID, expected.Attempt)
 	if err != nil {
 		return err
 	}

@@ -5119,6 +5119,11 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 	if err := s.failUnfinishedRenewals(ctx, now); err != nil {
 		sweepErrors = append(sweepErrors, err)
 	}
+	// Before renewals: the warning is about the certificate installed now.
+	unconfirmed, err := s.runUnconfirmedInstallNoticesAt(ctx, now)
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("unconfirmed installations: %w", err))
+	}
 	queued := 0
 	if s.lifecycleRenewBefore > 0 {
 		// D6: a closed maintenance window DEFERS renewals, it never drops them.
@@ -5179,7 +5184,7 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("renewal recovery notices: %w", err))
 	}
-	alerted += recovered
+	alerted += recovered + unconfirmed
 	if err := s.runTicketSweepAt(ctx, time.Now().UTC()); err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("tickets: %w", err))
 	}
@@ -5357,6 +5362,16 @@ func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant s
 	fingerprint, deployed, err := s.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenant, identityID)
 	if err != nil {
 		return none, "", false, err
+	}
+	// What was installed last and never confirmed is what runs out on that host,
+	// so it is what the next renewal replaces.
+	site, unconfirmed, err := s.unconfirmedInstallation(ctx, tenant, identityID)
+	if err != nil {
+		return none, "", false, err
+	}
+	if unconfirmed {
+		eligible = candidate.Certificate.Fingerprint == site.Fingerprint
+		return candidate.Certificate, site.Fingerprint, eligible, nil
 	}
 	// The query selects a revoked certificate only while its endpoint serves it.
 	revoked := candidate.Certificate.Status == "revoked"

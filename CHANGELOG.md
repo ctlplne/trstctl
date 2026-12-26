@@ -41,6 +41,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **One site that cannot be renewed no longer stops the renewals of the sites after it**, and one
   certificate that cannot be warned about no longer stops the warnings about the others. The log
   names the site or certificate, with the reason, at every sweep.
+- A site whose installation check failed, for example because the service was still starting, is
+  no longer forgotten: it is checked again, warned about, and renewed on time.
 
 ### Before you upgrade
 
@@ -214,6 +216,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `spiffe://example.org/machine/oidc/esc.oidc_3amia_40corp.example`. Attested, ephemeral and
   broker identities that held `trstctl-hex-...` use the same form. A receiver that compares such
   an ID needs the new value; a plain name such as `ns/qa/sa/web` is unchanged.
+- **Sites whose first installation check failed are picked up.** An installation of 0.7.5 or
+  earlier can hold sites that stayed **Issued** after a failed check, or whose renewal waits for
+  **Retry delivery**. After the upgrade their hosts are asked to look again. Where the installed
+  certificate is found at the destination's check address, the site becomes **Deployed** by
+  itself. The others show a warning on Home and are now renewed at their usual time, which for a
+  certificate already near its end is at once. A check that fails again leaves the new certificate
+  installed. Pause or close a site before you upgrade if it must not be renewed.
 
 ### Certificates and renewals
 
@@ -399,6 +408,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   counts and links the identities issued under it.
 - The certificate list, its details, the lifecycle cockpit and Home say which agent a renewal
   waits for, since when it has not answered, and what to do.
+- A site whose installation check fails is checked again after 30 seconds, 2, 5, 15 and 30
+  minutes, then hourly, and at once when you save the destination. It stays a warning until the
+  certificate is seen, and it is renewed on time. Automatic restore now applies only to a site
+  that has passed a check before. **Renew** works for such a site at any time, also after the
+  certificate has ended.
+- A retried delivery whose attempts end before the installation no longer replaces the record of
+  what is on the host. The site is still checked, and **Retry delivery** stays available.
+- **Review restore** shows when the certificate that comes back ends, and warns when that is soon
+  or past.
+- The result of a finished renewal is taken again when the database was busy, away or ended a
+  transaction to break a deadlock. The renewal was recorded as refused for good although the
+  certificate was installed.
 
 ### Certificate authorities
 
@@ -667,6 +688,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   with its heartbeat; an older agent changes nothing.
 - The agent install command uses `server.public_origin` when the console is open on a loopback
   address, and says so when none is set.
+- The listener check speaks SMTP, IMAP, POP3 and LDAP StartTLS as well as PostgreSQL and MySQL,
+  chosen by the port or by the destination's new `verify_protocol` setting.
 
 ### Discovery and inventory
 

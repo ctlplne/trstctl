@@ -92,7 +92,8 @@ func (s *Store) NextShortRenewalDue(ctx context.Context, now time.Time, within, 
 		        AND c.not_before IS NOT NULL AND c.not_after - c.not_before <= make_interval(secs => $3)
 		        AND EXISTS (SELECT 1 FROM identities i
 		          WHERE i.tenant_id = c.tenant_id AND i.kind = 'x509_certificate'
-		            AND i.status IN ('deployed', 'renewal_failed')
+		            AND (i.status IN ('deployed', 'renewal_failed')
+		              OR (i.status = 'issued' AND c.fingerprint = `+unconfirmedFingerprintSQL+`))
 		            AND i.owner_id = c.owner_id AND i.name = ANY(c.sans))
 		   ) short
 		  WHERE short.due > $1 AND short.due <= $4`,

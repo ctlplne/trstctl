@@ -59,7 +59,14 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return http.StatusBadRequest, refused, nil
 		}
 	}
-	if _, ok := orchestrator.EventTypeFor(orchestrator.State(identity.Status), state); !ok {
+	_, ok := orchestrator.EventTypeFor(orchestrator.State(identity.Status), state)
+	if !ok {
+		var err error
+		if ok, err = a.renewsUnconfirmed(ctx, tenantID, identity, state); err != nil {
+			return 0, nil, err
+		}
+	}
+	if !ok {
 		if orchestrator.State(identity.Status) == state {
 			if req.compromise != nil {
 				return a.replayIdentityKeyCompromise(ctx, tenantID, principal, id,

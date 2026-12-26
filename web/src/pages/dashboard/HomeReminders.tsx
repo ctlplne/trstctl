@@ -156,6 +156,12 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
   if (lines.includes("renewals")) {
     if ((data.renewals_failed ?? 0) > 0)
       rows.push({ key: "failed", to: "/identities?attention=failed", text: t("home.attention.failed", { count: data.renewals_failed ?? 0 }) });
+    if ((data.installations_unconfirmed ?? 0) > 0)
+      rows.push({
+        key: "unconfirmed",
+        to: "/identities?attention=unconfirmed",
+        text: t("home.attention.unconfirmed", { count: data.installations_unconfirmed ?? 0 }),
+      });
     if ((data.renewals_held ?? 0) > 0)
       rows.push({ key: "held", to: "/identities?attention=held", text: t("home.attention.held", { count: data.renewals_held ?? 0 }) });
   }

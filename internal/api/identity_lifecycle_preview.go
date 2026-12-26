@@ -176,6 +176,15 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	}
 	to := orchestrator.State(req.To)
 	eventType, valid := orchestrator.EventTypeFor(orchestrator.State(identity.Status), to)
+	unconfirmedRenewal := false
+	if !valid {
+		if unconfirmedRenewal, err = a.renewsUnconfirmed(ctx, tenantID, identity, to); err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if unconfirmedRenewal {
+			eventType, valid = "identity.renewing", true
+		}
+	}
 	if !valid {
 		return identityLifecyclePreviewResponse{}, a.transitionError(ctx, tenantID, id, orchestrator.State(identity.Status), to)
 	}
@@ -231,6 +240,9 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		return identityLifecyclePreviewResponse{}, err
 	}
 	destination, sideEffect := orchestrator.SideEffectFor(orchestrator.State(identity.Status), to)
+	if unconfirmedRenewal {
+		destination, sideEffect = "ca.renew", true
+	}
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	var selection *store.ReviewedCertificateRenewal
 	if req.SelectedCertificateID != "" {
@@ -505,6 +517,17 @@ func (a *API) nothingToRenew(ctx context.Context, tenantID string, identity stor
 func needsDeploymentCertificate(identity store.Identity, to orchestrator.State) bool {
 	return to == orchestrator.StateDeployed && orchestrator.State(identity.Status) == orchestrator.StateIssued &&
 		(identity.Kind == store.KindX509Certificate || identity.Kind == "x509")
+}
+
+// renewsUnconfirmed reports whether this asks to renew a certificate that is installed
+// and that no check has confirmed, which is allowed at any time although the identity
+// still reads issued.
+func (a *API) renewsUnconfirmed(ctx context.Context, tenantID string, identity store.Identity, to orchestrator.State) (bool, error) {
+	if orchestrator.State(identity.Status) != orchestrator.StateIssued || to != orchestrator.StateRenewing {
+		return false, nil
+	}
+	sites, err := a.store.ListUnconfirmedInstallations(ctx, tenantID, []string{identity.ID}, 1)
+	return len(sites) == 1, err
 }
 
 // The issued transition records acceptance of a command. Signing can still

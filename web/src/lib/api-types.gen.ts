@@ -4847,7 +4847,7 @@ export interface DeploymentTarget {
   name: string;
   renewal_paused_identities?: string[];
   revision_id: string;
-  rollback_readiness?: { identity_id?: string; model: "re-bind" | "host" | "none"; predecessor_fingerprint?: string; predecessor_serial?: string; ready: boolean; reason?: string };
+  rollback_readiness?: { identity_id?: string; model: "re-bind" | "host" | "none"; predecessor_fingerprint?: string; predecessor_not_after?: string; predecessor_serial?: string; ready: boolean; reason?: string };
   tenant_id: string;
 }
 
@@ -6585,6 +6585,7 @@ export interface GraphTrustStores {
 
 export interface HomeAttention {
   ended_served?: HomeCount;
+  installations_unconfirmed?: number;
   lapsed_sites?: number;
   owners_lapsed?: number;
   ownership_lapse_stops_renewal: boolean;
@@ -6683,6 +6684,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
+  installation_check?: { address?: string; checked_at?: string; destination: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
   installed_on?: { address?: string; destination: string; server?: string };
   inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuance_failure_code?: string;
@@ -7650,6 +7652,7 @@ export interface LifecycleAutomationScheduler {
 
 export interface LifecycleAutomationSummary {
   due_now: number;
+  installations_unconfirmed: number;
   monitored: number;
   outbox_failed: number;
   outbox_pending: number;

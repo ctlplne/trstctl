@@ -42,6 +42,7 @@ import { IdentityRevocationReport } from "@/pages/identities/IdentityRevocationR
 import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateInstead";
 import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidence";
 import { IdentityRenewalHold } from "@/pages/identities/IdentityRenewalHold";
+import { IdentityInstallationCheck } from "@/pages/identities/IdentityInstallationCheck";
 import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailure";
 import { HeldByAgentLink } from "@/components/HeldByAgentLink";
 import { ChangeProfileDialog } from "@/pages/identities/ChangeProfileDialog";
@@ -196,12 +197,14 @@ function errorMessage(err: unknown): string {
 /** actionsFor returns the lifecycle actions valid from a state — the UI mirror
  * of the orchestrator's transition table (issue → deploy → renew, revoke, and
  * retire). */
-function actionsFor(state: string): Action[] {
+function actionsFor(state: string, unconfirmed = false): Action[] {
   switch (state) {
     case "requested":
       return [{ label: translateNow("source.issue.48dc76dfa2"), to: "issued" }];
     case "issued":
       return [
+        // A certificate that is installed and not confirmed can be renewed at any time.
+        ...(unconfirmed ? [{ label: translateNow("source.renew.90c1689b0b"), to: "renewing" as const }] : []),
         { label: translateNow("source.deploy.4c236daafb"), to: "deployed" },
         { label: translateNow("source.revoke.87e6d00bbf"), to: "revoked" },
       ];
@@ -227,8 +230,8 @@ function actionsFor(state: string): Action[] {
   }
 }
 
-function actionForTarget(state: string, target: TransitionTo): Action | undefined {
-  return actionsFor(state).find((a) => a.to === target);
+function actionForTarget(state: string, target: TransitionTo, unconfirmed = false): Action | undefined {
+  return actionsFor(state, unconfirmed).find((a) => a.to === target);
 }
 
 function terminalMessage(state: string): string | null {
@@ -471,7 +474,7 @@ export function Identities() {
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [pageCursors, setPageCursors] = useState<string[]>([""]);
   const agentFilter = searchParams.get("agent") ?? "";
-  const attentionFilter = ["ended", "failed", "held", "revoked", "lapsed"].includes(searchParams.get("attention") ?? "")
+  const attentionFilter = ["ended", "failed", "held", "unconfirmed", "revoked", "lapsed"].includes(searchParams.get("attention") ?? "")
     ? (searchParams.get("attention") ?? "")
     : "";
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -891,6 +894,9 @@ export function Identities() {
               </>
             )}
             {evidenceNotice ?? deliverySummary(identity, latestDelivery.get(identity.id), latestRotation.get(identity.id), canReadDeliveries)}
+            {identity.installation_check && (
+              <span className="block text-xs font-medium text-foreground">{translateNow("identities.installationCheck.row")}</span>
+            )}
             {(!canReadDeliveries || !canReadRotations) && (
               <span className="block text-xs text-muted-foreground">{translateNow("identities.evidence.limited")}</span>
             )}
@@ -1964,7 +1970,8 @@ function IdentityDetailPanel({
   const kind = identity?.kind ? kindCopy[identity.kind] : null;
   const terminal = terminalMessage(state);
   const rows = identity ? attributeRows(identity) : [];
-  const availableActions = actionsFor(state);
+  const unconfirmed = Boolean(identity?.installation_check);
+  const availableActions = actionsFor(state, unconfirmed);
 
   return (
     <section aria-labelledby="identity-detail-content-heading" className="text-sm">
@@ -1997,6 +2004,7 @@ function IdentityDetailPanel({
             </h3>
             <p className="mt-1 text-muted-foreground">{kind?.description ?? translateNow("source.a.non.human.identity.bound.to.this.tenant.f58740df6d")}</p>
             {terminal && <p className="mt-2 rounded-md bg-muted px-3 py-2 text-xs font-medium text-foreground">{terminal}</p>}
+            <IdentityInstallationCheck identity={identity} />
             <IdentityRenewalFailure identity={identity} />
           </section>
 
@@ -2147,7 +2155,7 @@ function IdentityDetailPanel({
               <p className="mt-2 text-xs text-muted-foreground">{translateNow("source.only.valid.next.states.are.enabled.disable.643c38f3f4")}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {lifecycleTargets.map((target) => {
-                  const action = actionForTarget(state, target);
+                  const action = actionForTarget(state, target, unconfirmed);
                   const denied =
                     deniedTransitions[deniedKey(identity.id, target)] || (action && (transitionReason || (busy && translateNow("identities.lifecycle.busy"))));
                   const disabled = busy || !action || Boolean(denied);

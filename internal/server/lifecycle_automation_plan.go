@@ -89,6 +89,15 @@ func (s *Server) LifecycleAutomationPlan(ctx context.Context, tenantID string, a
 	if len(rows) > 0 {
 		plan.Summary.Monitored, plan.Summary.RenewalFailed = rows[0].Monitored, rows[0].RenewalFailed
 	}
+	unconfirmed, err := s.store.ListUnconfirmedInstallations(ctx, tenantID, nil, store.LifecycleAutomationReportLimit)
+	if err != nil {
+		return api.LifecycleAutomationPlan{}, err
+	}
+	for _, site := range unconfirmed {
+		if site.Status != string(orchestrator.StateRenewalFailed) {
+			plan.Summary.InstallationsUnconfirmed++
+		}
+	}
 	plan.Summary.OutboxPending = outbox.Pending
 	plan.Summary.OutboxProcessing = outbox.Processing
 	plan.Summary.OutboxFailed = outbox.Failed
@@ -164,7 +173,22 @@ func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, r
 	}
 	source, explanation := lifecycleRenewalSourceFor(reason)
 	blockers := []string{}
-	if row.DeliveryUnverified {
+	held := row.DeliveryUnverified
+	if held {
+		// An installation that only could not be checked is renewed on time all the same.
+		site, unconfirmed, err := s.unconfirmedInstallation(ctx, tenantID, row.IdentityID)
+		if err != nil {
+			return api.LifecycleAutomationItem{}, err
+		}
+		if unconfirmed && site.Fingerprint == row.CertificateFingerprint {
+			held = false
+			if !due {
+				source = "unconfirmed_installation"
+				explanation = "No check has confirmed the installed certificate yet. It is checked again, and renewed at the usual time."
+			}
+		}
+	}
+	if held {
 		due = false
 		source = "unverified_delivery"
 		explanation = "Delivery or verification failed. The certificate the endpoint serves is still unconfirmed."

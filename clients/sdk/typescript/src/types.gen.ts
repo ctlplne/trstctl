@@ -21191,6 +21191,8 @@ export interface components {
                 /** @enum {string} */
                 model: "re-bind" | "host" | "none";
                 predecessor_fingerprint?: string;
+                /** Format: date-time */
+                predecessor_not_after?: string;
                 predecessor_serial?: string;
                 ready: boolean;
                 reason?: string;
@@ -23386,6 +23388,8 @@ export interface components {
         };
         HomeAttention: {
             ended_served?: components["schemas"]["HomeCount"];
+            /** @description Sites whose installed certificate no check has found at its listener yet. */
+            installations_unconfirmed?: number;
             /** @description Sites in service that those owner records stand for. */
             lapsed_sites?: number;
             /** @description Owner records whose confirmation ended. Left out when the reader may not read owners. */
@@ -23514,6 +23518,22 @@ export interface components {
             created_at?: string;
             /** Format: uuid */
             id: string;
+            /** @description Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time. */
+            installation_check?: {
+                /** @description Where trstctl looked. Absent when the failed check left no observation. */
+                address?: string;
+                /** Format: date-time */
+                checked_at?: string;
+                /** @description The deployment target the certificate was installed on. */
+                destination: string;
+                /**
+                 * @description What it saw there.
+                 * @enum {string}
+                 */
+                found: "unreachable" | "another_certificate" | "not_checked";
+                /** Format: date-time */
+                since: string;
+            };
             installed_on?: {
                 /** @description The address trstctl checks. */
                 address?: string;
@@ -25087,6 +25107,8 @@ export interface components {
         };
         LifecycleAutomationSummary: {
             due_now: number;
+            /** @description Sites whose installed certificate no check has found, other than failed renewals. */
+            installations_unconfirmed: number;
             monitored: number;
             outbox_failed: number;
             outbox_pending: number;
@@ -53863,7 +53885,7 @@ export interface operations {
                 q?: string;
                 /** @description Optional exact identity kind: x509_certificate, ssh_certificate, ssh_key, secret, api_key or workload_identity. */
                 kind?: string;
-                /** @description Optional line of Home: ended, failed, held, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent. */
+                /** @description Optional line of Home: ended, failed, held, unconfirmed, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent. */
                 attention?: string;
                 /** @description Optional name or ID of a host agent: only the identities whose destination that agent serves. It needs agents:read as well, and it cannot be combined with q or kind. */
                 agent?: string;

@@ -46,6 +46,10 @@ func renewalPairsSQL(tenant, fixed, ari string) string {
 		    SELECT served.tenant_id, served.identity_id, due.id
 		      FROM due JOIN connector_delivery_receipts served ON served.tenant_id = due.tenant_id AND served.fingerprint = due.fingerprint
 		     WHERE ` + provedServingSQL + `
+		    UNION -- installed and not confirmed: it is renewed on time all the same
+		    SELECT r.tenant_id, r.identity_id, due.id
+		      FROM due JOIN connector_delivery_receipts r ON r.tenant_id = due.tenant_id AND r.fingerprint = due.fingerprint
+		     WHERE r.identity_id IS NOT NULL AND ` + unconfirmedReceiptSQL + `
 		    UNION -- a rollback put a superseded certificate back in service
 		    SELECT served.tenant_id, served.identity_id, c.id
 		      FROM connector_delivery_receipts served JOIN certificates c ON c.tenant_id = served.tenant_id AND c.fingerprint = served.fingerprint
@@ -64,7 +68,8 @@ func renewalPairsSQL(tenant, fixed, ari string) string {
 // certificate is the one to renew for that identity.
 func renewalPairHoldsSQL(fixed, ari string) string {
 	return `i.kind = 'x509_certificate'
-			    AND i.status IN ('deployed', 'renewal_failed')
+			    AND (i.status IN ('deployed', 'renewal_failed')
+			      OR (i.status = 'issued' AND c.fingerprint = ` + unconfirmedFingerprintSQL + `))
 			    AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
 			    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
 			    AND (c.status = 'active' OR (c.status = 'superseded' AND EXISTS (

@@ -94,6 +94,20 @@ func (s *Server) failUnfinishedRenewals(ctx context.Context, now time.Time) erro
 
 // failedRenewalWaits reports whether the scheduler leaves a failed renewal alone for now.
 func (s *Server) failedRenewalWaits(ctx context.Context, tenant string, identity store.Identity, served store.Certificate, now time.Time) (bool, error) {
+	// A renewal that installed its certificate and only could not be checked is not a
+	// failure to wait out: that certificate is renewed at its lead time.
+	if identity.Status == string(orchestrator.StateRenewalFailed) {
+		site, found, err := s.unconfirmedInstallation(ctx, tenant, identity.ID)
+		if err != nil {
+			return false, err
+		}
+		if found && site.Fingerprint == served.Fingerprint {
+			later, err := s.store.HostRenewalQueuedAfter(ctx, tenant, identity.ID, site.OutboxID)
+			if err != nil || !later {
+				return false, err
+			}
+		}
+	}
 	next, err := s.nextFailedRenewalTry(ctx, tenant, identity, served, now)
 	if err != nil {
 		return false, err

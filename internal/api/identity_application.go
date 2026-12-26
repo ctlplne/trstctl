@@ -885,7 +885,7 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 		return "blocked"
 	case status == "revoked" || status == "retired":
 		return "none"
-	case status == "renewal_failed":
+	case status == "renewal_failed" && renewal.Source != "unconfirmed_installation":
 		return "renewal retry"
 	case len(renewal.Blockers) > 0:
 		return "blocked"
