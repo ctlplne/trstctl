@@ -1076,7 +1076,7 @@ not this file.
 | `internal/store/secret_scoped_sync.go:395` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/store/secret_scoped_sync.go:437` | SQL column list, no credential (CWE-798) |
 | `internal/store/secret_static_rotation.go:434` | SQL column list, no credential (CWE-798) */ `tenant_id::text, id::text, tenant_epoch, provider, provider_type, secret_key, old_ref, new_ref, |
-| `internal/store/secret_store.go:394` | SQL column identifiers only; this constant contains no credential material. |
+| `internal/store/secret_store.go:406` | SQL column identifiers only; this constant contains no credential material. |
 | `internal/store/secret_sync_workload_identity.go:236` | SQL column list matching the secret-name heuristic; a query, not a credential (CWE-798) |
 | `internal/store/tenant_name_held.go:43` | table names and read queries, not credentials (CWE-798) |
 | `internal/store/tenant_unique_names_test.go:19` | table names and reasons, not credentials (CWE-798) |
@@ -1571,7 +1571,7 @@ not this file.
 | `internal/objectstore/s3.go:515` | limit is at most listPageSize (CWE-190) |
 | `internal/observ/trace.go:228` | deliberate byte packing of a trace id (CWE-190) |
 | `internal/orchestrator/crash_durability_test.go:34` | a TCP port fits (CWE-190) |
-| `internal/orchestrator/discovery.go:402` | retained sequence was checked against MaxInt64 before conversion. |
+| `internal/orchestrator/discovery.go:450` | retained sequence was checked against MaxInt64 before conversion. |
 | `internal/orchestrator/main_test.go:77` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/orchestrator/operation_approvals.go:548` | a tombstone version is positive (CHECK version > 0) (CWE-190). |
 | `internal/orchestrator/operation_approvals.go:558` | a negative stored version is classified as drift before conversion (CWE-190). |
@@ -1773,9 +1773,9 @@ not this file.
 | `internal/store/endpoint_recovery_check.go:102` | positive by constraint (CWE-190) |
 | `internal/store/endpoint_recovery_check.go:103` | positive by constraint (CWE-190) |
 | `internal/store/endpoint_recovery_check.go:146` | a projected event sequence (CWE-190) |
-| `internal/store/endpoint_verification.go:182` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/endpoint_verification.go:279` | non-negative by construction (CWE-190) |
-| `internal/store/endpoint_verification.go:321` | constrained positive database sequence (CWE-190) |
+| `internal/store/endpoint_verification.go:211` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/endpoint_verification.go:308` | non-negative by construction (CWE-190) |
+| `internal/store/endpoint_verification.go:350` | constrained positive database sequence (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:95` | JetStream sequence fits positive bigint (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:234` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:275` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |
@@ -2138,7 +2138,7 @@ not this file.
 |---|---|
 | `ee/whitelabel/email.go:109` | scheme and host validated above; https only (CWE-79) |
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
-| `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
+| `internal/assurance/customer_render.go:192` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
 ### G204 — CWE-78 OS command injection (516 sites)
 
@@ -2627,8 +2627,8 @@ not this file.
 | `internal/signing/rewrap_binary_test.go:162` | the test's own freshly built signer binary (CWE-78) |
 | `internal/signing/rewrap_binary_test.go:170` | the test's own freshly built signer binary (CWE-78) |
 | `internal/signing/static_test.go:41` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/signing/supervisor.go:66` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
-| `internal/signing/supervisor.go:271` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
+| `internal/signing/supervisor.go:72` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
+| `internal/signing/supervisor.go:323` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
 | `internal/succession/conformance/edition_test.go:44` | goBin is derived from runtime.GOROOT and every argument is fixed (CWE-78). |
 | `internal/succession/conformance/edition_test.go:128` | fixed argv, no user input (CWE-78) |
 | `internal/succession/conformance/int20_fullstack_test.go:1464` | executable/argv are fixed and ldflags contain only this test's base64 public key (CWE-78). |
@@ -3500,7 +3500,7 @@ not this file.
 | `internal/server/agent_roles_served_test.go:544` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_roles_served_test.go:548` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_workload_api_darwin_path_test.go:51` | test reads the binary it just built (CWE-22) |
-| `internal/server/agentchannel.go:178` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
+| `internal/server/agentchannel.go:179` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
 | `internal/server/agid_auto_trust_test.go:72` | test fixture path in a private temp directory (CWE-22) |
 | `internal/server/agid_auto_trust_test.go:170` | test fixture path in a private temp directory (CWE-22) |
 | `internal/server/audit_archive_download_served_test.go:204` | the test's own archive (CWE-22) |
@@ -3630,10 +3630,10 @@ not this file.
 | `internal/server/response_buffer_guard_test.go:63` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/restore_consistency.go:123` | the restored issuing CA certificate under the isolated target (CWE-22) |
-| `internal/server/run.go:881` | operator-configured public recovery kit (CWE-22) |
-| `internal/server/run.go:1600` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:1793` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:2411` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:883` | operator-configured public recovery kit (CWE-22) |
+| `internal/server/run.go:1602` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1795` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:2413` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:98` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
@@ -4408,7 +4408,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
-| `internal/server/run.go:1600` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1602` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/secret_dynamic_lease_rotation_served_test.go:59` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:146` | the test's own temp file or the lab directory the runner created (CWE-22) |
