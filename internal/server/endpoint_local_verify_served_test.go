@@ -44,7 +44,7 @@ func TestServedAHostLooksAgainAtItsOwnListener(t *testing.T) {
 		}
 	}
 	heartbeat("endpoint.renew") // an agent of an earlier release
-	agents, err := h.store.ListAgents(ctx, h.tenant)
+	agents, err := h.store.ListAgentsPage(ctx, h.tenant, nil, store.ZeroUUID, 20)
 	if err != nil || len(agents) != 1 {
 		t.Fatalf("agents = %d, %v; want this one", len(agents), err)
 	}
