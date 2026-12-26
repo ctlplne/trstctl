@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -57,14 +58,11 @@ func TestServedAHostLooksAgainAtItsOwnListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the host reported when it delivered fingerprint.
-	sequence := uint64(1 << 40)
 	delivered := func(fingerprint string, at time.Time) {
 		t.Helper()
-		sequence++
-		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-			return h.store.ApplyEndpointVerificationTx(ctx, tx, store.EndpointVerification{TenantID: h.tenant, EndpointID: targetID,
-				Address: address, Vantage: "local", Reached: true, ExpectedFingerprint: fingerprint, ObservedFingerprint: fingerprint,
-				LastCheckedAt: at, EventSequence: sequence})
+		if err := h.srv.orch.RecordEndpointVerification(ctx, h.tenant, projections.EndpointVerificationObserved{
+			EndpointID: targetID, Address: address, Vantage: "local", Reached: true, ExpectedFingerprint: fingerprint, ObservedFingerprint: fingerprint,
+			NotBefore: at.Add(-time.Hour), NotAfter: at.Add(90 * 24 * time.Hour), EvidenceDigest: strings.Repeat("e", 64), AgentCommonName: h.agent, ObservedAt: at,
 		}); err != nil {
 			t.Fatal(err)
 		}
