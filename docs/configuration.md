@@ -339,7 +339,7 @@ How far ahead of expiry trstctl renews and alerts. Values are Go durations.
 
 ## Native connector and external-CA assembly
 
-The 24 native deployment connectors and 14 external-CA drivers are compiled into
+The 25 native deployment connectors and 14 external-CA drivers are compiled into
 `trstctl`, but start deny-by-default: the operator chooses the exact integrations to
 construct. The connector allowlist and its shared network policy — which native
 connectors may be constructed, the shared HTTP timeout, private-CIDR grants, and the

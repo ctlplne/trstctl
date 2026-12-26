@@ -37,7 +37,7 @@ func (s *Store) ManagedHostCertificateCandidates(ctx context.Context, tenantID, 
 			  JOIN deployment_targets t ON t.tenant_id=i.tenant_id
 			   AND t.id::text=i.attributes->>'deployment_target_id' AND t.enabled
 			  CROSS JOIN LATERAL (VALUES (t.config->>'cert_path'),
-			       (t.config->>'postfix_cert_path'), (t.config->>'dovecot_cert_path')) cert_path(path)
+			       (t.config->>'postfix_cert_path'), (t.config->>'dovecot_cert_path'), (t.config->>'bundle_path')) cert_path(path)
 			  JOIN LATERAL (
 			       SELECT installed.fingerprint, installed.status FROM (
 			              SELECT r.fingerprint, r.status, r.updated_at AS at, r.id::text AS tiebreak

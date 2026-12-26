@@ -606,8 +606,12 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		// relay reports a closed phrase and keeps the step and the scrubbed
 		// detail in its own failure log.
 		if hostJob && !pluginJob && hostInstallFailurePhrase(execErr) != transport.RenewInstallFailed {
-			recordHostInstallFailure(job, intent, execErr)
-			report(ctx, ch, job, OutcomeFailed, "connector deploy failed against the target")
+			detail := recordHostInstallFailure(job, intent, execErr, material)
+			phrase := "connector deploy failed against the target"
+			if errors.Is(execErr, connector.ErrSignInRefused) {
+				phrase = transport.RenewInstallSignInRefused
+			}
+			report(ctx, ch, job, OutcomeFailed, transport.JoinHostDetail(phrase, detail))
 		} else {
 			failDeploy(ctx, ch, job, intent, DeployStepConnector, applianceFailurePhrase(execErr, "connector deploy failed against the target"), execErr, material)
 		}

@@ -11,6 +11,7 @@ import { api, type ConnectorCatalogItem } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
 import { ApplianceKeyGenerationField } from "./ApplianceKeyGenerationField";
 import { DestinationHostField } from "./DestinationHostField";
+import { FilesDestinationFields } from "./FilesDestinationFields";
 
 export function RenewalPolicy({ setup = false, device = false }: { setup?: boolean; device?: boolean }) {
   const { t } = useTranslation();
@@ -138,7 +139,14 @@ export function DestinationFields({
 }) {
   const { t } = useTranslation();
   if (!item) return null;
-  if (item.target_vantage === "host_agent") return <DestinationHostField config={config} onChange={onChange} required={required} />;
+  if (item.target_vantage === "host_agent") {
+    return (
+      <>
+        <DestinationHostField config={config} onChange={onChange} required={required} />
+        {item.name === "files" && <FilesDestinationFields config={config} onChange={onChange} />}
+      </>
+    );
+  }
   if (!item.appliance_key_generation && item.kind !== "cloud" && item.kind !== "appliance") return null;
   let parsed: Record<string, unknown> | null = null;
   try {

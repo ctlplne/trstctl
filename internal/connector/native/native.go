@@ -31,6 +31,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/elasticsearch"
 	"trstctl.com/trstctl/internal/connector/envoy"
 	"trstctl.com/trstctl/internal/connector/f5"
+	"trstctl.com/trstctl/internal/connector/files"
 	"trstctl.com/trstctl/internal/connector/fortigate"
 	"trstctl.com/trstctl/internal/connector/gcpcm"
 	"trstctl.com/trstctl/internal/connector/haproxy"
@@ -56,6 +57,9 @@ type Target struct {
 
 	CertPath   string `json:"cert_path,omitempty"`
 	KeyPath    string `json:"key_path,omitempty"`
+	ChainPath  string `json:"chain_path,omitempty"`
+	BundlePath string `json:"bundle_path,omitempty"`
+	TestAction string `json:"test_action,omitempty"`
 	CRTPath    string `json:"crt_path,omitempty"`
 	ConfigPath string `json:"config_path,omitempty"`
 
@@ -148,6 +152,7 @@ var targetFields = map[string]map[string]bool{
 	"rabbitmq":                fields("profile", "cert_path", "key_path"),
 	"elasticsearch":           fields("profile", "cert_path", "key_path"),
 	"tomcat":                  fields("profile", "cert_path", "key_path"),
+	"files":                   fields("profile", "cert_path", "key_path", "chain_path", "bundle_path", "test_action", "reload_action"),
 	"envoy":                   fields("endpoint", "secret_name", "vantage", "token_ref"),
 	"a10":                     fields("endpoint", "username", "password_ref"),
 	"f5":                      fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "configuration_save", "object_name", "username", "password_ref"),
@@ -329,6 +334,13 @@ func validateTarget(name string, target Target) error {
 	case "nginx", "apache", "caddy", "traefik", "postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat":
 		if !require(target.Profile, target.CertPath, target.KeyPath) {
 			return fmt.Errorf("connector: %s requires profile, cert_path, and key_path", name)
+		}
+	case "files":
+		if !require(target.Profile) {
+			return fmt.Errorf("connector: files requires profile")
+		}
+		if err := filesConnector(target).Validate(); err != nil {
+			return err
 		}
 	case "iis":
 		if !require(target.Profile, target.Binding, target.ImportDir) {
@@ -521,8 +533,15 @@ func buildLocal(family string, target Target) (connector.Connector, bool) {
 		return elasticsearch.New(target.CertPath, target.KeyPath), true
 	case "tomcat":
 		return tomcat.New(target.CertPath, target.KeyPath), true
+	case "files":
+		return filesConnector(target), true
 	}
 	return nil, false
+}
+
+func filesConnector(target Target) *files.Connector {
+	return files.New(files.Paths{Cert: target.CertPath, Key: target.KeyPath, Chain: target.ChainPath, Bundle: target.BundlePath},
+		files.WithTestAction(target.TestAction), files.WithReloadAction(target.ReloadAction))
 }
 
 // credential resolves one reference, naming the credential in its error.

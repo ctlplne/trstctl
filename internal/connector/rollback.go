@@ -242,7 +242,7 @@ func RollbackUnsupportedReason(name string) string {
 // re-bind census above: appliances restore by naming an object already on the
 // device; hosts restore bytes that never went back to the control plane.
 var hostRollbackCapableFamilies = []string{
-	"apache", "caddy", "elasticsearch", "envoy", "haproxy", "iis", "java-keystore",
+	"apache", "caddy", "elasticsearch", "envoy", "files", "haproxy", "iis", "java-keystore",
 	"k8s_secret", "mysql", "nginx", "postfix", "postgresql", "rabbitmq", "tomcat", "traefik",
 }
 

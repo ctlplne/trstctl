@@ -34,24 +34,40 @@ func (o *localOps) bindReadGroups(groups []filepolicy.ReadGroup) error {
 }
 
 // Do not infer permission from the previous inode. A service may still have
-// that file loaded while a new configuration check runs as the agent.
+// that file loaded while a new configuration check runs as the agent. A file
+// that others could read, and that the profile gives to no group, is refused
+// rather than replaced by one its service can no longer open.
 func (o *localOps) serviceReadGID(family, clean string, previous os.FileInfo) (int, error) {
 	if group, ok := o.readGroups[clean]; ok {
 		if group.Connector != family {
-			return 0, refusedPath("connector: service_read_groups reserves this file for another connector")
+			return 0, refusedPath("connector: %q is not replaced: service_read_groups reserves it for the %s connector, not %s", clean, group.Connector, family)
 		}
 		return group.GID, nil
 	}
-	if runtime.GOOS == "linux" && family == "haproxy" && previous != nil && previous.Mode().Perm()&0o040 != 0 {
-		return 0, refusedPath("connector: HAProxy bundle is group-readable. Set service_read_groups in the host profile before replacing it")
+	if runtime.GOOS == "linux" && previous != nil && previous.Mode().Perm()&readableBits(family) != 0 {
+		return 0, refusedPath("connector: %q is not replaced: it is readable beyond its owner (mode %04o) and the host profile gives it to no group, so its service could no longer read the new file. Add to service_read_groups in the host profile: {\"connector\": %q, \"path\": %q, \"gid\": %s}, then restart the agent",
+			clean, previous.Mode().Perm(), family, clean, suggestedGID(previous))
 	}
 	return 0, nil
+}
+
+// readableBits are the permissions of a present file that a replacement
+// without a service_read_groups entry would take away. A files destination
+// serves a program trstctl does not know, so both count there.
+func readableBits(family string) os.FileMode {
+	switch family {
+	case "haproxy":
+		return 0o040
+	case "files":
+		return 0o044
+	}
+	return 0
 }
 
 // PreflightServiceFiles repeats the file access decision without staging a
 // credential. The actual activation checks the previous inode again.
 func PreflightServiceFiles(cfg LocalOpsConfig, family string, paths ...string) error {
-	if len(cfg.ServiceReadGroups) == 0 && (family != "haproxy" || runtime.GOOS != "linux") {
+	if len(cfg.ServiceReadGroups) == 0 && (readableBits(family) == 0 || runtime.GOOS != "linux") {
 		return nil
 	}
 	raw, err := NewLocalOps(cfg)
@@ -60,6 +76,9 @@ func PreflightServiceFiles(cfg LocalOpsConfig, family string, paths ...string) e
 	}
 	ops := raw.(*localOps)
 	for _, path := range paths {
+		if path == "" {
+			continue
+		}
 		clean, err := ops.allowedPath(path)
 		if err != nil {
 			return err

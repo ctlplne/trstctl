@@ -42,6 +42,18 @@ export function defaultTargetConfigObject(connector: string): Record<string, str
     };
   }
   switch (name) {
+    case "files":
+      // Any service without a connector of its own. chain_path and bundle_path
+      // are optional too; the actions are names in the host's profile.
+      return {
+        ...hostCustody,
+        cert_path: "/etc/redis/tls/server.crt",
+        key_path: "/etc/redis/tls/server.key",
+        test_action: "redis-config-test",
+        reload_action: "redis-reload",
+        verify_address: "cache.example.com:6379",
+        verify_server_name: "cache.example.com",
+      };
     case "haproxy":
       return { ...hostCustody, crt_path: "/etc/haproxy/tls/server.pem", config_path: "/etc/haproxy/haproxy.cfg", ...hostVerification };
     case "iis":

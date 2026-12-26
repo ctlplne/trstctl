@@ -1414,7 +1414,7 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 		// C0483: a reason that is still the agent's raw text is redacted the
 		// way the event log is (a credential-bearing attempt gets the closed
 		// marker) and capped before it reaches outbox.last_error.
-		if terminalReason == strings.TrimSpace(req.Detail) {
+		if reported, _ := transport.SplitHostDetail(req.Detail); terminalReason == strings.TrimSpace(reported) {
 			if claim.Destination == relay.KindMDMCheckIn {
 				// The check-in's failure reason is the operator-facing
 				// answer by design (N9); it is still secret-redacted and
@@ -1508,7 +1508,8 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 			return false, "", status.Error(codes.Internal, "record SSH trust failure")
 		}
 	}
-	detail := strings.TrimSpace(req.Detail)
+	phrase, _ := transport.SplitHostDetail(req.Detail)
+	detail := strings.TrimSpace(phrase)
 	if claim.Destination == relay.KindPQCPosture || claim.Destination == relay.KindPQCPostureRollback {
 		if a.recordPQCPostureResult == nil {
 			return false, "", status.Error(codes.Internal, "PQC host posture result receiver is not configured")
@@ -2442,15 +2443,30 @@ func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job 
 //
 // An attempt that redeemed nothing never held a secret to echo, so its detail
 // flows through redaction as before.
+// agentDetailForHistory is the part of an agent's detail that history keeps:
+// the classified or redacted phrase, then the host's own bounded lines. An
+// attempt that redeemed a credential keeps neither.
 func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agentID string, req *transport.ReportJobResultRequest) string {
+	phrase, lines := transport.SplitHostDetail(req.Detail)
+	kept := a.agentPhraseForHistory(ctx, tenantID, agentID, req, phrase)
+	if kept == "" || kept == agentDetailCredentialBearing || len(lines) == 0 {
+		return kept
+	}
+	for i := range lines {
+		lines[i] = redactAgentDetail(lines[i])
+	}
+	return transport.JoinHostDetail(kept, lines)
+}
+
+func (a *agentService) agentPhraseForHistory(ctx context.Context, tenantID, agentID string, req *transport.ReportJobResultRequest, phrase string) string {
 	if a.store != nil {
-		if req.Outcome == transport.JobOutcomeFailed && (req.Detail == transport.DeviceSaveBlocked || req.Detail == transport.DeviceSaveUnconfirmed) {
+		if req.Outcome == transport.JobOutcomeFailed && (phrase == transport.DeviceSaveBlocked || phrase == transport.DeviceSaveUnconfirmed) {
 			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
-			if reason := deviceSaveFailure(kind, req.Detail); err == nil && reason != "" {
+			if reason := deviceSaveFailure(kind, phrase); err == nil && reason != "" {
 				return reason
 			}
 		}
-		if req.Outcome == transport.JobOutcomeFailed && req.Detail == transport.CSRValidityRefusalDetail {
+		if req.Outcome == transport.JobOutcomeFailed && phrase == transport.CSRValidityRefusalDetail {
 			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
 			if err == nil && kind == agentJobKindEndpointRenew {
 				return k8stls.SigningValidityRefused
@@ -2461,7 +2477,7 @@ func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agen
 		// a leaf, so do not claim that no certificate was minted. Require the
 		// stored job kind and failed outcome; never trim, match a prefix or
 		// append agent-supplied bytes to this public classification.
-		if req.Outcome == transport.JobOutcomeFailed && req.Detail == "the control plane did not sign this host's request" {
+		if req.Outcome == transport.JobOutcomeFailed && phrase == "the control plane did not sign this host's request" {
 			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
 			if err == nil && kind == agentJobKindEndpointRenew {
 				return k8stls.SigningResultUnavailable
@@ -2474,7 +2490,7 @@ func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agen
 			return agentDetailCredentialBearing
 		}
 	}
-	return redactAgentDetail(req.Detail)
+	return redactAgentDetail(phrase)
 }
 
 // redactAgentDetail strips secret-shaped material out of agent-supplied text

@@ -114,7 +114,7 @@ func adoptPQCPredecessor(ctx context.Context, profile connector.LocalOpsConfig, 
 func SupportsPQCCertificatePredecessor(name string) bool {
 	switch name {
 	case "apache", "nginx", "caddy", "elasticsearch", "mysql", "postgresql", "rabbitmq", "tomcat", "traefik",
-		"haproxy", "postfix":
+		"files", "haproxy", "postfix":
 		return true
 	default:
 		// java-keystore needs the store password at adoption time, iis keeps
@@ -147,6 +147,11 @@ func hostPredecessorLayout(name string, target HostTargetConfig) (hostPredecesso
 		return hostPredecessorFiles{}, fmt.Errorf("no exact predecessor reader for %s", name)
 	}
 	switch name {
+	case "files":
+		if err := filesTarget(target).Validate(); err != nil {
+			return hostPredecessorFiles{}, err
+		}
+		return hostPredecessorFiles{certPath: target.CertPath, keyPath: target.KeyPath, bundlePath: target.BundlePath}, nil
 	case "haproxy":
 		if strings.TrimSpace(target.CRTPath) == "" {
 			return hostPredecessorFiles{}, errors.New("HAProxy host target requires crt_path for exact rollback")

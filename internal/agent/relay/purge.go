@@ -311,6 +311,9 @@ func scrubAndRemoveLocalFile(profile connector.LocalOpsConfig, path string) erro
 		return err
 	}
 	defer secret.Wipe(current)
+	// A service_read_groups entry reserves its file for installing. The file is
+	// being destroyed here, so the reservation must not keep the key on disk.
+	profile.ServiceReadGroups = nil
 	ops, err := connector.NewLocalOps(profile)
 	if err != nil {
 		return err

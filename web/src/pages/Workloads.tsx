@@ -696,7 +696,7 @@ export function Workloads() {
                   >
                     <strong className="min-w-0 break-all text-body">{row.name}</strong>
                     <div className="text-sm">
-                      <p>{row.detail}</p>
+                      <p className="whitespace-pre-line">{row.detail}</p>
                       <p className="mt-1 text-muted-foreground">{row.owner}</p>
                     </div>
                     <Link to={row.to} className="text-sm font-semibold text-brand-accent hover:underline">

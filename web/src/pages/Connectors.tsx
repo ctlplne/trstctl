@@ -934,7 +934,7 @@ export function Connectors() {
                                 {translateNow("source.agent.11b39c9377")}: {item.actor}
                               </p>
                             ) : null}
-                            <p>{item.detail || "-"}</p>
+                            <p className="whitespace-pre-line">{item.detail || "-"}</p>
                           </div>
                         </li>
                       ))}
@@ -1345,7 +1345,7 @@ export function Connectors() {
                            estate red teaches operators to ignore the color. */
                                 <span className="text-muted-foreground">{translateNow("source.key.origin.control.plane.b2cus00009")}</span>
                               )}
-                              <span className="mt-1 block text-xs text-muted-foreground">{row.detail}</span>
+                              <span className="mt-1 block whitespace-pre-line text-xs text-muted-foreground">{row.detail}</span>
                             </td>
                             {/* Who last DID it, not who is responsible for it. A
                             target is not bound to a named agent — claiming is by
@@ -1413,7 +1413,7 @@ export function Connectors() {
                                     : translateNow("source.diverged.d2ver00013")}
                                 </span>
                               )}
-                              {row.detail ? <span className="mt-1 block text-xs text-muted-foreground">{row.detail}</span> : null}
+                              {row.detail ? <span className="mt-1 block whitespace-pre-line text-xs text-muted-foreground">{row.detail}</span> : null}
                             </td>
                             {/* What was actually compared. A "verified" that only
                         matched a fingerprint is a narrower claim than one that
@@ -1941,7 +1941,7 @@ function ConnectorDetailRow({ children, mono = false, term }: { term: string; ch
   return (
     <div className="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-2">
       <dt className="font-medium text-muted-foreground">{term}</dt>
-      <dd className={mono ? "break-all font-mono text-xs" : "wrap-break-word"}>{children}</dd>
+      <dd className={mono ? "break-all font-mono text-xs" : "whitespace-pre-line wrap-break-word"}>{children}</dd>
     </div>
   );
 }

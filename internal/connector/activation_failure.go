@@ -16,7 +16,11 @@ type activationFailure struct {
 	// output is what the action wrote, bounded. It stays on this host: only
 	// LocalActivationOutput hands it out, for the agent's own logs.
 	output string
+	// signIn says the action was refused its password, or is held for that.
+	signIn bool
 }
+
+func (e *activationFailure) Is(target error) bool { return e.signIn && target == ErrSignInRefused }
 
 func (e *activationFailure) Error() string {
 	return fmt.Sprintf("connector: activation failed: %v (bounded output redacted)", e.cause)
@@ -63,14 +67,24 @@ func activationHint(b []byte) string {
 // inferred from guest-provided error text, or carried across a successful retry.
 type deploymentFailure struct {
 	error
-	action *activationFailure
+	causes []error
 }
 
-func (e *deploymentFailure) Unwrap() []error { return []error{e.error, e.action} }
+func (e *deploymentFailure) Unwrap() []error { return append([]error{e.error}, e.causes...) }
 
 func (s *sandbox) withLocalDiagnostic(err error) error {
-	if err == nil || s.activation == nil || errors.Is(err, s.activation) {
+	if err == nil {
+		return nil
+	}
+	var causes []error
+	if s.activation != nil && !errors.Is(err, s.activation) {
+		causes = append(causes, s.activation)
+	}
+	if s.refused != nil && LocalPathDetail(err) == "" {
+		causes = append(causes, s.refused)
+	}
+	if len(causes) == 0 {
 		return err
 	}
-	return &deploymentFailure{error: err, action: s.activation}
+	return &deploymentFailure{error: err, causes: causes}
 }

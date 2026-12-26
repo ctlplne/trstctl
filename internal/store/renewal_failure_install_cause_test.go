@@ -39,6 +39,10 @@ func TestLatestHostRenewalFailureNamesTheHostsClosedInstallCause(t *testing.T) {
 		{"free agent text", "nginx said: please visit https://attacker.example", store.RenewalCauseIssuedNotServing},
 		{"phrase with a suffix", transport.RenewInstallFailedConfigTest + " because of me", store.RenewalCauseIssuedNotServing},
 		{"no receipt", "", store.RenewalCauseIssuedNotServing},
+		// The alert carries the first line of what the host added.
+		{"reload with detail", transport.JoinHostDetail(transport.RenewInstallFailedReload, []string{"pg_ctl: PGDATA unset", "second"}),
+			store.RenewalCauseHostReload + " The host reported: pg_ctl: PGDATA unset."},
+		{"free text with detail", transport.JoinHostDetail("free words", []string{"visit https://attacker.example"}), store.RenewalCauseIssuedNotServing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			identityID := fmt.Sprintf("22000000-0000-4000-8000-0000000003%02d", i)

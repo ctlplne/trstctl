@@ -244,7 +244,7 @@ func TestMySQLReloadHistoryPreservesRecoveryAndTrustGuidance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			intent := DeployIntent{Connector: tc.connector, Target: "test service"}
-			recordHostInstallFailure(Job{JobID: 123}, intent, errors.New(tc.message+" "+sensitive))
+			recordHostInstallFailure(Job{JobID: 123}, intent, errors.New(tc.message+" "+sensitive), nil)
 			entries, err := ReadDeployFailures(path)
 			if err != nil || len(entries) == 0 {
 				t.Fatalf("read deployment history: %v", err)

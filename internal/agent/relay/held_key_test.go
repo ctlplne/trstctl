@@ -118,7 +118,7 @@ func TestAHostAsksForACertificateOnlyWhenItCanProveTheKey(t *testing.T) {
 		if err := crypto.VerifyHeldKeyProof(ch.proofs[0].CertificateDER, statement, ch.proofs[0].Signature); err != nil {
 			t.Fatalf("%s: %v", test.name, err)
 		}
-		if installed, err := os.ReadFile(keyPath); err != nil || string(installed) != string(test.key) {
+		if installed, err := os.ReadFile(keyPath); err != nil || string(installed) != string(test.key) { // #nosec G304 -- a file in the test's own folder (CWE-22)
 			t.Fatalf("%s: a refused request changed the key file", test.name)
 		}
 	}

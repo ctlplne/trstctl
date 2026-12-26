@@ -494,7 +494,11 @@ function DashboardOverview() {
   const attentionRows = attentionCount && attentionCount > 0 ? rotateFirst.slice(0, 3) : [];
   let attentionTitle = t("dashboard.attention.unavailable");
   let attentionDetail = t("dashboard.attention.unavailableHelp");
-  if (attentionCount !== null && attentionCount > 0) {
+  // The first read of a large inventory on a busy host takes a while. It has not failed.
+  if (urgentRisk.loading) {
+    attentionTitle = t("dashboard.attention.checking");
+    attentionDetail = "";
+  } else if (attentionCount !== null && attentionCount > 0) {
     attentionTitle = t(attentionCount === 1 ? "dashboard.attention.needsAttentionOne" : "dashboard.attention.needsAttentionMany", {
       count: formatNumber(attentionCount),
     });

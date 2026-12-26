@@ -43,6 +43,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   names the site or certificate, with the reason, at every sweep.
 - A site whose installation check failed, for example because the service was still starting, is
   no longer forgotten: it is checked again, warned about, and renewed on time.
+- A new `files` destination puts certificates on a service that has no connector of its own, such
+  as Redis, OpenLDAP or Mosquitto: you name the files and, if you like, an action that tests and
+  one that reloads.
 
 ### Before you upgrade
 
@@ -228,6 +231,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the agent signs with the key beside it. A host that only reported somebody else's certificate
   gets nothing and raises an alert. Upgrade the agents on your hosts to use this; sites of older
   agents wait for your confirmation as before.
+- **A failed action of a host shows what it wrote.** The agent's log, the failed delivery in the
+  console and the renewal alert carry the last five lines of a failed test or reload action, at
+  most 600 bytes, with keys, passwords and tokens taken out by the agent and again by the control
+  plane. Add `"hide_output": true` to an action in the host profile whose program may print
+  something else that should stay on the host.
 
 ### Certificates and renewals
 
@@ -699,6 +707,17 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   address, and says so when none is set.
 - The listener check speaks SMTP, IMAP, POP3 and LDAP StartTLS as well as PostgreSQL and MySQL,
   chosen by the port or by the destination's new `verify_protocol` setting.
+- An action in the host profile can name the environment variables that its program needs (`env`),
+  for example `PGDATA` or `HOME`. The profile must then be writable by nobody but its owner, and
+  unreadable for others if it holds a password. The guide has complete profiles for PostgreSQL,
+  RabbitMQ, Postfix with Dovecot, HAProxy, MySQL and Tomcat.
+- When a management interface refuses the password of a reload action, the agent waits 5, then 15,
+  then 60 minutes instead of trying every half minute, which could lock the account. A changed
+  password file is tried at once.
+- A refused path is named together with the rule that refused it, or with the account that may not
+  write there.
+- A key whose file is reserved for a service's group can be destroyed after a compromise. The
+  reservation stopped it.
 
 ### Discovery and inventory
 
@@ -1701,6 +1720,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The first certificate is one way: **Request credential** offers to make a rule for the chosen
   authority and an owner record for you, and a person who works alone approves and issues on the
   same page.
+- Home says that it is still reading, instead of that the summary is unavailable, while its first
+  answer is on the way.
 
 ### Command line
 

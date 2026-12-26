@@ -251,7 +251,7 @@ func sameCertificateFingerprint(a, b string) bool {
 func closedHostRenewalRefusal(detail string) string {
 	switch trimmed := strings.TrimSpace(detail); trimmed {
 	case transport.RenewRefusedNoPQCProbe, transport.RenewInstallFailed, transport.RenewInstallRefusedMaterial, transport.RenewInstallRefusedWrite,
-		transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload:
+		transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload, transport.RenewInstallSignInRefused:
 		return trimmed
 	}
 	return ""

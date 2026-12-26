@@ -72,7 +72,9 @@ var familyTargets = map[string]string{
 	"caddy": `{"profile":"p","cert_path":"/etc/caddy/tls.crt","key_path":"/etc/caddy/tls.key"}`, "traefik": `{"profile":"p","cert_path":"/etc/traefik/tls.crt","key_path":"/etc/traefik/tls.key"}`,
 	"postgresql": `{"profile":"p","cert_path":"/var/lib/pg/server.crt","key_path":"/var/lib/pg/server.key"}`, "mysql": `{"profile":"p","cert_path":"/etc/mysql/tls.crt","key_path":"/etc/mysql/tls.key"}`,
 	"rabbitmq": `{"profile":"p","cert_path":"/etc/rabbitmq/tls.crt","key_path":"/etc/rabbitmq/tls.key"}`, "elasticsearch": `{"profile":"p","cert_path":"/etc/es/tls.crt","key_path":"/etc/es/tls.key"}`,
-	"tomcat":                  `{"profile":"p","cert_path":"/opt/tomcat/tls.crt","key_path":"/opt/tomcat/tls.key"}`,
+	"tomcat": `{"profile":"p","cert_path":"/opt/tomcat/tls.crt","key_path":"/opt/tomcat/tls.key"}`,
+	"files": `{"profile":"p","cert_path":"/etc/app/tls.crt","key_path":"/etc/app/tls.key","chain_path":"/etc/app/chain.pem",` +
+		`"bundle_path":"/etc/app/bundle.pem","test_action":"app-test","reload_action":"app-reload"}`,
 	"iis":                     `{"profile":"p","binding":"0.0.0.0:443","import_dir":"C:/import"}`,
 	"haproxy":                 `{"profile":"p","crt_path":"/etc/haproxy/tls.pem","config_path":"/etc/haproxy/haproxy.cfg"}`,
 	"postfix":                 `{"profile":"p","postfix_cert_path":"/etc/postfix/c","postfix_key_path":"/etc/postfix/k","dovecot_cert_path":"/etc/dovecot/c","dovecot_key_path":"/etc/dovecot/k"}`,

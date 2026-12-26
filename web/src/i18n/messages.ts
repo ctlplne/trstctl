@@ -7251,6 +7251,10 @@ export const messages = {
     defaultMessage: "No urgent credential risk is reported.",
     description: "Quiet dashboard result sentence when canonical urgent work is zero.",
   },
+  "dashboard.attention.checking": {
+    defaultMessage: "Checking what needs attention…",
+    description: "Dashboard attention heading while the first risk read is still running.",
+  },
   "dashboard.attention.unavailable": {
     defaultMessage: "The attention summary is unavailable.",
     description: "Honest dashboard result sentence when canonical risk projections cannot be read.",
@@ -7264,7 +7268,7 @@ export const messages = {
     description: "Dashboard coverage-honesty note for the quiet healthy state.",
   },
   "dashboard.attention.unavailableHelp": {
-    defaultMessage: "No safe total can be shown. Open the risk worklist or retry after the projections recover.",
+    defaultMessage: "No safe total can be shown. This page tries again by itself. You can also open the risk worklist.",
     description: "Dashboard recovery guidance when the canonical attention summary is unavailable.",
   },
   "dashboard.attention.listLabel": {
@@ -33654,6 +33658,35 @@ export const messages = {
   "connectors.design.technicalDetails": {
     defaultMessage: "Capabilities, grants, health, retries, rollback, plugin evidence.",
     description: "Exact expert evidence retained on the deployment-destination route.",
+  },
+  "connectors.files.intro": {
+    defaultMessage:
+      "For a service that has no connector of its own. The host agent writes these files and runs the two actions named below. The files are PEM.",
+    description: "Explains the fields of a generic file destination.",
+  },
+  "connectors.files.cert": { defaultMessage: "Certificate file", description: "Label of the certificate path." },
+  "connectors.files.certHelp": {
+    defaultMessage: "Full path for the certificate and its intermediates. Needed unless the bundle file is set.",
+    description: "Help of the certificate path.",
+  },
+  "connectors.files.key": { defaultMessage: "Key file", description: "Label of the private key path." },
+  "connectors.files.keyHelp": { defaultMessage: "Full path for the private key. Needed unless the bundle file is set.", description: "Help of the key path." },
+  "connectors.files.chain": { defaultMessage: "Intermediates file (optional)", description: "Label of the intermediate chain path." },
+  "connectors.files.chainHelp": { defaultMessage: "Full path for the intermediate certificates alone.", description: "Help of the chain path." },
+  "connectors.files.bundle": { defaultMessage: "Bundle file (optional)", description: "Label of the bundle path." },
+  "connectors.files.bundleHelp": {
+    defaultMessage: "Full path for the key, the certificate and the intermediates in one file.",
+    description: "Help of the bundle path.",
+  },
+  "connectors.files.test": { defaultMessage: "Test action (optional)", description: "Label of the configuration test action name." },
+  "connectors.files.testHelp": {
+    defaultMessage: "Name of an action in the host profile that tests the configuration. It runs before the service is told to read the files.",
+    description: "Help of the test action.",
+  },
+  "connectors.files.reload": { defaultMessage: "Reload action (optional)", description: "Label of the reload action name." },
+  "connectors.files.reloadHelp": {
+    defaultMessage: "Name of an action in the host profile that makes the service read the files. Without it the service must watch its files.",
+    description: "Help of the reload action.",
   },
   "connectors.design.add": { defaultMessage: "Add destination", description: "Primary deployment-destination action and dialog title." },
   "connectors.design.addHelp": {

@@ -272,7 +272,10 @@ const (
 	RenewInstallRefusedMaterial  = "a certificate was issued for this host, but its agent refused the certificate or the key before it changed a file; the agent's log names the reason"
 	RenewInstallRefusedWrite     = "a certificate was issued for this host but the host sandbox refused writing it to the target's paths"
 	RenewInstallFailedConfigTest = "a certificate was issued for this host but the connector's configuration test refused it"
-	RenewInstallFailedReload     = "a certificate was issued for this host but the reload action failed"
+	// RenewInstallSignInRefused is a reload that signs in to a local management
+	// interface and was refused its password.
+	RenewInstallSignInRefused = "a certificate was issued for this host but the local management interface refused the password; trying too often can lock the account"
+	RenewInstallFailedReload  = "a certificate was issued for this host but the reload action failed"
 )
 
 // HostRefusalAdvice says what to change after a host refused a renewal for a reason that no

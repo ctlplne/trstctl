@@ -514,6 +514,15 @@ describe("auth + dashboards", () => {
     expect(dash.queryByText("4 credentials need attention.")).toBeNull();
   });
 
+  it("does not call the attention summary unavailable while its first read is still running", async () => {
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    apiMock.contextualRiskPriorities.mockReturnValue(new Promise(() => {}));
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    expect(await dash.findByRole("heading", { name: "Checking what needs attention…" })).toBeVisible();
+    expect(dash.queryByRole("heading", { name: "The attention summary is unavailable." })).toBeNull();
+  });
+
   it("still offers the expired inventory if the risk projection cannot be read", async () => {
     apiMock.me.mockResolvedValue(sessionForRole("viewer"));
     apiMock.contextualRiskPriorities.mockRejectedValue(new ApiError(403, "restricted"));

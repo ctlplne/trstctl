@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/elasticsearch"
 	"trstctl.com/trstctl/internal/connector/envoy"
 	"trstctl.com/trstctl/internal/connector/f5"
+	"trstctl.com/trstctl/internal/connector/files"
 	"trstctl.com/trstctl/internal/connector/fortigate"
 	"trstctl.com/trstctl/internal/connector/gcpcm"
 	"trstctl.com/trstctl/internal/connector/haproxy"
@@ -71,6 +72,8 @@ func NativeConnectorGrant(name string) (pluginhost.Grant, bool) {
 		prototype = elasticsearch.New("", "")
 	case "tomcat":
 		prototype = tomcat.New("", "")
+	case "files":
+		prototype = files.New(files.Paths{}, files.WithReloadAction("reload"))
 	case "envoy":
 		prototype = envoy.New("", "")
 	case "f5":

@@ -31,7 +31,7 @@ func (a *API) requireTargetHostProfileUsable(ctx context.Context, tenantID strin
 }
 
 // hostPathKeys are the settings of a destination that name a file the host agent writes.
-var hostPathKeys = []string{"cert_path", "key_path", "chain_path", "fullchain_path", "ca_path"}
+var hostPathKeys = []string{"cert_path", "key_path", "chain_path", "bundle_path", "fullchain_path", "ca_path"}
 
 // requireTargetPathsAllowed refuses, before anything is queued, a path that the host's agent says
 // it may not write. An agent that reports no folders is not asked: the host decides when the job

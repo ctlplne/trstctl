@@ -129,7 +129,7 @@ func nativeConnectorReplaySafety(name string) connector.ReplaySafety {
 		return connector.ReplaySafetyReconciled
 	// These connectors use import/create or un-reconciled exec paths.
 	case "nginx", "apache", "iis", "haproxy", "postgresql", "mysql", "rabbitmq",
-		"elasticsearch", "tomcat", "f5", "netscaler", "a10", "cisco", "paloalto":
+		"elasticsearch", "tomcat", "files", "f5", "netscaler", "a10", "cisco", "paloalto":
 		return connector.ReplaySafetyAtMostOnce
 	default:
 		return connector.ReplaySafetyAtMostOnce
@@ -197,7 +197,7 @@ func connectorHTTPClientFromConfig(cfg config.Connectors, guard *egress.Guard) (
 func nativeConnectorFactory(r nativeConnectorRuntime, name string) (connector.Factory, error) {
 	switch name {
 	case "nginx", "apache", "caddy", "iis", "haproxy", "postfix", "traefik",
-		"java-keystore", "postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat":
+		"java-keystore", "postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat", "files":
 		return func(ctx context.Context, payload connector.DeployPayload) (connector.Connector, connector.Ops, func(), error) {
 			return buildLocalConnector(r, ctx, name, payload)
 		}, nil

@@ -138,7 +138,6 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
   const read = useApiQuery(["home-attention"], () => api.homeAttention(), {
     enabled: !preview && hasPermission(user, "identities:read"),
     live: { intervalMs: 30_000 },
-    retry: false,
   });
   const data = read.data;
   if (!data) return null;

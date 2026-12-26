@@ -13,10 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 )
 
 // deployFailureLogLimit bounds the reason the relay writes for one failed
@@ -51,6 +55,9 @@ type DeployFailure struct {
 	Target    string    `json:"target,omitempty"`
 	Step      string    `json:"step"`
 	Reason    string    `json:"reason"`
+	// Output is what the host adds to the reason, one line each: the last lines
+	// of the failed action, or the refused path.
+	Output string `json:"output,omitempty"`
 }
 
 // DeployFailureLog keeps the newest deploy failures in a file on the relay's
@@ -180,7 +187,7 @@ func ReadExistingDeployFailures(path string) ([]DeployFailure, error) {
 
 // recordDeployFailure writes a failed deploy's step and scrubbed reason to the
 // process log and, when one is installed, the failure log.
-func recordDeployFailure(job Job, intent DeployIntent, step, reason string) {
+func recordDeployFailure(job Job, intent DeployIntent, step, reason string, output ...string) {
 	if intent.Target == "" {
 		intent.Target = intent.TargetID
 	}
@@ -192,13 +199,16 @@ func recordDeployFailure(job Job, intent DeployIntent, step, reason string) {
 	} else {
 		log.Printf("trstctl-agent: job %d: %s deploy to %s failed at the %s step: %s", job.JobID, intent.Connector, intent.Target, step, reason)
 	}
+	for _, line := range output {
+		log.Printf("trstctl-agent: job %d: detail: %s", job.JobID, line)
+	}
 	l := deployFailureLog.Load()
 	if l == nil {
 		return
 	}
 	if err := l.Record(DeployFailure{
 		At: time.Now().UTC(), JobID: job.JobID, Attempt: job.Attempt,
-		Connector: intent.Connector, Target: intent.Target, Step: step, Reason: reason,
+		Connector: intent.Connector, Target: intent.Target, Step: step, Reason: reason, Output: strings.Join(output, "\n"),
 	}); err != nil {
 		log.Printf("trstctl-agent: job %d: the deploy failure log could not be written: %v", job.JobID, err)
 	}
@@ -222,8 +232,12 @@ func failDeploy(ctx context.Context, ch Channel, job Job, intent DeployIntent, s
 var (
 	pemBlockPattern       = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----`)
 	pemPrivateTailPattern = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*`)
+	pemPrivateHeadPattern = regexp.MustCompile(`(?s)^.*-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	bareBase64LinePattern = regexp.MustCompile(`(?m)^\s*[A-Za-z0-9+/]{40,}={0,2}\s*$`)
 	authHeaderPattern     = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization)(\s*[:=]\s*)(?:(?:bearer|basic|digest|negotiate|token)\s+)?[^\s,;]+`)
 	authSchemePattern     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	urlUserinfoPattern    = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]+@`)
+	secretOptionPattern   = regexp.MustCompile(`(?i)[ \t]--?[a-z0-9-]*(?:password|passwd|passphrase|secret|token|api-?key)[a-z0-9-]*[ \t]+[^\s-]\S*`)
 	secretValuePattern    = regexp.MustCompile(`(?i)\b(password|passwd|pwd|passphrase|secret|client_secret|token|access_token|refresh_token|api[_-]?key|private[_-]?key)("?\s*[:=]\s*"?)([^\s"&,;}]+)`)
 )
 
@@ -232,12 +246,7 @@ var (
 // value of an authorization header or credential-shaped field, and control
 // characters, bounded to deployFailureLogLimit bytes.
 func scrubFailure(text string, material Material) string {
-	out := redactRedeemed(text, material)
-	out = pemBlockPattern.ReplaceAllString(out, "[redacted PEM]")
-	out = pemPrivateTailPattern.ReplaceAllString(out, "[redacted private key]")
-	out = authHeaderPattern.ReplaceAllString(out, "$1$2[redacted]")
-	out = authSchemePattern.ReplaceAllString(out, "$1 [redacted]")
-	out = secretValuePattern.ReplaceAllString(out, "$1$2[redacted]")
+	out := redactFailure(text, material)
 	out = string(bytes.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '
@@ -252,6 +261,42 @@ func scrubFailure(text string, material Material) string {
 		out = out[:cut] + "…"
 	}
 	return out
+}
+
+// redactFailure is scrubFailure without its flattening, so that the lines of a
+// program's output stay lines. A key can lose its first line to the bound on
+// captured output, or be printed without one.
+func redactFailure(text string, material Material) string {
+	out := redactRedeemed(text, material)
+	out = pemBlockPattern.ReplaceAllString(out, "[redacted PEM]")
+	out = pemPrivateTailPattern.ReplaceAllString(out, "[redacted private key]")
+	out = pemPrivateHeadPattern.ReplaceAllString(out, "[redacted private key]")
+	out = bareBase64LinePattern.ReplaceAllString(out, "[redacted]")
+	out = authHeaderPattern.ReplaceAllString(out, "$1$2[redacted]")
+	out = authSchemePattern.ReplaceAllString(out, "$1 [redacted]")
+	out = urlUserinfoPattern.ReplaceAllString(out, "$1[redacted]@")
+	out = secretOptionPattern.ReplaceAllStringFunc(out, func(option string) string {
+		name, value, _ := strings.Cut(strings.TrimLeft(option, " \t"), " ")
+		if value = strings.TrimLeft(value, " \t"); filepath.IsAbs(value) {
+			return option // where the secret is, not the secret
+		}
+		return " " + name + " [redacted]"
+	})
+	return secretValuePattern.ReplaceAllString(out, "$1$2[redacted]")
+}
+
+// hostFailureDetail is what a person needs to repair a failed install, with
+// every value this job knows as secret removed: the refused path and the rule,
+// and the last lines the failed action wrote.
+func hostFailureDetail(cause error, material Material) []string {
+	var lines []string
+	if path := connector.LocalPathDetail(cause); path != "" {
+		lines = append(lines, path)
+	}
+	if out := connector.LocalActivationOutput(cause); out != "" {
+		lines = append(lines, strings.Split(redactFailure(out, material), "\n")...)
+	}
+	return transport.BoundHostDetail(lines)
 }
 
 // redactRedeemed removes every redeemed value from text, and every line of a

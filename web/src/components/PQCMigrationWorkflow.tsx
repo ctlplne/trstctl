@@ -30,6 +30,8 @@ const pqcTargetAlgorithm: PQCTargetAlgorithm = "ML-DSA-65";
 const predecessorLayoutComplete = (target: { connector: string; config?: Record<string, unknown> | null }): boolean => {
   const has = (key: string) => typeof target.config?.[key] === "string" && (target.config?.[key] as string).length > 0;
   switch (target.connector) {
+    case "files":
+      return has("bundle_path") || (has("cert_path") && has("key_path"));
     case "haproxy":
       return has("crt_path");
     case "postfix":

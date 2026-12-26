@@ -44,6 +44,13 @@ func watchesKeystore(intent DeployIntent) bool {
 		target.KeystorePath != "" && target.ReloadAction == ""
 }
 
+// watchesFiles holds for a files destination that names no reload action: the service sees
+// the new files by itself.
+func watchesFiles(intent DeployIntent) bool {
+	var target HostTargetConfig
+	return intent.Connector == "files" && json.Unmarshal(intent.TargetConfig, &target) == nil && target.ReloadAction == ""
+}
+
 // Verifying a deploy against the listener it just changed (epic D2).
 //
 // This runs in the one window where it can: after the connector wrote its files
@@ -134,9 +141,10 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 	// signal. Retry only inside this small, fixed window; a killed or ignored
 	// reload still fails closed with the final signed observation.
 	convergenceWindow := postDeployConvergenceWindow
-	if intent.Connector == "elasticsearch" || intent.Connector == "traefik" || watchesKeystore(intent) {
+	if intent.Connector == "elasticsearch" || intent.Connector == "traefik" || watchesKeystore(intent) || watchesFiles(intent) {
 		// Elasticsearch polls both PEM and single-file keystores. Traefik
-		// can throttle file events. A watcher can take five seconds to see
+		// can throttle file events. A service that has no reload action watches
+		// the files of its destination. A watcher can take five seconds to see
 		// a change. Use the existing probe budget inside the same ten-second
 		// bound. Only a matching live handshake can establish success.
 		convergenceWindow = verify.DefaultTimeout

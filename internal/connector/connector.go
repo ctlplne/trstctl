@@ -142,6 +142,16 @@ type sandbox struct {
 	// Keep the first failed host action in this deployment. The optional
 	// WASM round trip retains only text and a short list of sentinels.
 	activation *activationFailure
+	// refused keeps the first path refusal, which the module round trip would
+	// otherwise reduce to text.
+	refused error
+}
+
+func (s *sandbox) keepRefusal(err error) error {
+	if s.refused == nil && LocalPathDetail(err) != "" {
+		s.refused = err
+	}
+	return err
 }
 
 func (s *sandbox) Send(target string, payload []byte) error {
@@ -161,7 +171,8 @@ func (s *sandbox) ReadFile(path string) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("connector: this target does not support file reads")
 	}
-	return r.ReadFile(path)
+	data, err := r.ReadFile(path)
+	return data, s.keepRefusal(err)
 }
 
 func (s *sandbox) WriteFile(path string, data []byte) error {
@@ -169,7 +180,7 @@ func (s *sandbox) WriteFile(path string, data []byte) error {
 		s.denied++
 		return ErrDenied
 	}
-	return s.ops.WriteFile(path, data)
+	return s.keepRefusal(s.ops.WriteFile(path, data))
 }
 
 func (s *sandbox) Exec(name string, args ...string) error {
@@ -187,7 +198,7 @@ func (s *sandbox) Exec(name string, args ...string) error {
 				s.activation = failure
 			}
 		}
-		return err
+		return s.keepRefusal(err)
 	}
 	return s.ops.Exec(name, args)
 }
@@ -213,7 +224,7 @@ func Run(ctx context.Context, c Connector, ops Ops, dep Deployment) (Stats, erro
 	sb := &sandbox{ctx: ctx, grant: c.Capabilities(), ops: ops}
 	if local, ok := ops.(*localOps); ok {
 		switch c.Name() {
-		case "apache", "nginx", "haproxy", "elasticsearch":
+		case "apache", "nginx", "haproxy", "elasticsearch", "files":
 			// These connectors write a complete set, validate it at its
 			// configured paths, then activate it. Keep recovery in the host
 			// so even a failed guest can be unwound without granting reads.

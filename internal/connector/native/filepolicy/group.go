@@ -32,9 +32,9 @@ func Validate(groups []ReadGroup, roots []string) error {
 	seen := make(map[string]bool)
 	for i, g := range groups {
 		switch g.Connector {
-		case "haproxy", "nginx", "apache":
+		case "haproxy", "nginx", "apache", "files":
 		default:
-			return fmt.Errorf("service_read_groups[%d] requires connector haproxy, nginx or apache", i)
+			return fmt.Errorf("service_read_groups[%d] requires connector haproxy, nginx, apache or files", i)
 		}
 		if g.GID < 1 || g.GID > math.MaxInt32 {
 			return fmt.Errorf("service_read_groups[%d] needs a non-root numeric gid between 1 and 2147483647", i)

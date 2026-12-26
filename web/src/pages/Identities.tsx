@@ -1816,6 +1816,9 @@ function DeliveryEvidencePanel({
                         <td className="break-all font-mono text-xs">{shortFingerprint(receipt.fingerprint)}</td>
                         <td>
                           <span>{connectorReasonSummary(receipt.reason, receipt.detail)}</span>
+                          {receipt.status === "failed" && receipt.detail && (
+                            <p className="mt-1 whitespace-pre-line wrap-break-word text-xs">{receipt.detail}</p>
+                          )}
                           {(receipt.reason || receipt.detail) && (
                             <details className="mt-1 text-xs text-muted-foreground">
                               <summary className="cursor-pointer">{translateNow("identities.evidence.showExactReason")}</summary>

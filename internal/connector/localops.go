@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -49,6 +50,12 @@ type LocalAction struct {
 	Args        []string
 	PassArgs    bool
 	Timeout     time.Duration
+	// Env are variables the program gets besides the fixed minimal set. Host
+	// actions otherwise run without the environment of the service.
+	Env map[string]string
+	// HideOutput keeps what the program wrote out of logs and reports, for a
+	// program that prints secrets.
+	HideOutput bool
 	// IISImportFingerprint is a public SHA-256 identifier for a pinned
 	// import script. This is never read from tenant JSON or a command line.
 	IISImportFingerprint string
@@ -300,6 +307,10 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 			copyAction.LogicalArgs = append(make([]string, 0, len(copyAction.LogicalArgs)), copyAction.LogicalArgs...)
 		}
 		copyAction.Args = append([]string(nil), copyAction.Args...)
+		if err := ValidateActionEnv(copyAction.LogicalName, copyAction.Env); err != nil {
+			return nil, err
+		}
+		copyAction.Env = maps.Clone(copyAction.Env)
 		// On Windows only a drive-letter path is local: a UNC or device path is
 		// not (owner decision 2026-11-02, item 2g b).
 		if copyAction.LogicalName == "" || copyAction.Command == "" || !localexec.IsAbsolute(copyAction.Command) {
@@ -396,7 +407,8 @@ func (o *localOps) ReadFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return o.readConfined(clean)
+	data, err := o.readConfined(clean)
+	return data, atPath(clean, err)
 }
 
 // openConfined opens the approved root that holds clean and returns it with
@@ -460,7 +472,7 @@ func (o *localOps) WriteFile(path string, data []byte) error {
 	if _, reserved := o.readGroups[clean]; reserved {
 		return refusedPath("connector: service_read_groups reserves this file for its configured service")
 	}
-	return o.writeConfined(clean, data)
+	return atPath(clean, o.writeConfined(clean, data))
 }
 
 // writeConfined writes data to clean through the root handle: the temporary
@@ -606,6 +618,9 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 	if action.LogicalArgs != nil && !slices.Equal(args, action.LogicalArgs) {
 		return fmt.Errorf("connector: activation %q %q does not match operator profile", name, args)
 	}
+	if err := heldSignIn(action); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(parent, action.Timeout)
 	defer cancel()
 	commandArgs := append([]string(nil), action.Args...)
@@ -621,7 +636,7 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 	if iisImport {
 		cmd.Stdin = strings.NewReader(action.IISImportFingerprint + "\n")
 	}
-	cmd.Env = env
+	cmd.Env = withActionEnv(env, action.Env)
 	var output limitedBuffer
 	defer output.Destroy()
 	cmd.Stdout = &output
@@ -629,14 +644,19 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			err = fmt.Errorf("connector: activation deadline exceeded: %w", ctx.Err())
-		} else {
-			err = &activationFailure{cause: err, hint: activationHint(output.Bytes()), output: output.String()}
 		}
+		failure := &activationFailure{cause: err, hint: activationHint(output.Bytes()), signIn: signInRefusals.Match(output.Bytes())}
+		// The IIS import runs with a certificate password; only its phase is kept.
+		if !action.HideOutput && !iisImport {
+			failure.output = withoutOwnSecrets(output.String(), action)
+		}
+		recordSignIn(action, failure.signIn)
 		if iisImport {
-			return iisImportFailure(err, output.Bytes())
+			return iisImportFailure(failure, output.Bytes())
 		}
-		return err
+		return failure
 	}
+	recordSignIn(action, false)
 	return nil
 }
 
@@ -647,7 +667,7 @@ func (o *localOps) allowedPath(raw string) (string, error) {
 	clean := filepath.Clean(raw)
 	parent, err := canonicalExistingDir(filepath.Dir(clean))
 	if err != nil {
-		return "", err
+		return "", atPath(filepath.Dir(clean), err)
 	}
 	clean = filepath.Join(parent, filepath.Base(clean))
 	for _, root := range o.roots {
@@ -659,7 +679,7 @@ func (o *localOps) allowedPath(raw string) (string, error) {
 			return clean, nil
 		}
 	}
-	return "", refusedPath("connector: local path %q is outside operator-approved roots", clean)
+	return "", refusedPath("connector: local path %q is outside operator-approved roots: allowed_roots in the host profile lists %s", clean, strings.Join(o.roots, ", "))
 }
 
 func canonicalExistingDir(raw string) (string, error) {
@@ -681,20 +701,27 @@ func canonicalExistingDir(raw string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
+// limitedBuffer keeps the last localCommandOutputLimit bytes a program wrote:
+// what it says about a failure comes at the end.
 type limitedBuffer struct {
 	bytes.Buffer
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	remaining := localCommandOutputLimit - b.Len()
-	if remaining <= 0 {
-		return len(p), nil
+	written := len(p)
+	if len(p) > localCommandOutputLimit {
+		p = p[len(p)-localCommandOutputLimit:]
 	}
-	written, err := b.Buffer.Write(p[:min(len(p), remaining)])
-	if err != nil {
-		return written, err
+	if over := b.Len() + len(p) - localCommandOutputLimit; over > 0 {
+		kept := b.Bytes()
+		n := copy(kept, kept[over:])
+		secret.Wipe(kept[n:])
+		b.Truncate(n)
 	}
-	return len(p), nil
+	if _, err := b.Buffer.Write(p); err != nil {
+		return 0, err
+	}
+	return written, nil
 }
 
 func (b *limitedBuffer) Destroy() {

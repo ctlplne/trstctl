@@ -721,7 +721,7 @@ function OperationDetailDialog({ onClose, row }: { onClose: () => void; row: Ope
           {fields.map((field) => (
             <div key={field.label} className={field.wide ? "sm:col-span-2" : undefined}>
               <dt className="text-caption font-medium text-muted-foreground">{field.label}</dt>
-              <dd className={field.technical ? "mt-1 break-all font-mono text-xs" : "mt-1 wrap-break-word"}>{field.value}</dd>
+              <dd className={field.technical ? "mt-1 break-all font-mono text-xs" : "mt-1 whitespace-pre-line wrap-break-word"}>{field.value}</dd>
             </div>
           ))}
         </dl>

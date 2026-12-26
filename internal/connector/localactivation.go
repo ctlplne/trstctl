@@ -22,6 +22,13 @@ type localActivation struct {
 	*localOps
 	files     []*activationFile
 	published bool
+	failed    *failedAction
+}
+
+// failedAction is the host action that failed after the new files were in place.
+type failedAction struct {
+	name string
+	args []string
 }
 
 type activationFile struct {
@@ -37,8 +44,18 @@ func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep D
 	sb.ops = batch
 	commit := false
 	defer func() {
-		if cleanup := batch.finish(commit); cleanup != nil {
+		cleanup := batch.finish(commit)
+		if cleanup != nil {
 			err = errors.Join(err, cleanup)
+		}
+		// A files destination can restart its service, so a failed action may
+		// have left it down. With the previous files back, run it once more.
+		if cleanup == nil && batch.family == "files" && batch.failed != nil {
+			if again := o.ExecContext(context.WithoutCancel(ctx), batch.failed.name, batch.failed.args); again != nil {
+				err = fmt.Errorf("%w (the previous files are back, and the action failed again with them: %v)", err, again)
+			} else {
+				err = fmt.Errorf("%w (the previous files are back, and the action succeeded with them)", err)
+			}
 		}
 	}()
 	if err := c.Deploy(ctx, sb, dep); err != nil {
@@ -46,8 +63,9 @@ func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep D
 	}
 	// A watched Elasticsearch pair has no activation command. Stage both
 	// files before the first rename. The host owns rollback even when the
-	// connector exits early. Zero writes means an unchanged pair.
-	if batch.family == "elasticsearch" {
+	// connector exits early. Zero writes means an unchanged pair. A files
+	// destination without actions is watched by its service in the same way.
+	if batch.family == "elasticsearch" || batch.family == "files" && !batch.published {
 		if len(batch.files) == 0 {
 			return nil
 		}
@@ -63,6 +81,10 @@ func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep D
 }
 
 func (a *localActivation) WriteFile(path string, data []byte) error {
+	return atPath(path, a.stage(path, data))
+}
+
+func (a *localActivation) stage(path string, data []byte) error {
 	if a.published {
 		return errors.New("connector: unexpected write after configuration check")
 	}
@@ -131,7 +153,11 @@ func (a *localActivation) ExecContext(ctx context.Context, name string, args []s
 	if err := a.publish(ctx); err != nil {
 		return err
 	}
-	return a.localOps.ExecContext(ctx, name, args)
+	err := a.localOps.ExecContext(ctx, name, args)
+	if err != nil {
+		a.failed = &failedAction{name: name, args: append([]string(nil), args...)}
+	}
+	return err
 }
 
 func (a *localActivation) publish(ctx context.Context) error {
@@ -150,7 +176,7 @@ func (a *localActivation) publish(ctx context.Context) error {
 				return err
 			}
 			if err := f.root.Rename(f.staged, f.rel); err != nil {
-				return err
+				return atPath(f.clean, err)
 			}
 			f.staged, f.installed = "", true
 			if err := syncLocalDirectory(filepath.Dir(f.clean)); err != nil {

@@ -108,5 +108,6 @@ func hostTarget(t HostTargetConfig) native.Target {
 		DovecotCertPath: t.DovecotCertPath, DovecotKeyPath: t.DovecotKeyPath,
 		KeystorePath: t.KeystorePath, KeystorePasswordRef: t.KeystorePasswordRef, Alias: t.Alias,
 		Format: t.Format, ReloadAction: t.ReloadAction,
+		ChainPath: t.ChainPath, BundlePath: t.BundlePath, TestAction: t.TestAction,
 	}
 }

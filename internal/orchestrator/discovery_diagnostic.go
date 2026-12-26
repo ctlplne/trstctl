@@ -287,8 +287,9 @@ func discoveryKubernetesDeliveryStage(detail string) string {
 	if strings.HasPrefix(detail, "attempt failed on enrolled agent ") {
 		_, detail, _ = strings.Cut(detail, "; delivery is not confirmed: ")
 	}
+	detail, _ = transport.SplitHostDetail(detail)
 	switch detail {
-	case transport.RenewInstallFailed, transport.RenewInstallRefusedMaterial, transport.RenewInstallRefusedWrite, transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload,
+	case transport.RenewInstallSignInRefused, transport.RenewInstallFailed, transport.RenewInstallRefusedMaterial, transport.RenewInstallRefusedWrite, transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload,
 		k8stls.SigningValidityRefused, k8stls.SigningResultUnavailable, transport.RenewRefusedNoPQCProbe:
 		return detail
 	default:

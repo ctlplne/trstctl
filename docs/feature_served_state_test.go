@@ -113,7 +113,7 @@ func TestFeatureServedStateClassifiesRuntimeConditionsAndResiduals(t *testing.T)
 		"F3":  "conditional", // agent_channel.enabled gates the actual agent transport
 		"F4":  "served",      // built-in and external CA issuance and the Kubernetes posture routes are all census-proven
 		"F5":  "conditional", // protocols.acme.enabled
-		"F7":  "conditional", // all 24 native connectors are assembled when their immutable targets are configured
+		"F7":  "conditional", // all 25 native connectors are assembled when their immutable targets are configured
 		"F13": "conditional", // browser SSO needs operator IdP configuration
 		"F16": "partial",     // classical agility is served; PQC residual remains
 		"F22": "conditional", // protocols.est.enabled
@@ -232,8 +232,8 @@ func TestReadmeCapabilityInventoryCountsMatchCode(t *testing.T) {
 			connectors++
 		}
 	}
-	if connectors != 24 {
-		t.Fatalf("connector package inventory=%d, want 24", connectors)
+	if connectors != 25 {
+		t.Fatalf("connector package inventory=%d, want 25", connectors)
 	}
 
 	dynamicSource := read(t, "../internal/dynsecret/providers.go")

@@ -29,6 +29,7 @@ const (
 	RenewalCauseIssuedNotServing = "The new certificate was issued, but the endpoint is not serving it: the host did not install it, or the endpoint did not present it when checked."
 	RenewalCauseHostConfigTest   = "The new certificate was issued, but the service's configuration test refused it before activation, so the host kept serving its current certificate. Run the service's own configuration test on the host (for NGINX, nginx -t) to see what it refuses and fix that; the renewal then retries on its own, or choose Retry renewal."
 	RenewalCauseHostReload       = "The new certificate was issued, but the service's reload command failed, so the host kept its current certificate. Check the service and its reload action on the host, then retry the renewal."
+	RenewalCauseHostSignIn       = "The new certificate was issued, but the service's management interface on the host refused the password of the reload action, so the host kept its current certificate. Trying too often can lock that account, so the agent waits 5, then 15, then 60 minutes between tries. Correct the password file on the host; the agent then tries at once."
 	RenewalCauseHostWriteRefused = "The new certificate was issued, but the host refused to write it to the destination's paths. Check the directories the host profile allows, then retry the renewal."
 	RenewalCauseHostSlotBusy     = "The host still holds the key of an earlier renewal for this destination, so this renewal stopped before creating its own key. Retry the renewal: trstctl ends the stuck job and tells the host which earlier keys it may release."
 	RenewalCauseHostKeyLost      = "The host no longer holds the key this renewal job started with, and it will not create a second key for the same job. Retry the renewal to start a new job."
@@ -155,32 +156,64 @@ func latestHostFailurePhraseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 	if err != nil {
 		return "", err
 	}
-	_, phrase, _ := strings.Cut(detail, "; delivery is not confirmed: ")
+	_, reported, _ := strings.Cut(detail, "; delivery is not confirmed: ")
+	phrase, _ := transport.SplitHostDetail(reported)
 	return phrase, nil
 }
 
+// latestHostDetailLineTx returns the first line of detail the host added to the
+// job's newest failed attempt, or "".
+func latestHostDetailLineTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (string, error) {
+	var detail string
+	err := tx.QueryRow(ctx,
+		`SELECT detail FROM connector_delivery_receipts
+		  WHERE tenant_id = $1 AND outbox_id = $2 AND reason = $3
+		  ORDER BY updated_at DESC, id DESC LIMIT 1`, tenantID, jobID, AgentFailureReported).Scan(&detail)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, lines := transport.SplitHostDetail(detail); len(lines) > 0 {
+		return lines[0], nil
+	}
+	return "", nil
+}
+
 // hostInstallFailureCauseTx names why a signed certificate is not served when
-// the host reported one of its closed install phrases for the job. The phrase
-// is only matched, never shown: any other report keeps the general cause.
+// the host reported one of its closed install phrases for the job: any other
+// report keeps the general cause. The first line of the host's detail follows a
+// recognized phrase's cause, marked as the host's words; text with any other
+// report is never shown.
 func hostInstallFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (string, error) {
 	phrase, err := latestHostFailurePhraseTx(ctx, tx, tenantID, jobID)
 	if err != nil {
 		return "", err
 	}
+	cause := RenewalCauseIssuedNotServing
 	switch phrase {
 	case transport.RenewInstallFailedConfigTest:
-		return RenewalCauseHostConfigTest, nil
+		cause = RenewalCauseHostConfigTest
 	case transport.HostRenewCertificateExpiredDetail:
-		return RenewalCauseHostCertExpired, nil
+		cause = RenewalCauseHostCertExpired
 	case transport.HostRenewNoRetainedKeyDetail:
-		return RenewalCauseHostKeyLost, nil
+		cause = RenewalCauseHostKeyLost
 	case transport.RenewInstallFailedReload:
-		return RenewalCauseHostReload, nil
+		cause = RenewalCauseHostReload
+	case transport.RenewInstallSignInRefused:
+		cause = RenewalCauseHostSignIn
 	case transport.RenewInstallRefusedWrite:
-		return RenewalCauseHostWriteRefused, nil
-	default:
-		return RenewalCauseIssuedNotServing, nil
+		cause = RenewalCauseHostWriteRefused
 	}
+	if cause == RenewalCauseIssuedNotServing && phrase != transport.RenewInstallFailed {
+		return cause, nil
+	}
+	line, err := latestHostDetailLineTx(ctx, tx, tenantID, jobID)
+	if err != nil || line == "" {
+		return cause, err
+	}
+	return cause + " The host reported: " + strings.TrimRight(line, ".") + ".", nil
 }
 
 // HostRenewalFailure is the newest host renewal attempt of an identity that

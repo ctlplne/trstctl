@@ -376,6 +376,8 @@ never live in the API process. What you can do end to end against the running bi
   naming the grant and the rest of the baseline applies.
 - Deployment connector orchestration serves target metadata, identity binding,
   outbox intent, receipts, provenance-verified WASM dispatch, and all 24 advertised native connectors.
+  Of the 25 connectors in the build, the `files` destination is not in that runtime census:
+  its own tests cover it, not a proof through the assembled server.
   Device proof (E1): every appliance family — a10, cisco, f5, fortigate, kemp,
   netscaler, paloalto — now carries a faithful in-process double of its management
   API and tests that drive the REAL connector against it, and the connector catalog

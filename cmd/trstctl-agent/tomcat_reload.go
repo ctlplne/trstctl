@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -91,6 +92,9 @@ func runTomcatReload(ctx context.Context, options tomcatReloadOptions) (bool, er
 	defer secret.Wipe(body)
 	if err != nil {
 		return true, errors.New("tomcat reload: Manager response was unreadable or exceeded 4096 bytes")
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return true, fmt.Errorf("tomcat reload: the Manager refused the user or password (HTTP %d); check the manager-script account and its password file, because repeated tries can lock the account", resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return true, errors.New("tomcat reload: Manager rejected the request; check the local manager-script account and access policy")

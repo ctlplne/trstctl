@@ -423,8 +423,8 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	if _, err := ExecuteOnHost(ctx, profile, installIntent, material, client); err != nil {
 		// Issuance completed. Preserve the installation failure locally even
 		// if reporting the receipt is interrupted.
-		recordHostInstallFailure(job, installIntent, err)
-		report(ctx, ch, job, OutcomeFailed, hostInstallFailurePhrase(err))
+		detail := recordHostInstallFailure(job, installIntent, err, material)
+		report(ctx, ch, job, OutcomeFailed, transport.JoinHostDetail(hostInstallFailurePhrase(err), detail))
 		return false
 	}
 	if (intent.MigrationRunID != "" || intent.PQCRunID != "") && hostRollback == nil {
@@ -588,11 +588,14 @@ func hostInstallFailurePhrase(err error) string {
 	switch {
 	case errors.As(err, &material):
 		return transport.RenewInstallRefusedMaterial
+	case errors.Is(err, connector.ErrSignInRefused):
+		return transport.RenewInstallSignInRefused
 	case errors.Is(err, connector.ErrDenied):
 		return transport.RenewInstallRefusedWrite
 	case strings.Contains(message, "nginx: configuration test failed, not reloading:"),
 		strings.Contains(message, "apache: configtest failed, not reloading:"),
-		strings.Contains(message, "haproxy: configuration check failed, not reloading:"):
+		strings.Contains(message, "haproxy: configuration check failed, not reloading:"),
+		strings.Contains(message, "files: configuration test failed, not reloading:"):
 		return transport.RenewInstallFailedConfigTest
 	case strings.Contains(message, ": reload:"), strings.Contains(message, ": graceful reload:"),
 		strings.Contains(message, ": reload failed"), strings.Contains(message, ": TLS reload failed"):

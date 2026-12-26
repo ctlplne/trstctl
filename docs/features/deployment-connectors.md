@@ -224,6 +224,8 @@ and reload, or call a cloud/appliance API.
 
 - Web servers — nginx, Apache, Caddy, HAProxy, IIS, Traefik: write the cert/key (or a
   PKCS#12/PFX), validate the config, and reload or update the dynamic file provider.
+- Any other service on a host — [`files`](#a-service-without-a-connector-of-its-own): PEM files
+  where you name them, with your own test and reload actions.
 - Cloud certificate stores — AWS Certificate Manager, Azure Key Vault, GCP Certificate
   Manager: import via each provider's native API.
 - Other targets — Java KeyStore (deterministic PKCS#12/JKS), Envoy (SDS push), Postfix
@@ -531,8 +533,8 @@ cannot open the replacement on disk. Check the account that loads the file
 at startup. Use a dedicated group when that account differs from the agent.
 
 By default, the agent installs private files with mode `0600`. On Linux you
-can give one group read access to a particular HAProxy bundle, NGINX file
-or Apache file. The agent keeps ownership. The selected service group can
+can give one group read access to a particular HAProxy bundle, NGINX file,
+Apache file or file of a `files` destination. The agent keeps ownership. The selected service group can
 read the file without permission to change it. Other users receive no access.
 
 1. Identify the service's group with `id -g haproxy` if the service uses
@@ -566,7 +568,7 @@ read the file without permission to change it. Other users receive no access.
 
 Use one entry per file. Each entry needs an absolute, resolved file path
 under an approved root, a `gid` between 1 and 2147483647 and a `connector`
-of `haproxy`, `nginx` or `apache`. Separate certificate and key files need
+of `haproxy`, `nginx`, `apache` or `files`. Separate certificate and key files need
 separate entries if both require group access. A target cannot request these
 permissions. A duplicate path, symlink, unsupported executor or invalid
 group declaration prevents profile use. Check that the agent supports this
@@ -1611,6 +1613,7 @@ the same computer. Leave it out for `"executor": "agent"`: the agent uses the
 | --- | --- |
 | `nginx`, `apache`, `caddy`, `traefik`, `postgresql`, `mysql`, `rabbitmq`, `elasticsearch`, `tomcat` | `profile`, `cert_path`, `key_path` |
 | `haproxy` | `profile`, `crt_path`, `config_path` |
+| `files` | `profile`, `cert_path` or `bundle_path`, `key_path` or `bundle_path`; optional `chain_path`, `test_action`, `reload_action` ([any other service](#a-service-without-a-connector-of-its-own)) |
 | `iis` | `profile`, `binding`, `import_dir`; optional `store`, `app_id` |
 | `postfix` | `profile`, `postfix_cert_path`, `postfix_key_path`, `dovecot_cert_path`, `dovecot_key_path` |
 | `java-keystore` | `profile`, `keystore_path`, `keystore_password_ref`, `alias`; optional `format` (`jks` or `pkcs12`) and `reload_action` |
@@ -2213,6 +2216,318 @@ renewal. On ISE a request is turned into its system certificate when the
 certificate is bound, so a Cisco renewal picked up after its bind still stops and
 says so.
 
+### A service without a connector of its own
+
+Redis, OpenLDAP, Mosquitto, a host that runs only Dovecot, Grafana or a program you
+wrote yourself: use the `files` destination. The host agent writes the certificate
+to the files you name and runs the actions you allow. You write no connector.
+
+The destination says where the certificate goes. All files are PEM.
+
+| Field | What the file receives |
+| --- | --- |
+| `cert_path` | the certificate followed by its intermediates |
+| `key_path` | the private key |
+| `chain_path` | the intermediates alone. The file is empty when the issuer has none |
+| `bundle_path` | the key, the certificate and the intermediates in one file |
+| `test_action` | optional: an action that tests the configuration before the service is told to read the files |
+| `reload_action` | optional: an action that makes the service read the files |
+
+Set `cert_path` or `bundle_path`, and `key_path` or `bundle_path`: a renewal makes a
+new key on the host, and the service needs it with the new certificate. A keystore
+belongs to `java-keystore`. Without `reload_action` the service must watch its files,
+and the preview says so. The listener check then waits about five seconds. A service that
+notices a change later is a warning until one of the later looks finds the certificate
+([when the check of an installation fails](#when-the-check-of-an-installation-fails)).
+
+The two actions are names from the host's own profile. The destination cannot send a
+command, an argument or a path outside `allowed_roots`, and it cannot name an action
+that the profile binds to a containment.
+
+If the test or the reload fails, the agent puts the previous files back, with their
+owner, group and mode, and then runs the failed action once more so that the service
+reads them again. Rollback, the listener check (`verify_address` and
+`verify_server_name`), preview and takedown work as they do for the other host
+destinations. In Terraform, set `connector = "files"` on a
+`trstctl_deployment_target` and give the fields above in its settings.
+
+#### Rights
+
+The packaged agent runs as `trstctl-agent` and writes only its own folder. For each
+service below:
+
+1. Give the agent a folder for the files, readable by the service's group:
+   `install -d -o trstctl-agent -g redis -m 0750 /etc/redis/tls`.
+2. Add the agent to that group (`usermod -aG redis trstctl-agent`), so that it can
+   hand the group to the files it writes.
+3. Open the folder to the agent's service with `systemctl edit trstctl-agent` and
+   `ReadWritePaths=/etc/redis/tls`, then restart the agent.
+4. Name each file the service reads in `service_read_groups`, with the service's
+   group number (`id -g redis`). The agent then writes it with mode `0640` for that
+   group. Without the entry the file is `0600`, and only the agent can read it. A
+   present file that others can read, and that has no entry, is not replaced: the
+   message names the entry to add.
+
+The profile is the file in `--host-exec-profile`. Keep it owned by root and writable
+by nobody else; the agent refuses a profile with `env` that others can write. If `env`
+holds a password or token, as for Redis below, the agent also refuses a profile that
+everybody can read: use mode `0640` with the group of the agent.
+
+#### Redis
+
+Tried with Redis 8.2 in a container: a changed pair was served after `CONFIG SET`, and
+a damaged key was refused while the old certificate stayed in service.
+
+```json
+{"executor": "agent", "cert_path": "/etc/redis/tls/server.crt", "key_path": "/etc/redis/tls/server.key",
+ "reload_action": "redis-reload", "verify_address": "cache.example.com:6379", "verify_server_name": "cache.example.com"}
+```
+
+```json
+{
+  "allowed_roots": ["/etc/redis/tls"],
+  "service_read_groups": [
+    {"connector": "files", "path": "/etc/redis/tls/server.crt", "gid": 999},
+    {"connector": "files", "path": "/etc/redis/tls/server.key", "gid": 999}
+  ],
+  "actions": [{
+    "logical_name": "redis-reload",
+    "command": "/usr/bin/redis-cli",
+    "args": ["-e", "-s", "/run/redis/redis-server.sock", "CONFIG", "SET",
+             "tls-cert-file", "/etc/redis/tls/server.crt", "tls-key-file", "/etc/redis/tls/server.key"],
+    "env": {"REDISCLI_AUTH": "<password of a user that may run CONFIG SET>"}
+  }]
+}
+```
+
+Keep `-e`: without it `redis-cli` reports success when Redis refuses the files.
+If `redis-cli` on the host is a symbolic link, name the program it points to. Verify
+with `openssl s_client -connect cache.example.com:6379 -servername cache.example.com </dev/null | openssl x509 -noout -fingerprint -sha256`
+and compare the fingerprint with the delivery in the console.
+
+#### OpenLDAP
+
+Tried with OpenLDAP 2.4.57 in a container: writing the two attributes again in
+`cn=config` made `slapd` serve a renewed certificate without a restart.
+
+```json
+{"executor": "agent", "cert_path": "/etc/ldap/tls/server.crt", "key_path": "/etc/ldap/tls/server.key",
+ "reload_action": "openldap-reload", "verify_address": "ldap.example.com:636", "verify_server_name": "ldap.example.com"}
+```
+
+```json
+{
+  "allowed_roots": ["/etc/ldap/tls"],
+  "service_read_groups": [
+    {"connector": "files", "path": "/etc/ldap/tls/server.crt", "gid": 115},
+    {"connector": "files", "path": "/etc/ldap/tls/server.key", "gid": 115}
+  ],
+  "actions": [{
+    "logical_name": "openldap-reload",
+    "command": "/usr/bin/ldapmodify",
+    "args": ["-Y", "EXTERNAL", "-H", "ldapi:///", "-f", "/etc/trstctl/openldap-reload.ldif"]
+  }]
+}
+```
+
+`/etc/trstctl/openldap-reload.ldif`, owned by root:
+
+```ldif
+dn: cn=config
+changetype: modify
+replace: olcTLSCertificateFile
+olcTLSCertificateFile: /etc/ldap/tls/server.crt
+-
+replace: olcTLSCertificateKeyFile
+olcTLSCertificateKeyFile: /etc/ldap/tls/server.key
+```
+
+The account of the agent needs write access to `cn=config`: add an `olcAccess` rule
+for its `gidNumber=...+uidNumber=...,cn=peercred,cn=external,cn=auth` identity. In the
+same trial, after `slapd` had refused a bad pair it served no TLS until it was
+restarted, even with good files back. If a delivery fails here, check port 636 and
+restart `slapd`. To always restart instead, make the action
+`/usr/bin/systemctl` with `args` `["restart", "slapd"]` (this needs an agent that runs
+as root). Verify with `openssl s_client -connect ldap.example.com:636`.
+
+#### Mosquitto
+
+Not tried against a Mosquitto server here. Mosquitto reads `certfile` and `keyfile`
+again when it receives `SIGHUP`, which the packaged unit's `reload` sends.
+
+```json
+{"executor": "agent", "cert_path": "/etc/mosquitto/certs/server.crt", "key_path": "/etc/mosquitto/certs/server.key",
+ "reload_action": "mosquitto-reload", "verify_address": "mqtt.example.com:8883", "verify_server_name": "mqtt.example.com"}
+```
+
+```json
+{
+  "allowed_roots": ["/etc/mosquitto/certs"],
+  "service_read_groups": [
+    {"connector": "files", "path": "/etc/mosquitto/certs/server.crt", "gid": 116},
+    {"connector": "files", "path": "/etc/mosquitto/certs/server.key", "gid": 116}
+  ],
+  "actions": [{"logical_name": "mosquitto-reload", "command": "/usr/bin/systemctl", "args": ["reload", "mosquitto"]}]
+}
+```
+
+`systemctl` needs an agent that runs as root. Verify with
+`openssl s_client -connect mqtt.example.com:8883`.
+
+#### Dovecot alone
+
+Not tried against a Dovecot server here. A host that runs Postfix and Dovecot uses
+the `postfix` destination instead.
+
+```json
+{"executor": "agent", "cert_path": "/etc/dovecot/tls/server.crt", "key_path": "/etc/dovecot/tls/server.key",
+ "test_action": "dovecot-test", "reload_action": "dovecot-reload",
+ "verify_address": "mail.example.com:993", "verify_server_name": "mail.example.com"}
+```
+
+```json
+{
+  "allowed_roots": ["/etc/dovecot/tls"],
+  "actions": [
+    {"logical_name": "dovecot-test", "command": "/usr/bin/doveconf", "args": ["-n"]},
+    {"logical_name": "dovecot-reload", "command": "/usr/bin/doveadm", "args": ["reload"]}
+  ]
+}
+```
+
+Dovecot reads its certificate as root, so an agent that runs as root needs no
+`service_read_groups` entry. A present file that others can read is not replaced, so
+remove the old certificate file once, or add an entry for it. Verify with `openssl s_client -connect mail.example.com:993`.
+
+### What a host action can see and say
+
+An action runs with a fixed, small environment: `PATH=/usr/bin:/bin`, `LANG=C` and
+`LC_ALL=C`. It does not get the service's variables. Name the ones it needs in `env`:
+
+```json
+{"logical_name": "rabbitmqctl", "command": "/usr/sbin/rabbitmqctl",
+ "logical_args": ["eval", "ssl:clear_pem_cache()."], "args": ["eval", "ssl:clear_pem_cache()."],
+ "env": {"HOME": "/var/lib/rabbitmq"}}
+```
+
+The agent checks the names when it starts. Variables that change which code a program
+loads (`LD_*`, `DYLD_*`, `GCONV_PATH`, `GLIBC_TUNABLES`) are refused. A profile with
+`env` must be owned by root (or by the account the agent runs as) and writable by
+nobody else.
+
+When an action fails, the agent's log, the failed delivery in the console and the
+renewal alert show what it wrote: the last five lines, at most 600 bytes (the alert
+shows the first of them). The agent removes private keys, certificates, long encoded
+lines, `password=` and token values, a password in a URL or behind an option such as
+`--password`, the secrets that the profile gives the action in `env` or `args`, and every
+secret it redeemed for the job. The control plane removes secrets once more. Neither
+can recognize every secret that a program may print. If an action prints one, add
+`"hide_output": true` to that action. A delivery that redeemed a credential keeps its
+detail on the host only; read it with the agent's log or `--show-deploy-failures`.
+
+If a management interface refuses the password (HTTP 401 or 403, or a MySQL
+`Access denied`), the agent does not try again for 5 minutes, then 15, then an hour
+between tries, because repeated tries can lock the account. A changed password file
+that the action names is tried at once. Restarting the agent also tries again.
+
+### Complete host profiles
+
+Each block is one profile. Change the paths, the version folders and the names, keep
+it owned by root, and point the agent at it with `--host-exec-profile`.
+
+The agent writes a private key that only its owner can read. `haproxy`, `nginx`,
+`apache` and `files` destinations can also give a group read access
+(`service_read_groups`). The others cannot, so for PostgreSQL, RabbitMQ, MySQL and Tomcat
+run the agent as the account of the service (`systemctl edit trstctl-agent`, then
+`User=` and `Group=`), give that account the certificate folder and the agent's own state
+folder, and open the certificate folder with `ReadWritePaths=`.
+
+PostgreSQL, with the agent running as `postgres`. Actions do not see `PGDATA`, so name the
+data folder with `-D` (tried with PostgreSQL 16 in a container):
+
+```json
+{
+  "allowed_roots": ["/var/lib/postgresql/tls"],
+  "actions": [{
+    "logical_name": "pg_ctl", "logical_args": ["reload"],
+    "command": "/usr/lib/postgresql/16/bin/pg_ctl",
+    "args": ["reload", "-D", "/var/lib/postgresql/16/main"]
+  }]
+}
+```
+
+RabbitMQ, with the agent running as `rabbitmq`. Not tried against a broker here; `rabbitmqctl` needs `HOME`, where the Erlang cookie is,
+and a `PATH` that finds Erlang:
+
+```json
+{
+  "allowed_roots": ["/etc/rabbitmq/tls"],
+  "actions": [{
+    "logical_name": "rabbitmqctl", "logical_args": ["eval", "ssl:clear_pem_cache()."],
+    "command": "/usr/sbin/rabbitmqctl", "args": ["eval", "ssl:clear_pem_cache()."],
+    "env": {"HOME": "/var/lib/rabbitmq", "PATH": "/usr/lib/rabbitmq/bin:/usr/lib/erlang/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+  }]
+}
+```
+
+Postfix with Dovecot (the `postfix` destination), with an agent that runs as root:
+
+```json
+{
+  "allowed_roots": ["/etc/postfix/tls", "/etc/dovecot/tls"],
+  "actions": [
+    {"logical_name": "postfix", "command": "/usr/sbin/postfix", "pass_args": true},
+    {"logical_name": "doveconf", "logical_args": ["-n"], "command": "/usr/bin/doveconf", "args": ["-n"]},
+    {"logical_name": "doveadm", "logical_args": ["reload"], "command": "/usr/bin/doveadm", "args": ["reload"]}
+  ]
+}
+```
+
+HAProxy with a bundle that its group reads (the destination's `crt_path` and `config_path`
+must match):
+
+```json
+{
+  "allowed_roots": ["/etc/haproxy/certs"],
+  "service_read_groups": [{"connector": "haproxy", "path": "/etc/haproxy/certs/site.pem", "gid": 99}],
+  "actions": [
+    {"logical_name": "haproxy", "logical_args": ["-c", "-f", "/etc/haproxy/haproxy.cfg"], "command": "/usr/sbin/haproxy", "pass_args": true},
+    {"logical_name": "systemctl", "logical_args": ["reload", "haproxy"], "command": "/usr/bin/systemctl", "pass_args": true}
+  ]
+}
+```
+
+MySQL, with the agent running as `mysql`:
+
+```json
+{
+  "allowed_roots": ["/etc/mysql/live"],
+  "actions": [{
+    "logical_name": "mysql-tls-reload", "logical_args": [],
+    "command": "/usr/bin/mysql",
+    "args": ["--defaults-file=/etc/trstctl/mysql-reload.cnf", "--protocol=SOCKET",
+             "--socket=/run/mysqld/mysqld.sock", "--execute=ALTER INSTANCE RELOAD TLS"]
+  }]
+}
+```
+
+Tomcat, through the Manager on the loopback address, with the agent running as `tomcat`:
+
+```json
+{
+  "allowed_roots": ["/etc/tomcat/tls"],
+  "actions": [{
+    "logical_name": "tomcat-tls-reload", "logical_args": [],
+    "command": "/usr/bin/trstctl-agent",
+    "args": ["--tomcat-reload-url", "http://127.0.0.1:8080/manager/text/sslReload",
+             "--tomcat-reload-user", "trstctl-manager",
+             "--tomcat-reload-password-file", "/etc/trstctl/tomcat-manager.password",
+             "--tomcat-reload-tls-host", "_default_"],
+    "timeout_seconds": 20
+  }]
+}
+```
+
 ### Activate Tomcat PEM certificates
 
 The `tomcat` destination writes the certificate and key paths already referenced
@@ -2550,7 +2865,8 @@ with `pass_args: false`, so the requested argv is only ever compared, never forw
 as a tenant-derived byte to `-Command`. That control-plane entry is the admission and
 dry-run copy; the `--host-exec-profile` file is the authority enforced where the
 effect runs, so operators keep their roots and actions aligned. To add a target
-trstctl doesn't ship, follow the [connector authoring guide](../guides/connector-authoring.md).
+trstctl doesn't ship, use the [`files` destination](#a-service-without-a-connector-of-its-own).
+A service that needs an API instead of files takes a [connector of its own](../guides/connector-authoring.md).
 
 ### Automatic IIS renewal on a Windows host
 

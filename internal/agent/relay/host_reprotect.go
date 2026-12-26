@@ -189,7 +189,7 @@ func runHostReprotect(ctx context.Context, ch Channel, client *http.Client, prof
 	installIntent := intent
 	installIntent.Fingerprint = fingerprint
 	if _, err := ExecuteOnHost(ctx, profile, installIntent, material, client); err != nil {
-		recordHostInstallFailure(job, installIntent, err)
+		recordHostInstallFailure(job, installIntent, err, material)
 		restoreErr := rollbackReprotectHost(ctx, rollback, profile, client, intent, management)
 		report(ctx, ch, job, OutcomeFailed, reprotectFailureDetail("CA successor could not be installed", restoreErr))
 		return false
