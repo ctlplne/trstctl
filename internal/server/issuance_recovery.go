@@ -77,10 +77,31 @@ func recoverCertificatesByIssuanceKey(ctx context.Context, st *store.Store, log 
 		return certs, nil
 	}
 	// Recovery asks one small question: did this exact issuance key already append
-	// a certificate before its idempotency transaction rolled back? Read only
-	// retained certificate facts for this tenant, then idempotently apply the
-	// matching rows. Full catch-up remains the startup/tailer responsibility.
-	retained, err := retainedCertificatesByIssuanceKey(ctx, log, tenantID, key)
+	// a certificate before its idempotency transaction rolled back? A completion
+	// receipt names every key that was projected, so only the events above the
+	// verified point can hold one that no receipt names. A new key must not cost a
+	// read of the tenant's history.
+	recorded, coverage, err := st.CertificateIssuanceKeyRecorded(ctx, tenantID, projections.IssuanceKeyDigest(key))
+	if err != nil {
+		return nil, fmt.Errorf("server: look up issuance receipt: %w", err)
+	}
+	if recorded {
+		// The row commits with its receipt, so one that committed since the first
+		// read is visible now.
+		certs, err = st.ListCertificatesByIssuanceIdempotencyKey(ctx, tenantID, key)
+		if err != nil {
+			return nil, err
+		}
+		if len(certs) == 0 {
+			return nil, errRetainedIssuanceWithoutRow()
+		}
+		return certs, nil
+	}
+	from := uint64(1)
+	if !coverage.Unfilled {
+		from = coverage.VerifiedThrough + 1
+	}
+	retained, err := retainedCertificatesByIssuanceKey(ctx, log, tenantID, key, from)
 	if err != nil {
 		return nil, fmt.Errorf("server: scan issued certificate recovery events: %w", err)
 	}
@@ -95,15 +116,19 @@ func recoverCertificatesByIssuanceKey(ctx context.Context, st *store.Store, log 
 		return nil, err
 	}
 	if len(retained) > 0 && len(certs) == 0 {
-		// A completed receipt may intentionally prevent incremental replay from
-		// recreating a missing row. Retained signing evidence must never become
-		// permission to sign again; restore the read model before retrying.
-		return nil, fmt.Errorf("%w: retained issuance has no recoverable certificate row", store.ErrCertificateRecordingRebuildRequired)
+		return nil, errRetainedIssuanceWithoutRow()
 	}
 	return certs, nil
 }
 
-func retainedCertificatesByIssuanceKey(ctx context.Context, log *events.Log, tenantID, key string) ([]events.Event, error) {
+// A completed receipt may intentionally prevent incremental replay from
+// recreating a missing row. Retained signing evidence must never become
+// permission to sign again; restore the read model before retrying.
+func errRetainedIssuanceWithoutRow() error {
+	return fmt.Errorf("%w: retained issuance has no recoverable certificate row", store.ErrCertificateRecordingRebuildRequired)
+}
+
+func retainedCertificatesByIssuanceKey(ctx context.Context, log *events.Log, tenantID, key string, from uint64) ([]events.Event, error) {
 	if log == nil {
 		return nil, errors.New("server: certificate recovery requires event log")
 	}
@@ -113,7 +138,7 @@ func retainedCertificatesByIssuanceKey(ctx context.Context, log *events.Log, ten
 		if err != nil {
 			return err
 		}
-		return log.ReplayTenantTypesThrough(readCtx, tenantID, 1, head,
+		return replayTenantTail(readCtx, log, tenantID, from, head,
 			[]string{projections.EventCertificateRecorded}, func(event events.Event) error {
 				var payload projections.CertificateRecorded
 				if err := json.Unmarshal(event.Data, &payload); err != nil {

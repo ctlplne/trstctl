@@ -300,6 +300,9 @@ type pamService struct {
 	lastFlagScan time.Time
 	// lastOffboardSweep is when the offboarding sweep last ran.
 	lastOffboardSweep time.Time
+	// offboardSweptThrough is the log position through which the sweep has
+	// revoked each offboarded person's SSH certificates, in this process.
+	offboardSweptThrough map[string]uint64
 	// certificationInterval starts a certification campaign of brokered
 	// accounts and approver lists this often (A276; zero never), assigned to
 	// certificationReviewer when it is set; auditSigner signs completed

@@ -17,7 +17,7 @@ func RecoverCertificateHistoryForTest(o *Orchestrator, ctx context.Context, tx p
 	if err != nil {
 		return err
 	}
-	_, _, _, err = o.catchUpCertificateRecordingTx(ctx, tx, tenantID, start, "")
+	_, _, _, err = o.catchUpCertificateRecordingTx(ctx, tx, tenantID, start, "", 0)
 	return err
 }
 

@@ -12,6 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A secrets PKI leaf must be visible as the same public certificate that the
@@ -77,7 +78,7 @@ func TestServedPKISecretIsInventoriedAndExactlyRevocable(t *testing.T) {
 		Fingerprint string `json:"fingerprint"`
 	}
 	if err := json.Unmarshal(inventoryJSON, &operatorReadback); err != nil ||
-		operatorReadback.ID != issued.CertificateID || operatorReadback.Serial != cert.Serial ||
+		operatorReadback.ID != issued.CertificateID || operatorReadback.Serial != store.DisplaySerial(cert.Serial) ||
 		operatorReadback.Fingerprint != cert.Fingerprint {
 		t.Fatalf("operator API inventory readback differs from issued leaf: %s, %v", inventoryJSON, err)
 	}

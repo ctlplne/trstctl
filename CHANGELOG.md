@@ -454,6 +454,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The result of a finished renewal is taken again when the database was busy, away or ended a
   transaction to break a deadlock. The renewal was recorded as refused for good although the
   certificate was installed.
+- **Issuing or revoking a certificate costs the same after a million certificates as after the
+  first.** Each new certificate over ACME, EST, SCEP or CMP, and for an attested workload or an
+  agent, read every certificate that the organization had ever recorded, and so did each
+  revocation: about two seconds at 100,000 certificates, now one to three milliseconds. After an
+  upgrade the control plane indexes the older records in the background, and works as before for
+  an organization until that is done.
 
 ### Certificate authorities
 

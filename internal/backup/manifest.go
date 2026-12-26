@@ -42,6 +42,9 @@ var RecoveredFromPostgresBackup = []string{
 	// restore the marker with PostgreSQL so service never opens on an unsafe
 	// partial read model after a backup restore.
 	"projection_tenant_quarantines",
+	// An erasure that the database refused waits here to be tried again. Restore it
+	// with PostgreSQL, so that an owed erasure is not forgotten with its marker.
+	"projection_held_erasures",
 	// CA signer-handle first-writer claims and retired digests are independent
 	// security authority. A log replay cannot reconstruct a reservation that
 	// committed before its CA event append.

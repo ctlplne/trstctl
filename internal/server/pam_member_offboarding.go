@@ -171,6 +171,10 @@ type memberSSHCertificate struct {
 // Revocation events carry a fixed ID per serial, so a repeated call adds
 // nothing.
 func revokeMemberSSHCertificates(ctx context.Context, log *events.Log, p *sshProtocol, tenantID string, subjects []string, actor, reason string, now time.Time) (int, error) {
+	return revokeMemberSSHCertificatesFrom(ctx, log, p, tenantID, subjects, actor, reason, now, 1)
+}
+
+func revokeMemberSSHCertificatesFrom(ctx context.Context, log *events.Log, p *sshProtocol, tenantID string, subjects []string, actor, reason string, now time.Time, from uint64) (int, error) {
 	if p == nil || p.tenantID != tenantID || log == nil {
 		return 0, nil
 	}
@@ -182,7 +186,7 @@ func revokeMemberSSHCertificates(ctx context.Context, log *events.Log, p *sshPro
 		return 0, err
 	}
 	var open []memberSSHCertificate
-	err = log.ReplayTenantTypesThrough(ctx, tenantID, 1, head.LastSequence, []string{"ssh.cert.issued"}, func(e events.Event) error {
+	err = log.ReplayTenantTypesThrough(ctx, tenantID, from, head.LastSequence, []string{"ssh.cert.issued"}, func(e events.Event) error {
 		if e.Actor == nil || !slices.Contains(subjects, e.Actor.Subject) {
 			return nil
 		}
@@ -237,6 +241,37 @@ func (s *pamService) sweepOffboardedMembers(ctx context.Context) {
 		byTenant[m.TenantID] = append(byTenant[m.TenantID], m.Subject)
 	}
 	for tenantID, subjects := range byTenant {
-		_, _ = revokeMemberSSHCertificates(ctx, s.log, s.sshProtocol, tenantID, subjects, "offboarding", memberOffboardedReason(""), now.UTC())
+		s.sweepMemberSSHCertificates(ctx, tenantID, subjects, now.UTC())
+	}
+}
+
+// sweepMemberSSHCertificates repeats the revocation for people offboarded
+// recently, reading only what was issued since the last complete pass for them.
+// The first pass after a start, or for a newly offboarded person, reads it all.
+// Only the offboarding sweep calls it, and that runs one at a time.
+func (s *pamService) sweepMemberSSHCertificates(ctx context.Context, tenantID string, subjects []string, now time.Time) {
+	if s.log == nil || s.sshProtocol == nil || s.sshProtocol.tenantID != tenantID {
+		return
+	}
+	head, err := s.log.LastSequence(ctx)
+	if err != nil {
+		return
+	}
+	from := head + 1
+	for _, subject := range subjects {
+		swept := s.offboardSweptThrough[tenantID+"\x00"+subject]
+		if swept > head {
+			swept = 0 // the history was restored to an earlier point
+		}
+		from = min(from, swept+1)
+	}
+	if _, err := revokeMemberSSHCertificatesFrom(ctx, s.log, s.sshProtocol, tenantID, subjects, "offboarding", memberOffboardedReason(""), now, from); err != nil {
+		return
+	}
+	if s.offboardSweptThrough == nil {
+		s.offboardSweptThrough = map[string]uint64{}
+	}
+	for _, subject := range subjects {
+		s.offboardSweptThrough[tenantID+"\x00"+subject] = head
 	}
 }

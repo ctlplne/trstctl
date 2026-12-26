@@ -72,7 +72,7 @@ func (o *Orchestrator) appendCertificateRecording(ctx context.Context, next even
 				if err != nil {
 					return err
 				}
-				retained, found, recovered, err := o.catchUpCertificateRecordingTx(readCtx, tx, next.TenantID, start, next.ID)
+				retained, found, recovered, err := o.catchUpCertificateRecordingTx(readCtx, tx, next.TenantID, start, next.ID, 0)
 				if err != nil {
 					return err
 				}
@@ -129,10 +129,11 @@ func (o *Orchestrator) appendCertificateRecording(ctx context.Context, next even
 // next boot must still be able to replay every retained event in source order.
 // The log cut is finite; caller cancellation and deadlines remain active.
 //
-// start is what the caller read under its locks. The result is the retained event with
-// eventID, if there is one, and whether a recording had to be recovered.
+// start is what the caller read under its locks. A span of 0 reads to the log head;
+// otherwise at most that many source positions are verified. The result is the retained
+// event with eventID, if there is one, and whether a recording had to be recovered.
 func (o *Orchestrator) catchUpCertificateRecordingTx(ctx context.Context, tx pgx.Tx, tenantID string,
-	start store.CertificateRecordingStart, eventID string,
+	start store.CertificateRecordingStart, eventID string, span uint64,
 ) (retained events.Event, found, recovered bool, err error) {
 	fail := func(err error) (events.Event, bool, bool, error) { return events.Event{}, false, false, err }
 	head := start.Head
@@ -169,6 +170,9 @@ func (o *Orchestrator) catchUpCertificateRecordingTx(ctx context.Context, tx pgx
 	from := max(lifetimeFloor, verified) + 1
 	if from == 0 {
 		return fail(errors.New("orchestrator: certificate recording cursor overflow"))
+	}
+	if span > 0 && through >= from && through-from >= span {
+		through = from + span - 1
 	}
 	page := make([]events.Event, 0, store.CertificateMetadataReceiptBatchLimit)
 	pageBytes := 0
@@ -481,4 +485,33 @@ func (o *Orchestrator) admitNewCertificateTx(ctx context.Context, tx pgx.Tx, nex
 		return nil
 	}
 	return quotaErr
+}
+
+// certificateRecoveryPointSpan bounds how much of the log one transaction of
+// AdvanceCertificateRecoveryPoint verifies while it holds the tenant's fence.
+const certificateRecoveryPointSpan = 20_000
+
+// AdvanceCertificateRecoveryPoint moves the tenant's verified point towards the
+// log head by at most one span, as a recording does. A tenant whose certificate
+// events come from paths that do not record (a private CA's leaves) would
+// otherwise leave every lookup reading an ever longer tail.
+func (o *Orchestrator) AdvanceCertificateRecoveryPoint(ctx context.Context, tenantID string) error {
+	ctx, releaseTenant, err := o.beginTenantCommand(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	defer releaseTenant()
+	return o.store.WithPrivacyRecoveryBarrier(ctx, tenantID, "certificate recovery point", func(readCtx context.Context) error {
+		return o.store.WithTenantEvent(readCtx, tenantID, func(readCtx context.Context, tx pgx.Tx) error {
+			return o.log.WithHistoryRead(readCtx, func(readCtx context.Context) error {
+				// No leaf is being recorded; the lock order is that of a recording.
+				start, err := o.store.StartCertificateRecordingTx(readCtx, tx, tenantID, "recovery-point")
+				if err != nil {
+					return err
+				}
+				_, _, _, err = o.catchUpCertificateRecordingTx(readCtx, tx, tenantID, start, "", certificateRecoveryPointSpan)
+				return err
+			})
+		})
+	})
 }

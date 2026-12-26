@@ -98,30 +98,28 @@ func (s *Server) derFromCALedger(ctx context.Context, tenantID string, row store
 	if serial == "" {
 		return nil, "", derNotFound, "the row records no serial to look up in the CA ledger", nil
 	}
-	err = s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		head, err := s.log.LastSequence(readCtx)
-		if err != nil || head == 0 {
-			return err
+	types := []string{projections.EventCAIssuedCertificate, projections.EventCAEndEntityIssued}
+	match := func(e events.Event) error {
+		if der != nil {
+			return nil
 		}
-		return s.log.ReplayTenantTypesThrough(readCtx, tenantID, 1, head,
-			[]string{projections.EventCAIssuedCertificate, projections.EventCAEndEntityIssued}, func(e events.Event) error {
-				if der != nil {
-					return nil
-				}
-				var mint struct {
-					Serial         string `json:"serial"`
-					CertificateDER []byte `json:"certificate_der"`
-				}
-				if err := json.Unmarshal(e.Data, &mint); err != nil {
-					return fmt.Errorf("server: decode CA mint %s: %w", e.ID, err)
-				}
-				if normalizedSerial(mint.Serial) == serial && len(mint.CertificateDER) > 0 &&
-					crypto.SHA256Hex(mint.CertificateDER) == row.Fingerprint {
-					der, evidence = mint.CertificateDER, e.ID
-				}
-				return nil
-			})
-	})
+		var mint struct {
+			Serial         string `json:"serial"`
+			CertificateDER []byte `json:"certificate_der"`
+		}
+		if err := json.Unmarshal(e.Data, &mint); err != nil {
+			return fmt.Errorf("server: decode CA mint %s: %w", e.ID, err)
+		}
+		if normalizedSerial(mint.Serial) == serial && len(mint.CertificateDER) > 0 &&
+			crypto.SHA256Hex(mint.CertificateDER) == row.Fingerprint {
+			der, evidence = mint.CertificateDER, e.ID
+		}
+		return nil
+	}
+	complete, err := replayCertificateEvidence(ctx, s.store, s.log, tenantID, []string{row.Fingerprint}, types, match)
+	if err == nil && !complete && der == nil {
+		err = replayTenantTypes(ctx, s.log, tenantID, types, match)
+	}
 	if err != nil {
 		return nil, "", "", "", err
 	}

@@ -671,6 +671,15 @@ first, the site was closed, or a later reminder took over) from `failed` to `can
 the end state that withdrawn commands have already. It changes only such rows and no
 delivery.
 
+Migrations 0689 to 0691 add the digest of the issuance key and the fingerprint of the
+evidence to the receipts of certificate events, with three indexes that are built without
+blocking other work. Receipts that exist at the upgrade are filled in the background from
+the event log. Until those of an organization are filled, a lookup reads its history as
+before.
+
+Migration 0692 adds an index on the destination of delivery receipts, built without
+blocking other work.
+
 
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 

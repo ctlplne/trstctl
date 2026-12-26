@@ -164,6 +164,9 @@ func (p *lifecycleAssemblyRegressionProjection) ApplyTx(
 	event events.Event,
 ) error {
 	if event.Type != projections.EventTenantRegistered {
+		if event.Type != projections.EventTenantOffboarded {
+			p.ordinaryIDs = append(p.ordinaryIDs, event.ID)
+		}
 		return nil
 	}
 	var sequence int64

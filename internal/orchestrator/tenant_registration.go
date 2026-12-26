@@ -322,16 +322,20 @@ func ExecuteTenantRegistration(
 // allowed lifecycle history. An offboard or another registration requires an
 // explicit recovery/re-registration decision, never automatic resurrection.
 func requireInitialTenantHistory(ctx context.Context, log *events.Log, tenantID, pendingEventID string) error {
-	return log.Replay(ctx, 0, func(event events.Event) error {
-		if event.TenantID != tenantID {
+	head, err := log.LastSequence(ctx)
+	if err != nil {
+		return err
+	}
+	// This tenant's two lifecycle types only: the cost of a new customer must not
+	// grow with what all the others have done.
+	return log.ReplayTenantTypesThrough(ctx, tenantID, 1, head,
+		[]string{projections.EventTenantRegistered, projections.EventTenantOffboarded}, func(event events.Event) error {
+			if event.Type == projections.EventTenantOffboarded ||
+				(event.Type == projections.EventTenantRegistered && event.ID != pendingEventID) {
+				return fmt.Errorf("%w: first-run provisioning cannot recreate a previously registered tenant", store.ErrTenantRegistrationConflict)
+			}
 			return nil
-		}
-		if event.Type == projections.EventTenantOffboarded ||
-			(event.Type == projections.EventTenantRegistered && event.ID != pendingEventID) {
-			return fmt.Errorf("%w: first-run provisioning cannot recreate a previously registered tenant", store.ErrTenantRegistrationConflict)
-		}
-		return nil
-	})
+		})
 }
 
 func tenantRegistrationAtSequence(

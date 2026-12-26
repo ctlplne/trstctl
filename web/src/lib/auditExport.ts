@@ -16,8 +16,9 @@ export type AuditStreamFormat = "ndjson" | "csv" | "splunk-hec" | "sentinel";
 /** An export holds every event that matches the filters. The page size and the end of the list
  * that is shown belong to the list. */
 export function wholeSelection(applied: AuditQuery): AuditQuery {
-  const { limit: _pageSize, window: _shownEnd, ...selection } = applied;
-  return { ...selection, limit: "all" };
+  const selection: AuditQuery = { ...applied, limit: "all" };
+  delete selection.window;
+  return selection;
 }
 
 // One signature covers about half a megabyte of records. The first part of a larger export asks

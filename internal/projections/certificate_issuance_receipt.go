@@ -4,9 +4,13 @@ package projections
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 
 	"trstctl.com/trstctl/internal/caevent"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
@@ -38,6 +42,38 @@ func (p *Projector) backfillCertificateIssuanceReceipts(ctx context.Context, log
 // identity's initial state transition. Re-observation and revocation do not
 // create mints. Public DER binds the fingerprint; no private key is inspected.
 func certificateIssuanceReceipt(e events.Event) (store.CertificateIssuanceReceipt, error) {
+	summary, err := classifyCertificateIssuance(e)
+	if err != nil {
+		return summary, err
+	}
+	summary.IssuanceKeyDigest, summary.EvidenceFingerprint, err = certificateReceiptLookup(e)
+	return summary, err
+}
+
+// certificateReceiptLookup reads what an issuance event is later found by.
+func certificateReceiptLookup(e events.Event) (keyDigest, fingerprint string, err error) {
+	switch e.Type {
+	case EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered:
+	default:
+		return "", "", nil
+	}
+	var fields struct {
+		Fingerprint string `json:"fingerprint"`
+		Key         string `json:"issuance_idempotency_key"`
+	}
+	if err := json.Unmarshal(e.Data, &fields); err != nil {
+		return "", "", fmt.Errorf("projections: decode certificate evidence %s: %w", e.ID, err)
+	}
+	if e.Type == EventCertificateRecorded && fields.Key != "" {
+		keyDigest = IssuanceKeyDigest(fields.Key)
+	}
+	return keyDigest, fields.Fingerprint, nil
+}
+
+// IssuanceKeyDigest is how a receipt names an issuance key.
+func IssuanceKeyDigest(key string) string { return crypto.SHA256Hex([]byte(key)) }
+
+func classifyCertificateIssuance(e events.Event) (store.CertificateIssuanceReceipt, error) {
 	summary := store.CertificateIssuanceReceipt{Status: "not_mint"}
 	if e.Type == EventCACertificateInventoryRecovered {
 		// Recovery inventories a leaf its original event already minted.
@@ -98,4 +134,59 @@ func certificateIssuanceReceipt(e events.Event) (store.CertificateIssuanceReceip
 	}
 	summary.Status, summary.Fingerprint, summary.Time = "mint", &material.Fingerprint, &e.Time
 	return summary, nil
+}
+
+// errFillWindowFull ends one batch's read of the log once it is full.
+var errFillWindowFull = errors.New("projections: certificate receipt fill window full")
+
+// certificateReceiptFillWindow bounds the events one batch reads: unfilled
+// receipts can lie far apart, with filled ones between them.
+const certificateReceiptFillWindow = 4 * store.CertificateMetadataReceiptBatchLimit
+
+// FillCertificateReceiptLookups completes one batch of a tenant's receipts that
+// lack their lookup fields, from the retained events. It reports whether more
+// remain. Until none remain, lookups for the tenant read the history instead.
+func (p *Projector) FillCertificateReceiptLookups(ctx context.Context, log *events.Log, tenantID string) (more bool, err error) {
+	err = log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		head, err := log.LastSequence(readCtx)
+		if err != nil {
+			return err
+		}
+		batch, err := p.store.UnfilledCertificateReceipts(readCtx, tenantID, head)
+		if err != nil || len(batch) == 0 {
+			return err
+		}
+		listed := make(map[uint64]bool, len(batch))
+		for _, position := range batch {
+			listed[position.Sequence] = true
+		}
+		var fills []store.CertificateReceiptFill
+		read, through := 0, batch[len(batch)-1].Sequence
+		err = log.ReplayTenantTypesThrough(readCtx, tenantID, batch[0].Sequence, through,
+			[]string{EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered},
+			func(e events.Event) error {
+				if read++; listed[e.Sequence] {
+					keyDigest, fingerprint, err := certificateReceiptLookup(e)
+					if err != nil {
+						return err
+					}
+					fills = append(fills, store.CertificateReceiptFill{Event: e, IssuanceKeyDigest: keyDigest, EvidenceFingerprint: fingerprint})
+				}
+				if read >= certificateReceiptFillWindow || len(fills) == store.CertificateMetadataReceiptBatchLimit {
+					through = e.Sequence
+					return errFillWindowFull
+				}
+				return nil
+			})
+		if err != nil && !errors.Is(err, errFillWindowFull) {
+			return err
+		}
+		reached := 0
+		for reached < len(batch) && batch[reached].Sequence <= through {
+			reached++
+		}
+		more = true
+		return p.store.FillCertificateReceipts(readCtx, tenantID, batch[:reached], fills)
+	})
+	return more, err
 }

@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 
 import { DataGrid } from "@/components/DataGrid";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { formatDateTime } from "@/i18n/format";
 import { translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { ProviderAuthError, providerApi, type ProviderCustomerOverview } from "@/lib/providerApi";
@@ -66,26 +69,26 @@ export function ProviderOverviewPanel({ sessionId, onAuthError }: { sessionId: s
       <div className="mt-2 flex flex-wrap items-end gap-2">
         <label className="text-caption">
           {translateNow("provider.overview.filter")}
-          <input className="ml-2 rounded-md border bg-background px-2 py-1" value={text} onChange={(event) => setText(event.target.value)} />
+          <Input className="ms-2 inline-block w-auto" value={text} onChange={(event) => setText(event.target.value)} />
         </label>
         <label className="text-caption">
           {translateNow("provider.overview.show")}
-          <select className="ml-2 rounded-md border bg-background px-2 py-1" value={state} onChange={(event) => setState(event.target.value)}>
+          <Select className="ms-2 inline-block w-auto" value={state} onChange={(event) => setState(event.target.value)}>
             <option value="">{translateNow("provider.overview.all")}</option>
             {states.map((value) => (
               <option key={value} value={value}>
                 {translateNow(stateLabels[value])}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="text-caption">
           {translateNow("provider.overview.sort")}
-          <select className="ml-2 rounded-md border bg-background px-2 py-1" value={sort} onChange={(event) => setSort(event.target.value)}>
+          <Select className="ms-2 inline-block w-auto" value={sort} onChange={(event) => setSort(event.target.value)}>
             <option value="worst">{translateNow("provider.overview.sort.worst")}</option>
             <option value="name">{translateNow("provider.overview.sort.name")}</option>
             <option value="contact">{translateNow("provider.overview.sort.contact")}</option>
-          </select>
+          </Select>
         </label>
         <Button type="button" variant="outline" onClick={() => void download()}>
           {translateNow("provider.overview.export")}
@@ -115,7 +118,7 @@ export function ProviderOverviewPanel({ sessionId, onAuthError }: { sessionId: s
           {
             id: "last_contact",
             header: translateNow("provider.overview.col.lastContact"),
-            cell: (line) => (line.condition?.last_contact ? new Date(line.condition.last_contact).toLocaleString() : translateNow("provider.overview.unknown")),
+            cell: (line) => (line.condition?.last_contact ? formatDateTime(line.condition.last_contact) : translateNow("provider.overview.unknown")),
           },
         ]}
       />

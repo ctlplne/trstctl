@@ -280,7 +280,16 @@ func (s *Server) pkiSecretMintForSerial(ctx context.Context, tenantID, serial st
 		found  bool
 	)
 	issuingCAID := IssuingCAID()
-	err := s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+	mint, found, err := s.ledgerMint(ctx, tenantID, issuingCAID, serial, projections.EventCAIssuedCertificate)
+	if err != nil {
+		return events.Event{}, projections.CAIssuedCertificate{}, false, err
+	}
+	if found && json.Unmarshal(mint.Data, &issued) == nil && issued.Source == "pkisecret" &&
+		issued.CAID == issuingCAID && issued.Serial == serial {
+		return mint, issued, true, nil
+	}
+	mint, issued, found = events.Event{}, projections.CAIssuedCertificate{}, false
+	err = s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		head, err := s.log.LastSequence(readCtx)
 		if err != nil || head == 0 {
 			return err

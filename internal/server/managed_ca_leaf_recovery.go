@@ -113,11 +113,11 @@ func (s *Server) managedCAThatSigned(ctx context.Context, tenantID string, leafD
 // managedCAMintForSerial finds the ca.endentity.issued mint of serial under
 // the managed CA in the tenant's retained history.
 func (s *Server) managedCAMintForSerial(ctx context.Context, tenantID, caID, serial string) (events.Event, bool, error) {
-	var (
-		mint  events.Event
-		found bool
-	)
-	err := s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+	mint, found, err := s.ledgerMint(ctx, tenantID, caID, serial, projections.EventCAEndEntityIssued)
+	if err != nil || found {
+		return mint, found, err
+	}
+	err = s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		head, err := s.log.LastSequence(readCtx)
 		if err != nil || head == 0 {
 			return err

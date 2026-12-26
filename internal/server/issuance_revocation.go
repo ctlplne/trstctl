@@ -376,19 +376,20 @@ func (d *issuanceDispatcher) certificateRevocationOriginsWithUnresolved(ctx cont
 		}
 		return record(cert, origin, fact.CertificateDER, fact.Serial)
 	}
-	// Pin the source generation across the head read and typed replay. A
-	// certificate recorded by another replica before this cut is considered;
-	// later appends belong to the next retry, never to a partial authority view.
-	err := d.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		head, err := d.log.LastSequence(readCtx)
-		if err != nil {
-			return err
-		}
-		return d.log.ReplayTenantTypesThrough(readCtx, tenantID, 1, head,
-			[]string{projections.EventCertificateRecorded, projections.EventCAEndEntityIssued}, apply)
-	})
+	fingerprints := make([]string, 0, len(selected))
+	for fingerprint := range selected {
+		fingerprints = append(fingerprints, fingerprint)
+	}
+	types := []string{projections.EventCertificateRecorded, projections.EventCAEndEntityIssued}
+	complete, err := replayCertificateEvidence(ctx, d.store, d.log, tenantID, fingerprints, types, apply)
 	if err != nil {
 		return nil, nil, err
+	}
+	if !complete && len(origins) < len(selected) {
+		clear(origins)
+		if err := replayTenantTypes(ctx, d.log, tenantID, types, apply); err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, cert := range certs {
 		if _, ok := origins[cert.Fingerprint]; !ok {

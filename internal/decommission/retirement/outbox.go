@@ -237,7 +237,7 @@ func (h *Handler) replayEvidence(ctx context.Context, requested RequestedV1) ([]
 	// command's exact position. Only the later registration refusal can select
 	// a narrow subject. One history grant keeps both reads on one generation.
 	err := h.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		if err := h.log.ReplayThrough(readCtx, 1, requested.LedgerPosition, func(ev events.Event) error {
+		if err := h.log.ReplayTenantThrough(readCtx, requested.TenantID, 1, requested.LedgerPosition, func(ev events.Event) error {
 			if ev.TenantID == requested.TenantID {
 				tenantEvents = append(tenantEvents, ev)
 			}

@@ -459,6 +459,9 @@ import (
 // take an ID again.
 // Version 175 keeps who first signed in with an administrator's right, and whether the customer
 // itself set what a provider may do. Without both a customer would count as not claimed again.
+// It also keeps on each certificate receipt the digest of its issuance key and the fingerprint
+// of its evidence. An earlier snapshot restores receipts that are "not filled", and lookups
+// read the history until they are filled.
 const SnapshotFormatVersion = 175
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"

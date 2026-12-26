@@ -292,9 +292,11 @@ func (s *Store) WithCertificateMetadataEventTx(ctx context.Context, tx pgx.Tx, e
 	}
 	batch = &pgx.Batch{}
 	batch.Queue(`INSERT INTO certificate_metadata_receipts
-		(tenant_id,event_sequence,event_id,event_digest,issuance_status,issuance_fingerprint,issuance_time,legacy_inventory_projected)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, e.TenantID, int64(e.Sequence), e.ID, digest,
-		summary.Status, summary.Fingerprint, summary.Time, summary.LegacyInventoryProjected)
+		(tenant_id,event_sequence,event_id,event_digest,issuance_status,issuance_fingerprint,issuance_time,legacy_inventory_projected,
+		 issuance_key_digest,evidence_fingerprint)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, e.TenantID, int64(e.Sequence), e.ID, digest,
+		summary.Status, summary.Fingerprint, summary.Time, summary.LegacyInventoryProjected,
+		summary.IssuanceKeyDigest, summary.EvidenceFingerprint)
 	batch.Queue(`INSERT INTO certificate_metadata_watermarks(tenant_id,latest_sequence,unknown_write) VALUES($1,$2,false)
 		ON CONFLICT(tenant_id) DO UPDATE SET latest_sequence=greatest(certificate_metadata_watermarks.latest_sequence,excluded.latest_sequence)`, e.TenantID, int64(e.Sequence))
 	return tx.SendBatch(ctx, batch).Close()

@@ -129,11 +129,17 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 				return err
 			}
 		}
+		// Start at the first index entry at or after from: stepping over the
+		// earlier ones would cost a read for each of them.
+		first, err := tenantIndexSeek(readCtx, index, indexHead, from)
+		if err != nil {
+			return err
+		}
 		cursors := make([]typedReplayCursor, 0, len(selected))
 		for kind := range selected {
 			cursor := typedReplayCursor{subject: tenantIndexTypedEventSubject(epoch, tenantID, kind)}
-			if indexHead > 0 {
-				if err := cursor.next(readCtx, index, 1, indexHead); err != nil {
+			if first <= indexHead {
+				if err := cursor.next(readCtx, index, first, indexHead); err != nil {
 					return err
 				}
 			}

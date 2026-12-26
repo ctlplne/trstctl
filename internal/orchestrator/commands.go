@@ -2336,7 +2336,7 @@ func (o *Orchestrator) projectApprovedCertificateFenceUnbarriered(
 		if err != nil {
 			return err
 		}
-		if _, _, _, err := o.catchUpCertificateRecordingTx(ctx, tx, tenantID, start, ""); err != nil {
+		if _, _, _, err := o.catchUpCertificateRecordingTx(ctx, tx, tenantID, start, "", 0); err != nil {
 			return err
 		}
 		locked, use, privacyRewritten, err := o.store.LockApprovedTargetFenceTx(ctx, tx, tenantID,

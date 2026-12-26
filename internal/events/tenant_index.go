@@ -139,6 +139,30 @@ func decodeTenantIndexEntry(raw *jetstream.RawStreamMsg) (tenantIndexEntry, erro
 	return entry, nil
 }
 
+// tenantIndexSeek is the first index position whose source sequence is at or
+// after from, or head+1. The index is written in source order and has no gaps
+// (tenantIndexHead refuses one), so a binary search finds it.
+func tenantIndexSeek(ctx context.Context, index jetstream.Stream, head, from uint64) (uint64, error) {
+	low, high := uint64(1), head+1
+	for from > 1 && low < high {
+		middle := low + (high-low)/2
+		raw, err := index.GetMsg(ctx, middle)
+		if err != nil {
+			return 0, err
+		}
+		entry, err := decodeTenantIndexEntry(raw)
+		if err != nil {
+			return 0, err
+		}
+		if entry.SourceSequence < from {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low, nil
+}
+
 // indexTenantEventsThrough writes one tiny pointer per retained source event.
 // The entire projection stream uses a last-sequence CAS, so multiple replicas
 // cannot publish out of source order. A crash after a pointer is durable needs

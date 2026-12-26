@@ -60,6 +60,7 @@ func authenticateStoredWith(data []byte, seq uint64, verify func(body, tag []byt
 }
 
 func (l *Log) decodeStored(data []byte, seq uint64) (Event, error) {
+	l.sourceReads.Add(1)
 	if err := l.authenticateStored(data, seq); err != nil {
 		return Event{}, err
 	}

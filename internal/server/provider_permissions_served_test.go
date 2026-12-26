@@ -47,7 +47,7 @@ func TestServedTenantProviderPermissions(t *testing.T) {
 
 	// Unclaimed: no member yet, so every class allows.
 	v := get(reader)
-	if v.Claimed || v.Configured || len(v.Operations) != 8 || !strings.Contains(v.Guidance, "Until this tenant has its first member") {
+	if v.Claimed || v.Configured || len(v.Operations) != 8 || !strings.Contains(v.Guidance, "The provider may act while it is still setting this tenant up") {
 		t.Fatalf("unclaimed view = %+v", v)
 	}
 	for class, mode := range v.Operations {

@@ -1931,6 +1931,7 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			// A236-L4: deleted secrets kept past secrets.deleted_retention go.
 			startRuntimeWorker(workCtx, srv.RunDeletedSecretRetention),
 			startRuntimeWorker(workCtx, srv.RunProjectionTail),
+			startRuntimeWorker(workCtx, srv.RunCertificateReceiptUpkeep),
 			startRuntimeWorker(workCtx, srv.RunFederation),
 			startRuntimeWorker(workCtx, srv.RunOTLPAuditStream),
 			// J1/AUD-52: standing Splunk HEC and Sentinel feeds. This producer

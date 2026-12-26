@@ -77,8 +77,9 @@ type UnconfirmedInstallation struct {
 }
 
 // UnconfirmedInstallationsQuery reads a tenant's unconfirmed sites; $2 narrows it to some
-// identities and $3 bounds it. A site that was given to a replacement is the replacement's
-// to confirm. It is exported so that a test can hold it to its plan.
+// identities and $3 bounds it. Where another certificate was installed since, for example
+// that of a replacement, there is nothing left to confirm. It is exported so that a test can
+// hold it to its plan.
 const UnconfirmedInstallationsQuery = `
 			WITH failed AS MATERIALIZED (
 			  SELECT f.* FROM connector_delivery_receipts f
@@ -105,9 +106,9 @@ const UnconfirmedInstallationsQuery = `
 			 WHERE i.tenant_id = $1 AND i.kind = 'x509_certificate'
 			   AND i.status IN ('issued', 'deployed', 'renewing', 'renewal_failed')
 			   AND i.attributes->>'deployment_target_id' = t.id::text
-			   AND i.id::text NOT IN (SELECT replacement.attributes->>'endpoint_replaces_identity_id' FROM identities replacement
-			         WHERE replacement.tenant_id = $1 AND replacement.attributes->>'endpoint_replaces_identity_id' IS NOT NULL
-			           AND replacement.status IN ('issued', 'deployed', 'renewing', 'renewal_failed'))
+			   AND r.fingerprint = (SELECT r.fingerprint FROM connector_delivery_receipts r
+			         WHERE r.tenant_id = i.tenant_id AND r.bound_target_id = t.id AND ` + installedSQL + `
+			         ORDER BY ` + installedOrderSQL + ` LIMIT 1)
 			 ORDER BY r.updated_at, i.id
 			 LIMIT $3`
 

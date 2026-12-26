@@ -238,7 +238,7 @@ func (a *API) buildScheduledAuditSummary(ctx context.Context, tenantID string, s
 }
 
 // replayScheduledAuditSummary is the headMemo rebuild for one tenant's exact
-// due window. ReplayThrough pins the signed source head; retries at that head
+// due window. It reads only that tenant's events, up to a pinned source head; retries at that head
 // reuse the result, while a later append invalidates it.
 func (a *API) replayScheduledAuditSummary(ctx context.Context, tenantID string, from, through time.Time) (scheduledAuditSummary, uint64, error) {
 	summary := scheduledAuditSummary{
@@ -255,7 +255,7 @@ func (a *API) replayScheduledAuditSummary(ctx context.Context, tenantID string, 
 	var tenantOrdinal uint64
 	counts := map[string]int{}
 	if head > 0 {
-		err = a.log.ReplayThrough(ctx, 1, head, func(event events.Event) error {
+		err = a.log.ReplayTenantThrough(ctx, tenantID, 1, head, func(event events.Event) error {
 			a.scheduledAuditMemo.scannedEvents.Add(1)
 			if event.TenantID != tenantID {
 				return nil

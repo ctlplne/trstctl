@@ -24,6 +24,11 @@ type CertificateIssuanceReceipt struct {
 	// True only when a retained v2 managed-CA mint also projected its signed
 	// public leaf into inventory. Old responder-only receipts default false.
 	LegacyInventoryProjected bool
+	// What later lookups find the event by, without reading history again:
+	// the digest of its issuance key and the public fingerprint of its
+	// evidence. Empty when the event carries none.
+	IssuanceKeyDigest   string
+	EvidenceFingerprint string
 }
 
 // CertificateMintReceipt verifies a specific, completed issuance. A later
@@ -80,9 +85,9 @@ func (s *Store) BackfillCertificateIssuanceReceipt(ctx context.Context, e events
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE certificate_metadata_receipts
-			SET issuance_status=$3,issuance_fingerprint=$4,issuance_time=$5
+			SET issuance_status=$3,issuance_fingerprint=$4,issuance_time=$5,issuance_key_digest=$6,evidence_fingerprint=$7
 			WHERE tenant_id=$1 AND event_id=$2 AND issuance_status IS NULL`,
-			e.TenantID, e.ID, summary.Status, summary.Fingerprint, summary.Time)
+			e.TenantID, e.ID, summary.Status, summary.Fingerprint, summary.Time, summary.IssuanceKeyDigest, summary.EvidenceFingerprint)
 		return err
 	})
 }
@@ -134,7 +139,8 @@ func (s *Store) WithResponderIssuanceReceiptTx(ctx context.Context, tx pgx.Tx, e
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO certificate_metadata_receipts
-  (tenant_id,event_sequence,event_id,event_digest,issuance_status,issuance_fingerprint,issuance_time)
-  VALUES($1,$2,$3,$4,$5,$6,$7)`, e.TenantID, int64(e.Sequence), e.ID, digest, summary.Status, summary.Fingerprint, summary.Time)
+  (tenant_id,event_sequence,event_id,event_digest,issuance_status,issuance_fingerprint,issuance_time,issuance_key_digest,evidence_fingerprint)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, e.TenantID, int64(e.Sequence), e.ID, digest, summary.Status, summary.Fingerprint, summary.Time,
+		summary.IssuanceKeyDigest, summary.EvidenceFingerprint)
 	return err
 }
