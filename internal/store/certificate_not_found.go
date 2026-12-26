@@ -165,10 +165,13 @@ func (s *Store) certificatesReplacedByScanTx(ctx context.Context, tx pgx.Tx, ten
 }
 
 // replacedAtItsPlaceSQL holds for a certificate c that a scan found in a file where trstctl has since
-// installed a certificate that it issued, for the endpoint of a live identity.
+// installed a certificate that it issued, for the endpoint of a live identity. Hosts of one kind share
+// their paths, so the agent that read the file must be the one that the destination names.
 const replacedAtItsPlaceSQL = `EXISTS (
 	SELECT 1 FROM discovery_findings old
+	  JOIN discovery_runs seen_by ON seen_by.tenant_id = old.tenant_id AND seen_by.id = old.run_id
 	  JOIN deployment_targets t ON t.tenant_id = old.tenant_id AND btrim(t.config->>'cert_path') = btrim(old.ref)
+	       AND t.config->>'required_agent_id' = seen_by.executed_by_agent_id::text
 	  JOIN identities i ON i.tenant_id = t.tenant_id AND t.id::text = i.attributes->>'deployment_target_id' AND i.status NOT IN ('revoked', 'retired')
 	  JOIN connector_delivery_receipts d ON d.tenant_id = i.tenant_id AND d.identity_id = i.id
 	  JOIN certificates n ON n.tenant_id = d.tenant_id AND n.fingerprint = d.fingerprint

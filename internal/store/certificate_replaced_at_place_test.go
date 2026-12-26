@@ -16,7 +16,8 @@ import (
 
 // The temporary certificate that a new web server needs before its first real one is history once
 // trstctl has installed a certificate of its own in the same file and no scan shows it any more.
-// A certificate that is gone and was replaced by nothing is not found.
+// A certificate that is gone and was replaced by nothing is not found, also when trstctl keeps the
+// file of the same name on another host.
 func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 	st := newStore(t)
 	ctx := t.Context()
@@ -27,8 +28,10 @@ func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 		second   = "0b0b0b0b-0000-4000-8000-0000000000b2"
 		targetID = "0b0b0b0b-0000-4000-8000-0000000000c1"
 		identity = "0b0b0b0b-0000-4000-8000-0000000000d1"
+		// Another host, where trstctl keeps the file twin.crt.
+		otherAgent, otherTarget, otherIdentity = "0b0b0b0b-0000-4000-8000-0000000000a2", "0b0b0b0b-0000-4000-8000-0000000000c2", "0b0b0b0b-0000-4000-8000-0000000000d2"
 	)
-	temporary, lost, issued := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)
+	temporary, lost, issued, twin := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64)
 	run := func(id, ago string) string {
 		return "INSERT INTO discovery_runs (id, tenant_id, source_id, status, executed_by_agent_id, created_at, completed_at, target_results) VALUES ('" +
 			id + "', '" + tenantA + "', '" + sourceID + "', 'succeeded', '" + agentID + "', now() - interval '" + ago + "', now() - interval '" + ago +
@@ -44,21 +47,23 @@ func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 				return err
 			}
 		}
-		for _, row := range []struct{ fingerprint, source, key string }{{temporary, "discovery:agent:filesystem", ""}, {lost, "discovery:agent:filesystem", ""}, {issued, "issued", "issue-1"}} {
+		for _, row := range []struct{ fingerprint, source, key string }{{temporary, "discovery:agent:filesystem", ""}, {lost, "discovery:agent:filesystem", ""}, {twin, "discovery:agent:filesystem", ""}, {issued, "issued", "issue-1"}} {
 			if _, err := tx.Exec(ctx, `INSERT INTO certificates (tenant_id, id, subject, sans, fingerprint, source, status, issuance_idempotency_key, not_before, not_after)
 				VALUES ($1, gen_random_uuid(), 'CN=site', ARRAY['site.example.test'], $2, $3, 'active', $4, now() - interval '1 hour', now() + interval '10 days')`,
 				tenantA, row.fingerprint, row.source, row.key); err != nil {
 				return err
 			}
 		}
-		for path, fingerprint := range map[string]string{"/etc/nginx/tls/site.crt": temporary, "/etc/nginx/tls/other.crt": lost} {
+		for path, fingerprint := range map[string]string{"/etc/nginx/tls/site.crt": temporary, "/etc/nginx/tls/other.crt": lost, "/etc/nginx/tls/twin.crt": twin} {
 			if _, err := tx.Exec(ctx, `INSERT INTO discovery_findings (id, tenant_id, run_id, source_id, kind, ref, provenance, fingerprint, metadata, discovered_at)
 				VALUES (gen_random_uuid(), $1, $2, $3, 'x509_certificate', $4, 'filesystem', $5, '{}', now())`, tenantA, first, sourceID, path, fingerprint); err != nil {
 				return err
 			}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO deployment_targets (id, tenant_id, name, type, config, revision_id, enabled, created_at, updated_at)
-			VALUES ($1, $2, 'nginx-site', 'nginx', '{"cert_path":"/etc/nginx/tls/site.crt"}', 'rev', true, now(), now())`, targetID, tenantA)
+			VALUES ($1, $5, 'nginx-site', 'nginx', jsonb_build_object('cert_path', '/etc/nginx/tls/site.crt', 'required_agent_id', $2::text), 'rev', true, now(), now()),
+			       ($3, $5, 'nginx-twin', 'nginx', jsonb_build_object('cert_path', '/etc/nginx/tls/twin.crt', 'required_agent_id', $4::text), 'rev', true, now(), now())`,
+			targetID, agentID, otherTarget, otherAgent, tenantA)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -67,16 +72,18 @@ func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertIdentity(ctx, store.Identity{ID: identity, TenantID: tenantA, OwnerID: owner.ID, Kind: store.KindX509Certificate, Name: "site.example.test",
-		Status: "deployed", Attributes: json.RawMessage(`{"deployment_target_id":"` + targetID + `"}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO connector_delivery_receipts (id, tenant_id, identity_id, destination, connector, target, fingerprint, status, idempotency_key, created_at, updated_at)
-			VALUES (gen_random_uuid(), $1, $2, 'connector.deploy', 'nginx', 'nginx-site', $3, 'verified', 'deliver-1', now(), now())`, tenantA, identity, issued)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	for id, target := range map[string]string{identity: targetID, otherIdentity: otherTarget} {
+		if err := st.UpsertIdentity(ctx, store.Identity{ID: id, TenantID: tenantA, OwnerID: owner.ID, Kind: store.KindX509Certificate, Name: "site.example.test",
+			Status: "deployed", Attributes: json.RawMessage(`{"deployment_target_id":"` + target + `"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO connector_delivery_receipts (id, tenant_id, identity_id, destination, connector, target, fingerprint, status, idempotency_key, created_at, updated_at)
+				VALUES (gen_random_uuid(), $1, $2::uuid, 'connector.deploy', 'nginx', 'nginx-site', $3, 'verified', 'deliver-' || $2::text, now(), now())`, tenantA, id, issued)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	var presence store.CertificatePresence
@@ -88,10 +95,10 @@ func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(presence.Replaced, []string{temporary}) || !slices.Equal(presence.NotFound, []string{lost}) {
-		t.Fatalf("replaced %v, not found %v; want the temporary certificate replaced and the other not found", presence.Replaced, presence.NotFound)
+	if !slices.Equal(presence.Replaced, []string{temporary}) || !slices.Equal(presence.NotFound, []string{lost, twin}) {
+		t.Fatalf("replaced %v, not found %v; want the temporary certificate replaced and the others not found", presence.Replaced, presence.NotFound)
 	}
-	for fingerprint, want := range map[string]string{temporary: "superseded", lost: store.CertificateNotFound, issued: "active"} {
+	for fingerprint, want := range map[string]string{temporary: "superseded", lost: store.CertificateNotFound, twin: store.CertificateNotFound, issued: "active"} {
 		got, err := st.GetCertificateByFingerprint(ctx, tenantA, fingerprint)
 		if err != nil || got.Status != want {
 			t.Errorf("certificate %s…: status %q (%v), want %q", fingerprint[:1], got.Status, err, want)
