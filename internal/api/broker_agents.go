@@ -352,13 +352,13 @@ func mayEndIdentities(principal authz.Principal, tenantID string) error {
 	return errStatus(http.StatusForbidden, "this decision revokes certificates of the agent, so it needs certs:revoke as well as access:write")
 }
 
-// brokerAgentMutation is the common start of a management command.
-func (a *API) brokerAgentMutation(w http.ResponseWriter, r *http.Request,
+// brokerAgentCommand is the common start of a management command: who asks, and about
+// which agent. The handler passes the result to mutate with the caller's key.
+func (a *API) brokerAgentCommand(r *http.Request, key string,
 	fn func(ctx context.Context, tenantID, key string, principal authz.Principal, agentID string) (any, error),
-) {
-	key := r.Header.Get("Idempotency-Key")
+) func(ctx context.Context, tenantID string) (int, any, error) {
 	agentID := strings.TrimSpace(r.PathValue("agent_id"))
-	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
+	return func(ctx context.Context, tenantID string) (int, any, error) {
 		if a.store == nil || a.orch == nil {
 			return 0, nil, ErrBrokerUnavailable
 		}
@@ -374,12 +374,13 @@ func (a *API) brokerAgentMutation(w http.ResponseWriter, r *http.Request,
 			return 0, nil, err
 		}
 		return http.StatusOK, out, nil
-	})
+	}
 }
 
 //trstctl:mutation
 func (a *API) registerBrokerAgent(w http.ResponseWriter, r *http.Request) {
-	a.brokerAgentMutation(w, r, func(ctx context.Context, tenantID, key string, principal authz.Principal, agentID string) (any, error) {
+	key := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, key, a.brokerAgentCommand(r, key, func(ctx context.Context, tenantID, key string, principal authz.Principal, agentID string) (any, error) {
 		var req brokerAgentRegistrationRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return nil, errWithStatus(http.StatusBadRequest, err)
@@ -434,12 +435,13 @@ func (a *API) registerBrokerAgent(w http.ResponseWriter, r *http.Request) {
 			return err
 		})
 		return out, err
-	})
+	}))
 }
 
 //trstctl:mutation
 func (a *API) releaseBrokerAgent(w http.ResponseWriter, r *http.Request) {
-	a.brokerAgentMutation(w, r, func(ctx context.Context, tenantID, key string, principal authz.Principal, agentID string) (any, error) {
+	key := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, key, a.brokerAgentCommand(r, key, func(ctx context.Context, tenantID, key string, principal authz.Principal, agentID string) (any, error) {
 		var req brokerAgentEndRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return nil, errWithStatus(http.StatusBadRequest, err)
@@ -485,12 +487,13 @@ func (a *API) releaseBrokerAgent(w http.ResponseWriter, r *http.Request) {
 			return err
 		})
 		return out, err
-	})
+	}))
 }
 
 //trstctl:mutation
 func (a *API) withdrawBrokerAgent(w http.ResponseWriter, r *http.Request) {
-	a.brokerAgentMutation(w, r, func(ctx context.Context, tenantID, key string, principal authz.Principal, agentID string) (any, error) {
+	key := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, key, a.brokerAgentCommand(r, key, func(ctx context.Context, tenantID, key string, principal authz.Principal, agentID string) (any, error) {
 		var req brokerAgentEndRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return nil, errWithStatus(http.StatusBadRequest, err)
@@ -576,7 +579,7 @@ func (a *API) withdrawBrokerAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return out, nil
-	})
+	}))
 }
 
 const brokerAgentWithdrawalGuidance = "requested_agent_ids are the agents that the searched sign-ins asked for, and the agents those asked for in turn. trstctl does not know which sign-in an agent uses unless its registration names it in principals; add the sign-in as requester to search for it. To withdraw them in the same step, send them as also_agent_ids."
