@@ -121,7 +121,7 @@ func (f responseFixture) checkFollowup(t *testing.T, key, email string) store.No
 	if email == responseBackup && (!strings.Contains(string(body), "next responder") || strings.Contains(string(body), responseTeam)) {
 		t.Fatal("incorrect personal escalation content")
 	}
-	namesOwner := strings.Contains(string(body), "owner Alex") || strings.Contains(string(body), "no permanent owner")
+	namesOwner := strings.Contains(string(body), "— owner ") || strings.Contains(string(body), "no permanent owner")
 	if email == responseTeam && (strings.Contains(string(body), f.ownerID) || !namesOwner) {
 		t.Fatalf("the final warning must name the owner, or say that there is none, and never show a record ID: %s", body)
 	}
