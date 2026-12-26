@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4258 annotated sites across 36 rules. Each row is
+4260 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2167,7 +2167,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:192` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (526 sites)
+### G204 — CWE-78 OS command injection (525 sites)
 
 | Location | Reason |
 |---|---|
@@ -2625,7 +2625,6 @@ not this file.
 | `internal/server/secret_static_rotation_unix_container_test.go:56` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_static_rotation_unix_container_test.go:61` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_static_rotation_unix_container_test.go:81` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/secret_static_rotation_unix_container_test.go:91` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_static_rotation_unix_container_test.go:428` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_static_rotation_unix_container_test.go:454` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_sync_signed_targets_served_test.go:135` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -4238,6 +4237,12 @@ not this file.
 | `internal/server/local_signin_served_test.go:611` | i-1 is in range inside the i > 0 guard |
 | `tools/dodcensus/managed_key_closure.go:748` | fixed-shape data inside a developer tool (CWE-118) |
 
+### G701 — CWE-? (unmapped rule) (1 sites)
+
+| Location | Reason |
+|---|---|
+| `internal/server/pam_discovery_mssql_lab_test.go:36` | fixed statements that set this lab up (CWE-89) |
+
 ### G702 — CWE-78 OS command injection (taint) (65 sites)
 
 | Location | Reason |
@@ -4529,7 +4534,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/sites_dump_test.go:30` | test-only maintenance dump to an operator-chosen path (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G704 — CWE-918 Server-side request forgery (taint) (79 sites)
+### G704 — CWE-918 Server-side request forgery (taint) (81 sites)
 
 | Location | Reason |
 |---|---|
@@ -4583,6 +4588,8 @@ not this file.
 | `internal/server/audit_feed_lab_p5_test.go:61` | the runner's own lab search engine (CWE-918) |
 | `internal/server/audit_feed_outbox.go:138` | the tenant's saved audit feed, through the egress-guarded client (CWE-918) |
 | `internal/server/auth.go:499` | the operator's configured https token endpoint (CWE-918) |
+| `internal/server/c0312_history_read_load_served_test.go:102` | fixed routes of the test's own server (CWE-918) |
+| `internal/server/c0312_history_read_load_served_test.go:108` | fixed routes of the test's own server (CWE-918) |
 | `internal/server/cmdb_certificate_export.go:255` | the operator's configured CMDB instance, through the egress-guarded client (CWE-918) |
 | `internal/server/cmdb_certificate_export.go:277` | the operator's configured CMDB instance, through the egress-guarded client (CWE-918) |
 | `internal/server/ct_inclusion.go:242` | the reviewed CT log URL, through the egress-guarded client (CWE-918) |

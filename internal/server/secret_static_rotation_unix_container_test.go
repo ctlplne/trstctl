@@ -88,7 +88,7 @@ func startLabSSHAccounts(t *testing.T, adminPublic []byte) labSSHAccounts {
 
 // shell runs a fixed shell line in the lab host with stdin.
 func (lab labSSHAccounts) shell(line string, stdin []byte) (string, error) {
-	cmd := exec.Command("docker", "exec", "-i", lab.id, "sh", "-c", line) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	cmd := exec.Command("docker", "exec", "-i", lab.id, "sh", "-c", line) // #nosec G204,G702 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	cmd.Stdin = strings.NewReader(string(stdin))
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err

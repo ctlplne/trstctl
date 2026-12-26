@@ -33,7 +33,7 @@ func TestServedPrivilegedAccountDiscoverySQLServerA260(t *testing.T) {
 	ctx := context.Background()
 	run := func(statement string) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, statement); err != nil {
+		if _, err := admin.ExecContext(ctx, statement); err != nil { // #nosec G701 -- fixed statements that set this lab up (CWE-89)
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
