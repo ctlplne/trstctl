@@ -12,8 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/heldkey"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/servedstatus"
@@ -50,8 +53,8 @@ const (
 type issuerMoveChoice struct {
 	Key  string `json:"key"`
 	Skip bool   `json:"skip,omitempty"`
-	// Confirmed is a person's word that the host of a found site serves it. trstctl has only the
-	// report of that host's agent, and a certificate is public: a host could claim any site.
+	// Confirmed is a person's word that the host of a found site serves it, needed where the
+	// host cannot prove the key: a certificate is public, so a host could claim any site.
 	Confirmed     bool   `json:"confirmed,omitempty"`
 	OwnerID       string `json:"owner_id,omitempty"`
 	Connector     string `json:"connector,omitempty"`
@@ -209,10 +212,10 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 		out.ReplaceIdentityID, out.TargetID = site.IdentityID, site.TargetID
 		return out, needs, nil
 	}
-	if !choice.Confirmed {
+	service := firstNonEmpty(choice.Connector, req.Connector)
+	if proof, _ := issuerSiteProof(site, service); proof != issuerProofHost && !choice.Confirmed {
 		needs = append(needs, "confirmation")
 	}
-	service := firstNonEmpty(choice.Connector, req.Connector)
 	certPath := firstNonEmpty(choice.CertPath, site.CertPath)
 	keyPath := firstNonEmpty(choice.KeyPath, site.KeyPath)
 	if !hostFileConnector(service) {
@@ -221,8 +224,13 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 	if keyPath == "" {
 		needs = append(needs, "key_path")
 	}
-	config := map[string]string{"executor": "agent", "required_agent_id": site.AgentID, "required_agent_role": "host",
+	config := map[string]any{"executor": "agent", "required_agent_id": site.AgentID, "required_agent_role": "host",
 		"profile": firstNonEmpty(choice.HostProfile, req.HostProfile, "default"), "cert_path": certPath, "key_path": keyPath}
+	// A host that can prove the key is asked to, also when a person confirmed the site.
+	if site.hostProves && relay.CanProveHeldKey(service) {
+		config[heldkey.ConfigDemand] = transport.HeldKeyDemand{CertificateSHA256: site.Fingerprint, SPKISHA256: site.spki,
+			Issuer: site.issuerName, IssuerSignatureRequired: !choice.Confirmed}
+	}
 	if address := choice.VerifyAddress; address != "" {
 		config["verify_address"], config["verify_server_name"] = address, site.Name
 	}
@@ -261,6 +269,9 @@ func (a *API) planIssuerMove(r *http.Request, tenantID string, req issuerMoveReq
 	names := map[string]bool{}
 	for i, found := range list.Items {
 		item := issuerMovePlanSite{issuerSite: found}
+		if found.Kind == issuerSiteFound {
+			item.Proof, item.ProofNote = issuerSiteProof(found, firstNonEmpty(choices[found.Key].Connector, req.Connector))
+		}
 		kept := store.IssuerMoveSite{Ordinal: i, Key: found.Key, Name: found.Name, Place: issuerSitePlace(found), CurrentKey: found.CurrentKey}
 		choice := choices[found.Key]
 		switch {
@@ -366,15 +377,22 @@ func (a *API) previewIssuerMove(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, preview)
 }
 
-func (a *API) withIssuerMoveLock(ctx context.Context, tenantID string, fn func() (int, any, error)) (int, any, error) {
-	var status int
-	var response any
-	err := a.store.WithIssuerMoveLock(ctx, tenantID, func() error {
-		var err error
-		status, response, err = fn()
-		return err
+// withIssuerMoveSite runs fn on one site as it now stands, under the organization's move
+// lock. A move takes the lock for one site at a time: there are few lock connections, and
+// a run of a hundred sites must not keep one of them from everything else that locks.
+func (a *API) withIssuerMoveSite(ctx context.Context, tenantID, moveID string, ordinal int, fn func(store.IssuerMoveSite) error) error {
+	return a.store.WithIssuerMoveLock(ctx, tenantID, func() error {
+		move, err := a.store.GetIssuerMove(ctx, tenantID, moveID)
+		if err != nil {
+			return err
+		}
+		for _, site := range move.Sites {
+			if site.Ordinal == ordinal {
+				return fn(site)
+			}
+		}
+		return nil
 	})
-	return status, response, err
 }
 
 //trstctl:mutation
@@ -393,22 +411,20 @@ func (a *API) startIssuerMove(w http.ResponseWriter, r *http.Request) {
 		if req.PreviewDigest == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "preview_digest is required: preview the move, review it, then start that digest")
 		}
-		return a.withIssuerMoveLock(ctx, tenantID, func() (int, any, error) {
-			principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-			id := orchestrator.IssuerMoveID(tenantID, principal.Subject, req.PreviewDigest)
-			move, err := a.store.GetIssuerMove(ctx, tenantID, id)
-			if errors.Is(err, store.ErrIssuerMoveNotFound) {
-				move, err = a.recordIssuerMove(r.WithContext(ctx), tenantID, id, principal.Subject, req)
-			}
-			if err != nil {
-				return 0, nil, err
-			}
-			if err := a.advanceIssuerMove(ctx, tenantID, move, nil); err != nil {
-				return 0, nil, err
-			}
-			view, err := a.issuerMoveDetail(ctx, tenantID, id)
-			return http.StatusCreated, view, err
-		})
+		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+		id := orchestrator.IssuerMoveID(tenantID, principal.Subject, req.PreviewDigest)
+		move, err := a.store.GetIssuerMove(ctx, tenantID, id)
+		if errors.Is(err, store.ErrIssuerMoveNotFound) {
+			move, err = a.recordIssuerMove(r.WithContext(ctx), tenantID, id, principal.Subject, req)
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.advanceIssuerMove(ctx, tenantID, move, nil); err != nil {
+			return 0, nil, err
+		}
+		view, err := a.issuerMoveDetail(ctx, tenantID, id)
+		return http.StatusCreated, view, err
 	})
 }
 
@@ -423,34 +439,52 @@ func (a *API) recordIssuerMove(r *http.Request, tenantID, id, subject string, re
 	if preview.Movable == 0 {
 		return store.IssuerMove{}, errStatus(http.StatusBadRequest, "no site can be moved; read the reason on each site in the preview")
 	}
-	if err := a.orch.RecordIssuerMoveStarted(r.Context(), tenantID, projections.IssuerMoveStarted{MoveID: id,
-		Authority: preview.Authority, IssuerName: preview.IssuerName, CreatedBy: subject, Sites: sites}); err != nil {
-		return store.IssuerMove{}, err
-	}
-	return a.store.GetIssuerMove(r.Context(), tenantID, id)
+	// The review of every site above took no lock. Only the record itself does, and a
+	// parallel start that got there first has recorded the same move.
+	var move store.IssuerMove
+	err = a.store.WithIssuerMoveLock(r.Context(), tenantID, func() error {
+		move, err = a.store.GetIssuerMove(r.Context(), tenantID, id)
+		if !errors.Is(err, store.ErrIssuerMoveNotFound) {
+			return err
+		}
+		if err := a.orch.RecordIssuerMoveStarted(r.Context(), tenantID, projections.IssuerMoveStarted{MoveID: id,
+			Authority: preview.Authority, IssuerName: preview.IssuerName, CreatedBy: subject, Sites: sites}); err != nil {
+			return err
+		}
+		move, err = a.store.GetIssuerMove(r.Context(), tenantID, id)
+		return err
+	})
+	return move, err
 }
 
 // advanceIssuerMove runs every selected site that has something left to do. A refusal
 // stays with its site; only a failure of the service stops the move.
 func (a *API) advanceIssuerMove(ctx context.Context, tenantID string, move store.IssuerMove, only []int) error {
-	for _, site := range move.Sites {
-		if len(site.Request) == 0 || (only != nil && !slices.Contains(only, site.Ordinal)) {
+	for _, listed := range move.Sites {
+		if len(listed.Request) == 0 || (only != nil && !slices.Contains(only, listed.Ordinal)) {
 			continue
 		}
-		progress, err := a.issuerSiteProgress(ctx, tenantID, site)
-		if err != nil {
+		if err := a.withIssuerMoveSite(ctx, tenantID, move.ID, listed.Ordinal, func(site store.IssuerMoveSite) error {
+			return a.advanceIssuerSite(ctx, tenantID, move.ID, site)
+		}); err != nil {
 			return err
 		}
-		switch {
-		case progress.retry != nil:
-			if err := a.orch.RetryHostDelivery(ctx, tenantID, progress.retryReceipt, *progress.retry); err != nil && !errors.Is(err, store.ErrHostRetryChanged) {
-				return err
-			}
-		case progress.unbound:
-			if err := a.bindIssuerSite(ctx, tenantID, move.ID, site); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+func (a *API) advanceIssuerSite(ctx context.Context, tenantID, moveID string, site store.IssuerMoveSite) error {
+	progress, err := a.issuerSiteProgress(ctx, tenantID, site)
+	if err != nil {
+		return err
+	}
+	switch {
+	case progress.retry != nil:
+		if err := a.orch.RetryHostDelivery(ctx, tenantID, progress.retryReceipt, *progress.retry); err != nil && !errors.Is(err, store.ErrHostRetryChanged) {
+			return err
 		}
+	case progress.unbound:
+		return a.bindIssuerSite(ctx, tenantID, moveID, site)
 	}
 	return nil
 }
@@ -629,23 +663,21 @@ func (a *API) continueIssuerMove(w http.ResponseWriter, r *http.Request) {
 		if err := decodeOptionalJSON(r, &req); err != nil {
 			return 0, nil, err
 		}
-		return a.withIssuerMoveLock(ctx, tenantID, func() (int, any, error) {
-			move, err := a.store.GetIssuerMove(ctx, tenantID, id)
-			if errors.Is(err, store.ErrIssuerMoveNotFound) {
-				return 0, nil, errStatus(http.StatusNotFound, "move not found")
-			} else if err != nil {
-				return 0, nil, err
-			}
-			// An approval names who asked, so only that person can carry the request on.
-			if principal, _ := ctx.Value(principalCtxKey).(authz.Principal); principal.Subject != move.CreatedBy {
-				return 0, nil, errStatus(http.StatusForbidden, "only "+move.CreatedBy+", who reviewed this move, can continue it")
-			}
-			if err := a.advanceIssuerMove(ctx, tenantID, move, req.Sites); err != nil {
-				return 0, nil, err
-			}
-			view, err := a.issuerMoveDetail(ctx, tenantID, id)
-			return http.StatusOK, view, err
-		})
+		move, err := a.store.GetIssuerMove(ctx, tenantID, id)
+		if errors.Is(err, store.ErrIssuerMoveNotFound) {
+			return 0, nil, errStatus(http.StatusNotFound, "move not found")
+		} else if err != nil {
+			return 0, nil, err
+		}
+		// An approval names who asked, so only that person can carry the request on.
+		if principal, _ := ctx.Value(principalCtxKey).(authz.Principal); principal.Subject != move.CreatedBy {
+			return 0, nil, errStatus(http.StatusForbidden, "only "+move.CreatedBy+", who reviewed this move, can continue it")
+		}
+		if err := a.advanceIssuerMove(ctx, tenantID, move, req.Sites); err != nil {
+			return 0, nil, err
+		}
+		view, err := a.issuerMoveDetail(ctx, tenantID, id)
+		return http.StatusOK, view, err
 	})
 }
 
@@ -660,9 +692,7 @@ func (a *API) rollbackIssuerMove(w http.ResponseWriter, r *http.Request) {
 		if req.Reason = strings.TrimSpace(req.Reason); req.Reason == "" || len(req.Reason) > 200 {
 			return 0, nil, errStatus(http.StatusBadRequest, "reason is required (at most 200 characters)")
 		}
-		return a.withIssuerMoveLock(ctx, tenantID, func() (int, any, error) {
-			return a.undoIssuerMove(ctx, tenantID, id, key, req)
-		})
+		return a.undoIssuerMove(ctx, tenantID, id, key, req)
 	})
 }
 
@@ -676,26 +706,28 @@ func (a *API) undoIssuerMove(ctx context.Context, tenantID, id, key string, req 
 	}
 	refused := map[int]string{}
 	queued := 0
-	for _, site := range move.Sites {
-		if req.Sites != nil && !slices.Contains(req.Sites, site.Ordinal) {
+	for _, listed := range move.Sites {
+		if req.Sites != nil && !slices.Contains(req.Sites, listed.Ordinal) {
 			continue
 		}
-		progress, err := a.issuerSiteProgress(ctx, tenantID, site)
-		if err != nil {
-			return 0, nil, err
-		}
-		if !progress.canRollback {
-			continue
-		}
-		_, _, err = a.queueTargetRollback(ctx, tenantID, site.TargetID,
-			connectorTargetActionRequest{IdentityID: site.IdentityID, Reason: req.Reason}, key+":"+strconv.Itoa(site.Ordinal))
-		var refusal *apiError
-		switch {
-		case err == nil:
-			queued++
-		case errors.As(err, &refusal) && refusal.status < http.StatusInternalServerError:
-			refused[site.Ordinal] = refusal.detail
-		default:
+		if err := a.withIssuerMoveSite(ctx, tenantID, id, listed.Ordinal, func(site store.IssuerMoveSite) error {
+			progress, err := a.issuerSiteProgress(ctx, tenantID, site)
+			if err != nil || !progress.canRollback {
+				return err
+			}
+			_, _, err = a.queueTargetRollback(ctx, tenantID, site.TargetID,
+				connectorTargetActionRequest{IdentityID: site.IdentityID, Reason: req.Reason}, key+":"+strconv.Itoa(site.Ordinal))
+			var refusal *apiError
+			switch {
+			case err == nil:
+				queued++
+			case errors.As(err, &refusal) && refusal.status < http.StatusInternalServerError:
+				refused[site.Ordinal] = refusal.detail
+			default:
+				return err
+			}
+			return nil
+		}); err != nil {
 			return 0, nil, err
 		}
 	}

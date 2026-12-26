@@ -2223,6 +2223,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		s.firstRun = newFirstRunner(d)
 		defaults = append(defaults, api.WithSetupStatus(s.firstRun.Status))
 	}
+	defaults = append(defaults, api.WithPlatformCACertificate(func() []byte { return s.caCertDER }))
 	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID), api.WithDefaultProfileName(d.DefaultProfile), api.WithRevocationNotices(d.RevocationNotices))
 	defaults = append(defaults, api.WithTenantAdmission(func(ctx context.Context, allowUnassignedNames bool) error {
 		return admitSecondTenant(ctx, d.Store, d.TenantDNSNamespaces, allowUnassignedNames)
@@ -3302,6 +3303,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		// through the SAME issuance dispatcher the control plane's own mints go
 		// through, so the profile gate, the CA and the certificate record cannot
 		// diverge for agent-originated requests.
+		platformCADER:         s.caCertDER,
 		signSubjectCSR:        s.signAgentSubjectCSR,
 		recoverJobCertificate: s.recoverAgentJobCertificate,
 		completeHostRenewal:   s.completeHostRenewal,

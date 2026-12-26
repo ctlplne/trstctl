@@ -380,6 +380,21 @@ func (r relayChannel) SignJobCSRWithKeyAttestation(ctx context.Context, jobID in
 
 var _ relay.AttestedCSRSigner = relayChannel{}
 
+// SignJobCSRWithHeldKeyProof sends a CSR with this host's proof that it holds the key of
+// the certificate it reported.
+func (r relayChannel) SignJobCSRWithHeldKeyProof(ctx context.Context, jobID int64, attempt int, csrDER, keyAttestation []byte, proof transport.HeldKeyProof) ([]byte, []byte, string, error) {
+	resp, err := r.c.SignJobCSR(ctx, &transport.SignJobCSRRequest{
+		JobID: jobID, Attempt: attempt, CSRDER: csrDER, KeyAttestation: keyAttestation, HeldKeyProof: &proof,
+	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
+	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
+}
+
+var _ relay.HeldKeyCSRSigner = relayChannel{}
+
 // RecoverJobCertificate asks for the certificate the control plane already
 // signed for a job whose appliance installed it and kept no request to sign
 // again, naming the installed certificate (PANOS-O1).

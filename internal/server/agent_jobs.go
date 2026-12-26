@@ -1403,6 +1403,7 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	if err != nil {
 		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record failed agent job outcome")
 	}
+	a.reportHeldKeyFailure(ctx, info, claim, req.JobID, detail)
 	permanent, terminalReason := a.failedJobDisposition(ctx, info, claim, req, migrationHandled, detail)
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
 		return nil, status.Error(codes.Unavailable, "signed job receipt could not be stored; retry the same report")
@@ -2187,7 +2188,8 @@ func (a *agentService) recordAgentJobEvent(ctx context.Context, tenantID, eventT
 	if err != nil {
 		return
 	}
-	if (eventType == "agent.jobs.role_refused" || eventType == "agent.job.receipt.rejected") && a.store != nil {
+	// A host that was refused may ask again as fast as it likes; its refusals are bounded too.
+	if (eventType == "agent.jobs.role_refused" || eventType == "agent.job.receipt.rejected" || eventType == "agent.jobs.key_proof_refused") && a.store != nil {
 		info, peerErr := peerInfo(ctx)
 		if peerErr == nil {
 			// A malformed receipt can carry a large attacker-chosen outcome. Keep

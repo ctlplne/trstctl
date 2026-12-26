@@ -36,6 +36,7 @@ import (
 	"sort"
 	"strings"
 
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
@@ -78,6 +79,9 @@ type DeployIntent struct {
 	// names from the job payload it queued when the CSR arrives and refuses
 	// anything outside that set, so an agent that edited these before building
 	// its CSR would get a refusal rather than a wider certificate.
+	// HeldKey asks this host to prove that it holds the key of the certificate it
+	// reported before the control plane signs a new one.
+	HeldKey *transport.HeldKeyDemand `json:"held_key,omitempty"`
 	// SubjectKeyAlgorithm is the reviewed key choice retained in this job.
 	// Empty preserves legacy ECDSA-P256 jobs. Explicit choices never fall back.
 	SubjectKeyAlgorithm string `json:"subject_key_algorithm,omitempty"`

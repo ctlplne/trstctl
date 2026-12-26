@@ -47,6 +47,8 @@ type DiscoveryFindingFilter struct {
 	// such as the roots of a host's trust store.
 	State       string
 	ExcludeKind string
+	// Ref selects the findings at one place, such as one file.
+	Ref string
 }
 
 // MaxDiscoveryFindingTallyGroups bounds one count: the dashboards count one
@@ -104,6 +106,10 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 	}
 	if f.KeyVerdict {
 		b.WriteString(" AND (COALESCE(f.metadata->>'distrust_entry', '') <> '' OR f.metadata->>'key_strength' = 'weak')")
+	}
+	if f.Ref != "" {
+		args = append(args, f.Ref)
+		fmt.Fprintf(&b, " AND f.ref = $%d", len(args))
 	}
 	if f.ExcludeKind != "" {
 		args = append(args, f.ExcludeKind)

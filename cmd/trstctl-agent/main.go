@@ -1980,6 +1980,8 @@ func executorCensus(o agentOptions, relayCAStatus func() *transport.RelayCABundl
 			report.RelayEgress = &transport.RelayEgressReport{Allow: egress.Entries()}
 		}
 	}
+	// Not a job kind: the ability that goes with a host renewal's signing request.
+	report.Kinds = append(report.Kinds, transport.ExecutorKind{Kind: transport.ExecutorKindHeldKeyProof})
 	for _, kind := range relay.ShippedJobKinds() {
 		missing := []string{}
 		for _, flag := range kind.Flags {

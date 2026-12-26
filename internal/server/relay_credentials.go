@@ -731,6 +731,9 @@ type RelayDeployIntent struct {
 	// control plane re-reads them from this payload when the CSR comes back up
 	// and refuses any name outside the set. An agent may generate whatever key
 	// it likes; it may not choose what that key gets to be called.
+	// HeldKey is what the host has to prove about the certificate it reported
+	// before SignJobCSR signs a new one for it (internal/heldkey).
+	HeldKey *transport.HeldKeyDemand `json:"held_key,omitempty"`
 	// SubjectKeyAlgorithm pins the reviewed subject choice, independently of
 	// allowed profile algorithms. The signer refuses a different algorithm.
 	SubjectKeyAlgorithm string `json:"subject_key_algorithm,omitempty"`

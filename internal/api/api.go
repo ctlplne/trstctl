@@ -125,6 +125,7 @@ type API struct {
 	retirementChecklist    RetirementChecklistSource
 	auth                   *AuthConfig
 	providerPlaneAvailable bool
+	platformCA             func() []byte
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *localSignIn
 
@@ -368,6 +369,7 @@ type config struct {
 	retirementChecklist    RetirementChecklistSource
 	auth                   *AuthConfig
 	providerPlaneAvailable bool
+	platformCA             func() []byte
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *LocalSignInConfig
 
@@ -540,6 +542,12 @@ func WithAuth(cfg AuthConfig) Option {
 // dark namespace and turning a known edition state into avoidable 404 traffic.
 func WithProviderPlaneAvailable(available bool) Option {
 	return func(c *config) { c.providerPlaneAvailable = available }
+}
+
+// WithPlatformCACertificate gives the certificate of the built-in issuing CA, one of the
+// authorities a certificate is checked against before a host may replace it.
+func WithPlatformCACertificate(certDER func() []byte) Option {
+	return func(c *config) { c.platformCA = certDER }
 }
 
 // WithManagedOfferingProviderTenantID binds core managed-tenant registration
@@ -894,6 +902,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.ctLogLoopbackHTTPForTests = cfg.ctLogLoopbackHTTPForTests
 	a.allowTestLoopbackTenantEgress = cfg.allowTestLoopbackTenantEgress
 	a.managedOfferingProviderTenantID = cfg.managedOfferingProviderTenantID
+	a.platformCA = cfg.platformCA
 	a.defaultProfileName = cfg.defaultProfileName
 	a.revocationNotices = cfg.revocationNotices
 	a.admitTenant = cfg.admitTenant

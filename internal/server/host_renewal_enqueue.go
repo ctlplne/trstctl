@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/heldkey"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -216,6 +217,12 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 		IssuingAuthoritySource:    selection.Source,
 		IssuingAuthorityID:        selection.ID,
 		Issuance:                  issuance,
+	}
+
+	if requiredAgentRole == mtls.AgentRoleHost {
+		if intent.HeldKey, err = heldkey.ForTarget(ctx, d.store, tenantID, target, requiredAgentID, dnsNames); err != nil {
+			return err
+		}
 	}
 
 	if reviewed, ok := ctx.Value(selectedRenewalTargetKey{}).(store.CertificateRenewalSelection); ok {

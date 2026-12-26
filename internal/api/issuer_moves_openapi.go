@@ -53,14 +53,17 @@ func issuerMoveSchemas() map[string]*Schema {
 		return map[string]*Schema{"key": str(), "kind": {Type: "string", Enum: []string{issuerSiteManaged, issuerSiteFound, issuerSiteCannotMove}},
 			"name": str(), "certificate_id": str(), "fingerprint": str(), "owner_id": str(), "identity_id": str(), "target_id": str(),
 			"target_name": str(), "connector": str(), "agent_id": str(), "agent_name": str(), "cert_path": str(), "key_path": str(),
-			"address": str(), "current_key": str(), "reason": str()}
+			"address": str(), "current_key": str(), "reason": str(),
+			"proof": {Type: "string", Enum: []string{issuerProofHost, issuerProofPerson},
+				Description: "For a site that a file scan found: host when the host proves that it holds the key before it gets a certificate, person when somebody has to confirm the site."},
+			"proof_note": str()}
 	}
 	siteRequired := []string{"key", "kind", "name", "certificate_id", "fingerprint"}
 	planProps := siteProps()
 	planProps["movable"], planProps["needs"], planProps["new_key"] = boolean(), list(str()), str()
 	planProps["key_type_changes"], planProps["preview"] = boolean(), ref("EndpointBindingPreview")
 	choice := object(map[string]*Schema{"key": str(), "skip": boolean(),
-		"confirmed": {Type: "boolean", Description: "A person knows that this host serves the site. A site that only a file scan found is moved only with it, because the scan is the word of that host's own agent."},
+		"confirmed": {Type: "boolean", Description: "A person knows that this host serves the site. A found site whose proof is person is moved only with it, because the scan is the word of that host's own agent."},
 		"owner_id":  str(), "connector": str(), "host_profile": str(),
 		"cert_path": str(), "key_path": str(), "verify_address": str()}, "key")
 	site := object(map[string]*Schema{"ordinal": integer(), "key": str(), "name": str(), "place": str(),

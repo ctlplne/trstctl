@@ -26,7 +26,12 @@ const sites: IssuerSiteList = {
   total: 3,
   items: [
     site("identity:1", "managed", "pay.example.test", { target_name: "pay nginx" }),
-    site("file:a:/srv/hr.crt", "found", "hr.example.test", { agent_name: "web-1", cert_path: "/srv/hr.crt" }),
+    site("file:a:/srv/hr.crt", "found", "hr.example.test", {
+      agent_name: "web-1",
+      cert_path: "/srv/hr.crt",
+      proof: "person",
+      proof_note: "Reported by web-1, whose agent cannot prove the key.",
+    }),
     site("certificate:3", "cannot_move", "lb.example.test", { reason: "Seen only over the network." }),
   ],
 };
@@ -113,7 +118,7 @@ it("takes a person from a distrusted authority through one review and one confir
   expect(screen.getByRole("checkbox", { name: "Move pay.example.test" })).toBeChecked();
   const found = screen.getByRole("checkbox", { name: "Move hr.example.test" });
   expect(found).not.toBeChecked();
-  expect(screen.getByText(/Agent web-1 reported this file/)).toBeInTheDocument();
+  expect(screen.getByText("Reported by web-1, whose agent cannot prove the key.")).toBeInTheDocument();
   expect(screen.queryByLabelText(/Private key file for hr\.example\.test/)).not.toBeInTheDocument();
   fireEvent.click(found);
   fireEvent.click(screen.getByRole("button", { name: "Review the move" }));
@@ -131,13 +136,31 @@ it("takes a person from a distrusted authority through one review and one confir
     to_issuer: { source: "private", id: "ca-new" },
     connector: "nginx",
     preview_digest: "sha256:reviewed",
-    sites: [{ key: "file:a:/srv/hr.crt", confirmed: true, key_path: "/srv/hr.key" }],
+    sites: [{ key: "file:a:/srv/hr.crt", confirmed: true, skip: false, key_path: "/srv/hr.key" }],
   });
   expect(review).toHaveBeenCalledTimes(2);
 
   expect(await screen.findByText("Waiting for approval")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Continue the move" }));
   await waitFor(() => expect(proceed).toHaveBeenCalledWith("move-1", { sites: undefined }, expect.any(String)));
+});
+
+it("chooses a found site whose host proves the key, and lets a person leave it out", async () => {
+  const proven = site("file:a:/srv/wiki.crt", "found", "wiki.example.test", {
+    agent_name: "web-1",
+    cert_path: "/srv/wiki.crt",
+    proof: "host",
+    proof_note: "Reported by web-1; the host proves the key before it gets a certificate.",
+  });
+  vi.spyOn(issuerMovesApi, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(issuerMovesApi, "sites").mockResolvedValue({ ...sites, total: 1, items: [proven] });
+
+  open("/move-certificates?distrust_entry=Old+CA");
+  const box = await screen.findByRole("checkbox", { name: "Move wiki.example.test" });
+  expect(box).toBeChecked();
+  expect(screen.getByText(/the host proves the key before it gets a certificate/)).toBeInTheDocument();
+  fireEvent.click(box);
+  expect(box).not.toBeChecked();
 });
 
 it("shows the progress of a kept move after a reload and rolls a site back with a reason", async () => {

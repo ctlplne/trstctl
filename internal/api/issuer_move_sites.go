@@ -12,9 +12,11 @@ import (
 	"sort"
 	"strings"
 
+	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/heldkey"
 	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -58,6 +60,16 @@ type issuerSite struct {
 	Address       string `json:"address,omitempty"`
 	CurrentKey    string `json:"current_key,omitempty"`
 	Reason        string `json:"reason,omitempty"`
+	// Proof says, for a found site, whose word makes it a site: the host's own proof of the
+	// key, or a person's confirmation. ProofNote says it in a sentence.
+	Proof     string `json:"proof,omitempty"`
+	ProofNote string `json:"proof_note,omitempty"`
+
+	// What the scan and the inventory know for the proof; none of it is shown.
+	hostProves  bool
+	issuerKnown bool
+	issuerName  string
+	spki        string
 }
 
 type issuerSiteList struct {
@@ -361,7 +373,7 @@ func (s *issuerScan) sightings(ctx context.Context, fingerprints []string) (map[
 			return nil
 		}
 		site := issuerSite{Key: "file:" + agent.ID + ":" + row.Ref, Kind: issuerSiteFound, AgentID: agent.ID,
-			AgentName: agent.Name, CertPath: row.Ref}
+			AgentName: agent.Name, CertPath: row.Ref, hostProves: heldkey.AgentProves(agent), spki: meta.SPKI}
 		if !slices.Contains(agent.Roles, "host") {
 			site.Kind, site.Reason = issuerSiteCannotMove, "Agent "+agent.Name+" cannot install certificates. Start it with the host role, then list the sites again."
 		}
@@ -445,6 +457,7 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 	if err != nil {
 		return out, err
 	}
+	known := map[string]bool{}
 	for _, fingerprint := range fingerprints {
 		cert, seen := certs[fingerprint], places[fingerprint]
 		if seen.authority {
@@ -471,8 +484,20 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 			if cert.OwnerID != nil {
 				site.OwnerID = *cert.OwnerID
 			}
+			site.issuerName = cert.Issuer
+			if _, read := known[cert.Issuer]; !read {
+				authorities, err := heldkey.Authorities(ctx, a.store, tenantID, cert.Issuer, a.platformCADER())
+				if err != nil {
+					return out, err
+				}
+				known[cert.Issuer] = len(authorities) > 0
+			}
+			site.issuerKnown = known[cert.Issuer]
 			if site.Name == "" {
 				site.Kind, site.Reason = issuerSiteCannotMove, "The certificate names no DNS name, so a replacement cannot be requested for it. Set up the replacement on the Destinations page."
+			}
+			if site.Kind == issuerSiteFound {
+				site.Proof, site.ProofNote = issuerSiteProof(site, "")
 			}
 			out.Items = append(out.Items, site)
 		}
@@ -492,6 +517,33 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 		out.Items = append(out.Items, site)
 	}
 	return firstIssuerSites(out), nil
+}
+
+const (
+	issuerProofHost   = "host"
+	issuerProofPerson = "person"
+)
+
+// issuerSiteProof says whether the host of a found site proves the key itself or a person
+// has to confirm the site. connectorName is empty while no connector is chosen yet.
+func issuerSiteProof(site issuerSite, connectorName string) (string, string) {
+	reported := "Reported by " + site.AgentName
+	switch {
+	case !site.hostProves:
+		return issuerProofPerson, reported + ", whose agent cannot prove the key. Upgrade that agent, or confirm that this host serves the site."
+	case connectorName != "" && !relay.CanProveHeldKey(connectorName):
+		return issuerProofPerson, reported + ". The host cannot prove a key for this service. Confirm that this host serves the site."
+	case !site.issuerKnown:
+		return issuerProofPerson, reported + "; the host proves the key, but trstctl has no certificate of the issuing authority to check that this certificate is genuine. Import that authority certificate, or confirm that this host serves the site."
+	}
+	return issuerProofHost, reported + "; the host proves the key before it gets a certificate."
+}
+
+func (a *API) platformCADER() []byte {
+	if a.platformCA == nil {
+		return nil
+	}
+	return a.platformCA()
 }
 
 // firstIssuerSites keeps as many sites as one move holds. Those that can move come first, so

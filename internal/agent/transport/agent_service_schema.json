@@ -1009,6 +1009,11 @@
           "go_type": "bytes_base64",
           "name": "key_attestation",
           "presence": "optional"
+        },
+        {
+          "go_type": "*transport.HeldKeyProof",
+          "name": "held_key_proof",
+          "presence": "optional"
         }
       ]
     },

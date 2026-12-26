@@ -289,8 +289,11 @@ function SiteRow({
 }) {
   const { t } = useTranslation();
   const movable = site.kind !== "cannot_move";
-  // trstctl knows a managed site itself. Of a found one it has only the word of the host's agent.
-  const chosen = site.kind === "found" ? Boolean(choice?.confirmed) : !choice?.skip;
+  // trstctl knows a managed site itself. A found one is chosen when its host proves the key;
+  // else there is only the word of the host's agent, and a person confirms the site. The review
+  // knows the chosen service, so it has the last word on which of the two it is.
+  const needsPerson = site.kind === "found" && (reviewed?.proof ?? site.proof) !== "host";
+  const chosen = needsPerson ? Boolean(choice?.confirmed) && !choice?.skip : !choice?.skip;
   const place = site.target_name || (site.agent_name ? `${site.agent_name}: ${site.cert_path}` : site.address) || "";
   return (
     <li className="grid gap-2 rounded-control border border-border p-3 text-sm wrap-anywhere">
@@ -302,11 +305,11 @@ function SiteRow({
       {!movable && <p className="text-status-warning">{site.reason}</p>}
       {movable && (
         <>
-          {site.kind === "found" && <p className="text-muted-foreground">{t("move.foundUnchecked", { agent: site.agent_name ?? "" })}</p>}
+          {site.kind === "found" && <p className="text-muted-foreground">{reviewed?.proof_note ?? site.proof_note}</p>}
           <label className="flex items-center gap-2">
             <Checkbox
               checked={chosen}
-              onChange={(event) => onChoose(site.kind === "found" ? { confirmed: event.target.checked } : { skip: !event.target.checked })}
+              onChange={(event) => onChoose(needsPerson ? { confirmed: event.target.checked, skip: false } : { skip: !event.target.checked })}
             />
             {t("move.include", { name: site.name })}
           </label>

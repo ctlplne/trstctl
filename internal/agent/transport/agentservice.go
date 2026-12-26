@@ -1020,6 +1020,9 @@ type SignJobCSRRequest struct {
 	// signing and keeps it as the certificate's custody evidence. It holds
 	// public data only.
 	KeyAttestation []byte `json:"key_attestation,omitempty"`
+	// HeldKeyProof answers a job's held_key demand: the certificate the host reported
+	// and a signature its key made. It holds public data only.
+	HeldKeyProof *HeldKeyProof `json:"held_key_proof,omitempty"`
 }
 
 // MaxKeyAttestationBytes bounds a SignJobCSR key attestation.

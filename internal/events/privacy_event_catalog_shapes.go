@@ -262,6 +262,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"agent":"","job_id":1,"kind":""}`), true
 	case "agent.jobs.csr_signed":
 		return shape(`{"agent":"","job_id":1,"names":[""],"fingerprint":""}`), true
+	case "agent.jobs.key_proof_refused":
+		return shape(`{"agent":"","job_id":1,"identity_id":"","fingerprint":"","reason":""}`), true
 	case "agent.jobs.signed_result_recovered":
 		return shape(`{"agent":"","job_id":1,"fingerprint":""}`), true
 	case "agent.gateway.server_certificate_signed":

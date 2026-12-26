@@ -60,6 +60,7 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 	if req == nil || req.JobID <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "job_id is required")
 	}
+	wireJobID := req.JobID // the number the agent knows the job by, which its proof names
 	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.SignJobCSRRequest) *int64 { return &r.JobID }); ok {
 		req = scoped
 	} else {
@@ -135,6 +136,10 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 	if len(permitted) == 0 && len(permittedIPs) == 0 && len(permittedEmails) == 0 && len(permittedURIs) == 0 {
 		return nil, status.Error(codes.FailedPrecondition,
 			"this renewal job names no subject, so there is nothing it authorizes")
+	}
+
+	if err := a.checkHeldKey(ctx, info, job, req, wireJobID, permitted, permittedIPs); err != nil {
+		return nil, err
 	}
 
 	resp, err := a.signSubjectCSR(ctx, info.TenantID, info.CommonName, job, req.JobID, req.CSRDER, req.KeyAttestation, permitted, job.ClaimAttempts)

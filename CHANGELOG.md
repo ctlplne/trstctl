@@ -223,6 +223,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   itself. The others show a warning on Home and are now renewed at their usual time, which for a
   certificate already near its end is at once. A check that fails again leaves the new certificate
   installed. Pause or close a site before you upgrade if it must not be renewed.
+- **A host proves that it holds the old key before it gets a new certificate.** When a move of
+  many sites, or a destination that you point at a scanned certificate file, takes over that file,
+  the agent signs with the key beside it. A host that only reported somebody else's certificate
+  gets nothing and raises an alert. Upgrade the agents on your hosts to use this; sites of older
+  agents wait for your confirmation as before.
 
 ### Certificates and renewals
 
@@ -526,6 +531,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   explained nothing.
 - An order that waits says what the CA waits for and which setting answers it, and the same
   request joins the open order. Each repeat made one more certificate later.
+- A move of many sites selects a found site by itself when its host proves the key and trstctl
+  knows the authority that issued the old certificate. The page says what is missing otherwise.
+- A move holds its lock for one site at a time, so a run over many sites no longer keeps other
+  work of the control plane waiting.
 
 ### Hosts and agents
 

@@ -390,6 +390,9 @@ type agentService struct {
 	// redemption time (epic A3). Nil means the channel serves everything except
 	// RedeemJobCredential, which fails closed as unconfigured.
 	relayCredentials *relayCredentialResolver
+	// platformCADER is the built-in issuing CA, one of the authorities a reported
+	// certificate is checked against before a host may replace it.
+	platformCADER []byte
 	// signSubjectCSR signs a CSR an agent generated for a job it holds (epic
 	// B2). Nil means host-generated renewal is not served and SignJobCSR fails
 	// closed — the same shape as relayCredentials, for the same reason: a

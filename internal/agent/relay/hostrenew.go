@@ -239,6 +239,21 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 		defer wipeHostRenewPending(ordinaryPending)
 	}
+	// A certificate signed for this job was proven when it was signed, and may be installed
+	// by now. Otherwise the proof is tried before a key is made for a request that would fail.
+	proofNeeded := intent.HeldKey != nil && (pending == nil || len(pending.CertPEM) == 0) &&
+		(ordinaryPending == nil || len(ordinaryPending.CertPEM) == 0)
+	prover, canSendProof := ch.(HeldKeyCSRSigner)
+	if proofNeeded {
+		if !canSendProof {
+			report(ctx, ch, job, OutcomeFailed, transport.HostHeldKeyUnsupportedDetail)
+			return false
+		}
+		if _, refusal := heldKeyProof(profile, intent, job.JobID, job.Attempt, nil); refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
+			return false
+		}
+	}
 	// Without a kept key this claim makes a new one, also when the job was claimed before:
 	// that claim may have ended before it had a key. Whether it got as far as a signature is
 	// recorded at the control plane, which then refuses this request.
@@ -294,6 +309,15 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		return false
 	}
 	defer keyBuf.Destroy()
+	attested, _ := ch.(AttestedCSRSigner)
+	if proofNeeded && len(certPEM) == 0 {
+		proof, refusal := heldKeyProof(profile, intent, job.JobID, job.Attempt, csrDER)
+		if refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
+			return false
+		}
+		signer, attested = provingSigner{prover, proof}, provingSigner{prover, proof}
+	}
 	if len(certPEM) == 0 && intent.KeyCustody == HostKeyCustodyTPM {
 		// The TPM proves the key under its attestation key, over this job's
 		// binding; a reclaimed job's retained key file is certified again.
@@ -306,7 +330,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			report(ctx, ch, job, OutcomeFailed, "this host's TPM could not attest the renewal key")
 			return false
 		}
-		certPEM, chainPEM, fingerprint, err = signHostCSRWithKeyAttestation(ctx, ch.(AttestedCSRSigner), job, csrDER, attestation, retry)
+		certPEM, chainPEM, fingerprint, err = signHostCSRWithKeyAttestation(ctx, attested, job, csrDER, attestation, retry)
 		if err == nil && hostRollback != nil {
 			err = hostRollback.RecordHostRenewCertificate(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, certPEM, chainPEM, fingerprint)
 		}
@@ -319,6 +343,10 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 	}
 	if err != nil {
+		if transport.IsHeldKeyRefused(err) {
+			report(ctx, ch, job, OutcomeFailed, transport.HostHeldKeyRefusedDetail)
+			return false
+		}
 		if transport.IsCSRValidityRefusal(err) {
 			report(ctx, ch, job, OutcomeFailed, transport.CSRValidityRefusalDetail)
 			return false

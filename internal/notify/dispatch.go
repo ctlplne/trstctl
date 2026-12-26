@@ -1039,6 +1039,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Emergency endpoint containment failed")
 	case KindAgentResultNotRecorded:
 		b.WriteString("The result of an agent job could not be recorded")
+	case KindHeldKeyNotProven:
+		b.WriteString("A host did not prove that it holds a key it reported")
 	case KindAgentOffline:
 		b.WriteString("An agent that renews certificates is offline")
 	case KindCertificateEnded:
