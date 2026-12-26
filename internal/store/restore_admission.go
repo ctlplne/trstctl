@@ -102,6 +102,10 @@ func (activityClosedError) Error() string {
 
 func (activityClosedError) Is(target error) bool { return target == ErrRestoreActivityUnresolved }
 
+// ErrCommandProjectionReplayed is that error for a command's start of a projection which the
+// catch-up of the read model closed. It does so only after it has applied the event in full.
+var ErrCommandProjectionReplayed = fmt.Errorf("%w (its event is applied)", errActivityClosed)
+
 type RestoreMarker struct {
 	OperationID        string
 	ArtifactSHA256     string
@@ -791,6 +795,7 @@ func (s *Store) AdmitProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, even
 // SettleCommandProjectionTx records a nested command's exact event projection
 // in the caller's transaction. A later rollback also rolls back this terminal
 // phase, leaving the independently committed pre-ACK token for reconciliation.
+// ErrCommandProjectionReplayed says that the catch-up of the read model was first.
 func (s *Store) SettleCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string) error {
 	owner, ok := ctx.Value(keyStateOwnerContextKey{}).(*keyStateOwner)
 	if !ok || owner == nil || owner.store != s || owner.tx != tx || owner.tenantID != tenantID {
@@ -836,14 +841,28 @@ func (s *Store) SettleCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenant
 	}); err != nil {
 		return err
 	}
+	replayed := false
 	if rows != 1 {
-		return errActivityClosed
+		// The caller's event is in the log, so nobody but the catch-up of the read model closes
+		// the start of its projection (SettleReplayedCommandProjection).
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind='projection'
+			AND lane='command-apply' AND event_id=$3 AND phase='terminal')`,
+			tenantID, operationID, eventID).Scan(&replayed); err != nil {
+			return err
+		}
+		if !replayed {
+			return errActivityClosed
+		}
 	}
 	owner.mu.Lock()
 	if owner.projectionActivities[eventID] == operationID {
 		delete(owner.projectionActivities, eventID)
 	}
 	owner.mu.Unlock()
+	if replayed {
+		return ErrCommandProjectionReplayed
+	}
 	return nil
 }
 

@@ -39,6 +39,11 @@ const (
 	// The broker refuses a stale expected stream position before storing
 	// the event. The log retries the same append with a fresh observation.
 	cutFirstFence publishCut = "first-fence"
+	// The background reader of the log applies the event in full before the caller, held up
+	// after the ack, closes its own start of that projection.
+	readerFirst publishCut = "reader-first"
+	// Somebody closes the caller's start of the projection after the ack.
+	startClosed publishCut = "start-closed"
 )
 
 // advanceHead, when set, runs after the publish has failed and before the
@@ -87,6 +92,21 @@ func newPublishCutHarness(t *testing.T, cut publishCut) *publishCutHarness {
 			case cutAfterAck:
 				out, err := publish(pctx)
 				c.cancel()
+				return out, err
+			case readerFirst:
+				out, err := publish(pctx)
+				if err != nil {
+					return out, err
+				}
+				return out, c.projector.Apply(context.Background(), out)
+			case startClosed:
+				out, err := publish(pctx)
+				if err != nil {
+					return out, err
+				}
+				_, err = h.store.SystemPool().Exec(context.Background(),
+					`UPDATE trstctl_recovery.restore_activity_tokens SET phase='terminal', terminal_at=now()
+					  WHERE tenant_id=$1 AND event_id=$2 AND lane='command-apply'`, h.tenant, out.ID)
 				return out, err
 			default:
 				return publish(pctx)
@@ -286,6 +306,52 @@ func TestStagedAppendLostFenceCommitsRetryInProducerTransaction(t *testing.T) {
 		if token.Phase == "started" {
 			t.Fatalf("unsettled recovery activity after successful retry: %+v", token)
 		}
+	}
+}
+
+// An audit entry has no read model, so its append leaves nothing in the caller's transaction
+// and nothing makes the reader of the log wait for it. On a busy server the reader is
+// sometimes first and closes the caller's start of the projection. The entry is written and
+// applied then, and the caller goes on: a policy decision must not be answered with "audit
+// unavailable".
+func TestAppendGoesOnWhenTheReaderAppliedItsAuditEntryFirst(t *testing.T) {
+	c := newPublishCutHarness(t, readerFirst)
+	for _, inTx := range []bool{false, true} {
+		e := events.Event{ID: uuid.NewString(), Time: time.Now().UTC(), SchemaVersion: 1,
+			Type: "policy.decision", TenantID: c.h.tenant, Data: []byte(`{"action":"issue","allow":true}`)}
+		if err := c.appendCut(t, e, inTx); err != nil {
+			t.Fatalf("append (inside a command's transaction: %t) = %v; want nil, the reader applied the entry", inTx, err)
+		}
+		if !c.inLog(t, e.ID) {
+			t.Fatal("the entry is not in the log")
+		}
+	}
+	// The session finishes the bookkeeping of its append beside the caller.
+	for deadline := time.Now().Add(10 * time.Second); c.started(t) != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("starts left open = %d; want 0", c.started(t))
+		}
+	}
+	if err := c.h.store.BeginFullRestore(context.Background(), testRestoreMarker()); err != nil {
+		t.Fatalf("BeginFullRestore after both appends = %v; want nil", err)
+	}
+}
+
+// An event with a read model is staged in the caller's transaction, which holds the lock that
+// the reader of the log waits for. A start that somebody closed all the same is a reason to
+// stop: the caller must not commit a projection that may stand already.
+func TestStagedAppendStopsWhenItsStartWasClosed(t *testing.T) {
+	c := newPublishCutHarness(t, startClosed)
+	e := c.event(t)
+	var routing projections.NotificationRoutingPolicyUpserted
+	if err := json.Unmarshal(e.Data, &routing); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.appendCut(t, e, false); !errors.Is(err, store.ErrRestoreActivityUnresolved) {
+		t.Fatalf("append = %v; want ErrRestoreActivityUnresolved", err)
+	}
+	if _, err := c.h.store.GetNotificationRoutingPolicy(t.Context(), e.TenantID, routing.ID); err == nil {
+		t.Fatal("the staged projection was committed")
 	}
 }
 

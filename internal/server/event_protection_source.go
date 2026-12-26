@@ -478,7 +478,7 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						if publishErr != nil {
 							return publishErr
 						}
-						return settleAcknowledgedCommandProjection(ingress, st, tx, event)
+						return settleAcknowledgedCommandProjection(ingress, st, tx, event, false)
 					}
 					position, err := events.IngressObserveAppendStream(ingress, event.TenantID)
 					if err != nil {
@@ -490,14 +490,13 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					candidate := event
 					candidate.Sequence = position.Sequence() + 1
 					var stageErr error
+					staged := stageCore || previewProtectedCore && projector.ProtectedStagingReady()
 					if stageCore {
 						stageErr = projector.StagePreappendTx(ingress, tx, candidate)
+					} else if staged {
+						stageErr = projector.StageProtectedPreappendTx(ingress, tx, candidate)
 					} else if previewProtectedCore {
-						if projector.ProtectedStagingReady() {
-							stageErr = projector.StageProtectedPreappendTx(ingress, tx, candidate)
-						} else {
-							stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
-						}
+						stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
 					} else if previewRegistration {
 						stageErr = projector.PreviewTenantRegistrationTx(ingress, tx, candidate)
 					} else {
@@ -522,7 +521,7 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						!bytes.Equal(published.Data, candidate.Data) || !reflect.DeepEqual(published.Actor, candidate.Actor) {
 						return store.RestoreActivityNoEffect(events.ErrAppendPositionChanged)
 					}
-					return settleAcknowledgedCommandProjection(ingress, st, tx, event)
+					return settleAcknowledgedCommandProjection(ingress, st, tx, event, staged)
 				})
 		}
 		if found, err := st.StageTenantEventTx(admitted, event.TenantID, run); found || err != nil {
@@ -541,11 +540,17 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 // projects the event and settles it. Leaving the ingress start open instead
 // would block every tenant key-domain and restore operation with nothing
 // left to resolve it.
-func settleAcknowledgedCommandProjection(ctx context.Context, st *store.Store, tx pgx.Tx, event events.Event) error {
-	if err := st.SettleCommandProjectionTx(ctx, tx, event.TenantID, event.ID); err != nil {
-		return store.RestoreActivityTerminal(err)
+//
+// staged says that tx holds the event's projection, and with it the lock which makes the
+// catch-up of the read model wait for tx. Without one, as for an audit entry, the catch-up
+// reads the log on its own and can be first on a busy server. It has then applied the event
+// in full, and nothing of it is left for tx to do.
+func settleAcknowledgedCommandProjection(ctx context.Context, st *store.Store, tx pgx.Tx, event events.Event, staged bool) error {
+	err := st.SettleCommandProjectionTx(ctx, tx, event.TenantID, event.ID)
+	if err == nil || !staged && errors.Is(err, store.ErrCommandProjectionReplayed) {
+		return nil
 	}
-	return nil
+	return store.RestoreActivityTerminal(err)
 }
 
 // stagedPublishProofTimeout bounds the post-failure proof below. It runs on a
