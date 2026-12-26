@@ -862,8 +862,11 @@ again. Never send a partial set or choose an application by hostname.
 A snapshot supports up to 250 identities and 1,500 distinct listeners,
 with up to 100 per identity. Larger sets stay unverified.
 
-For hosts with separate keys, check each host's own certificate and delivery
-receipt. Never infer the state of a server from its neighbor.
+For hosts with separate keys, **Check replacement** lists every server with what its own
+listener showed and when. A server counts once it has shown a new certificate, also when it
+renewed before the warning was accepted, as long as that reading is less than two hours old.
+The host's agent repeats the check every hour. A server whose last reading is older is named
+with its time: start its agent, or update the agent if it is of 0.7.5 or earlier.
 
 For one identity with a shared certificate, the count covers only the
 reviewed servers. Compare the replacement with the previous fingerprint and

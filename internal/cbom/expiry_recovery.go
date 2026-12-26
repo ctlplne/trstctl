@@ -187,10 +187,12 @@ type ExpiryPoolFinding struct {
 
 // ExpiryRecoveryPoolScope closes an expiry case for a certificate that several servers
 // serve, each with a certificate of its own. Every member must have a verified delivery of
-// a certificate other than the old one, whose listener presented it after the case was
-// accepted. One member that is missing, unreachable, still on the old certificate or not
-// checked since keeps the case open; its finding says what to do. The proof lists every
-// server with its fingerprint and the time it was seen.
+// a certificate other than the old one, whose listener presented it. That reading may be
+// older than the acceptance, because the servers renew by themselves and not when a person
+// answers, but not older than readings of listeners stay fresh. One member that is missing,
+// unreachable, still on the old certificate or not checked lately keeps the case open; its
+// finding says what to do. The proof lists every server with its fingerprint and the time it
+// was seen.
 func ExpiryRecoveryPoolScope(now, accepted time.Time, tenant, originalID string, pool store.ExpiryPool) (store.ExpiryRecovery, []ExpiryPoolFinding, bool) {
 	var none store.ExpiryRecovery
 	members := pool.Members
@@ -239,16 +241,20 @@ func poolMemberProblem(now, accepted time.Time, original string, m store.HostPoo
 		return "This server cannot renew now: its destination is off, held or has no host agent. Repair the destination, then renew it."
 	case m.Status == "renewing":
 		return "A renewal is still running here. Check again when it ends."
-	case e.VerificationFailed() || m.Status == "renewal_failed":
+	case e.DeliveryVerificationFailed() || m.Status == "renewal_failed":
 		return "The last delivery failed. Open its delivery receipt and repair the cause."
+	case e.ProbeFailed:
+		return "The last check of its listener failed: it did not answer, or it served another certificate. Look at the server; the check repeats every hour."
 	case e.Fingerprint == "" || !validDigest(e.Fingerprint) || strings.EqualFold(e.Fingerprint, original):
 		return "This server still has the old certificate. Renew it."
 	case m.Status != "deployed" || !e.Active || !e.ConnectorVerified() || !m.SignedForTarget || m.CertificateID == "":
 		return "No verified delivery of a new certificate yet. Renew it, or check its host agent."
 	case e.ObservedAt == nil || !strings.EqualFold(m.ObservedFingerprint, e.Fingerprint):
 		return "Its listener was not seen with the new certificate. Check that the host is reachable and that it serves the new certificate."
-	case e.ObservedAt.Before(accepted) || e.ObservedAt.After(now):
-		return "Its listener was not checked since the warning was accepted. Run a check on this server."
+	case e.ObservedAt.After(now):
+		return "The last check of its listener lies in the future. Compare the clocks of its host and of this server."
+	case e.ObservedAt.Before(accepted) && now.Sub(*e.ObservedAt) >= ApplicationObservationLifetime:
+		return "Its listener was not checked in the last two hours. Its agent checks every hour: start the agent, or update it if it is older than this server."
 	}
 	return ""
 }

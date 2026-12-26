@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { RbacProvider } from "@/components/rbac";
@@ -266,6 +266,32 @@ describe("Evidence after accepting an expiry alert", () => {
     expect(await screen.findByText(/host-3: the last delivery failed/)).toBeInTheDocument();
     expect(screen.getByText(/host-1: a new certificate was delivered/)).toBeInTheDocument();
     expect(screen.getByText(/Not yet verified: host-3\./)).toBeInTheDocument();
+  });
+  it("counts a server that renewed before the warning was accepted, and never calls its certificate old", async () => {
+    const member = (name: string, checked: number, fingerprint = "b".repeat(64)) => ({
+      identity_id: "id-" + name,
+      target_id: "target-" + name,
+      target_name: name,
+      state: "verified" as const,
+      fingerprint,
+      observed_fingerprint: fingerprint,
+      certificate_id: "cert-" + name,
+      checked_at: new Date(checked).toISOString(),
+    });
+    const beforeAcceptance = now - 180_000; // the notice was accepted two minutes ago
+    const pool = (members: ReturnType<typeof member>[]) =>
+      identityApplication.mockResolvedValue({ ...reading(), host_pool: { id: "pool", verified: members.length, can_renew: false, members } });
+    pool([member("host-1", beforeAcceptance), member("host-2", now)]);
+    await setup()();
+    expect(await screen.findByText(/All 2 servers have a verified new certificate/)).toBeInTheDocument();
+    cleanup();
+
+    pool([member("host-1", beforeAcceptance - 3 * 60 * 60 * 1000), member("host-2", now), member("host-3", now, old)]);
+    await setup()();
+    expect(await screen.findByText(/host-1: the new certificate was last seen there on .*Its agent checks every hour/)).toBeInTheDocument();
+    expect(screen.getByText(/host-3: still has the old certificate/)).toBeInTheDocument();
+    expect(screen.queryByText(/host-1: still has the old certificate/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Not yet verified: host-1, host-3\./)).toBeInTheDocument();
   });
   it("removes current observations when their validity ends without another request", async () => {
     const check = setup();

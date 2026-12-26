@@ -400,17 +400,25 @@ type HostPool = NonNullable<IdentityApplicationView["host_pool"]>;
 // yet good.
 function PoolServers({ pool, original, accepted, notice }: { pool: HostPool; original: Certificate; accepted: number; notice: Notification }) {
   const { t, formatDateTime } = useTranslation();
+  const [now] = useState(Date.now);
   if (pool.truncated || pool.members.length === 0) return <p>{t("notifications.recovery.pool")}</p>;
-  const replaced = (m: HostPool["members"][number]) =>
+  // The rule of the server, cbom.ExpiryRecoveryPoolScope. The servers renew by themselves, often
+  // before somebody accepts the warning, so a fresh reading from before the acceptance counts.
+  const showsNew = (m: HostPool["members"][number]) =>
     m.state === "verified" &&
     !!digest(m.fingerprint) &&
     digest(m.fingerprint) !== digest(original.fingerprint) &&
-    digest(m.observed_fingerprint) === digest(m.fingerprint) &&
-    Date.parse(m.checked_at ?? "") >= accepted;
+    digest(m.observed_fingerprint) === digest(m.fingerprint);
+  const replaced = (m: HostPool["members"][number]) => {
+    const seen = Date.parse(m.checked_at ?? "");
+    return showsNew(m) && (seen >= accepted || now - seen < observationLifetime);
+  };
   const line = (m: HostPool["members"][number]) => {
     const name = m.target_name || m.identity_id;
     if (replaced(m)) return t("notifications.recovery.poolServer.verified", { name, time: formatDateTime(m.checked_at ?? "") });
-    if (m.state === "verified") return t("notifications.recovery.poolServer.old", { name });
+    if (showsNew(m) && m.checked_at) return t("notifications.recovery.poolServer.stale", { name, time: formatDateTime(m.checked_at) });
+    if (m.state === "verified" && digest(m.fingerprint) === digest(original.fingerprint))
+      return t("notifications.recovery.poolServer.old", { name });
     if (m.state === "failed") return t("notifications.recovery.poolServer.failed", { name });
     if (m.state === "pending") return t("notifications.recovery.poolServer.pending", { name });
     return t("notifications.recovery.poolServer.unconfirmed", { name });
