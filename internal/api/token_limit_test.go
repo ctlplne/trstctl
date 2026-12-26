@@ -84,6 +84,44 @@ func TestLimitedTokenIsRefusedOnEveryRouteExceptIssueAndEvaluateOfItsAuthority(t
 	}
 }
 
+// The Vault-compatible routes have a guard of their own, and some of them ask for a permission
+// only in the handler. A limited token reaches none of them.
+func TestLimitedTokenIsRefusedOnEveryVaultCompatibleRoute(t *testing.T) {
+	a := limitedTokenAPI()
+	walked := 0
+	for _, r := range allVaultCompatRoutes() {
+		if !r.tokenRequired {
+			continue
+		}
+		walked++
+		req := httptest.NewRequest(r.method, r.samplePath, strings.NewReader(`{"value":"x"}`))
+		rec := httptest.NewRecorder()
+		r.handler(a)(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "does nothing else") {
+			t.Errorf("%s %s: a limited token got %d %s", r.method, r.pattern, rec.Code, rec.Body.String())
+		}
+	}
+	if walked < 60 {
+		t.Fatalf("walked only %d routes", walked)
+	}
+}
+
+// A path that is no engine's belongs to the cubbyhole, with the permission of the cubbyhole.
+func TestCubbyholeBehindTheEngineRoutesAsksForItsPermission(t *testing.T) {
+	for _, tc := range []struct {
+		scope, method string
+	}{{"certs:read", http.MethodPost}, {"certs:read", http.MethodGet}, {"secrets:read", http.MethodPost}, {"secrets:read", http.MethodDelete}} {
+		a := New(nil, nil, nil, WithPrincipalResolver(func(*http.Request) (authz.Principal, error) {
+			return auth.APIToken{TenantID: limitedTenant, Subject: "reader", Scopes: []string{tc.scope}}.Principal(), nil
+		}))
+		rec := httptest.NewRecorder()
+		a.vaultEngineConfigCubbyhole(rec, httptest.NewRequest(tc.method, "/v1/cubbyhole/config/note", strings.NewReader(`{"value":"x"}`)), "config", "note")
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s with %s = %d %s, want 403", tc.method, tc.scope, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // pathValueForWalk names the token's rule where a path names a rule, and its authority elsewhere.
 func pathValueForWalk(param string) string {
 	if strings.Contains(param, "name") || strings.Contains(param, "profile") {

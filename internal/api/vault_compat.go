@@ -252,6 +252,12 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 			writeVaultError(w, http.StatusForbidden, "permission denied")
 			return
 		}
+		if principal.TokenLimit.IsSet() {
+			// Such a token issues from one authority, which none of these routes does. Some of
+			// them ask for no permission here, so the grant alone would not refuse it.
+			writeVaultError(w, http.StatusForbidden, limitedDenial(principal).Detail)
+			return
+		}
 		if err := a.checkTenantService(r, principal.TenantID); err != nil {
 			if errors.Is(err, tenancy.ErrServiceUnavailable) {
 				writeVaultError(w, http.StatusForbidden, "tenant service is suspended or offboarded")
