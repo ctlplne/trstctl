@@ -163,6 +163,49 @@ func TestSupervisorReplacesAHungSigner(t *testing.T) {
 	}
 }
 
+// A first start on a busy machine needs longer than ten seconds. It used to end there, and the
+// operator had to start the control plane again. A signer that exits, for example over a
+// setting that it refuses, still ends the start at once and says how it ended.
+func TestSupervisorWaitsForASlowSignerAndNotForADeadOne(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the signer child; skipped in -short")
+	}
+	bin := buildSigner(t)
+	dir, err := os.MkdirTemp("", "ts-")
+	if err != nil {
+		t.Fatalf("create short temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	program := func(name, script string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	started := time.Now()
+	_, err = signing.Supervise(t.Context(), program("refuses", "exit 3"), filepath.Join(dir, "r.sock"))
+	if err == nil || !strings.Contains(err.Error(), "stopped before it was ready: exit status 3") {
+		t.Fatalf("a signer that exits: %v; want how it ended", err)
+	}
+	if waited := time.Since(started); waited > 30*time.Second {
+		t.Fatalf("waited %s for a signer that had exited", waited)
+	}
+
+	const slow = 12 * time.Second
+	started = time.Now()
+	sup, err := signing.Supervise(t.Context(), program("slow", "sleep 12\nexec '"+bin+"' \"$@\""), filepath.Join(dir, "s.sock"),
+		devSignerArgs("--keystore", filepath.Join(dir, "keys"), "--kek", filepath.Join(dir, "kek.bin"))...)
+	if err != nil {
+		t.Fatalf("a signer that takes %s to answer: %v", slow, err)
+	}
+	defer sup.Close()
+	if time.Since(started) < slow || !sup.Client().Healthy(t.Context()) {
+		t.Fatalf("signer ready after %s, healthy = %t", time.Since(started), sup.Client().Healthy(t.Context()))
+	}
+}
+
 // TestSupervisorCloseLeavesLastExitQuiet proves operator diagnostics do not
 // report a crash when the control plane intentionally shuts the signer child
 // down through the supervisor context.

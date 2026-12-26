@@ -754,7 +754,9 @@ func startChildSigner(ctx context.Context, cfg *config.Config) (SignerProvider, 
 	if cfg.Signer.AllowInsecureDevNonLinux {
 		args = append(args, "--allow-insecure-dev-nonlinux")
 	}
+	started := reportSlowStart(slog.Default(), 15*time.Second, "the signing process", 2*time.Minute)
 	sup, err := signing.Supervise(ctx, signerBin, socket, args...)
+	started()
 	if err != nil {
 		managedKeysCleanup()
 		socketCleanup()
@@ -2357,7 +2359,7 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 		logger.Info("starting bundled single-node PostgreSQL for evaluation",
 			slog.String("data_dir", pg.DataDir),
 			slog.String("note", "production should run TRSTCTL_POSTGRES_MODE=external against a managed cluster"))
-		done := reportSlowDatabaseStart(logger, 15*time.Second)
+		done := reportSlowStart(logger, 15*time.Second, "bundled PostgreSQL", bundledPGStartTimeout)
 		dsn, stop, err := startBundledPostgres(pg)
 		done()
 		if err != nil {
@@ -2370,9 +2372,9 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 	}
 }
 
-// reportSlowDatabaseStart says every so often that the bundled PostgreSQL is still starting, so
-// nobody takes a slow first start for one that hangs. The returned function ends the reports.
-func reportSlowDatabaseStart(logger *slog.Logger, every time.Duration) func() {
+// reportSlowStart says every so often that what is still starting, so nobody takes a slow first
+// start for one that hangs. The returned function ends the reports.
+func reportSlowStart(logger *slog.Logger, every time.Duration, what string, limit time.Duration) func() {
 	started, stop, ended := time.Now(), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -2383,8 +2385,8 @@ func reportSlowDatabaseStart(logger *slog.Logger, every time.Duration) func() {
 			case <-stop:
 				return
 			case <-ticker.C:
-				logger.Info("bundled PostgreSQL is still starting",
-					slog.Duration("elapsed", time.Since(started).Round(time.Second)), slog.Duration("limit", bundledPGStartTimeout))
+				logger.Info(what+" is still starting",
+					slog.String("elapsed", time.Since(started).Round(time.Second).String()), slog.String("limit", limit.String()))
 			}
 		}
 	}()

@@ -12,9 +12,9 @@ import (
 
 // Somebody who starts trstctl on a slow machine reads that the database is still starting, and
 // nothing more once it has started.
-func TestReportSlowDatabaseStartSaysSoUntilItStarted(t *testing.T) {
+func TestReportSlowStartSaysSoUntilItStarted(t *testing.T) {
 	var out bytes.Buffer
-	done := reportSlowDatabaseStart(slog.New(slog.NewTextHandler(&out, nil)), 10*time.Millisecond)
+	done := reportSlowStart(slog.New(slog.NewTextHandler(&out, nil)), 10*time.Millisecond, "bundled PostgreSQL", bundledPGStartTimeout)
 	time.Sleep(60 * time.Millisecond)
 	done()
 	said := strings.Count(out.String(), "bundled PostgreSQL is still starting")

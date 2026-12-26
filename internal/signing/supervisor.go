@@ -44,6 +44,12 @@ const (
 	unresponsiveAfter = time.Minute
 )
 
+// childStartsWithin is how long a start waits for a signer process that runs and does not
+// answer yet. On a busy machine or a slow disk a first start needs far more than ten seconds,
+// and a start that gives up then has to be repeated by hand. A process that exits ends the
+// wait at once.
+const childStartsWithin = 2 * time.Minute
+
 // ExitSummary is the narrow diagnostic surface operators can inspect when the
 // supervisor restarts the signer. Summary is sanitized before storage so process
 // output cannot inject multiline log-like text into status renderers.
@@ -70,25 +76,71 @@ func StartChild(ctx context.Context, binaryPath, socketPath string, extraArgs ..
 		return nil, nil, fmt.Errorf("start signer: %w", err)
 	}
 
-	client, err := dialReady(ctx, socketPath, 10*time.Second)
+	child := watchChild(cmd)
+	client, err := dialSocket(socketPath)
+	if err == nil {
+		err = child.waitReady(ctx, client)
+	}
 	if err != nil {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		<-child.exited
 		return nil, nil, err
 	}
 
 	stop := func() {
 		_ = client.Close()
 		_ = cmd.Process.Signal(os.Interrupt)
-		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
 		select {
-		case <-done:
+		case <-child.exited:
 		case <-time.After(5 * time.Second):
 			_ = cmd.Process.Kill()
 		}
 	}
 	return client, stop, nil
+}
+
+// signerChild is a started signer process and the news of its exit.
+type signerChild struct {
+	cmd    *exec.Cmd
+	exited chan struct{}
+	err    error // what the exit was; read it only after exited is closed
+}
+
+func watchChild(cmd *exec.Cmd) *signerChild {
+	child := &signerChild{cmd: cmd, exited: make(chan struct{})}
+	go func() {
+		child.err = cmd.Wait()
+		close(child.exited)
+	}()
+	return child
+}
+
+// waitReady waits until the child answers through client. A child that exits first, for a
+// setting it refuses or a file it cannot open, is reported as that and not as a slow one.
+func (child *signerChild) waitReady(ctx context.Context, client *Client) error {
+	starting, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		select {
+		case <-child.exited:
+			stop()
+		case <-starting.Done():
+		}
+	}()
+	_, err := waitReady(starting, client, childStartsWithin)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	select {
+	case <-child.exited:
+		how := "exit status 0"
+		if child.err != nil {
+			how = child.err.Error()
+		}
+		return fmt.Errorf("the signer stopped before it was ready: %s", how)
+	default:
+		return err
+	}
 }
 
 // Supervisor keeps the signer child process running: it launches
@@ -283,10 +335,11 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 			continue
 		}
 
-		conn, err := s.readyConn(ctx, socketPath, cmd.Process.Pid)
+		child := watchChild(cmd)
+		conn, err := s.readyConn(ctx, socketPath, child)
 		if err != nil {
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+			<-child.exited
 			if first {
 				ready <- err
 				return
@@ -305,7 +358,7 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 
 		// Block until the child exits (killed, crashed, hung and ended, or
 		// stopped on cancel).
-		exitKind, waitErr := s.waitForExit(ctx, cmd, conn)
+		exitKind, waitErr := s.waitForExit(ctx, child, conn)
 		s.detach()
 		if ctx.Err() != nil {
 			return
@@ -317,19 +370,19 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 
 // readyConn connects to the child just started and returns that connection once
 // the child answers on it and the socket is provably the child's own.
-func (s *Supervisor) readyConn(ctx context.Context, socketPath string, pid int) (*grpc.ClientConn, error) {
+func (s *Supervisor) readyConn(ctx context.Context, socketPath string, child *signerChild) (*grpc.ClientConn, error) {
 	conn, err := s.client.newConn("unix://"+socketPath, insecure.NewCredentials())
 	if err != nil {
 		return nil, fmt.Errorf("dial signer: %w", err)
 	}
 	probe := newClient()
 	_ = probe.attach(conn)
-	if _, err := waitReady(context.WithValue(ctx, readinessProbe{}, true), probe, 10*time.Second); err != nil {
+	if err := child.waitReady(context.WithValue(ctx, readinessProbe{}, true), probe); err != nil {
 		return nil, err
 	}
 	err = checkSocketOwner(socketPath)
 	if err == nil {
-		err = checkSocketPeerPID(socketPath, pid)
+		err = checkSocketPeerPID(socketPath, child.cmd.Process.Pid)
 	}
 	if err != nil {
 		_ = conn.Close()
@@ -341,16 +394,16 @@ func (s *Supervisor) readyConn(ctx context.Context, socketPath string, pid int) 
 // waitForExit blocks until the child exits, ending it first if it stops
 // answering. A hung process never exits on its own, and until it does nothing
 // can be signed.
-func (s *Supervisor) waitForExit(ctx context.Context, cmd *exec.Cmd, conn *grpc.ClientConn) (ExitKind, error) {
+func (s *Supervisor) waitForExit(ctx context.Context, child *signerChild, conn *grpc.ClientConn) (ExitKind, error) {
 	watch, stop := context.WithCancel(ctx)
 	unresponsive := make(chan bool, 1)
-	go func() { unresponsive <- s.endUnresponsive(watch, cmd.Process, conn) }()
-	err := cmd.Wait()
+	go func() { unresponsive <- s.endUnresponsive(watch, child.cmd.Process, conn) }()
+	<-child.exited
 	stop()
 	if <-unresponsive {
 		return ExitUnresponsive, fmt.Errorf("the signer stopped answering for %s and was ended", s.unresponsiveAfter)
 	}
-	return ExitUnexpected, err
+	return ExitUnexpected, child.err
 }
 
 // endUnresponsive checks the child until ctx is canceled and kills it once it
@@ -394,14 +447,18 @@ func (s *Supervisor) backoffSleep(ctx context.Context, backoff *time.Duration, m
 // dialReady connects over the UDS and retries Health until the signer is serving
 // or the timeout passes.
 func dialReady(ctx context.Context, socketPath string, timeout time.Duration) (*Client, error) {
-	if err := unixsock.CheckPath("signer.socket", socketPath); err != nil {
-		return nil, err
-	}
-	client, err := Dial(socketPath)
+	client, err := dialSocket(socketPath)
 	if err != nil {
 		return nil, err
 	}
 	return waitReady(ctx, client, timeout)
+}
+
+func dialSocket(socketPath string) (*Client, error) {
+	if err := unixsock.CheckPath("signer.socket", socketPath); err != nil {
+		return nil, err
+	}
+	return Dial(socketPath)
 }
 
 // waitReady retries Health on an already-connected client until the signer is
