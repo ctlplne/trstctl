@@ -790,9 +790,8 @@ func applicationSecretMutationError(err error) error {
 	var other *store.ApplicationSecretInFlight
 	switch {
 	case errors.As(err, &other):
-		out := secretInFlight(other.Name, other.RequestID)
-		out.cause = err
-		return out
+		// Without the cause: it also counts as a key conflict, which answers with a text about the key.
+		return secretInFlight(other.Name, other.RequestID)
 	case errors.Is(err, store.ErrSecretNotFound):
 		return errStatus(http.StatusNotFound, "no such secret")
 	case errors.Is(err, store.ErrApprovalRequestNotFound),
