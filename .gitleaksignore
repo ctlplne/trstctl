@@ -341,3 +341,5 @@ a17b39f559707c9c9a390a9814952e97d6399e74:internal/api/mcp_change_facts_test.go:g
 # TLS reader: the matched value is the public name of the hybrid key exchange group after the words "KeyExchangeGroup"; not a credential.
 542078c448565943cf9e93a146fa7457fa7bf491:internal/crypto/tlsprobe/tls13.go:generic-api-key:774
 542078c448565943cf9e93a146fa7457fa7bf491:internal/crypto/tlsprobe/tlsprobe.go:generic-api-key:249
+# Stock BIND test: a made-up key of a throwaway lab server in a container; the test builds its value at run time now.
+b581cf17b1a2e2e81be1a14eeb608712eae05615:internal/server/validation_dns_stock_test.go:generic-api-key:37

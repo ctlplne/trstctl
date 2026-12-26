@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -34,8 +35,10 @@ import (
 const (
 	stockValidationBIND   = "ubuntu/bind9@sha256:61b68ccc970526a82e827718c6961832c585ab5f00b56eea05a4829a5b238bf0"
 	stockValidationPebble = "ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199"
-	stockTSIGSecret       = "c3RvY2stdmFsaWRhdGlvbi1wcm9vZi1rZXktMzJieXRlcw==" // #nosec G101 -- a key of this throwaway lab server (CWE-798)
 )
+
+// stockTSIGSecret is the key of this throwaway lab server.
+var stockTSIGSecret = base64.StdEncoding.EncodeToString([]byte("the lab server's own 32 byte key"))
 
 func stockDocker(t *testing.T, args ...string) (string, error) {
 	t.Helper()

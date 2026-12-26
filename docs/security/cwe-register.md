@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4259 annotated sites across 36 rules. Each row is
+4258 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1033 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1032 sites)
 
 | Location | Reason |
 |---|---|
@@ -1054,7 +1054,6 @@ not this file.
 | `internal/server/v2nd25_aws_iam_audience_replay_served_test.go:34` | fabricated local SigV4 test signing input, never a live AWS credential (CWE-798) |
 | `internal/server/v2nd25_aws_iam_audience_replay_served_test.go:35` | fabricated local session-token fixture, never a live AWS credential (CWE-798) |
 | `internal/server/v3_li4_l3_revocation_served_test.go:59` | fabricated lab client secret (CWE-798) |
-| `internal/server/validation_dns_stock_test.go:37` | a key of this throwaway lab server (CWE-798) |
 | `internal/server/vendor_dcv_sectigo_served_test.go:102` | secret reference, no credential value (CWE-798) |
 | `internal/server/vendor_dcv_served_test.go:96` | secret reference, no credential value (CWE-798) |
 | `internal/server/vendor_dcv_served_test.go:222` | secret reference, no credential value (CWE-798) |
@@ -2653,7 +2652,7 @@ not this file.
 | `internal/server/thirdparty_collect_served_test.go:154` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/token_exchange_lab_m4_test.go:36` | the runner's own lab cluster (CWE-78) |
 | `internal/server/token_exchange_lab_m4_test.go:70` | the runner's own lab cluster (CWE-78) |
-| `internal/server/validation_dns_stock_test.go:44` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
+| `internal/server/validation_dns_stock_test.go:47` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/server/vault_compat_served_test.go:178` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/vault_compat_served_test.go:212` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:38` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -3726,7 +3725,7 @@ not this file.
 | `internal/server/tenant_key_domain_kms_served_test.go:164` | the fixture adapter's log in the test tempdir (CWE-22) |
 | `internal/server/tsa_certificates_served_test.go:87` | the test's own temp file (CWE-22) |
 | `internal/server/upgrade_preflight_json_test.go:48` | the package's own golden file (CWE-22) |
-| `internal/server/validation_dns_stock_test.go:142` | Pebble's own test root, copied from its image (CWE-22) |
+| `internal/server/validation_dns_stock_test.go:145` | Pebble's own test root, copied from its image (CWE-22) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:156` | test reads the cluster CA its runner wrote (CWE-22) |
 | `internal/signing/ceremony_test.go:129` | the test's own temporary journal directory (CWE-22) |
 | `internal/signing/design_test.go:30` | test reads its own fixture/tempdir path (CWE-22) |
@@ -4040,7 +4039,7 @@ not this file.
 | `internal/server/tenant_approval_command_test.go:60` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/tenant_approval_command_test.go:67` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/tenant_key_domain_kms_served_test.go:156` | fixture script in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/validation_dns_stock_test.go:118` | a throwaway lab zone the container's own user reads |
+| `internal/server/validation_dns_stock_test.go:121` | a throwaway lab zone the container's own user reads |
 | `internal/signing/keystore_test.go:274` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/signing/signauth_secret_test.go:47` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/signing/supervisor_test.go:181` | the test runs this script (CWE-276) |
