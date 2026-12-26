@@ -418,7 +418,7 @@ func (s *Store) FindIdentityByName(ctx context.Context, tenantID, name string) (
 			`SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
 			        status, not_before, not_after, attributes, created_at
 			   FROM identities
-			  WHERE tenant_id = $1 AND name = $2 AND status NOT IN ('revoked', 'retired')
+			  WHERE tenant_id = $1 AND name = $2 AND status NOT IN ('revoked', 'retired', 'handed_over')
 			  ORDER BY created_at DESC
 			  LIMIT 1`, tenantID, name).
 			Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,

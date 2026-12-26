@@ -1849,6 +1849,20 @@ Renewal never replaces a requester's key without this recorded choice: a renewal
 of a requester-held certificate on a host destination without it reissues for the
 same key instead.
 
+### When a renewal cannot start
+
+A renewal needs a destination to deliver to. trstctl does not start one, and ends one that is
+under way, when the destination is switched off or removed, the agent that installs on it was
+removed, or the CA or certificate rule of the site is retired. The site is then not shown as
+renewing: the identity says **Renewal is on hold** with the reason and what to do
+(`renewal_blocked` on `GET /api/v1/identities/{id}`), and a renewal review refuses with the
+same words. Its owner gets one warning for each certificate and reason when the renewal would
+have started, beside the usual expiry warnings. Once the destination is back, trstctl renews by
+itself.
+
+An owner record cannot be deleted while a site names it, so a site never loses its owner this
+way.
+
 ### Host-executed keys
 
 Host-executed targets (the file-and-reload families above) also accept the custody

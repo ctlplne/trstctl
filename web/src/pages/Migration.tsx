@@ -24,6 +24,7 @@ export function Migration() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<Disclosure, boolean>>({ plan: false, gates: false, history: false });
   const [rollbackRun, setRollbackRun] = useState<MigrationRun | null>(null);
+  const [rollbackRefused, setRollbackRefused] = useState(false);
   const [endingRun, setEndingRun] = useState<MigrationRun | null>(null);
   const [endReason, setEndReason] = useState("");
   const planRevision = useRef(0);
@@ -58,6 +59,11 @@ export function Migration() {
         // the certificates it would revoke.
         ...(request.revoke_predecessors ? { revoke_predecessors: true } : {}),
         waves: request.waves.map((wave) => ({ ...wave, members: wave.members.map((member) => member.identity_id) })),
+        // The issuer and each member's binding, so the assessment also reports
+        // everything the start would refuse.
+        ...(request.new_authority_id ? { new_authority_id: request.new_authority_id } : {}),
+        ...(request.new_external_ca_id ? { new_external_ca_id: request.new_external_ca_id, new_trust_anchor_pem: request.new_trust_anchor_pem } : {}),
+        member_bindings: request.waves.flatMap((wave) => wave.members),
       });
       if (revision !== planRevision.current) return;
       setAssessment(result);
@@ -193,6 +199,28 @@ export function Migration() {
                   </ul>
                 </div>
               ) : null}
+              {assessment.trust_held?.length ? (
+                <ul className="grid gap-1 rounded-panel border border-border p-4 text-sm">
+                  {assessment.trust_held.map((held) => (
+                    <li key={held.member}>
+                      <code className="break-all">{held.member}</code> · {held.detail}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {assessment.needs?.length ? (
+                <div className="rounded-panel border border-border p-4">
+                  <h3 className="font-semibold">{t("migration.needs.title")}</h3>
+                  <ul className="mt-2 grid gap-1 text-sm">
+                    {assessment.needs.map((need) => (
+                      <li key={`${need.kind}:${need.name}`} className={need.ready ? undefined : "text-status-warning"}>
+                        {need.kind === "agent" ? t("migration.needs.agent", { name: need.name }) : t("migration.needs.job", { name: need.name })} ·{" "}
+                        {need.ready ? t("migration.needs.ready") : t("migration.needs.notReady")} · {need.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               {assessment.revoke_predecessors ? (
                 <div className="rounded-panel border border-border p-4">
                   <h3 className="font-semibold">{t("migration.switch.predecessorsTitle")}</h3>
@@ -264,6 +292,7 @@ export function Migration() {
                 {run.halt_reason ? <p className="mt-2 text-sm text-status-warning">{run.halt_reason}</p> : null}
                 {run.status === "halted" ? <p className="mt-1 text-caption text-muted-foreground">{t("migration.design.haltedNext")}</p> : null}
                 {run.end_reason ? <p className="mt-2 text-sm">{t("migration.design.endedBecause", { reason: run.end_reason })}</p> : null}
+                {run.waiting?.length ? <MigrationWaiting waiting={run.waiting} /> : null}
                 <ol className="mt-4 grid gap-3">
                   {run.waves.map((wave) => {
                     const verification = waveVerification(wave);
@@ -301,7 +330,16 @@ export function Migration() {
                     </Button>
                   ) : null}
                   {canRollback(run.status) ? (
-                    <Button type="button" size="sm" variant="destructive-outline" disabled={busy} onClick={() => setRollbackRun(run)}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive-outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setRollbackRefused(false);
+                        setRollbackRun(run);
+                      }}
+                    >
                       {t("migration.design.reviewRollback")}
                     </Button>
                   ) : null}
@@ -345,6 +383,7 @@ export function Migration() {
           <p id="migration-rollback-description" className="mt-2 text-sm text-muted-foreground">
             {t("migration.design.confirmRollbackBody")}
           </p>
+          {rollbackRun ? <MigrationRollbackReview runId={rollbackRun.id} onRefused={setRollbackRefused} /> : null}
           <div className="mt-5 flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={() => setRollbackRun(null)}>
               {translateNow("source.cancel.19766ed6cc")}
@@ -354,6 +393,7 @@ export function Migration() {
               type="button"
               variant="destructive-outline"
               loading={busy}
+              disabled={rollbackRefused}
               onClick={() => rollbackRun && void perform("rollback", rollbackRun)}
             >
               {t("migration.design.confirmRollback")}
@@ -486,9 +526,12 @@ function MigrationMemberEvidence({ member, requireTraffic }: { member: Migration
         <dt className="text-muted-foreground">{t("migration.design.nextFingerprint")}</dt>
         <dd className="break-all font-mono text-xs">{binding.successor_fingerprint || t("migration.design.notObserved")}</dd>
         <dt className="text-muted-foreground">{t("migration.design.trustEvidence")}</dt>
-        <dd>{trust}</dd>
+        <dd>{binding.trust_already_held ? t("migration.trust.held", { reason: binding.trust_already_held }) : trust}</dd>
         <dt className="text-muted-foreground">{t("migration.design.rollbackEvidence")}</dt>
-        <dd>{rollback}</dd>
+        <dd>
+          {rollback}
+          {member.kept_successor ? <p className="text-status-warning">{t("migration.rollback.kept", { reason: member.kept_successor })}</p> : null}
+        </dd>
         {requireTraffic ? (
           <>
             <dt className="text-muted-foreground">{t("migration.design.trafficEvidence")}</dt>
@@ -497,6 +540,61 @@ function MigrationMemberEvidence({ member, requireTraffic }: { member: Migration
         ) : null}
       </dl>
     </li>
+  );
+}
+
+function MigrationWaiting({ waiting }: { waiting: NonNullable<MigrationRun["waiting"]> }) {
+  const { t, formatDateTime } = useTranslation();
+  return (
+    <div className="mt-3 rounded-control border border-status-warning/40 bg-status-warning/10 p-3 text-sm">
+      <h3 className="font-semibold">{t("migration.waiting.title")}</h3>
+      <ul className="mt-2 grid gap-1">
+        {waiting.map((step) => (
+          <li key={`${step.wave_id}:${step.identity_id}:${step.job_kind}`}>
+            <strong>{step.service}</strong>
+            <span className="block">{step.detail}</span>
+            {step.since ? (
+              <span className="block text-caption text-muted-foreground">{t("migration.waiting.since", { at: formatDateTime(step.since) })}</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// What each service gets back, read before the rollback is confirmed.
+function MigrationRollbackReview({ runId, onRefused }: { runId: string; onRefused: (refused: boolean) => void }) {
+  const { t, formatDateTime } = useTranslation();
+  const detail = useApiQuery(["migration-run", runId, "rollback"], async () => {
+    const run = await api.migrationRun(runId);
+    onRefused(Boolean(run.rollback_preview?.refused));
+    return run;
+  });
+  if (detail.loading) return <LoadingState>{t("migration.rollback.loading")}</LoadingState>;
+  const preview = detail.data?.rollback_preview;
+  if (!preview) return <p className="mt-3 text-sm text-status-warning">{t("migration.rollback.unavailable")}</p>;
+  return (
+    <div className="mt-3 max-h-64 overflow-y-auto text-sm">
+      {preview.refused ? <p className="text-status-warning">{preview.refused}</p> : null}
+      <ul className="grid gap-2">
+        {preview.services.map((row) => (
+          <li key={row.identity_id} className="rounded-control border border-border p-2">
+            <strong className="break-all">
+              {row.identity_name || row.identity_id} · {row.service}
+            </strong>
+            <p className="break-all text-caption text-muted-foreground">
+              {t("migration.rollback.certificate", {
+                serial: row.serial || row.fingerprint,
+                issuer: row.issuer || t("migration.design.notReturned"),
+                end: row.not_after ? formatDateTime(row.not_after) : t("migration.design.notReturned"),
+              })}
+            </p>
+            <p className={row.goes_back ? "text-caption" : "text-caption text-status-warning"}>{row.detail}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

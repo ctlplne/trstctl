@@ -129,6 +129,21 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 		"1password-connect token_ref is required", "1password-connect: token_ref is required",
 		"1password-connect: endpoint (the Connect server URL) is required",
 		"cloud provider endpoint is required", "ct_log discovery requires the served outbox",
+		"ct_log discovery requires at least one log URL", "ct_log discovery requires at least one watched domain",
+		"CT log URL must use https", "CT log URL must be an absolute http(s) base URL without credentials, query, or fragment",
+		"private endpoint egress requires private_egress_cidrs",
+		"ca_bundle_pem must hold CA certificates in PEM and nothing else, at most 64 KiB",
+		"drift plan is outside operator-approved roots", "drift read refused or failed inside operator-approved roots",
+		"repository hook clone authorization no longer matches operator configuration",
+		"repository credential source predates read authorization; resubmit the scan",
+		"repository credential_ref must be a canonical secret:// reference", "repository credential_ref needs an https clone_url",
+		"repository hook private egress no longer matches operator configuration",
+		"repository private egress source predates permission admission; resubmit the scan",
+		"repository clone target is outside allowed HTTPS egress", "repository private egress source is inconsistent",
+		"tenant repository scan root is unavailable", "tenant artifact scan root is unavailable",
+		"root-confined secret scan file access is unavailable",
+		"artifact path is outside configured scan roots or is not a regular file",
+		"the artifact changed after its signature was verified; the scan was refused",
 		"secret repository scanner is not configured", "repository credential references are not configured",
 		"the repository's credential_ref could not be opened", "the private repository could not be cloned with its credential_ref",
 		"repository checkout path is outside the configured scan roots or is not scannable",
@@ -144,6 +159,12 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 		"third-party secret scan completed with no findings", "some third-party secret findings were rejected",
 		"cloud certificate providers returned no certificates", "cloud secret-manager providers returned no certificate secrets":
 		return detail
+	}
+	if reason := discoveryCTDiagnostic(detail); reason != "" {
+		return reason
+	}
+	if reason := discoverySettingsDiagnostic(detail); reason != "" {
+		return reason
 	}
 	if (detail == k8stls.FirstIssuanceGuidance || detail == k8stls.PreparationGrantGuidance) && authority.KubernetesNamespaces != nil {
 		return detail

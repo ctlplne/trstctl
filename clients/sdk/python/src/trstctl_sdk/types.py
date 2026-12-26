@@ -4753,6 +4753,7 @@ CTMonitoringRequest = TypedDict(
     'CTMonitoringRequest',
     {
         'allow_private_endpoint': bool,
+        'ca_bundle_pem': str,
         'dry_run': bool,
         'logs': list[str],
         'max_batch': int,
@@ -9116,6 +9117,31 @@ GraphTrustStores = TypedDict(
     total=False,
 )
 
+HandOverItem = TypedDict(
+    'HandOverItem',
+    {
+        'certificate': dict[str, Any],
+        'destination': dict[str, Any],
+        'detail': str,
+        'handed_over_at': str,
+        'handed_to': str,
+        'identity_id': str,
+        'name': str,
+        'owner': dict[str, Any],
+        'result': str,
+        'state': str,
+    },
+    total=False,
+)
+
+HandedOverList = TypedDict(
+    'HandedOverList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 HomeAttention = TypedDict(
     'HomeAttention',
     {
@@ -9274,6 +9300,7 @@ Identity = TypedDict(
         'not_after': str,
         'not_before': str,
         'owner_id': str,
+        'renewal_blocked': str,
         'renewal_failure': dict[str, Any],
         'renewal_paused': list[dict[str, Any]],
         'status': str,
@@ -9378,6 +9405,25 @@ IdentityDeploymentEvidence = TypedDict(
         'identity_id': str,
         'read_at': str,
         'receipt': dict[str, Any],
+    },
+    total=False,
+)
+
+IdentityHandOverRequest = TypedDict(
+    'IdentityHandOverRequest',
+    {
+        'handed_to': str,
+        'identity_ids': list[str],
+        'preview': bool,
+    },
+    total=False,
+)
+
+IdentityHandOverResult = TypedDict(
+    'IdentityHandOverResult',
+    {
+        'items': list[dict[str, Any]],
+        'preview': bool,
     },
     total=False,
 )
@@ -11542,7 +11588,11 @@ MigrationApprovalUse = TypedDict(
 MigrationAssessRequest = TypedDict(
     'MigrationAssessRequest',
     {
+        'member_bindings': list[dict[str, Any]],
         'min_trust_percent': int,
+        'new_authority_id': str,
+        'new_external_ca_id': str,
+        'new_trust_anchor_pem': str,
         'plan_id': str,
         'require_full_trust': bool,
         'revoke_predecessors': bool,
@@ -11569,9 +11619,11 @@ MigrationAssessment = TypedDict(
         'guidance': str,
         'members': int,
         'migratable': int,
+        'needs': list[dict[str, Any]],
         'plan_id': str,
         'predecessors': list[dict[str, Any]],
         'revoke_predecessors': bool,
+        'trust_held': list[dict[str, Any]],
         'unknowns': list[dict[str, Any]],
         'waves': list[dict[str, Any]],
     },
@@ -11605,6 +11657,7 @@ MigrationMemberBinding = TypedDict(
         'predecessor_certificate_id': str,
         'predecessor_external_ca_id': str,
         'predecessor_fingerprint': str,
+        'predecessor_not_after': str,
         'predecessor_source': str,
         'required_agent_id': str,
         'subject_common_name': str,
@@ -11617,6 +11670,7 @@ MigrationMemberBinding = TypedDict(
         'target_config': dict[str, Any],
         'target_id': str,
         'target_revision': str,
+        'trust_already_held': str,
         'trust_anchor_fingerprint': str,
         'trust_anchor_path': str,
         'trust_anchor_pem': str,
@@ -11675,9 +11729,11 @@ MigrationRun = TypedDict(
         'require_observed_traffic': bool,
         'revoke_predecessors': bool,
         'rollback_attempt': int,
+        'rollback_preview': dict[str, Any],
         'rollback_stage': str,
         'rollback_wave_id': str,
         'status': str,
+        'waiting': list[dict[str, Any]],
         'waves': list[dict[str, Any]],
     },
     total=False,
@@ -11707,6 +11763,8 @@ MigrationRunMember = TypedDict(
         'attempt': int,
         'binding': dict[str, Any],
         'identity_id': str,
+        'kept_successor': str,
+        'kept_trust': bool,
         'live_verified_at': str,
         'revocation_verdict': str,
         'rollback_successor_verdict': str,

@@ -2881,7 +2881,7 @@ func TestSSRFStrengthGuardsStayRequired(t *testing.T) {
 	for _, want := range []string{
 		"ErrSSRFBlocked = netsec.ErrSSRFBlocked",
 		"netsec.BlockedIP(ip)",
-		"netsec.SafeClient(timeout)",
+		"netsec.SafeClientWithOptions(timeout, netsec.SafeClientOptions{ExactNames: true})",
 	} {
 		if !strings.Contains(acmeSSRF, want) {
 			t.Errorf("SEC-004: ACME ssrf.go no longer contains %q; shared netsec delegation weakened", want)

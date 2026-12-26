@@ -150,7 +150,7 @@ func TestLimitationsDNS01PreflightReadsLiveDNS(t *testing.T) {
 	requireDocAnchor(t, "internal/server/server.go", read(t, "../internal/server/server.go"),
 		"api.WithACMEDNS01TXTResolver(validationDNSFor(d.Protocols.ACMEValidation).net)")
 	requireDocAnchor(t, "internal/server/validation_dns.go", read(t, "../internal/server/validation_dns.go"),
-		"return validationDNS{net: net.DefaultResolver", "acme.NewValidationResolver(address)")
+		"net netsec.ExactResolver", "return validationDNS{caa: acme.DefaultCAAResolver()}", "acme.NewValidationResolver(address)")
 	limitations := flatDoc(t, "limitations.md")
 	if stale := "evaluates TXT values the caller supplies rather than querying DNS itself"; strings.Contains(limitations, stale) {
 		t.Errorf("limitations.md still says the preflight %q, but it reads live DNS unless the caller supplies values", stale)

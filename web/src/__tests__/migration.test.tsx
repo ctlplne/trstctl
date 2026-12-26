@@ -13,6 +13,7 @@ const { apiMock } = vi.hoisted(() => ({
     pauseMigrationRun: vi.fn(),
     resumeMigrationRun: vi.fn(),
     rollbackMigrationRun: vi.fn(),
+    migrationRun: vi.fn(),
     endMigrationRun: vi.fn(),
     caAuthorities: vi.fn(),
     identities: vi.fn(),
@@ -100,6 +101,23 @@ describe("executable CA migration console (AUD-40)", () => {
     apiMock.pauseMigrationRun.mockResolvedValue({ ...existingRun, status: "paused" });
     apiMock.resumeMigrationRun.mockResolvedValue(existingRun);
     apiMock.rollbackMigrationRun.mockResolvedValue({ ...existingRun, status: "rolling_back" });
+    apiMock.migrationRun.mockResolvedValue({
+      ...existingRun,
+      rollback_preview: {
+        services: [
+          {
+            identity_id: "identity-a",
+            service: "payments/api",
+            serial: "0a1b",
+            fingerprint: "SHA256:CURRENT-A",
+            issuer: "CN=Old CA",
+            not_after: "2026-01-01T00:00:00Z",
+            goes_back: false,
+            detail: "cannot go back: its previous certificate has ended",
+          },
+        ],
+      },
+    });
   });
 
   it("assesses, reviews, and starts only the validated manifest", async () => {
@@ -168,6 +186,9 @@ describe("executable CA migration console (AUD-40)", () => {
     await user.click(screen.getByRole("button", { name: "Review rollback" }));
     const confirmation = screen.getByRole("alertdialog", { name: "Roll back existing-rollover?" });
     expect(confirmation).toHaveTextContent("server-owned rollback path");
+    // The review names what each service gets back before it is confirmed.
+    expect(await within(confirmation).findByText(/Certificate 0a1b, issued by CN=Old CA/)).toBeInTheDocument();
+    expect(within(confirmation).getByText("cannot go back: its previous certificate has ended")).toBeInTheDocument();
     expect(apiMock.rollbackMigrationRun).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Roll back run" }));
     await waitFor(() => expect(apiMock.rollbackMigrationRun).toHaveBeenCalledWith(existingRun.id));

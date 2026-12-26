@@ -47,7 +47,7 @@ func (s *Store) ManagedHostKeyCandidates(ctx context.Context, tenantID, agentID 
 			       ORDER BY r.updated_at DESC, r.id DESC LIMIT 1
 			  ) delivered ON true
 			  JOIN certificates c ON c.tenant_id=i.tenant_id AND c.fingerprint=delivered.fingerprint
-			 WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked')
+			 WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked','handed_over')
 			   AND t.config->>'executor'='agent' AND t.config->>'required_agent_id'=$2
 			   AND key_path.path=ANY($3::text[]) AND octet_length(c.certificate_der)>0
 			   AND (c.status='active' OR (delivered.status='rolled_back' AND c.status='superseded'))

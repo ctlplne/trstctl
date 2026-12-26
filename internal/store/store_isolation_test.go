@@ -363,8 +363,9 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		"internal/store/renewal_health.go": 1,
 		// The leader finds renewals of any tenant that ended without a result, and the time
 		// when the next short-lived certificate is due. It reads identifiers and one time
-		// only, and acts on each renewal under its tenant's own RLS context.
-		"internal/store/unfinished_renewal.go": 2,
+		// only, and acts on each renewal under its tenant's own RLS context. It also finds the
+		// renewals under way, to end those that nothing can carry out any more.
+		"internal/store/unfinished_renewal.go": 3,
 		// The lifecycle sweep's reminders: which tenants have a renewal that keeps failing,
 		// and which have an agent that went quiet. Tenant identifiers only; every row is
 		// then read under that tenant's own RLS context.

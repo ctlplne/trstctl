@@ -491,7 +491,7 @@ func (s *Store) ListOwnershipReattestationCandidates(
 			   AND coalesce(o.application_id, '') <> '' AND coalesce(o.environment, '') <> ''
 			   AND EXISTS (
 			       SELECT 1 FROM identities AS i
-			        WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status <> 'retired')
+			        WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status NOT IN ('retired','handed_over'))
 			   AND `+ownershipReminderDueSQL("$2", "$3", "$4", "$5")+`
 			 ORDER BY o.ownership_verified_at NULLS FIRST, o.id
 			 LIMIT $6`, tenantID, now.UTC(), seconds(cadence), seconds(ownershipReminderLead(cadence)), seconds(OwnershipReminderRepeat), limit)
@@ -539,7 +539,7 @@ func (s *Store) ClaimOwnershipReattestationCandidateTx(
 		  FROM owners AS o
 		 WHERE o.tenant_id = $1 AND o.id = $2
 		   AND coalesce(o.application_id, '') <> '' AND coalesce(o.environment, '') <> ''
-		   AND EXISTS (SELECT 1 FROM identities AS i WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status <> 'retired')
+		   AND EXISTS (SELECT 1 FROM identities AS i WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status NOT IN ('retired','handed_over'))
 		   AND `+ownershipReminderDueSQL("$3", "$4", "$5", "$6")+`
 		 FOR UPDATE`, tenantID, ownerID, now.UTC(), seconds(cadence), seconds(ownershipReminderLead(cadence)), seconds(OwnershipReminderRepeat)).Scan(
 		&owner.ID, &owner.TenantID, &kind, &owner.Name, &owner.Email, &owner.CreatedAt,
@@ -568,7 +568,7 @@ func (s *Store) TenantsWithOwnershipReattestationCandidates(
 		SELECT DISTINCT o.tenant_id::text
 		  FROM owners AS o
 		 WHERE coalesce(o.application_id, '') <> '' AND coalesce(o.environment, '') <> ''
-		   AND EXISTS (SELECT 1 FROM identities AS i WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status <> 'retired')
+		   AND EXISTS (SELECT 1 FROM identities AS i WHERE i.tenant_id = o.tenant_id AND i.owner_id = o.id AND i.status NOT IN ('retired','handed_over'))
 		   AND `+ownershipReminderDueSQL("$1", "$2", "$3", "$4")+`
 		 ORDER BY 1`, now.UTC(), seconds(cadence), seconds(ownershipReminderLead(cadence)), seconds(OwnershipReminderRepeat))
 	if err != nil {

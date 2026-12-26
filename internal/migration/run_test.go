@@ -3,6 +3,8 @@
 package migration_test
 
 import (
+	"time"
+
 	"encoding/json"
 	"strings"
 	"testing"
@@ -146,7 +148,7 @@ func TestFailedSuccessorAutomaticallyRollsBackEveryPublishedMemberAndAcceptsLate
 	if err != nil || len(actions) != 0 || halted.Status != migration.RunHalted || halted.RollbackAttempt != 1 {
 		t.Fatalf("failed inverse = run=%+v actions=%+v err=%v", halted, actions, err)
 	}
-	retried, actions, err := migration.StartRollback(halted)
+	retried, actions, err := migration.StartRollback(halted, time.Time{})
 	if err != nil || retried.Status != migration.RunRollingBack || retried.RollbackAttempt != 2 {
 		t.Fatalf("retry inverse = run=%+v actions=%+v err=%v", retried, actions, err)
 	}

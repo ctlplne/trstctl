@@ -10688,6 +10688,22 @@ export const messages = {
     defaultMessage: "Log checkpoints",
     description: "C5: heading for per-log checkpoint state.",
   },
+  "discovery.ct.ownLog": {
+    defaultMessage: "A log of your own",
+    description: "Heading of the settings for a private CT log.",
+  },
+  "discovery.ct.ownLogCA": {
+    defaultMessage: "Certificate of the CA that signed your log (PEM)",
+    description: "Field for the CA certificate of a private CT log.",
+  },
+  "discovery.ct.ownLogNetworks": {
+    defaultMessage: "Private networks your log is in, one range per line (needs permission to reach private addresses)",
+    description: "Field for the private address ranges of a CT log.",
+  },
+  "discovery.ct.serial": {
+    defaultMessage: "Serial {serial}",
+    description: "Serial number of an unexpected certificate.",
+  },
   "discovery.ct.logs": {
     defaultMessage: "CT logs",
     description: "C5: label for the RFC 6962 logs polled.",
@@ -25618,6 +25634,54 @@ export const messages = {
   "migration.design.confirmRollbackTitle": {
     defaultMessage: "Roll back {plan}?",
     description: "Migration rollback confirmation heading.",
+  },
+  "migration.needs.title": {
+    defaultMessage: "What this run needs before it can start and finish",
+    description: "Heading of the list of job kinds and agents a migration run depends on.",
+  },
+  "migration.needs.job": {
+    defaultMessage: "Agents may run the job {name}",
+    description: "A job kind a run needs.",
+  },
+  "migration.needs.agent": {
+    defaultMessage: "Agent {name}",
+    description: "An agent a run needs.",
+  },
+  "migration.needs.ready": {
+    defaultMessage: "ready",
+    description: "A need that is in place.",
+  },
+  "migration.needs.notReady": {
+    defaultMessage: "not ready",
+    description: "A need that is missing.",
+  },
+  "migration.trust.held": {
+    defaultMessage: "Nothing to distribute: {reason}",
+    description: "A member whose host already trusts the root of the new CA.",
+  },
+  "migration.waiting.title": {
+    defaultMessage: "This run is waiting",
+    description: "Heading over the steps of a run that have not reported.",
+  },
+  "migration.waiting.since": {
+    defaultMessage: "since {at}",
+    description: "When a waiting step was queued.",
+  },
+  "migration.rollback.loading": {
+    defaultMessage: "Reading what each service gets back",
+    description: "Loading state of the rollback review.",
+  },
+  "migration.rollback.unavailable": {
+    defaultMessage: "The list of certificates could not be read. Close this and try again.",
+    description: "Rollback review failed to load.",
+  },
+  "migration.rollback.certificate": {
+    defaultMessage: "Certificate {serial}, issued by {issuer}, valid until {end}",
+    description: "The certificate a service gets back in a rollback.",
+  },
+  "migration.rollback.kept": {
+    defaultMessage: "Stays on the new certificate: {reason}",
+    description: "A member a rollback leaves on its new certificate.",
   },
   "migration.design.confirmRollbackBody": {
     defaultMessage:
@@ -51876,6 +51940,111 @@ export const messages = {
   "identities.lifecycle.retryRenewal": {
     defaultMessage: "Retry renewal",
     description: "Start a failed renewal again; a host job that already failed is ended first.",
+  },
+  "handOver.action": {
+    defaultMessage: "Hand over to somebody else",
+    description: "Button that hands one site over without revoking.",
+  },
+  "handOver.actionMany": {
+    defaultMessage: "Hand over",
+    description: "Button that hands the selected sites over without revoking.",
+  },
+  "handOver.actionHelp": {
+    defaultMessage: "trstctl stops renewing and watching the site. The certificate stays valid and in place.",
+    description: "Help under the hand-over button.",
+  },
+  "handOver.titleOne": {
+    defaultMessage: "Hand over {name}",
+    description: "Title of the hand-over dialog for one site.",
+  },
+  "handOver.titleMany": {
+    defaultMessage: "Hand over {count} sites",
+    description: "Title of the hand-over dialog for several sites.",
+  },
+  "handOver.intro": {
+    defaultMessage:
+      "trstctl stops renewing and watching these sites. Nothing is revoked, and nothing on the host changes. The new keeper has to renew them before they end.",
+    description: "Introduction of the hand-over dialog.",
+  },
+  "handOver.doneIntro": {
+    defaultMessage: "Give this list to whoever takes the sites. It stays in Handed-over sites at the end of this page.",
+    description: "After a hand-over.",
+  },
+  "handOver.to": {
+    defaultMessage: "Who takes them",
+    description: "Field for the person or team who takes the sites.",
+  },
+  "handOver.review": {
+    defaultMessage: "Review",
+    description: "Button that previews a hand-over.",
+  },
+  "handOver.confirm": {
+    defaultMessage: "Hand over {count}",
+    description: "Button that confirms a hand-over.",
+  },
+  "handOver.certificate": {
+    defaultMessage: "Certificate {serial}, issued by {issuer}, valid until {end}",
+    description: "The certificate of a handed-over site.",
+  },
+  "handOver.owner": {
+    defaultMessage: "Owner: {name}",
+    description: "Owner of a handed-over site.",
+  },
+  "handOver.failed": {
+    defaultMessage: "The sites could not be handed over. Try again.",
+    description: "A hand-over failed.",
+  },
+  "handOver.terminal": {
+    defaultMessage: "Handed over. trstctl no longer renews or watches this site; its certificate stays valid.",
+    description: "State of a handed-over identity.",
+  },
+  "handOver.list": {
+    defaultMessage: "Handed-over sites",
+    description: "Heading of the list of sites that somebody else looks after now.",
+  },
+  "handOver.listHelp": {
+    defaultMessage: "Sites that somebody else looks after now. trstctl neither renews nor watches them.",
+    description: "Help under the list of handed-over sites.",
+  },
+  "handOver.listLoading": {
+    defaultMessage: "Loading the handed-over sites.",
+    description: "The list of handed-over sites is being read.",
+  },
+  "handOver.listFailed": {
+    defaultMessage: "The handed-over sites could not be read",
+    description: "The list of handed-over sites failed to load.",
+  },
+  "handOver.listEmpty": {
+    defaultMessage: "No site has been handed over.",
+    description: "The list of handed-over sites is empty.",
+  },
+  "handOver.taken": {
+    defaultMessage: "Taken by {name} on {time}",
+    description: "Who took a site and when.",
+  },
+  "handOver.result.handedOver": {
+    defaultMessage: "Handed over",
+    description: "Result of a hand-over.",
+  },
+  "handOver.result.wouldHandOver": {
+    defaultMessage: "Ready to hand over",
+    description: "Preview result of a hand-over.",
+  },
+  "handOver.result.alreadyHandedOver": {
+    defaultMessage: "Handed over already",
+    description: "Result of a hand-over.",
+  },
+  "handOver.result.cannotHandOver": {
+    defaultMessage: "Cannot be handed over",
+    description: "Result of a hand-over.",
+  },
+  "handOver.result.failed": {
+    defaultMessage: "Failed",
+    description: "Result of a hand-over.",
+  },
+  "identities.lifecycle.renewalBlocked": {
+    defaultMessage: "Renewal is on hold: {reason}.",
+    description: "A renewal that nothing can carry out, with the reason and what to do.",
   },
   "identities.lifecycle.renewalFailedCause": {
     defaultMessage: "The last renewal failed. {cause}",

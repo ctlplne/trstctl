@@ -918,7 +918,9 @@ type Server struct {
 	outboxChanges      atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
 	idemGC             *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
 	outboxGC           *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
-	obHandler          orchestrator.Handler
+	// blockedRenewalsSeen is where the last sweep over the renewals under way stopped.
+	blockedRenewalsSeen atomic.Pointer[store.UnfinishedRenewal]
+	obHandler           orchestrator.Handler
 
 	tenantPrivateEgressCeiling []string
 	allowTestCTLogLoopbackHTTP bool
@@ -5137,6 +5139,9 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 	if err := s.failUnfinishedRenewals(ctx, now); err != nil {
 		sweepErrors = append(sweepErrors, err)
 	}
+	if err := s.holdBlockedRenewals(ctx); err != nil {
+		sweepErrors = append(sweepErrors, err)
+	}
 	// Before renewals: the warning is about the certificate installed now.
 	unconfirmed, err := s.runUnconfirmedInstallNoticesAt(ctx, now)
 	if err != nil {
@@ -5343,11 +5348,18 @@ func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candi
 		s.logger.Info("lifecycle renewal held: paused by an operator rollback", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("target_id", pausedTarget))
 		return false, nil
 	}
-	if waits, err := s.failedRenewalWaits(ctx, tenant, ident, servedCertificate, now); err != nil || waits {
-		return false, err
-	}
 	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenant, servedCertificate, now, cutoff)
 	if err != nil || !due {
+		return false, err
+	}
+	// A renewal that nothing can carry out is not started: the owner hears why.
+	if block, err := s.renewalBlock(ctx, tenant, ident); err != nil || block.Blocked() {
+		if err == nil {
+			err = s.warnBlockedRenewal(ctx, tenant, ident, servedCertificate, block)
+		}
+		return false, err
+	}
+	if waits, err := s.failedRenewalWaits(ctx, tenant, ident, servedCertificate, now); err != nil || waits {
 		return false, err
 	}
 	payload, err := json.Marshal(transitionTrigger{

@@ -1519,7 +1519,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	}
 	for _, eventType := range []string{
 		EventIdentityIssued, EventIdentityDeployed, EventIdentityRevoked,
-		EventIdentityRenewing, EventIdentityRenewed, EventIdentityRetired,
+		EventIdentityRenewing, EventIdentityRenewed, EventIdentityRetired, EventIdentityHandedOver,
 		EventIdentityRenewalFailed, EventIdentityRenewalRecovered,
 	} {
 		policies[privacyEventPolicyKey{EventType: eventType, Version: 1}] = identityTransitionV1
@@ -2183,7 +2183,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	}
 	for _, eventType := range []string{
 		EventIdentityIssued, EventIdentityDeployed, EventIdentityRevoked,
-		EventIdentityRenewing, EventIdentityRenewed, EventIdentityRetired,
+		EventIdentityRenewing, EventIdentityRenewed, EventIdentityRetired, EventIdentityHandedOver,
 		EventIdentityRenewalFailed, EventIdentityRenewalRecovered,
 	} {
 		shapes[privacyEventPolicyKey{EventType: eventType, Version: 1}] = privacyPayloadShape[privacyIdentityTransitionV1]()

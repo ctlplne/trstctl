@@ -111,6 +111,8 @@ type ctLogDiscoveryConfig struct {
 	MaxBatch             int      `json:"max_batch"`
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs"`
+	// CABundlePEM is the CA of a log of one's own, trusted beside the system roots.
+	CABundlePEM string `json:"ca_bundle_pem"`
 }
 
 type manualDiscoveryFinding struct {
@@ -909,6 +911,9 @@ func ctLogDiscoverySettings(raw json.RawMessage, ceiling []string, allowLoopback
 			}
 		}
 	}
+	if err := ctmonitor.TrustLogCA(client, cfg.CABundlePEM); err != nil {
+		return nil, nil, 0, nil, err
+	}
 	return logs, domains, cfg.MaxBatch, client, nil
 }
 
@@ -956,6 +961,7 @@ func ctFindingMetadata(f ctmonitor.Finding) (map[string]any, int) {
 		"not_after":        f.NotAfter,
 		"matched_domain":   f.MatchedDomain,
 		"authority_key_id": f.AuthorityKeyID,
+		"next_step":        ctmonitor.UnexpectedNextStep,
 	}
 	f.Posture.AddTo(meta)
 	if f.RSASPKI != "" {

@@ -39,6 +39,6 @@ func (s *Store) PoolAgentOccupiedTx(ctx context.Context, tx pgx.Tx, tenantID, so
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM identities i
  JOIN deployment_targets t ON t.tenant_id=i.tenant_id AND t.id::text=i.attributes->>'deployment_target_id'
  WHERE i.tenant_id=$1 AND i.attributes->>'endpoint_pool_identity_id'=$2 AND i.id::text<>$3
- AND i.status NOT IN ('retired','revoked') AND t.config->>'required_agent_id'=$4)`, tenantID, sourceID, memberID, agentID).Scan(&found)
+ AND i.status NOT IN ('retired','revoked','handed_over') AND t.config->>'required_agent_id'=$4)`, tenantID, sourceID, memberID, agentID).Scan(&found)
 	return found, err
 }

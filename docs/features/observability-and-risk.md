@@ -262,7 +262,11 @@ warning of mis-issuance, shadow IT, or attack. trstctl's monitor polls CT logs
 incrementally from a saved checkpoint, matches entries against watched domains (resistant
 to the `example.com.evil.net` suffix trick), and alerts on anything not already in your
 [inventory](discovery-and-inventory.md). Alerts use reliable, journaled, at-least-once
-delivery with an idempotency key (`ct:<log>:<index>`) so a retry never double-alerts.
+delivery with one key for each certificate, so a retry, a second log or the precertificate
+never alerts twice. The finding names the certificate's names, issuer and serial number and
+says what to do. The alert goes to the owner recorded for the name: the identity or the
+inventoried certificate that carries it, or else the watched domain. A certificate that
+trstctl ordered is in the inventory and raises nothing.
 Polling runs in its own bounded lane, RFC 6962 binary parsing stays inside the single
 crypto path, and checkpoints persist so monitoring resumes across restarts, tenant-isolated
 at the database layer.
@@ -323,6 +327,52 @@ detail, and a one-click hand-off to the rogue-certificate remediation path. Post
 the read-only evidence view and links back to this one reviewed workflow; it cannot bypass
 preview with a second direct-save form. It previously appeared on Discovery only as a single count shared
 with drift detection, which is why operators could not find the capability at all.
+
+**A log of your own.** A log that your organization runs, or a stand-in in an evaluation,
+often has a certificate from a private CA and a private address. Add both to the source
+(**Discovery → A log of your own**, or these fields of the same request); certificate and
+address checks stay on:
+
+```json
+{
+  "logs": ["https://ct.corp.example"],
+  "watched_domains": ["example.com"],
+  "ca_bundle_pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n",
+  "allow_private_endpoint": true,
+  "private_egress_cidrs": ["10.20.0.0/24"]
+}
+```
+
+`ca_bundle_pem` holds CA certificates only and is trusted beside the system roots. A private
+address needs the `egress:private` permission and a range the operator allows.
+
+**When a run fails**, its reason says which of these it was: no connection, the name did not
+resolve, a timeout, a certificate that is not trusted, an address the egress policy refuses,
+an HTTP error, or an answer that is not a CT log's.
+
+**CAA and the watch belong together.** A [CAA record](acme-and-dns.md#whos-allowed-to-issue-caa-f72)
+tells public CAs who may issue for your domain, before they issue. The watch shows what was
+issued anyway, afterwards: by a CA that did not honor the record, through an account at the
+allowed CA that is not yours, or for a domain without a record. For example, publish
+
+```
+example.com.  3600  IN  CAA  0 issue "letsencrypt.org"
+example.com.  3600  IN  CAA  0 issuewild ";"
+example.com.  3600  IN  CAA  0 iodef "mailto:pki@example.com"
+```
+
+and watch the same domain:
+
+```sh
+trstctl-cli discovery ct-monitoring update -f - <<'JSON'
+{"logs": ["https://ct.example-log.org/2027"], "watched_domains": ["example.com"], "run_now": true}
+JSON
+```
+
+A finding whose issuer is not Let's Encrypt then means that a CA ignored the record or that
+the record was changed. A finding from Let's Encrypt that trstctl did not order means that
+somebody else proved control of the name. In both cases, ask the owner of the name, revoke
+at the issuer, and check who can change the zone and its web server.
 
 **What it does not cover.** CT monitoring sees exactly the domains and IP addresses you
 list and the logs you poll — nothing else. A domain or address you have not added, or a log

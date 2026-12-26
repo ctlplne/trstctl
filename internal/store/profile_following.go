@@ -16,7 +16,7 @@ func (s *Store) IdentitiesFollowingProfiles(ctx context.Context, tenantID string
 		rows, err := tx.Query(ctx,
 			`SELECT coalesce(nullif(attributes->>'profile_name', ''), attributes->>'profile', '') AS rule, count(*)
 			   FROM identities
-			  WHERE tenant_id = $1 AND status NOT IN ('revoked', 'retired')
+			  WHERE tenant_id = $1 AND status NOT IN ('revoked', 'retired', 'handed_over')
 			  GROUP BY 1`, tenantID)
 		if err != nil {
 			return err

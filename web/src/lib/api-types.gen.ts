@@ -2549,7 +2549,7 @@ export interface BulkRevokeRequest {
   kind?: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
   owner_id?: string;
   reason: "unspecified" | "keyCompromise" | "caCompromise" | "affiliationChanged" | "superseded" | "cessationOfOperation" | "certificateHold" | "privilegeWithdrawn" | "aaCompromise";
-  status?: "requested" | "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired";
+  status?: "requested" | "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired" | "handed_over";
 }
 
 export interface BulkRevokeResult {
@@ -3381,6 +3381,7 @@ export interface CTMonitoringLog {
 
 export interface CTMonitoringRequest {
   allow_private_endpoint?: boolean;
+  ca_bundle_pem?: string;
   dry_run?: boolean;
   logs: string[];
   max_batch?: number;
@@ -6590,6 +6591,23 @@ export interface GraphTrustStores {
   stores: GraphNode[];
 }
 
+export interface HandOverItem {
+  certificate?: { dns_names: string[]; fingerprint: string; issuer: string; not_after?: string; serial: string };
+  destination?: { agent?: string; connector: string; files: Record<string, unknown>; name: string };
+  detail?: string;
+  handed_over_at?: string;
+  handed_to?: string;
+  identity_id: string;
+  name: string;
+  owner?: { email?: string; name: string };
+  result?: "handed_over" | "would_hand_over" | "already_handed_over" | "cannot_hand_over" | "failed";
+  state: string;
+}
+
+export interface HandedOverList {
+  items: HandOverItem[];
+}
+
 export interface HomeAttention {
   ended_served?: HomeCount;
   installations_unconfirmed?: number;
@@ -6693,7 +6711,7 @@ export interface Identity {
   id: string;
   installation_check?: { address?: string; checked_at?: string; destination: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
   installed_on?: { address?: string; destination: string; server?: string };
-  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
   issuance_failure_code?: string;
   issuance_failure_detail?: string;
   issuer_id?: string;
@@ -6702,6 +6720,7 @@ export interface Identity {
   not_after?: string;
   not_before?: string;
   owner_id: string;
+  renewal_blocked?: string;
   renewal_failure?: { attempt: number; cause: string; job_id: number };
   renewal_paused?: IdentityRenewalPause[];
   status: string;
@@ -6735,7 +6754,7 @@ export interface IdentityApplicationView {
   enrollment?: { current_method?: string; first_certificate_id?: string; first_method?: string };
   host_pool?: { can_renew: boolean; id: string; members: ({ address?: string; certificate_id?: string; checked_at?: string; fingerprint?: string; identity_id: string; observed_fingerprint?: string; receipt_id?: string; revision?: string; state: "verified" | "unconfirmed" | "blocked" | "pending" | "failed"; target_id: string; target_name: string })[]; truncated?: boolean; verified: number };
   identity: Identity;
-  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
   issuer: { certificate_issuer?: string; id?: string; name?: string; source: "platform" | "private" | "external" };
   owner?: { application?: string; environment?: string; id: string; kind: string; name: string; service?: string };
   profile?: { enrollment_methods: string[]; name: string; requires_approval: boolean; spec_digest: string; version: number };
@@ -6774,6 +6793,17 @@ export interface IdentityDeploymentEvidence {
   identity_id: string;
   read_at: string;
   receipt?: ConnectorDelivery;
+}
+
+export interface IdentityHandOverRequest {
+  handed_to: string;
+  identity_ids: string[];
+  preview?: boolean;
+}
+
+export interface IdentityHandOverResult {
+  items: HandOverItem[];
+  preview: boolean;
 }
 
 export interface IdentityIssuanceResult {
@@ -8346,7 +8376,11 @@ export interface MigrationApprovalUse {
 }
 
 export interface MigrationAssessRequest {
+  member_bindings?: MigrationRunStartMember[];
   min_trust_percent?: number;
+  new_authority_id?: string;
+  new_external_ca_id?: string;
+  new_trust_anchor_pem?: string;
   plan_id?: string;
   require_full_trust?: boolean;
   revoke_predecessors?: boolean;
@@ -8365,9 +8399,11 @@ export interface MigrationAssessment {
   guidance: string;
   members: number;
   migratable: number;
+  needs?: ({ detail: string; kind: "job_kind" | "agent"; members: string[]; name: string; ready: boolean })[];
   plan_id: string;
   predecessors?: MigrationPredecessorPreview[];
   revoke_predecessors: boolean;
+  trust_held?: { detail: string; member: string }[];
   unknowns: MigrationUnknown[];
   waves: MigrationAssessedWave[];
 }
@@ -8393,6 +8429,7 @@ export interface MigrationMemberBinding {
   predecessor_certificate_id: string;
   predecessor_external_ca_id?: string;
   predecessor_fingerprint: string;
+  predecessor_not_after?: string;
   predecessor_source?: string;
   required_agent_id?: string;
   subject_common_name: string;
@@ -8405,6 +8442,7 @@ export interface MigrationMemberBinding {
   target_config: Record<string, unknown>;
   target_id: string;
   target_revision: string;
+  trust_already_held?: string;
   trust_anchor_fingerprint: string;
   trust_anchor_path: string;
   trust_anchor_pem: string;
@@ -8447,9 +8485,11 @@ export interface MigrationRun {
   require_observed_traffic?: boolean;
   revoke_predecessors?: boolean;
   rollback_attempt?: number;
+  rollback_preview?: { refused?: string; services: { detail: string; fingerprint: string; goes_back: boolean; identity_id: string; identity_name?: string; issuer?: string; not_after?: string; serial?: string; service: string }[] };
   rollback_stage?: string;
   rollback_wave_id?: string;
   status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete" | "ended";
+  waiting?: ({ agent_name?: string; detail: string; identity_id: string; job_kind: string; reason: "job_kind_not_allowed" | "agent_removed" | "agent_not_reporting" | "agent_working" | "waiting_for_agent" | "waiting_for_control_plane" | "delivery_failed" | "waiting_for_traffic"; service: string; since?: string; wave_id: string })[];
   waves: MigrationRunWave[];
 }
 
@@ -8467,6 +8507,8 @@ export interface MigrationRunMember {
   attempt?: number;
   binding: MigrationMemberBinding;
   identity_id: string;
+  kept_successor?: string;
+  kept_trust?: boolean;
   live_verified_at?: string;
   revocation_verdict?: string;
   rollback_successor_verdict?: string;
@@ -8522,7 +8564,7 @@ export interface MigrationRunWave {
 
 export interface MigrationUnknown {
   detail: string;
-  kind: "no_trust_store_observed" | "no_verification_address" | "no_deployment_target" | "predecessor_not_revocable";
+  kind: "no_trust_store_observed" | "no_verification_address" | "no_deployment_target" | "predecessor_not_revocable" | "start_refused" | "job_kind_not_allowed";
   member: string;
 }
 

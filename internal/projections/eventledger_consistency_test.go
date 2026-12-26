@@ -254,6 +254,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventApprovalStatusChanged:                    "EventApprovalStatusChanged",
 	projections.EventIdentityRenewalFailed:                    "EventIdentityRenewalFailed",
 	projections.EventIdentityRenewalRecovered:                 "EventIdentityRenewalRecovered",
+	projections.EventIdentityHandedOver:                       "EventIdentityHandedOver",
 	projections.EventPQCPilotStarted:                          "EventPQCPilotStarted",
 	projections.EventPQCPilotWaveDispatched:                   "EventPQCPilotWaveDispatched",
 	projections.EventPQCPilotWaveAssessed:                     "EventPQCPilotWaveAssessed",

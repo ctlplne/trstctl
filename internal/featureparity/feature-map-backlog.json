@@ -5088,7 +5088,9 @@
                 "listRevocationRelayWaits",
                 "listRevocationCaches",
                 "listRevocationNotices",
-                "closeIdentities"
+                "closeIdentities",
+                "handOverIdentities",
+                "listHandedOverIdentities"
             ],
             "api_na": "",
             "cli_surface": [
@@ -5110,7 +5112,9 @@
                 "identities compromise-status",
                 "identities compromise-retry",
                 "certificates revocation-notices",
-                "identities close"
+                "identities close",
+                "identities hand-over",
+                "identities handed-over"
             ],
             "cli_na": "",
             "facet_evidence": {

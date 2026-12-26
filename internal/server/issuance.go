@@ -820,7 +820,7 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 		// when this worker stopped. Reconcile only that exact retained result.
 		if strings.HasPrefix(m.IdempotencyKey, "transition:issuance-request-issue:") {
 			identity, readErr := d.store.GetIdentity(ctx, m.TenantID, p.IdentityID)
-			if readErr == nil && (identity.Status == string(orchestrator.StateRevoked) || identity.Status == string(orchestrator.StateRetired)) {
+			if readErr == nil && (identity.Status == string(orchestrator.StateRevoked) || identity.Status == string(orchestrator.StateRetired) || identity.Status == string(orchestrator.StateHandedOver)) {
 				requestKey := strings.TrimPrefix(m.IdempotencyKey, "transition:")
 				result, resultErr := d.store.GetIdentityIssuanceResult(ctx, m.TenantID, p.IdentityID, requestKey)
 				if resultErr == nil && result.Certificate != nil {

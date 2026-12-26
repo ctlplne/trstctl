@@ -5,6 +5,14 @@ import { translateNow } from "@/i18n/I18nProvider";
  * plain words read from the control plane's own records. The detail's lifecycle actions
  * carry the one Retry renewal; this names what it retries. */
 export function IdentityRenewalFailure({ identity }: { identity: Identity }) {
+  // Nothing can carry out a renewal: say that first, with the way out.
+  if (identity.renewal_blocked) {
+    return (
+      <p role="status" className="mt-2 rounded-md border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-xs font-medium text-foreground">
+        {translateNow("identities.lifecycle.renewalBlocked", { reason: identity.renewal_blocked })}
+      </p>
+    );
+  }
   const cause = identity.renewal_failure?.cause;
   if (!cause || (identity.status !== "renewal_failed" && identity.status !== "renewing")) return null;
   return (

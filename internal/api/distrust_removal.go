@@ -89,6 +89,9 @@ func (a *API) removeDistrustedRoot(w http.ResponseWriter, r *http.Request) {
 			if target.Fingerprint != request.Fingerprint || target.AnchorPath != request.AnchorPath {
 				return 0, nil, errStatus(http.StatusConflict, "the finding's fingerprint or path differs from the reviewed request; read the finding again")
 			}
+			if err := a.requireAgentJobKind("trust.distribute", "removing a root from a host"); err != nil {
+				return 0, nil, err
+			}
 			receipt, err := a.orch.RequestDistrustedRootRemoval(ctx, tenantID, orchestrator.DistrustedRootRemovalRequest{
 				FindingID: finding.ID, Fingerprint: target.Fingerprint, AnchorPath: target.AnchorPath,
 				Reason: request.Reason, RequestedBy: principal.Subject, IdempotencyKey: idempotencyKey,

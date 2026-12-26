@@ -544,6 +544,35 @@ Then run the read-only assessment:
 trstctl-cli migrations assess -f assessment.json
 ```
 
+Give the assessment the issuer and each member's binding, and it also reports
+everything the start would refuse (`start_refused`), such as the wrong agent or one trust
+file shared by two waves:
+
+```json
+{
+  "new_authority_id": "11111111-1111-4111-8111-111111111111",
+  "member_bindings": [
+    {"identity_id": "22222222-2222-4222-8222-222222222222",
+     "agent_id": "33333333-3333-4333-8333-333333333333",
+     "trust_anchor_path": "/etc/trstctl/roots/next.pem"}
+  ]
+}
+```
+
+The console sends both. The answer's `needs` list names the jobs and agents the run depends
+on. Set these up before you start:
+
+| What | Where | For |
+| --- | --- | --- |
+| `trust.distribute`, `endpoint.renew`, `connector.rollback` in `agent_channel.claimable_job_kinds` | control plane, then restart | a host member |
+| `connector.deploy`, `connector.rollback` in the same list | control plane | a network appliance member |
+| `--relay-claim --host-exec-profile <file>` | the host agent | a host member |
+| `--inventory-os-trust-roots /etc/ssl/certs` (Red Hat: `/etc/pki/tls/certs`) | the host agent | so the assessment sees the host's trust store |
+
+A missing job kind is an unknown (`job_kind_not_allowed`). While a run waits, `waiting` on
+the run, and the Migration page, say for each step which job or agent it waits for, since
+when, and what to do.
+
 Then start a reviewed manifest with a fresh `Idempotency-Key` (the CLI supplies one
 unless you override it):
 
@@ -568,7 +597,12 @@ unless you override it):
 ```
 
 `new_authority_id` must name an active signer-backed hierarchy authority in the
-same tenant. The control plane reads its public certificate and freezes both the
+same tenant, a root or an issuing CA. A client has to trust the root, so the run
+distributes only the root at the top of that CA's chain. A host whose certificate
+chains to that root already, or whose last inventory shows the root in the system
+trust store, gets nothing: the assessment (`trust_held`) and the run
+(`trust_already_held`) say so, and a rollback removes nothing there. A rollback
+also leaves a trust file that held the root before the run. The control plane reads its public certificate and freezes both the
 authority ID and anchor fingerprint into every member binding. Private keys never
 enter the manifest or control-plane process. When the trust receipt arrives, the
 successor is signed by that exact authority; a later CA rotation does not silently
@@ -642,6 +676,13 @@ restore and verify predecessor leaves newest wave first, restore inventory truth
 the same migration event, and remove successor trust only after the leaf inverse
 passes. A failed inverse halts with its durable attempt cursor; a later manual retry
 uses fresh outbox identities rather than replaying a terminal job.
+
+Before you confirm **Review rollback**, the console lists each service with the certificate it
+gets back, who issued it and until when it is valid (`rollback_preview` on
+`GET /api/v1/migrations/runs/{id}`). A rollback never puts an ended certificate back: that
+service stays on the new certificate and keeps the new trust file, and `kept_successor` says
+so. To take it off the new CA, issue a new certificate from the old CA and deploy it to the
+service. If every previous certificate has ended, the rollback is refused.
 
 When a host cannot install the trust file, `halt_reason` names the file, the agent and the
 cause: the folder does not exist, the host profile does not allow the path (`allowed_roots`),

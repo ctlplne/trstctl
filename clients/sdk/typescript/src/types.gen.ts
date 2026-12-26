@@ -6469,6 +6469,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/identities/hand-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand sites over to somebody else: stop renewing and watching them, keep the certificate valid and in place; with preview true, only say what would happen */
+        post: operations["handOverIdentities"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/identities/handed-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List handed-over sites with their files, CA, owner, certificate end, and when and to whom each went */
+        get: operations["listHandedOverIdentities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities/{id}": {
         parameters: {
             query?: never;
@@ -17735,7 +17769,7 @@ export interface components {
             /** @enum {string} */
             reason: "unspecified" | "keyCompromise" | "caCompromise" | "affiliationChanged" | "superseded" | "cessationOfOperation" | "certificateHold" | "privilegeWithdrawn" | "aaCompromise";
             /** @enum {string} */
-            status?: "requested" | "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired";
+            status?: "requested" | "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired" | "handed_over";
         };
         BulkRevokeResult: {
             items: components["schemas"]["BulkRevokeItem"][];
@@ -18755,6 +18789,8 @@ export interface components {
         };
         CTMonitoringRequest: {
             allow_private_endpoint?: boolean;
+            /** @description PEM certificate of the CA that signed a log of your own, trusted beside the system roots. */
+            ca_bundle_pem?: string;
             dry_run?: boolean;
             logs: string[];
             max_batch?: number;
@@ -23473,6 +23509,40 @@ export interface components {
             store_count: number;
             stores: components["schemas"]["GraphNode"][];
         };
+        HandOverItem: {
+            certificate?: {
+                dns_names: string[];
+                fingerprint: string;
+                issuer: string;
+                /** Format: date-time */
+                not_after?: string;
+                serial: string;
+            };
+            destination?: {
+                agent?: string;
+                connector: string;
+                /** @description The destination's file paths, names and checked address. */
+                files: Record<string, never>;
+                name: string;
+            };
+            detail?: string;
+            /** Format: date-time */
+            handed_over_at?: string;
+            handed_to?: string;
+            /** Format: uuid */
+            identity_id: string;
+            name: string;
+            owner?: {
+                email?: string;
+                name: string;
+            };
+            /** @enum {string} */
+            result?: "handed_over" | "would_hand_over" | "already_handed_over" | "cannot_hand_over" | "failed";
+            state: string;
+        };
+        HandedOverList: {
+            items: components["schemas"]["HandOverItem"][];
+        };
         HomeAttention: {
             ended_served?: components["schemas"]["HomeCount"];
             /** @description Sites whose installed certificate no check has found at its listener yet. */
@@ -23633,7 +23703,7 @@ export interface components {
              * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.
              * @enum {string}
              */
-            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
             /** @description Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery. */
             issuance_failure_code?: string;
             /** @description The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes. */
@@ -23649,6 +23719,8 @@ export interface components {
             not_before?: string;
             /** Format: uuid */
             owner_id: string;
+            /** @description Why nothing can carry out a renewal now, and what to do: the destination is switched off or removed, its agent was removed, or the CA or certificate rule is retired. */
+            renewal_blocked?: string;
             /** @description On a single identity read. While status is renewal_failed: the newest renewal that did not complete, and why; retry renewal (a transition to renewing) starts a new attempt. While status is renewing: present only when the renewal waits for the signer or the event log, and goes on by itself. */
             renewal_failure?: {
                 attempt: number;
@@ -23830,7 +23902,7 @@ export interface components {
             };
             identity: components["schemas"]["Identity"];
             /** @enum {string} */
-            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
             issuer: {
                 certificate_issuer?: string;
                 id?: string;
@@ -23933,6 +24005,18 @@ export interface components {
             /** Format: date-time */
             read_at: string;
             receipt?: components["schemas"]["ConnectorDelivery"];
+        };
+        IdentityHandOverRequest: {
+            /** @description Who takes the sites; recorded with the time of the hand-over. */
+            handed_to: string;
+            /** @description The sites to hand over, one identity each. */
+            identity_ids: string[];
+            /** @description Say what would happen and change nothing. */
+            preview?: boolean;
+        };
+        IdentityHandOverResult: {
+            items: components["schemas"]["HandOverItem"][];
+            preview: boolean;
         };
         /** @description Exact accepted issuance and its recorded public certificate. Failed means the worker exhausted automatic attempts. Check the issuer before retrying. Unavailable means no recorded leaf and either missing delivery evidence or a completed worker without a signing result. Cancelled means the job stopped after revocation or retirement and cannot be retried. Pending includes the exact agent job for a host-generated key. A recorded certificate takes precedence over worker status. Verify delivery and the live listener separately. Reads never retry issuance. */
         IdentityIssuanceResult: {
@@ -26113,7 +26197,17 @@ export interface components {
             to_state?: string;
         };
         MigrationAssessRequest: {
+            /** @description each member's agent and trust file, as the start would take them */
+            member_bindings?: components["schemas"]["MigrationRunStartMember"][];
             min_trust_percent?: number;
+            /**
+             * Format: uuid
+             * @description with member_bindings, also report everything a start with this CA would refuse
+             */
+            new_authority_id?: string;
+            /** @description the same for a start with this external CA; needs new_trust_anchor_pem */
+            new_external_ca_id?: string;
+            new_trust_anchor_pem?: string;
             plan_id?: string;
             require_full_trust?: boolean;
             /** @description assess a planned CA switch (P3-L4): also list the certificate each member's switch would revoke and the trstctl CA that would revoke it */
@@ -26135,9 +26229,23 @@ export interface components {
             guidance: string;
             members: number;
             migratable: number;
+            /** @description The job kinds and agents the run depends on. */
+            needs?: {
+                detail: string;
+                /** @enum {string} */
+                kind: "job_kind" | "agent";
+                members: string[];
+                name: string;
+                ready: boolean;
+            }[];
             plan_id: string;
             predecessors?: components["schemas"]["MigrationPredecessorPreview"][];
             revoke_predecessors: boolean;
+            /** @description Members whose host trusts the new CA's root already, so nothing is distributed. */
+            trust_held?: {
+                detail: string;
+                member: string;
+            }[];
             unknowns: components["schemas"]["MigrationUnknown"][];
             waves: components["schemas"]["MigrationAssessedWave"][];
         };
@@ -26174,6 +26282,8 @@ export interface components {
             predecessor_certificate_id: string;
             predecessor_external_ca_id?: string;
             predecessor_fingerprint: string;
+            /** Format: date-time */
+            predecessor_not_after?: string;
             predecessor_source?: string;
             /** Format: uuid */
             required_agent_id?: string;
@@ -26188,6 +26298,8 @@ export interface components {
             /** Format: uuid */
             target_id: string;
             target_revision: string;
+            /** @description Why this host needs no new anchor; the member has no trust work. */
+            trust_already_held?: string;
             trust_anchor_fingerprint: string;
             trust_anchor_path: string;
             /** Format: byte */
@@ -26230,10 +26342,41 @@ export interface components {
             require_observed_traffic?: boolean;
             revoke_predecessors?: boolean;
             rollback_attempt?: number;
+            rollback_preview?: {
+                /** @description Why the run cannot be rolled back at all. */
+                refused?: string;
+                services: {
+                    detail: string;
+                    fingerprint: string;
+                    goes_back: boolean;
+                    /** Format: uuid */
+                    identity_id: string;
+                    identity_name?: string;
+                    issuer?: string;
+                    /** Format: date-time */
+                    not_after?: string;
+                    serial?: string;
+                    service: string;
+                }[];
+            };
             rollback_stage?: string;
             rollback_wave_id?: string;
             /** @enum {string} */
             status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete" | "ended";
+            /** @description The steps of a running or rolling-back run that have not reported. */
+            waiting?: {
+                agent_name?: string;
+                detail: string;
+                /** Format: uuid */
+                identity_id: string;
+                job_kind: string;
+                /** @enum {string} */
+                reason: "job_kind_not_allowed" | "agent_removed" | "agent_not_reporting" | "agent_working" | "waiting_for_agent" | "waiting_for_control_plane" | "delivery_failed" | "waiting_for_traffic";
+                service: string;
+                /** Format: date-time */
+                since?: string;
+                wave_id: string;
+            }[];
             waves: components["schemas"]["MigrationRunWave"][];
         };
         MigrationRunActionRequest: {
@@ -26256,6 +26399,10 @@ export interface components {
             binding: components["schemas"]["MigrationMemberBinding"];
             /** Format: uuid */
             identity_id: string;
+            /** @description Why a rollback leaves this member on its new certificate and trust. */
+            kept_successor?: string;
+            /** @description A rollback left this member's trust file, because a service on the host stays on the new certificate. */
+            kept_trust?: boolean;
             /** Format: date-time */
             live_verified_at?: string;
             revocation_verdict?: string;
@@ -26322,7 +26469,7 @@ export interface components {
         MigrationUnknown: {
             detail: string;
             /** @enum {string} */
-            kind: "no_trust_store_observed" | "no_verification_address" | "no_deployment_target" | "predecessor_not_revocable";
+            kind: "no_trust_store_observed" | "no_verification_address" | "no_deployment_target" | "predecessor_not_revocable" | "start_refused" | "job_kind_not_allowed";
             member: string;
         };
         NHIAttackPathRequest: {
@@ -54224,6 +54371,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentityCloseResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    handOverIdentities: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityHandOverRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityHandOverResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listHandedOverIdentities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandedOverList"];
                 };
             };
             /** @description client error */

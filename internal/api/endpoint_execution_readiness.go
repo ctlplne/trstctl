@@ -88,6 +88,16 @@ func (a *API) validateContainmentExecutionReady() error {
 	return nil
 }
 
+// requireAgentJobKind refuses work that only an agent can carry out while no
+// agent may claim it: queued, it would stand still without saying why.
+func (a *API) requireAgentJobKind(kind, work string) error {
+	if a.agentJobClaimable == nil || a.agentJobClaimable(kind) {
+		return nil
+	}
+	return errStatus(http.StatusServiceUnavailable, work+" needs "+kind+
+		" enabled in agent_channel.claimable_job_kinds; ask the control-plane operator to enable it, then try again")
+}
+
 // A purge preview promises that an enrolled host can claim the removal job.
 func (a *API) validatePurgeExecutionReady() error {
 	if a.agentJobClaimable == nil || !a.agentJobClaimable("endpoint.purge") {

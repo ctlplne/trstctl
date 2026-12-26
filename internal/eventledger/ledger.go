@@ -145,6 +145,7 @@ const (
 	EventIdentityRenewalRecovered        = "identity.renewal_recovered"
 	EventIdentityRevoked                 = "identity.revoked"
 	EventIdentityRetired                 = "identity.retired"
+	EventIdentityHandedOver              = "identity.handed_over"
 	EventIssuerCreated                   = "issuer.created"
 	EventDeploymentTargetUpserted        = "deployment_target.upserted"
 	EventDeploymentTargetDeleted         = "deployment_target.deleted"
@@ -349,6 +350,7 @@ var ledger = []FeatureEvent{
 	}},
 	{"F6", "Lifecycle automation", "revoke", "transitionIdentity", []string{EventIdentityRevoked}},
 	{"F6", "Lifecycle automation", "retire", "transitionIdentity", []string{EventIdentityRetired}},
+	{"F6", "Lifecycle automation", "hand_over", "handOverIdentities", []string{EventIdentityHandedOver}},
 	{"F6", "Lifecycle automation", "rotation_recorded", "executeIncident", []string{EventLifecycleRotationRecorded}},
 
 	// F48 — Private/enterprise CA hierarchy (issuer registration + served hierarchy).

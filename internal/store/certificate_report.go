@@ -44,9 +44,9 @@ func (s *Store) CertificateReport(ctx context.Context, tenantID string, now time
 			    FROM endpoint_verifications v
 			   WHERE v.tenant_id = $1 AND v.reached AND v.mismatch = '' AND v.observed_fingerprint <> ''
 			     AND v.last_checked_at >= $2::timestamptz - $3::interval
-			     AND NOT (EXISTS (SELECT 1 FROM identities i WHERE i.tenant_id = $1 AND i.status = 'retired'
+			     AND NOT (EXISTS (SELECT 1 FROM identities i WHERE i.tenant_id = $1 AND i.status IN ('retired','handed_over')
 			                       AND i.attributes->>'deployment_target_id' = v.endpoint_id)
-			              AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.tenant_id = $1 AND i.status <> 'retired'
+			              AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.tenant_id = $1 AND i.status NOT IN ('retired','handed_over')
 			                       AND i.attributes->>'deployment_target_id' = v.endpoint_id))
 			   GROUP BY 1)
 			SELECT coalesce(c.sans[1], c.subject), coalesce(o.name, 'nobody'),

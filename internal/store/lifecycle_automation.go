@@ -328,7 +328,7 @@ func (s *Store) RenewingSites(ctx context.Context, tenantID string, identityIDs 
 		  JOIN agents AS agent ON agent.tenant_id = $1 AND agent.tenant_id = target.tenant_id
 		   AND agent.id::text = target.config->>'required_agent_id'
 		 WHERE i.tenant_id = $1 AND ($2::text[] IS NULL OR i.id::text = ANY($2::text[]))
-		   AND i.status NOT IN ('revoked', 'retired')
+		   AND i.status NOT IN ('revoked', 'retired', 'handed_over')
 		   AND (i.status = 'renewing' OR i.id::text IN (SELECT CASE WHEN job.destination IN ('ca.renew', 'endpoint.renew')
 		                 THEN convert_from(job.payload, 'UTF8')::jsonb->>'identity_id' END FROM outbox AS job
 		         WHERE job.tenant_id = $1 AND job.status IN ('pending', 'processing') AND job.destination IN ('ca.renew', 'endpoint.renew')))

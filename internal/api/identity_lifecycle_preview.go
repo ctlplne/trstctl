@@ -338,6 +338,13 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			return identityLifecyclePreviewResponse{}, err
 		}
 		plan.KeyPlan = &keyPlan
+		block, err := a.renewalBlock(ctx, tenantID, identity)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if block.Blocked() {
+			plan.refuse("This identity cannot be renewed: " + block.Reason + ".")
+		}
 		if req.SelectedCertificateID == "" {
 			refusal, err := a.nothingToRenew(ctx, tenantID, identity)
 			if err != nil {

@@ -285,7 +285,7 @@ func (s *Store) DestinationsUsedOnlyBy(ctx context.Context, tenantID string, ide
 		rows, err := tx.Query(ctx, `
 			WITH used_elsewhere AS (
 			  SELECT DISTINCT attributes->>'deployment_target_id' AS target_id FROM identities
-			   WHERE tenant_id = $1 AND status <> 'retired' AND attributes ? 'deployment_target_id' AND NOT (id = ANY($2::uuid[])))
+			   WHERE tenant_id = $1 AND status NOT IN ('retired','handed_over') AND attributes ? 'deployment_target_id' AND NOT (id = ANY($2::uuid[])))
 			SELECT i.id::text, t.id::text, t.name, t.type FROM identities i
 			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
 			 WHERE i.tenant_id = $1 AND i.id = ANY($2::uuid[]) AND t.id::text NOT IN (SELECT target_id FROM used_elsewhere)`, tenantID, identityIDs)

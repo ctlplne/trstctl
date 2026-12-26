@@ -44,7 +44,7 @@ func (s *Store) ClaimedIdentitiesOfCertificates(ctx context.Context, tenantID st
 			  JOIN discovery_findings f ON f.tenant_id = c.tenant_id AND f.fingerprint = c.fingerprint
 			                           AND f.managed_identity_id IS NOT NULL
 			  JOIN identities i ON i.tenant_id = f.tenant_id AND i.id = f.managed_identity_id
-			 WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[]) AND i.status <> 'retired'
+			 WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[]) AND i.status NOT IN ('retired','handed_over')
 			 ORDER BY c.id, f.discovered_at DESC`, tenantID, certificateIDs)
 		if err != nil {
 			return err

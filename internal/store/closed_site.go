@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -35,7 +36,8 @@ type siteNoticeSubject struct {
 // ClosedSiteCertificatesTx returns which of the certificates belong to sites that are all closed.
 // A certificate that one identity in service still has, or that no identity has, is not among them.
 // Neither is an active one that a scan reads at an address: it is in service, whoever retired its
-// site, and somebody has to hear that it ends.
+// site, and somebody has to hear that it ends. A handed-over site is the exception to that:
+// somebody else looks after it now, so its certificate stays quiet wherever it is read.
 func (s *Store) ClosedSiteCertificatesTx(ctx context.Context, tx pgx.Tx, tenantID string, certificateIDs []string) (map[string]bool, error) {
 	closed := map[string]bool{}
 	for start := 0; start < len(certificateIDs); start += maxCertificatePage {
@@ -62,9 +64,6 @@ func (s *Store) ClosedSiteCertificatesTx(ctx context.Context, tx pgx.Tx, tenantI
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range served {
-			delete(bindings, id)
-		}
 		var identities []string
 		for _, bound := range bindings {
 			identities = append(identities, bound...)
@@ -72,6 +71,15 @@ func (s *Store) ClosedSiteCertificatesTx(ctx context.Context, tx pgx.Tx, tenantI
 		retired, err := retiredIdentitiesTx(ctx, tx, tenantID, identities)
 		if err != nil {
 			return nil, err
+		}
+		handedOver, err := handedOverIdentitiesTx(ctx, tx, tenantID, identities)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range served {
+			if !slices.ContainsFunc(bindings[id], func(identity string) bool { return handedOver[identity] }) {
+				delete(bindings, id)
+			}
 		}
 		for id, bound := range bindings {
 			open := false
@@ -130,9 +138,23 @@ func certificatesAtAddressesTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+func handedOverIdentitiesTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM identities
+		 WHERE tenant_id = $1 AND id::text = ANY($2::text[]) AND status = 'handed_over'`, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	out := make(map[string]bool, len(found))
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, err
+}
+
 func retiredIdentitiesTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string) (map[string]bool, error) {
 	rows, err := tx.Query(ctx, `SELECT id::text FROM identities
-		 WHERE tenant_id = $1 AND id::text = ANY($2::text[]) AND status = 'retired'`, tenantID, ids)
+		 WHERE tenant_id = $1 AND id::text = ANY($2::text[]) AND status IN ('retired','handed_over')`, tenantID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +173,7 @@ func closedEndpointsTx(ctx context.Context, tx pgx.Tx, tenantID string, addresse
 	rows, err := tx.Query(ctx, `WITH closed AS MATERIALIZED (
 		  SELECT attributes->>'deployment_target_id' AS endpoint_id FROM identities
 		   WHERE tenant_id = $1 AND coalesce(attributes->>'deployment_target_id', '') <> ''
-		   GROUP BY 1 HAVING bool_and(status = 'retired')
+		   GROUP BY 1 HAVING bool_and(status IN ('retired','handed_over'))
 		)
 		SELECT v.address, v.vantage FROM endpoint_verifications v
 		  JOIN unnest($2::text[], $3::text[]) AS asked(address, vantage) ON asked.address = v.address AND asked.vantage = v.vantage

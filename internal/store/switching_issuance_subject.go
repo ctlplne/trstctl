@@ -57,7 +57,7 @@ func (s *Store) LiveSwitchingIssuanceSubject(ctx context.Context, tenantID, iden
 func (s *Store) ConflictingSwitchingIdentity(ctx context.Context, tenantID, identityID string, names []string) (name, id string, err error) {
 	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT name, id::text FROM identities
-			WHERE tenant_id = $1 AND id <> $2 AND status NOT IN ('revoked','retired')
+			WHERE tenant_id = $1 AND id <> $2 AND status NOT IN ('revoked','retired','handed_over')
 			  AND lower(name) = ANY(SELECT lower(n) FROM unnest($3::text[]) AS dns(n))
 			ORDER BY name, id LIMIT 1`, tenantID, identityID, names).Scan(&name, &id)
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -309,13 +309,18 @@ const (
 	TrustFileOccupied    = "the path of the trust file holds something else, which was left as it is"
 	TrustFileNotWritable = "the agent may not write in the folder of the trust file"
 	TrustFileNotVerified = "trust distribution did not verify"
+	// What was wrong with the certificate the job carried; the host wrote nothing.
+	TrustAnchorNotOne   = "the job did not carry exactly one certificate, and a trust file takes one"
+	TrustAnchorNotCA    = "the certificate in the job is not a CA certificate"
+	TrustAnchorNotNamed = "the certificate in the job is not the one the run names"
 )
 
 // TrustFileCause returns the cause that a host reported for a trust file, or "" for any text that is
 // none of the closed phrases. unchanged says that the host wrote nothing.
 func TrustFileCause(detail string) (cause string, unchanged bool) {
 	switch detail {
-	case TrustFileRefusedPath, TrustFileNoFolder, TrustFileOccupied, TrustFileNotWritable, HostRenewNoExecProfileDetail:
+	case TrustFileRefusedPath, TrustFileNoFolder, TrustFileOccupied, TrustFileNotWritable, HostRenewNoExecProfileDetail,
+		TrustAnchorNotOne, TrustAnchorNotCA, TrustAnchorNotNamed:
 		return detail, true
 	}
 	return "", false

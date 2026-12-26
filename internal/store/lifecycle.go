@@ -75,7 +75,7 @@ func (s *Store) ListExpiringActiveCertificates(ctx context.Context, tenantID str
 }
 
 // servedEndpointSQL holds for an identity i whose endpoint counts for expiry alerts.
-const servedEndpointSQL = `(i.kind = 'x509_certificate' AND i.status NOT IN ('revoked', 'retired') AND i.status <> 'requested')`
+const servedEndpointSQL = `(i.kind = 'x509_certificate' AND i.status NOT IN ('revoked', 'retired', 'handed_over') AND i.status <> 'requested')`
 
 // handedOverSQL is a subquery with the identities of tenant $1 whose site serves the
 // certificate of the identity that replaced them. The old record stays until a person revokes

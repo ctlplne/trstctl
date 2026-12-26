@@ -182,7 +182,7 @@ func (s *Store) CBOMTLSOwners(ctx context.Context, tenantID string, locations []
    JOIN deployment_targets d ON d.tenant_id=i.tenant_id AND d.id::text=member->>'target_id'
     AND d.revision_id=member->>'revision' AND d.enabled
    LEFT JOIN owners o ON o.tenant_id=i.tenant_id AND o.id=i.owner_id
-   WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked')
+   WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked','handed_over')
     AND i.application_backend_review IS NOT NULL
     AND lower(btrim(d.config->>'verify_address'))=ANY($2::text[])
    GROUP BY lower(btrim(d.config->>'verify_address'))

@@ -32,6 +32,7 @@ type ctMonitoringRequest struct {
 	DryRun               bool     `json:"dry_run,omitempty"`
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint,omitempty"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs,omitempty"`
+	CABundlePEM          string   `json:"ca_bundle_pem,omitempty"`
 }
 
 type ctMonitoringSourceConfig struct {
@@ -40,6 +41,7 @@ type ctMonitoringSourceConfig struct {
 	MaxBatch             int      `json:"max_batch,omitempty"`
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint,omitempty"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs,omitempty"`
+	CABundlePEM          string   `json:"ca_bundle_pem,omitempty"`
 }
 
 type ctMonitoringResponse struct {
@@ -216,6 +218,10 @@ func ctMonitoringConfigFromRequest(req ctMonitoringRequest, allowLoopbackHTTP ..
 		MaxBatch:             req.MaxBatch,
 		AllowPrivateEndpoint: req.AllowPrivateEndpoint,
 		PrivateEgressCIDRs:   cleanStringSet(req.PrivateEgressCIDRs),
+		CABundlePEM:          strings.TrimSpace(req.CABundlePEM),
+	}
+	if err := ctmonitor.ValidateLogCABundle(cfg.CABundlePEM); err != nil {
+		return ctMonitoringSourceConfig{}, errStatusFrom(http.StatusBadRequest, err)
 	}
 	return cfg, nil
 }
@@ -257,11 +263,16 @@ func validateCTLogSourceURLs(raw json.RawMessage, allowLoopbackHTTP ...bool) err
 	var cfg struct {
 		Log  string   `json:"log"`
 		Logs []string `json:"logs"`
+
+		CABundlePEM string `json:"ca_bundle_pem"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return errStatus(http.StatusBadRequest, "CT monitoring config must be valid JSON")
 	}
 	urls := append(append([]string(nil), cfg.Logs...), cfg.Log)
+	if err := ctmonitor.ValidateLogCABundle(strings.TrimSpace(cfg.CABundlePEM)); err != nil {
+		return errStatusFrom(http.StatusBadRequest, err)
+	}
 	_, err := cleanCTLogURLs(urls, allowLoopbackHTTP...)
 	return err
 }

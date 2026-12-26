@@ -338,7 +338,7 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			           AND NOT EXISTS (
 			                 SELECT 1 FROM identities AS i
 			                  WHERE i.tenant_id = c.tenant_id
-			                    AND i.status IN ('revoked', 'retired')
+			                    AND i.status IN ('revoked', 'retired', 'handed_over')
 			                    AND c.destination IN ('endpoint.renew','connector.deploy')
 			                    AND i.id::text = CASE WHEN c.destination IN ('endpoint.renew','connector.deploy')
 			                        THEN convert_from(c.payload, 'UTF8')::jsonb ->> 'identity_id' END
@@ -741,7 +741,7 @@ func (s *Store) RedeemAgentJobCredential(
 			           AND NOT EXISTS (
 			               SELECT 1 FROM identities i
 			                WHERE i.tenant_id = $1 AND i.id::text = $13
-			                  AND i.status IN ('revoked', 'retired')
+			                  AND i.status IN ('revoked', 'retired', 'handed_over')
 			           )
 			   AND NOT EXISTS (
 			       SELECT 1 FROM identity_terminal_commands terminal

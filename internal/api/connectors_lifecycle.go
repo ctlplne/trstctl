@@ -963,7 +963,7 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		case orchestrator.StateRenewalFailed:
 			return 0, nil, errStatus(http.StatusConflict,
 				"the last renewal failed, so there is no successor credential to deploy; retry the renewal after repairing its failure; nothing was queued or changed")
-		case orchestrator.StateRevoked, orchestrator.StateRetired:
+		case orchestrator.StateRevoked, orchestrator.StateRetired, orchestrator.StateHandedOver:
 			return 0, nil, errStatus(http.StatusConflict,
 				"a revoked or retired identity cannot be deployed; issue an active replacement instead; nothing was queued or changed")
 		case orchestrator.StateDeployed:
@@ -1086,6 +1086,9 @@ func (a *API) queueTargetRollback(ctx context.Context, tenantID, targetID string
 				"the latest host deploy belongs to a different identity; no rollback was queued or recorded")
 		}
 		requiredAgentID = evidence.AgentID
+		if err := a.requireAgentJobKind("connector.rollback", "a rollback on this host"); err != nil {
+			return 0, nil, err
+		}
 		req.IdentityID = evidence.IdentityID
 		if req.IdentityID != "" {
 			identityID = &req.IdentityID

@@ -32,6 +32,7 @@ const stateCopy = {
   served: "identities.application.state.served",
   revoked: "identities.application.state.revoked",
   retired: "identities.application.state.retired",
+  handed_over: "handOver.terminal",
 } as const;
 
 const sourceCopy = {

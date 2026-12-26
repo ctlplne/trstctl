@@ -14210,7 +14210,8 @@
               "renewing",
               "renewal_failed",
               "revoked",
-              "retired"
+              "retired",
+              "handed_over"
             ],
             "type": "string"
           }
@@ -17572,6 +17573,10 @@
         "properties": {
           "allow_private_endpoint": {
             "type": "boolean"
+          },
+          "ca_bundle_pem": {
+            "description": "PEM certificate of the CA that signed a log of your own, trusted beside the system roots.",
+            "type": "string"
           },
           "dry_run": {
             "type": "boolean"
@@ -34295,6 +34300,127 @@
         ],
         "type": "object"
       },
+      "HandOverItem": {
+        "properties": {
+          "certificate": {
+            "properties": {
+              "dns_names": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "fingerprint": {
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "not_after": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "serial": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "serial",
+              "fingerprint",
+              "issuer",
+              "dns_names"
+            ],
+            "type": "object"
+          },
+          "destination": {
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "connector": {
+                "type": "string"
+              },
+              "files": {
+                "description": "The destination's file paths, names and checked address.",
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "connector",
+              "files"
+            ],
+            "type": "object"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "handed_over_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "handed_to": {
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "result": {
+            "enum": [
+              "handed_over",
+              "would_hand_over",
+              "already_handed_over",
+              "cannot_hand_over",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity_id",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "HandedOverList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HandOverItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "HomeAttention": {
         "properties": {
           "ended_served": {
@@ -34782,7 +34908,8 @@
               "verify_failed",
               "served",
               "revoked",
-              "retired"
+              "retired",
+              "handed_over"
             ],
             "type": "string"
           },
@@ -34822,6 +34949,10 @@
           },
           "owner_id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "renewal_blocked": {
+            "description": "Why nothing can carry out a renewal now, and what to do: the destination is switched off or removed, its agent was removed, or the CA or certificate rule is retired.",
             "type": "string"
           },
           "renewal_failure": {
@@ -35420,7 +35551,8 @@
               "verify_failed",
               "served",
               "revoked",
-              "retired"
+              "retired",
+              "handed_over"
             ],
             "type": "string"
           },
@@ -35803,6 +35935,51 @@
         "required": [
           "identity_id",
           "read_at"
+        ],
+        "type": "object"
+      },
+      "IdentityHandOverRequest": {
+        "properties": {
+          "handed_to": {
+            "description": "Who takes the sites; recorded with the time of the hand-over.",
+            "type": "string"
+          },
+          "identity_ids": {
+            "description": "The sites to hand over, one identity each.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "preview": {
+            "description": "Say what would happen and change nothing.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identity_ids",
+          "handed_to"
+        ],
+        "type": "object"
+      },
+      "IdentityHandOverResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HandOverItem"
+            },
+            "type": "array"
+          },
+          "preview": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "preview",
+          "items"
         ],
         "type": "object"
       },
@@ -43211,8 +43388,27 @@
       },
       "MigrationAssessRequest": {
         "properties": {
+          "member_bindings": {
+            "description": "each member's agent and trust file, as the start would take them",
+            "items": {
+              "$ref": "#/components/schemas/MigrationRunStartMember"
+            },
+            "type": "array"
+          },
           "min_trust_percent": {
             "type": "integer"
+          },
+          "new_authority_id": {
+            "description": "with member_bindings, also report everything a start with this CA would refuse",
+            "format": "uuid",
+            "type": "string"
+          },
+          "new_external_ca_id": {
+            "description": "the same for a start with this external CA; needs new_trust_anchor_pem",
+            "type": "string"
+          },
+          "new_trust_anchor_pem": {
+            "type": "string"
           },
           "plan_id": {
             "type": "string"
@@ -43297,6 +43493,44 @@
           "migratable": {
             "type": "integer"
           },
+          "needs": {
+            "description": "The job kinds and agents the run depends on.",
+            "items": {
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "job_kind",
+                    "agent"
+                  ],
+                  "type": "string"
+                },
+                "members": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ready": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "ready",
+                "detail",
+                "members"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "plan_id": {
             "type": "string"
           },
@@ -43308,6 +43542,25 @@
           },
           "revoke_predecessors": {
             "type": "boolean"
+          },
+          "trust_held": {
+            "description": "Members whose host trusts the new CA's root already, so nothing is distributed.",
+            "items": {
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "member": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "member",
+                "detail"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "unknowns": {
             "items": {
@@ -43453,6 +43706,10 @@
           "predecessor_fingerprint": {
             "type": "string"
           },
+          "predecessor_not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
           "predecessor_source": {
             "type": "string"
           },
@@ -43501,6 +43758,10 @@
             "type": "string"
           },
           "target_revision": {
+            "type": "string"
+          },
+          "trust_already_held": {
+            "description": "Why this host needs no new anchor; the member has no trust work.",
             "type": "string"
           },
           "trust_anchor_fingerprint": {
@@ -43649,6 +43910,62 @@
           "rollback_attempt": {
             "type": "integer"
           },
+          "rollback_preview": {
+            "properties": {
+              "refused": {
+                "description": "Why the run cannot be rolled back at all.",
+                "type": "string"
+              },
+              "services": {
+                "items": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "goes_back": {
+                      "type": "boolean"
+                    },
+                    "identity_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "identity_name": {
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "serial": {
+                      "type": "string"
+                    },
+                    "service": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "identity_id",
+                    "service",
+                    "fingerprint",
+                    "goes_back",
+                    "detail"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "services"
+            ],
+            "type": "object"
+          },
           "rollback_stage": {
             "type": "string"
           },
@@ -43667,6 +43984,59 @@
               "ended"
             ],
             "type": "string"
+          },
+          "waiting": {
+            "description": "The steps of a running or rolling-back run that have not reported.",
+            "items": {
+              "properties": {
+                "agent_name": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "job_kind": {
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "job_kind_not_allowed",
+                    "agent_removed",
+                    "agent_not_reporting",
+                    "agent_working",
+                    "waiting_for_agent",
+                    "waiting_for_control_plane",
+                    "delivery_failed",
+                    "waiting_for_traffic"
+                  ],
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "wave_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "wave_id",
+                "identity_id",
+                "service",
+                "job_kind",
+                "reason",
+                "detail"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "waves": {
             "items": {
@@ -43741,6 +44111,14 @@
           "identity_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "kept_successor": {
+            "description": "Why a rollback leaves this member on its new certificate and trust.",
+            "type": "string"
+          },
+          "kept_trust": {
+            "description": "A rollback left this member's trust file, because a service on the host stays on the new certificate.",
+            "type": "boolean"
           },
           "live_verified_at": {
             "format": "date-time",
@@ -43948,7 +44326,9 @@
               "no_trust_store_observed",
               "no_verification_address",
               "no_deployment_target",
-              "predecessor_not_revocable"
+              "predecessor_not_revocable",
+              "start_refused",
+              "job_kind_not_allowed"
             ],
             "type": "string"
           },
@@ -105057,6 +105437,121 @@
           }
         ],
         "x-trstctl-permission": "identities:write"
+      }
+    },
+    "/api/v1/identities/hand-over": {
+      "post": {
+        "operationId": "handOverIdentities",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityHandOverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityHandOverResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Hand sites over to somebody else: stop renewing and watching them, keep the certificate valid and in place; with preview true, only say what would happen",
+        "x-trstctl-permission": "identities:write"
+      }
+    },
+    "/api/v1/identities/handed-over": {
+      "get": {
+        "operationId": "listHandedOverIdentities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandedOverList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List handed-over sites with their files, CA, owner, certificate end, and when and to whom each went",
+        "x-trstctl-permission": "identities:read"
       }
     },
     "/api/v1/identities/{id}": {

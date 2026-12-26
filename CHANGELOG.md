@@ -472,6 +472,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Postfix and Dovecot get their certificate and key at nearly the same moment. A Postfix process
   that started between the two files found a pair that does not match and offered no encryption
   until the reload that followed.
+- A renewal that nothing can carry out (destination switched off or removed, agent removed, CA or
+  certificate rule retired) is held with the reason and a way out, and its owner is warned,
+  instead of showing as renewing until the certificate ends.
+- **Hand over** leaves a site without revoking its certificate: trstctl stops renewing and
+  watching it, and lists its files, CA, owner and end for whoever takes it, with when and to whom.
+  See [Hand a site over](docs/guides/hand-a-site-over.md).
 
 ### Certificate authorities
 
@@ -597,6 +603,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Attested certificates, agent identities and Workload API certificates name their revocation
   list, status responder and issuer, so that `openssl`, NGINX and other standard software can
   check them. The Workload API CA publishes its own list.
+- A move to another CA says before the start everything that the start would refuse, and which job
+  kinds and agents it needs. While a run waits it says for what, since when and what to do, and
+  the review of a rollback lists the certificate that each service gets back. A rollback no longer
+  puts an ended certificate back into service.
+- A run can move services to an issuing CA: it distributes the root above it, or nothing where the
+  host trusts that root already, and a trust file that the host refuses is explained.
 
 ### Hosts and agents
 
@@ -892,6 +904,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   find a key by it (`q`).
 - A large JSON export with other unknown field names in every row is reviewed at once instead of
   after half a minute.
+- The Certificate Transparency watch says why a run failed, accepts the CA certificate of a log of
+  your own, names the serial and the next step on each finding, and alerts the owner of the name.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 

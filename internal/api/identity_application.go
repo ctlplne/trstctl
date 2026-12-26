@@ -43,7 +43,7 @@ const (
 )
 
 func inventoryStates() []string {
-	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDeliveryFailed, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired}
+	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDeliveryFailed, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired, "handed_over"}
 }
 
 // inventoryState is what the inventory says an identity's certificate is:
@@ -60,6 +60,8 @@ func inventoryState(status string, e store.InventoryEvidence, found, deliveryFai
 		return inventoryRevoked
 	case "retired":
 		return inventoryRetired
+	case "handed_over":
+		return status
 	}
 	switch {
 	case found && e.VerificationFailed():
@@ -825,7 +827,7 @@ func applicationVerifyReadback(view identityApplicationView) []string {
 // retired certificate has no next issuance.
 func applicationReviewPlan(status string, view identityApplicationView) []applicationPlanStep {
 	plan := []applicationPlanStep{}
-	if status == "revoked" || status == "retired" {
+	if status == "revoked" || status == "retired" || status == "handed_over" {
 		return plan
 	}
 	if view.Profile != nil && view.Profile.RequiresApproval {
@@ -883,7 +885,7 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 		return "none scheduled"
 	case status == store.IdentityIssuanceFailed || status == store.IdentityIssuanceUnconfirmed:
 		return "blocked"
-	case status == "revoked" || status == "retired":
+	case status == "revoked" || status == "retired" || status == "handed_over":
 		return "none"
 	case status == "renewal_failed" && renewal.Source != "unconfirmed_installation":
 		return "renewal retry"

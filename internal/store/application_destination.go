@@ -94,7 +94,7 @@ func readDestinationsTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID, id
 				  JOIN certificates c ON c.tenant_id=i.tenant_id AND c.fingerprint=completed.fingerprint
 				 WHERE i.tenant_id=$1 AND i.application_backend_review IS NOT NULL
 				   AND ($5::text='' OR i.id=nullif($5::text,'')::uuid)
-				   AND i.status NOT IN ('retired','revoked')
+				   AND i.status NOT IN ('retired','revoked','handed_over')
 				   AND (c.status='active' OR (completed.status='rolled_back' AND c.status='superseded'))
 				   AND i.application_backend_review->'backends' @> jsonb_build_array(
 				         jsonb_build_object('target_id', route.id::text, 'revision', route.revision_id))
@@ -118,7 +118,7 @@ func readDestinationsTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID, id
 			     OR (host.expected_fingerprint=app.fingerprint AND host.address=btrim(d.config->>'verify_address')))
 			   AND NOT EXISTS (
 			     SELECT 1 FROM identities other WHERE other.tenant_id=app.tenant_id AND other.id<>app.id
-			       AND other.status NOT IN ('retired','revoked')
+			       AND other.status NOT IN ('retired','revoked','handed_over')
 			       AND (other.attributes->>'deployment_target_id'=d.id::text
 			         OR other.application_backend_review->'backends' @> jsonb_build_array(
 			              jsonb_build_object('target_id', d.id::text))))

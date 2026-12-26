@@ -2668,6 +2668,30 @@
           "type": "domain_list",
           "required": true,
           "description": "Domains trstctl is authorized to monitor in public CT logs."
+        },
+        {
+          "path": "ca_bundle_pem",
+          "label": "CA certificate of your own log",
+          "type": "string",
+          "required": false,
+          "advanced": true,
+          "description": "PEM certificate of the CA that signed a log of your own, trusted beside the system roots."
+        },
+        {
+          "path": "allow_private_endpoint",
+          "label": "Allow approved private endpoints",
+          "type": "boolean",
+          "required": false,
+          "advanced": true,
+          "description": "Requires private-egress authorization and explicit CIDRs."
+        },
+        {
+          "path": "private_egress_cidrs",
+          "label": "Approved private endpoint CIDRs",
+          "type": "cidr_list",
+          "required": false,
+          "advanced": true,
+          "description": "Private destinations allowed for this source; metadata, loopback, and link-local ranges remain blocked."
         }
       ],
       "lifecycle": [

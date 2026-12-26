@@ -116,7 +116,7 @@ func (s *Store) HostRenewalRetiredJobsTx(ctx context.Context, tx pgx.Tx, tenantI
 		  WHERE o.tenant_id = $1 AND o.destination = 'endpoint.renew'
 		    AND convert_from(o.payload, 'UTF8')::jsonb ->> 'target_id' = $2
 		    AND o.status IN ('delivered', 'failed', 'cancelled')
-		    AND i.status IN ('revoked', 'retired')
+		    AND i.status IN ('revoked', 'retired', 'handed_over')
 		  ORDER BY o.id DESC LIMIT $3`,
 		tenantID, targetID, HostRenewalEndedJobsLimit)
 	if err != nil {

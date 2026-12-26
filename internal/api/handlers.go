@@ -161,6 +161,8 @@ type identityResponse struct {
 	// RenewalFailure says why the last host renewal did not complete (A36),
 	// on the identity read while it is renewal_failed.
 	RenewalFailure *identityRenewalFailureResponse `json:"renewal_failure,omitempty"`
+	// RenewalBlocked says why nothing can carry out a renewal now, and what to do.
+	RenewalBlocked string `json:"renewal_blocked,omitempty"`
 	// InstallationCheck is set while the installed certificate has not been found at
 	// its listener, on lists and on the identity read.
 	InstallationCheck *identityInstallationCheckResponse `json:"installation_check,omitempty"`
@@ -809,6 +811,14 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.InstallationCheck = checks[it.ID]
+	if it.Status == "deployed" || it.Status == "renewal_failed" || it.Status == "renewing" {
+		block, err := a.renewalBlock(r.Context(), tenantID, it)
+		if err != nil {
+			a.writeError(w, errStatusFrom(http.StatusInternalServerError, err))
+			return
+		}
+		response.RenewalBlocked = block.Reason
+	}
 	if it.Status == "renewal_failed" || it.Status == "renewing" {
 		failure, found, err := a.store.LatestRenewalFailure(r.Context(), tenantID, it.ID, it.Status == "renewing")
 		if err != nil {

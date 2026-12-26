@@ -476,6 +476,9 @@ import type {
   IdentityCloseItem,
   IdentityCloseRequest,
   IdentityCloseResult,
+  IdentityHandOverRequest,
+  IdentityHandOverResult,
+  HandedOverList,
   IdentityProfileRequest,
   IdentityProfileResult,
   IdentityConnectorTargetRequest,
@@ -1710,6 +1713,9 @@ export type {
   IdentityCloseItem,
   IdentityCloseRequest,
   IdentityCloseResult,
+  IdentityHandOverRequest,
+  IdentityHandOverResult,
+  HandedOverList,
   IdentityProfileRequest,
   IdentityProfileResult,
   IdentityConnectorTargetRequest,
@@ -3317,6 +3323,8 @@ export interface Api {
   bulkRevokeIdentities(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   /** Takes sites out of service; with `preview` it only says what would happen. */
   closeIdentities(input: IdentityCloseRequest, idempotencyKey?: string): Promise<IdentityCloseResult>;
+  handOverIdentities(input: IdentityHandOverRequest, idempotencyKey?: string): Promise<IdentityHandOverResult>;
+  handedOverIdentities(): Promise<HandedOverList>;
   changeIdentityProfile(id: string, input: IdentityProfileRequest, idempotencyKey?: string): Promise<IdentityProfileResult>;
   connectorTarget(id: string): Promise<DeploymentTarget>;
   connectorTargetImpact(id: string): Promise<ChangeImpact>;
@@ -4775,6 +4783,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   bulkRevokeCertificates: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input, idempotencyKey),
   bulkRevokeIdentities: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input, idempotencyKey),
   closeIdentities: (input, idempotencyKey) => mutate<IdentityCloseResult>("POST", "/api/v1/identities/close", input, idempotencyKey),
+  handOverIdentities: (input, idempotencyKey) => mutate<IdentityHandOverResult>("POST", "/api/v1/identities/hand-over", input, idempotencyKey),
+  handedOverIdentities: () => req<HandedOverList>("/api/v1/identities/handed-over"),
   changeIdentityProfile: (id, input, idempotencyKey) =>
     mutate<IdentityProfileResult>("POST", `/api/v1/identities/${encodeURIComponent(id)}/profile`, input, idempotencyKey),
   connectorTarget: (id) => req<DeploymentTarget>(`/api/v1/connectors/targets/${encodeURIComponent(id)}`),

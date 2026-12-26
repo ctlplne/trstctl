@@ -43,6 +43,29 @@ func (s *Store) UnfinishedRenewals(ctx context.Context, before time.Time, limit 
 	})
 }
 
+// RenewingIdentities lists identities in the renewing state, across tenants, that
+// come after the given one; the zero value begins the list.
+func (s *Store) RenewingIdentities(ctx context.Context, after UnfinishedRenewal, limit int) ([]UnfinishedRenewal, error) {
+	rows, err := s.SystemPool().Query(ctx,
+		//trstctl:system-query — cross-tenant by design: the leader's lifecycle sweep finds renewals under way; it reads identifiers only and acts on each under its tenant's own RLS context (AN-1 exemption).
+		`SELECT tenant_id::text, id::text FROM identities
+		  WHERE status = 'renewing' AND (tenant_id::text, id::text) > ($1, $2) ORDER BY 1, 2 LIMIT $3`,
+		after.TenantID, after.IdentityID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UnfinishedRenewal
+	for rows.Next() {
+		var renewal UnfinishedRenewal
+		if err := rows.Scan(&renewal.TenantID, &renewal.IdentityID); err != nil {
+			return nil, err
+		}
+		out = append(out, renewal)
+	}
+	return out, rows.Err()
+}
+
 // RenewalFailures is what stands against starting another renewal of an identity now.
 type RenewalFailures struct {
 	Count int       // renewals that failed since the identity was last deployed

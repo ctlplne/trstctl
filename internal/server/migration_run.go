@@ -55,6 +55,11 @@ func (s *Server) recordMigrationResult(
 		if err := validateVerifiedMigrationReport(claim, outcome, report, evidenceDigest, credentialFingerprint, &obs); err != nil {
 			return true, err
 		}
+		if obs.Stage == migration.StageTrust {
+			// A file that held the anchor before is not the run's to remove.
+			var installed relay.TrustDistributionReport
+			obs.HostUnchanged = json.Unmarshal([]byte(report), &installed) == nil && installed.AlreadyPresent
+		}
 		obs.Verdict = migration.VerdictVerified
 	} else if claim.trust != nil {
 		// Only the closed phrases pass: an agent's own words never enter the run.

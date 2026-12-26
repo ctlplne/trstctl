@@ -47,6 +47,8 @@ import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailur
 import { HeldByAgentLink } from "@/components/HeldByAgentLink";
 import { ChangeProfileDialog } from "@/pages/identities/ChangeProfileDialog";
 import { CloseSitesDialog, type SiteToClose } from "@/pages/identities/CloseSitesDialog";
+import { HandOverDialog } from "@/pages/identities/HandOverDialog";
+import { HandedOverSites } from "@/pages/identities/HandedOverSites";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
 import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
@@ -235,6 +237,9 @@ function actionForTarget(state: string, target: TransitionTo, unconfirmed = fals
 }
 
 function terminalMessage(state: string): string | null {
+  if (state === "handed_over") {
+    return translateNow("handOver.terminal");
+  }
   if (state === "revocation_pending" || state === "retirement_pending") {
     return translateNow("identities.lifecycle.terminalProjectionPending");
   }
@@ -480,6 +485,7 @@ export function Identities() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [closingSites, setClosingSites] = useState<SiteToClose[] | null>(null);
+  const [handingOver, setHandingOver] = useState<SiteToClose[] | null>(null);
   // A window opened from the identity's page has to sit inside that page's drawer, or the drawer covers it.
   const [closingInDrawer, setClosingInDrawer] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -921,6 +927,19 @@ export function Identities() {
   // A revocation of an identity whose site keeps running asks first what the person wants.
   const choosingEnd = Boolean(pending?.to === "revoked" && transitionPreview.plan?.ready && transitionPreview.plan.served_certificate_id && !endChosen);
   function closeSitesDialog(inDrawer: boolean) {
+    if (handingOver && closingInDrawer === inDrawer) {
+      return (
+        <HandOverDialog
+          sites={handingOver}
+          onClose={() => setHandingOver(null)}
+          onChanged={() => {
+            setSelectedIds(new Set());
+            void load();
+            void loadEvidence();
+          }}
+        />
+      );
+    }
     if (!closingSites || closingInDrawer !== inDrawer) return null;
     return (
       <CloseSitesDialog
@@ -1048,6 +1067,17 @@ export function Identities() {
               }}
             >
               {t("closeSites.actionMany")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setClosingInDrawer(false);
+                setHandingOver(selectedRows.map((identity) => ({ id: identity.id, name: identity.name })));
+              }}
+            >
+              {t("handOver.actionMany")}
             </Button>
           </Can>
           <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
@@ -1399,6 +1429,8 @@ export function Identities() {
         </details>
       </section>
 
+      <HandedOverSites />
+
       <DetailDrawer
         open={!!selectedId}
         title={translateNow("source.identity.detail.f34a3c7053")}
@@ -1423,6 +1455,11 @@ export function Identities() {
             if (!detail) return;
             setClosingInDrawer(true);
             setClosingSites([{ id: detail.id, name: detail.name }]);
+          }}
+          onHandOver={() => {
+            if (!detail) return;
+            setClosingInDrawer(true);
+            setHandingOver([{ id: detail.id, name: detail.name }]);
           }}
           onProfileChanged={() => {
             void load();
@@ -1952,6 +1989,7 @@ function IdentityDetailPanel({
   onReasonChange,
   onTransition,
   onCloseSite,
+  onHandOver,
   onProfileChanged,
 }: {
   identity: Identity | null;
@@ -1967,6 +2005,7 @@ function IdentityDetailPanel({
   onReasonChange: (value: string) => void;
   onTransition: (to: TransitionTo, label: string, returnFocus?: HTMLButtonElement) => void;
   onCloseSite: () => void;
+  onHandOver: () => void;
   onProfileChanged: () => void;
 }) {
   const { locale, timeZone } = useTranslation();
@@ -2144,6 +2183,12 @@ function IdentityDetailPanel({
                     {translateNow("closeSites.action")}
                   </Button>
                   <p className="mt-1 max-w-xs text-xs text-muted-foreground">{translateNow("closeSites.actionHelp")}</p>
+                </div>
+                <div className="mt-3">
+                  <Button type="button" size="sm" variant="outline" onClick={onHandOver}>
+                    {translateNow("handOver.action")}
+                  </Button>
+                  <p className="mt-1 max-w-xs text-xs text-muted-foreground">{translateNow("handOver.actionHelp")}</p>
                 </div>
                 <div className="mt-3">
                   <Button type="button" size="sm" variant="outline" onClick={() => setChangingProfile(true)}>

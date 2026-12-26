@@ -163,7 +163,9 @@ func pageNHISource[T any](fetch func(last *T, limit int) ([]T, error)) ([]T, boo
 }
 
 // identityInUse is false for a retired identity: no site depends on it and nobody has to act on it.
-func identityInUse(identity store.Identity) bool { return identity.Status != "retired" }
+func identityInUse(identity store.Identity) bool {
+	return identity.Status != "retired" && identity.Status != "handed_over"
+}
 
 // certificateInUse is true only for an active certificate. A root that a host trusts, a certificate
 // that no scan finds any more, one that a renewal replaced and one that was revoked are history.

@@ -313,6 +313,13 @@ func (o *Orchestrator) Transition(ctx context.Context, tenantID, identityID stri
 	return o.transition(ctx, tenantID, identityID, to, reason, nil, "", "", nil, nil, nil, nil, "")
 }
 
+// HandOver ends trstctl's part in a site without touching its certificate. The
+// reason records to whom the site went.
+func (o *Orchestrator) HandOver(ctx context.Context, tenantID, identityID, reason string) error {
+	return o.transition(ctx, tenantID, identityID, StateHandedOver, reason, nil, "", "", nil, nil, nil, nil, "",
+		transitionOptions{handOver: true})
+}
+
 // TransitionAfterCompletedSideEffect records the lifecycle edge after a trusted
 // receiver has already performed and evidenced the edge's external effect. It
 // validates the named destination against the lifecycle registry and suppresses
@@ -457,6 +464,8 @@ func (o *Orchestrator) TransitionWithSideEffectPayloadTransform(ctx context.Cont
 }
 
 type transitionOptions struct {
+	// handOver admits the edges to handed_over, which the generic mutation does not take.
+	handOver         bool
 	selectedRenewal  *store.ReviewedCertificateRenewal
 	reviewed         []*store.Identity
 	renewalAttempt   *store.RenewalAttempt
@@ -661,6 +670,9 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 	}
 
 	evType, ok := EventTypeFor(from, to)
+	if option.handOver {
+		evType, ok = transitionEvents[edge{from, to}]
+	}
 	if option.verifiedRollback || option.verifiedPurge {
 		// The deployed -> issued edge is reachable only through a verified host
 		// rollback or purge, never through the generic lifecycle mutation.

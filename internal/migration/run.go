@@ -205,6 +205,12 @@ type MemberBinding struct {
 	SubjectURIs              []string `json:"subject_uris,omitempty"`
 	PredecessorCertificateID string   `json:"predecessor_certificate_id"`
 	PredecessorFingerprint   string   `json:"predecessor_fingerprint"`
+	// PredecessorNotAfter is when the predecessor ends. A rollback does not put
+	// an ended certificate back into service.
+	PredecessorNotAfter *time.Time `json:"predecessor_not_after,omitempty"`
+	// TrustAlreadyHeld says why this host needs no new anchor. Such a member has
+	// no trust work, and a rollback removes nothing that the run did not install.
+	TrustAlreadyHeld string `json:"trust_already_held,omitempty"`
 	// PredecessorSource and PredecessorExternalCAID record where the predecessor
 	// came from (A34): its inventory source as recorded, and, for a leaf the
 	// external CA registry issued, that authority's id as authenticated from the
@@ -246,7 +252,9 @@ func (b MemberBinding) OnControlPlane() bool { return b.ExecutionModel == Execut
 // host member does: an appliance or a cloud store holds no trust store this
 // control plane manages, so the hosts that must trust the new anchor are
 // members of their own.
-func (b MemberBinding) HasTrustStage() bool { return !b.OnAppliance() && !b.OnControlPlane() }
+func (b MemberBinding) HasTrustStage() bool {
+	return !b.OnAppliance() && !b.OnControlPlane() && b.TrustAlreadyHeld == ""
+}
 
 // IssuanceBinding freezes the certificate profile and lifetime reviewed when
 // the run starts. It has the same wire shape as the store's issuance binding,
@@ -281,6 +289,12 @@ type RunMember struct {
 	// Attempt counts retries of this member's current gate after a failed
 	// verification in a planned switch (P3); it keys the retried work.
 	Attempt int `json:"attempt,omitempty"`
+	// KeptSuccessor says why a rollback leaves this member on its successor
+	// and the new trust: putting its predecessor back would break the service.
+	KeptSuccessor string `json:"kept_successor,omitempty"`
+	// KeptTrust says that a rollback left this member's trust file, because it
+	// or another service on the host stays on the new certificate.
+	KeptTrust bool `json:"kept_trust,omitempty"`
 }
 
 type RunWave struct {
@@ -364,7 +378,8 @@ func StartRun(in Run) (Run, []Action, error) {
 		out.Waves[i].Started = false
 		out.Waves[i].HaltReason = ""
 	}
-	return out, openWave(&out, 0), nil
+	actions := openWave(&out, 0)
+	return out, actions, nil
 }
 
 // openWave starts a cohort at its trust gate. Appliance and cloud-store members
@@ -393,8 +408,12 @@ func openWave(out *Run, index int) []Action {
 func openRollbackTrust(out *Run, waveIndex int) []Action {
 	out.RollbackStage = StageRollbackTrust
 	wave := &out.Waves[waveIndex]
+	kept := keptTrust(*out)
 	for i := range wave.Members {
-		if (!wave.Members[i].Binding.HasTrustStage() || wave.Members[i].TrustUnchanged) && wave.Members[i].RollbackTrustVerdict == "" {
+		b := wave.Members[i].Binding
+		keep := b.HasTrustStage() && kept[trustTarget{b.RequiredAgentID, b.TrustAnchorPath}]
+		if (!b.HasTrustStage() || wave.Members[i].TrustUnchanged || keep) && wave.Members[i].RollbackTrustVerdict == "" {
+			wave.Members[i].KeptTrust = keep
 			wave.Members[i].RollbackTrustVerdict = VerdictNotApplicable
 		}
 	}
@@ -404,14 +423,62 @@ func openRollbackTrust(out *Run, waveIndex int) []Action {
 	return missingActions(*wave, StageRollbackTrust, ActionRemoveTrust)
 }
 
+// openRollbackSuccessor enters the leaf stage of a rollback. A member that
+// keeps its successor has no leaf to put back.
+func openRollbackSuccessor(out *Run, waveIndex int) []Action {
+	out.RollbackStage = StageRollbackSuccessor
+	wave := &out.Waves[waveIndex]
+	for i := range wave.Members {
+		if wave.Members[i].KeptSuccessor != "" && wave.Members[i].RollbackSuccessorVerdict == "" {
+			wave.Members[i].RollbackSuccessorVerdict = VerdictNotApplicable
+		}
+	}
+	if allVerified(*wave, StageRollbackSuccessor) {
+		return openRollbackTrust(out, waveIndex)
+	}
+	return missingActions(*wave, StageRollbackSuccessor, ActionRollbackSuccessor)
+}
+
+type trustTarget struct{ agentID, path string }
+
+// keptTrust names the trust files that a member keeping its successor needs, so
+// that a rollback of another member on the same host does not remove them.
+func keptTrust(run Run) map[trustTarget]bool {
+	out := map[trustTarget]bool{}
+	for _, wave := range run.Waves {
+		for _, member := range wave.Members {
+			if member.KeptSuccessor != "" {
+				out[trustTarget{member.Binding.RequiredAgentID, member.Binding.TrustAnchorPath}] = true
+			}
+		}
+	}
+	return out
+}
+
+// keepEndedPredecessors marks, in every cohort a rollback will visit, the
+// members whose previous certificate has ended by at.
+func keepEndedPredecessors(out *Run, at time.Time) {
+	for wi := range out.Waves {
+		wave := &out.Waves[wi]
+		if !wave.Started || !successorWorkWasPublished(*wave) {
+			continue
+		}
+		for mi := range wave.Members {
+			end := wave.Members[mi].Binding.PredecessorNotAfter
+			if end != nil && !at.IsZero() && !at.Before(*end) {
+				wave.Members[mi].KeptSuccessor = "the previous certificate ended on " + end.UTC().Format("2006-01-02 15:04 UTC")
+			}
+		}
+	}
+}
+
 // finishRollbackWave closes a rolled-back cohort and moves the cursor to the
 // next one that may have live successors, or ends the rollback.
 func finishRollbackWave(out *Run, waveIndex int) []Action {
 	out.Waves[waveIndex].Phase = PhaseRolledBack
 	if next := nextRollbackWave(*out, waveIndex); next >= 0 {
 		out.RollbackWaveID = out.Waves[next].ID
-		out.RollbackStage = StageRollbackSuccessor
-		return actionsFor(out.Waves[next], ActionRollbackSuccessor)
+		return openRollbackSuccessor(out, next)
 	}
 	out.Status = RunRolledBack
 	out.RollbackWaveID = ""
@@ -523,7 +590,7 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 		}
 		out.HaltReason = reason
 		wave.HaltReason = reason
-		return beginRollback(out, reason)
+		return beginRollback(out, reason, obs.At)
 	}
 	gate := obs.Stage
 	if gate == StageObservedTraffic {
@@ -550,21 +617,25 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 		}
 		wave.Phase = PhaseComplete
 		if next := nextPlannedWave(out, waveIndex); next >= 0 {
-			return out, openWave(&out, next), nil
+			actions := openWave(&out, next)
+			return out, actions, nil
 		}
 		out.Status = RunComplete
 		return out, nil, nil
 	case StageRevocation:
 		wave.Phase = PhaseComplete
 		if next := nextPlannedWave(out, waveIndex); next >= 0 {
-			return out, openWave(&out, next), nil
+			actions := openWave(&out, next)
+			return out, actions, nil
 		}
 		out.Status = RunComplete
 		return out, nil, nil
 	case StageRollbackSuccessor:
-		return out, openRollbackTrust(&out, waveIndex), nil
+		actions := openRollbackTrust(&out, waveIndex)
+		return out, actions, nil
 	case StageRollbackTrust:
-		return out, finishRollbackWave(&out, waveIndex), nil
+		actions := finishRollbackWave(&out, waveIndex)
+		return out, actions, nil
 	default:
 		return in, nil, fmt.Errorf("migration: unsupported observation stage %q", obs.Stage)
 	}
@@ -680,7 +751,8 @@ func ResumeRun(in Run) (Run, []Action, error) {
 			}
 			wave.Phase = PhaseComplete
 			if next := nextPlannedWave(out, waveIndex); next >= 0 {
-				return out, openWave(&out, next), nil
+				actions := openWave(&out, next)
+				return out, actions, nil
 			}
 			out.Status = RunComplete
 			return out, nil, nil
@@ -723,7 +795,7 @@ func ReconcileActions(run Run) []Action {
 
 // StartRollback begins with the highest-ordinal wave whose successor may be
 // live. Trust-only or never-started cohorts need no leaf inverse.
-func StartRollback(in Run) (Run, []Action, error) {
+func StartRollback(in Run, at time.Time) (Run, []Action, error) {
 	if in.Status != RunHalted && in.Status != RunComplete && in.Status != RunRunning && in.Status != RunPaused {
 		return in, nil, fmt.Errorf("migration: run in %q cannot start rollback", in.Status)
 	}
@@ -747,7 +819,33 @@ func StartRollback(in Run) (Run, []Action, error) {
 	if out.Status == RunHalted && out.RollbackWaveID != "" {
 		return retryRollback(out)
 	}
-	return beginRollback(out, out.HaltReason)
+	rolling, actions, err := beginRollback(out, out.HaltReason, at)
+	if err == nil && noneGoesBack(out, rolling) {
+		return in, nil, errors.New("migration: no service in this run can go back, because every previous certificate has ended; " +
+			"issue a new certificate from the old CA for each service that must leave the new one")
+	}
+	return rolling, actions, err
+}
+
+// noneGoesBack reports that a rollback would keep every successor it would
+// otherwise have replaced, and would change nothing else.
+func noneGoesBack(before, after Run) bool {
+	kept, other := false, false
+	for wi, wave := range after.Waves {
+		if !before.Waves[wi].Started {
+			continue
+		}
+		published := successorWorkWasPublished(before.Waves[wi])
+		for _, member := range wave.Members {
+			switch {
+			case member.KeptSuccessor != "":
+				kept = true
+			case published || member.Binding.HasTrustStage():
+				other = true
+			}
+		}
+	}
+	return kept && !other
 }
 
 func retryRollback(out Run) (Run, []Action, error) {
@@ -768,7 +866,7 @@ func retryRollback(out Run) (Run, []Action, error) {
 	return out, nil, errors.New("migration: halted rollback cursor names no run wave")
 }
 
-func beginRollback(out Run, reason string) (Run, []Action, error) {
+func beginRollback(out Run, reason string, at time.Time) (Run, []Action, error) {
 	index := newestStartedWave(out)
 	if index < 0 {
 		out.Status = RunRolledBack
@@ -779,11 +877,13 @@ func beginRollback(out Run, reason string) (Run, []Action, error) {
 	out.PauseReason = ""
 	out.RollbackAttempt++
 	out.RollbackWaveID = out.Waves[index].ID
+	keepEndedPredecessors(&out, at)
 	if successorWorkWasPublished(out.Waves[index]) {
-		out.RollbackStage = StageRollbackSuccessor
-		return out, missingActions(out.Waves[index], StageRollbackSuccessor, ActionRollbackSuccessor), nil
+		actions := openRollbackSuccessor(&out, index)
+		return out, actions, nil
 	}
-	return out, openRollbackTrust(&out, index), nil
+	actions := openRollbackTrust(&out, index)
+	return out, actions, nil
 }
 
 func validateRun(run Run) error {
@@ -866,9 +966,9 @@ func ValidateExecutableRun(run Run) error {
 	default:
 		return fmt.Errorf("migration: executable run has unsupported status %q", run.Status)
 	}
-	targets := map[string]bool{}
-	type trustTarget struct{ agentID, path string }
-	trustWaves := map[trustTarget]string{}
+	if refused := SharedBindings(run); len(refused) > 0 {
+		return errors.New("migration: " + refused[0].Detail)
+	}
 	started := 0
 	var authorityID, anchorFingerprint, authoritySource string
 	var anchorPEM []byte
@@ -930,18 +1030,6 @@ func ValidateExecutableRun(run Run) error {
 					return fmt.Errorf("migration: game-day member %s is not explicitly non-production", member.IdentityID)
 				}
 			}
-			if targets[b.TargetID] {
-				return fmt.Errorf("migration: deployment target %s appears more than once", b.TargetID)
-			}
-			targets[b.TargetID] = true
-			if !b.HasTrustStage() {
-				continue
-			}
-			trust := trustTarget{agentID: b.RequiredAgentID, path: b.TrustAnchorPath}
-			if priorWave, found := trustWaves[trust]; found && priorWave != wave.ID {
-				return fmt.Errorf("migration: agent trust path %s cannot be shared across waves", b.TrustAnchorPath)
-			}
-			trustWaves[trust] = wave.ID
 		}
 	}
 	if started == 0 {
@@ -959,6 +1047,53 @@ func ValidateExecutableRun(run Run) error {
 		return fmt.Errorf("migration: executable run exceeds the %d-byte event bound", maxExecutableRunBytes)
 	}
 	return nil
+}
+
+// SharedBinding is one member that a run cannot hold beside another one.
+type SharedBinding struct{ Member, Detail string }
+
+// SharedBindings lists the members that share what only one member, or one
+// cohort, may use: a deployment target, or a trust file across cohorts. The
+// assessment reports them and the start refuses them by the same rule.
+func SharedBindings(run Run) []SharedBinding {
+	var out []SharedBinding
+	targets := map[string]bool{}
+	trustWaves := map[trustTarget]string{}
+	for _, wave := range run.Waves {
+		for _, member := range wave.Members {
+			b := member.Binding
+			if targets[b.TargetID] {
+				out = append(out, SharedBinding{member.IdentityID, fmt.Sprintf("deployment target %s appears more than once", b.TargetID)})
+			}
+			targets[b.TargetID] = true
+			if !b.HasTrustStage() {
+				continue
+			}
+			trust := trustTarget{agentID: b.RequiredAgentID, path: b.TrustAnchorPath}
+			if prior, found := trustWaves[trust]; found && prior != wave.ID {
+				out = append(out, SharedBinding{member.IdentityID, fmt.Sprintf("agent trust path %s cannot be shared across waves: "+
+					"wave %s already writes it on the same host; put these services in one wave, or give each wave its own trust file", b.TrustAnchorPath, prior)})
+				continue
+			}
+			trustWaves[trust] = wave.ID
+		}
+	}
+	return out
+}
+
+// JobKinds names the agent jobs a member needs to move and to go back. A
+// cloud-store member needs none: the control plane carries it.
+func (b MemberBinding) JobKinds() []string {
+	switch {
+	case b.OnControlPlane():
+		return nil
+	case b.OnAppliance():
+		return []string{"connector.deploy", "connector.rollback"}
+	case b.TrustAlreadyHeld != "":
+		return []string{"endpoint.renew", "connector.rollback"}
+	default:
+		return []string{"trust.distribute", "endpoint.renew", "connector.rollback"}
+	}
 }
 
 // validateMemberExecution checks the execution authority one member binds:
@@ -1180,6 +1315,10 @@ func allVerified(wave RunWave, stage ObservationStage) bool {
 		}
 		if *verdict == VerdictNotApplicable && trustStage(stage) &&
 			(!wave.Members[i].Binding.HasTrustStage() || (stage == StageRollbackTrust && wave.Members[i].TrustUnchanged)) {
+			continue
+		}
+		if *verdict == VerdictNotApplicable && ((stage == StageRollbackTrust && wave.Members[i].KeptTrust) ||
+			(stage == StageRollbackSuccessor && wave.Members[i].KeptSuccessor != "")) {
 			continue
 		}
 		if *verdict != VerdictVerified {

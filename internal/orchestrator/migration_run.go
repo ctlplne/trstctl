@@ -504,6 +504,11 @@ func TrustAnchorEffectLane(agentID, anchorPath string) string {
 	return "migration:trust:" + uuid.NewSHA1(migrationEventNamespace, []byte(agentID+"\x00"+anchorPath)).String()
 }
 
+// MigrationActionKey is the outbox key of one action of a run.
+func MigrationActionKey(run migration.Run, action migration.Action) string {
+	return migrationActionKey(run, action)
+}
+
 func migrationActionKey(run migration.Run, action migration.Action) string {
 	key := "migration:" + run.ID + ":" + action.WaveID + ":" + action.IdentityID + ":" + string(action.Kind)
 	if action.Kind == migration.ActionRollbackSuccessor || action.Kind == migration.ActionRemoveTrust {

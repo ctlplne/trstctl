@@ -427,9 +427,12 @@ TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443
 TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost
 # Where an agent renews its own certificate.
 TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444
-# The jobs that agents may claim. Without endpoint.renew a host makes no key and renews nothing;
-# without endpoint.contain a stolen key cannot be stopped on the host. Both need a restart.
-TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS=discovery.run,endpoint.verify,connector.test,endpoint.renew,endpoint.contain
+# The jobs that agents may claim. A page whose job is missing here cannot finish its work:
+# endpoint.renew makes keys and renews on hosts, endpoint.contain and endpoint.purge stop and remove a
+# stolen key, trust.distribute and connector.rollback move services to another CA and back,
+# connector.deploy delivers to targets, revocation.probe checks revocation from the agent's network.
+# A change needs a restart.
+TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS=discovery.run,endpoint.verify,connector.test,connector.deploy,connector.rollback,endpoint.renew,endpoint.contain,endpoint.purge,trust.distribute,revocation.probe
 
 # Revocation lists, OCSP answers and CA certificates, signed, on a second port. Set before you issue:
 # certificates carry these addresses from the day they are made.

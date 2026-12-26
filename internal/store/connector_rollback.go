@@ -113,7 +113,7 @@ func (s *Store) checkConnectorRollbackPayloadTx(ctx context.Context, tx pgx.Tx, 
 			   AND target.config->>'required_agent_id' = $9
 			   AND target.config->>'verify_address' = $3
 			   AND target.config->>'verify_server_name' = $10
-			   AND identity.status NOT IN ('revoked', 'retired')
+			   AND identity.status NOT IN ('revoked', 'retired', 'handed_over')
 			   AND successor.status IN ('active', 'superseded') AND successor.revoked_at IS NULL
 			)`, tenantID, in.PQCAssetID, in.VerifyAddress, in.SuccessorFingerprint,
 			in.TargetID, in.TargetRevision, in.IdentityID, in.Connector, in.RequiredAgentID,

@@ -87,6 +87,13 @@ func mcpMigrationAssessment(tool string, req mcpCallRequest, raw []byte) (mcpCal
 	if switching {
 		counts[migration.UnknownPredecessorNotRevocable] = 0
 	}
+	// Reported only when present: a member can also be refused by the start or
+	// wait for a job no agent may claim.
+	for _, u := range result.Unknowns {
+		if u.Kind == migration.UnknownStartRefused || u.Kind == migration.UnknownJobKindNotAllowed {
+			counts[u.Kind] = 0
+		}
+	}
 	for _, u := range result.Unknowns {
 		prev, member := reasons[u.Member]
 		if _, known := counts[u.Kind]; !member || !known || slices.Contains(prev, u.Kind) {

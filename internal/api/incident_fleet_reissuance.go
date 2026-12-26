@@ -607,7 +607,7 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 					case "resume":
 						return migration.ResumeRun(current)
 					case "rollback":
-						return migration.StartRollback(current)
+						return migration.StartRollback(current, time.Now().UTC())
 					default:
 						return current, nil, errors.New("unsupported incident migration operation")
 					}

@@ -29,7 +29,7 @@ func (s *Store) IdentitiesByProfile(ctx context.Context, tenantID string, limit 
 		         count(*) OVER (PARTITION BY rule) AS total
 		    FROM (SELECT id, name, COALESCE(NULLIF(attributes->>'profile_name', ''), attributes->>'profile') AS rule
 		            FROM identities
-		           WHERE tenant_id = $1 AND status NOT IN ('revoked','retired')) named
+		           WHERE tenant_id = $1 AND status NOT IN ('revoked','retired','handed_over')) named
 		   WHERE rule <> ''
 		) ranked
 		WHERE n <= $2

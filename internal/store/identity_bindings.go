@@ -23,7 +23,7 @@ const (
 var identityBindingCounts = map[IdentityBinding]string{
 	IdentitiesByIssuer:           `SELECT count(*) FROM identities WHERE tenant_id = $1 AND issuer_id = $2::uuid`,
 	IdentitiesByOwner:            `SELECT count(*) FROM identities WHERE tenant_id = $1 AND owner_id = $2::uuid`,
-	OpenIdentitiesByOwner:        `SELECT count(*) FROM identities WHERE tenant_id = $1 AND owner_id = $2::uuid AND status NOT IN ('revoked','retired')`,
+	OpenIdentitiesByOwner:        `SELECT count(*) FROM identities WHERE tenant_id = $1 AND owner_id = $2::uuid AND status NOT IN ('revoked','retired','handed_over')`,
 	IdentitiesByDeploymentTarget: `SELECT count(*) FROM identities WHERE tenant_id = $1 AND attributes->>'deployment_target_id' = $2`,
 }
 

@@ -56,7 +56,7 @@ func (s *Store) ManagedHostCertificateCandidates(ctx context.Context, tenantID, 
 			       ORDER BY installed.at DESC, installed.tiebreak DESC LIMIT 1
 			  ) delivered ON true
 			  JOIN certificates c ON c.tenant_id=i.tenant_id AND c.fingerprint=delivered.fingerprint
-			 WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked')
+			 WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked','handed_over')
 			   AND t.config->>'executor'='agent' AND t.config->>'required_agent_id'=$2
 			   AND cert_path.path=ANY($3::text[])
 			   AND (c.status='active' OR (delivered.status='rolled_back' AND c.status='superseded'))

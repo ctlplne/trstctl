@@ -99,7 +99,7 @@ func (s *Store) OwnerResponsibilityTx(ctx context.Context, tx pgx.Tx, tenantID, 
 	err := tx.QueryRow(ctx, `
 		WITH named AS (
 		  SELECT name FROM identities
-		   WHERE tenant_id = $1 AND owner_id = $2::uuid AND status NOT IN ('revoked', 'retired') AND name <> ''
+		   WHERE tenant_id = $1 AND owner_id = $2::uuid AND status NOT IN ('revoked', 'retired', 'handed_over') AND name <> ''
 		  UNION
 		  SELECT regexp_replace(subject, '^CN=([^,]+).*$', '\1') FROM certificates
 		   WHERE tenant_id = $1 AND owner_id = $2::uuid AND status = 'active' AND subject <> ''

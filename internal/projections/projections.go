@@ -198,6 +198,7 @@ const (
 	EventIdentityRenewalFailed      = "identity.renewal_failed"
 	EventIdentityRenewalRecovered   = "identity.renewal_recovered"
 	EventIdentityRetired            = "identity.retired"
+	EventIdentityHandedOver         = "identity.handed_over"
 	EventCertificateRecorded        = "certificate.recorded"
 	EventCertificateCustodyAttested = "certificate.custody.attested"
 	// EventCertificateCustodyDeviceAttested records a device-bound custody
@@ -6614,6 +6615,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIdentityRenewalFailed:                    {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleRenewalFailureRefEventSchemaVersion: true},
 	EventIdentityRenewalRecovered:                 {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true},
 	EventIdentityRetired:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
+	EventIdentityHandedOver:                       {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
 	EventCertificateRecorded:                      {1: true, CertificateApprovalEventSchemaVersion: true, CertificateValidityEventSchemaVersion: true, CertificateObservationEventSchemaVersion: true},
 	EventCertificateCustodyAttested:               {1: true},
 	EventCertificateCustodyDeviceAttested:         {1: true},
@@ -6915,6 +6917,7 @@ var lifecycleEventTypes = map[string]bool{
 	EventIdentityRenewalFailed:    true,
 	EventIdentityRenewalRecovered: true,
 	EventIdentityRetired:          true,
+	EventIdentityHandedOver:       true,
 }
 
 // LifecycleEventRegistered reports whether the projector decodes eventType as
@@ -12042,6 +12045,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				}); err != nil {
 					return err
 				}
+			}
+			if pl.To == "handed_over" {
+				// Work queued for the site ends here; nothing else is terminal about it.
+				_, err := p.stopIdentityWorkTx(ctx, tx, e.TenantID, pl.IdentityID, time.Now().UTC())
+				return err
 			}
 			if pl.To == "revoked" || pl.To == "retired" {
 				if _, err := p.stopIdentityWorkTx(ctx, tx, e.TenantID, pl.IdentityID, time.Now().UTC()); err != nil {

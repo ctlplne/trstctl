@@ -39,6 +39,7 @@ path-too-long error until you set that variable to a short path, for example
 
 | Capability | Every setting the start asks for | Limited in an evaluation | Read first |
 | --- | --- | --- | --- |
+| Host agents (deploy, renew, contain, move to another CA) | `TRSTCTL_AGENT_CHANNEL_ENABLED=true`, its addresses, and `TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS=discovery.run,endpoint.verify,connector.test,connector.deploy,connector.rollback,endpoint.renew,endpoint.contain,endpoint.purge,trust.distribute,revocation.probe` | Work whose job is missing from the list waits and says so. | [One settings file for an evaluation](../getting-started.md#one-settings-file-for-an-evaluation-from-the-archive) |
 | Secret store | `TRSTCTL_SECRETS_ENABLE_API=true` | | [Secrets](../features/secrets.md), [settings](../configuration.md#secrets-credentials-at-rest) |
 | MCP tools and the AI surface | `TRSTCTL_AI_ENABLE_API=true` | Write tools stay off until you turn them on. | [The trstctl MCP server](../features/graph-query-ai.md#the-trstctl-mcp-server-f78), [settings](../configuration.md#served-ai-surface-and-model-adapter) |
 | SSH certificates | `TRSTCTL_PROTOCOLS_SSH_ENABLED=true` and `TRSTCTL_PROTOCOLS_SSH_TENANT_ID` (or the evaluation profile above), and the names a certificate may carry: `TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS` for logins and `TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS` for hosts | No certificate carries a name that is not listed. The lists cover the whole installation and change only with a restart. | [SSH](../features/ssh.md) |

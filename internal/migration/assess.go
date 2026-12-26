@@ -5,6 +5,7 @@ package migration
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Assess before migrate (epic H2).
@@ -48,7 +49,28 @@ const (
 	// this member's cannot be resolved to one, so the start would refuse it
 	// (P3-L4).
 	UnknownPredecessorNotRevocable = "predecessor_not_revocable"
+	// UnknownStartRefused: the start refuses this member for the reason given.
+	UnknownStartRefused = "start_refused"
+	// UnknownJobKindNotAllowed: agents may not claim a job the run needs for
+	// this member, so it would stand still.
+	UnknownJobKindNotAllowed = "job_kind_not_allowed"
 )
+
+// HeldTrust is a member whose host trusts the new CA's root already.
+type HeldTrust struct {
+	Member string `json:"member"`
+	Detail string `json:"detail"`
+}
+
+// Need is something a run waits for unless it is in place before the start.
+type Need struct {
+	// Kind is job_kind (a setting of the control plane) or agent.
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	Ready   bool     `json:"ready"`
+	Detail  string   `json:"detail"`
+	Members []string `json:"members"`
+}
 
 // Predecessor is one row of a planned switch's preview (P3-L4): the
 // certificate a switch would revoke (superseded) for the member once its
@@ -88,6 +110,10 @@ type Assessment struct {
 	// Predecessors then lists, member by member, what it would revoke.
 	RevokePredecessors bool          `json:"revoke_predecessors"`
 	Predecessors       []Predecessor `json:"predecessors,omitempty"`
+	// TrustHeld lists the members whose host needs no new anchor, and why.
+	TrustHeld []HeldTrust `json:"trust_held,omitempty"`
+	// Needs lists the job kinds and agents the run depends on.
+	Needs []Need `json:"needs,omitempty"`
 }
 
 // AssessedWave is one wave's read-only summary.
@@ -125,6 +151,14 @@ type MemberFacts struct {
 	// Predecessor is what a planned switch would revoke for this member; nil
 	// when the switch is not being assessed, or its certificate was not read.
 	Predecessor *PredecessorFacts
+	// Host names the agent of this member's host, when one is assigned.
+	Host string
+	// TrustHeld says why this member's host needs no new anchor.
+	TrustHeld string
+	// Refusals are the reasons the start would refuse this member.
+	Refusals []string
+	// Needs are what the run depends on for this member.
+	Needs []Need
 }
 
 // PredecessorFacts is a member's current certificate and the trstctl CA that
@@ -138,6 +172,34 @@ type PredecessorFacts struct {
 	CAName        string
 	// Problem says why a switch could not revoke it; empty when it can.
 	Problem string
+}
+
+// Kinds of Need.
+const (
+	NeedJobKind = "job_kind"
+	NeedAgent   = "agent"
+)
+
+func addNeed(needs []Need, need Need, member string) []Need {
+	for i := range needs {
+		if needs[i].Kind == need.Kind && needs[i].Name == need.Name {
+			needs[i].Members = append(needs[i].Members, member)
+			return needs
+		}
+	}
+	need.Members = []string{member}
+	return append(needs, need)
+}
+
+// noTrustStoreDetail names the agent option that reports trust stores.
+func noTrustStoreDetail(host string) string {
+	on := "this member's host"
+	if host != "" {
+		on = "the host of agent " + host
+	}
+	return "no trust store has been observed on " + on + ", so there is no way to confirm the new anchor landed " +
+		"before its leaves are issued. Add --inventory-os-trust-roots /etc/ssl/certs to the command that starts its " +
+		"trstctl-agent (on Red Hat systems /etc/pki/tls/certs), restart the agent, wait for its next report and check again"
 }
 
 // Assess enumerates what a plan would touch and what is unknown about it.
@@ -167,11 +229,12 @@ func assess(p Plan, facts map[string]MemberFacts, switching bool) Assessment {
 			out.Members++
 			f, known := facts[m]
 			blocked := false
-			if !known || f.TrustStoresObserved == 0 {
+			if f.TrustHeld != "" {
+				out.TrustHeld = append(out.TrustHeld, HeldTrust{Member: m, Detail: "nothing to distribute: " + f.TrustHeld})
+			} else if !known || f.TrustStoresObserved == 0 {
 				out.Unknowns = append(out.Unknowns, Unknown{
 					Member: m, Kind: UnknownNoTrustStore,
-					Detail: "no trust store has been observed on this member's host, so there is " +
-						"no way to confirm the new anchor landed before its leaves are issued",
+					Detail: noTrustStoreDetail(f.Host),
 				})
 				blocked = true
 			}
@@ -189,6 +252,24 @@ func assess(p Plan, facts map[string]MemberFacts, switching bool) Assessment {
 					Detail: "no listener address is configured, so the live gate can never confirm " +
 						"this member and the wave would wait on it forever",
 				})
+				blocked = true
+			}
+			if len(f.Refusals) > 0 {
+				out.Unknowns = append(out.Unknowns, Unknown{Member: m, Kind: UnknownStartRefused,
+					Detail: "the start refuses this service: " + strings.Join(f.Refusals, "; ")})
+				blocked = true
+			}
+			var forbidden []string
+			for _, need := range f.Needs {
+				out.Needs = addNeed(out.Needs, need, m)
+				if need.Kind == NeedJobKind && !need.Ready {
+					forbidden = append(forbidden, need.Name)
+				}
+			}
+			if len(forbidden) > 0 {
+				out.Unknowns = append(out.Unknowns, Unknown{Member: m, Kind: UnknownJobKindNotAllowed,
+					Detail: "agents may not claim " + strings.Join(forbidden, ", ") + ", so a run would stand still. " +
+						"Add them to agent_channel.claimable_job_kinds, restart the control plane and check again"})
 				blocked = true
 			}
 			if switching {

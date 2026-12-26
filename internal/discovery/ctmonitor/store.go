@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -46,6 +47,10 @@ func knownGoodKeys(e ctlog.Entry) (fingerprint, issuer, serial string) {
 	return e.FingerprintSHA256, e.Issuer, e.SerialHex
 }
 
+// UnexpectedNextStep is what to do about a certificate trstctl did not order.
+const UnexpectedNextStep = "Ask the owner of the name whether they ordered this certificate. If nobody did, revoke it at the " +
+	"issuer named here, find out how control of the name was proved, and allow only your own CAs with CAA records"
+
 // StoreAlerter raises CT findings onto the shared notification surface through
 // the outbox (AN-6): the alert is enqueued on notify.DestinationCTLog — the same
 // surface and Alert payload as expiration alerts — in its own transaction. The
@@ -64,16 +69,24 @@ func NewStoreAlerter(s *store.Store, ob *orchestrator.Outbox) *StoreAlerter {
 
 // Raise enqueues an unexpected-issuance alert.
 func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) error {
-	payload, err := json.Marshal(notify.Alert{
+	alert := notify.Alert{
 		Kind:     notify.KindUnexpectedIssuance,
 		TenantID: tenantID,
 		Subject:  f.Subject,
 		Serial:   f.Serial,
 		NotAfter: f.NotAfter,
 		Severity: notify.AlertSeverityCritical,
-		Detail: fmt.Sprintf("unexpected certificate for watched domain %q in %s (issuer %q)",
-			f.MatchedDomain, logsPhrase(f), f.Issuer),
-	})
+		Detail: fmt.Sprintf("unexpected certificate for watched domain %q in %s (issuer %q). %s.",
+			f.MatchedDomain, logsPhrase(f), f.Issuer, UnexpectedNextStep),
+	}
+	owner, err := a.store.OwnerOfName(ctx, tenantID, append(slices.Clone(f.DNSNames), f.MatchedDomain))
+	if err != nil {
+		return err
+	}
+	if owner != nil {
+		alert.OwnerID, alert.OwnerName, alert.OwnerEmail = owner.ID, owner.Name, owner.Email
+	}
+	payload, err := json.Marshal(alert)
 	if err != nil {
 		return err
 	}

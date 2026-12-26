@@ -311,6 +311,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"identities", "approve", "revoke"}, Method: "POST", Path: "/api/v1/identities/{id}/approvals", Body: bodyApprovalFile, Action: "revoke", Summary: "Approve an exact immutable identity revocation request"},
 	{Name: []string{"identities", "profile"}, Method: "POST", Path: "/api/v1/identities/{id}/profile", Body: bodyFile, Summary: "Change the certificate profile an identity's issuance and renewals follow; use preview true in the body to see what would change"},
 	{Name: []string{"identities", "close"}, Method: "POST", Path: "/api/v1/identities/close", Body: bodyFile, Summary: "Take sites out of service: stop renewal, revoke with cessationOfOperation, retire the identity and remove its destination; use preview true in the body to see what would happen"},
+	{Name: []string{"identities", "hand-over"}, Method: "POST", Path: "/api/v1/identities/hand-over", Body: bodyFile, Summary: "Hand sites over to somebody else: stop renewing and watching them and keep the certificate valid and in place; use preview true in the body to see what would happen"},
+	{Name: []string{"identities", "handed-over"}, Method: "GET", Path: "/api/v1/identities/handed-over", Summary: "List handed-over sites with their files, CA, owner, certificate end, and when and to whom each went"},
 	{Name: []string{"identities", "bulk-revoke"}, Method: "POST", Path: "/api/v1/identities/bulk-revoke", Body: bodyFile, Summary: "Bulk revoke identities by id or criteria"},
 
 	{Name: []string{"nhi", "inventory"}, Method: "GET", Path: "/api/v1/nhi/inventory", Query: []string{"limit"}, Summary: "List unified NHI inventory across certificates, keys, tokens, secrets, roles, webhooks, and workload identities"},

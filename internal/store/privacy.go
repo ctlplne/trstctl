@@ -1522,7 +1522,7 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		  WHERE tenant_id = $1
 		    AND (name NOT LIKE 'retained:%' OR attributes <> '{}'::jsonb)
 		    AND (
-		          (status IN ('revoked', 'retired') AND created_at < $2)
+		          (status IN ('revoked', 'retired', 'handed_over') AND created_at < $2)
 		       OR (not_after IS NOT NULL AND not_after < $2)
 		    )`,
 		r.TenantID, r.Cutoffs.IdentityTerminalBefore); err != nil {
@@ -4002,7 +4002,7 @@ func countPrivacyRetentionRows(ctx context.Context, tx pgx.Tx, tenantID string, 
 			       WHERE tenant_id = $1
 			         AND (name NOT LIKE 'retained:%' OR attributes <> '{}'::jsonb)
 			         AND (
-			               (status IN ('revoked', 'retired') AND created_at < $2)
+			               (status IN ('revoked', 'retired', 'handed_over') AND created_at < $2)
 			            OR (not_after IS NOT NULL AND not_after < $2)
 			         )`,
 			args: []any{tenantID, c.IdentityTerminalBefore},

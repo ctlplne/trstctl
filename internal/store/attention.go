@@ -50,7 +50,7 @@ const (
              AND n.connector = d.connector AND n.target = d.target AND n.destination = d.destination
              AND (n.updated_at, n.id) > (d.updated_at, d.id)) END
     AND NOT EXISTS (SELECT 1 FROM identities i
-         WHERE i.tenant_id = $1 AND i.id = d.identity_id AND i.status IN ('revoked', 'retired'))`
+         WHERE i.tenant_id = $1 AND i.id = d.identity_id AND i.status IN ('revoked', 'retired', 'handed_over'))`
 )
 
 // CountConnectorDeliveryAttention counts the current deliveries that failed or are queued.
@@ -102,7 +102,7 @@ const currentRotationAttention = `r.status = ANY($2::text[])
            WHERE n.tenant_id = $1 AND n.identity_id = r.identity_id
              AND (n.updated_at, n.id) > (r.updated_at, r.id))
     AND NOT EXISTS (SELECT 1 FROM identities i
-         WHERE i.tenant_id = $1 AND i.id = r.identity_id AND i.status IN ('revoked', 'retired'))`
+         WHERE i.tenant_id = $1 AND i.id = r.identity_id AND i.status IN ('revoked', 'retired', 'handed_over'))`
 
 // CountRotationRunAttention counts the identities whose newest rotation run failed or is under way.
 func (s *Store) CountRotationRunAttention(ctx context.Context, tenantID string) (AttentionCounts, error) {

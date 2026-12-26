@@ -50,15 +50,45 @@ type TrustDistributionReport struct {
 	Operation           string `json:"operation"`
 	Verdict             string `json:"verdict"`
 	ObservedFingerprint string `json:"observed_fingerprint,omitempty"`
+	// AlreadyPresent says that the file held the anchor before this job, so it
+	// is not the run's to remove.
+	AlreadyPresent bool `json:"already_present,omitempty"`
 }
 
-var errTrustPathOccupied = errors.New("relay: trust path contains a different anchor")
+var (
+	errTrustPathOccupied = errors.New("relay: trust path contains a different anchor")
+	errTrustNotOne       = errors.New("relay: trust anchor is not exactly one certificate PEM block")
+	errTrustNotCA        = errors.New("relay: trust anchor is not a CA certificate")
+	errTrustNotNamed     = errors.New("relay: trust anchor is not the named certificate")
+)
+
+// namedAnchor returns the one CA certificate that the intent names, re-encoded.
+func namedAnchor(intent TrustDistributionIntent) ([]byte, error) {
+	anchorPEM, err := certinfo.CanonicalCertificatePEM(intent.AnchorPEM)
+	if err != nil {
+		return nil, errTrustNotOne
+	}
+	info, err := certinfo.Inspect(anchorPEM)
+	switch {
+	case err != nil || !info.IsCA:
+		return nil, errTrustNotCA
+	case normalizeTrustFingerprint(info.SHA256Fingerprint) != intent.AnchorFingerprint:
+		return nil, errTrustNotNamed
+	}
+	return anchorPEM, nil
+}
 
 // trustFailure is the closed phrase for a trust file that the host could not install or remove.
 func trustFailure(profile connector.LocalOpsConfig, err error) string {
 	switch {
 	case len(profile.AllowedRoots) == 0:
 		return transport.HostRenewNoExecProfileDetail
+	case errors.Is(err, errTrustNotOne):
+		return transport.TrustAnchorNotOne
+	case errors.Is(err, errTrustNotCA):
+		return transport.TrustAnchorNotCA
+	case errors.Is(err, errTrustNotNamed):
+		return transport.TrustAnchorNotNamed
 	case errors.Is(err, errTrustPathOccupied):
 		return transport.TrustFileOccupied
 	case errors.Is(err, connector.ErrLocalPathRefused):
@@ -104,18 +134,15 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 		// The file gets the certificate and nothing else: the intent's bytes
 		// must be one certificate PEM block with no text, headers or blocks
 		// around it, and what is written is that certificate re-encoded.
-		anchorPEM, canonicalErr := certinfo.CanonicalCertificatePEM(intent.AnchorPEM)
-		if canonicalErr != nil {
-			return report, errors.New("relay: trust anchor is not exactly one certificate PEM block")
-		}
-		info, inspectErr := certinfo.Inspect(anchorPEM)
-		if inspectErr != nil || !info.IsCA || normalizeTrustFingerprint(info.SHA256Fingerprint) != intent.AnchorFingerprint {
-			return report, errors.New("relay: trust anchor is not the named CA certificate")
+		anchorPEM, anchorErr := namedAnchor(intent)
+		if anchorErr != nil {
+			return report, anchorErr
 		}
 		if current, readErr := reader.ReadFile(intent.AnchorPath); readErr == nil {
 			if !bytes.Equal(current, anchorPEM) && !bytes.Equal(current, intent.AnchorPEM) {
 				return report, errTrustPathOccupied
 			}
+			report.AlreadyPresent = true
 		} else if err := ops.WriteFile(intent.AnchorPath, anchorPEM); err != nil {
 			return report, fmt.Errorf("relay: install trust anchor: %w", err)
 		}
@@ -132,13 +159,9 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 		return report, nil
 
 	case TrustRemove:
-		anchorPEM, canonicalErr := certinfo.CanonicalCertificatePEM(intent.AnchorPEM)
-		if canonicalErr != nil {
-			return report, errors.New("relay: trust removal does not carry exactly one certificate PEM block")
-		}
-		info, inspectErr := certinfo.Inspect(anchorPEM)
-		if inspectErr != nil || !info.IsCA || normalizeTrustFingerprint(info.SHA256Fingerprint) != intent.AnchorFingerprint {
-			return report, errors.New("relay: trust removal does not carry the named public CA certificate")
+		anchorPEM, anchorErr := namedAnchor(intent)
+		if anchorErr != nil {
+			return report, anchorErr
 		}
 		// RemoveLocalFile accepts only absence or an exact byte match. An
 		// unreadable/mutated path therefore cannot be mistaken for absence and

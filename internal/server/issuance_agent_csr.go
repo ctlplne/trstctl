@@ -488,7 +488,7 @@ func (d *issuanceDispatcher) agentCSRIdentityUnderFence(ctx context.Context, ten
 	if err != nil {
 		return store.Identity{}, status.Errorf(codes.Internal, "load identity %s: %v", identityID, err)
 	}
-	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) {
+	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) || ident.Status == string(orchestrator.StateHandedOver) {
 		return store.Identity{}, status.Error(codes.PermissionDenied, "the identity is revoked or retired; this host job no longer authorizes signing")
 	}
 	return ident, nil
@@ -518,7 +518,8 @@ func (d *issuanceDispatcher) authorizeAgentCSRMigrationBinding(
 			return status.Error(codes.PermissionDenied, "migration wave has not passed signed trust distribution")
 		}
 		member, found := migration.Member(record.Run, intent.MigrationWaveID, intent.IdentityID)
-		if !found || member.TrustVerdict != migration.VerdictVerified {
+		// A host that trusts the new root already has no trust verdict to wait for.
+		if !found || (member.TrustVerdict != migration.VerdictVerified && member.Binding.TrustAlreadyHeld == "") {
 			return status.Error(codes.PermissionDenied, "migration member has no signed trust verdict")
 		}
 		claim := migrationReceiptClaim{
@@ -592,7 +593,7 @@ func (d *issuanceDispatcher) identityStillPermitsIssuance(ctx context.Context, t
 	if err != nil {
 		return err
 	}
-	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) {
+	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) || ident.Status == string(orchestrator.StateHandedOver) {
 		return errors.New("the identity is revoked or retired; this command no longer authorizes issuance")
 	}
 	return nil

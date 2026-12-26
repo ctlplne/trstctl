@@ -77,6 +77,8 @@ describe("migration operator plan", () => {
       plan_id: "payments-cutover",
       require_full_trust: true,
       waves: [{ id: "canary", ordinal: 1, members: [identityID] }],
+      new_authority_id: authorityID,
+      member_bindings: [{ identity_id: identityID, agent_id: agentID, trust_anchor_path: "/etc/trstctl/next-root.pem" }],
     });
     expect(await screen.findByRole("button", { name: "Start migration" })).toBeInTheDocument();
     const planSection = screen.getByText("Plan details and source mappings");
@@ -407,6 +409,11 @@ describe("migration operator plan", () => {
         { id: "wave-2", ordinal: 1, members: [secondIdentityID] },
         { id: "canary", ordinal: 2, members: [identityID] },
       ],
+      new_authority_id: authorityID,
+      member_bindings: [
+        { identity_id: secondIdentityID, agent_id: agentID, trust_anchor_path: "/etc/trstctl/next-root.pem" },
+        { identity_id: identityID, agent_id: agentID, trust_anchor_path: "/etc/trstctl/next-root.pem" },
+      ],
     });
     renderRoute();
     await user.click(await screen.findByRole("button", { name: "Start migration plan" }));
@@ -432,6 +439,11 @@ describe("migration operator plan", () => {
       waves: [
         { id: "wave-2", ordinal: 1, members: [secondIdentityID] },
         { id: "canary", ordinal: 2, members: [identityID] },
+      ],
+      new_authority_id: authorityID,
+      member_bindings: [
+        { identity_id: secondIdentityID, agent_id: agentID, trust_anchor_path: "/etc/trstctl/next-root.pem" },
+        { identity_id: identityID, agent_id: agentID, trust_anchor_path: "/etc/trstctl/next-root.pem" },
       ],
     });
   });

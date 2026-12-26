@@ -283,6 +283,7 @@ func (a *API) discoveryPlanPreview(ctx context.Context, tenantID string, req dis
 			MaxBatch:             raw.MaxBatch,
 			AllowPrivateEndpoint: raw.AllowPrivateEndpoint,
 			PrivateEgressCIDRs:   raw.PrivateEgressCIDRs,
+			CABundlePEM:          raw.CABundlePEM,
 		}, a.ctLogLoopbackHTTPForTests)
 		if err != nil {
 			return discoveryPlanPreviewResponse{}, err

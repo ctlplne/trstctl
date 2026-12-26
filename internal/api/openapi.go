@@ -1345,6 +1345,7 @@ func componentSchemas() map[string]*Schema {
 		"installed_on": object(map[string]*Schema{
 			"server": {Type: "string", Description: "The host agent that installs the certificate."}, "destination": {Type: "string", Description: "The deployment target that holds it."}, "address": {Type: "string", Description: "The address trstctl checks."},
 		}, "destination"),
+		"renewal_blocked": {Type: "string", Description: "Why nothing can carry out a renewal now, and what to do: the destination is switched off or removed, its agent was removed, or the CA or certificate rule is retired."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
 			s := object(map[string]*Schema{
@@ -1492,13 +1493,42 @@ func componentSchemas() map[string]*Schema {
 		"owner_id":  uuid(),
 		"issuer_id": uuid(),
 		"kind":      {Type: "string", Enum: identityKinds},
-		"status":    {Type: "string", Enum: []string{"requested", "issued", "deployed", "renewing", "renewal_failed", "revoked", "retired"}},
+		"status":    {Type: "string", Enum: []string{"requested", "issued", "deployed", "renewing", "renewal_failed", "revoked", "retired", "handed_over"}},
 		"reason":    {Type: "string", Enum: revocationReasons},
 	}, "reason")
 	identityCloseReq := object(map[string]*Schema{
 		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The sites to take out of service, one identity each."},
 		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
 	}, "identity_ids")
+	identityHandOverReq := object(map[string]*Schema{
+		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The sites to hand over, one identity each."},
+		"handed_to":    {Type: "string", Description: "Who takes the sites; recorded with the time of the hand-over."},
+		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
+	}, "identity_ids", "handed_to")
+	handOverItem := object(map[string]*Schema{
+		"identity_id":    uuid(),
+		"name":           str(),
+		"state":          str(),
+		"result":         {Type: "string", Enum: []string{"handed_over", "would_hand_over", "already_handed_over", "cannot_hand_over", "failed"}},
+		"detail":         str(),
+		"handed_over_at": timestamp(),
+		"handed_to":      str(),
+		"certificate": object(map[string]*Schema{
+			"serial": str(), "fingerprint": str(), "issuer": str(), "dns_names": {Type: "array", Items: str()}, "not_after": timestamp(),
+		}, "serial", "fingerprint", "issuer", "dns_names"),
+		"owner": object(map[string]*Schema{"name": str(), "email": str()}, "name"),
+		"destination": object(map[string]*Schema{
+			"name": str(), "connector": str(), "agent": str(),
+			"files": {Type: "object", Description: "The destination's file paths, names and checked address."},
+		}, "name", "connector", "files"),
+	}, "identity_id", "name", "state")
+	identityHandOverResult := object(map[string]*Schema{
+		"preview": {Type: "boolean"},
+		"items":   {Type: "array", Items: ref("HandOverItem")},
+	}, "preview", "items")
+	handedOverList := object(map[string]*Schema{
+		"items": {Type: "array", Items: ref("HandOverItem")},
+	}, "items")
 	identityProfileReq := object(map[string]*Schema{
 		"profile_name": {Type: "string", Description: "The active certificate profile the identity follows from now on."},
 		"reason":       {Type: "string", Description: "Why the identity changes profile; kept in the audit log."},
@@ -3164,6 +3194,7 @@ func componentSchemas() map[string]*Schema {
 		"dry_run":                {Type: "boolean"},
 		"allow_private_endpoint": {Type: "boolean"},
 		"private_egress_cidrs":   {Type: "array", Items: str()},
+		"ca_bundle_pem":          {Type: "string", Description: "PEM certificate of the CA that signed a log of your own, trusted beside the system roots."},
 	}, "logs", "watched_domains")
 	ctMonitoringLog := object(map[string]*Schema{
 		"url":            str(),
@@ -7007,12 +7038,17 @@ func componentSchemas() map[string]*Schema {
 			"members": {Type: "array", Items: str()},
 		}, "id", "ordinal", "members")},
 		"require_full_trust": {Type: "boolean"}, "min_trust_percent": {Type: "integer"},
-		"revoke_predecessors": {Type: "boolean", Description: "assess a planned CA switch (P3-L4): also list the certificate each member's switch would revoke and the trstctl CA that would revoke it"},
+		"revoke_predecessors":  {Type: "boolean", Description: "assess a planned CA switch (P3-L4): also list the certificate each member's switch would revoke and the trstctl CA that would revoke it"},
+		"new_authority_id":     {Type: "string", Format: "uuid", Description: "with member_bindings, also report everything a start with this CA would refuse"},
+		"new_external_ca_id":   {Type: "string", Description: "the same for a start with this external CA; needs new_trust_anchor_pem"},
+		"new_trust_anchor_pem": str(),
+		"member_bindings":      {Type: "array", Items: ref("MigrationRunStartMember"), Description: "each member's agent and trust file, as the start would take them"},
 	}, "waves")
 	migrationUnknown := object(map[string]*Schema{
 		"member": str(),
 		"kind": {Type: "string", Enum: []string{
 			"no_trust_store_observed", "no_verification_address", "no_deployment_target", "predecessor_not_revocable",
+			"start_refused", "job_kind_not_allowed",
 		}},
 		"detail": str(),
 	}, "member", "kind", "detail")
@@ -7055,6 +7091,13 @@ func componentSchemas() map[string]*Schema {
 		"guidance":            str(),
 		"revoke_predecessors": {Type: "boolean"},
 		"predecessors":        {Type: "array", Items: ref("MigrationPredecessorPreview")},
+		"trust_held": {Type: "array", Description: "Members whose host trusts the new CA's root already, so nothing is distributed.", Items: object(map[string]*Schema{
+			"member": str(), "detail": str(),
+		}, "member", "detail")},
+		"needs": {Type: "array", Description: "The job kinds and agents the run depends on.", Items: object(map[string]*Schema{
+			"kind": {Type: "string", Enum: []string{"job_kind", "agent"}}, "name": str(), "ready": {Type: "boolean"},
+			"detail": str(), "members": {Type: "array", Items: str()},
+		}, "kind", "name", "ready", "detail", "members")},
 	}, "plan_id", "waves", "unknowns", "members", "migratable", "guidance", "revoke_predecessors")
 	migrationRunStartMember := object(map[string]*Schema{
 		"identity_id": uuid(), "agent_id": uuid(), "trust_anchor_path": str(),
@@ -7083,7 +7126,9 @@ func componentSchemas() map[string]*Schema {
 		"subject_email_addresses":    {Type: "array", Items: str()},
 		"subject_uris":               {Type: "array", Items: str()},
 		"predecessor_certificate_id": uuid(), "predecessor_fingerprint": str(),
-		"predecessor_source": str(), "predecessor_external_ca_id": str(),
+		"predecessor_not_after": timestamp(),
+		"trust_already_held":    {Type: "string", Description: "Why this host needs no new anchor; the member has no trust work."},
+		"predecessor_source":    str(), "predecessor_external_ca_id": str(),
 		"execution_model":       {Type: "string", Enum: []string{"host", "appliance", "cloud_store"}},
 		"successor_fingerprint": str(),
 		"observed_addresses": {Type: "array", Items: str(), Description: "where an observer sees the endpoint's traffic when NAT or a " +
@@ -7098,6 +7143,8 @@ func componentSchemas() map[string]*Schema {
 		"traffic_verdict": str(), "live_verified_at": timestamp(),
 		"revocation_verdict": str(), "attempt": {Type: "integer"},
 		"trust_unchanged": {Type: "boolean", Description: "True when the host refused the trust file and wrote nothing, so that a rollback has nothing to remove there."},
+		"kept_successor":  {Type: "string", Description: "Why a rollback leaves this member on its new certificate and trust."},
+		"kept_trust":      {Type: "boolean", Description: "A rollback left this member's trust file, because a service on the host stays on the new certificate."},
 	}, "identity_id", "binding")
 	migrationRunWave := object(map[string]*Schema{
 		"id": str(), "ordinal": {Type: "integer"}, "phase": str(), "started": {Type: "boolean"}, "halt_reason": str(),
@@ -7113,6 +7160,19 @@ func componentSchemas() map[string]*Schema {
 		"require_observed_traffic":        {Type: "boolean"},
 		"observed_traffic_window_seconds": {Type: "integer"},
 		"revoke_predecessors":             {Type: "boolean"},
+		"waiting": {Type: "array", Description: "The steps of a running or rolling-back run that have not reported.", Items: object(map[string]*Schema{
+			"wave_id": str(), "identity_id": uuid(), "service": str(), "job_kind": str(), "agent_name": str(),
+			"reason": {Type: "string", Enum: []string{"job_kind_not_allowed", "agent_removed", "agent_not_reporting", "agent_working",
+				"waiting_for_agent", "waiting_for_control_plane", "delivery_failed", "waiting_for_traffic"}},
+			"since": timestamp(), "detail": str(),
+		}, "wave_id", "identity_id", "service", "job_kind", "reason", "detail")},
+		"rollback_preview": object(map[string]*Schema{
+			"refused": {Type: "string", Description: "Why the run cannot be rolled back at all."},
+			"services": {Type: "array", Items: object(map[string]*Schema{
+				"identity_id": uuid(), "identity_name": str(), "service": str(), "serial": str(), "fingerprint": str(),
+				"issuer": str(), "not_after": timestamp(), "goes_back": {Type: "boolean"}, "detail": str(),
+			}, "identity_id", "service", "fingerprint", "goes_back", "detail")},
+		}, "services"),
 	}, "id", "status", "waves")
 	migrationApprovalUse := object(map[string]*Schema{
 		"request_id": uuid(), "intent_digest": str(), "requester": str(), "resource_kind": str(), "resource_id": str(),
@@ -11066,6 +11126,10 @@ func componentSchemas() map[string]*Schema {
 		"IdentityProfileResult":           identityProfileResult,
 		"IdentityCloseItem":               identityCloseItem,
 		"IdentityCloseResult":             identityCloseResult,
+		"IdentityHandOverRequest":         identityHandOverReq,
+		"HandOverItem":                    handOverItem,
+		"IdentityHandOverResult":          identityHandOverResult,
+		"HandedOverList":                  handedOverList,
 		"BulkRevokeItem":                  bulkRevokeItem,
 		"BulkRevokeResult":                bulkRevokeResult,
 		"BrokerAgentIdentityRevokeResult": brokerAgentIdentityRevokeResult,

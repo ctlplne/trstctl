@@ -326,7 +326,7 @@ func (s *Store) OtherActiveIdentitiesOnTarget(ctx context.Context, tenantID, tar
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id::text FROM identities
 			WHERE tenant_id = $1 AND attributes->>'deployment_target_id' = $2 AND id::text <> $3
-			  AND status NOT IN ('revoked', 'retired') ORDER BY id`, tenantID, targetID, identityID)
+			  AND status NOT IN ('revoked', 'retired', 'handed_over') ORDER BY id`, tenantID, targetID, identityID)
 		if err != nil {
 			return err
 		}

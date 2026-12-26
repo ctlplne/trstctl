@@ -133,8 +133,11 @@ var items = []Capability{
 		Kind: "ct_log", Label: "Certificate Transparency", Tool: "Discover", Route: "/discovery?tab=findings", SetupSurface: SetupContextual,
 		Purpose:      "Watch public Certificate Transparency logs for certificates covering approved domains.",
 		DataHandling: "Reads public CT entries and stores public certificate metadata and checkpoints.", Permission: "discovery:write", Edition: "core", Execution: "control plane",
-		Configuration: []Field{field("watched_domains", "Watched domains", "domain_list", true, false, false, "Domains trstctl is authorized to monitor in public CT logs.")},
-		Lifecycle:     standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#certificate-transparency",
+		Configuration: []Field{field("watched_domains", "Watched domains", "domain_list", true, false, false, "Domains trstctl is authorized to monitor in public CT logs."),
+			field("ca_bundle_pem", "CA certificate of your own log", "string", false, false, true, "PEM certificate of the CA that signed a log of your own, trusted beside the system roots."),
+			field("allow_private_endpoint", "Allow approved private endpoints", "boolean", false, false, true, "Requires private-egress authorization and explicit CIDRs."),
+			field("private_egress_cidrs", "Approved private endpoint CIDRs", "cidr_list", false, false, true, "Private destinations allowed for this source; metadata, loopback, and link-local ranges remain blocked.")},
+		Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#certificate-transparency",
 	},
 	{
 		Kind: "drift", Label: "Credential drift", Tool: "Discover", Route: "/discovery?tab=findings", SetupSurface: SetupContextual,
