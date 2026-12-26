@@ -11,21 +11,22 @@
       // before its bundle loads instead of making the browser report a block.
       globalThis.__zod_globalConfig = { jitless: true };
 
-      // Apply the persisted/system theme before paint to avoid a flash.
+      // Apply the theme before paint to avoid a flash. With none stored it is
+      // light, the same rule as ThemeProvider.
       (function () {
         try {
-          var t = localStorage.getItem("trstctl-theme") || "system";
+          var t = localStorage.getItem("trstctl-theme") || "light";
           var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
           document.documentElement.classList.toggle("dark", dark);
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-DHmIegdA.js"></script>
+    <script type="module" crossorigin src="/assets/index-CWGFfo54.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BlsbPO0-.js">
-    <link rel="modulepreload" crossorigin href="/assets/transport-Dl0BscmZ.js">
+    <link rel="modulepreload" crossorigin href="/assets/transport-DvgQuduP.js">
     <link rel="modulepreload" crossorigin href="/assets/utils-Boj-gVDG.js">
-    <link rel="modulepreload" crossorigin href="/assets/createLucideIcon-Cbfdd666.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-C0fDYt76.css">
+    <link rel="modulepreload" crossorigin href="/assets/createLucideIcon-CNcOTQUd.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-CGRjCvtL.css">
   </head>
   <body>
     <div id="root"></div>

@@ -1,0 +1,1 @@
+function e(e){const t=e?new Date(e):null;return t&&Number.isFinite(t.getTime())&&t.getUTCFullYear()>1?t.getTime():null}export{e as t};
