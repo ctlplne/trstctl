@@ -2,6 +2,7 @@ import { type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, Clock3, FileSignature, KeyRound, Stamp } from "lucide-react";
 import { api, type CodeSigningIdentity } from "@/lib/api";
+import { useAuth } from "@/auth/AuthProvider";
 import { PageHeader } from "@/components/PageHeader";
 import { SectionCard } from "@/components/dashboard";
 import { LoadingState } from "@/components/StatePrimitives";
@@ -161,6 +162,7 @@ export function CodeSigning() {
 
       {operations.data?.enabled === false ? (
         <SectionCard title={t("codesign.off.title")} description={t("codesign.off.body")}>
+          <CodeSigningSetup />
           <a className="text-sm text-link underline" href={turnOnUrl} target="_blank" rel="noopener noreferrer">
             {t("codesign.off.link")}
           </a>
@@ -219,6 +221,39 @@ function SoftwareHealth({ icon, label, urgent, to }: { icon: ReactNode; label: s
         <div className="ui-panel flex min-h-20 items-center gap-3 p-4">{content}</div>
       )}
     </li>
+  );
+}
+
+// What to add to the server's settings file, ready to copy. It starts as it
+// stands with no transparency log; a log of one's own replaces that line.
+function CodeSigningSetup() {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const settings = {
+    code_signing: {
+      enabled: true,
+      transparency: "off",
+      keys: [{ tenant_id: user?.tenant_id ?? "TENANT_ID", id: "release", algorithm: "ecdsa-p256", create_if_missing: true }],
+    },
+  };
+  const withLog = {
+    rekor: {
+      endpoint: "https://rekor.example.internal/api/v1/log/entries",
+      log_public_key_file: "/etc/trstctl/rekor-log-public-key.pem",
+      allow_private_cidrs: ["10.0.0.0/24"],
+    },
+  };
+  return (
+    <div className="grid gap-2 text-sm">
+      <p>{t("codesign.off.minimal")}</p>
+      <pre aria-label={t("codesign.off.settingsLabel")} className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+        <code>{JSON.stringify(settings, null, 2)}</code>
+      </pre>
+      <p>{t("codesign.off.withLog")}</p>
+      <pre aria-label={t("codesign.off.logLabel")} className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+        <code>{JSON.stringify(withLog, null, 2)}</code>
+      </pre>
+    </div>
   );
 }
 
@@ -285,18 +320,20 @@ function SigningOutcomes({ items, serverCut }: { items: CodeSigningIdentity[]; s
                   {t(
                     item.transparency === "verified"
                       ? "codesign.transparency.verified"
-                      : item.transparency === "pending"
-                        ? "codesign.transparency.pending"
-                        : item.transparency === "failed"
-                          ? "codesign.transparency.failed"
-                          : "codesign.transparency.notPublished",
+                      : item.transparency === "not_logged"
+                        ? "codesign.transparency.notLogged"
+                        : item.transparency === "pending"
+                          ? "codesign.transparency.pending"
+                          : item.transparency === "failed"
+                            ? "codesign.transparency.failed"
+                            : "codesign.transparency.notPublished",
                   )}
                 </td>
                 <td className="max-w-sm text-sm text-muted-foreground">
                   {item.last_error || transparencyErrorText(item.transparency_error, t) || t("codesign.outcomes.noError")}
                 </td>
                 <td>
-                  {item.transparency === "not-published" ? (
+                  {item.transparency === "not-published" || item.transparency === "not_logged" ? (
                     <span className="text-caption text-muted-foreground">{t("codesign.outcomes.noLogEntry")}</span>
                   ) : (
                     <CodeSigningRekorEntry operationId={item.operation_id} />

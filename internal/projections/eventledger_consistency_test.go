@@ -148,6 +148,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventPAMSessionStarted:                        "EventPAMSessionStarted",
 	projections.EventPAMTargetRegistered:                      "EventPAMTargetRegistered",
 	projections.EventPAMTargetDisabled:                        "EventPAMTargetDisabled",
+	projections.EventPAMTargetUpdated:                         "EventPAMTargetUpdated",
 	projections.EventPAMRecordingChunkStored:                  "EventPAMRecordingChunkStored",
 	projections.EventPAMRecordingSealed:                       "EventPAMRecordingSealed",
 	projections.EventPAMAccountHealthChecked:                  "EventPAMAccountHealthChecked",

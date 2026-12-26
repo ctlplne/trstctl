@@ -607,6 +607,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"access", "sessions", "list"}, Method: "GET", Path: "/api/v1/access/sessions", Query: []string{"limit", "cursor"}, Summary: "List just-in-time privileged access sessions"},
 	{Name: []string{"access", "targets", "list"}, Method: "GET", Path: "/api/v1/access/targets", Summary: "List privileged access targets"},
 	{Name: []string{"access", "targets", "register"}, Method: "POST", Path: "/api/v1/access/targets", Body: bodyFile, Summary: "Register a tenant privileged access target"},
+	{Name: []string{"access", "targets", "update"}, Method: "PUT", Path: "/api/v1/access/targets/{target_type}/{id}", Body: bodyFile, Summary: "Change a registered privileged access target at the revision you read"},
 	{Name: []string{"access", "targets", "get"}, Method: "GET", Path: "/api/v1/access/targets/{target_type}/{id}", Summary: "Get a privileged access target"},
 	{Name: []string{"access", "targets", "disable"}, Method: "POST", Path: "/api/v1/access/targets/{target_type}/{id}/disable", Body: bodyFile, Summary: "Disable a tenant privileged access target"},
 

@@ -4645,7 +4645,7 @@ func componentSchemas() map[string]*Schema {
 	codeSigningIdentity := object(map[string]*Schema{
 		"operation_id": str(), "mode": {Type: "string", Enum: []string{"managed", "keyless"}},
 		"status": str(), "request_hash": str(),
-		"transparency":       {Type: "string", Enum: []string{"verified", "pending", "failed", "not-published"}},
+		"transparency":       {Type: "string", Enum: []string{"verified", "pending", "failed", "not-published", "not_logged"}},
 		"transparency_error": str(), "transparency_hint": str(), "last_error": str(),
 		"key_id": str(), "artifact_type": str(), "algorithm": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
 		"requested_by": str(), "approved_by": {Type: "array", Items: str()}, "approved_at": timestamp(),
@@ -6265,6 +6265,8 @@ func componentSchemas() map[string]*Schema {
 	sshStatus := object(map[string]*Schema{
 		"host_principals_configured": {Type: "boolean", Description: "The host name allowlist has entries. Preview still checks each requested name."},
 		"user_principals_configured": {Type: "boolean", Description: "The direct SSH login allowlist has entries. Preview still checks each requested login."},
+		"host_principals":            {Type: "array", Items: str(), Description: "The host names a certificate may carry. Present only for a caller who may issue certificates."},
+		"user_principals":            {Type: "array", Items: str(), Description: "The login names a certificate may carry. Present only for a caller who may issue certificates."},
 		"served":                     {Type: "boolean"},
 		"tenant_id":                  uuid(),
 		"authority_key":              str(),
@@ -6660,6 +6662,15 @@ func componentSchemas() map[string]*Schema {
 		"account_secret":        {Type: "string", Description: "A vaulted database target (A261): the application secret holding the account its sessions sign in as through the gateway; its provider must allow static rotation of that secret's role, which must be the target's only allowed role."},
 		"web":                   ref("PAMWebConsoleRoute"),
 	}, "id", "target_type")
+	pamTargetUpdateProperties := map[string]*Schema{
+		"revision": {Type: "integer", Description: "The revision you read. A target changed since then answers 409."},
+	}
+	for name, property := range pamTargetReq.Properties {
+		if name != "id" && name != "target_type" {
+			pamTargetUpdateProperties[name] = property
+		}
+	}
+	pamTargetUpdateReq := object(pamTargetUpdateProperties, "revision")
 	pamTarget := object(map[string]*Schema{
 		"allow_personal_sessions": {Type: "boolean", Description: "Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence."},
 		"id":                      str(), "target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "windows_local", "netdevice", "account", "breakglass", "webconsole"}},
@@ -6673,6 +6684,7 @@ func componentSchemas() map[string]*Schema {
 		"hardware_key_holders": {Type: "array", Items: str(), Description: "who holds a break-glass account's hardware security keys (A272); the keys stay with them"},
 		"owner_id":             {Type: "string", Format: "uuid", Description: "the brokered account's accountable owner (A276): the ownership assignment of its inventory record pam-account/<target_type>/<id>"},
 		"web":                  ref("PAMWebConsoleRoute"),
+		"revision":             {Type: "integer", Description: "how many times a registered target was saved; a change names it"},
 		"health": object(map[string]*Schema{
 			"status": {Type: "string", Enum: []string{"healthy", "rejected", "expired", "locked", "unreachable", "untrusted", "error", "not_supported", "lockout_risk"},
 				Description: "the last read-only sign-in check of the credential the target's provider holds (A258). lockout_risk (A258-L1): a vaulted Active Directory account's failed sign-ins are one short of its lockout threshold, so the check signed in with nothing"},
@@ -9192,7 +9204,8 @@ func componentSchemas() map[string]*Schema {
 		"key_id": str(), "identity_method": str(), "required_permission": str(),
 		"request_fingerprint": str(), "configuration_fingerprint": str(), "signing_algorithm": str(),
 		"transparency_destination": str(), "approval_required": {Type: "boolean"},
-		"blockers": {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
+		"transparency": {Type: "string", Enum: []string{"not_logged"}, Description: "present when the installation publishes to no transparency log"},
+		"blockers":     {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
 		"preview_writes": {Type: "array", Items: str()}, "preview_external_effects": {Type: "array", Items: str()},
 		"execute_writes": {Type: "array", Items: str()}, "execute_external_effects": {Type: "array", Items: str()},
 		"recovery_steps": {Type: "array", Items: str()}, "verification_steps": {Type: "array", Items: str()},
@@ -9236,6 +9249,7 @@ func componentSchemas() map[string]*Schema {
 		"algorithm":    str(), "key_id": str(), "artifact_type": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
 		"signature": {Type: "string", Format: "byte"}, "public_key_der": {Type: "string", Format: "byte"},
 		"fulcio_san": str(), "fulcio_issuer": str(), "transparency_destination": str(),
+		"transparency": {Type: "string", Enum: []string{"not_logged"}, Description: "present when the installation publishes to no transparency log"},
 	}, "algorithm", "artifact_type", "signature", "public_key_der")
 	// Managed-key (BYOK/HSM) lifecycle schemas (CRYPTO-005). public_der is the PKIX
 	// public key (base64 in JSON); the private material is never represented here.
@@ -10229,6 +10243,7 @@ func componentSchemas() map[string]*Schema {
 		"EphemeralApproval":              ephemeralApproval,
 		"PAMSessionRequest":              pamSessionReq,
 		"PAMTargetRequest":               pamTargetReq,
+		"PAMTargetUpdateRequest":         pamTargetUpdateReq,
 		"PAMTarget":                      pamTarget,
 		"PAMTargetList":                  list("PAMTarget"),
 		"PAMTargetDisableRequest":        object(map[string]*Schema{"reason": str()}, "reason"),

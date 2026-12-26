@@ -459,3 +459,46 @@ describe("code signing console", () => {
     await waitFor(() => expect(apiMock.approvalRequests).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("code signing without a transparency log", () => {
+  it("says what is missing while code signing is off, with settings that start as they stand", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({ enabled: false, total: 0, verified_count: 0, not_published_count: 0, failed_count: 0, items: [] });
+    renderPage(codeSigningRuntime());
+
+    const settings = await screen.findByLabelText("Settings to turn on code signing without a log");
+    expect(JSON.parse(settings.textContent ?? "")).toEqual({
+      code_signing: {
+        enabled: true,
+        transparency: "off",
+        keys: [{ tenant_id: "TENANT_ID", id: "release", algorithm: "ecdsa-p256", create_if_missing: true }],
+      },
+    });
+    expect(screen.getByLabelText("Settings for your own transparency log")).toHaveTextContent("allow_private_cidrs");
+  });
+
+  it("says that a signature is not logged and offers no log entry for it", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({
+      enabled: true,
+      total: 1,
+      verified_count: 0,
+      not_published_count: 1,
+      failed_count: 0,
+      items: [
+        {
+          operation_id: "sign-offline",
+          request_hash: "c".repeat(64),
+          mode: "managed",
+          status: "completed",
+          transparency: "not_logged",
+          created_at: "2026-08-24T09:00:00Z",
+          updated_at: "2026-08-24T09:01:00Z",
+        },
+      ],
+    });
+    renderPage(codeSigningRuntime());
+
+    const table = await screen.findByRole("table", { name: "Recent software-signing outcomes" });
+    expect(within(table).getByText("Not logged")).toBeInTheDocument();
+    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+  });
+});

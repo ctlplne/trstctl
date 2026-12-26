@@ -517,6 +517,27 @@ describe("SSH trust served workflow surface", () => {
     expect(apiMock.issueSSHCertificate).not.toHaveBeenCalled();
   });
 
+  it("names the logins a user certificate may carry and the setting that adds one", async () => {
+    apiMock.sshStatus.mockResolvedValue({
+      served: true,
+      tenant_id: "tenant-1",
+      authority_key: "ssh-ed25519 QA",
+      host_principals_configured: true,
+      user_principals_configured: true,
+      user_principals: ["ops", "deployer"],
+      krl_version: 0,
+      revoked_count: 0,
+    });
+    const user = userEvent.setup();
+    renderSSHTrust();
+    const chooser = (await screen.findByRole("heading", { name: "Choose what you want to do" })).closest("section") as HTMLElement;
+    await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Certificate type" }), "user");
+    expect(screen.getByLabelText("Allowed hostnames or users")).toHaveAccessibleDescription(
+      /Allowed login names: ops, deployer\. .*protocols\.ssh_user_principals/,
+    );
+  });
+
   it("previews the exact host-certificate plan before issuing and hides raw material by default", async () => {
     const user = userEvent.setup();
     renderSSHTrust();

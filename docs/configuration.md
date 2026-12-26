@@ -1597,13 +1597,25 @@ approval, and an expired request cannot be granted. The signing clients in
 | --- | --- | --- |
 | `TRSTCTL_CODE_SIGNING_ENABLED` | `false` | Enable production assembly of the served key-backed and keyless routes. |
 | `TRSTCTL_CODE_SIGNING_EPHEMERAL_ALGORITHM` | `ecdsa-p256` | Algorithm for isolated one-use keyless keys; currently only P-256 is accepted. |
+| `TRSTCTL_CODE_SIGNING_TRANSPARENCY` | `required` | Also `code_signing.transparency`. `required` publishes every signature to the Rekor log. `off` is for installations without any log: each signature is recorded as not logged. `ca.governance_mode=regulated` refuses `off`, and `off` cannot be combined with a Rekor endpoint or log key. |
 | `TRSTCTL_CODE_SIGNING_REKOR_ENDPOINT` | Sigstore public Rekor v1 endpoint | HashedRekord create endpoint. Production endpoints must use HTTPS. |
 | `TRSTCTL_CODE_SIGNING_REKOR_TIMEOUT` | `10s` | Bounded create/readback deadline. |
 | `TRSTCTL_CODE_SIGNING_REKOR_LOG_PUBLIC_KEY_FILE` | empty | Required PEM PKIX public key used to verify Rekor signed-entry timestamps. |
-| `TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS` | empty | Comma-separated exact private CIDRs allowed for an operator-run Rekor deployment. |
+| `TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS` | empty | Also `code_signing.rekor.allow_private_cidrs`. Comma-separated exact private CIDRs allowed for an operator-run Rekor deployment. |
 
 `TRSTCTL_CODE_SIGNING_REKOR_ALLOW_INSECURE_HTTP` is accepted only for a loopback
 development emulator. It cannot relax transport security for a remote Rekor service.
+
+### Without a transparency log
+
+A transparency log is a public, append-only list of what was signed, so that anyone can
+check later that a signature was not made in secret. A closed network may have none. Set
+`code_signing.transparency` to `off` then. trstctl logs a warning once at each start, and
+every signature says that it is not logged: in the API and command-line answers, in the
+`codesign.completed` event that evidence exports carry, and on the Software Trust page.
+Nothing is queued for publication, and a signature made this way has no Rekor bundle.
+
+### Your own log
 
 A log on this machine or on a private network has a private address, and trstctl does not
 connect to one unless you allow its range. For a log on this machine, set
@@ -4651,9 +4663,12 @@ registrar with `access:targets.write` can add targets through the console,
 `POST /api/v1/access/targets`, or `trstctl-cli access targets register -f target.json`.
 The matching list/get/disable API and CLI commands provide readback and retirement.
 `access:write` alone can request a session but cannot register a destination.
-Registered destinations are immutable; disable one with a reason and register a
-new ID to change its provider, host, roles, or principals. Disabled targets reject
-new requests; active sessions retain their native expiry and revocation handles.
+A registered target keeps its ID and type. Change everything else with **Change target**,
+`PUT /api/v1/access/targets/{target_type}/{id}` or `trstctl-cli access targets update`,
+naming the `revision` you read. The change is refused while a session or check-out is
+open on the target, and a request reviewed before the change no longer opens. Disabled
+targets reject new requests and cannot be changed; active sessions retain their native
+expiry and revocation handles.
 `GET /api/v1/access/targets` includes tenant and operator targets with their source.
 Operator targets remain managed by deployment configuration.
 

@@ -159,3 +159,13 @@ func TestMigration0664KeepsImportedRows(t *testing.T) {
 		`INSERT INTO switching_import_rows (tenant_id, import_id, row_number, outcome, application, owner_email, event_sequence)
 		 VALUES ($1, '66690000-0000-4000-8000-0000000000d1', 1, 'mapped', 'shop', 'ana@example.test', 1)`)
 }
+
+// 0678 lets a registered target be changed. One from before it is at its first revision and was
+// never changed.
+func TestMigration0678KeepsTargetsAtTheirFirstRevision(t *testing.T) {
+	addedColumnsKeepRows(t, 678, "pam_targets", map[string]string{"revision": "1", "updated_at": "null"},
+		`INSERT INTO pam_targets (tenant_id, target_type, id, provider_id, allowed_roles, registered_by, registered_at)
+		 VALUES ($1, 'postgres', 'orders', 'pg-orders', '{readonly}', 'op@example.test', '2026-12-01T08:00:00Z')`,
+		`INSERT INTO pam_targets (tenant_id, target_type, id, host, port, principals, registered_by, registered_at)
+		 VALUES ($1, 'ssh', 'bastion', 'bastion.internal', 22, '{deploy}', 'op@example.test', '2026-12-01T08:00:00Z')`)
+}

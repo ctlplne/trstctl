@@ -630,9 +630,13 @@ export function SSHTrust() {
                   <textarea
                     id="ssh-attested-principals"
                     className="ui-input min-h-20 font-mono text-xs"
+                    aria-describedby="ssh-attested-allowed"
                     value={principals}
                     onChange={(event) => setPrincipals(event.target.value)}
                   />
+                  <p id="ssh-attested-allowed" className="text-caption text-muted-foreground">
+                    {status?.user_principals?.length ? t("sshTrust.policy.allowedUsers", { names: status.user_principals.join(", ") }) : null}
+                  </p>
                 </div>
                 <div className="grid gap-1 text-sm">
                   <label htmlFor="ssh-attested-source-addresses">{t("sshTrust.attested.sourceAddresses")}</label>

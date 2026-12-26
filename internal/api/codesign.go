@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 // CodeSigningService is the served code-signing backend. The API owns transport,
@@ -39,6 +40,8 @@ type CodeSigningPreviewStatus struct {
 	SigningAlgorithm         string   `json:"signing_algorithm,omitempty"`
 	TransparencyDestination  string   `json:"transparency_destination,omitempty"`
 	ApprovalRequired         bool     `json:"approval_required"`
+	// NotLogged says the installation publishes to no transparency log.
+	NotLogged bool
 }
 
 // WithCodeSigning mounts the served code-signing surface (CLM-06/F50). When unset,
@@ -88,6 +91,7 @@ type CodeSigningPreview struct {
 	ConfigurationFingerprint string   `json:"configuration_fingerprint"`
 	SigningAlgorithm         string   `json:"signing_algorithm,omitempty"`
 	TransparencyDestination  string   `json:"transparency_destination,omitempty"`
+	Transparency             string   `json:"transparency,omitempty"`
 	ApprovalRequired         bool     `json:"approval_required"`
 	Blockers                 []string `json:"blockers"`
 	PreviewReads             []string `json:"preview_reads"`
@@ -115,6 +119,9 @@ type CodeSigningResponse struct {
 	FulcioSAN               string `json:"fulcio_san,omitempty"`
 	FulcioIssuer            string `json:"fulcio_issuer,omitempty"`
 	TransparencyDestination string `json:"transparency_destination,omitempty"`
+	// Transparency is "not_logged" when the installation publishes to no log;
+	// the destination is then empty.
+	Transparency string `json:"transparency,omitempty"`
 }
 
 func codeSigningDisabledProblem() *apiError {
@@ -304,12 +311,24 @@ func (a *API) previewCodeSigning(w http.ResponseWriter, r *http.Request, mode, k
 		cli = []string{"trstctl-cli", "code-signing", "keyless-preview", "-f", "code-signing.json"}
 		dataHandling = "During preview, the identity proof stays in wipeable request and keyed-MAC buffers; preview never logs, persists, attests, or sends it. During execution, trstctl seals the proof in the tenant-bound command and verifies it against the configured OIDC trust source. The proof is not sent to Fulcio or Rekor. Artifact bytes and private keys never enter the API process."
 	}
+	outboxIntent := "commit sealed signer and transparency outbox intents before delivery"
+	logState := ""
+	if status.NotLogged {
+		logState = projections.CodeSigningNotLogged
+	}
+	published := "after signing, the bounded transparency worker publishes and verifies the exact Rekor entry"
+	verifyLog := "Confirm the durable operation reaches completed and transparency reaches verified."
+	if status.NotLogged {
+		outboxIntent = "commit the sealed signer outbox intent before delivery"
+		published = "no transparency log: this installation records the signature as not logged"
+		verifyLog = "Confirm the durable operation reaches completed. It is recorded as not logged."
+	}
 	a.writeJSON(w, http.StatusOK, CodeSigningPreview{
 		Capability: "F50", Operation: operation, Mode: mode, Ready: status.Ready,
 		EffectFree: true, ArtifactType: artifactType, DigestSHA256: hex.EncodeToString(digest),
 		KeyID: keyID, IdentityMethod: identityMethod, RequiredPermission: "keys:sign",
 		RequestFingerprint: fingerprint, ConfigurationFingerprint: status.ConfigurationFingerprint,
-		SigningAlgorithm: status.SigningAlgorithm, TransparencyDestination: status.TransparencyDestination,
+		SigningAlgorithm: status.SigningAlgorithm, TransparencyDestination: status.TransparencyDestination, Transparency: logState,
 		ApprovalRequired: status.ApprovalRequired, Blockers: status.Blockers,
 		PreviewReads: []string{
 			"read tenant-scoped in-memory signer and identity-provider metadata",
@@ -319,11 +338,11 @@ func (a *API) previewCodeSigning(w http.ResponseWriter, r *http.Request, mode, k
 		ExecuteWrites: []string{
 			"append one immutable codesign.commanded event",
 			"project one tenant-scoped durable signing operation",
-			"commit sealed signer and transparency outbox intents before delivery",
+			outboxIntent,
 		},
 		ExecuteExternalEffects: []string{
 			"the bounded worker asks the isolated signer to sign this exact SHA-256 digest",
-			"after signing, the bounded transparency worker publishes and verifies the exact Rekor entry",
+			published,
 		},
 		RecoverySteps: []string{
 			"Before execution, go back or leave the page and nothing changes.",
@@ -333,7 +352,7 @@ func (a *API) previewCodeSigning(w http.ResponseWriter, r *http.Request, mode, k
 		},
 		VerificationSteps: []string{
 			"Verify the returned signature against this exact SHA-256 digest and returned public key.",
-			"Confirm the durable operation reaches completed and transparency reaches verified.",
+			verifyLog,
 			"Confirm immutable events and audit evidence contain no artifact, identity token, or private key.",
 		},
 		CLIArgv: cli, DataHandling: dataHandling,

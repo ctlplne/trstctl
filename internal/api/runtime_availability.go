@@ -91,7 +91,7 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.ephemeralIssuanceAvailable(),
 			"Attestation-gated temporary credential issuance is not configured in this deployment.")
 	case "requestPAMSession", "getPAMRequestProgress", "listPAMOwnRequests", "withdrawPAMRequest", "openPAMSession", "listPAMSessions", "getPAMSession", "revokePAMSession",
-		"registerPAMTarget", "getPAMTarget", "listPAMTargets", "disablePAMTarget":
+		"registerPAMTarget", "updatePAMTarget", "getPAMTarget", "listPAMTargets", "disablePAMTarget":
 		return a.pamRouteAvailability(a.pam != nil)
 	case "checkPAMTargetHealth":
 		_, ok := a.pam.(PAMAccountHealthChecker)

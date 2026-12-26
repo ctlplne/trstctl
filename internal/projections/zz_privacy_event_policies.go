@@ -1140,6 +1140,18 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 			// A273: a web console's route, public facts.
 			privacyRule("/web/url", opaque), privacyRule("/web/ca_pem", opaque), privacyRule("/web/server_name", opaque),
 		),
+		{EventPAMTargetUpdated, 1}: privacyRules(
+			privacyRule("/allow_personal_sessions", opaque),
+			privacyRule("/target_type", opaque), privacyRule("/id", opaque),
+			privacyRule("/provider_id", opaque), privacyRule("/allowed_roles", opaque),
+			privacyRule("/host", opaque), privacyRule("/port", opaque),
+			privacyRule("/principals", opaque), privacyRule("/updated_by", exact), privacyRule("/revision", opaque),
+			privacyRule("/gateway_agent_id", opaque), privacyRule("/gateway_address", opaque),
+			privacyRule("/host_key_fingerprints", opaque), privacyRule("/account_secret", opaque),
+			privacyRule("/folder", opaque),
+			// A273: a web console's route, public facts.
+			privacyRule("/web/url", opaque), privacyRule("/web/ca_pem", opaque), privacyRule("/web/server_name", opaque),
+		),
 		{EventPAMRecordingChunkStored, 1}: privacyRules(
 			privacyRule("/id", opaque), privacyRule("/gateway_agent_id", opaque), privacyRule("/ord", opaque),
 			privacyRule("/attempt", opaque), privacyRule("/seq", opaque), privacyRule("/object_ref", opaque),
@@ -2021,6 +2033,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventPAMSessionStarted, PAMCommandRulesEventSchemaVersion}:                          privacyPayloadShape[PAMSessionStarted](),
 		{EventPAMSessionStarted, PAMDatabaseGatewayStartSchemaVersion}:                       privacyPayloadShape[PAMDatabaseGatewayStarted](),
 		{EventPAMTargetRegistered, 1}:                                                        privacyPayloadShape[PAMTargetRegistered](),
+		{EventPAMTargetUpdated, 1}:                                                           privacyPayloadShape[PAMTargetUpdated](),
 		{EventPAMTargetDisabled, 1}:                                                          privacyPayloadShape[PAMTargetDisabled](),
 		{EventPAMRecordingChunkStored, 1}:                                                    privacyPayloadShape[PAMRecordingChunkStored](),
 		{EventPAMRecordingChunkRewrapped, 1}:                                                 privacyPayloadShape[PAMRecordingChunkRewrapped](),

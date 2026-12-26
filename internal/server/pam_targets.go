@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -39,6 +40,12 @@ func (s *Server) RegisterPAMTarget(ctx context.Context, tenantID, actor string, 
 		return api.PAMTarget{}, api.ErrPAMUnavailable
 	}
 	return s.pam.RegisterPAMTarget(ctx, tenantID, actor, target)
+}
+func (s *Server) UpdatePAMTarget(ctx context.Context, tenantID, actor, idempotencyKey string, target api.PAMTarget) (api.PAMTarget, error) {
+	if s.pam == nil {
+		return api.PAMTarget{}, api.ErrPAMUnavailable
+	}
+	return s.pam.UpdatePAMTarget(ctx, tenantID, actor, idempotencyKey, target)
 }
 func (s *Server) ListPAMTargets(ctx context.Context, tenantID string) ([]api.PAMTarget, error) {
 	if s.pam == nil {
@@ -72,11 +79,32 @@ func (s *pamService) RegisterPAMTarget(ctx context.Context, tenantID, actor stri
 	return result, err
 }
 
-func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor string, target api.PAMTarget) (api.PAMTarget, error) {
+// normalPAMTarget is a target's settings as they are recorded: a vaulted
+// account target's only role is its secret, and lists are sorted copies.
+func normalPAMTarget(target api.PAMTarget) api.PAMTarget {
+	switch target.TargetType {
+	case pamTargetWindowsLocal, pamTargetAccount, pamTargetBreakGlass:
+		if len(target.AllowedRoles) == 0 {
+			target.AllowedRoles = []string{target.AccountSecret}
+		}
+	}
+	target.AllowedRoles = append([]string(nil), target.AllowedRoles...)
+	target.Principals = append([]string(nil), target.Principals...)
+	sort.Strings(target.AllowedRoles)
+	sort.Strings(target.Principals)
+	target.HostKeyFingerprints = append([]string(nil), target.HostKeyFingerprints...)
+	return target
+}
+
+// checkPAMTarget holds a target's settings to what its type allows, against
+// the tenant's providers, gateways and secrets as they are now. Registration
+// and a later change answer to the same checks.
+func (s *pamService) checkPAMTarget(ctx context.Context, tenantID, actor string, target api.PAMTarget) (api.PAMTarget, error) {
 	if _, err := uuid.Parse(tenantID); err != nil || actor == "" || !pamTargetNameOK(target.ID) {
 		return api.PAMTarget{}, fmt.Errorf("%w: tenant, actor, and a lowercase target id are required", api.ErrPAMInvalid)
 	}
 	key := pamTargetID{tenantID, target.ID}
+	target = normalPAMTarget(target)
 	if err := s.validateGatewayBinding(ctx, tenantID, target); err != nil {
 		return api.PAMTarget{}, err
 	}
@@ -111,9 +139,6 @@ func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor stri
 			target.GatewayAddress != "" || len(target.HostKeyFingerprints) != 0 {
 			return api.PAMTarget{}, fmt.Errorf("%w: a windows_local target names only its native provider and account secret", api.ErrPAMInvalid)
 		}
-		if len(target.AllowedRoles) == 0 {
-			target.AllowedRoles = []string{target.AccountSecret}
-		}
 		if err := s.windowsLocalAccount(tenantID, target.ProviderID, target.AccountSecret, target.AllowedRoles); err != nil {
 			return api.PAMTarget{}, err
 		}
@@ -129,9 +154,6 @@ func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor stri
 			target.GatewayAddress != "" || len(target.HostKeyFingerprints) != 0 {
 			return api.PAMTarget{}, fmt.Errorf("%w: a break-glass target names only its provider and account secret", api.ErrPAMInvalid)
 		}
-		if len(target.AllowedRoles) == 0 {
-			target.AllowedRoles = []string{target.AccountSecret}
-		}
 		if _, err := s.breakGlassAccount(tenantID, target.ProviderID, target.AccountSecret, target.AllowedRoles); err != nil {
 			return api.PAMTarget{}, err
 		}
@@ -146,9 +168,6 @@ func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor stri
 		if target.Host != "" || target.Port != 0 || len(target.Principals) != 0 || target.GatewayAgentID != "" ||
 			target.GatewayAddress != "" || len(target.HostKeyFingerprints) != 0 {
 			return api.PAMTarget{}, fmt.Errorf("%w: an account target names only its provider and account secret", api.ErrPAMInvalid)
-		}
-		if len(target.AllowedRoles) == 0 {
-			target.AllowedRoles = []string{target.AccountSecret}
 		}
 		if err := s.inPlaceAccount(tenantID, target.ProviderID, target.AccountSecret, target.AllowedRoles); err != nil {
 			return api.PAMTarget{}, err
@@ -180,27 +199,127 @@ func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor stri
 	default:
 		return api.PAMTarget{}, fmt.Errorf("%w: target_type must be one of %s", api.ErrPAMInvalid, pamTargetTypesText())
 	}
+	if target.AllowPersonalSessions && !isPAMDatabaseType(target.TargetType) && target.TargetType != pamTargetSSH {
+		return api.PAMTarget{}, fmt.Errorf("%w: personal sessions require a session-capable target", api.ErrPAMInvalid)
+	}
+	return target, nil
+}
+
+func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor string, target api.PAMTarget) (api.PAMTarget, error) {
+	target, err := s.checkPAMTarget(ctx, tenantID, actor, target)
+	if err != nil {
+		return api.PAMTarget{}, err
+	}
 	if _, err := s.store.GetPAMTarget(ctx, tenantID, target.TargetType, target.ID); err == nil {
 		return api.PAMTarget{}, fmt.Errorf("%w: target id already registered", api.ErrPAMTargetConflict)
 	} else if !errors.Is(err, store.ErrPAMTargetNotFound) {
 		return api.PAMTarget{}, err
 	}
-	roles := append([]string(nil), target.AllowedRoles...)
-	principals := append([]string(nil), target.Principals...)
-	sort.Strings(roles)
-	sort.Strings(principals)
-	if target.AllowPersonalSessions && !isPAMDatabaseType(target.TargetType) && target.TargetType != pamTargetSSH {
-		return api.PAMTarget{}, fmt.Errorf("%w: personal sessions require a session-capable target", api.ErrPAMInvalid)
-	}
 	payload := projections.PAMTargetRegistered{AllowPersonalSessions: target.AllowPersonalSessions, TargetType: target.TargetType, ID: target.ID,
-		ProviderID: target.ProviderID, AllowedRoles: roles, Host: target.Host, Port: target.Port,
-		Principals: principals, RegisteredBy: actor, GatewayAgentID: target.GatewayAgentID, GatewayAddress: target.GatewayAddress,
-		HostKeyFingerprints: append([]string(nil), target.HostKeyFingerprints...), AccountSecret: target.AccountSecret, Folder: target.Folder, Web: target.Web}
+		ProviderID: target.ProviderID, AllowedRoles: target.AllowedRoles, Host: target.Host, Port: target.Port,
+		Principals: target.Principals, RegisteredBy: actor, GatewayAgentID: target.GatewayAgentID, GatewayAddress: target.GatewayAddress,
+		HostKeyFingerprints: target.HostKeyFingerprints, AccountSecret: target.AccountSecret, Folder: target.Folder, Web: target.Web}
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-target:"+tenantID+":"+target.TargetType+":"+target.ID)).String()
 	if err := s.appendCanonicalPAMTarget(ctx, tenantID, id, projections.EventPAMTargetRegistered, payload); err != nil {
 		return api.PAMTarget{}, err
 	}
 	return s.GetPAMTarget(ctx, tenantID, target.TargetType, target.ID)
+}
+
+// UpdatePAMTarget replaces a registered target's settings. A session or
+// check-out in progress keeps the destination its reviewers saw, so the change
+// waits for it to end.
+func (s *pamService) UpdatePAMTarget(ctx context.Context, tenantID, actor, idempotencyKey string, target api.PAMTarget) (api.PAMTarget, error) {
+	if idempotencyKey == "" {
+		return api.PAMTarget{}, fmt.Errorf("%w: idempotency key is required", api.ErrPAMInvalid)
+	}
+	eventID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-target-updated:"+tenantID+":"+idempotencyKey)).String()
+	err := s.store.WithPAMCatalogLock(ctx, tenantID, func() error {
+		if s.databases[pamDatabaseID{tenantID, target.TargetType, target.ID}] != nil ||
+			(target.TargetType == pamTargetSSH && s.sshTargets[pamTargetID{tenantID, target.ID}].ID != "") {
+			return fmt.Errorf("%w: this target comes from the server settings file; change it there", api.ErrPAMTargetConflict)
+		}
+		current, err := s.store.GetPAMTarget(ctx, tenantID, target.TargetType, target.ID)
+		if err != nil {
+			return err
+		}
+		if made, err := s.completeRetainedTargetUpdate(ctx, tenantID, actor, eventID, current.Revision, target); made || err != nil {
+			return err
+		}
+		if !current.Enabled {
+			return fmt.Errorf("%w: a disabled target cannot be changed; register a new one", api.ErrPAMTargetConflict)
+		}
+		if current.Revision != target.Revision {
+			return fmt.Errorf("%w: the target is at revision %d; read it again", api.ErrPAMTargetConflict, current.Revision)
+		}
+		inUse, err := s.store.PAMTargetInUse(ctx, tenantID, target.TargetType, target.ID)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return fmt.Errorf("%w: a session or check-out is open on this target; end it, then change the target", api.ErrPAMTargetConflict)
+		}
+		if err := s.requirePAMFolder(ctx, tenantID, target.Folder); err != nil {
+			return err
+		}
+		checked, err := s.checkPAMTarget(ctx, tenantID, actor, target)
+		if err != nil {
+			return err
+		}
+		return s.appendCanonicalPAMTarget(ctx, tenantID, eventID, projections.EventPAMTargetUpdated,
+			pamTargetUpdate(checked, current.Revision+1, actor))
+	})
+	if err != nil {
+		return api.PAMTarget{}, err
+	}
+	return s.GetPAMTarget(ctx, tenantID, target.TargetType, target.ID)
+}
+
+func pamTargetUpdate(t api.PAMTarget, revision int64, actor string) projections.PAMTargetUpdated {
+	return projections.PAMTargetUpdated{AllowPersonalSessions: t.AllowPersonalSessions, TargetType: t.TargetType, ID: t.ID,
+		ProviderID: t.ProviderID, AllowedRoles: t.AllowedRoles, Host: t.Host, Port: t.Port, Principals: t.Principals,
+		GatewayAgentID: t.GatewayAgentID, GatewayAddress: t.GatewayAddress, HostKeyFingerprints: t.HostKeyFingerprints,
+		AccountSecret: t.AccountSecret, Folder: t.Folder, Web: t.Web, Revision: revision, UpdatedBy: actor}
+}
+
+// completeRetainedTargetUpdate answers a retry whose change is already in the
+// event log: the control plane stopped after recording it and before storing
+// its reply. The same key with other settings is a conflict.
+func (s *pamService) completeRetainedTargetUpdate(ctx context.Context, tenantID, actor, eventID string, revision int64, target api.PAMTarget) (bool, error) {
+	recorded, found, err := s.log.EventByID(ctx, eventID)
+	if err != nil || !found {
+		return false, err
+	}
+	asked := pamTargetUpdate(normalPAMTarget(target), target.Revision+1, actor)
+	data, err := json.Marshal(asked)
+	if err != nil {
+		return false, err
+	}
+	if recorded.Type != projections.EventPAMTargetUpdated || recorded.TenantID != tenantID || !bytes.Equal(recorded.Data, data) {
+		return false, fmt.Errorf("%w: this Idempotency-Key already made a different change", api.ErrPAMTargetConflict)
+	}
+	// Project it only if that did not happen: applying it over a later change
+	// would undo the later one.
+	if revision < asked.Revision {
+		return true, s.projector.Apply(ctx, recorded)
+	}
+	return true, nil
+}
+
+// requireTargetUnchangedSince refuses to open a session on settings saved
+// after its approval was spent: its reviewers did not see them.
+func (s *pamService) requireTargetUnchangedSince(ctx context.Context, tenantID, targetType, id string, approved time.Time) error {
+	rec, err := s.store.GetPAMTarget(ctx, tenantID, targetType, id)
+	if errors.Is(err, store.ErrPAMTargetNotFound) {
+		return nil // a deployment-configured target has no saved settings
+	}
+	if err != nil {
+		return err
+	}
+	if rec.UpdatedAt != nil && rec.UpdatedAt.After(approved) {
+		return fmt.Errorf("%w: the target changed while this session was opening; request it again", api.ErrPAMRejected)
+	}
+	return nil
 }
 
 func (s *pamService) appendCanonicalPAMTarget(ctx context.Context, tenantID, id, kind string, payload any) error {
@@ -229,7 +348,7 @@ func targetFromStore(rec store.PAMTarget) api.PAMTarget {
 		RegisteredAt: &rec.RegisteredAt, DisabledBy: rec.DisabledBy,
 		DisabledReason: rec.DisabledReason, DisabledAt: rec.DisabledAt,
 		GatewayAgentID: rec.GatewayAgentID, GatewayAddress: rec.GatewayAddress, HostKeyFingerprints: rec.HostKeyFingerprints,
-		AccountSecret: rec.AccountSecret, Folder: rec.Folder, Web: rec.Web}
+		AccountSecret: rec.AccountSecret, Folder: rec.Folder, Web: rec.Web, Revision: rec.Revision}
 }
 
 // operatorDatabaseTarget and operatorSSHTarget are the reads of

@@ -385,6 +385,7 @@ const (
 	EventPAMSessionStarted              = "pam.session.started"
 	EventPAMTargetRegistered            = "pam.target.registered"
 	EventPAMTargetDisabled              = "pam.target.disabled"
+	EventPAMTargetUpdated               = "pam.target.updated"
 	EventPAMSessionActivationRequested  = "pam.session.activation_requested"
 	EventPAMSSHSigningRecoveryRequested = "pam.session.ssh_signing_recovery_requested"
 	EventPAMSSHSigningRecovered         = "pam.session.ssh_signing_recovered"
@@ -5518,6 +5519,28 @@ type PAMTargetRegistered struct {
 	Web *accessweb.Route `json:"web,omitempty"`
 }
 
+// PAMTargetUpdated replaces a registered target's changeable settings; its ID
+// and type never change. A session request binds a digest of the settings, so
+// one reviewed before the change no longer opens.
+type PAMTargetUpdated struct {
+	AllowPersonalSessions bool             `json:"allow_personal_sessions,omitempty"`
+	TargetType            string           `json:"target_type"`
+	ID                    string           `json:"id"`
+	ProviderID            string           `json:"provider_id,omitempty"`
+	AllowedRoles          []string         `json:"allowed_roles,omitempty"`
+	Host                  string           `json:"host,omitempty"`
+	Port                  int              `json:"port,omitempty"`
+	Principals            []string         `json:"principals,omitempty"`
+	GatewayAgentID        string           `json:"gateway_agent_id,omitempty"`
+	GatewayAddress        string           `json:"gateway_address,omitempty"`
+	HostKeyFingerprints   []string         `json:"host_key_fingerprints,omitempty"`
+	AccountSecret         string           `json:"account_secret,omitempty"`
+	Folder                string           `json:"folder,omitempty"`
+	Web                   *accessweb.Route `json:"web,omitempty"`
+	Revision              int64            `json:"revision"`
+	UpdatedBy             string           `json:"updated_by"`
+}
+
 // PAMRecordingChunkStored records one sealed chunk of a gateway session's
 // recording (A255): where it is stored, the SHA-256 of its masked plaintext
 // and of the sealed object, and the chain through it, in storage order.
@@ -6775,6 +6798,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMSessionStarted:                        {1: true, PAMCommandRulesEventSchemaVersion: true, PAMDatabaseGatewayStartSchemaVersion: true},
 	EventPAMTargetRegistered:                      {1: true},
 	EventPAMTargetDisabled:                        {1: true},
+	EventPAMTargetUpdated:                         {1: true},
 	EventPAMRecordingChunkStored:                  {1: true},
 	EventPAMRecordingChunkRewrapped:               {1: true},
 	EventPAMRecordingSealed:                       {1: true},
@@ -10753,6 +10777,23 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Port: pl.Port, Principals: pl.Principals, RegisteredBy: pl.RegisteredBy,
 			RegisteredAt: e.Time, GatewayAgentID: pl.GatewayAgentID, GatewayAddress: pl.GatewayAddress,
 			HostKeyFingerprints: pl.HostKeyFingerprints, AccountSecret: pl.AccountSecret, Folder: pl.Folder, Web: pl.Web,
+		})
+	case EventPAMTargetUpdated:
+		var pl PAMTargetUpdated
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.TargetType == "" || pl.UpdatedBy == "" || pl.Revision < 2 {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		changed := e.Time
+		return p.store.ApplyPAMTargetUpdatedTx(ctx, tx, store.PAMTarget{
+			AllowPersonalSessions: pl.AllowPersonalSessions,
+			TenantID:              e.TenantID, TargetType: pl.TargetType, ID: pl.ID,
+			ProviderID: pl.ProviderID, AllowedRoles: pl.AllowedRoles, Host: pl.Host,
+			Port: pl.Port, Principals: pl.Principals, GatewayAgentID: pl.GatewayAgentID, GatewayAddress: pl.GatewayAddress,
+			HostKeyFingerprints: pl.HostKeyFingerprints, AccountSecret: pl.AccountSecret, Folder: pl.Folder, Web: pl.Web,
+			Revision: pl.Revision, UpdatedAt: &changed,
 		})
 	case EventPAMRecordingChunkStored:
 		var pl PAMRecordingChunkStored

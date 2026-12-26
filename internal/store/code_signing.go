@@ -225,8 +225,9 @@ type CodeSigningIdentityRow struct {
 	LastError   string
 	// Transparency is the publication state: "verified" once the outbox row
 	// delivered (the handler refuses to ack an unverified Rekor receipt),
-	// "pending"/"failed" while in flight, and "not-published" when the
-	// operation queued no transparency row at all.
+	// "pending"/"failed" while in flight, "not_logged" when it was signed with
+	// transparency logging off, and "not-published" when the operation queued
+	// no transparency row for any other reason.
 	Transparency      string
 	TransparencyError string
 	// KeyID, ArtifactType and Algorithm come from the stored answer of a
@@ -319,9 +320,13 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 				ArtifactType string `json:"artifact_type"`
 				Algorithm    string `json:"algorithm"`
 				Digest       string `json:"digest"`
+				Transparency string `json:"transparency"`
 			}
 			if len(response) > 0 && json.Unmarshal(response, &answer) == nil {
 				row.KeyID, row.ArtifactType, row.Algorithm, row.Digest = answer.KeyID, answer.ArtifactType, answer.Algorithm, answer.Digest
+				if answer.Transparency != "" && row.Transparency == "not-published" {
+					row.Transparency = answer.Transparency // signed while logging was off
+				}
 			}
 			// The Rekor handler refuses to acknowledge an entry whose signed
 			// receipt does not verify, so a delivered row IS a verified entry.
@@ -647,12 +652,15 @@ func (s *Store) ApplyCodeSigningCompletedTx(
 	ephemeralHandle string,
 	at time.Time,
 ) error {
-	if tenantID == "" || operationID == "" || requestHash == "" || len(response) == 0 || rekorDestination == "" || len(rekorPayload) == 0 {
+	if tenantID == "" || operationID == "" || requestHash == "" || len(response) == 0 || (rekorDestination == "") != (len(rekorPayload) == 0) {
 		return errors.New("store: code-signing completion is incomplete")
 	}
-	if _, err := ensureCodeSigningOutboxTx(ctx, tx, tenantID, rekorDestination,
-		codeSigningEffectLane(rekorDestination, operationID), "codesign.rekor:"+operationID, rekorPayload); err != nil {
-		return err
+	// No destination: transparency logging is off, so nothing is published.
+	if rekorDestination != "" {
+		if _, err := ensureCodeSigningOutboxTx(ctx, tx, tenantID, rekorDestination,
+			codeSigningEffectLane(rekorDestination, operationID), "codesign.rekor:"+operationID, rekorPayload); err != nil {
+			return err
+		}
 	}
 	var cleanupID any
 	cleanupStatus := "not_required"

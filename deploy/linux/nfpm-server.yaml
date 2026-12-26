@@ -49,6 +49,15 @@ contents:
       mode: 0750
       owner: root
       group: trstctl
+  # Every switch of an evaluation, all commented out; nothing reads these files.
+  - src: ${PKG_STAGE}/enterprise.env
+    dst: /usr/share/doc/trstctl/evaluation/enterprise.env
+    file_info:
+      mode: 0644
+  - src: ${PKG_STAGE}/enterprise.json
+    dst: /usr/share/doc/trstctl/evaluation/enterprise.json
+    file_info:
+      mode: 0644
   - src: ${PKG_STAGE}/trstctl.env
     dst: /etc/trstctl/trstctl.env
     type: config|noreplace

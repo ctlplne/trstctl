@@ -126,6 +126,8 @@ for arch in $arches; do
 					-o "${stage}/trstctl-cli" ./cmd/trstctl-cli
 				cp deploy/linux/systemd/trstctl.service "${stage}/trstctl.service"
 				stage_conf deploy/linux/etc/trstctl.env "${stage}/trstctl.env"
+				cp deploy/evaluation/enterprise.env "${stage}/enterprise.env"
+				cp deploy/evaluation/enterprise.json "${stage}/enterprise.json"
 				render_scripts "$stage" server trstctl trstctl.service \
 					/etc/trstctl/trstctl.env /etc/trstctl
 				config="deploy/linux/nfpm-server.yaml"

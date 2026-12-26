@@ -1794,6 +1794,9 @@ func (s *pamService) openDatabase(ctx context.Context, tenantID, idempotencyKey,
 	if err != nil {
 		return api.PAMSession{}, err
 	}
+	if err := s.requireTargetUnchangedSince(ctx, tenantID, req.TargetType, req.TargetID, now); err != nil {
+		return api.PAMSession{}, err
+	}
 	return s.openDatabaseProvider(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req, target)
 }
 
@@ -1927,6 +1930,9 @@ func pamIssueFailure(req api.PAMSessionRequest, err error) error {
 func (s *pamService) openSSH(ctx context.Context, tenantID, idempotencyKey, requester, id string, now, expiresAt time.Time, att attest.Attestation, req api.PAMSessionRequest) (api.PAMSession, error) {
 	target, err := s.sshTarget(ctx, tenantID, req.TargetID)
 	if err != nil {
+		return api.PAMSession{}, err
+	}
+	if err := s.requireTargetUnchangedSince(ctx, tenantID, pamTargetSSH, req.TargetID, now); err != nil {
 		return api.PAMSession{}, err
 	}
 	principal := req.SSHPrincipal

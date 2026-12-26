@@ -41,11 +41,15 @@ type PAMTarget struct {
 	Folder string
 	// Web (A273) is a web console target's route; nil for other types.
 	Web *accessweb.Route
+	// Revision counts the target's saves; UpdatedAt is the last change after
+	// registration, nil for a target never changed.
+	Revision  int64
+	UpdatedAt *time.Time
 }
 
 const pamTargetColumns = `tenant_id::text, target_type, id, provider_id, allowed_roles,
     host, port, principals, enabled, registered_by, registered_at,
-    disabled_by, disabled_reason, disabled_at, COALESCE(gateway_agent_id::text, ''), gateway_address, host_key_fingerprints, account_secret, folder, web_route, COALESCE(allow_personal_sessions, false)`
+    disabled_by, disabled_reason, disabled_at, COALESCE(gateway_agent_id::text, ''), gateway_address, host_key_fingerprints, account_secret, folder, web_route, COALESCE(allow_personal_sessions, false), COALESCE(revision, 1), updated_at`
 
 func scanPAMTarget(row pgx.Row) (PAMTarget, error) {
 	var rec PAMTarget
@@ -53,7 +57,7 @@ func scanPAMTarget(row pgx.Row) (PAMTarget, error) {
 	err := row.Scan(&rec.TenantID, &rec.TargetType, &rec.ID, &rec.ProviderID,
 		&rec.AllowedRoles, &rec.Host, &rec.Port, &rec.Principals, &rec.Enabled,
 		&rec.RegisteredBy, &rec.RegisteredAt, &rec.DisabledBy, &rec.DisabledReason, &rec.DisabledAt,
-		&rec.GatewayAgentID, &rec.GatewayAddress, &rec.HostKeyFingerprints, &rec.AccountSecret, &rec.Folder, &web, &rec.AllowPersonalSessions)
+		&rec.GatewayAgentID, &rec.GatewayAddress, &rec.HostKeyFingerprints, &rec.AccountSecret, &rec.Folder, &web, &rec.AllowPersonalSessions, &rec.Revision, &rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -76,6 +80,47 @@ func (s *Store) ApplyPAMTargetRegisteredTx(ctx context.Context, tx pgx.Tx, rec P
 		rec.Host, rec.Port, rec.Principals, rec.RegisteredBy, rec.RegisteredAt, rec.GatewayAgentID, rec.GatewayAddress, rec.HostKeyFingerprints,
 		rec.AccountSecret, rec.Folder, web, rec.AllowPersonalSessions)
 	return err
+}
+
+// ApplyPAMTargetUpdatedTx projects pam.target.updated: every setting that can
+// change, replaced at once. The last credential check says nothing about a
+// different provider or account, so it goes with them.
+func (s *Store) ApplyPAMTargetUpdatedTx(ctx context.Context, tx pgx.Tx, rec PAMTarget) error {
+	web, err := encodeWebJSON(rec.Web)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM pam_account_health h USING pam_targets t
+		WHERE h.tenant_id = $1::uuid AND h.target_type = $2 AND h.target_id = $3
+		  AND t.tenant_id = h.tenant_id AND t.target_type = h.target_type AND t.id = h.target_id
+		  AND (t.provider_id <> $4 OR t.account_secret <> $5)`,
+		rec.TenantID, rec.TargetType, rec.ID, rec.ProviderID, rec.AccountSecret); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE pam_targets SET provider_id=$4, allowed_roles=COALESCE($5::text[], '{}'::text[]), host=$6, port=$7,
+		principals=COALESCE($8::text[], '{}'::text[]), gateway_agent_id=NULLIF($9,'')::uuid, gateway_address=$10,
+		host_key_fingerprints=COALESCE($11::text[], '{}'::text[]), account_secret=$12, folder=$13, web_route=$14::jsonb,
+		allow_personal_sessions=$15, revision=$16, updated_at=$17
+		WHERE tenant_id=$1::uuid AND target_type=$2 AND id=$3`,
+		rec.TenantID, rec.TargetType, rec.ID, rec.ProviderID, rec.AllowedRoles, rec.Host, rec.Port, rec.Principals,
+		rec.GatewayAgentID, rec.GatewayAddress, rec.HostKeyFingerprints, rec.AccountSecret, rec.Folder, web,
+		rec.AllowPersonalSessions, rec.Revision, rec.UpdatedAt)
+	return err
+}
+
+// PAMTargetInUse reports whether a session is still open on the target or a
+// credential of its account is still checked out.
+func (s *Store) PAMTargetInUse(ctx context.Context, tenantID, targetType, id string) (bool, error) {
+	var inUse bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pam_sessions
+			WHERE tenant_id=$1::uuid AND target_type=$2 AND target_id=$3 AND status = ANY($4))
+			OR EXISTS (SELECT 1 FROM pam_checkouts
+			WHERE tenant_id=$1::uuid AND target_type=$2 AND target_id=$3 AND status='revealed')`,
+			tenantID, targetType, id,
+			[]string{"active", PAMSessionStatusRevoking, PAMSessionStatusRevocationFailed}).Scan(&inUse)
+	})
+	return inUse, err
 }
 
 // ApplyPAMTargetFolderSetTx projects pam.target.folder_set: a registered

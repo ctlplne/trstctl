@@ -994,6 +994,11 @@ first, with each one's target, role, reason, status and the time until which it 
 `access profile set -f profile.json` (`{"display_name", "email"}`) sets your own display name and
 mail address; it never changes roles and works for every member.
 
+`trstctl-cli access targets update <type> <id> -f target.json` replaces a registered
+target's settings. The file holds what `register` takes without `id` and `target_type`,
+plus the `revision` that `get` showed; what `get` printed, edited, works too. It is refused while a session or check-out is open
+on the target, and requests reviewed before the change must be made again.
+
 `trstctl-cli access targets health-check <type> <id>` signs in once now with the credential
 a provider-backed target's provider holds, read-only, and prints the target with its health
 (A258); use it after repairing an account the scheduled checks found failing (they never

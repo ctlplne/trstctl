@@ -34,6 +34,7 @@ export function SSHCertificateWorkflow({ onIssued, status }: { onIssued?: (certi
   const [step, setStep] = useState(0);
   const [certificateType, setCertificateType] = useState<SSHCertificateRequest["certificate_type"]>("host");
   const missingPolicy = (certificateType === "host" ? status?.host_principals_configured : status?.user_principals_configured) === false;
+  const allowedNames = (certificateType === "host" ? status?.host_principals : status?.user_principals) ?? [];
   const [publicKey, setPublicKey] = useState("");
   const [keyID, setKeyID] = useState("edge-1.internal");
   const [principals, setPrincipals] = useState("edge-1.internal");
@@ -201,7 +202,18 @@ export function SSHCertificateWorkflow({ onIssued, status }: { onIssued?: (certi
                 />
               )}
             </Field>
-            <Field label={t("sshTrust.certificate.principals")} description={t("sshTrust.certificate.principalsHelp")} required>
+            <Field
+              label={t("sshTrust.certificate.principals")}
+              description={
+                <>
+                  {t("sshTrust.certificate.principalsHelp")}{" "}
+                  {allowedNames.length > 0
+                    ? t(certificateType === "host" ? "sshTrust.policy.allowedHosts" : "sshTrust.policy.allowedUsers", { names: allowedNames.join(", ") })
+                    : null}
+                </>
+              }
+              required
+            >
               {(control) => (
                 <Textarea
                   {...control}

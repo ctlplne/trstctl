@@ -183,6 +183,12 @@ func (s *pamService) gatewaySessionIntent(ctx context.Context, rec store.PAMSess
 	if dbdsn.GatewayDriver(rec.TargetType) != "" {
 		return accessgateway.SessionIntent{}, dbdsn.ErrGatewayRoute
 	}
+	// A recorded session's job must name the destination its reviewers saw.
+	if !rec.StartedAt.IsZero() {
+		if err := s.requireTargetUnchangedSince(ctx, rec.TenantID, rec.TargetType, rec.TargetID, rec.StartedAt); err != nil {
+			return accessgateway.SessionIntent{}, err
+		}
+	}
 	intent := accessgateway.SessionIntent{SessionID: rec.ID, TargetType: rec.TargetType, TargetID: rec.TargetID,
 		ExpiresAt: rec.ExpiresAt, TicketDigest: rec.GatewayTicketDigest, RequiredAgentID: rec.GatewayAgentID,
 		Record: s.recordings != nil, CommandPolicy: rec.CommandPolicy}

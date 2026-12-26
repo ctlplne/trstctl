@@ -1301,6 +1301,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The job that installs the SSH revocation list accepts a list signed by any ECDSA P-256 key of
   the pinned CA file, so a host that trusts the old and the new CA during a change goes on
   receiving lists.
+- **Privileged access can be set up from the console alone.** Make and change access templates
+  next to the targets, change a registered target (`trstctl-cli access targets update`), and see a
+  short list of what is still missing before a request can work. A target cannot be changed while
+  a session or check-out is open on it, and a request reviewed before a change must be made again.
+- **Code signing works without a transparency log.** Set `code_signing.transparency` to `off`;
+  each signature then says that it is not logged. A log stays the default, and regulated
+  governance refuses `off`. A refused private log address now names the setting that allows it,
+  `code_signing.rekor.allow_private_cidrs`.
+- A refused SSH principal now comes with the names that are allowed and the setting that adds one,
+  and the SSH certificate form shows them to people who may issue.
 
 ### Risk, compliance and audit
 
@@ -1859,6 +1869,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   request had closed its own record of it. The request then answered 503 "policy decision audit
   unavailable" or "evidence audit is unavailable", although the entry was written. 0.7.5 has this
   fault too.
+- The evaluation page lists every setting each capability needs, and
+  `deploy/evaluation/enterprise.env` holds them all, commented out (the Linux packages install
+  it). `trstctl --check-config` now refuses attested issuance without a trust domain.
 
 ### Fixes that fit nowhere else
 

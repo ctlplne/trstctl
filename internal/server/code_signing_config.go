@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/egress"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -163,8 +164,10 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 	if err != nil {
 		return CodeSigningConfig{}, err
 	}
-	rekor, err := rekorHandlerFromConfig(cfg.Rekor, guard)
-	if err != nil {
+	var rekor orchestrator.Handler
+	if cfg.TransparencyOff() {
+		slog.Warn("code signing does not publish to any transparency log (code_signing.transparency is off); each signature is recorded as not logged")
+	} else if rekor, err = rekorHandlerFromConfig(cfg.Rekor, guard); err != nil {
 		return CodeSigningConfig{}, err
 	}
 	return CodeSigningConfig{
@@ -196,6 +199,7 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 		},
 		RekorDestination:    defaultRekorDestination,
 		TransparencyHandler: rekor,
+		TransparencyOff:     cfg.TransparencyOff(),
 	}, nil
 }
 

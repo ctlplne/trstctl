@@ -292,13 +292,20 @@ func validatePrivacySafeCodeSigningCommand(payload CodeSigningCommanded) error {
 	return nil
 }
 
+// CodeSigningNotLogged is the transparency state of a signature made while
+// transparency logging was off: it is in no log, by configuration.
+const CodeSigningNotLogged = "not_logged"
+
 type CodeSigningCompleted struct {
 	OperationID      string          `json:"operation_id"`
 	RequestHash      string          `json:"request_hash"`
 	Response         json.RawMessage `json:"response"`
 	RekorDestination string          `json:"rekor_destination"`
-	RekorPayload     json.RawMessage `json:"rekor_payload"`
+	RekorPayload     json.RawMessage `json:"rekor_payload,omitempty"`
 	EphemeralHandle  string          `json:"ephemeral_handle,omitempty"`
+	// Transparency is CodeSigningNotLogged when nothing is published; the
+	// Rekor fields are then empty.
+	Transparency string `json:"transparency,omitempty"`
 }
 
 type CodeSigningFailed struct {
@@ -505,7 +512,9 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 		if err := decode(event, &payload); err != nil {
 			return true, err
 		}
-		if payload.OperationID == "" || payload.RequestHash == "" || len(payload.Response) == 0 || payload.RekorDestination == "" || len(payload.RekorPayload) == 0 {
+		publishes := payload.RekorDestination != "" && len(payload.RekorPayload) != 0
+		notLogged := payload.Transparency == CodeSigningNotLogged && payload.RekorDestination == "" && len(payload.RekorPayload) == 0
+		if payload.OperationID == "" || payload.RequestHash == "" || len(payload.Response) == 0 || publishes == notLogged {
 			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
 		}
 		return true, p.store.ApplyCodeSigningCompletedTx(ctx, tx, event.TenantID,

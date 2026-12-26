@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,6 +86,7 @@ func TestServedPAMTenantTargetRegistrationAndDisable(t *testing.T) {
 		t.Fatal("registered target did not issue a credential")
 	}
 	assertPAMPostgresAccess(t, issued.Postgres.DSN, pgDSN, true)
+	refusedAfterTheHostMoved(t, h, registrar, requester, reviewerOne, reviewerTwo)
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/access/targets/postgres/tenant-pg/disable", registrar, "target-disable", map[string]any{"reason": "retire test target"})
 	if status != http.StatusOK {
 		t.Fatalf("disable target: %d %s", status, body)
@@ -139,4 +141,43 @@ func containsTarget(body []byte, id string) bool {
 		}
 	}
 	return false
+}
+
+// An approval covers the destination its reviewers saw: once the target points
+// at another host, the session they approved no longer opens.
+func refusedAfterTheHostMoved(t *testing.T, h *servedHarness, registrar, requester, reviewerOne, reviewerTwo string) {
+	t.Helper()
+	call := func(token, method, path string, body any, want int) []byte {
+		t.Helper()
+		code, reply := secretsReqKey(t, h, method, path, token, uuid.NewString(), body)
+		if code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, code, want, reply)
+		}
+		return reply
+	}
+	target := map[string]any{"id": "moved-ssh", "target_type": "ssh", "host": "10.20.0.5", "port": 22, "principals": []string{"alice"}}
+	call(registrar, http.MethodPost, "/api/v1/access/targets", target, http.StatusCreated)
+	publicKey := string(genSSHKey(t, filepath.Join(t.TempDir(), "requester_key")))
+	approved := func() map[string]any {
+		t.Helper()
+		command := map[string]any{"request_id": uuid.NewString(), "target_type": "ssh", "target_id": "moved-ssh", "role": "user",
+			"method": "stub_pam", "payload_base64": base64.StdEncoding.EncodeToString([]byte("genuine")),
+			"ssh_principal": "alice", "ssh_public_key": publicKey, "ttl_seconds": 30}
+		var pending api.PAMApprovalRequest
+		if err := json.Unmarshal(call(requester, http.MethodPost, "/api/v1/access/session-requests", command, http.StatusAccepted), &pending); err != nil {
+			t.Fatal(err)
+		}
+		for _, reviewer := range []string{reviewerOne, reviewerTwo}[:pending.RequiredApprovals] {
+			call(reviewer, http.MethodPost, "/api/v1/approval-requests/"+pending.ApprovalRequestID+"/approvals",
+				map[string]any{"intent_digest": pending.IntentDigest}, http.StatusOK)
+		}
+		command["approval_request_id"], command["intent_digest"] = pending.ApprovalRequestID, pending.IntentDigest
+		return command
+	}
+	before := approved()
+	call(registrar, http.MethodPut, "/api/v1/access/targets/ssh/moved-ssh",
+		map[string]any{"revision": 1, "host": "10.20.0.99", "port": 22, "principals": []string{"alice"}}, http.StatusOK)
+	call(requester, http.MethodPost, "/api/v1/access/sessions", before, http.StatusForbidden)
+	// Approved again against the new host, the same session opens.
+	call(requester, http.MethodPost, "/api/v1/access/sessions", approved(), http.StatusCreated)
 }

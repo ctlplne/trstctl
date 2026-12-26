@@ -60,6 +60,8 @@ func (s *Server) SSHStatus(ctx context.Context, tenantID string) (api.SSHStatus,
 		AuthorityKey:             string(key),
 		HostPrincipalsConfigured: len(sp.hostPrincipals) > 0,
 		UserPrincipalsConfigured: len(sp.userPrincipals) > 0,
+		HostPrincipals:           slices.Clone(sp.hostPrincipals),
+		UserPrincipals:           slices.Clone(sp.userPrincipals),
 		KRLVersion:               sp.KRLVersion(),
 		RevokedCount:             sp.RevokedCount(),
 		Attestors:                attestors,
@@ -221,6 +223,15 @@ func (s *Server) IssueSSHCertificate(ctx context.Context, tenantID, idempotencyK
 	}, nil
 }
 
+// allowedNames writes a principal list into a refusal, cut short when long.
+func allowedNames(names []string) string {
+	const shown = 20
+	if len(names) > shown {
+		return fmt.Sprintf("%s and %d more", strings.Join(names[:shown], ", "), len(names)-shown)
+	}
+	return strings.Join(names, ", ")
+}
+
 // allowUserPrincipals enforces protocols.ssh_user_principals for direct and
 // attested user certificates. A certificate's principals are the login names
 // sshd will accept it for, so without a list any certs:issue caller could mint
@@ -231,7 +242,9 @@ func (p *sshProtocol) allowUserPrincipals(principals []string) error {
 	}
 	for _, principal := range principals {
 		if !slices.Contains(p.userPrincipals, principal) {
-			return fmt.Errorf("%w: principal %q is not listed in protocols.ssh_user_principals", api.ErrSSHWorkflowRejected, principal)
+			return fmt.Errorf("%w: principal %q is not listed in protocols.ssh_user_principals. Allowed: %s. "+
+				"To allow another, an administrator adds it to that setting and restarts trstctl",
+				api.ErrSSHWorkflowRejected, principal, allowedNames(p.userPrincipals))
 		}
 	}
 	return nil
@@ -243,7 +256,9 @@ func (p *sshProtocol) allowHostPrincipals(principals []string) error {
 	}
 	for _, principal := range principals {
 		if !config.ValidSSHHostPrincipal(principal) || !slices.Contains(p.hostPrincipals, principal) {
-			return fmt.Errorf("%w: host principal %q is not a literal name listed in protocols.ssh_host_principals", api.ErrSSHWorkflowRejected, principal)
+			return fmt.Errorf("%w: host principal %q is not a literal name listed in protocols.ssh_host_principals. Allowed: %s. "+
+				"To allow another, an administrator adds it to that setting and restarts trstctl",
+				api.ErrSSHWorkflowRejected, principal, allowedNames(p.hostPrincipals))
 		}
 	}
 	return nil

@@ -322,9 +322,14 @@ If the deployment already supplies the target, start at step 2.
 1. In **People and roles**, open **Sessions and access keys**. A registrar with
    `access:targets.write` selects **Register target**, chooses a configured provider
    or host, sets the allowed roles or SSH principals and selects **Allow personal
-   sessions**. This option starts off. To change an existing tenant registration,
-   disable it and register a new target with a distinct ID. For operator-managed
-   targets, use [the server configuration](../configuration.md).
+   sessions**. This option starts off. The page then lists what is still missing
+   before a request can work. **Change target** edits every setting except the
+   target ID and type; end open sessions and check-outs first, and make requests
+   that were reviewed before the change again. **Make a template**, in the same
+   form or under **Access templates**, decides the reason on record, the number of
+   approvals, the longest access and whether sessions are recorded. A target takes
+   a template through its account folder. For operator-managed targets, use
+   [the server configuration](../configuration.md).
 2. Sign in with an account allowed to read targets and request access. Select
    **Request privileged session**, then **Use my sign-in**. Select the target
    type, target ID and role. Explain what you need to do and set the duration.
@@ -1119,8 +1124,9 @@ trstctl-cli access folders delete production --revision 2 --force   # only after
 ```
 
 The console's account folders panel lists the saved templates, target counts and membership.
-It can change a template's recording rule at its read revision. Create templates with
-`access templates create`; use `require_recording` in its JSON body. Recording requires the
+It can change a template's recording rule at its read revision. Make, change and delete
+templates under **Access templates**, or with `access templates create` and
+`require_recording` in its JSON body. Recording requires the
 gateway, object store, tenant sealing and audit signing configuration described below. Existing template approvals from before this policy binding must be requested again after upgrade.
 
 PostgreSQL sessions can also use **Command guardrails** in that panel. A rule blocks

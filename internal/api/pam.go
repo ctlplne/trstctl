@@ -191,6 +191,15 @@ type PAMTarget struct {
 	// Web (A273) is a webconsole target's route: the console's origin, CA and
 	// server name.
 	Web *accessweb.Route `json:"web,omitempty"`
+	// Revision counts a registered target's saves; a change names the one it
+	// read. Deployment-configured targets carry none.
+	Revision int64 `json:"revision,omitempty"`
+}
+
+// PAMTargetUpdater changes a registered target in place. The served PAM broker
+// implements it beside PAMService.
+type PAMTargetUpdater interface {
+	UpdatePAMTarget(ctx context.Context, tenantID, actor, idempotencyKey string, target PAMTarget) (PAMTarget, error)
 }
 
 // PAMAccountHealth is a brokered account's credential health (A258).

@@ -624,6 +624,10 @@ certificate in place of one, which certificate that was, and the owner proposed 
 certificate that took such a place. All are empty for the certificates that exist at the
 upgrade; the next scan of an address fills them.
 
+Migration 0678 adds `revision` and `updated_at` to `pam_targets`: how often the settings of a
+privileged target were saved, and when they last changed. A target that exists at the upgrade
+starts at revision 1 and counts as never changed.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

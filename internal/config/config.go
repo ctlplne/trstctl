@@ -6475,6 +6475,9 @@ func validateServedSurfaces(c *Config) []error {
 	if c.Breakglass.SingleOperator && c.CA.GovernanceModeValue() == GovernanceRegulated {
 		errs = append(errs, errors.New("breakglass.single_operator cannot be true under ca.governance_mode=regulated"))
 	}
+	if c.CodeSigning.Enabled && c.CodeSigning.TransparencyOff() && c.CA.GovernanceModeValue() == GovernanceRegulated {
+		errs = append(errs, errors.New("code_signing.transparency cannot be off under ca.governance_mode=regulated"))
+	}
 	if c.Secrets.KEKOperatorTenantID != "" {
 		if err := uuid.Validate(c.Secrets.KEKOperatorTenantID); err != nil {
 			errs = append(errs, errors.New("secrets.kek_operator_tenant_id must be a UUID"))
@@ -6569,6 +6572,10 @@ func validateServedSurfaces(c *Config) []error {
 		errs = append(errs, effectiveProtocols.ValidateTenantBindings("")...)
 	}
 	errs = append(errs, validateSSHUserPrincipals(c.Protocols.SSHUserPrincipals)...)
+	if c.AttestedIssuance.Enabled && strings.TrimSpace(c.AttestedIssuance.TrustDomain) == "" {
+		errs = append(errs, errors.New("attested_issuance.enabled needs attested_issuance.trust_domain (TRSTCTL_ATTESTED_ISSUANCE_TRUST_DOMAIN), "+
+			"the SPIFFE trust domain of the identities it issues"))
+	}
 	errs = append(errs, validateSSHHostPrincipals(c.Protocols.SSHHostPrincipals)...)
 	errs = append(errs, validateSSHAttestedPrincipalClaims(c.Protocols.SSHAttestedPrincipalClaims)...)
 	errs = append(errs, c.Protocols.ACMEQuota.validate()...)

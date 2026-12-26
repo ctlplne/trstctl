@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/attest"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -55,14 +56,18 @@ func WithSSHWorkflow(svc SSHWorkflowService) Option {
 }
 
 type SSHStatus struct {
-	HostPrincipalsConfigured bool     `json:"host_principals_configured"`
-	UserPrincipalsConfigured bool     `json:"user_principals_configured"`
-	Served                   bool     `json:"served"`
-	TenantID                 string   `json:"tenant_id"`
-	AuthorityKey             string   `json:"authority_key,omitempty"`
-	KRLVersion               uint64   `json:"krl_version"`
-	RevokedCount             int      `json:"revoked_count"`
-	Attestors                []string `json:"attestors,omitempty"`
+	HostPrincipalsConfigured bool   `json:"host_principals_configured"`
+	UserPrincipalsConfigured bool   `json:"user_principals_configured"`
+	Served                   bool   `json:"served"`
+	TenantID                 string `json:"tenant_id"`
+	// HostPrincipals and UserPrincipals are the names a certificate may carry.
+	// Only a caller who may issue certificates is told them.
+	HostPrincipals []string `json:"host_principals,omitempty"`
+	UserPrincipals []string `json:"user_principals,omitempty"`
+	AuthorityKey   string   `json:"authority_key,omitempty"`
+	KRLVersion     uint64   `json:"krl_version"`
+	RevokedCount   int      `json:"revoked_count"`
+	Attestors      []string `json:"attestors,omitempty"`
 	// Reach is set only in the answer to a revocation: which hosts hold the
 	// list that carries it.
 	Reach *SSHRevocationReach `json:"revocation_reach,omitempty"`
@@ -488,6 +493,10 @@ func (a *API) getSSHStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		a.writeError(w, err)
 		return
+	}
+	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+	if !principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) {
+		status.HostPrincipals, status.UserPrincipals = nil, nil
 	}
 	a.writeJSON(w, http.StatusOK, status)
 }

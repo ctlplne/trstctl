@@ -48,7 +48,23 @@ func TestServedSSHPrincipalStatus(t *testing.T) {
 				t.Fatalf("SSH status %d did not distinguish the configured host and user policies", code)
 			}
 			if bytes.Contains(body, []byte("private-host.internal")) || bytes.Contains(body, []byte("private-user")) {
-				t.Fatal("SSH status disclosed principal names")
+				t.Fatal("SSH status disclosed principal names to a reader")
+			}
+			// Someone who may issue is told which names they may ask for.
+			issuer := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:issue")
+			code, body = secretsReq(t, h, http.MethodGet, "/api/v1/ssh/status", issuer, nil)
+			if code != http.StatusOK || bytes.Contains(body, []byte("private-host.internal")) != tc.hosts ||
+				bytes.Contains(body, []byte("private-user")) != tc.users {
+				t.Fatalf("SSH status for an issuer = %d %s", code, body)
+			}
+			if tc.users {
+				status, refusal := secretsReq(t, h, http.MethodPost, "/api/v1/ssh/certificates/preview", issuer, map[string]any{
+					"certificate_type": "user", "public_key": string(genSSHKey(t, filepath.Join(t.TempDir(), "user_key"))),
+					"key_id": "person", "principals": []string{"deployer"}, "ttl_seconds": 60,
+				})
+				if status == http.StatusOK || !bytes.Contains(refusal, []byte("protocols.ssh_user_principals. Allowed: private-user.")) {
+					t.Fatalf("refusal = %d %s", status, refusal)
+				}
 			}
 		})
 	}

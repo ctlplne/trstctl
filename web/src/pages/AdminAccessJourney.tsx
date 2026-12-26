@@ -58,6 +58,7 @@ import { PAMAutoApprovalPanel } from "@/pages/PAMAutoApprovalPanel";
 import { PAMFoldersPanel } from "@/pages/PAMFoldersPanel";
 import { PAMGatewayPoolsPanel } from "@/pages/PAMGatewayPoolsPanel";
 import { PAMTargetsPanel } from "@/pages/PAMTargetsPanel";
+import { PAMTemplatesPanel } from "@/pages/PAMTemplates";
 import { PAMDiscoveryPanel } from "@/pages/PAMDiscoveryPanel";
 import { PAMCheckoutPanel } from "@/pages/PAMCheckoutPanel";
 import { OWN_REQUESTS_KEY, PAMOwnRequestsPanel, type OwnRequestActivation } from "@/pages/PAMOwnRequestsPanel";
@@ -1432,6 +1433,7 @@ function AccessWorkspace() {
                       !!user?.permissions?.includes("*") || (!!user?.permissions?.includes("access:write") && !!user?.permissions?.includes("access:approve"))
                     }
                   />
+                  <PAMTemplatesPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
                   <PAMFoldersPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
                   <PAMGatewayPoolsPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
                   <PAMTargetsPanel

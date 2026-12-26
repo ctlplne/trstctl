@@ -60,6 +60,9 @@ type CodeSigningConfig struct {
 
 	RekorDestination    string
 	TransparencyHandler orchestrator.Handler
+	// TransparencyOff records each signature as not logged instead of
+	// publishing it (code_signing.transparency: off).
+	TransparencyOff bool
 
 	// KeyCertificates holds each key's configured certificate chain (DER, leaf
 	// first), keyed by codeSigningKeyIdentity (P9).
@@ -297,7 +300,9 @@ func (s *servedCodeSigningService) PreviewCodeSigning(_ context.Context, tenantI
 	} else {
 		status.Blockers = append(status.Blockers, "code-signing mode is unsupported")
 	}
-	if s.cfg.TransparencyHandler == nil {
+	if s.cfg.TransparencyOff {
+		status.TransparencyDestination, status.NotLogged = "", true
+	} else if s.cfg.TransparencyHandler == nil {
 		status.Blockers = append(status.Blockers, "verified transparency-log delivery is not configured")
 	}
 	configuration, err := json.Marshal(struct {
@@ -309,12 +314,13 @@ func (s *servedCodeSigningService) PreviewCodeSigning(_ context.Context, tenantI
 		SigningAlgorithm          string   `json:"signing_algorithm,omitempty"`
 		TransparencyDestination   string   `json:"transparency_destination"`
 		TransparencyConfigured    bool     `json:"transparency_configured"`
+		NotLogged                 bool     `json:"not_logged,omitempty"`
 		ApprovalRequired          bool     `json:"approval_required"`
 	}{
 		TenantID: tenantID, Mode: mode, KeyID: keyID, IdentityMethod: identityMethod,
 		ConfiguredIdentityMethods: configuredIdentityMethods, SigningAlgorithm: status.SigningAlgorithm,
 		TransparencyDestination: status.TransparencyDestination,
-		TransparencyConfigured:  s.cfg.TransparencyHandler != nil, ApprovalRequired: status.ApprovalRequired,
+		TransparencyConfigured:  s.cfg.TransparencyHandler != nil, NotLogged: status.NotLogged, ApprovalRequired: status.ApprovalRequired,
 	})
 	if err != nil {
 		return api.CodeSigningPreviewStatus{}, err
@@ -1145,20 +1151,23 @@ func (s *servedCodeSigningService) deliverCommand(ctx context.Context, message o
 			return err // crash-equivalent: retry, do not create a false terminal event
 		}
 	}
-	responseBytes, err := json.Marshal(response)
-	if err != nil {
+	completed := projections.CodeSigningCompleted{
+		OperationID: op.OperationID, RequestHash: op.RequestHash, EphemeralHandle: ephemeralHandle,
+	}
+	if s.cfg.TransparencyOff {
+		response.TransparencyDestination, response.Transparency = "", projections.CodeSigningNotLogged
+		completed.Transparency = projections.CodeSigningNotLogged
+	} else {
+		transparency.QueuedAt = time.Now().UTC()
+		if completed.RekorPayload, err = json.Marshal(transparency); err != nil {
+			return err
+		}
+		completed.RekorDestination = s.cfg.RekorDestination
+	}
+	if completed.Response, err = json.Marshal(response); err != nil {
 		return err
 	}
-	transparency.QueuedAt = time.Now().UTC()
-	transparencyBytes, err := json.Marshal(transparency)
-	if err != nil {
-		return err
-	}
-	return s.appendAndProject(ctx, op.TenantID, projections.EventCodeSigningCompleted, op.OperationID, projections.CodeSigningCompleted{
-		OperationID: op.OperationID, RequestHash: op.RequestHash,
-		Response: responseBytes, RekorDestination: s.cfg.RekorDestination,
-		RekorPayload: transparencyBytes, EphemeralHandle: ephemeralHandle,
-	})
+	return s.appendAndProject(ctx, op.TenantID, projections.EventCodeSigningCompleted, op.OperationID, completed)
 }
 
 func (s *servedCodeSigningService) codeSigningCommandOperation(ctx context.Context, message orchestrator.Message) (store.CodeSigningOperation, bool, error) {

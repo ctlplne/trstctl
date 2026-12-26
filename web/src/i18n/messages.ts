@@ -5086,8 +5086,7 @@ export const messages = {
   "admin.access.folders.accounts": { defaultMessage: "Accounts", description: "Account folder policy and recording workflow." },
   "admin.access.folders.none": { defaultMessage: "None", description: "Account folder policy and recording workflow." },
   "admin.access.folders.templateHelp": {
-    defaultMessage:
-      "Create templates with access templates create in the CLI. Select one here to apply its reason, approval count, session limit and recording rule.",
+    defaultMessage: "Make templates under Access templates. Select one here to apply its reason, approval count, session limit and recording rule.",
     description: "Account folder policy and recording workflow.",
   },
   "admin.access.folders.save": { defaultMessage: "Save folder", description: "Account folder policy and recording workflow." },
@@ -12090,7 +12089,7 @@ export const messages = {
   "admin.access.personal.allow": { defaultMessage: "Allow personal sessions", description: "Reviewed personal access, allow." },
   "admin.access.personal.allowHelp": {
     defaultMessage:
-      "People with permission to request access can use a fresh sign-in and independent approval on this target. Leave this off to require workload evidence. To change this choice later, disable the target and register a new one.",
+      "People with permission to request access can use their own sign-in, with independent approval, on this target. Leave this off to require workload proof. You can change this choice later.",
     description: "Reviewed personal access, allowHelp.",
   },
   "admin.access.personal.enabled": { defaultMessage: "Personal sessions allowed", description: "Reviewed personal access, enabled." },
@@ -12153,13 +12152,215 @@ export const messages = {
   "admin.access.targetsTable": { defaultMessage: "Targets, their owners and status", description: "Tenant PAM target table region (A276)." },
   "admin.access.targetsHelp": {
     defaultMessage:
-      "A target names the allowed database provider or SSH host. It never stores an administrator password here. Only a target registrar can add or disable one.",
+      "A target names the allowed database provider or SSH host. It never stores an administrator password here. Only a target registrar can add, change or disable one.",
     description: "Explains tenant target authority.",
   },
   "admin.access.registerTarget": { defaultMessage: "Register target", description: "Open and submit PAM target registration." },
-  "admin.access.targetImmutableHelp": {
+  "admin.access.templates.heading": {
+    defaultMessage: "Access templates",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.decides": {
     defaultMessage:
-      "Choose the exact destination and allowed roles. This registration cannot be edited after creation; disable it and add a new ID to change it.",
+      "A template decides how access is given: the reason on record, how many people approve each request, how long access lasts, and whether sessions are recorded. The account comes from the target.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.make": {
+    defaultMessage: "Make a template",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.edit": {
+    defaultMessage: "Change access template",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.editFor": {
+    defaultMessage: "Change template {name}",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.deleteFor": {
+    defaultMessage: "Delete template {name}",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.deleteHelp": {
+    defaultMessage: "Requests that name this template are refused from then on. Requests already approved keep what reviewers saw.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.deleteUsed": {
+    defaultMessage: "These folders use it: {folders}. Requests for their targets are refused until you give each folder another template.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.deleted": {
+    defaultMessage: "Template {name} deleted.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.deleteFailed": {
+    defaultMessage: "The template was not deleted",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.saved": {
+    defaultMessage: "Template {name} saved.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.save": {
+    defaultMessage: "Save template",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.saveFailed": {
+    defaultMessage: "The template was not saved",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.loadFailed": {
+    defaultMessage: "Could not load the access templates",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.none": {
+    defaultMessage: "No access templates yet. Without one, requests use the installation's default rules.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.table": {
+    defaultMessage: "Access template list",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.name": {
+    defaultMessage: "Template name",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.nameHelp": {
+    defaultMessage: "Lowercase letters, digits, hyphens and underscores.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.reason": {
+    defaultMessage: "Reason on record",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.reasonHelp": {
+    defaultMessage: 'One line, such as "On-call database access". A request\'s own reason follows it.',
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.rules": {
+    defaultMessage: "Rules",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.usedBy": {
+    defaultMessage: "Used by folders",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.unused": {
+    defaultMessage: "None yet",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.approvals": {
+    defaultMessage: "Approvals needed",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.approvalsHelp": {
+    defaultMessage: "People other than the requester who hold the right to approve. In single-operator mode the only operator can approve alone.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.minutes": {
+    defaultMessage: "Longest access, in minutes",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.minutesHelp": {
+    defaultMessage: "A request for longer is refused. The installation's own limit also applies.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.recording": {
+    defaultMessage: "Require recording",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.recordingHelp": {
+    defaultMessage: "Recording needs a gateway on the target. A recorded account cannot be checked out.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.summary": {
+    defaultMessage: "{approvals} approvals, up to {minutes} minutes, recording: {recording}",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.applies": {
+    defaultMessage: "Template {name}: {rules}.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.noneChosen": {
+    defaultMessage: "No template: requests use the installation's default rules.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.folderFailed": {
+    defaultMessage:
+      "Template {name} was saved, but the folder for this target was not: {reason} Choose a folder that uses the template, under Account folders.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.editTarget": {
+    defaultMessage: "Change target",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.editTargetFor": {
+    defaultMessage: "Change target {id}",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.editTargetHelp": {
+    defaultMessage:
+      "The target ID and type cannot change. To change either, register a new target and disable this one. Requests made before this change must be made again. End open sessions and check-outs first.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.editRetryHelp": {
+    defaultMessage: "If the result is uncertain, save this exact form again. The same request key prevents a second change.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.saveTarget": {
+    defaultMessage: "Save changes",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.targetChanged": {
+    defaultMessage: "Target {id} changed.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.vaultedSecret": {
+    defaultMessage: "Vaulted account secret (optional)",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.vaultedSecretHelp": {
+    defaultMessage: "Name a stored secret to sign sessions in as that one account through the gateway. Leave blank to create a new account for each session.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.ready.heading": {
+    defaultMessage: "Still missing before a request can work",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.ready.template": {
+    defaultMessage: "{target}: no access template. Requests use the installation's default rules until you choose one.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.ready.personal": {
+    defaultMessage: "{target}: personal sessions are off. People cannot request it with their own sign-in.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.ready.gateway": {
+    defaultMessage: "{target}: its template requires recording, which needs a gateway.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.ready.approver": {
+    defaultMessage: "No one else can approve a request. Add a person with the right to approve, or turn on single-operator mode.",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.ready.fix": {
+    defaultMessage: "Change {id}",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.cancel": {
+    defaultMessage: "Cancel",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.editAction": {
+    defaultMessage: "Edit",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.templates.deleteAction": {
+    defaultMessage: "Delete",
+    description: "Privileged access templates and target setup.",
+  },
+  "admin.access.targetImmutableHelp": {
+    defaultMessage: "Choose the exact destination and allowed roles. You can change every setting later except the target ID and type.",
     description: "Explains immutable PAM target policy.",
   },
   "admin.access.targetsLoadFailed": { defaultMessage: "Targets could not be loaded", description: "PAM target list failure." },
@@ -12289,7 +12490,7 @@ export const messages = {
   },
   "admin.access.targetSaveFailed": { defaultMessage: "Target change was not confirmed", description: "PAM registration or disable failure." },
   "admin.access.targetRegistered": {
-    defaultMessage: "Target {id} registered and available for reviewed requests.",
+    defaultMessage: "Target {id} registered.",
     description: "PAM target registration success.",
   },
   "admin.access.disableTarget": { defaultMessage: "Disable target", description: "PAM target disable action." },
@@ -14932,8 +15133,30 @@ export const messages = {
   "codesign.off.title": { defaultMessage: "Code signing is off", description: "Code signing: shown in place of the forms when the service does not run." },
   "codesign.off.body": {
     defaultMessage:
-      "Nothing can be signed here yet. An administrator turns code signing on in the server's settings file, names the first key there and restarts the server. The keys and the signing form then appear on this page.",
+      "Nothing can be signed here yet. An administrator turns code signing on in the server's settings file, names the first key there, chooses where signatures are logged and restarts the server. The keys and the signing form then appear on this page.",
     description: "Code signing: shown in place of the forms when the service does not run.",
+  },
+  "codesign.off.minimal": {
+    defaultMessage:
+      "With no transparency log, add this to the settings file. Each signature is then recorded as not logged. Regulated governance refuses this.",
+    description: "Code signing: setup and transparency state.",
+  },
+  "codesign.off.withLog": {
+    defaultMessage:
+      "With a log of your own, remove the transparency line and add this inside code_signing instead. A log on a private network needs its address range in allow_private_cidrs. Without either, the server publishes to the public Rekor log and needs that log's public key in log_public_key_file.",
+    description: "Code signing: setup and transparency state.",
+  },
+  "codesign.off.settingsLabel": {
+    defaultMessage: "Settings to turn on code signing without a log",
+    description: "Code signing: setup and transparency state.",
+  },
+  "codesign.off.logLabel": {
+    defaultMessage: "Settings for your own transparency log",
+    description: "Code signing: setup and transparency state.",
+  },
+  "codesign.transparency.notLogged": {
+    defaultMessage: "Not logged",
+    description: "Code signing: setup and transparency state.",
   },
   "codesign.off.link": { defaultMessage: "How to turn on code signing", description: "Code signing: link to the documentation when the service does not run." },
   "codesign.keys.table": { defaultMessage: "Signing keys", description: "Code signing: the list of signing keys." },
@@ -23720,6 +23943,16 @@ export const messages = {
   "sshTrust.policy.userAction": {
     defaultMessage: "Ask an administrator to approve the login before you request a user certificate.",
     description: "Next step for SSH user access.",
+  },
+  "sshTrust.policy.allowedUsers": {
+    defaultMessage:
+      "Allowed login names: {names}. To add one, an administrator lists it in protocols.ssh_user_principals in the server's settings file and restarts the server.",
+    description: "SSH certificate form: the names this authority certifies.",
+  },
+  "sshTrust.policy.allowedHosts": {
+    defaultMessage:
+      "Allowed hostnames: {names}. To add one, an administrator lists it in protocols.ssh_host_principals in the server's settings file and restarts the server.",
+    description: "SSH certificate form: the names this authority certifies.",
   },
   "sshTrust.policy.setup": { defaultMessage: "Review SSH setup", description: "Link to principal settings before entering a public key." },
   "sshTrust.policy.update": {

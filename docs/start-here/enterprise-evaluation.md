@@ -37,14 +37,53 @@ the server from a deep working directory, the profile stops at startup with a
 path-too-long error until you set that variable to a short path, for example
 `/private/tmp/trstctl-spiffe/workload.sock`.
 
-| Capability | Setting | Read first |
-| --- | --- | --- |
-| Secret store | `TRSTCTL_SECRETS_ENABLE_API=true` | [Secrets](../features/secrets.md), [settings](../configuration.md#secrets-credentials-at-rest) |
-| MCP tools and the AI surface | `TRSTCTL_AI_ENABLE_API=true` | [The trstctl MCP server](../features/graph-query-ai.md#the-trstctl-mcp-server-f78), [settings](../configuration.md#served-ai-surface-and-model-adapter) |
-| SSH certificate authority | `TRSTCTL_PROTOCOLS_SSH_ENABLED=true` and `TRSTCTL_PROTOCOLS_SSH_TENANT_ID` | [SSH](../features/ssh.md) |
-| SPIFFE Workload API | `TRSTCTL_PROTOCOLS_SPIFFE_ENABLED=true`, `…_TENANT_ID` and `TRSTCTL_PROTOCOLS_SPIFFE_TRUST_DOMAIN` | [Workload identity](../features/workload-identity.md) |
-| Attested workload issuance | `TRSTCTL_ATTESTED_ISSUANCE_ENABLED=true` | [Workload identity](../features/workload-identity.md) |
-| Two-person issuance control | `TRSTCTL_CA_POLICY_ENABLED=true` and `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`; one reviewer besides the requester is the default (`TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` raises it) | [Configuration](../configuration.md) |
+| Capability | Every setting the start asks for | Limited in an evaluation | Read first |
+| --- | --- | --- | --- |
+| Secret store | `TRSTCTL_SECRETS_ENABLE_API=true` | | [Secrets](../features/secrets.md), [settings](../configuration.md#secrets-credentials-at-rest) |
+| MCP tools and the AI surface | `TRSTCTL_AI_ENABLE_API=true` | Write tools stay off until you turn them on. | [The trstctl MCP server](../features/graph-query-ai.md#the-trstctl-mcp-server-f78), [settings](../configuration.md#served-ai-surface-and-model-adapter) |
+| SSH certificates | `TRSTCTL_PROTOCOLS_SSH_ENABLED=true` and `TRSTCTL_PROTOCOLS_SSH_TENANT_ID` (or the evaluation profile above), and the names a certificate may carry: `TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS` for logins and `TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS` for hosts | No certificate carries a name that is not listed. The lists cover the whole installation and change only with a restart. | [SSH](../features/ssh.md) |
+| SPIFFE Workload API | `TRSTCTL_PROTOCOLS_SPIFFE_ENABLED=true`, `TRSTCTL_PROTOCOLS_SPIFFE_TENANT_ID`, `TRSTCTL_PROTOCOLS_SPIFFE_TRUST_DOMAIN` and a short `TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH` | Use a host agent's socket for workloads on other machines. | [Workload identity](../features/workload-identity.md) |
+| Attested workload issuance | `TRSTCTL_ATTESTED_ISSUANCE_ENABLED=true` and `TRSTCTL_ATTESTED_ISSUANCE_TRUST_DOMAIN` | A workload gets a certificate only after you add a trusted source for its proof. | [Workload identity](../features/workload-identity.md) |
+| Privileged access | In the settings file: `"pam": {"enabled": true, "allow_empty_targets": true}`. You register targets and templates in the console afterwards. | PostgreSQL and SSH sessions work directly. Session recording and the other target types need a gateway agent. | [Privileged access](../features/incident-and-jit.md) |
+| Code signing | `TRSTCTL_CODE_SIGNING_ENABLED=true`, at least one key in the settings file (below), and either `TRSTCTL_CODE_SIGNING_TRANSPARENCY=off` or your log's `TRSTCTL_CODE_SIGNING_REKOR_LOG_PUBLIC_KEY_FILE` | With `off`, each signature is recorded as not logged and no outsider can check that it was not made in secret. A key in the isolated signer is for evaluation; hold release keys in a KMS or HSM. | [Code signing](../configuration.md#code-signing) |
+| Two-person issuance control | `TRSTCTL_CA_POLICY_ENABLED=true` and `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`; one reviewer besides the requester is the default (`TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` raises it) | | [Configuration](../configuration.md) |
+
+### One file with every switch
+
+[`deploy/evaluation/enterprise.env`](https://github.com/ctlplne/trstctl/blob/main/deploy/evaluation/enterprise.env)
+holds all of the settings above, commented out, and
+[`enterprise.json`](https://github.com/ctlplne/trstctl/blob/main/deploy/evaluation/enterprise.json)
+holds the two that exist only in the settings file. The Linux packages install both in
+`/usr/share/doc/trstctl/evaluation/`. Replace the zero workspace ID with yours, remove
+the `# ` before each setting you want, and run `trstctl --check-config` before you start.
+
+### Code signing with one key
+
+This is a complete example for a network with no transparency log. Save it as
+`trstctl.json`, replace the workspace ID, and start with
+`TRSTCTL_CONFIG_FILE=trstctl.json`:
+
+```json
+{
+  "code_signing": {
+    "enabled": true,
+    "transparency": "off",
+    "keys": [
+      {
+        "tenant_id": "00000000-0000-0000-0000-000000000000",
+        "id": "release",
+        "algorithm": "ecdsa-p256",
+        "create_if_missing": true
+      }
+    ]
+  }
+}
+```
+
+The key `release` then appears on **Software trust**, where you can sign a digest with it.
+To use a log of your own, remove the `transparency` line and add `rekor` with its
+`endpoint`, `log_public_key_file` and, for a private address, `allow_private_cidrs`
+([Your own log](../configuration.md#your-own-log)).
 
 ## Certificates need a rule
 

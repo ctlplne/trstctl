@@ -86,6 +86,10 @@ func rekorHandlerFromConfig(cfg config.CodeSigningRekor, guard *egress.Guard) (o
 		return nil, fmt.Errorf("code-signing Rekor client: parse trusted log public key: %w", err)
 	}
 	client, err := incidentNotificationHTTPClient(endpoint, cfg.TimeoutDuration, cfg.AllowPrivateCIDRs, cfg.AllowInsecureHTTP, guard)
+	if errors.Is(err, netsec.ErrSSRFBlocked) {
+		return nil, fmt.Errorf("code-signing Rekor client: code_signing.rekor.endpoint has a private address; if it is your own log, "+
+			"list its address range in code_signing.rekor.allow_private_cidrs (TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS): %w", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("code-signing Rekor client: %w", err)
 	}

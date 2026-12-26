@@ -451,7 +451,9 @@ import (
 // snapshot would restore such a token without its limit.
 // Version 172 keeps where a scan read another certificate in place of one, and the owner
 // proposed for the certificate that took the place.
-const SnapshotFormatVersion = 172
+// Version 173 keeps how often a privileged target was changed, and the moves of every
+// certificate of one authority.
+const SnapshotFormatVersion = 173
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

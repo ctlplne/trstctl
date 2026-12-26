@@ -1,9 +1,12 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The named table overflow region needs keyboard focus for horizontal scrolling. */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
-import { api, type PAMTarget, type PAMTargetRequest } from "@/lib/api";
+import { api, type PAMAccessTemplate, type PAMTarget, type PAMTargetRequest } from "@/lib/api";
+import { useRetryKey } from "@/lib/useRetryKey";
+import { PAMTargetReadiness } from "@/pages/PAMTargetReadiness";
+import { PAMTemplateDialog, useTemplateSummary } from "@/pages/PAMTemplates";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime, type FormatPolicy } from "@/i18n/format";
@@ -40,6 +43,7 @@ function sshHostFingerprints(text: string) {
 
 const targetSchema = z
   .object({
+    account_secret: z.string().trim(),
     allow_personal_sessions: z.boolean(),
     folder: z.string().trim(),
     id: z
@@ -140,6 +144,7 @@ const targetSchema = z
   });
 type TargetForm = z.infer<typeof targetSchema>;
 const emptyTarget: TargetForm = {
+  account_secret: "",
   allow_personal_sessions: false,
   folder: "",
   id: "",
@@ -185,6 +190,31 @@ const healthKey: Record<HealthStatus, MessageKey> = {
 function isCheckoutAccount(targetType: string): boolean {
   return targetType in CHECKOUT_PROVIDER_TYPES;
 }
+// The form holding a registered target's current settings, for a change.
+function formOf(target: PAMTarget): TargetForm {
+  return {
+    ...emptyTarget,
+    account_secret: target.account_secret ?? "",
+    allow_personal_sessions: !!target.allow_personal_sessions,
+    folder: target.folder ?? "",
+    id: target.id,
+    target_type: target.target_type as TargetForm["target_type"],
+    provider_id: target.provider_id ?? "",
+    gateway_agent_id: target.gateway_agent_id ?? "",
+    gateway_address: target.gateway_address ?? "",
+    allowed_roles: (target.allowed_roles ?? []).join(", "),
+    host: target.host ?? "",
+    port: String(target.port || 22),
+    principals: (target.principals ?? []).join(", "),
+    host_key_fingerprints: (target.host_key_fingerprints ?? []).join("\n"),
+    web_url: target.web?.url ?? "",
+    web_ca_pem: target.web?.ca_pem ?? "",
+    web_server_name: target.web?.server_name ?? "",
+    web_sign_in_url: target.web?.sign_in_url ?? "",
+    web_sign_in_ca_pem: target.web?.sign_in_ca_pem ?? "",
+  };
+}
+const rowID = (target: { target_type: string; id: string }) => `pam-target-${target.target_type}-${target.id}`;
 function splitList(value: string): string[] {
   return value
     .split(",")
@@ -220,7 +250,12 @@ export function PAMTargetsPanel({
   const ownerName = (id?: string) => (id ? (directory?.find((owner) => owner.id === id)?.name ?? id) : "");
   const [ownerTarget, setOwnerTarget] = useState<PAMTarget | null>(null);
   const [ownerChoice, setOwnerChoice] = useState({ owner: "", reason: "" });
+  const [editing, setEditing] = useState<PAMTarget | null>(null);
+  const [makingTemplate, setMakingTemplate] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+  const templateSummary = useTemplateSummary();
   const folders = useApiQuery(["pam-folders"], api.pamFolders, { enabled: formOpen, retry: false });
+  const templates = useApiQuery(["pam-templates"], api.pamTemplates, { enabled: formOpen, retry: false });
   const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, { enabled: formOpen && canReadProviders, retry: false });
   const availableProviders = canReadProviders && !providers.error ? providers.data?.configured_providers : undefined;
   const pgRoles = useMemo(
@@ -245,21 +280,23 @@ export function PAMTargetsPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const submitKey = useRef(crypto.randomUUID());
-  const disableKey = useRef(crypto.randomUUID());
+  const submitKey = useRetryKey();
+  const disableKey = useRetryKey();
+  const folderKey = useRetryKey();
   const {
     register,
     control,
     handleSubmit,
     setValue,
     reset,
-    resetField,
     formState: { errors },
   } = useForm<TargetForm>({
     resolver: zodResolver(registrationSchema),
     defaultValues: emptyTarget,
   });
   const targetType = useWatch({ control, name: "target_type" });
+  const chosenFolder = useWatch({ control, name: "folder" });
+  const chosenTemplate = templates.data?.items.find((item) => item.id === folders.data?.items.find((folder) => folder.name === chosenFolder)?.template_id);
   const providerID = useWatch({ control, name: "provider_id" });
   const [gatewayAgent, gatewayAddress] = useWatch({ control, name: ["gateway_agent_id", "gateway_address"] });
   const gatewayError = targetType === "postgres" ? t("admin.access.postgresPairRequired") : t("admin.access.gatewayRequired");
@@ -268,7 +305,46 @@ export function PAMTargetsPanel({
 
   // A prior host's approval cannot be reused after changing the destination.
   function resetPins() {
-    if (targetType === "ssh") resetField("host_key_fingerprints");
+    if (targetType === "ssh") setValue("host_key_fingerprints", "");
+  }
+
+  function openForm(target: PAMTarget | null) {
+    setError(null);
+    setEditing(target);
+    reset(target ? formOf(target) : emptyTarget);
+    setFormOpen(true);
+  }
+
+  function closeForm() {
+    if (busy) return;
+    setFormOpen(false);
+    setEditing(null);
+    reset(emptyTarget);
+  }
+
+  // Once a saved target is on the page, bring the person to it.
+  useEffect(() => {
+    if (!shown || formOpen) return;
+    const row = document.getElementById(shown);
+    row?.scrollIntoView?.({ block: "nearest" });
+    row?.focus();
+  }, [shown, formOpen, query.data]);
+
+  // A target takes a template through a folder, so a template made here gets
+  // a folder of the same name and the target goes into it.
+  async function adoptTemplate(template: PAMAccessTemplate) {
+    setMakingTemplate(false);
+    setError(null);
+    try {
+      const input = { template_id: template.id, revision: 0, description: "" };
+      await api.savePAMFolder(template.name, input, folderKey.keyFor([template.name, input]));
+      folderKey.finish();
+      await Promise.all([["pam-folders"], ["pam-templates"]].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+      setValue("folder", template.name, { shouldDirty: true });
+    } catch (err) {
+      await queryClient.invalidateQueries({ queryKey: ["pam-templates"] });
+      setError(t("admin.access.templates.folderFailed", { name: template.name, reason: errorMessage(err) }));
+    }
   }
 
   async function createTarget(form: TargetForm) {
@@ -293,6 +369,9 @@ export function PAMTargetsPanel({
           : { id: form.id, target_type: "ssh", host: form.host, port: Number(form.port), principals: splitList(form.principals) };
     if (form.target_type === "rdp" || form.target_type === "netdevice" || form.target_type === "webconsole" || isCheckoutAccount(form.target_type))
       input.account_secret = splitList(form.allowed_roles)[0];
+    else if (form.target_type !== "ssh" && form.account_secret) input.account_secret = form.account_secret;
+    // A change keeps the parts of a web route that this form does not show.
+    if (editing?.web?.sign_in_server_name && input.web?.sign_in_url) input.web.sign_in_server_name = editing.web.sign_in_server_name;
     if (form.allow_personal_sessions && !isCheckoutAccount(form.target_type)) input.allow_personal_sessions = true;
     if (form.folder) input.folder = form.folder;
     if (form.target_type === "ssh" && form.gateway_agent_id && form.gateway_address) {
@@ -303,17 +382,26 @@ export function PAMTargetsPanel({
     setBusy(true);
     setError(null);
     try {
-      const created = await api.registerPAMTarget(input, submitKey.current);
-      await queryClient.invalidateQueries({ queryKey: ["pam-targets"] });
-      setNotice(t("admin.access.targetRegistered", { id: created.id }));
+      const saved = editing ? await change(editing, input) : await api.registerPAMTarget(input, submitKey.keyFor(input));
+      submitKey.finish();
+      // Close first: the person sees the saved target while the list reloads.
       setFormOpen(false);
+      setEditing(null);
       reset(emptyTarget);
-      submitKey.current = crypto.randomUUID();
+      setNotice(t(editing ? "admin.access.targetChanged" : "admin.access.targetRegistered", { id: saved.id }));
+      setShown(rowID(saved));
+      await queryClient.invalidateQueries({ queryKey: ["pam-targets"] });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  function change(target: PAMTarget, input: PAMTargetRequest) {
+    const { id, target_type, ...settings } = input;
+    const update = { ...settings, revision: target.revision ?? 1 };
+    return api.updatePAMTarget(target_type, id, update, submitKey.keyFor([target_type, id, update]));
   }
 
   async function assignOwner() {
@@ -359,12 +447,17 @@ export function PAMTargetsPanel({
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.disablePAMTarget(disableTarget.target_type, disableTarget.id, disableReason.trim(), disableKey.current);
+      const updated = await api.disablePAMTarget(
+        disableTarget.target_type,
+        disableTarget.id,
+        disableReason.trim(),
+        disableKey.keyFor([disableTarget.target_type, disableTarget.id, disableReason.trim()]),
+      );
       await queryClient.invalidateQueries({ queryKey: ["pam-targets"] });
       setNotice(t("admin.access.targetDisabled", { id: updated.id }));
       setDisableTarget(null);
       setDisableReason("");
-      disableKey.current = crypto.randomUUID();
+      disableKey.finish();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -379,16 +472,7 @@ export function PAMTargetsPanel({
           {t("admin.access.targetsHeading")}
         </h3>
         {canManage ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setError(null);
-              resetPins();
-              setFormOpen(true);
-            }}
-          >
+          <Button type="button" size="sm" variant="outline" onClick={() => openForm(null)}>
             {t("admin.access.registerTarget")}
           </Button>
         ) : null}
@@ -413,6 +497,7 @@ export function PAMTargetsPanel({
         </ErrorState>
       ) : null}
       {query.data?.items.length === 0 ? <UnavailableState title={t("admin.access.noTargets")} /> : null}
+      {query.data?.items.length ? <PAMTargetReadiness targets={query.data.items} canManage={canManage} onEdit={openForm} /> : null}
       {query.data?.items.length ? (
         <div role="region" aria-label={t("admin.access.targetsTable")} tabIndex={0} className="max-w-full overflow-x-auto rounded-panel border border-border">
           <table className="ui-table min-w-184">
@@ -429,7 +514,13 @@ export function PAMTargetsPanel({
             </thead>
             <tbody>
               {query.data.items.map((target) => (
-                <tr key={`${target.target_type}:${target.id}`}>
+                <tr
+                  key={`${target.target_type}:${target.id}`}
+                  id={rowID(target)}
+                  tabIndex={-1}
+                  aria-current={shown === rowID(target) ? "true" : undefined}
+                  className={shown === rowID(target) ? "bg-muted" : undefined}
+                >
                   <td className="font-mono text-xs">
                     {target.target_type}/{target.id}
                     {target.allow_personal_sessions ? <p className="font-sans text-xs text-muted-foreground">{t("admin.access.personal.enabled")}</p> : null}
@@ -496,6 +587,17 @@ export function PAMTargetsPanel({
                         type="button"
                         variant="outline"
                         size="sm"
+                        aria-label={t("admin.access.editTargetFor", { id: target.id })}
+                        onClick={() => openForm(target)}
+                      >
+                        {t("admin.access.editTarget")}
+                      </Button>
+                    ) : null}
+                    {canManage && target.source === "tenant" && target.enabled ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => {
                           setError(null);
                           setDisableTarget(target);
@@ -513,18 +615,16 @@ export function PAMTargetsPanel({
       ) : null}
       <Dialog
         open={formOpen}
-        onClose={() => {
-          if (!busy) setFormOpen(false);
-        }}
+        onClose={closeForm}
         titleId="pam-register-target-heading"
         className="fixed inset-0 z-50 flex items-center justify-center p-4"
         overlayClassName="absolute inset-0 bg-black/55"
         panelClassName="relative max-h-[calc(100vh-2rem)] w-full max-w-xl overflow-y-auto rounded-panel border border-border bg-card p-5 shadow-elevation2"
       >
         <h2 id="pam-register-target-heading" className="text-title font-semibold">
-          {t("admin.access.registerTarget")}
+          {editing ? t("admin.access.editTargetFor", { id: editing.id }) : t("admin.access.registerTarget")}
         </h2>
-        <p className="mt-2 text-sm text-muted-foreground">{t("admin.access.targetImmutableHelp")}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{t(editing ? "admin.access.editTargetHelp" : "admin.access.targetImmutableHelp")}</p>
         <form
           className="mt-4 grid gap-3"
           onSubmit={(event) => {
@@ -538,12 +638,12 @@ export function PAMTargetsPanel({
           ) : null}
           <label className="grid gap-1 text-sm">
             {t("admin.access.targetId")}
-            <Input {...register("id", { onChange: resetPins })} aria-invalid={!!errors.id} />
+            <Input {...register("id", { onChange: resetPins })} aria-invalid={!!errors.id} readOnly={!!editing} />
             {errors.id ? <span role="alert">{t("admin.access.targetIdHelp")}</span> : null}
           </label>
           <label className="grid gap-1 text-sm">
             {t("admin.access.targetType")}
-            <Select {...register("target_type", { onChange: resetPins })}>
+            <Select {...register("target_type", { onChange: resetPins })} disabled={!!editing}>
               <option value="postgres">{t("admin.access.postgresql")}</option>
               <option value="ssh">{t("admin.access.ssh")}</option>
               <option value="snowflake">{t("admin.access.snowflake")}</option>
@@ -581,6 +681,16 @@ export function PAMTargetsPanel({
               ))}
             </Select>
           </label>
+          <div className="grid justify-items-start gap-1">
+            <p className="text-caption text-muted-foreground">
+              {chosenTemplate
+                ? t("admin.access.templates.applies", { name: chosenTemplate.name, rules: templateSummary(chosenTemplate) })
+                : t("admin.access.templates.noneChosen")}
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setMakingTemplate(true)}>
+              {t("admin.access.templates.make")}
+            </Button>
+          </div>
           {targetType === "webconsole" ? (
             <>
               <label className="grid gap-1 text-sm">
@@ -720,6 +830,11 @@ export function PAMTargetsPanel({
               </label>
             </>
           )}
+          {targetType === "postgres" ? (
+            <Field label={t("admin.access.vaultedSecret")} description={t("admin.access.vaultedSecretHelp")}>
+              {(control) => <Input {...control} {...register("account_secret")} />}
+            </Field>
+          ) : null}
           {targetType === "rdp" ? <p>{t("admin.access.desktop.proof")}</p> : null}
           {targetType === "netdevice" ? <p>{t("admin.access.netdevice.proof")}</p> : null}
           {targetType === "webconsole" ? <p>{t("admin.access.webconsole.proof")}</p> : null}
@@ -786,17 +901,18 @@ export function PAMTargetsPanel({
               ) : null}
             </>
           )}
-          <p className="text-caption text-muted-foreground">{t("admin.access.targetRetryHelp")}</p>
+          <p className="text-caption text-muted-foreground">{t(editing ? "admin.access.editRetryHelp" : "admin.access.targetRetryHelp")}</p>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
+            <Button type="button" variant="ghost" onClick={closeForm}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
             <Button type="submit" disabled={busy}>
-              {t("admin.access.registerTarget")}
+              {t(editing ? "admin.access.saveTarget" : "admin.access.registerTarget")}
             </Button>
           </div>
         </form>
       </Dialog>
+      {formOpen && makingTemplate ? <PAMTemplateDialog onClose={() => setMakingTemplate(false)} onSaved={adoptTemplate} /> : null}
       <Dialog
         open={allowAssignment && ownerTarget !== null}
         onClose={() => {

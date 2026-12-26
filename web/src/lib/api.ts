@@ -676,6 +676,7 @@ import type {
   PAMAccountActionRequest,
   PAMAccountActionReview,
   PAMTargetRequest,
+  PAMTargetUpdateRequest,
   PAMQueryRequest,
   PAMQueryResult,
   PAMSessionPods,
@@ -1864,6 +1865,7 @@ export type {
   PAMAccountActionRequest,
   PAMAccountActionReview,
   PAMTargetRequest,
+  PAMTargetUpdateRequest,
   PAMQueryRequest,
   PAMQueryResult,
   PAMSessionPods,
@@ -3125,10 +3127,13 @@ export interface Api {
   deletePAMGatewayPool(name: string, revision: number, idempotencyKey?: string): Promise<unknown>;
   pamTemplates(): Promise<PAMAccessTemplateList>;
   updatePAMTemplate(id: string, input: PAMAccessTemplateRequest, idempotencyKey?: string): Promise<PAMAccessTemplate>;
+  createPAMTemplate(input: PAMAccessTemplateRequest, idempotencyKey?: string): Promise<PAMAccessTemplate>;
+  deletePAMTemplate(id: string, idempotencyKey?: string): Promise<unknown>;
   pamTargets(): Promise<PAMTargetList>;
   pamTarget(targetType: string, id: string): Promise<PAMTarget>;
   registerPAMTarget(input: PAMTargetRequest, idempotencyKey?: string): Promise<PAMTarget>;
   disablePAMTarget(targetType: string, id: string, reason: string, idempotencyKey?: string): Promise<PAMTarget>;
+  updatePAMTarget(targetType: string, id: string, input: PAMTargetUpdateRequest, idempotencyKey?: string): Promise<PAMTarget>;
   checkPAMTargetHealth(targetType: string, id: string, idempotencyKey?: string): Promise<PAMTarget>;
   pamDiscoverySources(): Promise<PAMDiscoverySourceList>;
   savePAMDiscoverySource(providerID: string, intervalSeconds: number, idempotencyKey?: string): Promise<PAMDiscoverySource>;
@@ -4422,11 +4427,15 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   deletePAMGatewayPool: (name, revision, idempotencyKey) =>
     mutate("DELETE", `/api/v1/access/gateway-pools/${encodeURIComponent(name)}?revision=${revision}`, undefined, idempotencyKey),
   pamTemplates: () => req<PAMAccessTemplateList>("/api/v1/access/templates"),
+  createPAMTemplate: (input, idempotencyKey) => mutate<PAMAccessTemplate>("POST", "/api/v1/access/templates", input, idempotencyKey),
+  deletePAMTemplate: (id, idempotencyKey) => mutate("DELETE", `/api/v1/access/templates/${encodeURIComponent(id)}`, undefined, idempotencyKey),
   updatePAMTemplate: (id, input, idempotencyKey) =>
     mutate<PAMAccessTemplate>("PUT", `/api/v1/access/templates/${encodeURIComponent(id)}`, input, idempotencyKey),
   pamTargets: () => req<PAMTargetList>("/api/v1/access/targets"),
   pamTarget: (targetType, id) => req<PAMTarget>(`/api/v1/access/targets/${encodeURIComponent(targetType)}/${encodeURIComponent(id)}`),
   registerPAMTarget: (input, idempotencyKey) => mutate<PAMTarget>("POST", "/api/v1/access/targets", input, idempotencyKey),
+  updatePAMTarget: (targetType, id, input, idempotencyKey) =>
+    mutate<PAMTarget>("PUT", `/api/v1/access/targets/${encodeURIComponent(targetType)}/${encodeURIComponent(id)}`, input, idempotencyKey),
   disablePAMTarget: (targetType, id, reason, idempotencyKey) =>
     mutate<PAMTarget>("POST", `/api/v1/access/targets/${encodeURIComponent(targetType)}/${encodeURIComponent(id)}/disable`, { reason }, idempotencyKey),
   checkPAMTargetHealth: (targetType, id, idempotencyKey) =>

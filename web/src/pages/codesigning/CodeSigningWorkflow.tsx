@@ -455,7 +455,11 @@ export function CodeSigningWorkflow() {
               </div>
               <div>
                 <dt className="text-muted-foreground">{t("codesign.workflow.transparency")}</dt>
-                <dd>{currentReview.plan.transparency_destination ?? t("codesign.workflow.notConfigured")}</dd>
+                <dd>
+                  {currentReview.plan.transparency === "not_logged"
+                    ? t("codesign.transparency.notLogged")
+                    : (currentReview.plan.transparency_destination ?? t("codesign.workflow.notConfigured"))}
+                </dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">{t("codesign.workflow.approval")}</dt>
@@ -546,6 +550,12 @@ function SignatureReceipt({ signature }: { signature: CodeSigningSignature }) {
             <div>
               <dt className="text-muted-foreground">{t("codesign.receipt.fulcioSAN")}</dt>
               <dd className="break-all font-mono text-xs">{signature.fulcio_san}</dd>
+            </div>
+          ) : null}
+          {signature.transparency === "not_logged" ? (
+            <div>
+              <dt className="text-muted-foreground">{t("codesign.outcomes.transparency")}</dt>
+              <dd>{t("codesign.transparency.notLogged")}</dd>
             </div>
           ) : null}
           {signature.transparency_destination ? (

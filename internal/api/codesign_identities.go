@@ -28,7 +28,8 @@ type CodeSigningIdentity struct {
 	Mode        string `json:"mode"`
 	Status      string `json:"status"`
 	RequestHash string `json:"request_hash"`
-	// Transparency is "verified", "pending", "failed", or "not-published".
+	// Transparency is "verified", "pending", "failed", "not_logged" (signed with
+	// logging off) or "not-published".
 	Transparency      string `json:"transparency"`
 	TransparencyError string `json:"transparency_error,omitempty"`
 	// TransparencyHint says in plain words what to do about the error, when the
@@ -56,7 +57,7 @@ type CodeSigningIdentity struct {
 func TransparencyHint(class string) string {
 	switch class {
 	case "rekor_address_private":
-		return "The transparency log has a private address, so trstctl will not connect to it. Allow its address range with TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS, restart trstctl, and trstctl will try again."
+		return "The transparency log has a private address, so trstctl will not connect to it. Allow its address range with code_signing.rekor.allow_private_cidrs (TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS), restart trstctl, and trstctl will try again."
 	case "rekor_connection_failed":
 		return "trstctl could not connect to the transparency log. Check that the log is running and that its address in the code-signing settings is right. trstctl will try again."
 	case "rekor_answer_refused":
