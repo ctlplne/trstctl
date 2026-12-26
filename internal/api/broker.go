@@ -140,6 +140,7 @@ type BrokerAgentIdentityPreview struct {
 	AgentID                  string   `json:"agent_id"`
 	Method                   string   `json:"method"`
 	Requester                string   `json:"requester"`
+	AttestedSubject          string   `json:"attested_subject,omitempty"`
 	TrustDomain              string   `json:"trust_domain"`
 	Scopes                   []string `json:"scopes"`
 	SupportedMethods         []string `json:"supported_methods"`

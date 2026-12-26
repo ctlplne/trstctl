@@ -22,6 +22,8 @@ import { useApiQuery } from "@/lib/query";
 import { EphemeralCredentialWorkflow } from "@/pages/workloads/EphemeralCredentialWorkflow";
 import { AttestedSVIDWorkflow } from "@/pages/workloads/AttestedSVIDWorkflow";
 import { BrokerIdentityWorkflow } from "@/pages/workloads/BrokerIdentityWorkflow";
+import { TrustSourceActions } from "@/pages/workloads/TrustSourceActions";
+import { trustSourceReplacement } from "@/pages/workloads/trustSourceReplacement";
 import { OIDCIssuerPanel } from "@/pages/workloads/OIDCIssuerPanel";
 import { KubernetesControllerState, kubernetesControllerBadgeValue } from "@/pages/workloads/KubernetesControllerState";
 const KubernetesTrustRolloutsPanel = lazy(() => import("@/pages/workloads/KubernetesTrustRolloutsPanel"));
@@ -470,21 +472,7 @@ export function Workloads() {
     try {
       // A deliberate issuer-admin replacement creates a v2 approval event.
       // Include both GitHub ID arrays so a pinned source cannot lose its pins.
-      const reviewed = await api.updateWorkloadAttesterTrustSource(source.id, {
-        name: source.name,
-        method: source.method,
-        issuer: source.issuer,
-        audience: source.audience,
-        jwks: source.jwks,
-        root_certs_pem: source.root_certs_pem,
-        expected_nonce_base64: source.expected_nonce_base64,
-        enabled: source.configured_enabled,
-        self_authenticating: source.self_authenticating,
-        allowed_owners: source.allowed_owners,
-        allowed_owner_ids: source.allowed_owner_ids ?? [],
-        allowed_repository_ids: source.allowed_repository_ids ?? [],
-        ...(cloudAccountMethods.includes(source.method) ? { allowed_accounts: source.allowed_accounts ?? [] } : {}),
-      });
+      const reviewed = await api.updateWorkloadAttesterTrustSource(source.id, trustSourceReplacement(source));
       upsertTrustSource(reviewed);
       setReviewTrustSource(null);
     } catch (err) {
@@ -1377,6 +1365,19 @@ export function Workloads() {
                 placeholder={translateNow("source.begin.certificate.ddddb6cbd3")}
               />
             </label>
+            {trustSourceMethod === "k8s_sat" ? (
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="grid gap-1 text-sm font-medium">
+                  {t("workloads.trustActions.namespaces")}
+                  <Input className="font-mono text-xs" name="allowed_namespaces" />
+                </label>
+                <label className="grid gap-1 text-sm font-medium">
+                  {t("workloads.trustActions.serviceAccounts")}
+                  <Input className="font-mono text-xs" name="allowed_service_accounts" />
+                  <span className="text-xs font-normal text-muted-foreground">{t("workloads.trustActions.serviceAccountsHelp")}</span>
+                </label>
+              </div>
+            ) : null}
             {cloudAccountMethods.includes(trustSourceMethod) ? (
               <label className="grid gap-1 text-sm font-medium">
                 {t("workloads.attestation.allowedAccounts")}
@@ -1556,6 +1557,7 @@ export function Workloads() {
                               {t("workloads.attestation.reviewButton")}
                             </Button>
                           ) : null}
+                          <TrustSourceActions source={source} onChanged={upsertTrustSource} />
                           <Button
                             type="button"
                             size="sm"
@@ -1622,6 +1624,8 @@ export function Workloads() {
                   allowed_owner_ids: reviewTrustSource.allowed_owner_ids,
                   allowed_repository_ids: reviewTrustSource.allowed_repository_ids,
                   allowed_accounts: reviewTrustSource.allowed_accounts,
+                  allowed_namespaces: reviewTrustSource.allowed_namespaces,
+                  allowed_service_accounts: reviewTrustSource.allowed_service_accounts,
                   configured_enabled: reviewTrustSource.configured_enabled,
                 },
                 null,
@@ -1763,6 +1767,12 @@ function trustSourceRequestFromForm(data: FormData, method: TrustSourceMethod): 
     if (data.get("self_authenticating") === "on") input.self_authenticating = true;
   }
   if (cloudAccountMethods.includes(method)) input.allowed_accounts = splitFormList(data, "allowed_accounts");
+  if (method === "k8s_sat") {
+    const namespaces = splitFormList(data, "allowed_namespaces");
+    if (namespaces.length > 0) input.allowed_namespaces = namespaces;
+    const accounts = splitFormList(data, "allowed_service_accounts");
+    if (accounts.length > 0) input.allowed_service_accounts = accounts;
+  }
   return input;
 }
 

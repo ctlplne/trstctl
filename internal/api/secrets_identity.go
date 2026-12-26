@@ -760,6 +760,8 @@ type machineAuthMethodInfo struct {
 	PrincipalPrefix        string              `json:"principal_prefix,omitempty"`
 	Scopes                 []string            `json:"scopes,omitempty"`
 	ScopesByPrincipal      map[string][]string `json:"scopes_by_principal,omitempty"`
+	BoundSubjects          []string            `json:"bound_subjects,omitempty"`
+	BoundClaims            map[string][]string `json:"bound_claims,omitempty"`
 	AllowedNamespaces      []string            `json:"allowed_namespaces,omitempty"`
 	AllowedServiceAccounts []string            `json:"allowed_service_accounts,omitempty"`
 	AllowedProjects        []string            `json:"allowed_projects,omitempty"`
@@ -836,6 +838,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.Scopes = append([]string(nil), v.DefaultScopes...)
 		info.ScopesByPrincipal = copyScopesByPrincipal(v.Scopes)
 	case authmethod.OIDCMethod:
+		info.BoundSubjects, info.BoundClaims = v.BoundSubjects, v.BoundClaims
 		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
 		info.Type = "oidc"
 		info.Issuer = v.Issuer
@@ -847,6 +850,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.RequiredClaims = copyRequiredClaims(v.RequiredClaims)
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 	case authmethod.JWTMethod:
+		info.BoundSubjects, info.BoundClaims = v.BoundSubjects, v.BoundClaims
 		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
 		info.Type = "jwt"
 		info.Issuer = v.Issuer

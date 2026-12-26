@@ -12,9 +12,9 @@ import (
 
 func TestWorkloadSPIFFESegmentCodecIsCanonicalAndReversible(t *testing.T) {
 	for _, tc := range []struct{ raw, wire string }{
-		{"web", "web"}, {"repo:org", "trstctl-hex-7265706f3a6f7267"},
-		{"agent/7", "trstctl-hex-6167656e742f37"},
-		{"trstctl-hex-a", "trstctl-hex-7472737463746c2d6865782d61"},
+		{"web", "web"}, {"Agent_7.v1", "Agent_7.v1"}, {"repo:org", "esc.repo_3aorg"},
+		{"agent/7", "esc.agent_2f7"}, {"mia@corp.example", "esc.mia_40corp.example"},
+		{"trstctl-hex-a", "esc.trstctl-hex-a"}, {"esc.a", "esc.esc.a"},
 	} {
 		wire, err := EncodeWorkloadSPIFFESegment(tc.raw)
 		if err != nil || wire != tc.wire {
@@ -25,7 +25,11 @@ func TestWorkloadSPIFFESegmentCodecIsCanonicalAndReversible(t *testing.T) {
 			t.Fatalf("mapping is not reversible for %q", tc.raw)
 		}
 	}
-	for _, wire := range []string{"", ".", "..", "a/b", "trstctl-hex-", "trstctl-hex-zz", "trstctl-hex-2e", "trstctl-hex-776562", "trstctl-hex-613A62", strings.Repeat("a", MaxSPIFFEIDLength+1)} {
+	// Certificates from before the readable form stay verifiable.
+	if raw, err := DecodeWorkloadSPIFFESegment("trstctl-hex-7265706f3a6f7267"); err != nil || raw != "repo:org" {
+		t.Fatalf("earlier written form = %q, %v", raw, err)
+	}
+	for _, wire := range []string{"", ".", "..", "a/b", "trstctl-hex-", "trstctl-hex-zz", "trstctl-hex-2e", "trstctl-hex-776562", "trstctl-hex-613A62", "esc.web", "esc.a_3", "esc.a_3A", "esc._2e", strings.Repeat("a", MaxSPIFFEIDLength+1)} {
 		if _, err := DecodeWorkloadSPIFFESegment(wire); err == nil {
 			t.Errorf("accepted invalid or noncanonical segment %q", wire)
 		}

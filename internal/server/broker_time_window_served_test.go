@@ -70,12 +70,14 @@ func TestServedBrokerAndSVIDRejectUnusableJWTTimeWindowsBeforeSigning(t *testing
 					Ready      bool `json:"ready"`
 					EffectFree bool `json:"effect_free"`
 				}
-				if status != http.StatusOK || json.Unmarshal(raw, &preview) != nil || !preview.Ready || !preview.EffectFree {
+				// The broker preview reads the proof as issuance would, so it
+				// is not ready for an unusable one. The attested preview does not.
+				if status != http.StatusOK || json.Unmarshal(raw, &preview) != nil || preview.Ready != (surface == "svid") || !preview.EffectFree {
 					t.Fatal("configured effect-free preview failed")
 				}
 				status, _ = secretsReqKey(t, h, http.MethodPost, route, owner, fmt.Sprintf("served-clock-%s-%d", surface, i), body)
 				if status != http.StatusForbidden {
-					t.Fatalf("unusable proof after ready preview: HTTP %d, want 403", status)
+					t.Fatalf("unusable proof after preview: HTTP %d, want 403", status)
 				}
 				certs, err := h.store.ListCertificatesPage(t.Context(), h.tenant, firstPage, nil, 100, nil)
 				if err != nil || len(certs) != 0 || brokerSigner.calls.Load() != 0 || svidSigner.calls.Load() != 0 {

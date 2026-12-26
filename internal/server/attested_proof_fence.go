@@ -152,6 +152,9 @@ func (s *attestedIssuerService) issueFencedAttestation(ctx context.Context, tena
 		}
 		return json.Marshal(attestedProofPreparation{Leaf: leaf, VerifiedAt: att.VerifiedAt})
 	})
+	if errors.Is(err, orchestrator.ErrIdempotencyConflict) {
+		return api.AttestedSVID{}, api.AttestedProofAlreadyUsed()
+	}
 	if err != nil {
 		return api.AttestedSVID{}, err
 	}
@@ -211,7 +214,7 @@ func (s *attestedIssuerService) recoverAttestedProof(ctx context.Context, tenant
 		return api.AttestedSVID{}, errors.New("server: attested proof inventory differs from retained issuance")
 	}
 	if retained.IssuanceRequestBinding != binding {
-		return api.AttestedSVID{}, fmt.Errorf("%w: attested proof already belongs to a different public key or command", orchestrator.ErrIdempotencyConflict)
+		return api.AttestedSVID{}, api.AttestedProofAlreadyUsed()
 	}
 	var evidence attestedProofEvidence
 	if err := json.Unmarshal(retained.IssuanceResponse, &evidence); err != nil || evidence.VerifiedAt.IsZero() {

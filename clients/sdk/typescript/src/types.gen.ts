@@ -3150,6 +3150,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/broker/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List which workload each agent ID belongs to, including IDs that wait for a person */
+        get: operations["listBrokerAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Register an agent ID for one workload with its limits, or change its registration */
+        put: operations["registerBrokerAgent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/agents/{agent_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release an agent ID: withdraw its certificates and keys and let another workload take it */
+        post: operations["releaseBrokerAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/agents/{agent_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw an agent at once: every certificate and key it holds, and no new identity until a person decides */
+        post: operations["withdrawBrokerAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/agents/{agent_id}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review what withdrawing an agent ends, and which agents asked for identities as it */
+        get: operations["previewBrokerAgentWithdrawal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ca/authorities": {
         parameters: {
             query?: never;
@@ -13690,6 +13775,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workloads/attester-trust-sources/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read one proof against a trust source without issuing or recording anything */
+        post: operations["testWorkloadAttesterTrustSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workloads/jwt-keys": {
         parameters: {
             query?: never;
@@ -16491,7 +16593,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -16505,7 +16607,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -17311,6 +17413,36 @@ export interface components {
             reason: string;
             ttl_seconds: number;
         };
+        BrokerAgent: {
+            agent_id: string;
+            /** @enum {string} */
+            bound_source: "" | "first_use" | "history" | "registration";
+            /** @description the issuer the workload's proof must name; empty admits any issuer of a configured trust source */
+            issuer: string;
+            /** @description the longest lifetime the registration allows; 0 is the broker's limit */
+            max_ttl_seconds: number;
+            method: string;
+            /** @description the sign-ins the agent itself uses, to find what it asked for */
+            principals: string[];
+            reason: string;
+            /** @description a person registered it, with limits */
+            registered: boolean;
+            /** @description who may ask for this agent; empty is anybody who may issue certificates */
+            requesters: string[];
+            /** @description the scopes the registration allows; empty when not registered */
+            scopes: string[];
+            /**
+             * @description active: the workload holds the ID. released: any workload may take it. withdrawn: no identity is issued until a person decides. waiting: its earlier certificates do not show one workload, so an administrator registers it.
+             * @enum {string}
+             */
+            state: "active" | "released" | "withdrawn" | "waiting";
+            /** @description the attested subject, or a pattern with * that a person registered */
+            subject: string;
+            subject_pattern: boolean;
+            /** Format: date-time */
+            updated_at?: string;
+            updated_by: string;
+        };
         BrokerAgentIdentity: {
             agent_id: string;
             attestation: components["schemas"]["Attestation"];
@@ -17450,9 +17582,58 @@ export interface components {
             total_revoked: number;
             total_skipped: number;
         };
+        BrokerAgentList: {
+            items: components["schemas"]["BrokerAgent"][];
+            next_cursor: string;
+        };
+        BrokerAgentRegistrationRequest: {
+            /** @description the issuer the proof must name; leave empty to accept any configured trust source of the method */
+            issuer?: string;
+            /** @description the longest lifetime; 0 or absent is the broker's limit */
+            max_ttl_seconds?: number;
+            /** @description the attestation method the workload proves itself with */
+            method: string;
+            /** @description the sign-ins the agent itself uses */
+            principals?: string[];
+            /** @description who may ask; absent is anybody who may issue certificates */
+            requesters?: string[];
+            /** @description the scopes the agent may ask for */
+            scopes: string[];
+            /** @description the attested subject, or a pattern in which * stands for any characters */
+            subject: string;
+        };
+        BrokerAgentReleaseRequest: {
+            /** @description an RFC 5280 revocation reason such as affiliationChanged or keyCompromise */
+            reason: string;
+        };
+        BrokerAgentResult: {
+            agent: components["schemas"]["BrokerAgent"];
+            revoked_certificates: number;
+        };
+        BrokerAgentWithdrawRequest: {
+            /** @description other agents to withdraw in the same step, such as those the preview names */
+            also_agent_ids?: string[];
+            /** @description an RFC 5280 revocation reason such as keyCompromise or cessationOfOperation */
+            reason: string;
+        };
+        BrokerAgentWithdrawal: {
+            agents: components["schemas"]["BrokerAgent"][];
+            revoked_certificates: number;
+        };
+        BrokerAgentWithdrawalPreview: {
+            agent: components["schemas"]["BrokerAgent"];
+            guidance: string;
+            live_certificates: number;
+            /** @description agents that the searched sign-ins asked for, and those they asked for in turn */
+            requested_agent_ids: string[];
+            /** @description the sign-ins that were searched */
+            searched_requesters: string[];
+        };
         BrokerIssuanceFacts: {
             agent_id: string;
             effective_ttl_seconds: number;
+            /** @description the issuer the proof was verified against, where the proof names one */
+            issuer?: string;
             method: string;
             /** Format: uuid */
             owner_id: string;
@@ -22516,6 +22697,8 @@ export interface components {
             approval_required: boolean;
             approval_ttl_seconds: number;
             attestation_verification: string;
+            /** @description the workload that the proof names, when the preview could read it without using it up */
+            attested_subject?: string;
             blockers: string[];
             capability: string;
             data_handling: string[];
@@ -25377,6 +25560,10 @@ export interface components {
             allowed_projects?: string[];
             allowed_service_accounts?: string[];
             audience?: string;
+            bound_claims?: {
+                [key: string]: string[];
+            };
+            bound_subjects?: string[];
             disabled?: boolean;
             /** @description how many token exchanges (POST /oauth2/token) one subject token of the method may make before it expires (M4-L4), 2 to 10; absent means one. */
             exchange_uses?: number;
@@ -29821,7 +30008,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -29850,7 +30037,7 @@ export interface components {
             required_approvals: number;
             resource_id: string;
             /** @enum {string} */
-            resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+            resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
             resource_name: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
@@ -33765,6 +33952,11 @@ export interface components {
             signer_mode: "child" | "external" | "none";
             /** Format: date-time */
             started_at: string;
+            /** @description Machine login methods that accept every subject of their issuer. Set bound_subjects or bound_claims on them. */
+            unbounded_logins?: {
+                issuer: string;
+                method: string;
+            }[];
             uptime_seconds: number;
             version: string;
         };
@@ -34707,6 +34899,8 @@ export interface components {
             allowed_owners: string[];
             /** @description The GitHub repository ID pins configured for this issuer. Present in current reads; older replayed responses may omit it. */
             allowed_repository_ids?: string[];
+            /** @description The service accounts a k8s_sat source serves, as namespace/name; empty means any account of the allowed namespaces. */
+            allowed_service_accounts?: string[];
             audience?: string;
             /** @description An accepted trust change is awaiting projection; old proof is denied until recovery completes. */
             authority_pending?: boolean;
@@ -34757,6 +34951,8 @@ export interface components {
             allowed_owners?: string[];
             /** @description Canonical positive decimal GitHub repository_id strings in this issuer's namespace. When both ID arrays are populated, both must match. An explicit empty array removes that condition on replacement. */
             allowed_repository_ids?: string[];
+            /** @description Optional for k8s_sat: the service accounts this source serves, as namespace/name. A token of any other account is refused. Empty means any account of the allowed namespaces. */
+            allowed_service_accounts?: string[];
             audience?: string;
             enabled?: boolean;
             expected_nonce_base64?: string;
@@ -34787,6 +34983,20 @@ export interface components {
         };
         WorkloadAttesterTrustSourceRotated: {
             trust_source: components["schemas"]["WorkloadAttesterTrustSource"];
+        };
+        WorkloadAttesterTrustSourceTestRequest: {
+            /**
+             * Format: byte
+             * @description the workload's proof; it is read and not kept
+             */
+            payload_base64: string;
+        };
+        WorkloadAttesterTrustSourceTestResult: {
+            accepted: boolean;
+            /** @description why the proof was refused; empty when accepted */
+            reason: string;
+            selectors: string[];
+            subject: string;
         };
         WorkloadJWTKey: {
             /**
@@ -44428,6 +44638,235 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrokerAgentIdentityRevokeResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBrokerAgents: {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAgentList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    registerBrokerAgent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description The agent ID. */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerAgentRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAgentResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    releaseBrokerAgent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description The agent ID. */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerAgentReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAgentResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    withdrawBrokerAgent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description The agent ID. */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerAgentWithdrawRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAgentWithdrawal"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewBrokerAgentWithdrawal: {
+        parameters: {
+            query?: {
+                /** @description A sign-in that the agent uses, to find the agents it asked identities for. */
+                requester?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The agent ID. */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAgentWithdrawalPreview"];
                 };
             };
             /** @description client error */
@@ -75468,6 +75907,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkloadAttesterTrustSourceRotated"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    testWorkloadAttesterTrustSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkloadAttesterTrustSourceTestRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadAttesterTrustSourceTestResult"];
                 };
             };
             /** @description client error */

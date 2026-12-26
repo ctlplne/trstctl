@@ -43,6 +43,10 @@ type Config struct {
 	Graph    *graph.Graph      // shared with the ephemeral verifier so edges connect
 	Audit    auditsink.Auditor
 	Revoker  Revoker
+	// AuthorizedAtSigning says that the Issuer's signing step calls
+	// AuthorizeAttested. The policy then decides once, with the whole input,
+	// after the proof and before the signature.
+	AuthorizedAtSigning bool
 }
 
 // Broker issues and governs AI-agent / NHI identities.
@@ -118,24 +122,10 @@ func (b *Broker) Issue(ctx context.Context, req IssueRequest) (AgentIdentity, er
 	if req.AgentID == "" {
 		return AgentIdentity{}, fmt.Errorf("broker: AgentID required")
 	}
-	in := policy.Input{
-		Action:   policy.ActionIssue,
-		TenantID: b.cfg.TenantID,
-		Subject:  req.AgentID,
-		Attrs: map[string]any{
-			"agent_id":           req.AgentID,
-			"scopes":             req.Scopes,
-			"attestation_method": req.Method,
-		},
-	}
-	dec, err := b.cfg.Policy.Evaluate(ctx, in)
-	if err != nil {
-		return AgentIdentity{}, fmt.Errorf("broker: policy: %w", err)
-	}
-	if !dec.Allow {
-		_ = auditsink.Emit(ctx, b.cfg.Audit, nil, "agent.identity.refused", b.cfg.TenantID,
-			auditsink.Object("agent_id", req.AgentID, "reason", dec.Reason))
-		return AgentIdentity{}, fmt.Errorf("broker: policy denied agent %q: %s", req.AgentID, dec.Reason)
+	if !b.cfg.AuthorizedAtSigning {
+		if err := b.authorizeAsserted(ctx, req); err != nil {
+			return AgentIdentity{}, err
+		}
 	}
 	res, err := b.cfg.Issuer.Issue(ctx, ephemeral.Request{
 		Method: req.Method, Payload: req.Payload, PublicKeyDER: req.PublicKeyDER, IdempotencyKey: req.IdempotencyKey,
@@ -143,15 +133,16 @@ func (b *Broker) Issue(ctx context.Context, req IssueRequest) (AgentIdentity, er
 	if err != nil {
 		return AgentIdentity{}, err
 	}
-	// N0252: the policy above saw only caller-asserted fields. Evaluate again
-	// with the VERIFIED attestation, and do not record or return the identity
-	// when that denies. A caller that can hook the issuer's signing step should
-	// call AuthorizeAttested there so a denial mints nothing at all.
-	if err := b.AuthorizeAttested(ctx, req, res.Attestation); err != nil {
-		if b.cfg.Revoker != nil && res.CredentialID != "" {
-			_ = b.cfg.Revoker.Revoke(ctx, b.cfg.TenantID, res.CredentialID)
+	// N0252: without a hook in the signing step, the policy saw only the
+	// caller's claims. Evaluate with the VERIFIED attestation, and do not record
+	// or return the identity when that denies.
+	if !b.cfg.AuthorizedAtSigning {
+		if err := b.AuthorizeAttested(ctx, req, res.Attestation); err != nil {
+			if b.cfg.Revoker != nil && res.CredentialID != "" {
+				_ = b.cfg.Revoker.Revoke(ctx, b.cfg.TenantID, res.CredentialID)
+			}
+			return AgentIdentity{}, err
 		}
-		return AgentIdentity{}, err
 	}
 	return b.recordIssuedIdentity(ctx, req, issuedIdentityMaterial{
 		Subject:      res.Subject,
@@ -160,6 +151,30 @@ func (b *Broker) Issue(ctx context.Context, req IssueRequest) (AgentIdentity, er
 		NotAfter:     res.NotAfter,
 		Attestation:  res.Attestation,
 	}), nil
+}
+
+// authorizeAsserted asks the policy about the request before any proof is read,
+// for a caller that cannot ask from inside the signing step.
+func (b *Broker) authorizeAsserted(ctx context.Context, req IssueRequest) error {
+	dec, err := b.cfg.Policy.Evaluate(ctx, policy.Input{
+		Action:   policy.ActionIssue,
+		TenantID: b.cfg.TenantID,
+		Subject:  req.AgentID,
+		Attrs: map[string]any{
+			"agent_id":           req.AgentID,
+			"scopes":             req.Scopes,
+			"attestation_method": req.Method,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("broker: policy: %w", err)
+	}
+	if !dec.Allow {
+		_ = auditsink.Emit(ctx, b.cfg.Audit, nil, "agent.identity.refused", b.cfg.TenantID,
+			auditsink.Object("agent_id", req.AgentID, "reason", dec.Reason))
+		return fmt.Errorf("broker: policy denied agent %q: %s", req.AgentID, dec.Reason)
+	}
+	return nil
 }
 
 // AuthorizeAttested evaluates the policy gate with the verified attestation as
@@ -172,6 +187,7 @@ func (b *Broker) AuthorizeAttested(ctx context.Context, req IssueRequest, att at
 		Action:   policy.ActionIssue,
 		TenantID: b.cfg.TenantID,
 		Subject:  req.AgentID,
+		Actor:    req.Requester,
 		Attrs: map[string]any{
 			"agent_id":            req.AgentID,
 			"scopes":              req.Scopes,

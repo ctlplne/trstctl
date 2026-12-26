@@ -13151,6 +13151,10 @@ export const messages = {
     description: "Scope and commercial boundary for exceptional evidence.",
   },
   "admin.system.tryAgain": { defaultMessage: "Try again", description: "Retry the minimal System health read." },
+  "admin.system.unboundedLogin": {
+    defaultMessage: "The {method} login for {issuer} accepts every workload of that issuer. Name the subjects or claims that may use it in the login settings.",
+    description: "Warning on the system page about a machine login method without bounds.",
+  },
   "admin.system.dependenciesCheck": { defaultMessage: "Core dependencies", description: "Health check label for served dependencies." },
   "admin.system.dependenciesReady": { defaultMessage: "{ready} of {total} ready", description: "Ready dependency count." },
   "admin.system.replicaCheck": { defaultMessage: "Scheduled work", description: "Health check label: which control-plane replica runs the background work." },
@@ -27353,6 +27357,26 @@ export const messages = {
   "approvals.design.action.issue": { defaultMessage: "Issue a credential for {resource}", description: "Human-readable generic issue action." },
   "approvals.design.action.create": { defaultMessage: "Create {resource}", description: "Human-readable generic create action." },
   "approvals.design.action.rotate": { defaultMessage: "Rotate {resource}", description: "Human-readable generic rotate action." },
+  "approvals.design.action.registerAgent": { defaultMessage: "Register {resource}", description: "Approve an agent registration." },
+  "approvals.design.action.changeAgent": { defaultMessage: "Change {resource}", description: "Approve an agent change." },
+  "approvals.design.action.releaseAgent": { defaultMessage: "Release {resource}", description: "Approve releasing an agent ID." },
+  "approvals.design.action.withdrawAgent": { defaultMessage: "{resource}", description: "Approve withdrawing agents." },
+  "approvals.design.consequence.registerAgent": {
+    defaultMessage: "The named workload alone will be able to get identities under this agent ID, within these limits.",
+    description: "Registration consequence.",
+  },
+  "approvals.design.consequence.changeAgent": {
+    defaultMessage: "The workload and limits of the agent ID change, and certificates of the workload that loses it are revoked.",
+    description: "Change consequence.",
+  },
+  "approvals.design.consequence.releaseAgent": {
+    defaultMessage: "All certificates and keys of the agent ID are revoked, and another workload can take it.",
+    description: "Release consequence.",
+  },
+  "approvals.design.consequence.withdrawAgent": {
+    defaultMessage: "All certificates and keys of these agents are revoked, and they get no new identity until a person decides.",
+    description: "Withdrawal consequence.",
+  },
   "approvals.design.action.revoke": { defaultMessage: "Revoke {resource}", description: "Human-readable generic revoke action." },
   "approvals.design.action.sign": { defaultMessage: "Sign the bound artifact with {resource}", description: "Human-readable code-signing action." },
   "approvals.design.action.recover": { defaultMessage: "Recover {resource}", description: "Human-readable recovery action." },
@@ -39495,6 +39519,74 @@ export const messages = {
   "workloads.attestation.empty": {
     defaultMessage: "No attester trust source has been configured.",
     description: "Empty-state text for the workload attester trust source table.",
+  },
+  "workloads.trustActions.change": {
+    defaultMessage: "Change",
+    description: "Button that opens the form to change a trust source.",
+  },
+  "workloads.trustActions.test": {
+    defaultMessage: "Test",
+    description: "Button that opens the form to try one proof against a trust source.",
+  },
+  "workloads.trustActions.switchOff": {
+    defaultMessage: "Switch off",
+    description: "Button that switches a trust source off.",
+  },
+  "workloads.trustActions.switchOn": {
+    defaultMessage: "Switch on",
+    description: "Button that switches a trust source on.",
+  },
+  "workloads.trustActions.changeHeading": {
+    defaultMessage: "Change {name}",
+    description: "Heading of the change form of a trust source.",
+  },
+  "workloads.trustActions.testHeading": {
+    defaultMessage: "Test {name}",
+    description: "Heading of the test form of a trust source.",
+  },
+  "workloads.trustActions.namespaces": {
+    defaultMessage: "Allowed Kubernetes namespaces",
+    description: "Label of the namespace list of a trust source.",
+  },
+  "workloads.trustActions.serviceAccounts": {
+    defaultMessage: "Allowed service accounts",
+    description: "Label of the service account list of a trust source.",
+  },
+  "workloads.trustActions.serviceAccountsHelp": {
+    defaultMessage: "Write each account as namespace/name. Leave empty to accept every account of the allowed namespaces.",
+    description: "Help for the service account list.",
+  },
+  "workloads.trustActions.proof": {
+    defaultMessage: "Proof from the workload",
+    description: "Label of the field for a workload proof.",
+  },
+  "workloads.trustActions.proofHelp": {
+    defaultMessage: "Paste the token or document that the workload presents. It is read once and not kept, and nothing is issued.",
+    description: "Help for the proof field.",
+  },
+  "workloads.trustActions.accepted": {
+    defaultMessage: "Accepted. The workload is {subject}.",
+    description: "Result of a test that the trust source accepts.",
+  },
+  "workloads.trustActions.refused": {
+    defaultMessage: "Refused: {reason}",
+    description: "Result of a test that the trust source refuses.",
+  },
+  "workloads.trustActions.failed": {
+    defaultMessage: "The change did not happen. Try again.",
+    description: "Error when a trust source action fails.",
+  },
+  "workloads.trustActions.save": {
+    defaultMessage: "Save the change",
+    description: "Button that saves a changed trust source.",
+  },
+  "workloads.trustActions.runTest": {
+    defaultMessage: "Read the proof",
+    description: "Button that runs a trust source test.",
+  },
+  "workloads.trustActions.close": {
+    defaultMessage: "Close",
+    description: "Button that closes a trust source form.",
   },
   "workloads.attestation.revokeButton": {
     defaultMessage: "Revoke",

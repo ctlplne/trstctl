@@ -4,13 +4,14 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/authmethod"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
@@ -211,6 +213,10 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	}
 	method, issuer := exchangeMethodFor(available, []byte(subject))
 	if method == nil {
+		// The issuer is unverified here, so only the fact is recorded.
+		if err := s.recordExchangeRefusal(r.Context(), tenantID, "", &authmethod.RejectionError{Claim: "iss"}); err != nil {
+			return tokenExchangeResponse{}, err
+		}
 		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "no login method trusts the subject token's issuer")
 	}
 	// Verify first (no single-use record yet), check the whole request, and
@@ -218,6 +224,9 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	method = withReplayGuard(method, nil)
 	principal, granted, err := method.Authenticate(r.Context(), []byte(subject))
 	if err != nil {
+		if auditErr := s.recordExchangeRefusal(r.Context(), tenantID, method.Name(), err); auditErr != nil {
+			return tokenExchangeResponse{}, auditErr
+		}
 		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was not accepted")
 	}
 	scopes := granted
@@ -385,18 +394,28 @@ func withReplayGuard(m authmethod.Method, guard authmethod.ReplayGuard) authmeth
 	}
 }
 
+// recordExchangeRefusal audits a refused exchange as a refused login is. An
+// exchange whose refusal cannot be recorded answers as unavailable.
+func (s *Server) recordExchangeRefusal(ctx context.Context, tenantID, method string, reason error) error {
+	if err := auditsink.Emit(ctx, brokerAuditor(s.log), nil, "auth.rejected", tenantID, authmethod.RejectionRecord(method, reason)); err != nil {
+		slog.WarnContext(ctx, "token exchange: could not record a refusal", slog.String("error", err.Error()))
+		return oauthFail(http.StatusServiceUnavailable, "temporarily_unavailable", "the exchange could not be completed")
+	}
+	return nil
+}
+
 // exchangeSPIFFEID is the workload's SPIFFE ID: a Kubernetes service account
 // maps to /ns/<namespace>/sa/<name>; any other principal to
-// /machine/<method>/<escaped principal>.
+// /machine/<method>/<principal>, written by crypto.SPIFFESubjectPath.
 func exchangeSPIFFEID(trustDomain, method, principal string) string {
 	if method == "kubernetes" {
 		if rest, ok := strings.CutPrefix(principal, "system:serviceaccount:"); ok {
 			if ns, sa, ok := strings.Cut(rest, ":"); ok && ns != "" && sa != "" && !strings.Contains(sa, ":") {
-				return "spiffe://" + trustDomain + "/ns/" + url.PathEscape(ns) + "/sa/" + url.PathEscape(sa)
+				return "spiffe://" + trustDomain + "/ns/" + crypto.SPIFFESubjectPath(ns) + "/sa/" + crypto.SPIFFESubjectPath(sa)
 			}
 		}
 	}
-	return "spiffe://" + trustDomain + "/machine/" + url.PathEscape(method) + "/" + url.PathEscape(principal)
+	return "spiffe://" + trustDomain + "/machine/" + crypto.SPIFFESubjectPath(method) + "/" + crypto.SPIFFESubjectPath(principal)
 }
 
 // exchangeRequestsPerMinute is the configured per-client limit, or the default.

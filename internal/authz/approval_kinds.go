@@ -108,6 +108,10 @@ var approvalOperations = []ApprovalOperation{
 	// Only a tenant administrator may release an uncertain delivery.
 	{"uncertain_delivery", []string{"release"}, ApprovalUncertainDelivery},
 	{"mcp_tool", []string{"execute"}, ApprovalAssistantToolCalls},
+	// Who may have a machine identity is a change of access; ending an agent's
+	// identities is a revocation.
+	{"broker_agent", []string{"register", "change", "release"}, ApprovalPrivilegedAccess},
+	{"broker_agent", []string{"withdraw"}, ApprovalCertificates},
 	{"adcs_request", []string{"approve", "deny"}, ApprovalCertificates},
 	{"mdm_device", []string{"check_in"}, ApprovalCertificates},
 	{"mdm_check_in_wave", []string{"check_in"}, ApprovalCertificates},

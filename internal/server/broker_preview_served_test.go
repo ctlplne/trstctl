@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strings"
@@ -20,8 +21,8 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 )
 
-func TestServedBrokerPreviewIsExactEffectFreeAndNeverVerifiesTaskOrProof(t *testing.T) {
-	attestor := &countingAttestedPreviewAttestor{}
+func TestServedBrokerPreviewAnswersAsIssuanceWouldAndChangesNothing(t *testing.T) {
+	attestor := &brokerPreviewAttestor{}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.AgentBroker = AgentBrokerConfig{Enabled: true, TrustDomain: "served.test", DefaultTTL: 10 * time.Minute,
 			MaxTTL: time.Hour, PolicyModule: servedBrokerAllowPolicy, Attestors: []attest.Attestor{attestor}}
@@ -65,7 +66,7 @@ func TestServedBrokerPreviewIsExactEffectFreeAndNeverVerifiesTaskOrProof(t *test
 		}
 		if preview.Ready == withEnvelope || !preview.EffectFree || preview.AgentID != "agent-7" || preview.Requester != "broker-preview-owner" ||
 			preview.EffectiveTTLSeconds != 3600 || !preview.TTLClamped || preview.PayloadSHA256 != crypto.SHA256Hex([]byte("one-time-proof")) ||
-			preview.AttestationVerification != "execution_only" || preview.PolicyEvaluation != "execution_only" ||
+			preview.AttestationVerification != "passed" || preview.PolicyEvaluation != "allowed" ||
 			len(preview.PreviewWrites) != 0 || len(preview.PreviewExternalEffects) != 0 || len(preview.PreviewSignerCalls) != 0 || len(preview.RecoverySteps) == 0 {
 			t.Fatalf("incorrect or incomplete broker preview: %+v", preview)
 		}
@@ -105,8 +106,8 @@ func TestServedBrokerPreviewIsExactEffectFreeAndNeverVerifiesTaskOrProof(t *test
 	}
 	h.srv.agentBroker.taskEnvelopeGate = nil
 	delete(body, "task_envelope_base64")
-	if signer.calls.Load() != 0 || attestor.calls.Load() != 0 {
-		t.Fatal("preview consumed proof or called signer")
+	if signer.calls.Load() != 0 {
+		t.Fatal("preview called the signer")
 	}
 	if after, err := h.log.LastSequence(t.Context()); err != nil || after != headBefore {
 		t.Fatal("preview appended events")
@@ -123,14 +124,32 @@ func TestServedBrokerPreviewIsExactEffectFreeAndNeverVerifiesTaskOrProof(t *test
 		}
 	}
 	assertBrokerDenialAuditOnly(t, h, headBefore, "certs:issue", "POST /api/v1/broker/agent-identities/preview")
-	if ephemeralPreviewMutationState(t, h) != stateBefore || signer.calls.Load() != 0 || attestor.calls.Load() != 0 || gateCalls.Load() != 0 {
+	reads := attestor.calls.Load()
+	if ephemeralPreviewMutationState(t, h) != stateBefore || signer.calls.Load() != 0 || gateCalls.Load() != 0 {
 		t.Fatal("permission refusal had preview, proof or signer effects")
 	}
 	body["method"] = "k8s_sat"
+	attestor.refuse.Store(true)
 	status, _ = secretsReqKey(t, h, http.MethodPost, "/api/v1/broker/agent-identities", owner, "broker-invalid-proof", body)
-	if status != http.StatusForbidden || attestor.calls.Load() != 1 || signer.calls.Load() != 0 {
+	if status != http.StatusForbidden || attestor.calls.Load() != reads+1 || signer.calls.Load() != 0 {
 		t.Fatal("preview readiness bypassed proof verification")
 	}
+}
+
+// brokerPreviewAttestor stands for a token method: reading a proof uses nothing up.
+type brokerPreviewAttestor struct {
+	calls  atomic.Int32
+	refuse atomic.Bool
+}
+
+func (*brokerPreviewAttestor) Method() string { return "k8s_sat" }
+
+func (a *brokerPreviewAttestor) Attest(context.Context, []byte) (attest.Attestation, error) {
+	a.calls.Add(1)
+	if a.refuse.Load() {
+		return attest.Attestation{}, errors.New("forged proof")
+	}
+	return attest.Attestation{Subject: "ns/default/sa/agent"}, nil
 }
 
 func TestServedBrokerTenantTrustRotationRevocationAndRequesterCustody(t *testing.T) {

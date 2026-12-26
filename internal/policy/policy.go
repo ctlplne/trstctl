@@ -417,6 +417,12 @@ func (e *Engine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 	return d, err
 }
 
+// Preview answers what Evaluate would decide and records no decision. It is for
+// a review that must change nothing; a command that acts uses Evaluate.
+func (e *Engine) Preview(ctx context.Context, in Input) (Decision, error) {
+	return e.run(ctx, in)
+}
+
 func (e *Engine) run(ctx context.Context, in Input) (Decision, error) {
 	ctx, cancel := context.WithTimeout(ctx, policyDecisionTimeout)
 	defer cancel()

@@ -5688,6 +5688,11 @@ replayed token is still refused as a replay. Each check counts the tenant's live
 up to the limit, and logins arriving at the same moment may each pass it, so the limit
 can be exceeded by the logins in flight.
 
+For `oidc` and `jwt`, `bound_subjects` (patterns for the subject claim) and `bound_claims`
+(claim name to a list of values or patterns; all claims must match) say which workloads
+of the issuer may log in and exchange tokens. An issuer that many customers share needs
+one of them. See [Secrets](features/secrets.md#name-which-workloads-of-an-issuer-may-log-in).
+
 For token exchange, a verified `kubernetes` method maps a service account to
 `spiffe://<trust-domain>/ns/<namespace>/sa/<name>`. Other verified methods map
 their principals under `/machine/<method>/`. If an `oidc` or `jwt` method and a

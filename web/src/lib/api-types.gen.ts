@@ -1657,7 +1657,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1669,7 +1669,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -2360,6 +2360,24 @@ export interface BreakglassRotationRequest {
   ttl_seconds: number;
 }
 
+export interface BrokerAgent {
+  agent_id: string;
+  bound_source: "" | "first_use" | "history" | "registration";
+  issuer: string;
+  max_ttl_seconds: number;
+  method: string;
+  principals: string[];
+  reason: string;
+  registered: boolean;
+  requesters: string[];
+  scopes: string[];
+  state: "active" | "released" | "withdrawn" | "waiting";
+  subject: string;
+  subject_pattern: boolean;
+  updated_at?: string;
+  updated_by: string;
+}
+
 export interface BrokerAgentIdentity {
   agent_id: string;
   attestation: Attestation;
@@ -2461,9 +2479,52 @@ export interface BrokerAgentIdentityRevokeResult {
   total_skipped: number;
 }
 
+export interface BrokerAgentList {
+  items: BrokerAgent[];
+  next_cursor: string;
+}
+
+export interface BrokerAgentRegistrationRequest {
+  issuer?: string;
+  max_ttl_seconds?: number;
+  method: string;
+  principals?: string[];
+  requesters?: string[];
+  scopes: string[];
+  subject: string;
+}
+
+export interface BrokerAgentReleaseRequest {
+  reason: string;
+}
+
+export interface BrokerAgentResult {
+  agent: BrokerAgent;
+  revoked_certificates: number;
+}
+
+export interface BrokerAgentWithdrawRequest {
+  also_agent_ids?: string[];
+  reason: string;
+}
+
+export interface BrokerAgentWithdrawal {
+  agents: BrokerAgent[];
+  revoked_certificates: number;
+}
+
+export interface BrokerAgentWithdrawalPreview {
+  agent: BrokerAgent;
+  guidance: string;
+  live_certificates: number;
+  requested_agent_ids: string[];
+  searched_requesters: string[];
+}
+
 export interface BrokerIssuanceFacts {
   agent_id: string;
   effective_ttl_seconds: number;
+  issuer?: string;
   method: string;
   owner_id: string;
   requested_by?: string;
@@ -5966,6 +6027,7 @@ export interface EphemeralCredentialPreview {
   approval_required: boolean;
   approval_ttl_seconds: number;
   attestation_verification: string;
+  attested_subject?: string;
   blockers: string[];
   capability: string;
   data_handling: string[];
@@ -7935,6 +7997,8 @@ export interface MachineAuthMethod {
   allowed_projects?: string[];
   allowed_service_accounts?: string[];
   audience?: string;
+  bound_claims?: Record<string, unknown>;
+  bound_subjects?: string[];
   disabled?: boolean;
   exchange_uses?: number;
   issuer?: string;
@@ -11416,7 +11480,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
@@ -11432,7 +11496,7 @@ export interface PendingApprovalRequest {
   requester: string;
   required_approvals: number;
   resource_id: string;
-  resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+  resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
   resource_name: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   target_version: string;
@@ -14277,6 +14341,7 @@ export interface SystemReadout {
   replica?: SystemReplica;
   signer_mode: "child" | "external" | "none";
   started_at: string;
+  unbounded_logins?: { issuer: string; method: string }[];
   uptime_seconds: number;
   version: string;
 }
@@ -15029,6 +15094,7 @@ export interface WorkloadAttesterTrustSource {
   allowed_owner_ids?: string[];
   allowed_owners: string[];
   allowed_repository_ids?: string[];
+  allowed_service_accounts?: string[];
   audience?: string;
   authority_pending?: boolean;
   configured_enabled: boolean;
@@ -15063,6 +15129,7 @@ export interface WorkloadAttesterTrustSourceRequest {
   allowed_owner_ids?: string[];
   allowed_owners?: string[];
   allowed_repository_ids?: string[];
+  allowed_service_accounts?: string[];
   audience?: string;
   enabled?: boolean;
   expected_nonce_base64?: string;
@@ -15094,6 +15161,17 @@ export interface WorkloadAttesterTrustSourceRotateRequest {
 
 export interface WorkloadAttesterTrustSourceRotated {
   trust_source: WorkloadAttesterTrustSource;
+}
+
+export interface WorkloadAttesterTrustSourceTestRequest {
+  payload_base64: string;
+}
+
+export interface WorkloadAttesterTrustSourceTestResult {
+  accepted: boolean;
+  reason: string;
+  selectors: string[];
+  subject: string;
 }
 
 export interface WorkloadJWTKey {

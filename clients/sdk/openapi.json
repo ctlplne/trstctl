@@ -10334,6 +10334,8 @@
               "adopt",
               "release",
               "execute",
+              "register",
+              "withdraw",
               "approve",
               "deny",
               "check_in",
@@ -10427,6 +10429,8 @@
               "adopt",
               "release",
               "execute",
+              "register",
+              "withdraw",
               "approve",
               "deny",
               "check_in",
@@ -13313,6 +13317,102 @@
         ],
         "type": "object"
       },
+      "BrokerAgent": {
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "bound_source": {
+            "enum": [
+              "",
+              "first_use",
+              "history",
+              "registration"
+            ],
+            "type": "string"
+          },
+          "issuer": {
+            "description": "the issuer the workload's proof must name; empty admits any issuer of a configured trust source",
+            "type": "string"
+          },
+          "max_ttl_seconds": {
+            "description": "the longest lifetime the registration allows; 0 is the broker's limit",
+            "type": "integer"
+          },
+          "method": {
+            "type": "string"
+          },
+          "principals": {
+            "description": "the sign-ins the agent itself uses, to find what it asked for",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "registered": {
+            "description": "a person registered it, with limits",
+            "type": "boolean"
+          },
+          "requesters": {
+            "description": "who may ask for this agent; empty is anybody who may issue certificates",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scopes": {
+            "description": "the scopes the registration allows; empty when not registered",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "description": "active: the workload holds the ID. released: any workload may take it. withdrawn: no identity is issued until a person decides. waiting: its earlier certificates do not show one workload, so an administrator registers it.",
+            "enum": [
+              "active",
+              "released",
+              "withdrawn",
+              "waiting"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "description": "the attested subject, or a pattern with * that a person registered",
+            "type": "string"
+          },
+          "subject_pattern": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "state",
+          "registered",
+          "method",
+          "subject",
+          "subject_pattern",
+          "issuer",
+          "scopes",
+          "max_ttl_seconds",
+          "requesters",
+          "principals",
+          "bound_source",
+          "updated_by",
+          "reason"
+        ],
+        "type": "object"
+      },
       "BrokerAgentIdentity": {
         "properties": {
           "agent_id": {
@@ -13800,6 +13900,170 @@
         ],
         "type": "object"
       },
+      "BrokerAgentList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerAgent"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "BrokerAgentRegistrationRequest": {
+        "properties": {
+          "issuer": {
+            "description": "the issuer the proof must name; leave empty to accept any configured trust source of the method",
+            "type": "string"
+          },
+          "max_ttl_seconds": {
+            "description": "the longest lifetime; 0 or absent is the broker's limit",
+            "type": "integer"
+          },
+          "method": {
+            "description": "the attestation method the workload proves itself with",
+            "type": "string"
+          },
+          "principals": {
+            "description": "the sign-ins the agent itself uses",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "requesters": {
+            "description": "who may ask; absent is anybody who may issue certificates",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scopes": {
+            "description": "the scopes the agent may ask for",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subject": {
+            "description": "the attested subject, or a pattern in which * stands for any characters",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "subject",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "BrokerAgentReleaseRequest": {
+        "properties": {
+          "reason": {
+            "description": "an RFC 5280 revocation reason such as affiliationChanged or keyCompromise",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BrokerAgentResult": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/BrokerAgent"
+          },
+          "revoked_certificates": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent",
+          "revoked_certificates"
+        ],
+        "type": "object"
+      },
+      "BrokerAgentWithdrawRequest": {
+        "properties": {
+          "also_agent_ids": {
+            "description": "other agents to withdraw in the same step, such as those the preview names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "description": "an RFC 5280 revocation reason such as keyCompromise or cessationOfOperation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BrokerAgentWithdrawal": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerAgent"
+            },
+            "type": "array"
+          },
+          "revoked_certificates": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agents",
+          "revoked_certificates"
+        ],
+        "type": "object"
+      },
+      "BrokerAgentWithdrawalPreview": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/BrokerAgent"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "live_certificates": {
+            "type": "integer"
+          },
+          "requested_agent_ids": {
+            "description": "agents that the searched sign-ins asked for, and those they asked for in turn",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "searched_requesters": {
+            "description": "the sign-ins that were searched",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent",
+          "live_certificates",
+          "requested_agent_ids",
+          "searched_requesters",
+          "guidance"
+        ],
+        "type": "object"
+      },
       "BrokerIssuanceFacts": {
         "properties": {
           "agent_id": {
@@ -13807,6 +14071,10 @@
           },
           "effective_ttl_seconds": {
             "type": "integer"
+          },
+          "issuer": {
+            "description": "the issuer the proof was verified against, where the proof names one",
+            "type": "string"
           },
           "method": {
             "type": "string"
@@ -31320,6 +31588,10 @@
           "attestation_verification": {
             "type": "string"
           },
+          "attested_subject": {
+            "description": "the workload that the proof names, when the preview could read it without using it up",
+            "type": "string"
+          },
           "blockers": {
             "items": {
               "type": "string"
@@ -41327,6 +41599,21 @@
           },
           "audience": {
             "type": "string"
+          },
+          "bound_claims": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "bound_subjects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "disabled": {
             "type": "boolean"
@@ -57211,6 +57498,8 @@
               "adopt",
               "release",
               "execute",
+              "register",
+              "withdraw",
               "approve",
               "deny",
               "check_in",
@@ -57319,6 +57608,7 @@
               "ssh_krl_adoption",
               "uncertain_delivery",
               "mcp_tool",
+              "broker_agent",
               "adcs_request",
               "mdm_device",
               "mdm_check_in_wave",
@@ -57380,6 +57670,12 @@
           "adcs_request": [
             "approve",
             "deny"
+          ],
+          "broker_agent": [
+            "register",
+            "change",
+            "release",
+            "withdraw"
           ],
           "ca_authority": [
             "issue"
@@ -71504,6 +71800,25 @@
             "format": "date-time",
             "type": "string"
           },
+          "unbounded_logins": {
+            "description": "Machine login methods that accept every subject of their issuer. Set bound_subjects or bound_claims on them.",
+            "items": {
+              "properties": {
+                "issuer": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "issuer"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "uptime_seconds": {
             "type": "integer"
           },
@@ -74721,6 +75036,13 @@
             },
             "type": "array"
           },
+          "allowed_service_accounts": {
+            "description": "The service accounts a k8s_sat source serves, as namespace/name; empty means any account of the allowed namespaces.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "audience": {
             "type": "string"
           },
@@ -74880,6 +75202,13 @@
             },
             "type": "array"
           },
+          "allowed_service_accounts": {
+            "description": "Optional for k8s_sat: the service accounts this source serves, as namespace/name. A token of any other account is refused. Empty means any account of the allowed namespaces.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "audience": {
             "type": "string"
           },
@@ -74983,6 +75312,46 @@
         },
         "required": [
           "trust_source"
+        ],
+        "type": "object"
+      },
+      "WorkloadAttesterTrustSourceTestRequest": {
+        "properties": {
+          "payload_base64": {
+            "description": "the workload's proof; it is read and not kept",
+            "format": "byte",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload_base64"
+        ],
+        "type": "object"
+      },
+      "WorkloadAttesterTrustSourceTestResult": {
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "why the proof was refused; empty when accepted",
+            "type": "string"
+          },
+          "selectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "subject",
+          "selectors",
+          "reason"
         ],
         "type": "object"
       },
@@ -90000,6 +90369,360 @@
         ],
         "summary": "Revoke one AI agent's broker identity in one call; relying parties refuse its next use, and the access runs and privileged sessions acting as the agent end",
         "x-trstctl-permission": "certs:issue"
+      }
+    },
+    "/api/v1/broker/agents": {
+      "get": {
+        "operationId": "listBrokerAgents",
+        "parameters": [
+          {
+            "description": "The next_cursor of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAgentList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List which workload each agent ID belongs to, including IDs that wait for a person",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/broker/agents/{agent_id}": {
+      "put": {
+        "operationId": "registerBrokerAgent",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent ID.",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrokerAgentRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAgentResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Register an agent ID for one workload with its limits, or change its registration",
+        "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/broker/agents/{agent_id}/release": {
+      "post": {
+        "operationId": "releaseBrokerAgent",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent ID.",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrokerAgentReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAgentResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Release an agent ID: withdraw its certificates and keys and let another workload take it",
+        "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/broker/agents/{agent_id}/withdraw": {
+      "post": {
+        "operationId": "withdrawBrokerAgent",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent ID.",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrokerAgentWithdrawRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAgentWithdrawal"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Withdraw an agent at once: every certificate and key it holds, and no new identity until a person decides",
+        "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/broker/agents/{agent_id}/withdrawal": {
+      "get": {
+        "operationId": "previewBrokerAgentWithdrawal",
+        "parameters": [
+          {
+            "description": "The agent ID.",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A sign-in that the agent uses, to find the agents it asked identities for.",
+            "in": "query",
+            "name": "requester",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAgentWithdrawalPreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Review what withdrawing an agent ends, and which agents asked for identities as it",
+        "x-trstctl-permission": "certs:read"
       }
     },
     "/api/v1/ca/authorities": {
@@ -136487,6 +137210,74 @@
           }
         ],
         "summary": "Rotate public trust material for a workload attester trust source",
+        "x-trstctl-permission": "issuers:write"
+      }
+    },
+    "/api/v1/workloads/attester-trust-sources/{id}/test": {
+      "post": {
+        "operationId": "testWorkloadAttesterTrustSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkloadAttesterTrustSourceTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadAttesterTrustSourceTestResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read one proof against a trust source without issuing or recording anything",
         "x-trstctl-permission": "issuers:write"
       }
     },

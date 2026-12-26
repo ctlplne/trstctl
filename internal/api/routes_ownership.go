@@ -130,6 +130,7 @@ func (a *API) extractedRouteGroups() []route {
 	out = append(out, a.decoyFileRoutes()...)           // see decoy_files.go
 	out = append(out, a.kubernetesDecoyRoutes()...)     // see decoy_kubernetes.go
 	out = append(out, a.brokerRevokeRoutes()...)        // see broker_revoke.go
+	out = append(out, a.brokerAgentRoutes()...)         // see broker_agents.go
 	out = append(out, a.controlPlaneKeygenRoutes()...)  // see control_plane_keygen.go
 	out = append(out, a.acmeCAAPolicyRoutes()...)       // see acme_caa_policy.go (M0084)
 	out = append(out, a.tenantSetupRoutes()...)

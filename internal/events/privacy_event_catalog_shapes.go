@@ -307,7 +307,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"id":"","method":"","subject":"","selectors":[""],"claims":{"key":""},"verified_at":""}`,
 			catalogPrivacyShapeOptions{DynamicObject: []string{"/claims"}, Nullable: []string{"/claims"}}), true
 	case "auth.rejected":
-		return shape(`{"method":""}`), true
+		return shape(`{"method":"","issuer":"","subject":"","claim":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/issuer", "/subject", "/claim"}}), true
 	case "auth.session.issued":
 		return shape(`{"method":"","principal":"","scopes":1}`), true
 	case "breakglass.admin_login":

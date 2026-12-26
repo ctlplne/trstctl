@@ -1195,6 +1195,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		SecretsAuthTokenScopes:          append([]string(nil), cfg.Secrets.AuthTokenScopes...),
 		MachineAuthMethods:              withMachineCredentialReplayGuardLimit(machineAuthMethods, st, cfg.Secrets.MachineAuthSingleUseLimit),
 		MachineCredentialUseLimit:       cfg.Secrets.MachineAuthSingleUseLimit,
+		UnboundedMachineAuth:            config.UnboundedMachineAuth(cfg.Secrets.MachineAuth),
 		SecretScanWebhooks:              cfg.Secrets.ScanWebhooks,
 		SecretValidity:                  secretValidityChecker(cfg.Secrets.ValidityChecks),
 		SecretScanGitleaksBin:           cfg.Secrets.GitleaksBin,

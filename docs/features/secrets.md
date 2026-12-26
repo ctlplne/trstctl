@@ -3253,6 +3253,50 @@ secrets:
       scopes: ["secrets:read"]
 ```
 
+#### Name which workloads of an issuer may log in
+
+An issuer and an audience do not say which workload is calling. For `oidc` and `jwt`,
+limit the method with `bound_subjects`, `bound_claims` or both. The same limits hold for
+the token exchange at `/oauth2/token`.
+
+```yaml
+secrets:
+  machine_auth:
+    - name: oidc
+      tenant_id: 11111111-1111-1111-1111-111111111111
+      issuer: https://token.actions.githubusercontent.com
+      audience: trstctl
+      jwks_file: /etc/trstctl/github-jwks.json
+      scopes: ["secrets:read"]
+      bound_subjects: ["repo:your-org/your-repo:*"]
+      bound_claims:
+        ref: ["refs/heads/main", "refs/tags/v*"]
+```
+
+The token's subject claim must match one of `bound_subjects`. Every claim in
+`bound_claims` must match one of its values. `*` stands for any characters. A list claim
+matches when one of its entries does.
+
+A bound on `iss`, `aud` or a time claim limits nobody and does not count. A pattern of
+`*` alone admits everybody, also beside other patterns.
+
+For a shared issuer whose subject layout is known, a subject pattern with `*` must write
+out your own name up to its separator, or `bound_claims` must limit the method too:
+`repo:<owner>/` (GitHub Actions), `project_path:<group>/` (GitLab.com),
+`organization:<name>:` (HCP Terraform, Buildkite) and `org/<id>/` or `org:<id>:`
+(CircleCI). `repo:your-org*` would also admit `your-org-other`.
+
+An issuer that many customers share (GitHub Actions, GitLab.com, Google, Microsoft's
+common endpoints, HCP Terraform, Buildkite, CircleCI) without a bound is refused by
+`--check-config` and at the start. Another issuer without one starts with a warning, and
+the system page names it.
+
+`principal_prefix` may hold letters, digits, dots, underscores, colons and dashes.
+
+The audit record `auth.rejected` of a refused login or exchange names the method and,
+where the token's signature holds, its issuer, subject and the claim that did not match.
+It never holds the token. The caller learns only that it was refused.
+
 The `/secrets/access` console turns that backend framework into one complete,
 review-first journey:
 

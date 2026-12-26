@@ -2,7 +2,11 @@
 
 package crypto
 
-import "testing"
+import (
+	"encoding/hex"
+	"strings"
+	"testing"
+)
 
 // These fuzz the untrusted-input parsers added for SPIFFE/JWT-SVID and the OIDC/
 // SAT attesters (TEST-FUZZASSERT-001: fuzz every parser that touches untrusted input). The
@@ -45,7 +49,7 @@ func FuzzParseSPIFFEID(f *testing.F) {
 }
 
 func FuzzDecodeWorkloadSPIFFESegment(f *testing.F) {
-	for _, seed := range []string{"", "web", "trstctl-hex-613a62", "trstctl-hex-7472737463746c2d6865782d61", "trstctl-hex-2e", "a/b", "trstctl-hex-776562"} {
+	for _, seed := range []string{"", "web", "trstctl-hex-613a62", "trstctl-hex-7472737463746c2d6865782d61", "trstctl-hex-2e", "a/b", "trstctl-hex-776562", "esc.repo_3aorg", "esc.web"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, wire string) {
@@ -54,6 +58,10 @@ func FuzzDecodeWorkloadSPIFFESegment(f *testing.F) {
 			return
 		}
 		encoded, err := EncodeWorkloadSPIFFESegment(raw)
+		// The earlier written form is still read and never written.
+		if strings.HasPrefix(wire, "trstctl-hex-") {
+			encoded = "trstctl-hex-" + hex.EncodeToString([]byte(raw))
+		}
 		if err != nil || encoded != wire {
 			t.Fatal("accepted workload segment does not round-trip byte-for-byte")
 		}

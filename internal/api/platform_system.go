@@ -87,6 +87,9 @@ type SystemReadout struct {
 	// Replica is the control plane that answered, among the replicas of this
 	// deployment. It is absent until the background workers have started.
 	Replica *SystemReplica `json:"replica,omitempty"`
+	// UnboundedLogins are the tenant's login methods without subject or claim
+	// bounds.
+	UnboundedLogins []UnboundedLoginMethod `json:"unbounded_logins,omitempty"`
 }
 
 // SystemReplica says which replica answered and which one leads. Every replica
@@ -125,6 +128,15 @@ type DeploymentTriState struct {
 	VerifiedPercent int `json:"verified_percent"`
 }
 
+// UnboundedLoginMethod is a machine login method that accepts every subject of
+// its issuer.
+type UnboundedLoginMethod struct {
+	Method string `json:"method"`
+	Issuer string `json:"issuer"`
+	// TenantID is empty for a method that reaches every tenant.
+	TenantID string `json:"-"`
+}
+
 // getPlatformSystem returns the readout, or served=false shaped data when no
 // provider is wired — the same discipline as the bulkhead route: answer
 // truthfully rather than 404 on an assembly that does not carry it.
@@ -156,6 +168,13 @@ func (a *API) getPlatformSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	readout := a.systemReadout()
 	readout.IdempotencyResults = protection
+	all := readout.UnboundedLogins
+	readout.UnboundedLogins = nil
+	for _, method := range all {
+		if method.TenantID == "" || method.TenantID == tenantID {
+			readout.UnboundedLogins = append(readout.UnboundedLogins, method)
+		}
+	}
 	if readout.GoVersion == "" {
 		readout.GoVersion = runtime.Version()
 	}

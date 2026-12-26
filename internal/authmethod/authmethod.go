@@ -110,7 +110,7 @@ func (m *Manager) Login(ctx context.Context, method string, credential []byte) (
 	}
 	principal, scopes, err := meth.Authenticate(ctx, credential)
 	if err != nil {
-		if auditErr := auditsink.Emit(ctx, m.cfg.Audit, nil, "auth.rejected", m.cfg.TenantID, []byte(fmt.Sprintf(`{"method":%q}`, method))); auditErr != nil {
+		if auditErr := auditsink.Emit(ctx, m.cfg.Audit, nil, "auth.rejected", m.cfg.TenantID, RejectionRecord(method, err)); auditErr != nil {
 			return Session{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, auditErr)
 		}
 		return Session{}, fmt.Errorf("authmethod: %s authentication failed: %w", method, err)
@@ -143,6 +143,36 @@ func (m *Manager) Login(ctx context.Context, method string, credential []byte) (
 		return Session{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, auditErr)
 	}
 	return sess, nil
+}
+
+// RejectionRecord is the audit payload of a refused login or token exchange:
+// the method and, for a credential whose signature holds, its issuer, subject
+// and the claim that did not match. It never holds the credential.
+func RejectionRecord(method string, err error) []byte {
+	record := struct {
+		Method  string `json:"method"`
+		Issuer  string `json:"issuer,omitempty"`
+		Subject string `json:"subject,omitempty"`
+		Claim   string `json:"claim,omitempty"`
+	}{Method: method}
+	var rejected *RejectionError
+	if errors.As(err, &rejected) {
+		record.Issuer, record.Subject, record.Claim = clipped(rejected.Issuer), clipped(rejected.Subject), clipped(rejected.Claim)
+	}
+	out, marshalErr := json.Marshal(record)
+	if marshalErr != nil {
+		return []byte(`{"method":""}`)
+	}
+	return out
+}
+
+// clipped bounds a value that a token's issuer wrote.
+func clipped(value string) string {
+	const most = 512
+	if len(value) <= most {
+		return value
+	}
+	return strings.ToValidUTF8(value[:most], "")
 }
 
 const defaultTokenAudience = "machine-login"
@@ -382,7 +412,11 @@ type OIDCMethod struct {
 	ScopesClaim     string
 	RequiredClaims  map[string]string
 	PrincipalPrefix string
-	Now             func() time.Time
+	// BoundSubjects and BoundClaims limit which workloads of the issuer may log
+	// in (see bounds.go).
+	BoundSubjects []string
+	BoundClaims   map[string][]string
+	Now           func() time.Time
 	// Leeway tolerates small clock skew on the nbf/iat checks. Zero selects a
 	// conservative default (defaultLeeway); negative is treated as zero.
 	Leeway time.Duration
@@ -438,6 +472,8 @@ func (o OIDCMethod) Authenticate(ctx context.Context, credential []byte) (string
 		scopesClaim:     o.ScopesClaim,
 		requiredClaims:  o.RequiredClaims,
 		principalPrefix: o.PrincipalPrefix,
+		boundSubjects:   o.BoundSubjects,
+		boundClaims:     o.BoundClaims,
 		now:             o.Now,
 		leeway:          o.Leeway,
 		replay:          o.Replay,

@@ -730,6 +730,10 @@ type Deps struct {
 	// Kubernetes SAT, AWS IAM, GCP, Azure, OIDC, and JWT. Empty keeps those methods
 	// off while preserving the HMAC token method when SecretsAuthSecret is configured.
 	MachineAuthMethods func(tenantID string) []authmethod.Method
+	// UnboundedMachineAuth are the configured oidc and jwt methods that accept
+	// every subject of their issuer: warned about at start and shown on the
+	// system page.
+	UnboundedMachineAuth []config.MachineAuthMethod
 	// MachineCredentialUseLimit is each tenant's limit of live single-use
 	// records the token exchange keeps (M4-L2; 0 means the default). The
 	// login methods carry theirs from withMachineCredentialReplayGuardLimit.
@@ -898,21 +902,23 @@ type Server struct {
 	tenantServices      deferredTenantServices
 	store               *store.Store
 	log                 *events.Log
-	audit               *audit.Service
-	reportArchive       reportarchive.Archive
-	reportSweepMu       sync.Mutex
-	reportTenantOffset  int
-	reportRetention     time.Duration           // the opt-in report retention (A206); zero keeps reports
-	reportExpiry        *complianceReportExpiry // removes reports under the report retention (A206)
-	archiveHolds        *archiveLegalHoldDelivery
-	outbox              *orchestrator.Outbox
-	outboxWake          chan struct{}
-	outboxDrainers      atomic.Int64
-	outboxSubmitters    atomic.Int64
-	outboxChanges       atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
-	idemGC              *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
-	outboxGC            *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
-	obHandler           orchestrator.Handler
+	// unboundedLogins are the login methods without subject or claim bounds.
+	unboundedLogins    []api.UnboundedLoginMethod
+	audit              *audit.Service
+	reportArchive      reportarchive.Archive
+	reportSweepMu      sync.Mutex
+	reportTenantOffset int
+	reportRetention    time.Duration           // the opt-in report retention (A206); zero keeps reports
+	reportExpiry       *complianceReportExpiry // removes reports under the report retention (A206)
+	archiveHolds       *archiveLegalHoldDelivery
+	outbox             *orchestrator.Outbox
+	outboxWake         chan struct{}
+	outboxDrainers     atomic.Int64
+	outboxSubmitters   atomic.Int64
+	outboxChanges      atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
+	idemGC             *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
+	outboxGC           *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
+	obHandler          orchestrator.Handler
 
 	tenantPrivateEgressCeiling []string
 	allowTestCTLogLoopbackHTTP bool
@@ -1523,6 +1529,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		decoyLoginWatchInterval: d.DecoyLoginWatchInterval, deletedSecretRetention: d.DeletedSecretRetention, decoyWatchGapGrace: d.DecoyLoginWatchGapGrace, dynamicSecretAccessInterval: d.DynamicSecretAccessInterval, secretMoveClosureInterval: d.SecretMoveClosureInterval, scopedSyncReconcileInterval: d.ScopedSyncReconcileInterval,
 		secretRotationSchedulerOff: d.SecretRotationSchedulerOff, secretRotationSchedulerInterval: d.SecretRotationSchedulerInterval,
 	}
+	s.warnUnboundedLogins(d.UnboundedMachineAuth)
 	s.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
 	s.allowTestCTLogLoopbackHTTP = d.allowTestCTLogLoopbackHTTP
 	s.agentMetrics = newAgentChannelMetrics(s.registry)
@@ -2477,6 +2484,7 @@ func (s *Server) appendOperationalReadModels(d Deps, defaults *[]api.Option) {
 	// B-5: the console's system readout reuses the same probes as /readyz, so
 	// the two can never disagree about whether the spine can serve trustworthy
 	// projected state.
+	*defaults = append(*defaults, api.WithTrustSourceTester(testTrustSourceProof))
 	*defaults = append(*defaults, api.WithSystemReadout(func() api.SystemReadout {
 		return s.systemReadout(context.Background())
 	}))
@@ -3110,7 +3118,7 @@ func (s *Server) configureAttestedIssuanceSurface(d Deps, idem *orchestrator.Ide
 
 func (s *Server) configureAgentBrokerSurface(d Deps) error {
 	svc, err := newAgentBrokerService(agentBrokerDeps{
-		Config: d.AgentBroker, Store: d.Store, Log: d.Log, Orch: s.orch,
+		Config: d.AgentBroker, Store: d.Store, Log: d.Log, Orch: s.orch, RegulatedGovernance: d.RegulatedGovernance,
 		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
 		Audit: brokerAuditor(d.Log),
 		// Feature-neutral: forward the chain-bound issuance precondition the EE attach

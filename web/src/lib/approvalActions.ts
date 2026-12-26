@@ -103,12 +103,20 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   },
   change: {
     identity_profile: ["approvals.design.action.changeIdentityProfile", "approvals.design.consequence.changeIdentityProfile"],
+    broker_agent: ["approvals.design.action.changeAgent", "approvals.design.consequence.changeAgent"],
   },
   adopt: {
     ssh_krl_adoption: ["approvals.design.action.adopt", "approvals.design.consequence.adopt"],
   },
   release: {
     uncertain_delivery: ["approvals.design.action.release", "approvals.design.consequence.release"],
+    broker_agent: ["approvals.design.action.releaseAgent", "approvals.design.consequence.releaseAgent"],
+  },
+  register: {
+    broker_agent: ["approvals.design.action.registerAgent", "approvals.design.consequence.registerAgent"],
+  },
+  withdraw: {
+    broker_agent: ["approvals.design.action.withdrawAgent", "approvals.design.consequence.withdrawAgent"],
   },
   approve: {
     adcs_request: ["approvals.design.action.approve", "approvals.design.consequence.approve"],

@@ -2319,6 +2319,10 @@ type AgentBroker struct {
 	MaxTTL      string `json:"max_ttl,omitempty"`
 	// PolicyModule is an optional policy gate over brokered identities.
 	PolicyModule string `json:"policy_module,omitempty"`
+	// RequireRegistration issues identities only for agent IDs that a person
+	// registered. Unset means true under ca.governance_mode=regulated and false
+	// otherwise, where an ID belongs to the workload that uses it first.
+	RequireRegistration *bool `json:"require_registration,omitempty"`
 }
 
 // AgentDelegation configures chain-bound agent credential issuance.
@@ -3791,24 +3795,30 @@ type TenantSealKMSWrapper struct {
 
 // MachineAuthMethod configures one served workload-login method.
 type MachineAuthMethod struct {
-	Name                   string   `json:"name"`
-	TenantID               string   `json:"tenant_id,omitempty"`
-	TenantClaim            string   `json:"tenant_claim,omitempty"`
-	Issuer                 string   `json:"issuer,omitempty"`
-	Audience               string   `json:"audience,omitempty"`
-	JWKSFile               string   `json:"jwks_file,omitempty"`
-	JWKSJSON               string   `json:"jwks_json,omitempty"`
-	SubjectClaim           string   `json:"subject_claim,omitempty"`
-	PrincipalPrefix        string   `json:"principal_prefix,omitempty"`
-	Scopes                 []string `json:"scopes,omitempty"`
-	ScopesClaim            string   `json:"scopes_claim,omitempty"`
-	AllowedNamespaces      []string `json:"allowed_namespaces,omitempty"`
-	AllowedServiceAccounts []string `json:"allowed_service_accounts,omitempty"`
-	AllowedAccounts        []string `json:"allowed_accounts,omitempty"`
-	AllowedARNs            []string `json:"allowed_arns,omitempty"`
-	AllowedProjects        []string `json:"allowed_projects,omitempty"`
-	AllowedAzureTenants    []string `json:"allowed_azure_tenants,omitempty"`
-	STSEndpoint            string   `json:"sts_endpoint,omitempty"`
+	Name            string   `json:"name"`
+	TenantID        string   `json:"tenant_id,omitempty"`
+	TenantClaim     string   `json:"tenant_claim,omitempty"`
+	Issuer          string   `json:"issuer,omitempty"`
+	Audience        string   `json:"audience,omitempty"`
+	JWKSFile        string   `json:"jwks_file,omitempty"`
+	JWKSJSON        string   `json:"jwks_json,omitempty"`
+	SubjectClaim    string   `json:"subject_claim,omitempty"`
+	PrincipalPrefix string   `json:"principal_prefix,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	ScopesClaim     string   `json:"scopes_claim,omitempty"`
+	// BoundSubjects (oidc and jwt) are patterns of which the token's subject
+	// claim must match one; * stands for any characters. BoundClaims names
+	// claims that must each match one of their patterns. An issuer that many
+	// customers share needs one of the two.
+	BoundSubjects          []string            `json:"bound_subjects,omitempty"`
+	BoundClaims            map[string][]string `json:"bound_claims,omitempty"`
+	AllowedNamespaces      []string            `json:"allowed_namespaces,omitempty"`
+	AllowedServiceAccounts []string            `json:"allowed_service_accounts,omitempty"`
+	AllowedAccounts        []string            `json:"allowed_accounts,omitempty"`
+	AllowedARNs            []string            `json:"allowed_arns,omitempty"`
+	AllowedProjects        []string            `json:"allowed_projects,omitempty"`
+	AllowedAzureTenants    []string            `json:"allowed_azure_tenants,omitempty"`
+	STSEndpoint            string              `json:"sts_endpoint,omitempty"`
 	// ServerID is the exact trstctl relying-party value signed into AWS IAM
 	// GetCallerIdentity proofs through X-Trstctl-AWS-IAM-Server-ID.
 	ServerID string `json:"server_id,omitempty"`
@@ -7038,6 +7048,7 @@ func validateSecretsMachineAuth(methods []MachineAuthMethod) []error {
 				break
 			}
 		}
+		errs = append(errs, validateMachineAuthBounds(i, name, m)...)
 		hasScopes := false
 		seenScopes := map[string]bool{}
 		for j, rawScope := range m.Scopes {

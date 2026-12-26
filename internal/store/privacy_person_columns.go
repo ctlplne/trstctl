@@ -62,6 +62,7 @@ var privacyPersonNameColumns = []string{
 	"archive_legal_holds.placed_by",
 	"breakglass_authority_receipts.subject",
 	"breakglass_issue_receipts.subject",
+	"broker_agents.updated_by",
 	"ca_key_ceremonies.closed_by",
 	"ca_upstream_standing_approvals.granted_by",
 	"ca_upstream_standing_approvals.revoked_by",
@@ -165,6 +166,7 @@ var privacyFreeTextColumns = []string{
 	"agent_job_receipts.reason",
 	"agent_upgrade_campaigns.reason",
 	"archive_legal_holds.reason",
+	"broker_agents.reason",
 	"ca_authorities.revocation_reason",
 	"ca_key_ceremonies.close_reason",
 	"ca_rollover_drafts.not_drafted_reason",
@@ -224,6 +226,7 @@ var privacyFreeTextColumns = []string{
 var privacyReviewedColumns = map[string]string{ // #nosec G101 -- names of columns and the reason for each, no credential (CWE-798)
 	"adcs_template_posture.published_by":                      "directory security principals of a template, read from the directory at each scan, in an array",
 	"ca_signer_handle_claims.preparation_event_actor":         "the exact event actor that a CA ceremony recovery replays; the history rewrite changes it with the event",
+	"broker_agents.subject":                                   "the workload subject that the binding matches; changing it would change who may use the agent ID",
 	"certificates.key_generated_by":                           "the agent or component that generated the key; the certificate trigger admits a write of it only in event order",
 	"certificates.observed_by":                                "the agent or component that observed the certificate; the certificate trigger admits a write of it only in event order",
 	"deployment_kek_domain.last_transition_actor":             "has no tenant_id: it names the operator of the deployment, not a person of a tenant",

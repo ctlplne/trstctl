@@ -325,7 +325,7 @@ var TenantScopedTables = []string{
 	"provider_doc_records",
 	// A265: wave rows, then waves (which reference their import), then the
 	// import's rows, then imports.
-	"issuer_moves", "itsm_tickets", "switching_wave_rows", "switching_waves", "switching_import_rows", "switching_imports",
+	"broker_agents", "issuer_moves", "itsm_tickets", "switching_wave_rows", "switching_waves", "switching_import_rows", "switching_imports",
 	// N1: AD CS request decisions; no foreign keys.
 	"adcs_request_decisions",
 	// N1-L1: issuances an external CA holds for approval; no foreign keys.

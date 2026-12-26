@@ -646,6 +646,15 @@ an external CA answered to an order that it refused, made wait or filled with a 
 that breaks the rule, and the last connection check of each CA. Both are read models of the
 `external_ca.*` events, and both are empty after the upgrade.
 
+Migration 0683 creates the table `broker_agents`: which workload each agent ID belongs to,
+with the limits of a registration. It is a read model of the `broker.agent.*` events. It is
+empty after the upgrade: an ID that has certificates already gets its row at its next
+request, or when a person registers it.
+
+Migration 0684 adds `allowed_service_accounts` to `workload_attester_trust_sources`. It is
+empty for the trust sources that exist at the upgrade, which then accept every service
+account as before.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

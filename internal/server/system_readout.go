@@ -44,6 +44,7 @@ func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 		SignerMode:          s.signerMode(),
 		FIPSModuleActive:    crypto.FIPSEnabled(),
 		Dependencies:        []api.SystemDependency{},
+		UnboundedLogins:     s.unboundedLogins,
 	}
 	if !s.startedAt.IsZero() {
 		readout.UptimeSeconds = int64(time.Since(s.startedAt).Seconds())

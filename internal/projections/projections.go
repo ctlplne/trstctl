@@ -3715,6 +3715,9 @@ type WorkloadAttesterTrustSourceUpserted struct {
 	// AllowedNamespaces limits a k8s_sat source to these namespaces. Events
 	// without it keep the older any-namespace behavior (C0066).
 	AllowedNamespaces []string `json:"allowed_namespaces,omitempty"`
+	// AllowedServiceAccounts limits a k8s_sat source to these service
+	// accounts, each as namespace/name.
+	AllowedServiceAccounts []string `json:"allowed_service_accounts,omitempty"`
 	// MaxAgeSeconds bounds the age of an aws_iid or azure_imds document
 	// (M0037). Events without it keep the older no-age-limit behavior.
 	MaxAgeSeconds int `json:"max_age_seconds,omitempty"`
@@ -7131,6 +7134,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyIssuerMoveTx(ctx, tx, e); handled {
 		return err
 	}
+	if handled, err := p.applyBrokerAgentTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyManagedKeyTx(ctx, tx, e); handled {
 		return err
 	}
@@ -9586,7 +9592,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			RotationVersion: pl.RotationVersion, CreatedAt: e.Time, UpdatedAt: e.Time,
 			SelfAuthenticating: pl.SelfAuthenticating, AllowedOwners: pl.AllowedOwners,
 			AllowedOwnerIDs: pl.AllowedOwnerIDs, AllowedRepositoryIDs: pl.AllowedRepositoryIDs,
-			AllowedAccounts: pl.AllowedAccounts, AllowedNamespaces: pl.AllowedNamespaces,
+			AllowedAccounts: pl.AllowedAccounts, AllowedNamespaces: pl.AllowedNamespaces, AllowedServiceAccounts: pl.AllowedServiceAccounts,
 			MaxAgeSeconds: pl.MaxAgeSeconds,
 		}); err != nil {
 			return err

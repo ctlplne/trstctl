@@ -861,6 +861,8 @@ import type {
   WorkloadAttesterTrustSourceRevokeRequest,
   WorkloadAttesterTrustSourceRotated,
   WorkloadAttesterTrustSourceRotateRequest,
+  WorkloadAttesterTrustSourceTestRequest,
+  WorkloadAttesterTrustSourceTestResult,
   OIDCIssuer,
   WorkloadJWTKeys,
   WorkloadJWTKeyRotateRequest,
@@ -2027,6 +2029,8 @@ export type {
   WorkloadAttesterTrustSourceRevokeRequest,
   WorkloadAttesterTrustSourceRotated,
   WorkloadAttesterTrustSourceRotateRequest,
+  WorkloadAttesterTrustSourceTestRequest,
+  WorkloadAttesterTrustSourceTestResult,
 };
 // TransitionTo is the set of lifecycle targets the served contract accepts; the UI's
 // transition actions are typed against it so an invalid target fails the build.
@@ -3385,6 +3389,7 @@ export interface Api {
   nhiReviewResult: typeof accessReview.nhiReviewResult;
   workloadAttesterTrustSources(): Promise<WorkloadAttesterTrustSourceList>;
   createWorkloadAttesterTrustSource(input: WorkloadAttesterTrustSourceRequest): Promise<WorkloadAttesterTrustSource>;
+  testWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceTestRequest): Promise<WorkloadAttesterTrustSourceTestResult>;
   updateWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceRequest): Promise<WorkloadAttesterTrustSource>;
   rotateWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceRotateRequest): Promise<WorkloadAttesterTrustSourceRotated>;
   revokeWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceRevokeRequest): Promise<WorkloadAttesterTrustSourceRevoked>;
@@ -4869,6 +4874,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   nhiReviewResult: accessReview.nhiReviewResult,
   workloadAttesterTrustSources: () => req<WorkloadAttesterTrustSourceList>("/api/v1/workloads/attester-trust-sources"),
   createWorkloadAttesterTrustSource: (input) => mutate<WorkloadAttesterTrustSource>("POST", "/api/v1/workloads/attester-trust-sources", input),
+  testWorkloadAttesterTrustSource: (id, input) =>
+    postRead<WorkloadAttesterTrustSourceTestResult>(`/api/v1/workloads/attester-trust-sources/${encodeURIComponent(id)}/test`, input),
   updateWorkloadAttesterTrustSource: (id, input) =>
     mutate<WorkloadAttesterTrustSource>("PUT", `/api/v1/workloads/attester-trust-sources/${encodeURIComponent(id)}`, input),
   rotateWorkloadAttesterTrustSource: (id, input) =>

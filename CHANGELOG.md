@@ -192,6 +192,28 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A CAA record is read from the validation resolver that you configured, no longer from the
   system's, and a lookup that fails refuses the order. That resolver has to answer for the parent
   zones of your names too.
+- **An agent ID belongs to one workload.** The broker gave an identity under any `agent_id` to
+  every caller that could prove some workload. An ID now belongs to the workload that used it
+  first, or that you registered (`trstctl-cli broker agents register`). After the upgrade, run
+  `trstctl-cli broker agents list`: an ID whose earlier certificates name more than one workload
+  is `waiting`, issues nothing and publishes no key until you register it. A new ID may hold only
+  letters, digits, dots, dashes, underscores, colons and `@`. Under `ca.governance_mode:
+  regulated` only registered IDs are issued (`agent_broker.require_registration`). A policy of the
+  broker is asked once, after the proof is verified, and not a first time without
+  `attested_subject`.
+- **A shared issuer needs a bound.** An `oidc` or `jwt` login method for GitHub Actions,
+  GitLab.com, Google, a common Microsoft endpoint, HCP Terraform, Buildkite or CircleCI without
+  `bound_subjects` or `bound_claims` stops the start: it let every customer's jobs of that
+  platform log in. So does a subject pattern that does not write your own name out in full
+  (`repo:your-org*`). Add, for example, `bound_subjects: ["repo:your-org/your-repo:*"]`, and check
+  with `trstctl --check-config`. A `principal_prefix` may hold only letters, digits, `.`, `_`, `:`
+  and `-`.
+- **Some SPIFFE IDs are written differently.** A token exchange of a subject with a colon, `@` or
+  other punctuation gave an ID that SPIFFE libraries refuse. Such a subject now reads `esc.` with
+  `_` and two hexadecimal digits for each such character, for example
+  `spiffe://example.org/machine/oidc/esc.oidc_3amia_40corp.example`. Attested, ephemeral and
+  broker identities that held `trstctl-hex-...` use the same form. A receiver that compares such
+  an ID needs the new value; a plain name such as `ns/qa/sa/web` is unchanged.
 
 ### Certificates and renewals
 
@@ -898,6 +920,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   that `kind load docker-image` cannot load an image pinned by digest.
 - With `networkPolicy.enabled`, the pod that checks the settings before a chart upgrade has a
   network rule that lets nothing in or out.
+- Agents of the broker can be registered, changed, released and withdrawn (`trstctl-cli broker
+  agents`): the workload, the scopes, the longest lifetime and who may ask. One command withdraws
+  every certificate and key of an agent and names the agents that it asked identities for. The
+  preview of the broker answers what the request would.
+- `oidc` and `jwt` logins take `bound_subjects` and `bound_claims`, also for the token exchange. A
+  refused login or exchange records the issuer, the subject and the claim that did not match,
+  never the token. The system page names a login method without a bound.
+- A Kubernetes trust source can name the service accounts that it accepts. The console changes,
+  tests and switches off trust sources. A proof that is used twice is refused as a used proof; the
+  answer spoke of the Idempotency-Key.
 
 ### Notifications and ownership
 

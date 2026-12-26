@@ -522,8 +522,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// code-signing key list, disable and enable make 979, withdrawing an approval request 980, and getting a key's certificate from a CA 981. The CA behind SCEP and the certificates without a revocation address make 983, the list of open terminals 984. The host agents that serve SPIFFE workloads make 985, ending an agent's job 986, closing sites and the auditor's list 988, the list of declared discovery segments 989, and cancelling an upgrade campaign 990, and ending a halted migration run 991. The people an owner record names are asked and answer with four more, which make 995, and listing what a CA signed for keys held outside trstctl makes 996. Changing the profile of an identity makes 997.
 	// Reading what Home names first makes 998, previewing the bindings of many sites and closing a ticket 1000, changing a discovery source 1001, changing a privileged target 1002, and moving everything one CA issued 1009.
 	// Listing the ServiceNow and Jira tickets and closing one make 1011, trying a rotation's retirement again 1012, and checking an external CA 1013.
-	if len(out) != 1013 {
-		t.Fatalf("CLI commands = %d, want 1013", len(out))
+	// Listing, registering, releasing and withdrawing agents, with the withdrawal
+	// preview, make 1018, and testing a trust source 1019.
+	if len(out) != 1019 {
+		t.Fatalf("CLI commands = %d, want 1019", len(out))
 	}
 	return out
 }

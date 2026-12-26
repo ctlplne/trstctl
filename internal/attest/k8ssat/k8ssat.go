@@ -55,6 +55,9 @@ type Attestor struct {
 	Audience string
 	// AllowedNamespaces, if non-empty, restricts attestation to these namespaces.
 	AllowedNamespaces map[string]bool
+	// AllowedServiceAccounts, if non-empty, restricts attestation to these
+	// accounts, each as namespace/name.
+	AllowedServiceAccounts map[string]bool
 	// Now overrides the clock for expiry checks (tests).
 	Now func() time.Time
 }
@@ -111,6 +114,9 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 	if len(a.AllowedNamespaces) > 0 && !a.AllowedNamespaces[ns] {
 		return attest.Attestation{}, fmt.Errorf("k8s_sat: namespace %s is not allowed", ns)
 	}
+	if len(a.AllowedServiceAccounts) > 0 && !a.AllowedServiceAccounts[ns+"/"+sa] {
+		return attest.Attestation{}, fmt.Errorf("k8s_sat: service account %s/%s is not allowed", ns, sa)
+	}
 	return attest.Attestation{
 		Subject: "ns/" + ns + "/sa/" + sa,
 		Selectors: []string{
@@ -122,6 +128,7 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 			"namespace": ns,
 			"sa":        sa,
 			"pod":       c.K8s.Pod.Name,
+			"iss":       c.Iss,
 		},
 	}, nil
 }

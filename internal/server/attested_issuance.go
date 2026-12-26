@@ -384,6 +384,20 @@ func (m multiAttestor) Attest(ctx context.Context, payload []byte) (attest.Attes
 	return attest.Attestation{}, fmt.Errorf("%s: no trust source accepted proof: %s", m.method, strings.Join(failures, "; "))
 }
 
+// testTrustSourceProof reads one proof with the verifier that issuance would use.
+func testTrustSourceProof(ctx context.Context, tenantID string, source store.WorkloadAttesterTrustSource, proof []byte) (attest.Attestation, error) {
+	if source.RequiresImmutableGitHubPin() || source.RequiresAccountBinding() {
+		return attest.Attestation{}, errors.New("this trust source accepts no proof until it names whose it accepts")
+	}
+	attestor, err := attestorFromTrustSource(source)
+	if err != nil {
+		return attest.Attestation{}, err
+	}
+	att, err := attestor.Attest(ctx, proof)
+	att.Method = source.Method
+	return att, err
+}
+
 func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.Attestor, error) {
 	switch source.Method {
 	case "k8s_sat":
@@ -401,7 +415,7 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 			namespaces[ns] = true
 		}
 		return &k8ssat.Attestor{JWKS: jwks, Issuer: source.Issuer, Audience: source.Audience,
-			AllowedNamespaces: namespaces}, nil
+			AllowedNamespaces: namespaces, AllowedServiceAccounts: boolMap(source.AllowedServiceAccounts)}, nil
 	case "gcp_iit":
 		jwks, err := crypto.ParseJWKS(source.JWKS)
 		if err != nil {

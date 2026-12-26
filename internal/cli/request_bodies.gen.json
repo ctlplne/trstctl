@@ -2319,6 +2319,33 @@
    }
   ]
  },
+ "POST /api/v1/broker/agents/{agent_id}/release": {
+  "schema": "BrokerAgentReleaseRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "an RFC 5280 revocation reason such as affiliationChanged or keyCompromise"
+   }
+  ]
+ },
+ "POST /api/v1/broker/agents/{agent_id}/withdraw": {
+  "schema": "BrokerAgentWithdrawRequest",
+  "fields": [
+   {
+    "name": "also_agent_ids",
+    "type": "array of string",
+    "description": "other agents to withdraw in the same step, such as those the preview names"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "an RFC 5280 revocation reason such as keyCompromise or cessationOfOperation"
+   }
+  ]
+ },
  "POST /api/v1/ca/authorities/imported": {
   "schema": "CAImportExistingRequest",
   "fields": [
@@ -10931,6 +10958,11 @@
     "description": "Canonical positive decimal GitHub repository_id strings in this issuer's namespace"
    },
    {
+    "name": "allowed_service_accounts",
+    "type": "array of string",
+    "description": "Optional for k8s_sat: the service accounts this source serves, as namespace/name"
+   },
+   {
     "name": "audience",
     "type": "string"
    },
@@ -11019,6 +11051,17 @@
    {
     "name": "root_certs_pem",
     "type": "array of string"
+   }
+  ]
+ },
+ "POST /api/v1/workloads/attester-trust-sources/{id}/test": {
+  "schema": "WorkloadAttesterTrustSourceTestRequest",
+  "fields": [
+   {
+    "name": "payload_base64",
+    "type": "string (byte)",
+    "required": true,
+    "description": "the workload's proof; it is read and not kept"
    }
   ]
  },
@@ -11689,6 +11732,49 @@
     "name": "token_ref",
     "type": "string",
     "required": true
+   }
+  ]
+ },
+ "PUT /api/v1/broker/agents/{agent_id}": {
+  "schema": "BrokerAgentRegistrationRequest",
+  "fields": [
+   {
+    "name": "issuer",
+    "type": "string",
+    "description": "the issuer the proof must name; leave empty to accept any configured trust source of the method"
+   },
+   {
+    "name": "max_ttl_seconds",
+    "type": "integer",
+    "description": "the longest lifetime; 0 or absent is the broker's limit"
+   },
+   {
+    "name": "method",
+    "type": "string",
+    "required": true,
+    "description": "the attestation method the workload proves itself with"
+   },
+   {
+    "name": "principals",
+    "type": "array of string",
+    "description": "the sign-ins the agent itself uses"
+   },
+   {
+    "name": "requesters",
+    "type": "array of string",
+    "description": "who may ask; absent is anybody who may issue certificates"
+   },
+   {
+    "name": "scopes",
+    "type": "array of string",
+    "required": true,
+    "description": "the scopes the agent may ask for"
+   },
+   {
+    "name": "subject",
+    "type": "string",
+    "required": true,
+    "description": "the attested subject, or a pattern in which * stands for any characters"
    }
   ]
  },
@@ -12735,6 +12821,11 @@
     "name": "allowed_repository_ids",
     "type": "array of string",
     "description": "Canonical positive decimal GitHub repository_id strings in this issuer's namespace"
+   },
+   {
+    "name": "allowed_service_accounts",
+    "type": "array of string",
+    "description": "Optional for k8s_sat: the service accounts this source serves, as namespace/name"
    },
    {
     "name": "audience",

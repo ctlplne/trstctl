@@ -3314,6 +3314,28 @@ BreakglassRotationRequest = TypedDict(
     total=False,
 )
 
+BrokerAgent = TypedDict(
+    'BrokerAgent',
+    {
+        'agent_id': str,
+        'bound_source': str,
+        'issuer': str,
+        'max_ttl_seconds': int,
+        'method': str,
+        'principals': list[str],
+        'reason': str,
+        'registered': bool,
+        'requesters': list[str],
+        'scopes': list[str],
+        'state': str,
+        'subject': str,
+        'subject_pattern': bool,
+        'updated_at': str,
+        'updated_by': str,
+    },
+    total=False,
+)
+
 BrokerAgentIdentity = TypedDict(
     'BrokerAgentIdentity',
     {
@@ -3443,11 +3465,82 @@ BrokerAgentIdentityRevokeResult = TypedDict(
     total=False,
 )
 
+BrokerAgentList = TypedDict(
+    'BrokerAgentList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+BrokerAgentRegistrationRequest = TypedDict(
+    'BrokerAgentRegistrationRequest',
+    {
+        'issuer': str,
+        'max_ttl_seconds': int,
+        'method': str,
+        'principals': list[str],
+        'requesters': list[str],
+        'scopes': list[str],
+        'subject': str,
+    },
+    total=False,
+)
+
+BrokerAgentReleaseRequest = TypedDict(
+    'BrokerAgentReleaseRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+BrokerAgentResult = TypedDict(
+    'BrokerAgentResult',
+    {
+        'agent': dict[str, Any],
+        'revoked_certificates': int,
+    },
+    total=False,
+)
+
+BrokerAgentWithdrawRequest = TypedDict(
+    'BrokerAgentWithdrawRequest',
+    {
+        'also_agent_ids': list[str],
+        'reason': str,
+    },
+    total=False,
+)
+
+BrokerAgentWithdrawal = TypedDict(
+    'BrokerAgentWithdrawal',
+    {
+        'agents': list[dict[str, Any]],
+        'revoked_certificates': int,
+    },
+    total=False,
+)
+
+BrokerAgentWithdrawalPreview = TypedDict(
+    'BrokerAgentWithdrawalPreview',
+    {
+        'agent': dict[str, Any],
+        'guidance': str,
+        'live_certificates': int,
+        'requested_agent_ids': list[str],
+        'searched_requesters': list[str],
+    },
+    total=False,
+)
+
 BrokerIssuanceFacts = TypedDict(
     'BrokerIssuanceFacts',
     {
         'agent_id': str,
         'effective_ttl_seconds': int,
+        'issuer': str,
         'method': str,
         'owner_id': str,
         'requested_by': str,
@@ -8238,6 +8331,7 @@ EphemeralCredentialPreview = TypedDict(
         'approval_required': bool,
         'approval_ttl_seconds': int,
         'attestation_verification': str,
+        'attested_subject': str,
         'blockers': list[str],
         'capability': str,
         'data_handling': list[str],
@@ -10971,6 +11065,8 @@ MachineAuthMethod = TypedDict(
         'allowed_projects': list[str],
         'allowed_service_accounts': list[str],
         'audience': str,
+        'bound_claims': dict[str, Any],
+        'bound_subjects': list[str],
         'disabled': bool,
         'exchange_uses': int,
         'issuer': str,
@@ -19813,6 +19909,7 @@ SystemReadout = TypedDict(
         'replica': dict[str, Any],
         'signer_mode': str,
         'started_at': str,
+        'unbounded_logins': list[dict[str, Any]],
         'uptime_seconds': int,
         'version': str,
     },
@@ -20901,6 +20998,7 @@ WorkloadAttesterTrustSource = TypedDict(
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],
+        'allowed_service_accounts': list[str],
         'audience': str,
         'authority_pending': bool,
         'configured_enabled': bool,
@@ -20943,6 +21041,7 @@ WorkloadAttesterTrustSourceRequest = TypedDict(
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],
+        'allowed_service_accounts': list[str],
         'audience': str,
         'enabled': bool,
         'expected_nonce_base64': str,
@@ -20990,6 +21089,25 @@ WorkloadAttesterTrustSourceRotated = TypedDict(
     'WorkloadAttesterTrustSourceRotated',
     {
         'trust_source': dict[str, Any],
+    },
+    total=False,
+)
+
+WorkloadAttesterTrustSourceTestRequest = TypedDict(
+    'WorkloadAttesterTrustSourceTestRequest',
+    {
+        'payload_base64': str,
+    },
+    total=False,
+)
+
+WorkloadAttesterTrustSourceTestResult = TypedDict(
+    'WorkloadAttesterTrustSourceTestResult',
+    {
+        'accepted': bool,
+        'reason': str,
+        'selectors': list[str],
+        'subject': str,
     },
     total=False,
 )

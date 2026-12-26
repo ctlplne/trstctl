@@ -423,6 +423,11 @@ export function AdminSystem() {
                     issue={deliveryIssues > 0}
                   />
                 </dl>
+                {(systemReadout.unbounded_logins ?? []).map((login) => (
+                  <p key={`${login.method} ${login.issuer}`} className="text-sm text-status-warning">
+                    {t("admin.system.unboundedLogin", { method: login.method, issuer: login.issuer })}
+                  </p>
+                ))}
                 <p className="text-caption text-muted-foreground">{t("admin.system.deliveryScope")}</p>
               </>
             ) : null}

@@ -248,11 +248,16 @@ For example, a Kubernetes subject `ns/qa/sa/web` in tenant
 spiffe://example.org/_trstctl/v1/tenant/11111111-1111-4111-8111-111111111111/attested/method/k8s_sat/subject/ns/qa/sa/web
 ```
 
-Valid subject path segments stay readable. Punctuation outside the SPIFFE alphabet
-is encoded as `trstctl-hex-` followed by lowercase hexadecimal bytes: `a:b` becomes
-`trstctl-hex-613a62`. Literal segments already starting with `trstctl-hex-` are encoded
-too, preventing encoded-looking names from impersonating another subject. Empty,
-`.` and `..` segments are rejected rather than stripped or cleaned. Agent IDs and
+A subject segment of letters, digits, dots, dashes and underscores stays as it is. Any
+other segment starts with `esc.`, and each byte outside letters, digits, dots and dashes
+is written as `_` and two hexadecimal digits: `repo:org` becomes `esc.repo_3aorg` and
+`mia@corp.example` becomes `esc.mia_40corp.example` (`_3a` is a colon, `_40` an `@`).
+Names that already start with `esc.` or `trstctl-hex-` are encoded too, so that two
+subjects never share an ID. Earlier releases wrote such segments as `trstctl-hex-` and
+hexadecimal; retained certificates are still read. Token exchange uses the same rule for
+`spiffe://<trust domain>/machine/<method>/<principal>`, and a Kubernetes service account
+is `/ns/<namespace>/sa/<name>`. Empty, `.` and `..` segments of an attested subject are
+rejected rather than stripped or cleaned. Agent IDs and
 methods are whole segments, so a slash in one cannot escape into another field.
 
 Ordinary CSR profiles cannot mint the reserved `/_trstctl` namespace, even with a
@@ -1089,6 +1094,141 @@ each workload binds again on its next request. Token methods (`k8s_sat`, `gcp_ii
 OIDC) expire on their own and are not bound. The first presenter wins, so issue to a
 new workload before its instance document can be read by anything else.
 
+#### Turn the broker on
+
+```yaml
+agent_broker:
+  enabled: true
+  # The trust domain of the SPIFFE IDs it issues.
+  trust_domain: example.org
+  # The Rego text that decides each request. Without it nothing is issued.
+  policy_module: |
+    package trstctl.policy
+    ...
+  # Optional: lifetimes, and whether an ID must be registered before its first use.
+  default_ttl: 10m
+  max_ttl: 1h
+  require_registration: true
+```
+
+`require_registration` is off unless you set it, and on under
+`ca.governance_mode: regulated`.
+
+#### Who an agent ID belongs to
+
+An agent ID belongs to one workload: the attestation method and subject that proved
+itself for it, plus the issuer where the proof names one. The first workload that is
+issued an identity under a new ID holds it. Every other workload is refused before
+anything is signed, also after the certificates of the first one have expired, after a
+restart and after a restore. A spelling that differs only in letter case is refused. A
+new ID has at most 128 letters, digits, dots, dashes, underscores, colons or `@` signs
+and starts with a letter or digit.
+
+Register an agent before its first use to set who it is and what it may ask for:
+
+```bash
+cat > researcher.json <<'JSON'
+{"method": "k8s_sat", "subject": "ns/research/sa/researcher",
+ "scopes": ["tool:search.read"], "max_ttl_seconds": 600,
+ "requesters": ["deploy-pipeline"], "principals": ["agent-researcher"]}
+JSON
+trstctl-cli broker agents register researcher -f researcher.json
+```
+
+`subject` is exact, or a pattern in which `*` stands for any characters. `scopes`,
+`max_ttl_seconds` and `requesters` hold for every request, on top of the policy.
+`principals` names the sign-ins that the agent itself uses. Registering, changing and
+releasing need `access:write`, which a token that only issues does not have, and a second
+person where the deployment requires one (`ca.policy.require_approval`). Changing,
+releasing and withdrawing revoke certificates, so they also need `certs:revoke`. Approvals work with
+single-operator mode as for other approvals. A change revokes the certificates of the
+workload that no longer holds the ID. `trstctl-cli broker agents release <id>` revokes all
+certificates of the ID and lets another workload take it.
+
+```bash
+trstctl-cli broker agents list
+trstctl-cli broker agents preview-withdrawal researcher
+trstctl-cli broker agents withdraw researcher -f withdraw.json
+```
+
+`withdraw` (`access:write` and `certs:revoke`) ends every certificate and published key of the agent at
+once, and nothing new is issued for the ID until a person registers or releases it. The
+preview names the agents that the agent's sign-ins asked identities for. Send their IDs as
+`also_agent_ids` to withdraw them in the same step:
+`{"reason": "keyCompromise", "also_agent_ids": ["helper"]}`. trstctl finds those only
+through the sign-ins in `principals`, the agent ID itself and `--requester`.
+
+**Installations from before this binding.** An ID that already has certificates belongs
+to the workload they name, and that is recorded at its next request. Those certificates
+name no issuer: the next identity issued for the ID records the issuer its proof names,
+and the ID holds it from then on. If two clusters that you trust have the same service
+account, register the ID with its `issuer` instead of relying on who asks first. Where the earlier
+certificates name more than one workload, or none, `trstctl-cli broker agents list` shows
+the ID as `waiting`: it issues nothing and publishes no key until you register it.
+
+#### The broker's policy
+
+The policy is Rego in the package `trstctl.policy`. The rule `allow` decides, and the
+rule `reason` is the text of a refusal. The broker asks it once per request, after the
+proof is verified and before anything is signed, with this input:
+
+```json
+{
+  "action": "issue",
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "subject": "researcher",
+  "actor": "deploy-pipeline",
+  "attrs": {
+    "agent_id": "researcher",
+    "scopes": ["tool:search.read"],
+    "attestation_method": "k8s_sat",
+    "attestation_checked": true,
+    "attested_subject": "ns/research/sa/researcher",
+    "attested_selectors": ["k8s:namespace:research", "k8s:pod:researcher-7d9", "k8s:sa:researcher"],
+    "requester": "deploy-pipeline"
+  }
+}
+```
+
+`subject` and `agent_id` are what the caller asks to be. `attested_subject` and
+`attested_selectors` are what the proof shows. `actor` and `requester` are the signed-in
+caller.
+
+The service account must have the agent's name:
+
+```rego
+package trstctl.policy
+
+default allow := false
+
+default reason := "the service account does not have the agent's name"
+
+allow if {
+	input.action == "issue"
+	input.attrs.attested_subject == sprintf("ns/agents/sa/%s", [input.attrs.agent_id])
+}
+```
+
+Only the deploy pipeline may ask, only for workloads of one namespace, and only for
+read scopes:
+
+```rego
+package trstctl.policy
+
+default allow := false
+
+default reason := "not a read-only request of the deploy pipeline for the research namespace"
+
+allow if {
+	input.action == "issue"
+	input.attrs.requester == "deploy-pipeline"
+	"k8s:namespace:research" in input.attrs.attested_selectors
+	every scope in input.attrs.scopes {
+		endswith(scope, ".read")
+	}
+}
+```
+
 #### Broker review and safety boundaries
 
 `POST /api/v1/broker/agent-identities/preview` and
@@ -1096,11 +1236,14 @@ new workload before its instance document can be read by anything else.
 request before issuance. Both require `certs:issue`; the read-only preview does
 not send or reserve an `Idempotency-Key`. It returns the agent, scopes, trust
 domain, enabled methods, effective lifetime, safe input digests, and recovery
-steps. It never calls policy, the proof verifier, the licensed task gate, or the
-signer, and does not append events or write mutation state.
+steps. It answers what the request would answer: it checks the binding and
+registration of the agent ID, reads the proof (returning the `attested_subject`) and
+asks the policy. It records no decision, appends no event, takes no agent ID and never
+calls the signer or the licensed task gate. A TPM quote is not read, because reading it
+uses up its challenge.
 
-**Ready means configured, not authorized.** Issuance still verifies fresh proof,
-checks current tenant trust and scope policy, and refuses invalid, expired or
+**Ready means the same request would be accepted now.** Issuance checks everything
+again and refuses invalid, expired or
 not-yet-valid proof and revoked trust. JWT proof uses the same required expiry
 and optional start/issued-at checks described above. A supplied
 `task_envelope_base64` requires the licensed task gate;
@@ -1223,7 +1366,8 @@ GET /agent-keys/<tenant_id>/<agent_id>/jwks.json
 Register the agent at your authorization server as a client that authenticates
 with `private_key_jwt` against that URL. Each key's `kid` is the hex SHA-256 of
 its SubjectPublicKeyInfo; a revoked or expired certificate's key leaves the set at
-once, and an unknown agent gets the same empty set. See
+once, and an unknown agent gets the same empty set. The set holds keys of the workload
+that the agent ID belongs to and of no other. See
 [MCP authorization with a trstctl agent identity](../guides/mcp-authorization.md).
 
 ## Use it
@@ -1311,6 +1455,10 @@ A `k8s_sat` trust source can also name the namespaces it serves in
 `allowed_namespaces` (Kubernetes namespace names, at most 256). A service-account
 token from any other namespace is refused. Leave it empty to accept any namespace of
 the cluster the issuer and audience name.
+
+`allowed_service_accounts` names the accounts it serves as `namespace/name`, as the
+Kubernetes login does. Leave it empty to accept every service account of the allowed
+namespaces.
 
 ### Document age
 

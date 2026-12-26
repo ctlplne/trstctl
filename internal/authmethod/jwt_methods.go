@@ -33,10 +33,14 @@ type JWTMethod struct {
 	ScopesClaim     string
 	RequiredClaims  map[string]string
 	PrincipalPrefix string
-	Now             func() time.Time
-	Leeway          time.Duration
-	Replay          *JTICache
-	Guard           ReplayGuard
+	// BoundSubjects and BoundClaims limit which workloads of the issuer may log
+	// in (see bounds.go).
+	BoundSubjects []string
+	BoundClaims   map[string][]string
+	Now           func() time.Time
+	Leeway        time.Duration
+	Replay        *JTICache
+	Guard         ReplayGuard
 	// ExchangeUses is how many token exchanges one subject token may make
 	// before it expires (M4-L4); zero or one means once. Machine login reads
 	// AllowTokenReuse instead.
@@ -74,6 +78,8 @@ func (j JWTMethod) Authenticate(ctx context.Context, credential []byte) (string,
 		scopesClaim:     j.ScopesClaim,
 		requiredClaims:  j.RequiredClaims,
 		principalPrefix: j.PrincipalPrefix,
+		boundSubjects:   j.BoundSubjects,
+		boundClaims:     j.BoundClaims,
 		now:             j.Now,
 		leeway:          j.Leeway,
 		replay:          j.Replay,
@@ -153,23 +159,23 @@ func (k KubernetesSATMethod) Authenticate(ctx context.Context, credential []byte
 		} `json:"kubernetes.io"`
 	}
 	if err := json.Unmarshal(v.raw, &c); err != nil {
-		return "", nil, fmt.Errorf("kubernetes: parse claims: %w", err)
+		return "", nil, v.rejected("kubernetes.io", fmt.Errorf("kubernetes: parse claims: %w", err))
 	}
 	ns := c.K8s.Namespace
 	sa := c.K8s.ServiceAccount.Name
 	if ns == "" || sa == "" {
-		return "", nil, fmt.Errorf("kubernetes: token missing namespace/serviceaccount")
+		return "", nil, v.rejected("kubernetes.io", fmt.Errorf("kubernetes: token missing namespace/serviceaccount"))
 	}
 	if len(k.AllowedNamespaces) > 0 && !k.AllowedNamespaces[ns] {
-		return "", nil, fmt.Errorf("kubernetes: namespace %s is not allowed", ns)
+		return "", nil, v.rejected("kubernetes.io/namespace", fmt.Errorf("kubernetes: namespace %s is not allowed", ns))
 	}
 	saKey := ns + "/" + sa
 	if len(k.AllowedServiceAccounts) > 0 && !k.AllowedServiceAccounts[saKey] {
-		return "", nil, fmt.Errorf("kubernetes: serviceaccount %s is not allowed", saKey)
+		return "", nil, v.rejected("kubernetes.io/serviceaccount", fmt.Errorf("kubernetes: serviceaccount %s is not allowed", saKey))
 	}
 	wantSub := "system:serviceaccount:" + ns + ":" + sa
 	if v.principal != wantSub {
-		return "", nil, fmt.Errorf("kubernetes: subject does not match namespace/serviceaccount")
+		return "", nil, v.rejected("sub", fmt.Errorf("kubernetes: subject does not match namespace/serviceaccount"))
 	}
 	if err := useOnce(ctx, k.Guard, k.Name(), v); err != nil {
 		return "", nil, err
@@ -236,14 +242,14 @@ func (g GCPMethod) Authenticate(ctx context.Context, credential []byte) (string,
 		} `json:"google"`
 	}
 	if err := json.Unmarshal(v.raw, &c); err != nil {
-		return "", nil, fmt.Errorf("gcp: parse claims: %w", err)
+		return "", nil, v.rejected("google", fmt.Errorf("gcp: parse claims: %w", err))
 	}
 	ce := c.Google.ComputeEngine
 	if ce.InstanceID == "" || ce.ProjectID == "" {
-		return "", nil, fmt.Errorf("gcp: token missing compute_engine instance/project")
+		return "", nil, v.rejected("google", fmt.Errorf("gcp: token missing compute_engine instance/project"))
 	}
 	if !g.AllowedProjects[ce.ProjectID] {
-		return "", nil, fmt.Errorf("gcp: project %s is not allowed", ce.ProjectID)
+		return "", nil, v.rejected("google.compute_engine.project_id", fmt.Errorf("gcp: project %s is not allowed", ce.ProjectID))
 	}
 	if err := useOnce(ctx, g.Guard, g.Name(), v); err != nil {
 		return "", nil, err
@@ -307,15 +313,15 @@ func (a AzureMethod) Authenticate(ctx context.Context, credential []byte) (strin
 	defer v.destroy()
 	tid, ok, err := v.claims.string("tid")
 	if err != nil {
-		return "", nil, fmt.Errorf("azure: parse tid claim: %w", err)
+		return "", nil, v.rejected("tid", fmt.Errorf("azure: parse tid claim: %w", err))
 	}
 	if len(a.AllowedAzureTenants) > 0 {
 		if !ok || !a.AllowedAzureTenants[tid] {
-			return "", nil, fmt.Errorf("azure: tenant is not allowed")
+			return "", nil, v.rejected("tid", fmt.Errorf("azure: tenant is not allowed"))
 		}
 	}
 	if issuerTenant != "" && (!ok || !strings.EqualFold(tid, issuerTenant)) {
-		return "", nil, errors.New("azure: signed tid does not match issuer tenant")
+		return "", nil, v.rejected("tid", errors.New("azure: signed tid does not match issuer tenant"))
 	}
 	if err := useOnce(ctx, a.Guard, a.Name(), v); err != nil {
 		return "", nil, err
@@ -335,6 +341,8 @@ type jwtMethodOptions struct {
 	scopesClaim     string
 	requiredClaims  map[string]string
 	principalPrefix string
+	boundSubjects   []string
+	boundClaims     map[string][]string
 	now             func() time.Time
 	leeway          time.Duration
 	replay          *JTICache
@@ -347,6 +355,13 @@ type verifiedJWT struct {
 	scopes    []string
 	useKey    string
 	exp       time.Time
+	// issuer and subject are the token's own, for the record of a refusal.
+	issuer, subject string
+}
+
+// rejected names the token in a refusal that a method makes after verifying it.
+func (v verifiedJWT) rejected(claim string, err error) error {
+	return &RejectionError{Issuer: v.issuer, Subject: v.subject, Claim: claim, Err: err}
 }
 
 func (v *verifiedJWT) destroy() {
@@ -396,11 +411,17 @@ func authenticateJWT(ctx context.Context, credential []byte, opts jwtMethodOptio
 	if err := json.Unmarshal(raw, &reg); err != nil {
 		return verifiedJWT{}, fmt.Errorf("%s: parse claims: %w", methodName, err)
 	}
+	// Every refusal from here on is of a token whose signature holds, so it
+	// names the token's issuer and subject for the record.
+	subject := reg.Sub
+	refuse := func(claim string, err error) (verifiedJWT, error) {
+		return verifiedJWT{}, &RejectionError{Issuer: reg.Iss, Subject: subject, Claim: claim, Err: err}
+	}
 	if opts.issuer != "" && reg.Iss != opts.issuer {
-		return verifiedJWT{}, fmt.Errorf("%s: unexpected issuer", methodName)
+		return refuse("iss", fmt.Errorf("%s: unexpected issuer", methodName))
 	}
 	if opts.audience != "" && !reg.Aud.contains(opts.audience) {
-		return verifiedJWT{}, fmt.Errorf("%s: unexpected audience", methodName)
+		return refuse("aud", fmt.Errorf("%s: unexpected audience", methodName))
 	}
 	now := time.Now
 	if opts.now != nil {
@@ -412,23 +433,23 @@ func authenticateJWT(ctx context.Context, credential []byte, opts jwtMethodOptio
 	}
 	nowT := now()
 	if reg.Exp == 0 {
-		return verifiedJWT{}, fmt.Errorf("%s: token has no exp claim", methodName)
+		return refuse("exp", fmt.Errorf("%s: token has no exp claim", methodName))
 	}
 	if !nowT.Before(time.Unix(reg.Exp, 0)) {
-		return verifiedJWT{}, fmt.Errorf("%s: token expired", methodName)
+		return refuse("exp", fmt.Errorf("%s: token expired", methodName))
 	}
 	if reg.Nbf != 0 && nowT.Add(leeway).Before(time.Unix(reg.Nbf, 0)) {
-		return verifiedJWT{}, fmt.Errorf("%s: token not yet valid (nbf)", methodName)
+		return refuse("nbf", fmt.Errorf("%s: token not yet valid (nbf)", methodName))
 	}
 	if reg.Iat != 0 && nowT.Add(leeway).Before(time.Unix(reg.Iat, 0)) {
-		return verifiedJWT{}, fmt.Errorf("%s: token issued in the future (iat)", methodName)
+		return refuse("iat", fmt.Errorf("%s: token issued in the future (iat)", methodName))
 	}
 	if opts.replay != nil {
 		if reg.JTI == "" {
-			return verifiedJWT{}, fmt.Errorf("%s: token has no jti (replay defense requires one)", methodName)
+			return refuse("jti", fmt.Errorf("%s: token has no jti (replay defense requires one)", methodName))
 		}
 		if !opts.replay.Add(reg.JTI, time.Unix(reg.Exp, 0), nowT) {
-			return verifiedJWT{}, fmt.Errorf("%s: token replayed (jti already seen)", methodName)
+			return refuse("jti", fmt.Errorf("%s: token replayed (jti already seen)", methodName))
 		}
 	}
 
@@ -438,19 +459,19 @@ func authenticateJWT(ctx context.Context, credential []byte, opts jwtMethodOptio
 	for claim, want := range opts.requiredClaims {
 		got, ok, err := claims.string(claim)
 		if err != nil {
-			return verifiedJWT{}, fmt.Errorf("%s: parse %s claim: %w", methodName, claim, err)
+			return refuse(claim, fmt.Errorf("%s: parse %s claim: %w", methodName, claim, err))
 		}
 		if !ok || got != want {
-			return verifiedJWT{}, fmt.Errorf("%s: required claim %s mismatch", methodName, claim)
+			return refuse(claim, fmt.Errorf("%s: required claim %s mismatch", methodName, claim))
 		}
 	}
 	if opts.tenantClaim != "" {
 		got, ok, err := claims.string(opts.tenantClaim)
 		if err != nil {
-			return verifiedJWT{}, fmt.Errorf("%s: parse tenant claim: %w", methodName, err)
+			return refuse(opts.tenantClaim, fmt.Errorf("%s: parse tenant claim: %w", methodName, err))
 		}
 		if !ok || opts.tenantID == "" || got != opts.tenantID {
-			return verifiedJWT{}, fmt.Errorf("%s: tenant claim mismatch", methodName)
+			return refuse(opts.tenantClaim, fmt.Errorf("%s: tenant claim mismatch", methodName))
 		}
 	}
 	subjectClaim := firstNonEmpty(opts.subjectClaim, "sub")
@@ -459,14 +480,20 @@ func authenticateJWT(ctx context.Context, credential []byte, opts jwtMethodOptio
 		var ok bool
 		principal, ok, err = claims.string(subjectClaim)
 		if err != nil {
-			return verifiedJWT{}, fmt.Errorf("%s: parse subject claim: %w", methodName, err)
+			return refuse(subjectClaim, fmt.Errorf("%s: parse subject claim: %w", methodName, err))
 		}
 		if !ok {
 			principal = ""
 		}
 	}
+	if principal != "" {
+		subject = principal
+	}
 	if principal == "" {
-		return verifiedJWT{}, fmt.Errorf("%s: token has no subject", methodName)
+		return refuse(subjectClaim, fmt.Errorf("%s: token has no subject", methodName))
+	}
+	if claim := unmetBound(opts.boundSubjects, opts.boundClaims, principal, claims); claim != "" {
+		return refuse(claim, fmt.Errorf("%s: %w: claim %s", methodName, errOutOfBounds, claim))
 	}
 	if opts.principalPrefix != "" {
 		principal = opts.principalPrefix + principal
@@ -479,10 +506,10 @@ func authenticateJWT(ctx context.Context, credential []byte, opts jwtMethodOptio
 	if opts.scopesClaim != "" {
 		fromToken, ok, claimErr := claims.strings(opts.scopesClaim)
 		if claimErr != nil {
-			return verifiedJWT{}, fmt.Errorf("%s: parse scopes claim: %w", methodName, claimErr)
+			return refuse(opts.scopesClaim, fmt.Errorf("%s: parse scopes claim: %w", methodName, claimErr))
 		}
 		if !ok || len(fromToken) == 0 {
-			return verifiedJWT{}, fmt.Errorf("%s: token has no non-empty %s scopes claim", methodName, opts.scopesClaim)
+			return refuse(opts.scopesClaim, fmt.Errorf("%s: token has no non-empty %s scopes claim", methodName, opts.scopesClaim))
 		}
 		scopes = fromToken
 	}
@@ -493,7 +520,8 @@ func authenticateJWT(ctx context.Context, credential []byte, opts jwtMethodOptio
 		useKey = "jti:" + crypto.SHA256Hex([]byte(reg.Iss+"\x00"+reg.JTI))
 	}
 	retainRaw = true
-	return verifiedJWT{raw: raw, claims: claims, principal: principal, scopes: scopes, useKey: useKey, exp: time.Unix(reg.Exp, 0)}, nil
+	return verifiedJWT{raw: raw, claims: claims, principal: principal, scopes: scopes, useKey: useKey, exp: time.Unix(reg.Exp, 0),
+		issuer: reg.Iss, subject: subject}, nil
 }
 
 // ReplayRecordMargin is added to a credential's own expiry before it is handed
@@ -546,7 +574,7 @@ func useOnce(ctx context.Context, guard ReplayGuard, method string, v verifiedJW
 		return fmt.Errorf("%s: record single use: %w", method, err)
 	}
 	if !first {
-		return fmt.Errorf("%s: %w", method, ErrCredentialReplayed)
+		return v.rejected("jti", fmt.Errorf("%s: %w", method, ErrCredentialReplayed))
 	}
 	return nil
 }

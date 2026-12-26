@@ -194,6 +194,8 @@ func (cm configuredMachineAuthMethod) methodForTenant(tenantID string) authmetho
 			Scopes:          append([]string(nil), c.Scopes...),
 			ScopesClaim:     c.ScopesClaim,
 			PrincipalPrefix: machinePrincipalPrefix(c),
+			BoundSubjects:   c.BoundSubjects,
+			BoundClaims:     c.BoundClaims,
 			ExchangeUses:    c.ExchangeUses,
 		}
 	case "jwt":
@@ -207,6 +209,8 @@ func (cm configuredMachineAuthMethod) methodForTenant(tenantID string) authmetho
 			Scopes:          append([]string(nil), c.Scopes...),
 			ScopesClaim:     c.ScopesClaim,
 			PrincipalPrefix: machinePrincipalPrefix(c),
+			BoundSubjects:   c.BoundSubjects,
+			BoundClaims:     c.BoundClaims,
 			ExchangeUses:    c.ExchangeUses,
 		}
 	default:

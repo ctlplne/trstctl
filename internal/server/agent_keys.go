@@ -41,7 +41,7 @@ func (s *Server) agentKeySet(w http.ResponseWriter, r *http.Request) {
 	tenantID, agentID := r.PathValue("tenant"), r.PathValue("agent")
 	set := crypto.JWKS{Keys: []crypto.JWK{}}
 	if _, err := uuid.Parse(tenantID); err == nil && s.store != nil && validAgentKeySetID(agentID) {
-		keys, err := s.store.ListValidBrokerAgentKeys(r.Context(), tenantID, agentID, time.Now().UTC())
+		keys, err := s.store.ListValidBrokerAgentKeys(r.Context(), tenantID, agentID, brokerOwnerID(tenantID, agentID), time.Now().UTC())
 		if err != nil {
 			http.Error(w, "agent keys are unavailable", http.StatusServiceUnavailable)
 			return

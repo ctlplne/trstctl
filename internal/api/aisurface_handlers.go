@@ -1035,6 +1035,10 @@ func mcpExclusion(rt route) string {
 		return rt.consoleOnly
 	case rt.approval:
 		return "approval decision: an agent never approves or denies a dual-control request"
+	case rt.opID == "registerBrokerAgent" || rt.opID == "releaseBrokerAgent" || rt.opID == "withdrawBrokerAgent":
+		return "decides which workload may have an agent's identity: a person registers, releases and withdraws agents, never an assistant"
+	case rt.opID == "testWorkloadAttesterTrustSource":
+		return "takes a workload's proof, which is a credential: a person tests a trust source"
 	case rt.mutation && rt.perm == authz.CertsIssue:
 		return "privileged certificate mutation outside the lifecycle gate: MCP certificate writes use issue_certificate and rotate_certificate"
 	case rt.perm == authz.SecretsSessionSelf:

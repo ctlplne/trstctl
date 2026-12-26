@@ -405,6 +405,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/broker_issuance/owner_id", opaque),
 		privacyRule("/broker_issuance/scopes/*", token),
 		privacyRule("/broker_issuance/task_envelope_digest", opaque),
+		privacyRule("/broker_issuance/issuer", opaque),
 		privacyRule("/broker_issuance/requested_ttl_seconds", opaque),
 		privacyRule("/broker_issuance/effective_ttl_seconds", opaque), privacyRule("/broker_issuance/requested_by", exact),
 	)
@@ -1499,6 +1500,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addSwitchingWavePrivacyPolicies(policies)
 	addIssuerMovePrivacyPolicies(policies)
 	addITSMTicketPrivacyPolicies(policies)
+	addBrokerAgentPrivacyPolicies(policies)
 	policies[privacyEventPolicyKey{EventApplicationCatalogReviewed, 1}] = applicationCatalogPolicy()
 	policies[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyRules(
 		privacyRule("/identity_id", events.PrivacyFieldOpaqueExact), privacyRule("/review_id", events.PrivacyFieldOpaqueExact),
@@ -2231,6 +2233,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addSwitchingWavePrivacyShapes(shapes)
 	addIssuerMovePrivacyShapes(shapes)
 	addITSMTicketPrivacyShapes(shapes)
+	addBrokerAgentPrivacyShapes(shapes)
 	shapes[privacyEventPolicyKey{EventApplicationCatalogReviewed, 1}] = privacyPayloadShape[ApplicationCatalogReviewed]()
 	shapes[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyPayloadShape[store.ApplicationRecheck]()
 	shapes[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyPayloadShape[ApplicationBackendsReviewed]()
@@ -2631,6 +2634,7 @@ func projectorRejectPrivacyRules() map[string][]events.PrivacyFieldRule {
 			privacyRule("/allowed_repository_ids/*", opaque),
 			privacyRule("/allowed_accounts/*", opaque),
 			privacyRule("/allowed_namespaces/*", opaque),
+			privacyRule("/allowed_service_accounts/*", opaque),
 		},
 		EventWorkloadAttesterTrustSourceRotated: {
 			privacyRule("/jwks", opaque),

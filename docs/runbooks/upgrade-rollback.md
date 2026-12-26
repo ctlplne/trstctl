@@ -35,6 +35,10 @@ helm get values trstctl -n trstctl -o yaml > trstctl-values.before.yaml
 Read this list before you upgrade an installation of 0.7.5 or earlier. Try your scripts and
 pipelines on a test installation first.
 
+- **An agent ID belongs to one workload, and a shared issuer needs a bound.** See the
+  "Before you upgrade" list in the changelog: register the agent IDs that wait, add
+  `bound_subjects` or `bound_claims` to shared issuers, and update receivers that compare a
+  SPIFFE ID with punctuation in it.
 - **Requests with an unknown field are refused** (`400`, with the field's name). They were
   accepted, and the field had no effect.
 - **Secret rotation schedules run by themselves.** They used to wait for a call to `run-due`,

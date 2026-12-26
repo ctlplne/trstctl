@@ -195,6 +195,7 @@ type API struct {
 	slackApp                SlackAppService
 	managedCALeafRecovery   ManagedCALeafRecoveryService
 	broker                  BrokerService
+	trustSourceTester       TrustSourceTester
 	ephemeral               EphemeralIssuerService
 	// commandMAC produces server-keyed, domain-separated review evidence for
 	// core workflows that do not depend on the optional native secret store.
@@ -422,6 +423,7 @@ type config struct {
 	slackApp                   SlackAppService
 	managedCALeafRecovery      ManagedCALeafRecoveryService
 	broker                     BrokerService
+	trustSourceTester          TrustSourceTester
 	ephemeral                  EphemeralIssuerService
 	commandMAC                 func(domain, material []byte) ([]byte, error)
 	projector                  *projections.Projector
@@ -787,6 +789,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		pkiSecretLeafRecovery:       cfg.pkiSecretLeafRecovery,
 		managedCALeafRecovery:       cfg.managedCALeafRecovery,
 		broker:                      cfg.broker,
+		trustSourceTester:           cfg.trustSourceTester,
 		ephemeral:                   cfg.ephemeral,
 		commandMAC:                  cfg.commandMAC,
 		projector:                   cfg.projector,
@@ -1581,6 +1584,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/workloads/attester-trust-sources", opID: "listWorkloadAttesterTrustSources", summary: "List tenant workload attester trust sources", handler: a.listWorkloadAttesterTrustSources, resSchema: "WorkloadAttesterTrustSourceList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "getWorkloadAttesterTrustSource", summary: "Get a tenant workload attester trust source", handler: a.getWorkloadAttesterTrustSource, pathParams: idPath, resSchema: "WorkloadAttesterTrustSource", successCode: "200", perm: authz.CertsRead},
 		{method: "PUT", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "updateWorkloadAttesterTrustSource", summary: "Replace a tenant workload attester trust source", handler: a.updateWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRequest", resSchema: "WorkloadAttesterTrustSource", successCode: "200", mutation: true, perm: authz.IssuersWrite},
+		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/test", opID: "testWorkloadAttesterTrustSource", summary: "Read one proof against a trust source without issuing or recording anything", handler: a.testWorkloadAttesterTrustSource, pathParams: []param{pathUUID("id")}, reqSchema: "WorkloadAttesterTrustSourceTestRequest", resSchema: "WorkloadAttesterTrustSourceTestResult", successCode: "200", perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/rotate", opID: "rotateWorkloadAttesterTrustSource", summary: "Rotate public trust material for a workload attester trust source", handler: a.rotateWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRotateRequest", resSchema: "WorkloadAttesterTrustSourceRotated", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/revoke", opID: "revokeWorkloadAttesterTrustSource", summary: "Revoke a workload attester trust source", handler: a.revokeWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRevokeRequest", resSchema: "WorkloadAttesterTrustSourceRevoked", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "DELETE", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "deleteWorkloadAttesterTrustSource", summary: "Delete a workload attester trust source", handler: a.deleteWorkloadAttesterTrustSource, pathParams: idPath, successCode: "204", mutation: true, perm: authz.IssuersWrite},

@@ -17,14 +17,18 @@ import (
 // the same certificate.recorded event. Proofs, task bodies, claims and keys are
 // deliberately absent. Nil means unrecorded or removed by privacy policy.
 type BrokerIssuance struct {
-	AgentID             string   `json:"agent_id"`
-	Subject             string   `json:"subject"`
-	Method              string   `json:"method"`
-	OwnerID             string   `json:"owner_id"`
-	Scopes              []string `json:"scopes"`
-	TaskEnvelopeDigest  string   `json:"task_envelope_digest,omitempty"`
-	RequestedTTLSeconds int64    `json:"requested_ttl_seconds"`
-	EffectiveTTLSeconds int64    `json:"effective_ttl_seconds"`
+	AgentID            string   `json:"agent_id"`
+	Subject            string   `json:"subject"`
+	Method             string   `json:"method"`
+	OwnerID            string   `json:"owner_id"`
+	Scopes             []string `json:"scopes"`
+	TaskEnvelopeDigest string   `json:"task_envelope_digest,omitempty"`
+	// Issuer is the issuer the proof was verified against, where the proof
+	// names one: the same service account name in another cluster is another
+	// workload.
+	Issuer              string `json:"issuer,omitempty"`
+	RequestedTTLSeconds int64  `json:"requested_ttl_seconds"`
+	EffectiveTTLSeconds int64  `json:"effective_ttl_seconds"`
 	// RequestedBy is the authenticated principal that asked for the identity:
 	// the person or workload that delegated to the agent (Q4). An issuance
 	// recorded before it existed takes it from its event's recorded actor
