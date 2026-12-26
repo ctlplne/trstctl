@@ -396,7 +396,8 @@ failures**, or run `trstctl-cli enrollment diagnostics`.
   the network in `protocols.acme_validation.private_cidrs` and restart. A link-local,
   cloud metadata or shared-address-space address cannot be allowed.
 - The lookup returned no address: if only your own DNS server knows the name, set
-  `protocols.acme_validation.resolver`.
+  `protocols.acme_validation.resolver`. Validation does not add the search domains of the
+  host to a name with a dot, so request the full name (`app.team.corp.example`, not `app.team`).
 - The connection could not be made: the control plane must reach port 80 (HTTP-01) or
   port 443 (TLS-ALPN-01) of the name's address. Check the firewall and that the client's
   web server listens.

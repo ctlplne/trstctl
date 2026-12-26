@@ -78,6 +78,9 @@ pipelines on a test installation first.
   do not allow it, the built-in CA stays, and the Protocols page says so.
 - **CMP refusals are signed CMP error messages** in an HTTP 200 answer. They were bare HTTP
   400 and 403.
+- **ACME validation asks for exactly the name.** It no longer finds a name with a dot in it
+  through the search domains of the host, such as `app.team` as `app.team.corp.example`. Request
+  the full name. A name of one label, such as `fileserver`, is still found that way.
 - **A certificate request that its profile refuses fails when it is made** (`409`, code
   `profile_refused`, with the rule). It was accepted and failed later.
 - **A scan sends one message for each owner** with its urgent findings, not one for each

@@ -83,6 +83,9 @@ func SafeDialContext(timeout time.Duration, opts SafeClientOptions) func(ctx con
 		if err := checkProcessEgressHost(address); err != nil {
 			return nil, err
 		}
+		if opts.ExactNames {
+			address = ExactAddress(address)
+		}
 		return d.DialContext(ctx, network, address)
 	}
 }

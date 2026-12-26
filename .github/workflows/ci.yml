@@ -3725,7 +3725,7 @@ jobs:
     name: windows cross-build
     if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20 # TEST-004
+    timeout-minutes: 30 # TEST-004 (compiles and vets the whole module: 11 to 20 minutes)
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

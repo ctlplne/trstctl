@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"reflect"
 	"slices"
 	"strings"
@@ -1199,7 +1198,7 @@ func (a *servedACMEDNS01Automation) wrapDelegatedDNS01Provider(payload acmeDNS01
 	}
 	resolver := a.cnameResolver
 	if resolver == nil {
-		resolver = net.DefaultResolver
+		resolver = netsec.ExactResolver{}
 	}
 	return acme.DelegatingProvider{
 		Base: provider,

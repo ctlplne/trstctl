@@ -26,7 +26,9 @@ var ErrSSRFBlocked = netsec.ErrSSRFBlocked
 func blockedIP(ip net.IP) bool { return netsec.BlockedIP(ip) }
 
 // ssrfSafeClient returns the SSRF-safe HTTP client for HTTP-01 validation.
-func ssrfSafeClient(timeout time.Duration) *http.Client { return netsec.SafeClient(timeout) }
+func ssrfSafeClient(timeout time.Duration) *http.Client {
+	return netsec.SafeClientWithOptions(timeout, netsec.SafeClientOptions{ExactNames: true})
+}
 
 // loopbackOnlyClient is the client behind HTTP01Validator.AllowPrivateTargets. It
 // is not an unguarded client: it can physically dial only loopback, so the

@@ -933,6 +933,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   challenge, the delegation and CAA) asks the same resolver and names it in the answer.
 - A DNS update is never sent unsigned: a TSIG key without its secret, or a secret without the
   key's name, is refused with the field to correct, and so is a secret in the wrong field.
+- Domain validation asks for exactly the name that is being proved. The resolver of the host also
+  tried the name with the search domains of the machine, in a Kubernetes pod even first, so a
+  record or a service in one of those could prove a name that it does not belong to. This holds
+  for http-01, tls-alpn-01, dns-01, dns-persist-01, delegations and the sender checks of S/MIME
+  enrollment. A host of one label, such as `fileserver`, still uses the search domains.
+- `protocols.acme_validation.resolver` now also answers for dns-persist-01, which asked the
+  system's resolver before.
 
 ### Kubernetes and workloads
 

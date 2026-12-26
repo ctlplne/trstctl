@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/netsec"
 )
 
 // dns-persist-01 (P1): persistent DNS validation, allowed by CA/Browser Forum
@@ -242,7 +243,7 @@ func (v DNSPersistValidator) ValidatePersistAccount(ctx context.Context, domain 
 	}
 	resolver := v.Resolver
 	if resolver == nil {
-		resolver = net.DefaultResolver
+		resolver = netsec.ExactResolver{}
 	}
 	now := time.Now
 	if v.Now != nil {

@@ -644,6 +644,11 @@ addresses. Two operator settings allow it. They apply to HTTP-01 and TLS-ALPN-01
 | `protocols.acme_validation.private_cidrs` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS` | Comma-separated private or loopback networks that validation may connect to, for example `172.28.0.0/24`. A range must lie inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7` or `::1/128`, and must be a network address (`10.1.2.3/8` is refused). Empty (the default) keeps public addresses only. |
 | `protocols.acme_validation.resolver` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER` | A DNS server (`host:port`, for example `172.28.0.53:53`) that answers every DNS lookup of validation and of the preflight (challenge TXT, the CNAME of a delegation, CAA, HTTP-01 host names), for a network whose names the control plane's own resolver does not know. CAA is read from the name up to its top-level domain, and a lookup that fails (timeout, SERVFAIL, REFUSED) refuses the order, so use a resolver that answers for the parent zones too. Empty uses the system resolver. |
 
+Validation asks DNS for exactly the name in the order and leaves out the search domains of the
+host. Otherwise a service `example` in a Kubernetes namespace `com` could answer for
+`app.example.com`. A name of one label, such as `fileserver`, exists only in a search domain, so
+it is still looked up there.
+
 Everything outside the listed networks stays refused: other private ranges,
 loopback, link-local (which includes the cloud metadata address `169.254.169.254`),
 carrier-grade NAT and multicast. The check is on the address the connection

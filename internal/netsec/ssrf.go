@@ -80,6 +80,9 @@ type SafeClientOptions struct {
 	// Resolver, when set, answers the client's name lookups instead of the
 	// system resolver. The resolved address is still checked at dial time.
 	Resolver *net.Resolver
+	// ExactNames keeps the search domains of the machine out of the lookups
+	// (ExactName).
+	ExactNames bool
 }
 
 // BlockedIPWithOptions is BlockedIP with an explicit RFC1918 toggle for scanners

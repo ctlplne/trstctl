@@ -67,9 +67,9 @@ func NewValidationResolver(addr string) *net.Resolver {
 
 // ValidatorsFor wires the real validators like DefaultValidators, with the
 // operator's allowance for private networks and their own resolver applied to
-// http-01, tls-alpn-01 and the dns-01 lookup.
+// http-01, tls-alpn-01 and the DNS lookups.
 func ValidatorsFor(n ValidationNetwork) Validators {
-	opts := netsec.SafeClientOptions{AllowPrivateCIDRs: n.PrivateCIDRs, Resolver: n.Resolver}
+	opts := netsec.SafeClientOptions{AllowPrivateCIDRs: n.PrivateCIDRs, Resolver: n.Resolver, ExactNames: true}
 	v := Validators{
 		Network: n,
 		HTTP01:  HTTP01Validator{Client: netsec.SafeClientWithOptions(5*time.Second, opts)},
@@ -82,11 +82,12 @@ func ValidatorsFor(n ValidationNetwork) Validators {
 			if n.Resolver != nil {
 				probe = append(probe, tlsprobe.WithResolver(n.Resolver))
 			}
-			return tlsprobe.Probe(ctx, addr, probe...)
+			return probeExactName(ctx, addr, probe...)
 		}},
 	}
 	if n.Resolver != nil {
-		v.DNS01 = DNS01Validator{Resolver: n.Resolver}
+		dns := netsec.ExactResolver{Resolver: n.Resolver}
+		v.DNS01, v.DNSPersist01.Resolver = DNS01Validator{Resolver: dns}, dns
 	}
 	return v
 }

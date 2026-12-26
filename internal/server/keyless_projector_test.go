@@ -49,6 +49,7 @@ var keylessProjectorFiles = []string{
 	"server/ca_upstream_standing_approval.go",
 	"server/cbom.go",
 	"server/certificate_metadata_direct_append.go",
+	"server/certificate_receipt_worker.go",
 	"server/certificate_revocation_authority_recovery.go",
 	"server/connector_right_size.go",
 	"server/dynamic_secret_revocation.go",

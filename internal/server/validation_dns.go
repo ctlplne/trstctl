@@ -3,10 +3,10 @@
 package server
 
 import (
-	"net"
 	"strings"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/protocols/acme"
 )
 
@@ -14,14 +14,14 @@ import (
 // challenge TXT records, the CNAME of a delegation and CAA. It is the resolver
 // the operator configured for validation, or the system's when there is none.
 type validationDNS struct {
-	net *net.Resolver
+	net netsec.ExactResolver
 	caa acme.CAAResolver
 }
 
 func validationDNSFor(cfg config.ACMEValidation) validationDNS {
 	address := strings.TrimSpace(cfg.Resolver)
 	if address == "" {
-		return validationDNS{net: net.DefaultResolver, caa: acme.DefaultCAAResolver()}
+		return validationDNS{caa: acme.DefaultCAAResolver()}
 	}
-	return validationDNS{net: acme.NewValidationResolver(address), caa: acme.DNSCAAResolver{Server: address}}
+	return validationDNS{net: netsec.ExactResolver{Resolver: acme.NewValidationResolver(address)}, caa: acme.DNSCAAResolver{Server: address}}
 }

@@ -19,7 +19,8 @@ import (
 
 // Approval authorizes a signature. A receipt from the issuer proves it.
 // Keep that distinction while automatic attempts exhaust and through a
-// repeated admin read, without re-signing or revealing provider text.
+// repeated admin read, without re-signing. Vault's own sentence is shown in its
+// own field, without the token, and decides nothing.
 func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 	var calls atomic.Int32
 	var reference atomic.Value
@@ -30,7 +31,7 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 			t.Errorf("unexpected request to Vault")
 		}
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte("{\"errors\":[\"untrusted-provider-text external_ca_vault_request_refused\"]}"))
+		_, _ = w.Write([]byte("{\"errors\":[\"untrusted-provider-text test-only-placeholder external_ca_vault_request_refused\"]}"))
 	}))
 	t.Cleanup(upstream.Close)
 	authority := vaultpki.New(vaultpki.Config{Name: "test Vault", BaseURL: upstream.URL, Token: []byte("test-only-placeholder"), Role: "orders"}, vaultpki.WithHTTPClient(upstream.Client()))
@@ -60,8 +61,8 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 			{"result", identityPath + "/issuance-result?request_key=" + url.QueryEscape(key), reader},
 		} {
 			status, body := secretsReq(t, h, http.MethodGet, q.path, q.token, nil)
-			if status != http.StatusOK || strings.Contains(string(body), "untrusted-provider-text") || strings.Contains(string(body), "test-only-placeholder") {
-				t.Fatalf("%s unsafe response or HTTP %d", q.name, status)
+			if status != http.StatusOK || strings.Contains(string(body), "test-only-placeholder") {
+				t.Fatalf("%s gives the token away or answers HTTP %d", q.name, status)
 			}
 			if q.name == "list" {
 				var list struct{ Items []json.RawMessage }
@@ -74,6 +75,7 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 				Status, State string
 				Signing       string `json:"issuance_status"`
 				Failure       string `json:"issuance_failure_code"`
+				Detail        string `json:"issuance_failure_detail"`
 				AuditRef      string `json:"vault_audit_reference"`
 				Retry         *struct {
 					Allowed bool
@@ -85,6 +87,13 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 			}
 			if got.Failure != code {
 				t.Errorf("%s lost Vault evidence in %s", q.name, phase)
+			}
+			if q.name != "result" && !strings.Contains(got.Detail, "untrusted-provider-text") {
+				t.Errorf("%s does not say what Vault answered in %s", q.name, phase)
+			}
+			if rest := strings.ReplaceAll(string(body), got.Detail, ""); got.Detail != "" && strings.Contains(rest, "untrusted-provider-text") ||
+				got.Detail == "" && strings.Contains(string(body), "untrusted-provider-text") {
+				t.Errorf("%s shows Vault's text outside its field in %s", q.name, phase)
 			}
 			switch q.name {
 			case "identity":

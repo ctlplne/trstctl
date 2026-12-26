@@ -43,7 +43,7 @@ func (v TLSALPN01Validator) Validate(ctx context.Context, challengeType, domain,
 		prober = func(ctx context.Context, addr string) (tlsprobe.Result, error) {
 			// Control runs after DNS resolution, before connect, so a public
 			// identifier rebinding to an internal address is blocked too.
-			return tlsprobe.Probe(ctx, addr,
+			return probeExactName(ctx, addr,
 				tlsprobe.WithALPN(tlsprobe.ACMETLSALPNProto),
 				tlsprobe.WithDialControl(netsec.SafeDialControl))
 		}
@@ -63,6 +63,15 @@ func (v TLSALPN01Validator) Validate(ctx context.Context, challengeType, domain,
 		return tlsALPNResponseError{errors.New("acme: tls-alpn-01: acmeIdentifier mismatch")}
 	}
 	return nil
+}
+
+// probeExactName probes addr without the search domains of the machine and still
+// sends the name as the client wrote it.
+func probeExactName(ctx context.Context, addr string, opts ...tlsprobe.Option) (tlsprobe.Result, error) {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		opts = append(opts, tlsprobe.WithServerName(host))
+	}
+	return tlsprobe.Probe(ctx, netsec.ExactAddress(addr), opts...)
 }
 
 // tlsALPNResponseError marks a handshake that completed with the wrong content.

@@ -6,13 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/acmekey"
+	"trstctl.com/trstctl/internal/netsec"
 	acme "trstctl.com/trstctl/internal/protocols/acme"
 )
 
@@ -162,5 +162,5 @@ func (s *upstreamACMEDNS01Solver) persistResolver() acme.Resolver {
 	if s.automation != nil && len(s.automation.txtResolvers) > 0 && s.automation.txtResolvers[0] != nil {
 		return s.automation.txtResolvers[0]
 	}
-	return net.DefaultResolver
+	return netsec.ExactResolver{}
 }

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +33,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	mdmchallenge "trstctl.com/trstctl/internal/mdm/challenge"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -376,7 +376,7 @@ func (s *Server) buildServedACME(ctx context.Context, cfg config.Protocols, tena
 			}
 		}
 		if txtResolver == nil {
-			txtResolver = net.DefaultResolver
+			txtResolver = netsec.ExactResolver{}
 		}
 		s.acmeDNS01.txtResolvers = []acme.Resolver{txtResolver}
 		acmeSrv = acmeSrv.WithDNS01Automation(s.acmeDNS01).WithDomainValidationPolicy(s.acmeDNS01)

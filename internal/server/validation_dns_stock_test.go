@@ -177,7 +177,7 @@ func (l stockValidationLab) txt(t *testing.T, name string) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	values, err := acmesrv.NewValidationResolver(l.bind).LookupTXT(ctx, name)
+	values, err := netsec.ExactResolver{Resolver: acmesrv.NewValidationResolver(l.bind)}.LookupTXT(ctx, name)
 	var lookup *net.DNSError
 	if err != nil && (!errors.As(err, &lookup) || !lookup.IsNotFound) {
 		t.Fatalf("read %s: %v", name, err)
