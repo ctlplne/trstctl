@@ -769,18 +769,30 @@ func applicationSecretApprovalReason(ctx context.Context, payload projections.Ap
 // secretInFlightError answers a call that meets another change of the same
 // secret. When that change waits for a review, the answer names the request.
 func (a *API) secretInFlightError(ctx context.Context, tenantID, name string) error {
-	const base = "a restore or change of this secret is in flight"
 	fence, err := a.secrets.be.Store.GetApplicationSecretMutationFence(ctx, tenantID, name)
-	if err != nil || fence.Approval == nil || fence.Approval.RequestID == "" {
+	if err != nil || fence.Approval == nil {
+		return secretInFlight(name, "")
+	}
+	return secretInFlight(name, fence.Approval.RequestID)
+}
+
+func secretInFlight(name, requestID string) *apiError {
+	const base = "a restore or change of this secret is in flight"
+	if requestID == "" {
 		return errStatus(http.StatusConflict, base+": retry when it finishes")
 	}
 	return errStatus(http.StatusConflict, fmt.Sprintf(
 		"%s: it waits for the approval of request %s; a second person approves it with POST /api/v1/secrets/store/approvals/%s",
-		base, fence.Approval.RequestID, name))
+		base, requestID, name))
 }
 
 func applicationSecretMutationError(err error) error {
+	var other *store.ApplicationSecretInFlight
 	switch {
+	case errors.As(err, &other):
+		out := secretInFlight(other.Name, other.RequestID)
+		out.cause = err
+		return out
 	case errors.Is(err, store.ErrSecretNotFound):
 		return errStatus(http.StatusNotFound, "no such secret")
 	case errors.Is(err, store.ErrApprovalRequestNotFound),

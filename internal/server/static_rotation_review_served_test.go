@@ -154,6 +154,12 @@ func TestServedStaticRotationIsReviewedBeforeAnythingChanges(t *testing.T) {
 			change = item
 		}
 	}
+	// A third command for the secret says for which request it has to wait. It used to say that
+	// its own, new key belonged to another command.
+	if status, body := secretsReqKey(t, h, http.MethodDelete, "/api/v1/secrets/store/"+secretName, requester, "review-delete", nil); status != http.StatusConflict ||
+		!strings.Contains(string(body), "request "+change.ID) || strings.Contains(string(body), "Idempotency-Key") {
+		t.Fatalf("a delete that meets the waiting change: %d %s; want it to name request %s", status, body, change.ID)
+	}
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/approval-requests/"+change.ID+"/denials", approver, "review-deny-change",
 		map[string]any{"intent_digest": change.IntentDigest, "reason": "not this change"}); status != http.StatusOK {
 		t.Fatalf("deny the change: %d %s", status, body)

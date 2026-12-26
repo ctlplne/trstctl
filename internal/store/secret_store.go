@@ -56,6 +56,18 @@ var ErrApplicationSecretTenantEpochMismatch = errors.New("store: application-sec
 // see the enclosing ErrIdempotencyConflict.
 var ErrApplicationSecretMutationInFlight = errors.New("store: application-secret mutation is already in flight")
 
+// ApplicationSecretInFlight is that error for a command which met another one of the same
+// secret. RequestID is the approval that the other command waits for, if it waits for one.
+type ApplicationSecretInFlight struct{ Name, RequestID string }
+
+func (e *ApplicationSecretInFlight) Error() string {
+	return ErrApplicationSecretMutationInFlight.Error() + " for " + e.Name
+}
+
+func (e *ApplicationSecretInFlight) Is(target error) bool {
+	return target == ErrApplicationSecretMutationInFlight || target == ErrIdempotencyConflict
+}
+
 // ErrApplicationSecretMutationSettled means that the very command was carried out between
 // the caller's look for its receipt and this claim. An approved change is finished by the
 // recovery sweep, so a person who sends it again right after the approval meets this. The
@@ -576,6 +588,13 @@ func (s *Store) claimApplicationSecretMutationFenceUnbarriered(
 			replaceable, err := applicationSecretFenceTerminalTx(ctx, tx, canonical, time.Now().UTC())
 			if err != nil {
 				return err
+			}
+			if !replaceable && canonical.EventID != candidate.EventID {
+				other := &ApplicationSecretInFlight{Name: candidate.Name}
+				if canonical.Approval != nil {
+					other.RequestID = canonical.Approval.RequestID
+				}
+				return other
 			}
 			if !replaceable {
 				return fmt.Errorf("%w: %w for %s", ErrIdempotencyConflict, ErrApplicationSecretMutationInFlight, candidate.Name)
