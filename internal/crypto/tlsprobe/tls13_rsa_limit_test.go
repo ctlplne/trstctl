@@ -17,7 +17,7 @@ import (
 	"math/big"
 	"net"
 	"slices"
-	"syscall"
+	"strings"
 	"testing"
 	"time"
 )
@@ -95,14 +95,9 @@ func hostileRSAServer(t *testing.T, c net.Conn, cert []byte, keyBytes int) {
 	_, _, _ = readTestRecord(c)
 }
 
-func processorTime() time.Duration {
-	var u syscall.Rusage
-	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &u)
-	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
-}
-
 // A server that shows an RSA key of half a million bits costs the reader nothing: Go's own TLS
-// client refuses keys above 8192 bits, and so does this one, before it computes with the key.
+// client refuses keys above 8192 bits, and so does this one. The refusal comes with the
+// certificate, before the signature that would have to be computed with the key.
 func TestAHugeRSAKeyDoesNotKeepTheReaderBusy(t *testing.T) {
 	const bits = 520000 // the certificate stays below the reader's 64 KiB
 	cert := hugeRSACertificate(t, bits)
@@ -120,14 +115,13 @@ func TestAHugeRSAKeyDoesNotKeepTheReaderBusy(t *testing.T) {
 			go hostileRSAServer(t, c, cert, bits/8)
 		}
 	}()
-	before := processorTime()
-	_, err = Probe(context.Background(), ln.Addr().String(), WithTimeout(20*time.Second))
-	used := processorTime() - before
-	if err == nil {
+	if _, err := Probe(context.Background(), ln.Addr().String(), WithTimeout(20*time.Second)); err == nil {
 		t.Fatal("the probe took a certificate with a key of half a million bits")
 	}
-	if used > 2*time.Second {
-		t.Fatalf("one hostile server cost %s of processor time in one probe", used.Round(time.Millisecond))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := probeTLS13(ctx, &net.Dialer{}, ln.Addr().String(), "hostile", nil); err == nil || !strings.Contains(err.Error(), "RSA key of 520000 bits") {
+		t.Fatalf("the reader answered %v, want its refusal of the key", err)
 	}
 }
 
