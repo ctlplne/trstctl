@@ -102,8 +102,8 @@ type ProjectionTenantQuarantine struct {
 // ListProjectionTenantQuarantines returns every stopped organization, by the order of
 // the records that stopped them.
 func (s *Store) ListProjectionTenantQuarantines(ctx context.Context) ([]ProjectionTenantQuarantine, error) {
-	//trstctl:system-query — cross-tenant by design: a start and the operator's health views name every stopped organization
 	rows, err := s.poolFor(ctx).Query(ctx,
+		//trstctl:system-query — cross-tenant by design: a start and the operator's health views name every stopped organization
 		`SELECT tenant_id::text, first_failed_seq, reason_code FROM projection_tenant_quarantines ORDER BY first_failed_seq`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list projection tenant quarantines: %w", err)
@@ -133,8 +133,10 @@ func stoppedRefusal(sequence uint64, reasonCode string) error {
 // DeleteAllProjectionTenantQuarantinesTx removes every marker at the start of an atomic
 // rebuild, which records again the ones that are still true.
 func (s *Store) DeleteAllProjectionTenantQuarantinesTx(ctx context.Context, tx pgx.Tx) error {
-	//trstctl:system-query — cross-tenant by design: the rebuild of every tenant judges every marker again
-	if _, err := tx.Exec(ctx, `DELETE FROM projection_tenant_quarantines`); err != nil {
+	_, err := tx.Exec(ctx,
+		//trstctl:system-query — cross-tenant by design: the rebuild of every tenant judges every marker again
+		`DELETE FROM projection_tenant_quarantines`)
+	if err != nil {
 		return fmt.Errorf("store: delete projection tenant quarantines: %w", err)
 	}
 	return nil

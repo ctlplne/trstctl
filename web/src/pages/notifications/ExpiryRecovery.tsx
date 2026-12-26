@@ -417,8 +417,7 @@ function PoolServers({ pool, original, accepted, notice }: { pool: HostPool; ori
     const name = m.target_name || m.identity_id;
     if (replaced(m)) return t("notifications.recovery.poolServer.verified", { name, time: formatDateTime(m.checked_at ?? "") });
     if (showsNew(m) && m.checked_at) return t("notifications.recovery.poolServer.stale", { name, time: formatDateTime(m.checked_at) });
-    if (m.state === "verified" && digest(m.fingerprint) === digest(original.fingerprint))
-      return t("notifications.recovery.poolServer.old", { name });
+    if (m.state === "verified" && digest(m.fingerprint) === digest(original.fingerprint)) return t("notifications.recovery.poolServer.old", { name });
     if (m.state === "failed") return t("notifications.recovery.poolServer.failed", { name });
     if (m.state === "pending") return t("notifications.recovery.poolServer.pending", { name });
     return t("notifications.recovery.poolServer.unconfirmed", { name });
