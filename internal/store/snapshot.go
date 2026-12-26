@@ -981,7 +981,6 @@ SELECT jsonb_build_object(
   'switching_imports', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM switching_imports t),
   'switching_import_rows', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM switching_import_rows t),
   'switching_waves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM switching_waves t),
-  'issuer_moves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM issuer_moves t),
   'switching_wave_rows', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM switching_wave_rows t),
   'adcs_request_decisions', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM adcs_request_decisions t),
   'external_ca_held_issues', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_held_issues t),
@@ -1034,6 +1033,7 @@ SELECT jsonb_build_object(
 ) || jsonb_build_object(
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
+  'issuer_moves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM issuer_moves t),
   'ownership_role_answers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ownership_role_answers t),
   'installation_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM installation_checks t),
   'expiry_interim_responders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM expiry_interim_responders t),
