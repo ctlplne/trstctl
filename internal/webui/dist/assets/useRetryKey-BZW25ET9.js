@@ -1,0 +1,1 @@
+import{r}from"./rolldown-runtime-BlsbPO0-.js";import{F as e,u as t}from"./transport-DSwjLOEK.js";var n=r(e(),1);function s(){const r=(0,n.useRef)(null);return{keyFor:(0,n.useCallback)(e=>{const n=JSON.stringify(e);return r.current?.request!==n&&(r.current={request:n,key:t()}),r.current.key},[]),finish:(0,n.useCallback)(()=>{r.current=null},[])}}export{s as t};

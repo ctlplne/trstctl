@@ -244,7 +244,7 @@ not this file.
 | `internal/api/notifications.go:1049` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications.go:1598` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications_helpers_test.go:100` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/api/openapi.go:300` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/api/openapi.go:303` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/secret_reference_scope_test.go:27` | fabricated invalid reference fixture, no credential value (CWE-798) |
 | `internal/api/secret_scan_hooks_od3_test.go:26` | fabricated fixture signing token (CWE-798) |
 | `internal/api/secret_scan_known_decoy_test.go:18` | fabricated decoy fixture; no value is real (CWE-798) |
@@ -1068,7 +1068,7 @@ not this file.
 | `internal/store/migration_0673_content_test.go:42` | a statement that reads the test's own rows (CWE-798) |
 | `internal/store/privacy_erasure_preparation.go:28` | this is a bounded privacy evidence label, not a credential. |
 | `internal/store/privacy_erasure_preparation.go:177` | SQL column identifiers only; this constant contains no credential material. |
-| `internal/store/privacy_person_columns.go:223` | names of columns and the reason for each, no credential (CWE-798) |
+| `internal/store/privacy_person_columns.go:224` | names of columns and the reason for each, no credential (CWE-798) |
 | `internal/store/secret_migrations.go:223` | SQL column list, no credential (CWE-798) */ `id::text, project, state, digest, plan, accepted_open, created_by, created_at, staged_at, staged_by, |
 | `internal/store/secret_projects.go:60` | the word that marks the grant, no credential (CWE-798) |
 | `internal/store/secret_rotation_schedule_privacy.go:722` | SQL authority columns are names, not embedded credentials (CWE-798). |
@@ -1597,10 +1597,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8913` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8930` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8943` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8978` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8940` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8957` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8970` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:9005` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:261` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:268` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1853,8 +1853,8 @@ not this file.
 | `internal/store/secret_rotation_schedule.go:487` | validateBoundSecretRotationScheduleRun rejects values above MaxInt64 (CWE-190). |
 | `internal/store/secret_rotation_schedule.go:511` | validateBoundSecretRotationScheduleRun rejects values above MaxInt64 (CWE-190). |
 | `internal/store/slack_app.go:52` | bounded above (CWE-190) |
-| `internal/store/snapshot.go:1076` | the projection sequence is stored in a PostgreSQL bigint throughout this file (CWE-190) |
-| `internal/store/snapshot.go:1096` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/snapshot.go:1079` | the projection sequence is stored in a PostgreSQL bigint throughout this file (CWE-190) |
+| `internal/store/snapshot.go:1099` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/spiffe_upstream_jwt_key.go:70` | event sequences fit int64 (CWE-190) |
 | `internal/store/spiffe_upstream_jwt_key.go:86` | event sequences fit int64 (CWE-190) |
 | `internal/store/spiffe_upstream_jwt_key.go:100` | event sequences fit int64 (CWE-190) |
@@ -2123,7 +2123,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5311` | closed test table list above |
+| `internal/store/migration_content_test.go:5312` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -3547,7 +3547,7 @@ not this file.
 | `internal/server/ca_custody_test.go:270` | same test-owned path proves the mismatch was not overwritten (CWE-22) |
 | `internal/server/cbom_cyclonedx_served_test.go:243` | the repository's own fixture path (CWE-22) |
 | `internal/server/cmdb_readonly_test.go:126` | test reads repo source files it names itself (CWE-22) |
-| `internal/server/code_signing_config.go:133` | operator-configured certificate chain path (CWE-22) |
+| `internal/server/code_signing_config.go:134` | operator-configured certificate chain path (CWE-22) |
 | `internal/server/codesign_first_call_served_test.go:144` | a source file of this package (CWE-22) |
 | `internal/server/codesign_pkcs11_lab_p9_test.go:69` | the lab runner's build output (CWE-22) |
 | `internal/server/cr260_mysql_sessions_served_test.go:35` | test-owned CA file path returned by the pinned MySQL fixture (CWE-22) |
@@ -4536,10 +4536,10 @@ not this file.
 | `internal/server/pam_gateway_kubernetes_kind_test.go:66` | test calls the cluster its runner named (CWE-918) |
 | `internal/server/pam_gateway_kubernetes_kind_test.go:72` | test calls the cluster its runner named (CWE-918) |
 | `internal/server/provider_billing_sync.go:130` | the operator's configured billing endpoint, through the egress-guarded client (CWE-918) |
-| `internal/server/rekor.go:189` | the operator's configured log endpoint (CWE-918) |
-| `internal/server/rekor.go:196` | the operator's configured log endpoint, through the guarded client (CWE-918) |
-| `internal/server/rekor.go:271` | checked above to be an entry of the configured log endpoint (CWE-918) |
-| `internal/server/rekor.go:276` | an entry of the configured log endpoint, through the guarded client (CWE-918) |
+| `internal/server/rekor.go:193` | the operator's configured log endpoint (CWE-918) |
+| `internal/server/rekor.go:200` | the operator's configured log endpoint, through the guarded client (CWE-918) |
+| `internal/server/rekor.go:275` | checked above to be an entry of the configured log endpoint (CWE-918) |
+| `internal/server/rekor.go:280` | an entry of the configured log endpoint, through the guarded client (CWE-918) |
 | `internal/server/response_integrations.go:177` | the operator's configured integration endpoint, through the egress-guarded client (CWE-918) |
 | `internal/server/secret_integrations_aws_sts_test.go:122` | the test's own loopback server (CWE-918) |
 | `internal/server/secret_integrations_aws_sts_test.go:126` | the test's own loopback server (CWE-918) |
