@@ -30,7 +30,9 @@ describe("UX-03 task-based navigation", () => {
     // workspace across profiles, issuers, targets, members and owners, which
     // belongs to none of those pages alone. Ceiling: 43. A251 spends one row
     // on agent access (bundles, grants, runs, activity) beside Access. Ceiling: 44.
-    expect(allSidebarItems.length).toBeLessThanOrEqual(44);
+    // One more row lists every identity that is no person, whatever kind it is,
+    // beside the certificates' own page. Ceiling: 45.
+    expect(allSidebarItems.length).toBeLessThanOrEqual(45);
     expect(navGroups.map((group) => messages[group.labelKey].defaultMessage)).toEqual([
       "Overview",
       "Inventory",

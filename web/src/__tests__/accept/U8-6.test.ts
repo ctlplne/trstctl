@@ -54,7 +54,8 @@ describe("U8-6 navigation & IA refresh", () => {
     // across profiles, issuers, targets, members and owners. Ceiling: 43.
     // A251 spends one row on agent access: bundles, grants, runs and their
     // activity, a workspace of its own beside Access. Ceiling: 44.
-    expect(sidebarRoutes.length + taskNavItems.length).toBeLessThanOrEqual(44);
+    // One more row lists every identity that is no person. Ceiling: 45.
+    expect(sidebarRoutes.length + taskNavItems.length).toBeLessThanOrEqual(45);
 
     // S-A1 promoted the formerly-hidden surfaces into the rail; they are no
     // longer contextual-only.
