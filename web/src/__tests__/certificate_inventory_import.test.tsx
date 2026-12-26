@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
@@ -87,6 +87,25 @@ it("previews the mapped file without writing and reuses the reviewed request aft
   expect(first[0]).toEqual({ ...mocks.previewSwitchingImport.mock.calls[0][0], preview_digest: preview.digest });
   expect(first[1]).toBeTruthy();
   expect(retry.slice(0, 2)).toEqual(first.slice(0, 2));
+});
+it("sends an unanswered import again as it was after a reload", async () => {
+  mocks.applySwitchingImport.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(completed);
+  const review = async () => {
+    chooseFile();
+    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply reviewed import" }));
+  };
+  render(view());
+  await review();
+  await screen.findByRole("alert");
+  cleanup();
+  // The first request did arrive, so the second preview reads a changed inventory.
+  mocks.previewSwitchingImport.mockResolvedValue({ ...preview, digest: "after" });
+  render(view());
+  await review();
+  expect(await screen.findByText("Import complete")).toBeVisible();
+  const [first, again] = mocks.applySwitchingImport.mock.calls;
+  expect(again.slice(0, 2)).toEqual(first.slice(0, 2));
 });
 it("requires owner creation permission only when the preview would create an owner", async () => {
   mocks.previewSwitchingImport.mockResolvedValue({ ...preview, owners: [{ email: "buyer@example.test", create: true, rows: 1 }] });

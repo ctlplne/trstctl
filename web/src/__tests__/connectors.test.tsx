@@ -7,6 +7,7 @@ import { IntlProvider } from "@/i18n/I18nProvider";
 import { Connectors } from "@/pages/Connectors";
 import { AppQueryProvider } from "@/lib/query";
 import { ToastProvider } from "@/components/ToastProvider";
+import { repeatedRegionNames } from "./support/regions";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -590,6 +591,7 @@ describe("connector deployment disclosure surface", () => {
     expect(screen.getAllByText("edge/prod/payments").length).toBeGreaterThan(0);
     expect(screen.getAllByText("native registry, signed plugin, or receipt").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Verified relay plugins" })).toBeInTheDocument();
+    expect(repeatedRegionNames(document.body)).toEqual([]);
     expect(screen.getByText("partner-f5")).toBeInTheDocument();
     expect(screen.getAllByText("relay-plant-7").length).toBe(2);
     expect(screen.getAllByText("network_relay_wasm").length).toBe(2);

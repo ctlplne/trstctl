@@ -5210,6 +5210,11 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		sweepErrors = append(sweepErrors, fmt.Errorf("revoked certificates in service: %w", err))
 	}
 	alerted += served
+	compromised, err := s.runKeyCompromiseNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("key compromise notices: %w", err))
+	}
+	alerted += compromised
 	expired, err := s.runExpiredInServiceNoticesAt(ctx, time.Now().UTC())
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("expired certificates in service: %w", err))
@@ -5440,16 +5445,26 @@ func (s *Server) runOwnershipReattestationOnce(ctx context.Context) (int, error)
 			}
 			continue
 		}
+		var failures store.RowFailures
+		var stop error
 		for _, owner := range owners {
 			inserted, err := s.orch.QueueOwnershipReattestation(ctx, tenantID, owner.ID, s.ownershipAttestationCadence)
 			if err != nil {
-				if tenantErr := s.lifecycleTenantError("ownership reattestation", tenantID, err); tenantErr != nil {
-					errs = append(errs, tenantErr)
+				if stop = failures.Keep(ctx, "owner "+owner.ID, err); stop != nil {
+					break
 				}
-				break
+				continue
 			}
 			if inserted {
 				queued++
+			}
+		}
+		if stop == nil {
+			stop = failures.Err()
+		}
+		if stop != nil {
+			if tenantErr := s.lifecycleTenantError("ownership reattestation", tenantID, stop); tenantErr != nil {
+				errs = append(errs, tenantErr)
 			}
 		}
 	}

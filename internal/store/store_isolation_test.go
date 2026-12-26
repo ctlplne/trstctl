@@ -451,6 +451,9 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// unanswered personal request of any tenant runs out. No tenant, person or
 		// certificate leaves the query.
 		"internal/store/expiry_in_service.go": 1,
+		// The lifecycle sweep asks which tenants have a certificate revoked for key
+		// compromise; tenant ids only, each is then read under RLS.
+		"internal/store/key_compromise_notice.go": 1,
 		// CR-045: the fenced full-restore owner enumerates tenant IDs for one
 		// operation, then reads each row under that tenant's RLS; its second
 		// system transaction settles a pair only after exact owner and hashes.

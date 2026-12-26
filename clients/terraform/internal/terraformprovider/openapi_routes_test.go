@@ -72,6 +72,8 @@ func TestTerraformProviderRoutesStayGeneratedFromOpenAPI(t *testing.T) {
 		"createDiscoverySource":            "post " + routeCreateDiscoverySourcePath,
 		"updateDiscoverySource":            "put " + routeUpdateDiscoverySourcePath,
 		"listDiscoverySources":             "get " + routeListDiscoverySourcesPath,
+		"createDiscoverySegment":           "post " + routeCreateDiscoverySegmentPath,
+		"listDiscoverySegments":            "get " + routeListDiscoverySegmentsPath,
 		"createDiscoverySchedule":          "post " + routeCreateDiscoverySchedulePath,
 		"getDiscoverySchedule":             "get " + routeGetDiscoverySchedulePath,
 		"pauseDiscoverySchedule":           "post " + routePauseDiscoverySchedulePath,

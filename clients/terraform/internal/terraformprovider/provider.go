@@ -113,6 +113,7 @@ func (p *Provider) Resources(_ context.Context) []func() resource.Resource {
 		NewAccessRoleResource,
 		NewDeploymentTargetResource,
 		NewEndpointResource,
+		NewDiscoverySegmentResource,
 		NewDiscoverySourceResource,
 		NewNotificationRoutingPolicyResource,
 	}

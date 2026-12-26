@@ -537,6 +537,14 @@ func scanRotationRun(row pgx.Row, r *RotationRun) error {
 	return nil
 }
 
+// fromBeginning is the ID to list after when the caller names none.
+func fromBeginning(afterID string) string {
+	if afterID == "" {
+		return ZeroUUID
+	}
+	return afterID
+}
+
 // ListConnectorDeliveryReceiptsPage returns delivery receipts for one tenant.
 func (s *Store) ListConnectorDeliveryReceiptsPage(ctx context.Context, tenantID, identityID, afterID string, limit int) ([]ConnectorDeliveryReceipt, error) {
 	return s.ListConnectorDeliveryReceiptsMatchingPage(ctx, tenantID, identityID, "", afterID, limit)
@@ -545,6 +553,7 @@ func (s *Store) ListConnectorDeliveryReceiptsPage(ctx context.Context, tenantID,
 // ListConnectorDeliveryReceiptsMatchingPage optionally filters by the exact
 // receipt key, so an asynchronous result does not depend on a global history page.
 func (s *Store) ListConnectorDeliveryReceiptsMatchingPage(ctx context.Context, tenantID, identityID, key, afterID string, limit int) ([]ConnectorDeliveryReceipt, error) {
+	afterID = fromBeginning(afterID)
 	var out []ConnectorDeliveryReceipt
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -577,6 +586,7 @@ func (s *Store) ListConnectorDeliveryReceiptsMatchingPage(ctx context.Context, t
 // first. The composite cursor stays fixed if its receipt changes or is erased;
 // fresh activity appears when the operator refreshes the first page.
 func (s *Store) ListConnectorDeliveryReceiptsNewestPage(ctx context.Context, tenantID, identityID, key, afterID string, afterUpdatedAt *time.Time, limit int) ([]ConnectorDeliveryReceipt, error) {
+	afterID = fromBeginning(afterID)
 	var out []ConnectorDeliveryReceipt
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -749,6 +759,7 @@ func (s *Store) GetConnectorDeliveryReceipt(ctx context.Context, tenantID, id st
 
 // ListRotationRunsPage returns rotation/renewal runs for one tenant.
 func (s *Store) ListRotationRunsPage(ctx context.Context, tenantID, identityID, afterID string, limit int) ([]RotationRun, error) {
+	afterID = fromBeginning(afterID)
 	var out []RotationRun
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,

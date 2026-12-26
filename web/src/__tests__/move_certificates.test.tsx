@@ -159,6 +159,9 @@ it("chooses a found site whose host proves the key, and lets a person leave it o
   const box = await screen.findByRole("checkbox", { name: "Move wiki.example.test" });
   expect(box).toBeChecked();
   expect(screen.getByText(/the host proves the key before it gets a certificate/)).toBeInTheDocument();
+  const summary = screen.getByRole("list", { name: "What the listed sites still need" });
+  expect(summary).toHaveTextContent("Found sites whose host proves the key: 1.");
+  expect(summary).not.toHaveTextContent("wait for your confirmation");
   fireEvent.click(box);
   expect(box).not.toBeChecked();
 });

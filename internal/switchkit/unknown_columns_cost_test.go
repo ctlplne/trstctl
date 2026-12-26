@@ -3,6 +3,7 @@
 package switchkit
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -44,5 +45,36 @@ func TestUnknownColumnNamesAreComparedOncePerFile(t *testing.T) {
 		if compared > tc.most {
 			t.Errorf("%s: %d comparisons for 3000 rows, want at most %d", name, compared, tc.most)
 		}
+	}
+}
+
+// The rows of a JSON export can each name other fields. Only the first hundred
+// different names of a file are compared with the known columns.
+func TestOtherUnknownFieldsInEveryRowAreComparedOnlyForTheFirstNames(t *testing.T) {
+	compared := 0
+	defer func(prior func(a, b string) int) { fieldDistance = prior }(fieldDistance)
+	fieldDistance = func(a, b string) int {
+		compared++
+		return editDistance(a, b)
+	}
+	var export strings.Builder
+	export.WriteString("[")
+	for row := range 3000 {
+		if row > 0 {
+			export.WriteString(",")
+		}
+		fmt.Fprintf(&export, `{"common_name":"a","extra_%d_a":1,"extra_%d_b":1}`, row, row)
+	}
+	export.WriteString("]")
+	rows, err := Parse([]byte(export.String()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := Map(rows, nil, now)
+	if len(report.Items) != 3000 || len(report.Items[2999].Gaps) == 0 || !strings.Contains(report.Items[2999].Gaps[0], `"extra_2999_a"`) {
+		t.Fatal("every row should still name its unknown fields")
+	}
+	if most := maxComparedColumnNames * len(Fields); compared == 0 || compared > most {
+		t.Errorf("%d comparisons for 6000 names, want at most %d", compared, most)
 	}
 }

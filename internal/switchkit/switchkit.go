@@ -737,7 +737,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	// A duplicate must not turn an expired observation into a usable row
 	// just by appearing first or omitting the date.
 	expired := make(map[string]time.Time)
-	notes := gapNotes{}
+	notes := newGapNotes()
 	for _, row := range rows {
 		m := mapRow(row, now, notes)
 		if m.Outcome == OutcomeExpired {
@@ -905,26 +905,48 @@ func missingOwnerFacts(o OwnerMatch) []string {
 
 // gapNotes keeps the note about unknown columns for each distinct set of them. The rows of one
 // file nearly always share their columns, so the note is worked out once for the file and not
-// once for each of its rows.
-type gapNotes map[string]string
+// once for each of its rows. The rows of a JSON export can each name other fields, so the
+// closest known column is also looked for once for each name, and only for the first names of
+// a file.
+type gapNotes struct {
+	notes   map[string]string
+	nearest map[string]string
+}
+
+// maxComparedColumnNames is how many different unknown names of one file are compared with
+// the known columns.
+const maxComparedColumnNames = 100
+
+func newGapNotes() gapNotes {
+	return gapNotes{notes: map[string]string{}, nearest: map[string]string{}}
+}
 
 func (n gapNotes) gap(row Row) string {
 	key := strconv.Itoa(row.UnmappedCount) + "\x00" + strings.Join(row.UnmappedColumns, "\x00")
-	note, ok := n[key]
+	note, ok := n.notes[key]
 	if !ok {
-		note = unmappedGap(row)
-		n[key] = note
+		note = n.unmappedGap(row)
+		n.notes[key] = note
 	}
 	return note
 }
 
+func (n gapNotes) closest(header string) string {
+	near, ok := n.nearest[header]
+	if !ok && len(n.nearest) < maxComparedColumnNames {
+		near = closestField(header)
+		n.nearest[header] = near
+	}
+	return near
+}
+
 // unmappedGap names the columns of a row that the column map does not know, each
 // with the closest column that it does know.
-func unmappedGap(row Row) string {
+func (n gapNotes) unmappedGap(row Row) string {
 	parts := make([]string, 0, len(row.UnmappedColumns))
 	for _, header := range row.UnmappedColumns {
 		part := strconv.Quote(header)
-		if near := closestField(header); near != "" {
+		if near := n.closest(header); near != "" {
 			part += " (closest known column: " + near + ")"
 		}
 		parts = append(parts, part)

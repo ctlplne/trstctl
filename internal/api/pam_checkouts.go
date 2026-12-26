@@ -219,6 +219,15 @@ func (a *API) revealPAMCheckout(w http.ResponseWriter, r *http.Request) {
 		}
 		body.SignedInAt = principal.AuthTime
 		revealed, err := svc.RevealPAMCheckout(ctx, tenantID, principal.Subject, r.PathValue("request_id"), body)
+		if errors.Is(err, store.ErrApprovalNotReady) {
+			// The service has matched the digest to the approval before it
+			// tries to consume it.
+			waiting := errStatus(http.StatusConflict, "This check-out is awaiting distinct approval. Ask a reviewer to approve it, then reveal again.")
+			waiting.ext = approvalRefusalExtension("pam_checkout_approval_required",
+				&ApprovalAuthority{RequestID: body.ApprovalRequestID, Disposition: ApprovalDispositionPending},
+				map[string]any{"intent_digest": body.IntentDigest})
+			return 0, nil, waiting
+		}
 		if err != nil {
 			return 0, nil, pamCheckoutNotFound(err)
 		}

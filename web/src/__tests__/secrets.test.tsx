@@ -11,6 +11,7 @@ import { RbacProvider } from "@/components/rbac";
 import { SecretRotationHistory } from "@/pages/secrets/SecretRotationHistory";
 import { RevealPanel } from "@/pages/secrets/SecretsPageParts";
 import { SecretImport } from "@/components/secrets/SecretImport";
+import { repeatedRegionNames } from "./support/regions";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -2186,7 +2187,8 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/access");
     expect(await screen.findByRole("heading", { name: "Auth methods" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Issued sessions" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Issued sessions" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("group", { name: "Scrollable columns for Issued sessions" })).toHaveAttribute("tabindex", "0");
+    expect(repeatedRegionNames(document.body)).toEqual([]);
     expect(screen.getByText("Machine login administration").closest("details")).not.toHaveAttribute("open");
     expect(screen.queryByText(/isn't in the console yet/)).not.toBeInTheDocument();
 

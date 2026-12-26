@@ -451,31 +451,12 @@ func (a *API) approvalRecordAuthorized(r *http.Request, principal authz.Principa
 	return err == nil && allowed
 }
 
-// approvalRecordSecretName is the secret-store name whose environment governs
-// a secret approval record (A236-L1): a secret change's secret, or a
-// promotion's target environment. ok is false for every other kind.
-func approvalRecordSecretName(record ApprovalRequestRecord) (string, bool) {
-	switch record.ResourceKind {
-	case "secret":
-		return approvalresource.DecodeSecretID(record.ResourceID)
-	case secretPromotionApprovalKind:
-		return record.ResourceID + "/", record.ResourceID != ""
-	case scopedSyncApprovalKind:
-		// A237-L1: the definition's source prefix, from its evidence.
-		for _, ref := range record.EvidenceRefs {
-			if source, ok := strings.CutPrefix(ref, scopedSyncSourceEvidence); ok && source != "" {
-				return source, true
-			}
-		}
-	}
-	return "", false
-}
-
 // approvalRecordSecretScopeAllows says whether the caller may see (write
 // false) or decide (write true) a secret approval record under its restricted
 // environment; other records are governed by their kind's permission alone.
 func (a *API) approvalRecordSecretScopeAllows(ctx context.Context, tenantID string, record ApprovalRequestRecord, write bool) (bool, error) {
-	name, ok := approvalRecordSecretName(record)
+	// A236-L1, A237-L1: the environment of the secret the record changes.
+	name, ok := approvalresource.SecretName(record.ResourceKind, record.ResourceID, record.EvidenceRefs)
 	if !ok {
 		return true, nil
 	}
@@ -613,7 +594,7 @@ func (a *API) visibleApprovalPage(r *http.Request, principal authz.Principal, te
 		for _, row := range rows {
 			// Load a deny-only index lazily. A hidden environment may account
 			// for many pages. Check every potentially visible record live below.
-			if name, ok := approvalRecordSecretName(row); ok && a.store != nil {
+			if name, ok := approvalresource.SecretName(row.ResourceKind, row.ResourceID, row.EvidenceRefs); ok && a.store != nil {
 				if hidden == nil {
 					prefixes, err := a.hiddenSecretPrefixes(ctx, tenantID)
 					if err != nil {

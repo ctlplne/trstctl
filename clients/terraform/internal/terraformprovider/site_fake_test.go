@@ -43,6 +43,7 @@ type fakeTrstctl struct {
 	targets   map[string]map[string]any
 	identity  map[string]map[string]any // identity id -> fields of the application view
 	sources   map[string]map[string]any
+	segments  map[string]map[string]any
 	schedules map[string]map[string]any
 	policies  map[string]map[string]any
 	seq       int
@@ -59,7 +60,7 @@ type fakeTrstctl struct {
 
 func newFake(t *testing.T) (*fakeTrstctl, *httptest.Server) {
 	f := &fakeTrstctl{t: t, targets: map[string]map[string]any{}, identity: map[string]map[string]any{},
-		sources: map[string]map[string]any{}, schedules: map[string]map[string]any{}, policies: map[string]map[string]any{}}
+		sources: map[string]map[string]any{}, segments: map[string]map[string]any{}, schedules: map[string]map[string]any{}, policies: map[string]map[string]any{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -279,6 +280,21 @@ func (f *fakeTrstctl) closeSites(w http.ResponseWriter, key string, body map[str
 
 func (f *fakeTrstctl) discoveryRoute(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
 	switch {
+	case r.URL.Path == "/api/v1/discovery/segments" && r.Method == http.MethodPost:
+		name := fmt.Sprint(body["name"])
+		if f.segments[name] == nil {
+			f.segments[name] = map[string]any{"id": f.id("segment")}
+		}
+		for _, field := range []string{"name", "ranges", "staleness_hours", "excluded", "exclusion_reason"} {
+			f.segments[name][field] = body[field]
+		}
+		f.reply(w, 201, f.segments[name])
+	case r.URL.Path == "/api/v1/discovery/segments":
+		items := []any{}
+		for _, s := range f.segments {
+			items = append(items, s)
+		}
+		f.reply(w, 200, map[string]any{"items": items})
 	case r.URL.Path == "/api/v1/discovery/sources" && r.Method == http.MethodPost:
 		for id, s := range f.sources {
 			switch {

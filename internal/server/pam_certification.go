@@ -183,9 +183,9 @@ func (s *pamService) PAMCertificationCampaign(ctx context.Context, tenantID stri
 	items = append(items, orchestrator.NHIReviewItemRequest{NHIID: "pam-responders:emergency", NHIKind: "approver_list",
 		DisplayName: "emergency responders", Resource: "emergency access", Entitlement: responderList, Risk: "high",
 		EvidenceRefs: []string{"pam-responders:" + strconv.Itoa(len(responders))}})
-	if len(items) > orchestrator.MaxNHIReviewCampaignItems {
-		return orchestrator.NHIReviewCampaignStartRequest{}, fmt.Errorf("%w: %d accounts and approver lists exceed a campaign's %d items", api.ErrPAMInvalid,
-			len(items), orchestrator.MaxNHIReviewCampaignItems)
+	if len(items) > orchestrator.MaxPAMCertificationAccounts {
+		return orchestrator.NHIReviewCampaignStartRequest{}, fmt.Errorf("%w: %d accounts and approver lists exceed a certification's %d", api.ErrPAMInvalid,
+			len(items), orchestrator.MaxPAMCertificationAccounts)
 	}
 	to := s.clock().UTC()
 	from := to.Add(-PAMReachPeriod)
@@ -193,9 +193,10 @@ func (s *pamService) PAMCertificationCampaign(ctx context.Context, tenantID stri
 	if err != nil {
 		return orchestrator.NHIReviewCampaignStartRequest{}, err
 	}
-	items = append(items, pamReachItems(people, enabled, orchestrator.MaxNHIReviewCampaignItems-len(items),
+	room := max(orchestrator.MaxNHIReviewCampaignItems-len(items), orchestrator.MinPAMCertificationPeople)
+	items = append(items, pamReachItems(people, enabled, room,
 		PAMReachPeriodRefPrefix+from.Format("2006-01-02")+"/"+to.Format("2006-01-02"))...)
-	return orchestrator.NHIReviewCampaignStartRequest{Scope: PAMCertificationScope, Items: items}, nil
+	return orchestrator.NHIReviewCampaignStartRequest{Scope: PAMCertificationScope, Items: items, ItemLimit: len(items)}, nil
 }
 
 func firstNonEmptyString(values ...string) string {

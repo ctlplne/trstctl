@@ -1259,7 +1259,9 @@ have opened it until then. What a person opened as an emergency, without an appr
 risk. An emergency responder's item says that they may open every account and
 host without review. The people appear as items of kind `person_access` in the review's
 items (`evidence_refs` begin with `pam-reach`), on the review's page, and in the signed
-result. A review holds at most 100 items. When the people do not all fit, those with the
+result. A certification lists up to 400 accounts and approver lists, and after them the
+people. It holds 100 items, or more when the accounts alone fill them: at least 20 items
+are then kept for people. When the people do not all fit, those with the
 widest reach get an item each and the last item names the others. A reviewer's revoke of an account disables it (the item closes when it reads
 disabled); a revoked approver list is changed by hand. Once every item is decided,
 `GET /api/v1/access/reviews/{id}/result` (CLI `access reviews result`) returns the

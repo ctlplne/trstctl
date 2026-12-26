@@ -18,6 +18,7 @@ import (
 	googleuuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -256,7 +257,7 @@ func (a *API) applySecretPromotion(w http.ResponseWriter, r *http.Request) {
 // secretPromotionApprovalKind is the approval request kind of a promotion
 // into a restricted environment (A236-L1); its resource is
 // "<project>/<environment>".
-const secretPromotionApprovalKind = "secret_promotion"
+const secretPromotionApprovalKind = approvalresource.PromotionKind
 
 // secretPromotionApproval is four-eyes for a promotion into a restricted
 // environment (A236-L1): an exact single-use approval of this plan, decided by

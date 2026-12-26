@@ -21,6 +21,7 @@ operation ids drift.
 | `trstctl_pki_certificate` | resource | A short-lived certificate and key for automation. |
 | `trstctl_deployment_target` | resource | A destination: where trstctl installs a certificate, such as an NGINX file pair on a host with an agent. |
 | `trstctl_endpoint` | resource | A site: a name on a destination, with its owner, CA and profile. trstctl issues, installs and renews its certificate. |
+| `trstctl_discovery_segment` | resource | A named part of your network that scans name. |
 | `trstctl_discovery_source` | resource | A place that trstctl scans for certificates, with the schedule of the scan. |
 | `trstctl_notification_routing_policy` | resource | A route for warnings: which channels hear of the alerts of a scope. |
 | `trstctl_owner` | data source | Finds an owner by name and returns its id. |
@@ -159,7 +160,7 @@ The token needs only the scopes of the resources you manage:
 | `trstctl_deployment_target`, its data source | `connectors:write`, `connectors:read` |
 | `trstctl_endpoint` | `connectors:write`, `certs:issue`, `identities:read`; with `on_destroy = "close"`, and when a certificate is replaced, also `identities:write` |
 | `trstctl_endpoint_certificate` data source | `identities:read` |
-| `trstctl_discovery_source` | `discovery:write`, `discovery:read` |
+| `trstctl_discovery_segment`, `trstctl_discovery_source` | `discovery:write`, `discovery:read` |
 | `trstctl_notification_routing_policy` | `notifications:write`, `notifications:read` |
 | `trstctl_certificate_authority` data source | `certs:request` |
 | `trstctl_agent` data source | `agents:read` |
@@ -439,14 +440,18 @@ A site that someone closed or revoked outside Terraform shows as a resource to c
 ## Discovery sources and schedules
 
 `trstctl_discovery_source` manages a place that trstctl scans, and the schedule that scans it again and
-again. A `network` or `ssh` source names a segment that you declared before with
-`trstctl-cli discovery segments create`.
+again. A `network` or `ssh` source names a segment, which `trstctl_discovery_segment` declares.
 
 ```hcl
+resource "trstctl_discovery_segment" "lan" {
+  name   = "lan"
+  ranges = ["10.0.0.0/24"]
+}
+
 resource "trstctl_discovery_source" "lan" {
   name              = "lan-tls"
   kind              = "network"
-  config_json       = jsonencode({ segment = "lan", cidr = "10.0.0.0/24", ports = [443, 8443] })
+  config_json       = jsonencode({ segment = trstctl_discovery_segment.lan.name, cidr = "10.0.0.0/24", ports = [443, 8443] })
   schedule_interval = "24h"
 }
 ```
@@ -459,7 +464,11 @@ it keeps its findings; a new `kind` starts another source. A create refuses a na
 never changes a source that you did not write; it takes back the one that a destroy of the same settings left.
 Import a source by its id or name; the import takes over its schedule when it has exactly one that is active.
 
-trstctl cannot delete a source. Destroy retires the schedule, so nothing scans by itself any more, and
+A segment takes `ranges`, `staleness_hours` (168 unless you say otherwise) and, to leave it out of discovery on
+purpose, `excluded = true` with an `exclusion_reason`. A new `name` declares another segment. A create refuses a
+name that a segment with other settings has. Import a segment by its id or name.
+
+trstctl cannot delete a segment or a source. Destroying a segment leaves it declared. Destroy retires the schedule, so nothing scans by itself any more, and
 leaves the source with its findings.
 
 ## Routes for warnings
@@ -753,11 +762,15 @@ resource "trstctl_notification_routing_policy" "warnings" {
   default_channels = [trstctl_notification_channel.ops.id]
 }
 
-# The segment "lan" is declared once with `trstctl-cli discovery segments create`.
+resource "trstctl_discovery_segment" "lan" {
+  name   = "lan"
+  ranges = ["127.0.0.1/32"]
+}
+
 resource "trstctl_discovery_source" "lan" {
   name              = "lan-tls"
   kind              = "network"
-  config_json       = jsonencode({ segment = "lan", cidr = "127.0.0.1/32", ports = [tonumber(split(":", var.listen_address)[1])] })
+  config_json       = jsonencode({ segment = trstctl_discovery_segment.lan.name, cidr = "127.0.0.1/32", ports = [tonumber(split(":", var.listen_address)[1])] })
   schedule_interval = "24h"
 }
 

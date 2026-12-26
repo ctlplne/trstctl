@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "@/App";
@@ -57,11 +57,6 @@ const readerMay: Record<string, RegExp[]> = {
   "/migration": [/^start migration plan$/i],
 };
 
-// Not yet hidden for a reader. Remove a line when its page is.
-const stillShown: Record<string, RegExp[]> = {
-  "/certificates": [/^import inventory$/i, /^add certificate$/i],
-};
-
 const routes = appRoutePaths.filter((path) => !["/login", "/styleguide"].includes(path));
 
 function answer(path: string): Response {
@@ -75,11 +70,29 @@ function answer(path: string): Response {
 }
 
 function enabledChangeControls(root: HTMLElement, route: string): string[] {
-  const allowed = [...(readerMay["*"] ?? []), ...(readerMay[route] ?? []), ...(stillShown[route] ?? [])];
+  const allowed = [...(readerMay["*"] ?? []), ...(readerMay[route] ?? [])];
   return Array.from(root.querySelectorAll<HTMLElement>("main button, main [role=button], main a[role=button]"))
     .filter((element) => !(element as HTMLButtonElement).disabled && element.getAttribute("aria-disabled") !== "true")
     .map((element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").replace(/\s+/g, " ").trim())
     .filter((name) => changeWords.test(name) && !allowed.some((pattern) => pattern.test(name)));
+}
+
+function renderRoute(route: string) {
+  return render(
+    <ThemeProvider>
+      <IntlProvider initialLocale="en-US">
+        <AuthProvider>
+          <ToastProvider>
+            <AppQueryProvider>
+              <MemoryRouter initialEntries={[route]}>
+                <AppRoutes />
+              </MemoryRouter>
+            </AppQueryProvider>
+          </ToastProvider>
+        </AuthProvider>
+      </IntlProvider>
+    </ThemeProvider>,
+  );
 }
 
 describe("a reader sees no control that ends in a refusal", () => {
@@ -97,21 +110,7 @@ describe("a reader sees no control that ends in a refusal", () => {
   it.each(routes)(
     "%s",
     async (route) => {
-      const view = render(
-        <ThemeProvider>
-          <IntlProvider initialLocale="en-US">
-            <AuthProvider>
-              <ToastProvider>
-                <AppQueryProvider>
-                  <MemoryRouter initialEntries={[route]}>
-                    <AppRoutes />
-                  </MemoryRouter>
-                </AppQueryProvider>
-              </ToastProvider>
-            </AuthProvider>
-          </IntlProvider>
-        </ThemeProvider>,
-      );
+      const view = renderRoute(route);
       // Wait for the page itself, not the frame that is drawn while it loads: one main landmark that is
       // no longer busy, with a heading in it.
       await waitFor(
@@ -129,4 +128,70 @@ describe("a reader sees no control that ends in a refusal", () => {
     },
     180_000,
   );
+});
+
+// The certificates page has no data above, so its row actions and dialogs never show. Here it
+// has one certificate, and each dialog of the page is opened the way a reader would.
+describe("a reader is offered no change in the dialogs of the certificates page", () => {
+  const certificate = {
+    id: "leaf-1",
+    tenant_id: "tenant-1",
+    subject: "CN=reader.example.test",
+    fingerprint: "aa11",
+    status: "active",
+    sans: [],
+    identity_ids: [],
+    not_after: "2030-01-01T00:00:00Z",
+  };
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
+        const path = new URL(url, "http://reader.test").pathname;
+        if (path === "/api/v1/certificates") return Response.json({ items: [certificate], next_cursor: "" });
+        if (path === "/api/v1/certificates/leaf-1") return Response.json(certificate);
+        return answer(url);
+      }),
+    );
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  // Every button of the page, inside its dialogs and drawers too.
+  const offered = () =>
+    Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("main :is(button, [role=button]), :is([role=dialog], [role=alertdialog]) :is(button, [role=button])"),
+    )
+      .filter((element) => !element.disabled && element.getAttribute("aria-disabled") !== "true")
+      .map((element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").replace(/\s+/g, " ").trim())
+      .filter((name) => (changeWords.test(name) && !(readerMay["*"] ?? []).some((pattern) => pattern.test(name))) || /^submit to ct$/i.test(name));
+
+  it("import, selection and detail", async () => {
+    renderRoute("/certificates");
+    fireEvent.click(await screen.findByRole("button", { name: "View" }, { timeout: 60_000 }));
+    await screen.findByRole("dialog", { name: "Certificate details" });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(offered(), "certificate details").toEqual([]);
+    cleanup();
+
+    renderRoute("/certificates");
+    await screen.findByRole("button", { name: "View" }, { timeout: 60_000 });
+    fireEvent.click(screen.getByRole("checkbox", { name: /^select .*reader\.example\.test$/i }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(offered(), "selected rows").toEqual([]);
+    cleanup();
+
+    renderRoute("/certificates?import=new");
+    await screen.findByRole("dialog", {}, { timeout: 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(offered(), "import dialog").toEqual([]);
+    cleanup();
+
+    renderRoute("/certificates?tab=crlct&certificate_id=leaf-1");
+    await screen.findByRole("heading", { name: /certificate transparency/i }, { timeout: 60_000 });
+    expect(offered(), "certificate transparency").toEqual([]);
+  }, 180_000);
 });

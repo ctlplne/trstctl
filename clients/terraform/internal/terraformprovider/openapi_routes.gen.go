@@ -74,6 +74,10 @@ const (
 	routeListIdentitiesPath                     = "/api/v1/identities"
 	routeCloseIdentitiesMethod                  = "POST"
 	routeCloseIdentitiesPath                    = "/api/v1/identities/close"
+	routeCreateDiscoverySegmentMethod           = "POST"
+	routeCreateDiscoverySegmentPath             = "/api/v1/discovery/segments"
+	routeListDiscoverySegmentsMethod            = "GET"
+	routeListDiscoverySegmentsPath              = "/api/v1/discovery/segments"
 	routeCreateDiscoverySourceMethod            = "POST"
 	routeCreateDiscoverySourcePath              = "/api/v1/discovery/sources"
 	routeUpdateDiscoverySourceMethod            = "PUT"
@@ -110,6 +114,7 @@ var terraformProviderOperationIDs = []string{
 	"closeIdentities",
 	"createConnectorTarget",
 	"createDiscoverySchedule",
+	"createDiscoverySegment",
 	"createDiscoverySource",
 	"createEndpointBinding",
 	"createNotificationChannel",
@@ -140,6 +145,7 @@ var terraformProviderOperationIDs = []string{
 	"listApprovalRequests",
 	"listConnectorTargets",
 	"listDiscoverySchedules",
+	"listDiscoverySegments",
 	"listDiscoverySources",
 	"listIdentities",
 	"listIssuanceRequestIssuers",

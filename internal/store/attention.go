@@ -68,6 +68,7 @@ func (s *Store) CountConnectorDeliveryAttention(ctx context.Context, tenantID st
 // ListConnectorDeliveryAttentionPage pages the same rows, newest first, with
 // the cursor of the newest-first delivery list.
 func (s *Store) ListConnectorDeliveryAttentionPage(ctx context.Context, tenantID, afterID string, afterUpdatedAt *time.Time, limit int) ([]ConnectorDeliveryReceipt, error) {
+	afterID = fromBeginning(afterID)
 	var out []ConnectorDeliveryReceipt
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -117,6 +118,7 @@ func (s *Store) CountRotationRunAttention(ctx context.Context, tenantID string) 
 
 // ListRotationRunAttentionPage pages those runs by id, as the rotation run list does.
 func (s *Store) ListRotationRunAttentionPage(ctx context.Context, tenantID, afterID string, limit int) ([]RotationRun, error) {
+	afterID = fromBeginning(afterID)
 	var out []RotationRun
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,

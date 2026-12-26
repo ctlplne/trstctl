@@ -363,6 +363,38 @@ func (c *Client) FindDiscoverySources(ctx context.Context, name string) ([]Disco
 	return found, err
 }
 
+// DiscoverySegment is a declared part of the network.
+type DiscoverySegment struct {
+	ID              string   `json:"id,omitempty"`
+	Name            string   `json:"name"`
+	Ranges          []string `json:"ranges"`
+	StalenessHours  int64    `json:"staleness_hours"`
+	Excluded        bool     `json:"excluded"`
+	ExclusionReason string   `json:"exclusion_reason"`
+}
+
+// SaveDiscoverySegment declares a segment, or changes the one that has its name.
+func (c *Client) SaveDiscoverySegment(ctx context.Context, in DiscoverySegment, key string) (DiscoverySegment, error) {
+	in.ID = ""
+	var out DiscoverySegment
+	err := c.do(ctx, routeCreateDiscoverySegmentMethod, routeCreateDiscoverySegmentPath, in, key, &out)
+	return out, err
+}
+
+// FindDiscoverySegment returns the first segment that match accepts; the API lists
+// segments and has no read of one.
+func (c *Client) FindDiscoverySegment(ctx context.Context, match func(DiscoverySegment) bool) (DiscoverySegment, bool, error) {
+	var found DiscoverySegment
+	ok := false
+	err := listAll(ctx, c, routeListDiscoverySegmentsMethod, routeListDiscoverySegmentsPath, func(s DiscoverySegment) bool {
+		if match(s) {
+			found, ok = s, true
+		}
+		return ok
+	})
+	return found, ok, err
+}
+
 // DiscoverySchedule runs a source again and again.
 type DiscoverySchedule struct {
 	ID              string `json:"id,omitempty"`

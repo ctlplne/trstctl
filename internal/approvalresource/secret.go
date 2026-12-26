@@ -48,3 +48,32 @@ func DecodeSecretID(id string) (string, bool) {
 	name, ok := strings.CutPrefix(id, legacySecretPrefix)
 	return name, ok && name != "" && SecretID(name) == id
 }
+
+const (
+	// PromotionKind and ScopedSyncKind are the approval kinds that change the
+	// secrets under a project environment.
+	PromotionKind  = "secret_promotion"
+	ScopedSyncKind = "secret_scoped_sync"
+	// ScopedSyncSourceEvidence marks the evidence that names a scoped sync's
+	// source prefix.
+	ScopedSyncSourceEvidence = "source:"
+)
+
+// SecretName is the secret-store name whose project environment governs an
+// approval request: a secret change's secret, a promotion's target environment,
+// or a scoped sync's source. ok is false for every other request.
+func SecretName(resourceKind, resourceID string, evidence []string) (string, bool) {
+	switch resourceKind {
+	case "secret":
+		return DecodeSecretID(resourceID)
+	case PromotionKind:
+		return resourceID + "/", resourceID != ""
+	case ScopedSyncKind:
+		for _, ref := range evidence {
+			if source, ok := strings.CutPrefix(ref, ScopedSyncSourceEvidence); ok && source != "" {
+				return source, true
+			}
+		}
+	}
+	return "", false
+}

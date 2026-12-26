@@ -157,7 +157,10 @@ const (
 	KindOwnershipReattestation = "ownership.reattestation_requested"
 	KindOwnershipHandoff       = "ownership.handoff"
 	// KindOwnershipRoleRequest asks one named person to accept the role an owner record gives them.
-	KindOwnershipRoleRequest  = "ownership.role_requested"
+	KindOwnershipRoleRequest = "ownership.role_requested"
+	// KindKeyCompromised tells the person who answers for a certificate, and the
+	// deputy, that its private key was compromised.
+	KindKeyCompromised        = "certificate.key_compromised"
 	KindComplianceReportReady = "compliance.report_ready"
 	KindRestoreDrillFailed    = "backup.restore_drill_failed"
 	KindRestoreDrillSkipped   = "backup.restore_drill_skipped"

@@ -593,3 +593,35 @@ data "trstctl_certificate_authority" "builtin" {
 		),
 	}})
 }
+
+// A segment is declared, changed where it is, imported by name, and never silently taken
+// over from someone else who declared it with other settings.
+func TestDiscoverySegmentIsDeclaredAndChanged(t *testing.T) {
+	f, srv := newFake(t)
+	config := func(ranges string, extra string) string {
+		return providerBlock(srv.URL) + fmt.Sprintf("resource \"trstctl_discovery_segment\" \"lan\" {\n  name = \"lan\"\n  ranges = [%q]\n  %s\n}\n", ranges, extra)
+	}
+	is := func(ranges string, hours float64) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			s := f.segments["lan"]
+			if len(f.segments) != 1 || fmt.Sprint(s["ranges"]) != "["+ranges+"]" || s["staleness_hours"] != hours {
+				return fmt.Errorf("segments = %v, want lan with %s for %v hours", f.segments, ranges, hours)
+			}
+			return nil
+		}
+	}
+	runPluginTest(t, f, srv, []resource.TestStep{
+		{Config: config("10.0.0.0/24", ""), Check: is("10.0.0.0/24", 168)},
+		{Config: config("10.0.1.0/24", "staleness_hours = 24"), Check: is("10.0.1.0/24", 24)},
+		{Config: config("10.0.1.0/24", "staleness_hours = 24"), PlanOnly: true},
+		{ResourceName: "trstctl_discovery_segment.lan", ImportState: true, ImportStateId: "lan", ImportStateVerify: true},
+	})
+	other, otherSrv := newFake(t)
+	other.segments["lan"] = map[string]any{"id": other.id("segment"), "name": "lan", "ranges": []any{"192.0.2.0/24"}, "staleness_hours": 168, "excluded": false, "exclusion_reason": ""}
+	runPluginTest(t, other, otherSrv, []resource.TestStep{
+		{Config: providerBlock(otherSrv.URL) + "resource \"trstctl_discovery_segment\" \"lan\" {\n  name = \"lan\"\n  ranges = [\"10.0.0.0/24\"]\n}\n",
+			ExpectError: regexp.MustCompile(`exists already with other settings`)},
+	})
+}

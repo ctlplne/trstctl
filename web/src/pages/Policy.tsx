@@ -918,7 +918,7 @@ function PolicyContent() {
               </p>
             )}
 
-            <ScrollableTableRegion label={t("policy.versions.tableLabel")}>
+            <ScrollableTableRegion label={t("grid.scrollableColumns", { label: t("policy.versions.tableLabel") })}>
               <table className="min-w-full text-left text-sm" aria-label={t("policy.versions.tableLabel")}>
                 <thead className="border-b border-border text-xs text-muted-foreground">
                   <tr>

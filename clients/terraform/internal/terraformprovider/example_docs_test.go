@@ -94,6 +94,7 @@ func TestExampleSetsOnlyAttributesThatExist(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"resource.trstctl_deployment_target", "resource.trstctl_endpoint", "resource.trstctl_discovery_source",
+		"resource.trstctl_discovery_segment",
 		"resource.trstctl_notification_routing_policy", "data.trstctl_certificate_authority", "data.trstctl_agent", "data.trstctl_endpoint_certificate"} {
 		if !seen[want] {
 			t.Errorf("the example does not use %s", want)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // ticketReadInterval is how long after its last change a ticket is read again; ticketSweepBatch bounds one tenant's work in a sweep.
@@ -50,8 +51,9 @@ func (s *Server) sweepTenantTickets(ctx context.Context, tenant string, now time
 	if err != nil {
 		return err
 	}
+	var failures store.RowFailures
 	for _, t := range ended {
-		if err := s.orch.EndTicketCase(ctx, tenant, t); err != nil {
+		if err := failures.Keep(ctx, "ended case of ticket "+t.ID, s.orch.EndTicketCase(ctx, tenant, t)); err != nil {
 			return err
 		}
 	}
@@ -61,9 +63,9 @@ func (s *Server) sweepTenantTickets(ctx context.Context, tenant string, now time
 		return err
 	}
 	for _, t := range stale {
-		if err := s.orch.QueueTicketRead(ctx, tenant, t.ID, now); err != nil {
+		if err := failures.Keep(ctx, "read of ticket "+t.ID, s.orch.QueueTicketRead(ctx, tenant, t.ID, now)); err != nil {
 			return err
 		}
 	}
-	return nil
+	return failures.Err()
 }

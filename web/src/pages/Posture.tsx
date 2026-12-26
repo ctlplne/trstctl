@@ -783,9 +783,8 @@ function CryptoUpgradeSummary({
             <DecisionCount value={total} label={translateNow("source.checked.d2ver00006")} />
             <DecisionCount
               value={attentionCount}
-              label={translateNow(attentionCount === 1 ? "dashboard.attention.needsAttentionOne" : "dashboard.attention.needsAttentionMany", {
-                count: attentionCount,
-              })}
+              label={t(attentionCount === 1 ? "posture.design.assetsToChangeOne" : "posture.design.assetsToChangeMany", { count: attentionCount })}
+              href={assets.length > 0 ? "#crypto-upgrade-assets" : undefined}
               tone={attentionCount > 0 ? "critical" : "neutral"}
             />
           </div>
@@ -801,7 +800,7 @@ function CryptoUpgradeSummary({
           ) : attentionCount === 0 ? (
             <EmptyState title={translateNow("dashboard.attention.healthy")} />
           ) : (
-            <ul aria-labelledby="crypto-upgrade-status" className="grid gap-3">
+            <ul id="crypto-upgrade-assets" aria-labelledby="crypto-upgrade-status" className="grid gap-3">
               {assets.map((asset) => (
                 <li key={asset.id} className="rounded-control border border-border bg-background p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -837,12 +836,20 @@ function CryptoUpgradeSummary({
   );
 }
 
-function DecisionCount({ value, label, tone = "neutral" }: { value: number; label: string; tone?: "neutral" | "critical" }) {
+function DecisionCount({ value, label, href, tone = "neutral" }: { value: number; label: string; href?: string; tone?: "neutral" | "critical" }) {
   const toneClass = tone === "critical" ? "border-destructive/30 bg-destructive/5" : "border-border";
   return (
     <div className={`rounded-control border p-3 ${toneClass}`}>
       <p className="text-display-sm font-semibold text-foreground">{value}</p>
-      <p className="mt-1 text-sm text-muted-foreground">{label}</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {href ? (
+          <a className="underline" href={href}>
+            {label}
+          </a>
+        ) : (
+          label
+        )}
+      </p>
     </div>
   );
 }

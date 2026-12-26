@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -340,5 +341,66 @@ func TestComplianceReportScheduleRunNowMakesTheNextPassRunIt(t *testing.T) {
 	}
 	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/compliance/report-schedules/"+created.ID+"/run", auditWriter, nil); status != http.StatusConflict {
 		t.Fatalf("run now on a paused schedule = %d %s, want 409", status, body)
+	}
+}
+
+// One schedule that cannot be recorded is reported; the schedules after it, in
+// the same tenant and in the next one, still run.
+func TestOneBrokenReportScheduleDoesNotStopTheOthers(t *testing.T) {
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	archiveRoot := t.TempDir()
+	// #nosec G302 -- owner execute is required to traverse this private test directory.
+	if err := os.Chmod(archiveRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.AuditArchiveDir = archiveRoot
+		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(&reportWorkerSigner{key: key}))
+	})
+	ctx := t.Context()
+	const (
+		broken = "11111111-aaaa-4aaa-8aaa-000000000001"
+		after  = "11111111-aaaa-4aaa-8aaa-000000000002"
+		other  = "22222222-aaaa-4aaa-8aaa-000000000003"
+		next   = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	)
+	registerServerTestTenant(t, h.store, h.log, next, "second organization")
+	due := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	for i, s := range []struct{ tenant, id string }{{h.tenant, broken}, {h.tenant, after}, {next, other}} {
+		ev, err := h.log.Append(ctx, events.Event{
+			TenantID: s.tenant, Type: projections.EventComplianceReportScheduleUpserted,
+			Time: due.Add(time.Duration(i)*time.Minute - time.Hour), SchemaVersion: 1,
+			Data: []byte(`{"id":"` + s.id + `","framework":"soc2","name":"daily ` + s.id + `","report_type":"audit_summary","interval_seconds":3600,"enabled":true,"delivery":"audit_export"}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := projections.New(h.store).Apply(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.store.SystemPool().Exec(ctx, `
+		CREATE FUNCTION test_broken_report_schedule() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'this schedule cannot be recorded'; END $$;
+		CREATE TRIGGER test_broken_report_schedule BEFORE INSERT ON compliance_report_runs
+		FOR EACH ROW WHEN (NEW.schedule_id = '`+broken+`') EXECUTE FUNCTION test_broken_report_schedule()`); err != nil {
+		t.Fatal(err)
+	}
+	attempted, err := h.srv.RunComplianceReportsOnce(ctx)
+	if err == nil || !strings.Contains(err.Error(), broken) {
+		t.Fatalf("broken schedule was not reported: %v", err)
+	}
+	if attempted != 3 {
+		t.Fatalf("attempted = %d, want 3 (error %v)", attempted, err)
+	}
+	for _, s := range []struct{ tenant, id string }{{h.tenant, after}, {next, other}} {
+		runs, err := h.store.ListComplianceReportRunsPage(ctx, s.tenant, s.id, time.Time{}, 10)
+		if err != nil || len(runs) != 1 || runs[0].Status != "completed" {
+			t.Fatalf("schedule %s behind the broken one = %+v, %v", s.id, runs, err)
+		}
 	}
 }

@@ -56,6 +56,8 @@ var wanted = []route{
 	{Name: "GetIdentityApplicationView", OpID: "getIdentityApplicationView"},
 	{Name: "ListIdentities", OpID: "listIdentities"},
 	{Name: "CloseIdentities", OpID: "closeIdentities"},
+	{Name: "CreateDiscoverySegment", OpID: "createDiscoverySegment"},
+	{Name: "ListDiscoverySegments", OpID: "listDiscoverySegments"},
 	{Name: "CreateDiscoverySource", OpID: "createDiscoverySource"},
 	{Name: "UpdateDiscoverySource", OpID: "updateDiscoverySource"},
 	{Name: "ListDiscoverySources", OpID: "listDiscoverySources"},

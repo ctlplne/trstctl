@@ -66,7 +66,9 @@ func (s *Server) RunComplianceReportsOnce(ctx context.Context) (int, error) {
 }
 
 // runDueComplianceReports performs the sweep's due-edge attempts; the caller
-// holds reportSweepMu.
+// holds reportSweepMu. A schedule or a tenant that fails is reported and the
+// sweep goes on: it stays due, so ending there would stop every report behind
+// it at every pass.
 func (s *Server) runDueComplianceReports(ctx context.Context, now time.Time) (int, error) {
 	tenants, err := s.store.TenantsWithEnabledComplianceReportSchedules(ctx)
 	if err != nil || len(tenants) == 0 {
@@ -74,29 +76,54 @@ func (s *Server) runDueComplianceReports(ctx context.Context, now time.Time) (in
 	}
 	start := s.reportTenantOffset % len(tenants)
 	attempted := 0
+	var failures store.RowFailures
 	for visited := 0; visited < len(tenants) && attempted < complianceReportSweepLimit; visited++ {
 		index := (start + visited) % len(tenants)
-		tenantID := tenants[index]
-		limit := complianceReportTenantBatch
-		if remaining := complianceReportSweepLimit - attempted; remaining < limit {
-			limit = remaining
-		}
-		due, err := s.store.ComplianceReportSchedulesDue(ctx, tenantID, now, limit)
+		s.reportTenantOffset = (index + 1) % len(tenants)
+		done, err := s.runTenantComplianceReports(ctx, tenants[index], now, complianceReportSweepLimit-attempted, &failures)
+		attempted += done
 		if err != nil {
-			s.reportTenantOffset = (index + 1) % len(tenants)
 			return attempted, err
 		}
-		for _, schedule := range due {
-			processed, err := s.runComplianceReportDue(ctx, schedule, now)
-			if err != nil {
-				s.reportTenantOffset = (index + 1) % len(tenants)
-				return attempted, err
-			}
-			if processed {
-				attempted++
-			}
+	}
+	return attempted, failures.Err()
+}
+
+// runTenantComplianceReports runs one tenant's share of a sweep. It returns how
+// many attempts it made, and an error only when the whole sweep must end. A
+// schedule that fails does not take a place in the tenant's batch.
+func (s *Server) runTenantComplianceReports(ctx context.Context, tenantID string, now time.Time, budget int, failures *store.RowFailures) (int, error) {
+	// A tenant that is out of service waits, and says so once; its other
+	// schedules would be refused for the same reason.
+	keep := func(row string, err error) (bool, error) {
+		if s.lifecycleTenantError("scheduled compliance reports", tenantID, err) == nil {
+			return true, nil
 		}
-		s.reportTenantOffset = (index + 1) % len(tenants)
+		return false, failures.Keep(ctx, row, err)
+	}
+	due, err := s.store.ComplianceReportSchedulesDue(ctx, tenantID, now, budget)
+	if err != nil {
+		_, stop := keep("tenant "+tenantID, err)
+		return 0, stop
+	}
+	attempted, succeeded := 0, 0
+	for _, schedule := range due {
+		if attempted >= budget || succeeded >= complianceReportTenantBatch {
+			break
+		}
+		processed, err := s.runComplianceReportDue(ctx, schedule, now)
+		if err != nil {
+			attempted++
+			deferred, stop := keep("tenant "+tenantID+" report schedule "+schedule.ID, err)
+			if stop != nil || deferred {
+				return attempted, stop
+			}
+			continue
+		}
+		if processed {
+			attempted++
+			succeeded++
+		}
 	}
 	return attempted, nil
 }

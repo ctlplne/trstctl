@@ -504,7 +504,10 @@ describe("posture collector disclosures", () => {
     const upgradeStatus = screen.getByRole("region", { name: "Upgrade status" });
     expect(within(upgradeStatus).getByText("Checked", { exact: true })).toBeInTheDocument();
     expect(within(upgradeStatus).getByText("2", { exact: true })).toBeInTheDocument();
-    expect(within(upgradeStatus).getByText("1 credential needs attention.", { exact: true })).toBeInTheDocument();
+    expect(within(upgradeStatus).getByRole("link", { name: "1 cryptography asset is out of policy or quantum vulnerable." })).toHaveAttribute(
+      "href",
+      "#crypto-upgrade-assets",
+    );
     expect(screen.getByRole("list", { name: "Upgrade status" })).toHaveTextContent("legacy mesh edge");
 
     const inventory = screen.getByText("Algorithm inventory and scan evidence", { exact: true }).closest("details");
@@ -930,8 +933,8 @@ describe("posture collector disclosures", () => {
     });
     await renderPosture();
 
-    expect(await screen.findByText("40 credentials need attention.")).toBeInTheDocument();
-    expect(screen.queryByText("55 credentials need attention.")).not.toBeInTheDocument();
+    expect(await screen.findByText("40 cryptography assets are out of policy or quantum vulnerable.")).toBeInTheDocument();
+    expect(screen.queryByText("55 cryptography assets are out of policy or quantum vulnerable.")).not.toBeInTheDocument();
   });
 
   it("reads the saved CBOM inventory back and shows an explicit verification receipt", async () => {

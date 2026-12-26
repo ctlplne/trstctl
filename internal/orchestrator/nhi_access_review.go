@@ -20,6 +20,16 @@ import (
 
 const MaxNHIReviewCampaignItems = 100
 
+// A certification of privileged accounts must name every account, and after
+// them the people who could open them. It may therefore hold more items than a
+// hand-made review: up to MaxPAMCertificationAccounts accounts and approver
+// lists, and always MinPAMCertificationPeople items for people. The bound keeps
+// the campaign event and its signed result within one message.
+const (
+	MaxPAMCertificationAccounts = 400
+	MinPAMCertificationPeople   = 20
+)
+
 // NHIReviewCampaignStartRequest is metadata-only. It names NHIs, resources,
 // entitlements, and evidence references; it never carries credential values.
 type NHIReviewCampaignStartRequest struct {
@@ -32,6 +42,9 @@ type NHIReviewCampaignStartRequest struct {
 	// SingleOperator lets the tenant's only operator be the reviewer of their
 	// own campaign, while single-operator mode holds.
 	SingleOperator bool `json:"single_operator,omitempty"`
+	// ItemLimit raises MaxNHIReviewCampaignItems for a review that trstctl
+	// builds itself. A request body cannot set it.
+	ItemLimit int `json:"-"`
 }
 
 // NHIReviewItemRequest is one campaign item to certify.
@@ -170,8 +183,8 @@ func normalizeNHIReviewCampaign(ctx context.Context, in NHIReviewCampaignStartRe
 	if len(in.Items) == 0 {
 		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("at least one NHI access review item is required")
 	}
-	if len(in.Items) > MaxNHIReviewCampaignItems {
-		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("at most %d NHI access review items are allowed", MaxNHIReviewCampaignItems)
+	if limit := max(in.ItemLimit, MaxNHIReviewCampaignItems); len(in.Items) > limit {
+		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("at most %d NHI access review items are allowed", limit)
 	}
 	items := make([]projections.NHIAccessReviewItem, 0, len(in.Items))
 	seen := map[string]bool{}

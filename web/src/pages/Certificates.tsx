@@ -95,6 +95,7 @@ import {
   certificateTeamLabel,
   effectiveOwnershipLabel,
   replacedCertificate,
+  retiredButValid,
   certificateProtocol,
   ownerIsReachable,
   teamFacetOptions,
@@ -745,6 +746,7 @@ function CertificateWorkspace() {
   const [ctDialogOpen, setCTDialogOpen] = useState(false);
   const [assignmentIDs, setAssignmentIDs] = useState<string[]>([]);
   const canReadOwners = hasPermission(user, "owners:read");
+  const canWriteCertificates = hasPermission(user, "certs:write");
   const directoryTenant = user?.tenant_id;
   const importContacts = useMemo(
     () => (canReadOwners && ownersObserved && directoryTenant ? owners.filter((owner) => owner.tenant_id === directoryTenant) : null),
@@ -1156,7 +1158,7 @@ function CertificateWorkspace() {
         technicalDetails="Exact evidence includes the subject and SANs, serial number, issuer chain, validity window, source, owner, deployment receipt, renewal job, revocation state, CRL and CT state, and immutable events. Private keys are never displayed."
         actions={
           <>
-            {hasPermission(user, "certs:read") && (
+            {canWriteCertificates && hasPermission(user, "certs:read") && (
               <Button
                 type="button"
                 variant="outline"
@@ -1171,16 +1173,18 @@ function CertificateWorkspace() {
                 {t("certImport.open")}
               </Button>
             )}
-            <Button
-              type="button"
-              disabled={ingestLoading}
-              onClick={() => {
-                setIngestSuccess(null);
-                setShowIngest((v) => !v);
-              }}
-            >
-              {showIngest ? translateNow("source.close.ingest.9381182077") : translateNow("source.add.certificate.6fa2cfd67c")}
-            </Button>
+            {canWriteCertificates && (
+              <Button
+                type="button"
+                disabled={ingestLoading}
+                onClick={() => {
+                  setIngestSuccess(null);
+                  setShowIngest((v) => !v);
+                }}
+              >
+                {showIngest ? translateNow("source.close.ingest.9381182077") : translateNow("source.add.certificate.6fa2cfd67c")}
+              </Button>
+            )}
           </>
         }
       />
@@ -1432,10 +1436,12 @@ function CertificateWorkspace() {
                       <p className="mt-1 text-sm text-muted-foreground">{t("certificates.ct.launchDescription")}</p>
                     )}
                   </div>
-                  <Button type="button" variant="secondary" onClick={() => setCTDialogOpen(true)}>
-                    <Send className="h-4 w-4" aria-hidden="true" />
-                    {t("certificates.ct.launch")}
-                  </Button>
+                  {canWriteCertificates && (
+                    <Button type="button" variant="secondary" onClick={() => setCTDialogOpen(true)}>
+                      <Send className="h-4 w-4" aria-hidden="true" />
+                      {t("certificates.ct.launch")}
+                    </Button>
+                  )}
                 </div>
               </section>
             </div>
@@ -1514,18 +1520,20 @@ function CertificateWorkspace() {
                     }}
                   />
                 )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive-outline"
-                  onClick={() => {
-                    setBulkError(null);
-                    setBulkRevokeOpen(true);
-                  }}
-                >
-                  {translateNow("source.revoke.selected.38b0352f6d")}
-                  {selectedIds.size})…
-                </Button>
+                {hasPermission(user, "identities:write") && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive-outline"
+                    onClick={() => {
+                      setBulkError(null);
+                      setBulkRevokeOpen(true);
+                    }}
+                  >
+                    {translateNow("source.revoke.selected.38b0352f6d")}
+                    {selectedIds.size})…
+                  </Button>
+                )}
               </BulkActionBar>
               <DataGrid
                 ariaLabel="Inventoried certificates"
@@ -2027,6 +2035,9 @@ function CertificateWorkspace() {
                   <dd className="text-status-warning">
                     {t("certificates.replacedAt", { address: detail.replaced_at_address, date: detail.replaced_at.slice(0, 10) })}
                   </dd>
+                )}
+                {retiredButValid(detail) && (
+                  <dd className="text-status-warning">{t("certificates.retiredStillValid", { date: (detail.not_after ?? "").slice(0, 10) })}</dd>
                 )}
               </div>
               <CertificatePlaces places={detail.places} notShown={detail.places_not_shown} />

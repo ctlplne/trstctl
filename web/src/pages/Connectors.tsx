@@ -1136,7 +1136,7 @@ export function Connectors() {
               {relayPlugins.length === 0 ? (
                 <EmptyState title={translateNow("connectors.relayPlugins.emptyTitle")}>{translateNow("connectors.relayPlugins.emptyBody")}</EmptyState>
               ) : (
-                <ScrollableTableRegion label={translateNow("connectors.relayPlugins.title")}>
+                <ScrollableTableRegion label={t("grid.scrollableColumns", { label: translateNow("connectors.relayPlugins.title") })}>
                   <table className="ui-table min-w-304">
                     <caption className="sr-only">{translateNow("connectors.relayPlugins.title")}</caption>
                     <thead>
@@ -1505,7 +1505,7 @@ export function Connectors() {
               {circuits.length === 0 ? (
                 <EmptyState title={t("parity.noOutboxCircuitBreakers_b8a7be")}>{t("parity.noOutboxDestinationHasRecordedCircuit_1c248f")}</EmptyState>
               ) : (
-                <ScrollableTableRegion label={t("parity.outboxCircuitBreakers_278ec6")}>
+                <ScrollableTableRegion label={t("grid.scrollableColumns", { label: t("parity.outboxCircuitBreakers_278ec6") })}>
                   <table className="ui-table min-w-3xl">
                     <caption className="sr-only">{t("parity.outboxCircuitBreakers_278ec6")}</caption>
                     <thead>

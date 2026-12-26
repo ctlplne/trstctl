@@ -261,7 +261,7 @@ func TestProviderDeclaresEveryResourceAndDataSource(t *testing.T) {
 		sources = append(sources, resp.TypeName)
 	}
 	wantResources := "trstctl_profile trstctl_pki_certificate trstctl_secret trstctl_owner trstctl_notification_channel trstctl_access_role " +
-		"trstctl_deployment_target trstctl_endpoint trstctl_discovery_source trstctl_notification_routing_policy"
+		"trstctl_deployment_target trstctl_endpoint trstctl_discovery_segment trstctl_discovery_source trstctl_notification_routing_policy"
 	if got := strings.Join(resources, " "); got != wantResources {
 		t.Errorf("resources = %q", got)
 	}

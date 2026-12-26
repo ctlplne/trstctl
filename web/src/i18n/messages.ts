@@ -32,6 +32,20 @@ export const messages = {
   "move.loadFailed": { defaultMessage: "The sites could not be read", description: "Moving the certificates of one authority." },
   "move.none": { defaultMessage: "No current certificate from {issuer} is in the inventory.", description: "Moving the certificates of one authority." },
   "move.sitesFound": { defaultMessage: "{count} sites hold a certificate from {issuer}.", description: "Moving the certificates of one authority." },
+  "move.proof.heading": { defaultMessage: "What the listed sites still need", description: "Label of the summary of a move's sites." },
+  "move.proof.host": {
+    defaultMessage:
+      "Found sites whose host proves the key: {count}. You need to do nothing. Each host proves its key when the move starts; a host that cannot gets no certificate and raises an alert.",
+    description: "Summary of a move's sites by what they need.",
+  },
+  "move.proof.person": {
+    defaultMessage: "Found sites that wait for your confirmation: {count}. Check that each host serves the site, then select it. Each site says why.",
+    description: "Summary of a move's sites by what they need.",
+  },
+  "move.proof.cannot": {
+    defaultMessage: "Sites that cannot be moved from here: {count}. Each says why. Replace those certificates where they are managed.",
+    description: "Summary of a move's sites by what they need.",
+  },
   "move.truncated": {
     defaultMessage: "Only the first {count} sites are listed. Move these, then list the sites again.",
     description: "Moving the certificates of one authority.",
@@ -1347,6 +1361,10 @@ export const messages = {
   "owners.proposal.name": {
     defaultMessage: "Proposed owner: {owner}",
     description: "A certificate without an owner, with the owner of the certificate it replaced.",
+  },
+  "certificates.retiredStillValid": {
+    defaultMessage: "Marked as replaced, but not revoked: it stays valid at its CA until {date}. Revoke it to end it before then.",
+    description: "Certificate detail: retired from use without a successor or revocation.",
   },
   "certificates.replacedAt": {
     defaultMessage: "Replaced: a scan on {date} read another certificate at {address}.",
@@ -46744,6 +46762,14 @@ export const messages = {
   "posture.design.upgradeStatus": {
     defaultMessage: "Upgrade status",
     description: "Upgrade summary heading.",
+  },
+  "posture.design.assetsToChangeOne": {
+    defaultMessage: "1 cryptography asset is out of policy or quantum vulnerable.",
+    description: "Readiness count of exactly one asset; it links to that row of the list below.",
+  },
+  "posture.design.assetsToChangeMany": {
+    defaultMessage: "{count} cryptography assets are out of policy or quantum vulnerable.",
+    description: "Readiness count of assets; it links to exactly those rows of the list below.",
   },
   "posture.design.unknownAlgorithm": {
     defaultMessage:

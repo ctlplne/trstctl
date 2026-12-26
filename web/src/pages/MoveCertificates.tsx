@@ -176,9 +176,19 @@ function MoveReview({ selector, onStarted }: { selector: IssuerSelector; onStart
   }
 
   const reviewed = new Map(review?.preview.items.map((item) => [item.key, item]));
+  const proofOf = (site: Site) => reviewed.get(site.key)?.proof ?? site.proof;
+  const foundSites = list.items.filter((site) => site.kind === "found");
+  const proving = foundSites.filter((site) => proofOf(site) === "host").length;
+  const waiting = foundSites.length - proving;
+  const cannotMove = list.items.filter((site) => site.kind === "cannot_move").length;
   return (
     <form className="grid gap-4" onSubmit={(event) => void reviewMove(event)}>
       <p>{t("move.sitesFound", { count: list.total, issuer: list.issuer_name })}</p>
+      <ul aria-label={t("move.proof.heading")} className="grid gap-1 text-sm">
+        {proving > 0 && <li>{t("move.proof.host", { count: proving })}</li>}
+        {waiting > 0 && <li>{t("move.proof.person", { count: waiting })}</li>}
+        {cannotMove > 0 && <li>{t("move.proof.cannot", { count: cannotMove })}</li>}
+      </ul>
       {list.truncated && <p role="status">{t("move.truncated", { count: list.items.length })}</p>}
       <div className="grid gap-3 rounded-control border border-border p-3 sm:grid-cols-2">
         <Field label={t("move.newAuthority")} required>

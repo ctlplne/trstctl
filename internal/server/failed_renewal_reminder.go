@@ -88,55 +88,67 @@ func (s *Server) queueFailingRenewalReminders(ctx context.Context, tenant string
 		return 0, err
 	}
 	queued := 0
+	var failures store.RowFailures
 	for _, renewal := range failing {
-		mark := failingRenewalMark(renewal, now)
-		if mark == "" {
+		inserted, err := s.queueFailingRenewalReminder(ctx, tenant, renewal, now)
+		if err != nil {
+			if stop := failures.Keep(ctx, "identity "+renewal.IdentityID, err); stop != nil {
+				return queued, stop
+			}
 			continue
 		}
-		key := failingRenewalNoticeKey(renewal, mark)
-		cause := ""
-		if failure, found, err := s.store.LatestRenewalFailure(ctx, tenant, renewal.IdentityID, false); err != nil {
-			return queued, err
-		} else if found {
-			cause = failure.Cause
-		}
-		var owner store.Owner
-		if renewal.OwnerID != "" {
-			if found, err := s.store.GetOwner(ctx, tenant, renewal.OwnerID); err == nil {
-				owner = found
-			} else if !store.IsNotFound(err) {
-				return queued, err
-			}
-		}
-		served := store.Certificate{NotBefore: &renewal.NotBefore, NotAfter: &renewal.NotAfter}
-		next, err := s.nextFailedRenewalTry(ctx, tenant, store.Identity{ID: renewal.IdentityID,
-			Status: string(orchestrator.StateRenewalFailed), Attributes: renewal.Attributes}, served, now)
-		if err != nil {
-			return queued, err
-		}
-		payload, err := json.Marshal(failingRenewalNotice(tenant, renewal, mark, key, cause, owner, next, now))
-		if err != nil {
-			return queued, err
-		}
-		if err := s.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
-			// A later pass keeps the first notice of a mark, whatever changed since.
-			done, err := s.store.OutboxKeyQueuedTx(ctx, tx, tenant, key)
-			if err != nil || done {
-				return err
-			}
-			inserted, err := s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
-				TenantID: tenant, Destination: notify.DestinationRenewalFailure,
-				IdempotencyKey: key, Payload: payload,
-			})
-			if inserted {
-				queued++
-			}
-			return err
-		}); err != nil {
-			return queued, err
+		if inserted {
+			queued++
 		}
 	}
-	return queued, nil
+	return queued, failures.Err()
+}
+
+// queueFailingRenewalReminder queues the notice one failing renewal is due for, once.
+func (s *Server) queueFailingRenewalReminder(ctx context.Context, tenant string, renewal store.FailingRenewal, now time.Time) (bool, error) {
+	mark := failingRenewalMark(renewal, now)
+	if mark == "" {
+		return false, nil
+	}
+	key := failingRenewalNoticeKey(renewal, mark)
+	cause := ""
+	if failure, found, err := s.store.LatestRenewalFailure(ctx, tenant, renewal.IdentityID, false); err != nil {
+		return false, err
+	} else if found {
+		cause = failure.Cause
+	}
+	var owner store.Owner
+	if renewal.OwnerID != "" {
+		if found, err := s.store.GetOwner(ctx, tenant, renewal.OwnerID); err == nil {
+			owner = found
+		} else if !store.IsNotFound(err) {
+			return false, err
+		}
+	}
+	served := store.Certificate{NotBefore: &renewal.NotBefore, NotAfter: &renewal.NotAfter}
+	next, err := s.nextFailedRenewalTry(ctx, tenant, store.Identity{ID: renewal.IdentityID,
+		Status: string(orchestrator.StateRenewalFailed), Attributes: renewal.Attributes}, served, now)
+	if err != nil {
+		return false, err
+	}
+	payload, err := json.Marshal(failingRenewalNotice(tenant, renewal, mark, key, cause, owner, next, now))
+	if err != nil {
+		return false, err
+	}
+	inserted := false
+	err = s.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		// A later pass keeps the first notice of a mark, whatever changed since.
+		done, err := s.store.OutboxKeyQueuedTx(ctx, tx, tenant, key)
+		if err != nil || done {
+			return err
+		}
+		inserted, err = s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
+			TenantID: tenant, Destination: notify.DestinationRenewalFailure,
+			IdempotencyKey: key, Payload: payload,
+		})
+		return err
+	})
+	return inserted, err
 }
 
 // One notice per mark of one incident of one certificate.

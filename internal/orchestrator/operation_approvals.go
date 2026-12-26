@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/approvalresource"
-	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
@@ -395,7 +394,7 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				return err
 			}
 			if decision.SoleOperator {
-				standing, err := o.store.SingleOperatorStandingTx(ctx, tx, tenantID, decision.Approver, authz.ApprovalKindOf(request.ResourceKind, request.Action))
+				standing, err := o.store.RequestSingleOperatorStandingTx(ctx, tx, decision.Approver, request)
 				if err != nil {
 					return err
 				}

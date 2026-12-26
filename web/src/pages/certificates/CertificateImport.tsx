@@ -16,6 +16,8 @@ import { api, ApiError, type Me } from "@/lib/api";
 import type { SwitchingImport, SwitchingImportPreview, SwitchingImportRequest, SwitchingImportRowList } from "@/lib/api-types.gen";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { isAccessDenied, newIdempotencyKey } from "@/lib/apiTransport";
+import { forgetCommand, recallCommand, rememberCommand, settleRefused } from "@/lib/openCommands";
+import { pendingScope } from "@/lib/pendingEndpointBindings";
 import { hasPermission } from "@/lib/access";
 import { liveRefetchInterval, useApiQuery, useQueryClient } from "@/lib/query";
 import { ImportRenewalHandoff } from "./ImportRenewalHandoff";
@@ -193,7 +195,11 @@ function ImportForm({ user, applied, order }: { order?: AccountOrder; user: Me; 
         ? { name, account_order: { ...order, owner_id: owner! }, ...(content ? { public_certificate: content } : {}) }
         : { name, export: content, column_map };
       const report = await api.previewSwitchingImport(input, user.tenant_id, signal);
-      if (!signal.aborted) setReview({ request: { ...input, preview_digest: report.digest }, preview: report, key: newIdempotencyKey() });
+      // An import asked before a reload and never answered is sent again as it
+      // was, so that it is not recorded twice.
+      const open = recallCommand(pendingScope(user), ["certificate-import", input]);
+      const request = { ...input, preview_digest: open?.digest ?? report.digest };
+      if (!signal.aborted) setReview({ request, preview: report, key: open?.key ?? newIdempotencyKey() });
     });
   }
   const newOwners = review?.preview.owners.filter((owner) => owner.create).length ?? 0;
@@ -288,8 +294,18 @@ function ImportForm({ user, applied, order }: { order?: AccountOrder; user: Me; 
               disabled={busy || ownerDenied}
               onClick={() =>
                 void request(async (signal) => {
-                  const record = await api.applySwitchingImport(review.request, review.key, user.tenant_id, signal);
-                  if (!signal.aborted) applied(record);
+                  const { preview_digest: digest, ...input } = review.request;
+                  const command = ["certificate-import", input];
+                  rememberCommand(pendingScope(user), command, { key: review.key, digest });
+                  try {
+                    const record = await api.applySwitchingImport(review.request, review.key, user.tenant_id, signal);
+                    forgetCommand(pendingScope(user), command);
+                    if (!signal.aborted) applied(record);
+                  } catch (failure) {
+                    settleRefused(pendingScope(user), command, failure);
+                    if (failure instanceof ApiError && failure.status === 409) forgetCommand(pendingScope(user), command);
+                    throw failure;
+                  }
                 })
               }
             >

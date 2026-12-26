@@ -757,6 +757,10 @@ Enabling named recipients also enables individual emergency access notices.
 Leaving the domain list empty allows any domain. Named mail shares the relay's
 per-tenant rate limit. The additional expiry setting defaults to off.
 
+With named recipients on, a certificate revoked for key compromise is also mailed to the
+person responsible for it and to the deputy, once each: what happened, what replaces the
+certificate if anything does yet, and what to do.
+
 Local invitations set the username, the role and a contact email. Every person can
 set their own display name and mail address later, without any role change, and
 this works for the only administrator too. Open **People and roles → SSO groups

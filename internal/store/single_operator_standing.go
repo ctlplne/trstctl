@@ -5,9 +5,13 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 )
 
@@ -93,6 +97,48 @@ func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantI
 		return false, err
 	}
 	return onlyDeciderTx(ctx, tx, tenantID, subject, kind)
+}
+
+// RequestSingleOperatorStandingTx is SingleOperatorStandingTx for one request.
+// A change under a restricted secret project environment is decided only by
+// those who may write there, so a person who is not a member does not end the
+// standing of the one who is.
+func (s *Store) RequestSingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, subject string, r OperationApprovalRequest) (bool, error) {
+	kind := authz.ApprovalKindOf(r.ResourceKind, r.Action)
+	name, secret := approvalresource.SecretName(r.ResourceKind, r.ResourceID, r.EvidenceRefs)
+	parts := strings.SplitN(name, "/", 3)
+	if !secret || len(parts) < 3 {
+		return s.SingleOperatorStandingTx(ctx, tx, r.TenantID, subject, kind)
+	}
+	var restricted bool
+	err := tx.QueryRow(ctx, `SELECT restricted FROM secret_project_environments
+		 WHERE tenant_id = $1 AND project = $2 AND slug = $3`, r.TenantID, parts[0], parts[1]).Scan(&restricted)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !restricted) {
+		return s.SingleOperatorStandingTx(ctx, tx, r.TenantID, subject, kind)
+	}
+	if err != nil {
+		return false, err
+	}
+	on, err := s.singleOperatorModeTx(ctx, tx, r.TenantID)
+	if err != nil || !on || subject == "" || kind.Right() == "" {
+		return false, err
+	}
+	rows, err := tx.Query(ctx, `SELECT subject FROM secret_project_members
+		 WHERE tenant_id = $1 AND project = $2 AND role = ANY($4::text[])
+		   AND (cardinality(coalesce(environments, '{}')) = 0 OR $3 = ANY(environments))`,
+		r.TenantID, parts[0], parts[1], []string{SecretProjectRoleDeveloper, SecretProjectRoleAdmin})
+	if err != nil {
+		return false, err
+	}
+	writers, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return false, err
+	}
+	holders, err := othersWhoHoldTx(ctx, tx, r.TenantID, subject, kind.Right(), math.MaxInt32)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(holders, func(holder string) bool { return slices.Contains(writers, holder) }), nil
 }
 
 // onlyDeciderTx reports whether nobody else holds the right that decides kind, whatever the

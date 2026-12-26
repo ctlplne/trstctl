@@ -69,6 +69,8 @@ import {
   type SecretRotationDueEvidence,
 } from "./secrets/SecretsPageParts";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { forgetCommand, recallCommand, rememberCommand, settleRefused } from "@/lib/openCommands";
+import { pendingScope } from "@/lib/pendingEndpointBindings";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useCapabilities, useCapabilityExecution, useRuntimeOperationExecution } from "@/lib/capabilities";
 import { invalidateAppQueryKeys } from "@/lib/query";
@@ -867,6 +869,7 @@ function SecretsWorkspace() {
           throw new Error(t("secrets.approvals.deleteRetryNeedsForm", { name: item.name }));
         }
         await api.deleteSecret(item.name, item.idempotencyKey);
+        forgetCommand(pendingScope(user), ["delete-secret", item.name]);
         setItems((current) => current.filter((secret) => secret.name !== item.name));
         setDeletedRefresh((n) => n + 1);
         setDeleteName("");
@@ -1041,9 +1044,12 @@ function SecretsWorkspace() {
     setNotice(null);
     setDeleteBusy(true);
     const pendingName = deleteName;
-    const idempotencyKey = newIdempotencyKey();
+    const command = ["delete-secret", pendingName];
+    const idempotencyKey = recallCommand(pendingScope(user), command)?.key ?? newIdempotencyKey();
+    rememberCommand(pendingScope(user), command, { key: idempotencyKey });
     try {
       await api.deleteSecret(pendingName, idempotencyKey);
+      forgetCommand(pendingScope(user), command);
       setItems((current) => current.filter((item) => item.name !== pendingName));
       setDeletedRefresh((n) => n + 1);
       setNotice(`Secret ${pendingName} deleted from the native store.`);
@@ -1053,6 +1059,7 @@ function SecretsWorkspace() {
       if (queueSecretApproval("delete", pendingName, idempotencyKey, err)) {
         setDeleteError(t("secrets.approvals.deletePending"));
       } else {
+        settleRefused(pendingScope(user), command, err);
         setDeleteError(apiProblemMessage(err, "Could not delete secret"));
       }
     } finally {
@@ -2474,7 +2481,7 @@ function SecretsWorkspace() {
                 {authMethods === null ? (
                   <p className="text-sm text-muted-foreground">{machineAuthMethodList.unavailable?.detail ?? t("secrets.methods.unavailable")}</p>
                 ) : (
-                  <ScrollableTableRegion className="rounded-panel" label={t("secrets.methods.heading")}>
+                  <ScrollableTableRegion className="rounded-panel" label={t("grid.scrollableColumns", { label: t("secrets.methods.heading") })}>
                     <table className="ui-table min-w-208">
                       <caption className="sr-only">{t("secrets.methods.heading")}</caption>
                       <thead>
@@ -2552,7 +2559,7 @@ function SecretsWorkspace() {
                 {machineSessions === null ? (
                   <p className="text-sm text-muted-foreground">{machineSessionList.unavailable?.detail ?? t("secrets.sessions.unavailable")}</p>
                 ) : (
-                  <ScrollableTableRegion className="rounded-panel" label={t("secrets.sessions.heading")}>
+                  <ScrollableTableRegion className="rounded-panel" label={t("grid.scrollableColumns", { label: t("secrets.sessions.heading") })}>
                     <table className="ui-table min-w-208">
                       <caption className="sr-only">{t("secrets.sessions.heading")}</caption>
                       <thead>

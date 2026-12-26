@@ -90,3 +90,9 @@ export function teamFacetOptions(
   if (selected !== "all" && !options.has(selected)) options.set(selected, selected);
   return Array.from(options, ([value, label]) => ({ value, label })).sort((left, right) => left.label.localeCompare(right.label));
 }
+
+/** Retired from use with no successor recorded and nothing revoked: it still
+ * works until it ends. */
+export function retiredButValid(certificate: Certificate): boolean {
+  return certificate.status === "superseded" && !certificate.replaced_by_id && Date.parse(certificate.not_after ?? "") > Date.now();
+}

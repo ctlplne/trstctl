@@ -544,7 +544,7 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 			if !own {
 				return ErrApprovalSoleOperatorNotRequester
 			}
-			standing, err := s.SingleOperatorStandingTx(ctx, tx, d.TenantID, d.Approver, authz.ApprovalKindOf(r.ResourceKind, r.Action))
+			standing, err := s.RequestSingleOperatorStandingTx(ctx, tx, d.Approver, r)
 			if err != nil {
 				return err
 			}

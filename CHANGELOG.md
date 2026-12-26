@@ -460,6 +460,15 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   revocation: about two seconds at 100,000 certificates, now one to three milliseconds. After an
   upgrade the control plane indexes the older records in the background, and works as before for
   an organization until that is done.
+- When a certificate is revoked for key compromise, the person who answers for it and the deputy
+  each get one mail that says what happened, what replaces it and what to do (needs named
+  recipients for mail).
+- The certificate page says when a certificate that is marked as replaced was never revoked and
+  stays valid until its end date.
+- The page that moves certificates says how many sites prove their key themselves, wait for your
+  confirmation, or cannot be moved from here.
+- Importing certificates and handing them over keep their request across a reload of the page, so
+  that asking again is answered once.
 
 ### Certificate authorities
 
@@ -863,6 +872,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   It used to answer "unreachable".
 - SSH keys show the comment of their file, and the findings list and the search of the console
   find a key by it (`q`).
+- A large JSON export with other unknown field names in every row is reviewed at once instead of
+  after half a minute.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -1336,6 +1347,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   configured.
 - Turning on single-operator mode shows what it changes and asks once. On the command line,
   `trstctl-cli tenant single-operator set --enabled=true` needs `--yes` and takes `--reason`.
+- A reader is no longer offered Import inventory, Add certificate, CT submission or bulk
+  revocation.
+- In a restricted secrets project only its writers count when trstctl decides whether an
+  administrator is the only one who can approve.
 
 ### Secrets and connectors
 
@@ -1424,6 +1439,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A change of a secret that meets another one, which still waits for its approval, is refused with
   that request's ID and how it is approved. The answer was "Idempotency-Key belongs to a different
   application-secret command", although the key was new.
+- Deleting and restoring a secret keep their request across a reload of the page.
 
 ### Privileged access, SSH and code signing
 
@@ -1544,6 +1560,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A retirement that the target refused (`retire_pending`) can be tried again: **Try retirement
   again** in the rotation history, `trstctl-cli secrets rotations retire`, and by itself for a
   check-out. The next rotation retired the next account, and the refused one lived on.
+- A certification of many privileged accounts still lists the people who could open them. It holds
+  up to 400 accounts and approver lists, and always at least 20 people.
+- Asking for a password before its approval answers with the approval's ID and digest.
 
 ### Risk, compliance and audit
 
@@ -1617,6 +1636,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - After a start, the control plane reads the change history once in the background. It keeps about
   130 bytes for each entry in memory, at most a quarter of its memory limit, and refuses a search
   over a history that does not fit, with the reason.
+- One scheduled report that fails no longer stops the others, and one bad row no longer stops
+  ticket upkeep, ownership confirmations or reminders of failing renewals.
 
 ### Assistant interface (MCP)
 
@@ -1867,6 +1888,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the certificate a site serves now. A changed CA, owner or profile replaces the certificate, and
   the old one is revoked only when the host serves the new one. A destroy says in the plan whether
   the site stays in service (the default) or is closed. The provider page has a full example.
+- The Terraform provider has a `trstctl_discovery_segment` resource.
 
 ### Operations (install, backup, restore, high availability, performance)
 
@@ -2118,6 +2140,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The evaluation page lists every setting each capability needs, and
   `deploy/evaluation/enterprise.env` holds them all, commented out (the Linux packages install
   it). `trstctl --check-config` now refuses attested issuance without a trust domain.
+- A certificate file that ends with its root is served without the root (`server.tls.mode=file`).
 
 ### Fixes that fit nowhere else
 

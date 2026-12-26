@@ -18,6 +18,7 @@ import (
 
 	googleuuid "github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -54,7 +55,7 @@ const (
 	scopedSyncModeApproved = "approved"
 	// scopedSyncApprovalKind is the approval request kind of an approved
 	// definition's plan; its resource is the definition's ID.
-	scopedSyncApprovalKind = "secret_scoped_sync"
+	scopedSyncApprovalKind = approvalresource.ScopedSyncKind
 	// scopedSyncAwaitingApproval is the reconcile status of an approved
 	// definition whose current plan waits for its approvers.
 	scopedSyncAwaitingApproval = "awaiting_approval"
@@ -1478,7 +1479,7 @@ func (a *API) authorizeScopedSyncApply(ctx context.Context, tenantID string, d s
 // scopedSyncSourceEvidence prefixes the evidence ref naming an approved
 // definition's source prefix, which the approval routes check the approver's
 // grant against.
-const scopedSyncSourceEvidence = "source:"
+const scopedSyncSourceEvidence = approvalresource.ScopedSyncSourceEvidence
 
 // scopedSyncDestinationsOverlap reports whether a destination (target and
 // prefix) is the same as, or nested in or around, an existing definition's.

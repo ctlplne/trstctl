@@ -999,7 +999,7 @@ func FormatMessage(a Alert) string {
 		// only the internal resource identifier the approval is bound to.
 		return "Approval requested: " + a.Detail
 	}
-	if a.Kind == KindOwnershipRoleRequest && a.Detail != "" {
+	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised) && a.Detail != "" {
 		// Whole sentences: who asks for what, and what to do.
 		return a.Detail
 	}
@@ -1049,6 +1049,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Approval requested")
 	case KindOwnershipRoleRequest:
 		b.WriteString("Responsibility")
+	case KindKeyCompromised:
+		b.WriteString("A certificate's private key was compromised")
 	case KindOwnershipReattestation:
 		b.WriteString("An owner record needs a confirmation")
 	case KindEmergencyAccess:

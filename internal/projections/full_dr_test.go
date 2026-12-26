@@ -1377,6 +1377,9 @@ func seedRecoveredFromPostgresTables(
 	if err := st.RecordProjectionTenantQuarantine(ctx, tenantA, registrationSequence, "nul_text"); err != nil {
 		t.Fatalf("seed durable projection quarantine: %v", err)
 	}
+	if err := st.HoldTenantErasure(ctx, tenantA, registrationID, registrationSequence, "core records"); err != nil {
+		t.Fatalf("seed a waiting erasure: %v", err)
+	}
 	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO federation_peer_checkpoints (peer_id, source_seq, updated_at) VALUES ($1, $2, $3)`, "full-dr-peer", int64(42), now); err != nil {
 		t.Fatalf("seed federation_peer_checkpoints: %v", err)
 	}

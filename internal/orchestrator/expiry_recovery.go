@@ -145,6 +145,19 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 			}
 			var recovery store.ExpiryRecovery
 			if automatic {
+				// Revoking the certificate that replaced this one does not bring the
+				// original back into service, so its case stays closed.
+				successors := []string{prior.SuccessorID}
+				for _, application := range prior.Applications {
+					successors = append(successors, application.SuccessorID)
+				}
+				settled, err := o.store.RevokedSuccessorOfRetiredTx(ctx, tx, tenant, a.CertificateID, successors)
+				if err != nil {
+					return err
+				}
+				if settled {
+					return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
+				}
 				if verified && !row.ExpiryTransferred && sameRecoveryScope(proof, *prior) {
 					return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
 				}

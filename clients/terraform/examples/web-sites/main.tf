@@ -141,11 +141,15 @@ resource "trstctl_notification_routing_policy" "warnings" {
   default_channels = [trstctl_notification_channel.ops.id]
 }
 
-# The segment "lan" is declared once with `trstctl-cli discovery segments create`.
+resource "trstctl_discovery_segment" "lan" {
+  name   = "lan"
+  ranges = ["127.0.0.1/32"]
+}
+
 resource "trstctl_discovery_source" "lan" {
   name              = "lan-tls"
   kind              = "network"
-  config_json       = jsonencode({ segment = "lan", cidr = "127.0.0.1/32", ports = [tonumber(split(":", var.listen_address)[1])] })
+  config_json       = jsonencode({ segment = trstctl_discovery_segment.lan.name, cidr = "127.0.0.1/32", ports = [tonumber(split(":", var.listen_address)[1])] })
   schedule_interval = "24h"
 }
 

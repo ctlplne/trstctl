@@ -696,7 +696,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             </Button>
           )}
         </div>
-        <ScrollableTableRegion label={t("certificateCockpit.queue.title")} className="rounded-none border-0">
+        <ScrollableTableRegion label={t("grid.scrollableColumns", { label: t("certificateCockpit.queue.title") })} className="rounded-none border-0">
           <table id="certificate-action-queue" aria-label={t("certificateCockpit.queue.title")} className="w-full min-w-272 text-left text-sm">
             <thead className="bg-muted text-caption text-muted-foreground">
               <tr>

@@ -8,6 +8,7 @@ import { ToastProvider } from "@/components/ToastProvider";
 import { Certificates } from "@/pages/Certificates";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { ApiError } from "@/lib/api";
+import { repeatedRegionNames } from "./support/regions";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -53,6 +54,7 @@ function signInWithDirectory(options: { retryRenewal?: boolean; requestCertifica
   const state = renderHook(auth.useAuth).result.current;
   const permissions = [
     "certs:read",
+    "certs:write",
     "owners:read",
     "owners:write",
     "identities:read",
@@ -476,6 +478,7 @@ describe("Certificate Lifecycle cockpit", () => {
     apiMock.certificatePage.mockResolvedValue({ items: [fresh] });
     renderPage();
     const queue = await screen.findByRole("table", { name: "Certificate action queue" });
+    expect(repeatedRegionNames(document.body)).toEqual([]);
     expect(await within(queue).findByText(/short.example/)).toBeVisible();
     expect(within(queue).getByText(/Expires within 30 days/)).toBeVisible();
     expect(screen.getByText(/^1 certificate needs action[.]/)).toBeVisible();
@@ -914,6 +917,25 @@ describe("Certificate Lifecycle cockpit", () => {
     return { form, owners, search, idField, review };
   }
 
+  it.each([
+    ["2099-01-02T12:00:00Z", true],
+    ["2020-01-02T12:00:00Z", false],
+  ])("says that a retired certificate which ends on %s is still valid: %s", async (notAfter, stillValid) => {
+    prepareCertificateEvidence();
+    const certificate = {
+      id: "history-leaf",
+      subject: "CN=history.example.test",
+      fingerprint: "history-fingerprint",
+      status: "superseded",
+      not_after: notAfter,
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.getCertificate.mockResolvedValue(certificate);
+    const drawer = await openCertificateEvidence();
+    await within(drawer).findByText("Deployment location");
+    expect(Boolean(within(drawer).queryByText(/not revoked: it stays valid at its CA until 2099-01-02/))).toBe(stillValid);
+  });
+
   it("keeps a typed name out of the import until the operator chooses its exact owner", async () => {
     const { form, owners, search, idField, review } = await beginOwnerSearch();
     const selected = owners[0];
@@ -984,7 +1006,11 @@ describe("Certificate Lifecycle cockpit", () => {
     const state = renderHook(auth.useAuth).result.current;
     const session = vi.spyOn(auth, "useAuth").mockReturnValue({
       ...state,
-      user: { tenant_id: "tenant-1", subject: "editor", permissions: ["certs:read", "owners:read", "owners:write", "notifications:read", "access:read"] },
+      user: {
+        tenant_id: "tenant-1",
+        subject: "editor",
+        permissions: ["certs:read", "certs:write", "owners:read", "owners:write", "notifications:read", "access:read"],
+      },
     });
     const person = { id: "duty-17", name: "Morgan", tenant_id: "tenant-1", kind: "user", email: "test@example.test", escalation_chain: ["backup"] };
     apiMock.owners.mockResolvedValue([person, { ...person, id: "other-33" }]);
