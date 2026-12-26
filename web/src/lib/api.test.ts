@@ -883,6 +883,8 @@ describe("exported API surface census", () => {
       // F38: normalizes subject, caller-held scopes, and bounded lifetime into
       // a server-keyed fingerprint without minting or storing any bearer.
       "/api/v1/ephemeral/api-keys/preview",
+      // Reads one proof against a trust source; it issues and records nothing.
+      "/api/v1/workloads/attester-trust-sources/item%2Fid/test",
       // F30: exact trust configuration, key/proof digests, and lifetime bounds;
       // no attestation verification, signing, event append, or durable write.
       "/api/v1/workloads/attested-issuance/preview",

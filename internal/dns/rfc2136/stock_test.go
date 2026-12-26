@@ -58,8 +58,9 @@ zone "stock.test" { type primary; file "/var/cache/bind/stock.test.db"; allow-up
 			t.Fatal(err)
 		}
 	}
+	// The copied folder keeps the rights of the test's own, which the account of BIND cannot enter.
 	out, err := docker(t, "create", "--publish", "127.0.0.1::53/udp", "--entrypoint", "/bin/sh", stockBINDImage, "-c",
-		"cp /lab/stock.test.db /var/cache/bind/ && chown -R bind /var/cache/bind && exec named -g -u bind -c /lab/named.conf")
+		"cp /lab/* /var/cache/bind/ && chown -R bind /var/cache/bind && exec named -g -u bind -c /var/cache/bind/named.conf")
 	if err != nil {
 		t.Fatalf("create BIND: %v %s", err, out)
 	}
@@ -74,7 +75,8 @@ zone "stock.test" { type primary; file "/var/cache/bind/stock.test.db"; allow-up
 	}
 	port, err := docker(t, "port", id, "53/udp")
 	if err != nil {
-		t.Fatalf("BIND port: %v %s", err, port)
+		logs, _ := docker(t, "logs", id)
+		t.Fatalf("BIND port: %v %s\n%s", err, port, logs)
 	}
 	server := strings.TrimSpace(strings.SplitN(string(port), "\n", 2)[0])
 	loopback := rfc2136.WithEgressPolicy(netsec.SafeClientOptions{AllowPrivateCIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}})
