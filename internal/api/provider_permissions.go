@@ -15,7 +15,7 @@ import (
 // providerPermissionsGuidance is the operator-facing description of the setting.
 const providerPermissionsGuidance = "These settings are held by this tenant and decide what a managed-service provider may do to it. " +
 	"A class set to refuse stops the provider's action before it runs; the refusal and every allowed provider action are recorded in this tenant's history. " +
-	"Until this tenant has its first member, the provider may act so it can set the tenant up."
+	"The provider may act while it is still setting this tenant up. That ends when one of the tenant's own people has signed in with an administrator's right, has set these permissions, or has been added as a member."
 
 // providerPermissionsRoutes serves the tenant's provider permissions. Reading
 // needs the permission the Provider-access policy read uses; changing them
@@ -98,7 +98,8 @@ func (a *API) putProviderPermissions(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatus(http.StatusBadRequest, fmt.Sprintf("%q is not a mode for class %q (allow or refuse)", mode, class))
 			}
 		}
-		set, err := a.orch.SetProviderPermissions(ctx, tenantID, body.Operations, principalSubject(ctx))
+		principal, _ := requestAuthzPrincipal(ctx)
+		set, err := a.orch.SetProviderPermissions(ctx, tenantID, body.Operations, principalSubject(ctx), principal.HostOrigin)
 		if err != nil {
 			return 0, nil, err
 		}

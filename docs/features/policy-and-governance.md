@@ -1446,7 +1446,7 @@ trstctl-cli tenant single-operator set --enabled=true
 ```
 
 Reading the setting needs `access:read`; changing it needs the administrator
-(`*`) permission. Once the tenant has members, it must come from a tenant
+(`*`) permission. Once the tenant is claimed by its own people, it must come from a tenant
 administrator's own sign-in or a token one created: a token minted on the
 deployment host (`trstctl token create`) is refused, because the setting belongs
 to the tenant's people, not to whoever runs the host. Turning it on is refused with a 409 when the deployment runs
@@ -1562,7 +1562,7 @@ What it does not do:
   accept a threshold of 1 by their own policy; this setting does not apply to them.
 - A managed-service provider cannot turn it on for a customer: changing it needs
   the tenant's own administrator, and a token minted on the deployment host is
-  refused once the tenant has a member.
+  refused once the tenant is claimed by its own people.
 - It does not combine with tenant-held approver keys. A tenant whose approver key
   is pinned at the signer gets a 409 when turning the mode on, and a
   single-operator approval is refused for it.

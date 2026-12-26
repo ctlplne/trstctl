@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/ee/billing"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -125,7 +126,9 @@ type Config struct {
 	// so the console verifies the detached JWS rather than trusting a green
 	// `signable` field from the same response.
 	EvidenceVerificationJWKS []byte
-	Telemetry                TelemetryReader
+	// ReceiptKey is the audit-evidence key that signs erasure receipts.
+	ReceiptKey *jose.SigningKey
+	Telemetry  TelemetryReader
 	// Drills runs the on-demand isolation drill (L3). NIL MEANS THE DRILL
 	// ENDPOINT REFUSES: a provider must not be told isolation "passed" by a
 	// plane that has nothing wired to actually test it.
@@ -240,6 +243,7 @@ type Service struct {
 	audit               AuditSink
 	mutations           MutationSink
 	offboarding         *TenantOffboarder
+	receiptKey          *jose.SigningKey
 	activity            ActivitySource
 	authenticator       OperatorAuthenticator
 	delegations         DelegationSource
@@ -300,7 +304,7 @@ func NewService(cfg Config) *Service {
 	// default answer to "which customers may this operator touch", and the only
 	// safe default answer is none.
 	return &Service{license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
-		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding,
+		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding, receiptKey: cfg.ReceiptKey,
 		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands, reservedHosts: reservedBrandHostSet(cfg.ReservedBrandHosts),
 		drills: cfg.Drills, tenantConsent: cfg.TenantConsent, tenantPermissions: cfg.TenantPermissions, auditStreams: cfg.AuditStreams, templates: cfg.Templates, reports: cfg.Reports, clock: clock, maxBreakGlassTTL: maxTTL,
 		billingTargets: append([]BillingTarget(nil), cfg.BillingTargets...), billingCompanies: cfg.BillingCompanies,

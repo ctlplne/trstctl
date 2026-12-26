@@ -19,6 +19,7 @@ import (
 // errors do not enter this path: their original command remains recoverable.
 // The caller holds the Provider authority fence for the entire decision.
 func (o *TenantOffboarder) recordErasureConflict(ctx context.Context, requested events.Event, request AuthorityEvent, now time.Time) error {
+	now = now.UTC() // as the log returns it on a retry
 	id := "provider-offboard-failed-" + requested.ID
 	canonical, found, err := o.log.EventByID(ctx, id)
 	if err != nil {

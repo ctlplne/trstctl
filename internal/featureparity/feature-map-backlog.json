@@ -20560,6 +20560,8 @@
                 "tenant local-signin show",
                 "tenant single-operator get",
                 "tenant single-operator set",
+                "provider customers erasure-receipt",
+                "provider customers overview",
                 "tenant provider-permissions get",
                 "tenant provider-permissions set",
                 "uncertain-deliveries list",

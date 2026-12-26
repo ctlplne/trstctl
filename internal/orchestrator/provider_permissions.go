@@ -19,7 +19,7 @@ import (
 // configure, brand, export, enroll, suspend, offboard) to allow or refuse; a
 // class it does not name keeps its value. Each change is a
 // tenant.provider_permissions.set event in the tenant's own history.
-func (o *Orchestrator) SetProviderPermissions(ctx context.Context, tenantID string, operations map[string]string, by string) (projections.ProviderPermissionsSet, error) {
+func (o *Orchestrator) SetProviderPermissions(ctx context.Context, tenantID string, operations map[string]string, by string, byHost bool) (projections.ProviderPermissionsSet, error) {
 	by = strings.TrimSpace(by)
 	if by == "" {
 		return projections.ProviderPermissionsSet{}, errors.New("orchestrator: a provider-permissions change needs the operator who made it")
@@ -35,7 +35,7 @@ func (o *Orchestrator) SetProviderPermissions(ctx context.Context, tenantID stri
 			return projections.ProviderPermissionsSet{}, fmt.Errorf("orchestrator: %q is not a provider-permission mode (allow or refuse)", mode)
 		}
 	}
-	set := projections.ProviderPermissionsSet{Operations: operations, SetBy: by, SetAt: time.Now().UTC()}
+	set := projections.ProviderPermissionsSet{Operations: operations, SetBy: by, SetAt: time.Now().UTC(), ByHost: byHost}
 	raw, err := json.Marshal(set)
 	if err != nil {
 		return projections.ProviderPermissionsSet{}, err

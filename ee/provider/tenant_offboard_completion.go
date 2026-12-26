@@ -21,6 +21,9 @@ const erasureCompletionPrefix = eventprivacy.OffboardCompletionPrefix
 // after losing this witness first re-verifies the same registration-bound erase.
 // Its projection records a receipt only; it never changes a newer customer.
 func (o *TenantOffboarder) recordErasureCompletion(ctx context.Context, requested events.Event, request AuthorityEvent, now time.Time) error {
+	// The log returns times in UTC, and the bytes below are compared with what
+	// is rebuilt from that time.
+	now = now.UTC()
 	id := erasureCompletionPrefix + requested.ID
 	canonical, found, err := o.log.EventByID(ctx, id)
 	if err != nil {

@@ -24482,6 +24482,12 @@ export interface components {
                 new_key?: string;
                 owner_id?: string;
                 preview?: components["schemas"]["EndpointBindingPreview"];
+                /**
+                 * @description For a site that a file scan found: host when the host proves that it holds the key before it gets a certificate, person when somebody has to confirm the site.
+                 * @enum {string}
+                 */
+                proof?: "host" | "person";
+                proof_note?: string;
                 reason?: string;
                 target_id?: string;
                 target_name?: string;
@@ -24502,7 +24508,7 @@ export interface components {
             reason?: string;
             sites?: {
                 cert_path?: string;
-                /** @description A person knows that this host serves the site. A site that only a file scan found is moved only with it, because the scan is the word of that host's own agent. */
+                /** @description A person knows that this host serves the site. A found site whose proof is person is moved only with it, because the scan is the word of that host's own agent. */
                 confirmed?: boolean;
                 connector?: string;
                 host_profile?: string;
@@ -24542,6 +24548,12 @@ export interface components {
                 kind: "managed" | "found" | "cannot_move";
                 name: string;
                 owner_id?: string;
+                /**
+                 * @description For a site that a file scan found: host when the host proves that it holds the key before it gets a certificate, person when somebody has to confirm the site.
+                 * @enum {string}
+                 */
+                proof?: "host" | "person";
+                proof_note?: string;
                 reason?: string;
                 target_id?: string;
                 target_name?: string;

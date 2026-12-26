@@ -24,10 +24,12 @@ var providerOperations = []providerOperation{
 	{"POST", "/provider/v1/auth/logout", "logoutProviderSession", "End the Provider browser session", "204", "", "", false, false, false},
 	{"POST", "/provider/v1/tenants", "provisionProviderTenant", "Provision one delegated customer", "201", "ProviderProvisionRequest", "ProviderTenant", false, false, false},
 	{"GET", "/provider/v1/tenants", "listProviderTenants", "List only delegated customers", "200", "", "ProviderTenantList", false, false, false},
+	{"GET", "/provider/v1/overview", "getProviderOverview", "Read what is wrong in every customer that the operator may read, worst first", "200", "", "ProviderOverview", false, false, false},
 	{"GET", "/provider/v1/activity", "listProviderActivity", "Read recent Provider authority and customer activity", "200", "", "ProviderActivityList", false, false, false},
 	{"GET", "/provider/v1/operators", "listProviderOperators", "Read workforce lifecycle and grant episodes", "200", "", "ProviderOperatorList", false, false, false},
 	{"GET", "/provider/v1/access/customers", "listProviderAccessCustomers", "List customers available to Provider access administration", "200", "", "ProviderTenantList", false, false, false},
 	{"GET", "/provider/v1/evidence/verification-keys", "getProviderEvidenceVerificationKeys", "Read public invoice verification keys", "200", "", "JWKS", false, false, false},
+	{"GET", "/provider/v1/tenants/{id}/erasure-receipt", "getProviderErasureReceipt", "Read the signed record of what an offboarding erased, counts by kind, also after the customer is gone", "200", "", "ProviderErasureReceipt", false, false, false},
 	{"GET", "/provider/v1/tenants/{id}/health", "getProviderTenantHealth", "Read a delegated customer's narrow health snapshot", "200", "", "ProviderTenantHealth", false, false, false},
 	{"GET", "/provider/v1/tenants/{id}/isolation", "getProviderTenantIsolation", "Read a delegated customer's isolation targets and audit stream as the deployment serves them", "200", "", "ProviderCustomerIsolation", false, false, false},
 	{"GET", "/provider/v1/tenants/{id}/breakglass", "listProviderBreakGlassGrants", "List a delegated customer's bounded emergency access queue", "200", "", "ProviderBreakGlassGrantPage", false, false, false},
@@ -120,6 +122,11 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 			params = append(params, map[string]any{"name": "If-Match", "in": "header", "required": true,
 				"description": "Strong ETag returned by the exact customer's preceding GET /brand.", "schema": map[string]any{"type": "string"}})
 		}
+		if route.id == "getProviderOverview" {
+			for _, name := range []string{"q", "state", "sort", "format"} {
+				params = append(params, map[string]any{"name": name, "in": "query", "required": false, "schema": map[string]any{"type": "string"}})
+			}
+		}
 		if route.id == "listProviderActivity" {
 			params = append(params, map[string]any{"name": "limit", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "minimum": 1}},
 				map[string]any{"name": "cursor", "in": "query", "required": false, "description": "The next_cursor of the preceding page.", "schema": map[string]any{"type": "string"}})
@@ -186,7 +193,7 @@ func providerOpenAPIResponses(route providerOperation) map[string]any {
 	if route.response != "" {
 		success["content"] = map[string]any{contentType: map[string]any{"schema": providerSchemaRef(route.response)}}
 	}
-	if route.id == "getProviderUsageEvidence" {
+	if route.id == "getProviderUsageEvidence" || route.id == "getProviderOverview" {
 		success["content"] = map[string]any{
 			"application/json": map[string]any{"schema": providerSchemaRef(route.response)},
 			"text/csv":         map[string]any{"schema": map[string]any{"type": "string"}},
@@ -278,6 +285,10 @@ func providerOpenAPISchemas() map[string]any {
 		"ProviderOperatorAccess":    object(map[string]any{"identity": providerSchemaRef("ProviderOperatorIdentity"), "delegations": array(providerSchemaRef("ProviderDelegation"))}, "identity", "delegations"),
 		"ProviderOperatorIdentity":  object(map[string]any{"id": str, "external_id": str, "user_name": str, "email": str, "display_name": str, "role": map[string]any{"type": "string", "description": "Stored maximum Provider role. The effective role is the lower of this value and the signed IdP role."}, "active": boolean, "source": str, "created_at": time, "updated_at": time, "deprovisioned_at": time}, "id", "role", "active"),
 		"ProviderDelegation":        object(map[string]any{"grant_event_id": str, "operator_id": str, "customer_id": str, "operation": str, "source": map[string]any{"type": "string", "description": "Grant entry point, distinct from the operator identity source. provider_api covers both console and direct HTTP clients; historical console values do not distinguish them."}, "granted_by": str, "granted_at": time, "expires_at": time, "last_used_at": time, "revoked_at": time, "revoked_by": str}, "grant_event_id", "operator_id", "customer_id", "operation", "granted_at"),
+		"ProviderOverview":          object(map[string]any{"customers": array(providerSchemaRef("ProviderCustomerOverview"))}, "customers"),
+		"ProviderCustomerOverview":  object(map[string]any{"tenant_id": str, "slug": str, "name": str, "status": str, "state": str, "condition": providerSchemaRef("ProviderCustomerCondition"), "waiting_step": str}, "tenant_id", "slug", "name", "status", "state"),
+		"ProviderCustomerCondition": object(map[string]any{"certificates": integer, "certificates_ended": integer, "ending_7_days": integer, "ending_30_days": integer, "ending_7_days_renewing": integer, "ending_30_days_renewing": integer, "sites_serving_ended": integer, "renewals_failed": integer, "renewals_waiting": integer, "agents_off": integer, "approvals_waiting": integer, "last_contact": time}),
+		"ProviderErasureReceipt":    object(map[string]any{"receipt": object(map[string]any{"tenant_id": str, "request_event_id": str, "requested_by": str, "requested_at": time, "erased_at": time, "records_by_kind": map[string]any{"type": "object", "additionalProperties": integer}, "total": integer}, "tenant_id", "erased_at", "records_by_kind", "total"), "signature": object(map[string]any{"alg": str, "key_id": str, "jws": str}, "alg", "key_id", "jws")}, "receipt", "signature"),
 		"ProviderTenantHealth":      object(map[string]any{"tenant_id": str, "health": str, "active_certificates": integer, "workspace_initialized": boolean}, "tenant_id", "health", "active_certificates"),
 		"ProviderCustomerIsolation": object(map[string]any{"tenant_id": str, "model": str, "postgres_schema": str, "jetstream_subject_lane": str, "object_key_prefix": str, "audit_stream": object(map[string]any{"name": str, "exists": boolean, "messages": integer}, "exists", "messages"), "note": str}, "tenant_id", "model", "audit_stream"),
 		"ProviderUsageEvidence":     object(map[string]any{"customer_id": str, "period_start": str, "period_end": str, "lines": array(providerSchemaRef("ProviderUsageLine")), "signable": boolean, "reason": str, "observed_from": str, "observed_to": str, "reconciliation": array(map[string]any{"type": "object"}), "digest": str, "signature": object(map[string]any{"alg": str, "key_id": str, "jws": str}), "guidance": str}, "customer_id", "period_start", "period_end", "signable", "reason", "digest"),

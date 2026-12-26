@@ -866,6 +866,8 @@ type ProviderPermissionsSet struct {
 	Operations map[string]string `json:"operations"`
 	SetBy      string            `json:"set_by"`
 	SetAt      time.Time         `json:"set_at"`
+	// ByHost marks a change made with a token of the deployment host.
+	ByHost bool `json:"by_host,omitempty"`
 }
 
 // ProviderAccessPolicySet is the payload of tenant.provider_access.policy_set
@@ -6341,10 +6343,10 @@ func (p *Projector) applyTenantLifecycleEventProjectionsTx(
 			continue
 		}
 		if err := lifecycle.ApplyTx(ctx, tx, event); err != nil {
-			return fmt.Errorf(
+			return &erasureStepError{step: proj.Name(), err: fmt.Errorf(
 				"projections: transactionally apply tenant lifecycle extension %s seq %d: %w",
 				proj.Name(), event.Sequence, err,
-			)
+			)}
 		}
 	}
 	return nil
@@ -6364,10 +6366,10 @@ func (p *Projector) replayRetainedTenantLifecycleEventProjections(
 				continue
 			}
 			if err := lifecycle.ReplayTenantLifecycleTx(ctx, tx, event); err != nil {
-				return fmt.Errorf(
+				return &erasureStepError{step: proj.Name(), err: fmt.Errorf(
 					"projections: replay tenant lifecycle extension %s seq %d: %w",
 					proj.Name(), event.Sequence, err,
-				)
+				)}
 			}
 		}
 		return nil
@@ -6458,57 +6460,6 @@ func (p *Projector) applyEventProjectionsTx(ctx context.Context, tx pgx.Tx, even
 		}
 	}
 	return nil
-}
-
-func (p *Projector) rebuildEventProjectionsThrough(
-	ctx context.Context,
-	log *events.Log,
-	replayHead uint64,
-	quarantine *tenantPoisonQuarantine,
-	plans ...*retainedLifecycleQuarantinePlan,
-) error {
-	if len(p.eventProjections) == 0 {
-		return nil
-	}
-	p.extensionRebuildMu.Lock()
-	defer p.extensionRebuildMu.Unlock()
-	if err := p.resetEventProjections(ctx); err != nil {
-		return err
-	}
-	if replayHead == 0 {
-		return nil
-	}
-	quarantine.remember = extensionReplayRecheck
-	defer func() { quarantine.remember = 0 }()
-	err := replayProjectionThrough(ctx, log, 0, replayHead, func(e events.Event) error {
-		for _, plan := range plans {
-			if plan.contains(e) {
-				return nil
-			}
-		}
-		if skip, err := quarantine.skipForExtensions(ctx, e); err != nil {
-			return err
-		} else if skip {
-			return nil
-		}
-		if isTenantLifecycleEventType(e.Type) {
-			return quarantine.apply(ctx, e, func() error { return p.replayRetainedTenantLifecycleEventProjections(ctx, e) })
-		}
-		for _, proj := range p.eventProjections {
-			if proj == nil {
-				continue
-			}
-			if err := proj.Apply(ctx, e); err != nil {
-				return quarantine.finishApply(ctx, e,
-					fmt.Errorf("projections: replay extension %s seq %d: %w", proj.Name(), e.Sequence, err))
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		p.extensionsFoldedThrough.Store(replayHead)
-	}
-	return err
 }
 
 // knownSchemaVersions records, per event type the projector decodes, the set of
@@ -7592,7 +7543,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyProviderPermissionsSetTx(ctx, tx, store.ProviderPermissions{
-			TenantID: e.TenantID, Operations: pl.Operations, SetBy: pl.SetBy, SetAt: pl.SetAt,
+			TenantID: e.TenantID, Operations: pl.Operations, SetBy: pl.SetBy, SetAt: pl.SetAt, ByHost: pl.ByHost,
 		})
 	case EventProviderAccessPolicySet:
 		var pl ProviderAccessPolicySet
@@ -13197,8 +13148,10 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 						}
 						skip = skip || skipDynamicSecret
 						if !skip {
-							if err := quarantine.apply(readCtx, e, func() error {
-								return p.applyCore(governanceDecisionHistoryReplay(readCtx), e)
+							if err := p.holdFailedErasure(readCtx, e, func() error {
+								return quarantine.apply(readCtx, e, func() error {
+									return p.applyCore(governanceDecisionHistoryReplay(readCtx), e)
+								})
 							}); err != nil {
 								return err
 							}

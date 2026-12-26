@@ -317,6 +317,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	// are fixed vocabulary.
 	providerPermissions := privacyRules(
 		privacyRule("/operations", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque),
+		privacyRule("/by_host", opaque),
 	)
 	// A95: the customer's Provider-access policy names who set it; a consent
 	// names the deciding subject and may carry a free-text reason.

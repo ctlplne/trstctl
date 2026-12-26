@@ -7171,7 +7171,7 @@ export interface IssuerMovePreview {
   blocked: number;
   digest: string;
   issuer_name: string;
-  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; key_type_changes?: boolean; kind: "managed" | "found" | "cannot_move"; movable: boolean; name: string; needs?: string[]; new_key?: string; owner_id?: string; preview?: EndpointBindingPreview; reason?: string; target_id?: string; target_name?: string })[];
+  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; key_type_changes?: boolean; kind: "managed" | "found" | "cannot_move"; movable: boolean; name: string; needs?: string[]; new_key?: string; owner_id?: string; preview?: EndpointBindingPreview; proof?: "host" | "person"; proof_note?: string; reason?: string; target_id?: string; target_name?: string })[];
   movable: number;
   total: number;
   truncated?: boolean;
@@ -7203,7 +7203,7 @@ export interface IssuerRequest {
 export interface IssuerSiteList {
   authority: string;
   issuer_name: string;
-  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; kind: "managed" | "found" | "cannot_move"; name: string; owner_id?: string; reason?: string; target_id?: string; target_name?: string })[];
+  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; kind: "managed" | "found" | "cannot_move"; name: string; owner_id?: string; proof?: "host" | "person"; proof_note?: string; reason?: string; target_id?: string; target_name?: string })[];
   total: number;
   truncated?: boolean;
 }

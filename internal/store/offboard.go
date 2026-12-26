@@ -132,6 +132,7 @@ var TenantScopedTables = []string{
 	// This operational denial belongs to the tenant's lifecycle and must be
 	// erased before a later registration can start a fresh epoch for the UUID.
 	"projection_tenant_quarantines",
+	"projection_held_erasures",
 	"policy_version_tenant_locks",
 	"projection_applied_event_receipts",
 	"attestations",
@@ -971,6 +972,10 @@ func (s *Store) OffboardTenantTx(ctx context.Context, tx pgx.Tx, tenantID string
 	if _, err := tx.Exec(ctx, `SELECT set_config('trstctl.tenant_id',$1,true),
 		set_config('search_path',$2,true)`, priorTenant, priorSearchPath); err != nil {
 		return att, fmt.Errorf("store: restore tenant offboard scope: %w", err)
+	}
+
+	if err := eraseFamilyTablesTx(ctx, tx, tenantID, &att); err != nil {
+		return att, err
 	}
 
 	// Verification pass: in the same transaction (and same tenant RLS context),

@@ -454,6 +454,24 @@ deletion; in **Recent activity**, check for **Deletion verified**. If work is st
 running or the response is lost, follow the recovery steps below instead of
 assuming that the customer was deleted.
 
+When deletion is verified, save the signed receipt:
+
+```bash
+trstctl-cli provider customers erasure-receipt <tenant-id> > receipt.json
+```
+
+`GET /provider/v1/tenants/{id}/erasure-receipt` returns what the customer held
+when the erasure was accepted, counted by kind of record, with no content. It is
+signed with the audit-evidence key (verify it with the keys at
+`/provider/v1/evidence/verification-keys`) and stays readable after the customer
+is gone, by the operator who asked for the erasure and by a Provider
+administrator.
+
+If the database refuses a step of an erasure, only that customer waits. The other
+customers keep working, `/readyz` stays ready, the overview names the step, and
+the control plane tries it again by itself. **Continue offboarding** also works
+without a restart once the cause is gone.
+
 ### Recover an interrupted offboarding request
 
 A suspension or offboard attempt can return HTTP 503 `customer_work_in_progress` while
@@ -680,6 +698,24 @@ new attempt. Rebuilding the read model can recover a lost registration position
 when the original event is retained; it cannot replace missing source history.
 Do not create a new registration merely to bypass this refusal.
 
+### See every customer at once
+
+**All customers** on the Provider page shows every customer you may read, the
+worst first: certificates in service that have ended or end within 7 and 30 days,
+renewals that failed or wait, host agents that are off, approvals that wait and
+the last contact of an agent. The numbers are those that the customer's own Home
+shows. Filter by name or state, sort, or export the list as CSV.
+
+```bash
+trstctl-cli provider customers overview --state attention
+trstctl-cli provider customers overview --format csv > customers.csv
+```
+
+API: `GET /provider/v1/overview` (`q`, `state`, `sort`, `format`). **Healthy**
+means that none of these is wrong; a certificate that ends soon and renews by
+itself on time is not counted as wrong. A customer whose permissions refuse
+`read` shows as **Not shared**, never as healthy.
+
 ### Read a customer's isolation assurance
 
 Open a customer's setup view, or call `GET /provider/v1/tenants/{id}/isolation`
@@ -756,7 +792,7 @@ operations such as suspend or offboard.
 A customer tenant holds its own list of what a provider may do to it. The provider
 cannot change that list: only the tenant's own administrator can.
 
-| Class | Covers | Before the customer has a member | Once it has one, unless it says otherwise |
+| Class | Covers | While the customer is unclaimed | Once it is claimed, unless it says otherwise |
 |---|---|---|---|
 | `read` | Tenant snapshots, reports, isolation assurance, quota and brand reads | allow | allow |
 | `configure` | Templates, baselines, quota | allow | allow |
@@ -766,8 +802,11 @@ cannot change that list: only the tenant's own administrator can.
 | `enroll` | Enrolling agents through an RMM | allow | refuse |
 | `offboard` | Offboarding the tenant | allow | refuse |
 
-A tenant with no member yet allows everything, so you can set it up. From its
-first member on, exporting its records, enrolling agents into it and offboarding
+A customer is **claimed** as soon as one of its own people has signed in with an
+administrative right (through single sign-on, a directory, a passphrase or a
+passkey), has set these permissions, or has been added as a member. An
+unclaimed customer allows everything, so you can set it up. Once it is claimed,
+exporting its records, enrolling agents into it and offboarding
 it need the customer to allow that class first:
 
 ```bash
@@ -805,18 +844,25 @@ What this does not cover, stated plainly:
   history naming the operator, the delegated operations and who granted it.
 
 Tokens minted on the host. `trstctl token create` on the deployment host is how a
-tenant gets its first token. Any token minted that way carries `origin: host_cli`
-in the token list and in its `api_token.created` event, together with whether the
-tenant already had a member (`tenant_claimed`). Once a tenant has a member, a
-host-minted token (and any token minted with one) cannot change that tenant's
-provider permissions, its single-operator mode or its emergency-access policy,
-and cannot give the customer's consent to emergency access: those answer 403.
+tenant gets its first token. Any token minted that way, and any token minted with
+one, carries `origin: host_cli` in the token list and in its `api_token.created`
+event, together with whether the tenant was already claimed (`tenant_claimed`).
+In a claimed tenant such a token cannot change the provider permissions, the
+single-operator mode or the emergency-access policy, and cannot give the
+customer's consent to emergency access. In a claimed **customer of a provider**
+it also gives no approval or denial, adds or removes no member, changes no role,
+access bundle or approval rule, and makes no other access key. Those requests
+answer 403. Whoever runs the host needs the customer's consent or the emergency
+access, which the customer sees.
 
-A provider with host access can still, without the product stopping it: read the
-database and the keys that wrap tenant data; set up a tenant that has no member
-yet, including its first member; and mint a marked host token for a tenant that
-has members. The marks make the last one visible; nothing here makes the host
-untrusted.
+What the owner of the machine can always do, said plainly: read and change the
+database, use the keys that wrap tenant data, restore or rebuild from the event
+log and backups, run `trstctl token create` (the token is marked, and limited as
+above), give an operator a delegation with `trstctl provider-grant` (the
+customer's permissions still apply, and the grant is in the customer's history)
+and issue a passphrase reset link with `trstctl admin local-signin reset` for a
+local account, which is recorded in that tenant's history. Nothing here makes the
+host untrusted.
 
 ### 6. Prove the refusals
 

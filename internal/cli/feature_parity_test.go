@@ -523,9 +523,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// Reading what Home names first makes 998, previewing the bindings of many sites and closing a ticket 1000, changing a discovery source 1001, changing a privileged target 1002, and moving everything one CA issued 1009.
 	// Listing the ServiceNow and Jira tickets and closing one make 1011, trying a rotation's retirement again 1012, and checking an external CA 1013.
 	// Listing, registering, releasing and withdrawing agents, with the withdrawal
-	// preview, make 1018, and testing a trust source 1019.
-	if len(out) != 1019 {
-		t.Fatalf("CLI commands = %d, want 1019", len(out))
+	// preview, make 1018, and testing a trust source 1019. The provider's overview of every
+	// customer and an erasure receipt make 1021.
+	if len(out) != 1021 {
+		t.Fatalf("CLI commands = %d, want 1021", len(out))
 	}
 	return out
 }

@@ -18,6 +18,7 @@ import { ProviderAccessPanel } from "@/pages/provider/ProviderAccessPanel";
 import { ProviderBillingPanel } from "@/pages/provider/ProviderBillingPanel";
 import { ProviderSetupPanel } from "@/pages/provider/ProviderSetupPanel";
 import { ProviderActivityPanel, ProviderOffboardingAttention } from "@/pages/provider/ProviderActivityPanel";
+import { ProviderOverviewPanel } from "@/pages/provider/ProviderOverviewPanel";
 import { ProviderBreakGlassPanel } from "@/pages/provider/ProviderBreakGlassPanel";
 import { ProviderTemplatesPanel } from "@/pages/provider/ProviderTemplatesPanel";
 import {
@@ -732,6 +733,7 @@ function ProviderConsole({ onSignOut }: { onSignOut: (reason?: "authentication")
           />
         ) : null}
       </section>
+      {session.data ? <ProviderOverviewPanel sessionId={session.data.id} onAuthError={() => onSignOut("authentication")} /> : null}
 
       <ProviderOffboardingAttention
         activity={activity}

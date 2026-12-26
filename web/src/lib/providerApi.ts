@@ -88,6 +88,47 @@ export interface ProviderBillingCompany {
   mapped_at?: string;
 }
 
+export interface ProviderCustomerOverview {
+  tenant_id: string;
+  slug: string;
+  name: string;
+  status: string;
+  state: "attention" | "healthy" | "no_certificates" | "not_shared" | "unavailable" | "leaving";
+  waiting_step?: string;
+  condition?: {
+    certificates: number;
+    certificates_ended: number;
+    ending_7_days: number;
+    ending_30_days: number;
+    renewals_failed: number;
+    renewals_waiting: number;
+    agents_off: number;
+    approvals_waiting: number;
+    last_contact?: string;
+  };
+}
+
+export interface ProviderOverviewQuery {
+  q: string;
+  state: string;
+  sort: string;
+}
+
+function providerOverviewPath(query: ProviderOverviewQuery, format?: "csv"): string {
+  const params = new URLSearchParams(Object.entries({ ...query, format: format ?? "" }).filter(([, value]) => value !== ""));
+  return `/provider/v1/overview?${params.toString()}`;
+}
+
+async function downloadProviderOverview(query: ProviderOverviewQuery): Promise<void> {
+  const response = await providerFetch(providerOverviewPath(query, "csv"));
+  const objectURL = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement("a");
+  anchor.href = objectURL;
+  anchor.download = "customers.csv";
+  anchor.click();
+  URL.revokeObjectURL(objectURL);
+}
+
 export interface ProviderBillingCompanies {
   targets: ProviderBillingTarget[];
   companies: ProviderBillingCompany[];
@@ -634,6 +675,9 @@ export const providerApi = {
   assuranceReports: (customerId: string): Promise<ProviderAssuranceReports> =>
     providerReq<ProviderAssuranceReports>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/assurance-reports`),
   downloadAssuranceReport: downloadProviderAssuranceReport,
+  overview: (query: ProviderOverviewQuery): Promise<{ customers: ProviderCustomerOverview[] }> =>
+    providerReq<{ customers: ProviderCustomerOverview[] }>(providerOverviewPath(query)),
+  downloadOverview: (query: ProviderOverviewQuery): Promise<void> => downloadProviderOverview(query),
   usageEvidence: (customerId: string, periodStart: string, periodEnd: string): Promise<ProviderUsageEvidence> =>
     providerReq<ProviderUsageEvidence>(providerEvidencePath(customerId, periodStart, periodEnd)),
   evidenceVerificationKeys: (): Promise<ProviderEvidenceJWKSet> => providerReq<ProviderEvidenceJWKSet>("/provider/v1/evidence/verification-keys"),
@@ -677,7 +721,12 @@ export const providerApi = {
   setQuota: (id: string, quota: ProviderQuota): Promise<void> =>
     providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/quota`, { method: "PUT", body: JSON.stringify(quota) }),
   billingCompanies: (id: string): Promise<ProviderBillingCompanies> =>
-    providerReq<ProviderBillingCompanies>(`/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies`),
+    providerReq<ProviderBillingCompanies>(`/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies`).then((view) => ({
+      ...view,
+      // A deployment with no billing system has no targets, not a missing list.
+      targets: view.targets ?? [],
+      companies: view.companies ?? [],
+    })),
   setBillingCompany: (id: string, target: string, externalCompanyId: string): Promise<void> =>
     providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies/${encodeURIComponent(target)}`, {
       method: "PUT",

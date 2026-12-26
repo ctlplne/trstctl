@@ -9,6 +9,7 @@ import { AppQueryProvider } from "@/lib/query";
 const { providerMock } = vi.hoisted(() => ({
   providerMock: {
     listTenants: vi.fn(),
+    overview: vi.fn(async () => ({ customers: [] })),
     listActivity: vi.fn(),
     listOlderActivity: vi.fn(),
     provisionTenant: vi.fn(),

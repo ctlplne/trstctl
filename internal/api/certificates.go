@@ -395,6 +395,11 @@ func toCertificateHealthDashboard(s store.CertificateHealthSnapshot) certificate
 		InventoryPath: "/api/v1/certificates",
 		ExpiringPath:  "/api/v1/certificates?expiring_before=" + s.GeneratedAt.Add(30*24*time.Hour).UTC().Format(time.RFC3339Nano) + "&expiring_from=" + s.GeneratedAt.UTC().Format(time.RFC3339Nano),
 		Summary:       summary,
+
+		// Lists stay lists when there is nothing in them.
+		ExpiryBuckets:   []certificateExpiryBucketResponse{},
+		SourceBreakdown: []certificateSourceHealthResponse{},
+		Expiring:        []certificateHealthItem{},
 	}
 	for _, b := range s.ExpiryBuckets {
 		out.ExpiryBuckets = append(out.ExpiryBuckets, certificateExpiryBucketResponse{Name: b.Name, Count: b.Count})

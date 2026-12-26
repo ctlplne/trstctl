@@ -218,7 +218,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `_` and two hexadecimal digits for each such character, for example
   `spiffe://example.org/machine/oidc/esc.oidc_3amia_40corp.example`. Attested, ephemeral and
   broker identities that held `trstctl-hex-...` use the same form. A receiver that compares such
-  an ID needs the new value; a plain name such as `ns/qa/sa/web` is unchanged.
+  an ID needs the new value; a plain name such as `ns/qa/sa/web` is unchanged. An approval of a
+  short-lived credential for such a subject that waits at the upgrade has to be asked for again.
 - **Sites whose first installation check failed are picked up.** An installation of 0.7.5 or
   earlier can hold sites that stayed **Issued** after a failed check, or whose renewal waits for
   **Retry delivery**. After the upgrade their hosts are asked to look again. Where the installed
@@ -236,6 +237,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   most 600 bytes, with keys, passwords and tokens taken out by the agent and again by the control
   plane. Add `"hide_output": true` to an action in the host profile whose program may print
   something else that should stay on the host.
+- **Provider edition: a customer is claimed by its first administrative sign-in**, by any way of
+  signing in, and no longer only by a member record. A token made on the host then changes no
+  provider permission, gives no approval, adds no member and makes no other token in that
+  customer. Permissions that exist at the upgrade count as set by the customer.
 
 ### Certificates and renewals
 
@@ -1280,6 +1285,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   or the deployment asks for one. One person could move an identity to a profile without a review
   and then issue or revoke alone. A new destination or a replacement cannot drop the review
   either.
+- Provider edition: one view of all customers (the Provider page, `GET /provider/v1/overview`,
+  `trstctl-cli provider customers overview`, CSV), the worst first. A customer with an ended
+  certificate is no longer reported as healthy, and one that shares nothing shows as not shared.
+- Provider edition: offboarding a customer works. It failed with `permission denied for table
+  pcas_genesis` and stopped every customer's read model until a restart. A step that the database
+  refuses now holds only that customer and is tried again, and a signed receipt says what was
+  erased, also after the customer is gone.
+- Offboarding also erases agent delegation, decommission, succession and remediation records,
+  which stayed behind. On a server whose clock is not in UTC, offboarding a customer that never
+  enrolled no longer answers 409.
+- Provider edition: the list of customers no longer empties for a while when the control plane
+  catches up with its history, and the Provider page no longer fails when no billing system is
+  configured.
 
 ### Secrets and connectors
 

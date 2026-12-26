@@ -980,6 +980,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if r.mutation {
 			handler = a.refuseDelegatedMutation(r.perm, handler)
 		}
+		if r.mutation {
+			handler = a.refuseHostTokenRoute(r.opID, r.approval, handler)
+		}
 		guarded := a.guard(r.perm, r.scope, handler)
 		if holdsKeyDomain {
 			guarded = keyDomainAhead(guarded)

@@ -106,6 +106,9 @@ func (a *API) onDemandCryptoRiskReport(r *http.Request, limit int) (cryptorisk.R
 	}
 	in.Limit = limit
 	report := cryptorisk.Build(in)
+	if report.Items == nil {
+		report.Items = []cryptorisk.Item{}
+	}
 	if !withCertificates {
 		report.Coverage += " Certificates are not listed: this token may not read certificates."
 	}

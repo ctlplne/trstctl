@@ -54,4 +54,9 @@ describe("Provider public attachment preflight", () => {
     expect(keys[1]).toBeTruthy();
     expect(keys[0]).not.toBe(keys[1]);
   });
+
+  it("takes a null billing list as empty", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ targets: null, companies: [] }), { status: 200 })));
+    await expect(providerApi.billingCompanies("t-1")).resolves.toEqual({ targets: [], companies: [] });
+  });
 });

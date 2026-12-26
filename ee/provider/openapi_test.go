@@ -162,8 +162,9 @@ func TestProviderOpenAPIIncludesConfiguredIdentityRoutes(t *testing.T) {
 	// /rmm-devices/{target}/{device}/actions (POST, MSP-9): 49 / 61;
 	// /doc-records (GET, MSP-14): 50 / 62.
 	// /uncertain-deliveries (GET) and its /{ref}/release (POST): 52 / 64.
-	if len(paths) != 52 || operationCount != 64 {
-		t.Fatalf("configured Provider/SCIM contract = %d paths / %d operations, want 52 / 64", len(paths), operationCount)
+	// The overview of every customer and a customer's erasure receipt: 54 / 66.
+	if len(paths) != 54 || operationCount != 66 {
+		t.Fatalf("configured Provider/SCIM contract = %d paths / %d operations, want 54 / 66", len(paths), operationCount)
 	}
 	components := doc["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)

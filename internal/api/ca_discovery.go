@@ -52,7 +52,7 @@ func (a *API) listCADiscoveryInventory(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "CA discovery inventory is not enabled"))
 		return
 	}
-	var out CADiscoveryInventory
+	out := CADiscoveryInventory{Items: []CADiscoveryItem{}}
 	if a.externalCAs != nil {
 		items, err := a.externalCAs.ListExternalCAs(r.Context(), tenantID)
 		if err != nil {

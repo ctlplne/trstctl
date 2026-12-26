@@ -658,6 +658,14 @@ account as before.
 Migration 0685 adds an index on the deliveries whose check failed. It is built without
 blocking other work, and changes no row.
 
+Migration 0686 creates the table `projection_held_erasures`: the erasure of a customer that
+the database refused, which waits there and is tried again. It is empty after the upgrade.
+
+Migration 0687 adds `admin_since` to `sso_people` and `set_by_tenant` to
+`tenant_provider_permissions`. A person whose present roles include `admin` gets the time of
+the first sign-in. A row of permissions that exists at the upgrade has no value there and
+counts as set by the customer.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

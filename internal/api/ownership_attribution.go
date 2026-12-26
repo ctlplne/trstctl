@@ -159,6 +159,9 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 	var records []ownershipAttributionItem
 	for _, inv := range inventory.Items {
 		owner, source, evidence := resolveOwnershipAttribution(inv, idx, assignmentByInventoryID[inv.ID])
+		if evidence == nil {
+			evidence = []string{}
+		}
 		status := "orphaned"
 		if owner != nil {
 			status = "attributed"

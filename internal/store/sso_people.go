@@ -4,9 +4,12 @@ package store
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // SSOPerson is a person who signed in through an identity provider or a
@@ -32,15 +35,21 @@ func (s *Store) ApplySSOSignInTx(ctx context.Context, tx pgx.Tx, tenantID, subje
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO sso_people
 		(tenant_id, subject, subject_ref, display_name, email, method, roles, roles_from,
-		 first_signed_in_at, last_signed_in_at, last_event_sequence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
+		 first_signed_in_at, last_signed_in_at, last_event_sequence, admin_since)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10,
+		  CASE WHEN $7::text[] && $11::text[] OR EXISTS (SELECT 1 FROM tenant_custom_roles r
+		         WHERE r.tenant_id = $1 AND r.deleted_at IS NULL AND r.name = ANY ($7::text[])
+		           AND r.permissions && ARRAY['*', 'access:write'])
+		       THEN $9::timestamptz END)
 		ON CONFLICT (tenant_id, subject) DO UPDATE SET
 		  display_name = EXCLUDED.display_name, email = EXCLUDED.email, method = EXCLUDED.method,
 		  roles = EXCLUDED.roles, roles_from = EXCLUDED.roles_from,
 		  first_signed_in_at = LEAST(sso_people.first_signed_in_at, EXCLUDED.first_signed_in_at),
-		  last_signed_in_at = EXCLUDED.last_signed_in_at, last_event_sequence = EXCLUDED.last_event_sequence
+		  last_signed_in_at = EXCLUDED.last_signed_in_at, last_event_sequence = EXCLUDED.last_event_sequence,
+		  admin_since = COALESCE(sso_people.admin_since, EXCLUDED.admin_since)
 		WHERE sso_people.last_event_sequence < EXCLUDED.last_event_sequence`,
-		tenantID, subject, subjectRef, displayName, email, method, roles, rolesFrom, at, int64(sequence)) // #nosec G115 -- an event sequence fits a bigint
+		tenantID, subject, subjectRef, displayName, email, method, roles, rolesFrom, at, int64(sequence), // #nosec G115 -- an event sequence fits a bigint
+		administratorRoles())
 	return err
 }
 
@@ -92,4 +101,16 @@ func (s *Store) SSOPersonKnown(ctx context.Context, tenantID, subject string) (b
 			tenantID, subject).Scan(&known)
 	})
 	return known, err
+}
+
+// administratorRoles names the built-in roles that manage who gets into a tenant.
+func administratorRoles() []string {
+	var out []string
+	for name, role := range authz.BuiltinRoles() {
+		if role.Allows(authz.AccessWrite) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

@@ -201,6 +201,8 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.createTenant(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/tenants":
 		h.listTenants(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/overview":
+		h.overview(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/activity":
 		h.listActivity(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/roles":
@@ -215,6 +217,8 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.listAccessCustomers(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/evidence/verification-keys":
 		h.serveEvidenceVerificationKeys(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/erasure-receipt"):
+		h.erasureReceipt(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/health"):
 		h.serveTenantHealth(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/isolation"):
@@ -769,6 +773,53 @@ func (h *handler) listTenants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tenants": tenants})
+}
+
+// overview answers for every customer that the operator may read, as JSON or,
+// with format=csv, as a file for a spreadsheet.
+func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
+	op, ok := h.operatorFromRequest(r)
+	if !ok {
+		writeProviderError(w, ErrProviderUnauthenticated)
+		return
+	}
+	values := r.URL.Query()
+	format := values.Get("format")
+	if format != "" && format != "json" && format != "csv" {
+		writeProviderError(w, operatorInput(errors.New("provider: format must be json or csv")))
+		return
+	}
+	lines, err := h.svc.Overview(r.Context(), op, OverviewQuery{Text: values.Get("q"), State: values.Get("state"), Sort: values.Get("sort")})
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	if format != "csv" {
+		writeJSON(w, http.StatusOK, map[string]any{"customers": lines})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="customers.csv"`)
+	_ = writeOverviewCSV(w, lines)
+}
+
+func (h *handler) erasureReceipt(w http.ResponseWriter, r *http.Request) {
+	op, ok := h.operatorFromRequest(r)
+	if !ok {
+		writeProviderError(w, ErrProviderUnauthenticated)
+		return
+	}
+	customerID, ok := providerTenantPathID(r.URL.Path, "/erasure-receipt")
+	if !ok {
+		writeProviderError(w, operatorInput(errors.New("provider: the receipt path must name exactly one customer")))
+		return
+	}
+	receipt, err := h.svc.ErasureReceipt(r.Context(), op, customerID)
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, receipt)
 }
 
 func (h *handler) runIsolationDrill(w http.ResponseWriter, r *http.Request) {

@@ -37896,6 +37896,17 @@
                 "preview": {
                   "$ref": "#/components/schemas/EndpointBindingPreview"
                 },
+                "proof": {
+                  "description": "For a site that a file scan found: host when the host proves that it holds the key before it gets a certificate, person when somebody has to confirm the site.",
+                  "enum": [
+                    "host",
+                    "person"
+                  ],
+                  "type": "string"
+                },
+                "proof_note": {
+                  "type": "string"
+                },
                 "reason": {
                   "type": "string"
                 },
@@ -37975,7 +37986,7 @@
                   "type": "string"
                 },
                 "confirmed": {
-                  "description": "A person knows that this host serves the site. A site that only a file scan found is moved only with it, because the scan is the word of that host's own agent.",
+                  "description": "A person knows that this host serves the site. A found site whose proof is person is moved only with it, because the scan is the word of that host's own agent.",
                   "type": "boolean"
                 },
                 "connector": {
@@ -38106,6 +38117,17 @@
                   "type": "string"
                 },
                 "owner_id": {
+                  "type": "string"
+                },
+                "proof": {
+                  "description": "For a site that a file scan found: host when the host proves that it holds the key before it gets a certificate, person when somebody has to confirm the site.",
+                  "enum": [
+                    "host",
+                    "person"
+                  ],
+                  "type": "string"
+                },
+                "proof_note": {
                   "type": "string"
                 },
                 "reason": {

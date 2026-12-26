@@ -24,6 +24,9 @@ type TenantErasureRequest struct {
 	RegistrationSequence uint64       `json:"registration_sequence"`
 	RegistrationAbsent   bool         `json:"registration_absent,omitempty"`
 	Actor                events.Actor `json:"actor"`
+	// Records counts, by kind, what the customer held when the erasure was
+	// accepted. The erasure receipt states it.
+	Records map[string]int `json:"records,omitempty"`
 }
 
 // TenantOffboarder uses the production-assembled core projector and the same
@@ -170,11 +173,16 @@ func (o *TenantOffboarder) executeQuiesced(ctx context.Context, service *Service
 					return fmt.Errorf("%w: resolve authorized tenant registration: %v", ErrMutationPersistence, err)
 				}
 			}
+			records, err := o.store.CountTenantRecords(ctx, tenantID)
+			if err != nil {
+				return fmt.Errorf("%w: count customer records: %v", ErrMutationPersistence, err)
+			}
 			now := service.clock()
 			tenant.Status, tenant.UpdatedAt = TenantOffboarding, now
 			request = AuthorityEvent{Tenant: &tenant, RequestBinding: binding,
 				Erasure: &TenantErasureRequest{RegistrationIdentity: registration.EventID, RegistrationSequence: registration.EventSequence, RegistrationAbsent: absent,
-					Actor: events.Actor{Subject: actor.ID, Roles: []string{string(actor.Role)}}},
+					Actor:   events.Actor{Subject: actor.ID, Roles: []string{string(actor.Role)}},
+					Records: records},
 				Audit: AuditEvent{Type: AuditTenantErasureRequested, TenantID: tenantID, OperatorID: actor.ID, OperatorEmail: actor.Email, At: now}}
 			if !absent {
 				// Persist core's registration/actor-bound command receiver before

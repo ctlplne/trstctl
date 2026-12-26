@@ -457,7 +457,9 @@ import (
 // account was tried again, what each external CA last answered to an order and to a check,
 // and which workload each agent ID belongs to. An earlier snapshot would let any workload
 // take an ID again.
-const SnapshotFormatVersion = 174
+// Version 175 keeps who first signed in with an administrator's right, and whether the customer
+// itself set what a provider may do. Without both a customer would count as not claimed again.
+const SnapshotFormatVersion = 175
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

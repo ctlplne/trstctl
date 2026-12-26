@@ -35,8 +35,8 @@ var ProviderPermissionClasses = []string{
 	ProviderClassEnroll, ProviderClassSuspend, ProviderClassOffboard, ProviderClassRelease,
 }
 
-// claimedProviderDefaults is each class's value for a tenant that has a member
-// and has made no explicit choice for it.
+// claimedProviderDefaults is each class's value for a claimed tenant that has
+// made no explicit choice for it.
 var claimedProviderDefaults = map[string]string{
 	ProviderClassRead:      ProviderModeAllow,
 	ProviderClassConfigure: ProviderModeAllow,
@@ -66,6 +66,9 @@ type ProviderPermissions struct {
 	Operations map[string]string
 	SetBy      string
 	SetAt      time.Time
+	// ByHost marks a change made with a token of the deployment host. It does
+	// not count as the tenant's own people taking the tenant.
+	ByHost bool
 }
 
 // ApplyProviderPermissionsSetTx projects tenant.provider_permissions.set. A
@@ -84,12 +87,13 @@ func (s *Store) ApplyProviderPermissionsSetTx(ctx context.Context, tx pgx.Tx, p 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO tenant_provider_permissions (tenant_id, operations, set_by, set_at)
-		VALUES ($1, $2::jsonb, $3, $4)
+	_, err = tx.Exec(ctx, `INSERT INTO tenant_provider_permissions (tenant_id, operations, set_by, set_at, set_by_tenant)
+		VALUES ($1, $2::jsonb, $3, $4, $5)
 		ON CONFLICT (tenant_id) DO UPDATE SET
 		  operations = tenant_provider_permissions.operations || EXCLUDED.operations,
-		  set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at`,
-		p.TenantID, string(raw), p.SetBy, p.SetAt.UTC())
+		  set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,
+		  set_by_tenant = tenant_provider_permissions.set_by_tenant IS TRUE OR EXCLUDED.set_by_tenant`,
+		p.TenantID, string(raw), p.SetBy, p.SetAt.UTC(), !p.ByHost)
 	return err
 }
 
@@ -118,27 +122,39 @@ func (s *Store) ProviderPermissionsFor(ctx context.Context, tenantID string) (Pr
 	return out, found, err
 }
 
-// tenantClaimed reports whether the tenant has at least one member who has not
-// been offboarded.
+// tenantClaimed reports whether the tenant's own people hold it: it has a
+// member who has not been offboarded, somebody has signed in with an
+// administrative right by any way of signing in, or somebody has set what a
+// provider may do.
 func (s *Store) tenantClaimed(ctx context.Context, tenantID string) (bool, error) {
 	claimed := false
 	err := s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (SELECT 1 FROM tenant_members
-			WHERE tenant_id = $1 AND status <> 'offboarded')`, []any{tenantID}, func(row pgx.Row) error {
-		return row.Scan(&claimed)
-	})
+				WHERE tenant_id = $1 AND status <> 'offboarded')
+			OR EXISTS (SELECT 1 FROM sso_people WHERE tenant_id = $1 AND admin_since IS NOT NULL)
+			OR EXISTS (SELECT 1 FROM tenant_provider_permissions WHERE tenant_id = $1 AND set_by_tenant IS NOT FALSE)`,
+		[]any{tenantID}, func(row pgx.Row) error { return row.Scan(&claimed) })
 	return claimed, err
 }
 
-// TenantClaimed reports whether the tenant has at least one active member. It
-// is the line between a tenant a provider is still setting up and one its own
-// people now hold: the provider-permission defaults, the host-token limits and
-// the trust switches all turn on it.
+// TenantClaimed reports whether the tenant's own people hold it (see
+// tenantClaimed). It is the line between a tenant a provider is still setting up
+// and one its own people now hold: the provider-permission defaults, the
+// host-token limits and the trust switches all turn on it.
 func (s *Store) TenantClaimed(ctx context.Context, tenantID string) (bool, error) {
 	return s.tenantClaimed(ctx, tenantID)
 }
 
+// ProviderCustomer reports whether a provider keeps this tenant as one of its
+// customers.
+func (s *Store) ProviderCustomer(ctx context.Context, tenantID string) (bool, error) {
+	customer := false
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (SELECT 1 FROM provider_tenants WHERE tenant_id = $1)`,
+		[]any{tenantID}, func(row pgx.Row) error { return row.Scan(&customer) })
+	return customer, err
+}
+
 // EffectiveProviderPermissions resolves every class to allow or refuse. An
-// unclaimed tenant (no active member yet) allows everything so the provider
+// unclaimed tenant (its own people have not taken it yet) allows everything so the provider
 // can set it up; a claimed tenant takes its explicit value for a class, else
 // the class default. It is the one resolution used by the tenant API and the
 // provider-side reader.

@@ -7,6 +7,59 @@ import (
 	"net/http"
 )
 
+// hostTokenRouteRefusals names, by operation, what a token of the deployment
+// host cannot do in a provider's customer that its own people hold, besides the
+// settings that hostTokenGuarded already lists: give a decision on a request,
+// change who gets in, or make another credential. Every operation that records
+// an approval is refused too.
+var hostTokenRouteRefusals = map[string]string{
+	"upsertMember":                      "who is a member",
+	"offboardMember":                    "who is a member",
+	"defineTenantCustomRole":            "what a role allows",
+	"deleteTenantCustomRole":            "what a role allows",
+	"createAccessBundle":                "what an access bundle grants",
+	"updateAccessBundle":                "what an access bundle grants",
+	"grantAccessBundle":                 "who holds an access bundle",
+	"grantAccessBundleStandingApproval": "a standing approval",
+	"grantCAUpstreamStandingApproval":   "a standing approval",
+	"savePAMAutoApprovalRule":           "what is approved automatically",
+	"setPAMEmergencyResponders":         "who answers emergency access",
+	"reviewPAMEmergencyGrant":           "the review of an emergency session",
+	"createSlackLinkCode":               "who can approve from chat",
+	"setSlackApprovalChannel":           "where approvals are asked for",
+	"executeADCSDecision":               "a decision on a certificate request",
+	"setTenantLocalSignin":              "how people sign in",
+	"createAPIToken":                    "another access key",
+	"issueEphemeralAPIKey":              "another access key",
+	"issueAccessRun":                    "another access key",
+}
+
+// refuseHostTokenRoute applies hostTokenRouteRefusals to one route. approval
+// marks a route that records a decision.
+func (a *API) refuseHostTokenRoute(opID string, approval bool, next http.HandlerFunc) http.HandlerFunc {
+	what, listed := hostTokenRouteRefusals[opID]
+	if !listed {
+		if _, guarded := hostTokenGuarded[opID]; !approval || guarded {
+			return next
+		}
+		what = "a decision on a request"
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		principal, err := requestAuthzPrincipal(r.Context())
+		if err == nil && principal.HostOrigin {
+			customer, err := a.store.ProviderCustomer(r.Context(), principal.TenantID)
+			if err == nil && customer {
+				err = a.refuseHostTokenOnClaimedTenant(r.Context(), principal.TenantID, what)
+			}
+			if err != nil {
+				a.writeError(w, err)
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
 // refuseHostTokenOnClaimedTenant stops a token minted on the deployment host
 // (`trstctl token create`, or a token minted by one) from changing a setting
 // that belongs to the tenant's own people. Until the tenant has a member the
@@ -28,9 +81,10 @@ func (a *API) refuseHostTokenOnClaimedTenant(ctx context.Context, tenantID, what
 	if !claimed {
 		return nil
 	}
-	return errStatus(http.StatusForbidden, "this token was minted on the deployment host (origin host_cli), and this tenant now has members: "+
+	return errStatus(http.StatusForbidden, "this token was minted on the deployment host (origin host_cli), and this tenant's own people now hold it: "+
 		what+" can be changed only with a credential this tenant minted: an access key that a tenant administrator makes in the console (Operations, People and roles, Sessions and access keys), "+
-		"or a token from trstctl-cli access tokens create, run with that administrator's credential")
+		"or a token from trstctl-cli access tokens create, run with that administrator's credential. "+
+		"A provider that needs to act asks the tenant for consent or for emergency access")
 }
 
 // hostTokenGuarded names, by operation, what each operation that
