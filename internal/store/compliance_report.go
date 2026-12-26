@@ -240,7 +240,8 @@ func (s *Store) ComplianceReportSchedulesDue(ctx context.Context, tenantID strin
 func (s *Store) ComplianceInventoryCounts(ctx context.Context, tenantID string) (ComplianceInventoryCounts, error) {
 	var out ComplianceInventoryCounts
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT kind, algorithm, count(*)::integer `+listedCryptoAssetsSQL+` GROUP BY kind, algorithm`, tenantID)
+		rows, err := tx.Query(ctx, `SELECT kind, algorithm, count(*)::integer
+			   FROM crypto_assets WHERE tenant_id = $1 AND `+listedCryptoAssetSQL+` GROUP BY kind, algorithm`, tenantID)
 		if err != nil {
 			return err
 		}

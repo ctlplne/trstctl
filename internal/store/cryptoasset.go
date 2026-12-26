@@ -471,9 +471,9 @@ func (s *Store) CertificateKeyAssetState(ctx context.Context, tenantID string, a
 	return fresh, replaces, err
 }
 
-// listedCryptoAssetsSQL is what the list of cryptography shows. Every report that counts crypto
-// assets counts these rows, so that its number is the number of rows in the list.
-const listedCryptoAssetsSQL = `FROM crypto_assets WHERE tenant_id = $1 AND is_active`
+// listedCryptoAssetSQL holds for a crypto asset that the list of cryptography shows. Every report
+// that counts crypto assets counts these rows, so that its number is the number of rows in the list.
+const listedCryptoAssetSQL = `is_active`
 
 // CryptoKeyAlgorithmUnknown says that a key asset's algorithm could not be read, as with a
 // private key file that needs its passphrase. Such a key is neither quantum-vulnerable nor safe,
@@ -497,7 +497,7 @@ func (s *Store) ListCryptoAssets(ctx context.Context, tenantID string) ([]Crypto
 			`SELECT id::text, tenant_id::text, kind, location, algorithm, key_bits, protocol, cipher,
 			        library, strength, quantum_vulnerable, out_of_policy, reasons, created_at, certificate_fingerprint,
 			        config_source, product_version, supplier_observation, observed_by, last_observed_at
-			   `+listedCryptoAssetsSQL+` ORDER BY location, algorithm, protocol, cipher`, tenantID)
+			   FROM crypto_assets WHERE tenant_id = $1 AND `+listedCryptoAssetSQL+` ORDER BY location, algorithm, protocol, cipher`, tenantID)
 		if err != nil {
 			return err
 		}
