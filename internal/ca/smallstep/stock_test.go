@@ -24,7 +24,7 @@ import (
 // The stock step-ca, set up by its own `step ca init` (version 0.30.2).
 const (
 	stockImage    = "smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270"
-	stockPassword = "trstctl-stock-lab-password"
+	stockPassword = "trstctl-stock-lab-password" // #nosec G101 -- the password of a throwaway CA in a test container (CWE-798)
 )
 
 type stockStepCA struct {

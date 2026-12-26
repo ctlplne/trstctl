@@ -76,7 +76,7 @@ func (s *agentBrokerService) admitAgent(ctx context.Context, tenantID, requester
 	if out.held && agent.AgentID != req.AgentID {
 		return out, refuseAgentRequest("agent ID %q differs only in spelling from an ID that is in use. Write the ID as it was first used, or choose another one", req.AgentID)
 	}
-	if s.requireRegistration && !(out.held && agent.Registered) {
+	if s.requireRegistration && (!out.held || !agent.Registered) {
 		return out, refuseAgentRequest("agent ID %q is not registered, and this installation issues identities to registered agents only. Ask an administrator to register it (trstctl-cli broker agents register)", req.AgentID)
 	}
 	if !out.held {

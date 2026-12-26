@@ -462,7 +462,7 @@ func aesKeyUnwrap(kek, wrapped []byte) ([]byte, error) {
 	for j := 5; j >= 0; j-- {
 		for i := n; i >= 1; i-- {
 			var t [8]byte
-			binary.BigEndian.PutUint64(t[:], uint64(n*j+i))
+			binary.BigEndian.PutUint64(t[:], uint64(n*j+i)) // #nosec G115 -- n counts the eight-byte blocks of one key and j is at most 5 (CWE-190)
 			for x := range a {
 				buf[x] = a[x] ^ t[x]
 			}

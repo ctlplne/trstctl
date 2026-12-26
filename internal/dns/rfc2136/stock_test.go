@@ -88,7 +88,7 @@ zone "stock.test" { type primary; file "/var/cache/bind/stock.test.db"; allow-up
 	query := func() string {
 		values, err := resolver.LookupTXT(context.Background(), "_acme-challenge.stock.test.")
 		var missing *net.DNSError
-		if err != nil && !(errors.As(err, &missing) && missing.IsNotFound) {
+		if err != nil && (!errors.As(err, &missing) || !missing.IsNotFound) {
 			t.Fatalf("query: %v", err)
 		}
 		return strings.Join(values, ",")

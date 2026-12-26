@@ -192,11 +192,12 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, unauthorized)
 		return
 	}
-	notBefore, notAfter := time.Now().Add(-backdate), time.Time{}
+	notBefore := time.Now().Add(-backdate)
 	if body.NotBefore != nil {
 		notBefore = *body.NotBefore
 	}
-	if notAfter = notBefore.Add(maxValidity); body.NotAfter != nil {
+	notAfter := notBefore.Add(maxValidity)
+	if body.NotAfter != nil {
 		notAfter = *body.NotAfter
 	}
 	switch lifetime := notAfter.Sub(notBefore); {
