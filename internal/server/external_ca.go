@@ -52,6 +52,8 @@ type ExternalCA struct {
 	vaultRecovery  *vaultRecovery
 	issuerLifetime ca.Option
 	ARIFetch       ExternalARIFetch
+	// Probe asks the CA's address for any answer, for the connection check.
+	Probe func(context.Context) error
 	// ARIIssuerKeyIDs are the normalized Subject Key Identifiers of this
 	// authority's issuing intermediates (A51): a discovered leaf whose
 	// Authority Key Identifier is one of them is polled for ARI here.
@@ -154,6 +156,7 @@ type externalCARegistry struct {
 	// store refuses a subject key the tenant recorded as compromised before a
 	// CSR goes to any connector (owner decision, batch 11).
 	store *store.Store
+	orch  *orchestrator.Orchestrator
 }
 
 type externalCAEntry struct {
@@ -163,6 +166,7 @@ type externalCAEntry struct {
 	revocationCA  ca.CA
 	vaultRecovery *vaultRecovery
 	ariFetch      ExternalARIFetch
+	probe         func(context.Context) error
 	// ariIssuerKeyIDs is the normalized ARIIssuerKeyIDs set (A51).
 	ariIssuerKeyIDs map[string]struct{}
 	// adcsRevocation is set when an adcs issuer revokes through its relay (A162).
@@ -226,7 +230,7 @@ func (s *Server) buildExternalCAService(d Deps, idem *orchestrator.Idempotency) 
 	if d.Store == nil || idem == nil || s.outbox == nil {
 		return nil, fmt.Errorf("server: external CA registry requires store, idempotency, and outbox")
 	}
-	reg := &externalCARegistry{byID: map[string]externalCAEntry{}, store: d.Store}
+	reg := &externalCARegistry{byID: map[string]externalCAEntry{}, store: d.Store, orch: s.orch}
 	for _, cfg := range externalCAs {
 		id := strings.TrimSpace(cfg.ID)
 		if id == "" {
@@ -289,11 +293,17 @@ func (s *Server) buildExternalCAService(d Deps, idem *orchestrator.Idempotency) 
 		}
 		options := []ca.Option{ca.WithAuditLog(d.Log), ca.WithLifetimeWarning(d.Logger, d.LifecycleAlertBefore),
 			ca.WithOutboxIssueWorker(id, s.wakeOutbox), ca.WithExternalIssueReplaySafety(replaySafety)}
+		if s.orch != nil {
+			revocable := externalCAEntry{meta: meta, revocationCA: implementation, adcsRevocation: cfg.ADCSRevocation,
+				atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1}
+			// An AD CS relay revokes recorded certificates only.
+			options = append(options, ca.WithRefusedCertificateHandler(reg.noteRefused(id, revocable.canRevoke() && cfg.ADCSRevocation.Relay == "")))
+		}
 		if cfg.issuerLifetime != nil {
 			options = append(options, cfg.issuerLifetime)
 		}
 		reg.byID[id] = externalCAEntry{
-			meta: meta, tenantID: strings.TrimSpace(cfg.TenantID), revocationCA: implementation, vaultRecovery: cfg.vaultRecovery,
+			meta: meta, tenantID: strings.TrimSpace(cfg.TenantID), revocationCA: implementation, vaultRecovery: cfg.vaultRecovery, probe: cfg.Probe,
 			ariFetch: cfg.ARIFetch, ariIssuerKeyIDs: issuerKeyIDs, adcsRevocation: cfg.ADCSRevocation, atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1,
 			svc: ca.NewIssuanceService(implementation, idem, s.outbox, d.Store, options...),
 		}
@@ -319,6 +329,8 @@ func (r *externalCARegistry) ListExternalCAs(_ context.Context, tenantID string)
 		entry := r.byID[item.ID]
 		if entry.boundTo(tenantID) {
 			item.RevokesManagedCertificates = item.Status == "available" && entry.canRevoke()
+			item.Issues, item.Renews, item.ReadsStatus = true, true, true
+			item.Revokes = entry.canRevoke()
 			out = append(out, item)
 		}
 	}
@@ -356,6 +368,25 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 	if err := refuseCompromisedCSRKey(ctx, r.store, tenantID, req.CSRDER); err != nil {
 		return api.ExternalCAIssuedCertificate{}, err
 	}
+	neededBy, err := r.neededBy(ctx, tenantID, req)
+	if err != nil {
+		return api.ExternalCAIssuedCertificate{}, err
+	}
+	base := ca.ExternalIssueKey(idempotencyKey, id)
+	orderKey, err := r.nextOrder(ctx, tenantID, base)
+	if err != nil {
+		return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, err)
+	}
+	// The same request while its order is still open is that order: asking
+	// again must not make the CA sign one more certificate later.
+	if orderKey == base && req.IdentityID == "" {
+		if open, err := r.store.OpenExternalCAOrderKey(ctx, tenantID, id, requestBinding); err != nil {
+			return api.ExternalCAIssuedCertificate{}, err
+		} else if open != "" {
+			orderKey = open
+			base, _ = externalCAOrderBase(open)
+		}
+	}
 	cert, err := entry.svc.Issue(ctx, ca.IssueRequest{
 		TenantID:                tenantID,
 		CSR:                     req.CSRDER,
@@ -371,7 +402,9 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 		KeyOrigin:     req.KeyOrigin,
 		OwnerID:       req.OwnerID,
 		RenewsLeafDER: req.RenewsLeafDER,
-	}, ca.ExternalIssueKey(idempotencyKey, id))
+		IdentityID:    req.IdentityID,
+		NeededBy:      neededBy,
+	}, orderKey)
 	if err != nil {
 		if errors.Is(err, store.ErrIdempotencyConflict) || errors.Is(err, orchestrator.ErrIdempotencyConflict) {
 			return api.ExternalCAIssuedCertificate{}, orchestrator.ErrIdempotencyConflict
@@ -380,17 +413,20 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 			return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %s", api.ErrExternalCAInvalid, err)
 		}
 		if observed := ca.ExternalIssueObservation(err); observed != nil {
-			return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, observed)
+			return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, observed))
 		}
 		if errors.Is(err, ca.ErrExternalIssuePending) {
-			return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, ca.ErrExternalIssuePending)
+			return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, fmt.Errorf("%w: %w; the same request follows this order", api.ErrExternalCAUpstream, ca.ErrExternalIssuePending))
 		}
 		if crypto.RefusedSubjectKey(err) {
 			// Refused before any connector was called: the request's fault,
 			// not the upstream's (owner decision, batch 11).
 			return api.ExternalCAIssuedCertificate{}, err
 		}
-		return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %s", api.ErrExternalCAUpstream, externalCAUpstreamDetail(err))
+		return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, fmt.Errorf("%w: %s", api.ErrExternalCAUpstream, externalCAUpstreamDetail(err)))
+	}
+	if err := r.forgetAnswers(ctx, tenantID, req.IdentityID, orderKey); err != nil {
+		return api.ExternalCAIssuedCertificate{}, err
 	}
 	return api.ExternalCAIssuedCertificate{
 		CertificatePEM: string(cert.CertificatePEM),
@@ -445,7 +481,14 @@ func (r *externalCARegistry) DeliverExternalCAIssue(ctx context.Context, m orche
 		}
 		return entry.svc.DeliverVaultSecondReadback(ctx, m, v.readSecond)
 	}
-	return entry.svc.DeliverExternalIssue(ctx, m)
+	ctx, health := watchReceiver(ctx)
+	orderErr := health.judge(entry.svc.DeliverExternalIssue(ctx, m))
+	if orderErr != nil {
+		if err := r.noteAnswer(ctx, m, orderErr); err != nil {
+			return errors.Join(orderErr, err)
+		}
+	}
+	return orderErr
 }
 
 func externalCAIdentityRef(req ca.IssueRequest) string {

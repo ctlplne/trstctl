@@ -624,6 +624,64 @@ policy folder's certificate objects. `revoke_by` (`thumbprint`, the default, or
 `certificate_dn`) is refused on any other authority type, and the external CA list
 (`revoke_by`) and the console's issuer revocation picker show it.
 
+### step-ca: connect a stock installation
+
+`step ca init` creates one JWK provisioner with an EC P-256 key. Its private key
+is kept encrypted by the CA, and the password that you gave at `step ca init`
+opens it. trstctl signs its requests with that key. Run these on a machine where
+the `step` command is set up for your CA:
+
+```sh
+# The provisioner's encrypted key, exactly as step-ca publishes it.
+step ca provisioner list |
+  jq -r '.[] | select(.type=="JWK") | .encryptedKey' > stepca-provisioner.jwe
+# The root that signs step-ca's own HTTPS certificate.
+step ca root stepca-root.crt
+# The provisioner password, without a trailing line break.
+( umask 077; printf '%s' 'THE PROVISIONER PASSWORD' > stepca-provisioner.password )
+```
+
+If the CA has more than one JWK provisioner, select yours by name:
+`select(.name=="admin")`. Copy the three files to the trstctl host, readable
+only by the account that runs trstctl. Then add this entry:
+
+```json
+{"external_cas": [{
+  "id": "step-ca",
+  "type": "smallstep",
+  "name": "step-ca",
+  "tenant_id": "YOUR TENANT ID",
+  "endpoint": "https://ca.corp.example:9000",
+  "provisioner_name": "admin",
+  "provisioner_key_ref": "file:/etc/trstctl/stepca-provisioner.jwe",
+  "provisioner_password_ref": "file:/etc/trstctl/stepca-provisioner.password",
+  "network": {
+    "root_ca_file": "/etc/trstctl/stepca-root.crt",
+    "allow_private_endpoint": true,
+    "private_egress_cidrs": ["10.20.0.15/32"]
+  }
+}]}
+```
+
+- `endpoint` must use one of the names in `dnsNames` of step-ca's `ca.json`.
+  step-ca refuses a token that was made for another name.
+- `provisioner_name` is the name that `step ca provisioner list` shows.
+- `provisioner_key_ref` also takes a private key file (PEM or JWK), and the
+  shared secret of a symmetric provisioner. trstctl follows the key: ES256,
+  ES384, RS256, EdDSA or HS256. An unencrypted key needs no password reference.
+- `allow_private_endpoint` with `private_egress_cidrs` is needed only when the
+  CA has a private address. Name that address and no more.
+- trstctl asks step-ca for the lifetime of your certificate rule. step-ca allows
+  5 minutes to 24 hours unless the provisioner's claims say otherwise
+  (`step ca provisioner update admin --x509-max-dur=2160h`).
+
+Check the settings, restart the control plane, and test the connection:
+
+```sh
+TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config --expect-external-ca step-ca
+trstctl-cli external-cas check step-ca
+```
+
 ### Vault PKI: keep the existing signing authority
 
 Start with [the complete Vault configuration example](examples/vault-external-ca.json).
@@ -6707,7 +6765,7 @@ of your own, from discovery to a signed audit export, run
 | `TRSTCTL_PROTOCOLS_ACME_EAB_KEY_ID` | — | Public EAB `kid` accepted by the ACME server. The single env shortcut configures one key; JSON config can carry multiple `protocols.acme_eab.keys`. |
 | `TRSTCTL_PROTOCOLS_ACME_EAB_HMAC_KEY` / `…_FILE` | — | Byte-backed HS256 HMAC key for the EAB `kid`; use the file form for production secret injection. The key file holds the key bytes themselves (surrounding whitespace is trimmed), not base64. The ACME client is given the base64url encoding of the same bytes, without padding. Use at least 16 random bytes. |
 | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS` | — | `protocols.acme_validation.private_cidrs`: comma-separated private or loopback networks (for example `172.28.0.0/24`) that ACME HTTP-01 and TLS-ALPN-01 validation may connect to. Each must lie inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7` or `::1/128` and be a network address. Empty (the default) validates public addresses only. Link-local and cloud metadata addresses stay refused, and a redirect is checked by the same rule. See [ACME for a private network](features/acme-and-dns.md#acme-for-a-private-network). |
-| `TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER` | — | `protocols.acme_validation.resolver`: a DNS server as `host:port` (for example `172.28.0.53:53`) that answers the name lookups of ACME validation, for a network whose names the control plane's own resolver does not know. Empty uses the system resolver. |
+| `TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER` | — | `protocols.acme_validation.resolver`: a DNS server as `host:port` (for example `172.28.0.53:53`) that answers every DNS lookup of validation and of the DNS-01 preflight (challenge TXT, the CNAME of a delegation, CAA, HTTP-01 host names), for orders at trstctl and at external CAs, for a network whose names the control plane's own resolver does not know. CAA is read from the name up to its top-level domain, and a lookup that fails (timeout, SERVFAIL, REFUSED) refuses the order, so use a resolver that answers for the parent zones too. Empty uses the system resolver. |
 | `TRSTCTL_PROTOCOLS_ACME_DNS_PERSIST_ISSUER_DOMAINS` | — | Comma-separated issuer domain names (`protocols.acme_dns_persist.issuer_domain_names`) that turn on dns-persist-01: an applicant's standing `_validation-persist` TXT record must name one of them and its ACME account. Empty keeps the challenge off. |
 | `TRSTCTL_PROTOCOLS_ACME_DNS_PERSIST_ACCOUNTURI_FORM` | `account_url` | How a dns-persist-01 record names its account (`protocols.acme_dns_persist.accounturi_form`): `account_url` takes the account URL; `hashed` takes draft-ietf-acme-dns-persist-02's hashed `accounturi`, advertises `accountHashPrefix` in the directory and refuses an account URL (P1-ACCOUNTURI). |
 | `TRSTCTL_PROTOCOLS_ACME_DNS01_PRIVATE_EGRESS_CIDRS` | — | Operator ceiling for tenant DNS-01 provider endpoints (`protocols.acme_dns01_private_egress_cidrs`). Each comma-separated CIDR must fit inside a private or loopback range. Empty denies private DNS-01 egress. A tenant config must separately set `allow_private_endpoint: true` and narrower `private_egress_cidrs`, and its writer needs `egress:private`. The outbox worker checks the current ceiling again on every attempt. HTTP providers use a guarded client; use HTTPS when sending credentials. The RFC 2136 provider sends UDP to its guarded `server`. |

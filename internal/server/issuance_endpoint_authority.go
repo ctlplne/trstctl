@@ -159,6 +159,7 @@ func (d *issuanceDispatcher) issueEndpointCSRExternal(
 		crypto.SHA256Hex(bindingBody), api.ExternalCAIssueRequest{
 			ProfileName: profileName, ProfileRevision: revision,
 			CSRDER: append([]byte(nil), csrDER...), DNSNames: append([]string(nil), dnsNames...), TTLSeconds: int64(ttl / time.Second),
+			IdentityID: profileDecisionIdentity(ctx),
 		})
 	if issueErr != nil {
 		return nil, nil, "", "", issueErr

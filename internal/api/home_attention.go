@@ -35,14 +35,23 @@ type homeAttentionResponse struct {
 	// RenewalsWaiting lists the sites whose renewal waits for an agent that does not answer.
 	RenewalsWaiting []renewalWait `json:"renewals_waiting,omitempty"`
 	RevokedServed   *int          `json:"revoked_served,omitempty"`
-	OwnersLapsed    *int          `json:"owners_lapsed,omitempty"`
-	LapsedSites     *int          `json:"lapsed_sites,omitempty"`
+	// RefusedCertificates lists the identities whose CA sent a certificate that the rule
+	// refuses, and that wait for a person.
+	RefusedCertificates []homeRefusedCertificate `json:"refused_certificates,omitempty"`
+	OwnersLapsed        *int                     `json:"owners_lapsed,omitempty"`
+	LapsedSites         *int                     `json:"lapsed_sites,omitempty"`
 	// RulesEnding lists the certificate rules that end within two weeks, with the identities that
 	// follow each. Left out when the reader may not read rules.
 	RulesEnding []homeRuleEnding `json:"rules_ending,omitempty"`
 	// OwnershipLapseStopsRenewal says which of the two happens to the sites of a lapsed owner
 	// record: nothing of theirs is renewed, or they renew and a person is asked again.
 	OwnershipLapseStopsRenewal bool `json:"ownership_lapse_stops_renewal"`
+}
+
+type homeRefusedCertificate struct {
+	IdentityID string `json:"identity_id"`
+	// Detail says what the CA sent, what the rule wants and what became of the certificate.
+	Detail string `json:"detail"`
 }
 
 type homeRuleEnding struct {
@@ -114,6 +123,16 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 	if out.RenewalsWaiting, err = a.renewalWaits(r.Context(), tenantID, nil, time.Now().UTC()); err != nil {
 		a.writeError(w, err)
 		return
+	}
+	refused, err := a.store.ExternalCAWaitingRefusals(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	for _, note := range refused {
+		if note.IdentityID != "" {
+			out.RefusedCertificates = append(out.RefusedCertificates, homeRefusedCertificate{IdentityID: note.IdentityID, Detail: note.Sentence()})
+		}
 	}
 	if a.approvalPermissionAuthorized(r, principal, tenantID, authz.ProfilesRead) {
 		if out.RulesEnding, err = a.rulesEnding(r, tenantID, time.Now().UTC()); err != nil {

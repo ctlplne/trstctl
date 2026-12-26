@@ -997,6 +997,9 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	// N1-L1: projected from certificate.external_issue_held and
 	// certificate.external_issue_resumed.
 	"external_ca_held_issues",
+	// Projected from the external_ca.* events: what each external CA answered.
+	"external_ca_order_notes",
+	"external_ca_checks",
 	// N1-L2: projected from adcs.ca_database.ingested.
 	"adcs_ca_pending_requests",
 	// N9: projected from mdm.device.check_in_queued and mdm.device.checked_in.

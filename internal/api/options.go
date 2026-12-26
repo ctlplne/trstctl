@@ -497,3 +497,9 @@ func apiTokenMaxLifetimeFrom(configured *time.Duration) time.Duration {
 
 // defaultAPITokenMaxLifetime matches config.DefaultAPITokenMaxLifetime: 90 days.
 const defaultAPITokenMaxLifetime = 90 * 24 * time.Hour
+
+// WithACMEDNS01CNAMEResolver wires the resolver the DNS-01 preflight reads a
+// delegation's CNAME from.
+func WithACMEDNS01CNAMEResolver(resolver acmesrv.CNAMEResolver) Option {
+	return func(c *config) { c.acmeCNAMEResolver = resolver }
+}

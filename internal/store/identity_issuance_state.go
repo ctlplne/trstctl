@@ -278,7 +278,10 @@ func issuanceStatesBoundTx(ctx context.Context, tx pgx.Tx, tenantID string, ids 
 		return err
 	}
 	rows.Close()
-	return profileRefusalDetailsTx(ctx, tx, tenantID, states)
+	if err := profileRefusalDetailsTx(ctx, tx, tenantID, states); err != nil {
+		return err
+	}
+	return externalCAAnswerDetailsTx(ctx, tx, tenantID, states)
 }
 
 // profileRefusalDetailsTx adds the refusing rule to each state that ended on a
@@ -306,6 +309,48 @@ func profileRefusalDetailsTx(ctx context.Context, tx pgx.Tx, tenantID string, st
 		}
 		state := states[id]
 		state.FailureDetail = reason
+		states[id] = state
+	}
+	return rows.Err()
+}
+
+// externalCAAnswerDetailsTx adds what an external CA answered to each state that
+// has no certificate yet. A refused certificate ends the attempt: nothing more
+// happens until a person allows another order.
+func externalCAAnswerDetailsTx(ctx context.Context, tx pgx.Tx, tenantID string, states map[string]IdentityIssuanceState) error {
+	var open []string
+	for id, state := range states {
+		if state.Status != "issued" {
+			open = append(open, id)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (identity_id) identity_id, `+externalCANoteColumns+` FROM external_ca_order_notes
+		WHERE tenant_id = $1 AND identity_id = ANY($2::text[])
+		ORDER BY identity_id, (kind = 'refused_certificate' AND NOT retry_allowed) DESC, noted_at DESC`, tenantID, open)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n ExternalCAOrderNote
+		if err := rows.Scan(&id, &n.OperationKey, &n.AuthorityID, &n.IdentityID, &n.Kind, &n.Detail, &n.Serial, &n.Revocation,
+			&n.Generation, &n.RetryAllowed, &n.NotedAt); err != nil {
+			return err
+		}
+		state := states[id]
+		switch {
+		case n.Waiting():
+			state = IdentityIssuanceState{Status: IdentityIssuanceFailed, FailureCode: enrollmentdiag.SignedProfileRefused,
+				FailureDetail: n.Sentence()}
+		case n.Kind == ExternalCAAnswer && state.FailureDetail == "":
+			state.FailureDetail = n.Sentence()
+		default:
+			continue
+		}
 		states[id] = state
 	}
 	return rows.Err()

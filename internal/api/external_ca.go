@@ -65,6 +65,14 @@ type ExternalCA struct {
 	// certificate (OD-7): by its SHA-1 thumbprint, or by the DN of the
 	// certificate object that holds it; empty for other authorities.
 	RevokeBy string `json:"revoke_by,omitempty"`
+	// What trstctl can do with this CA.
+	Issues      bool `json:"issues"`
+	Renews      bool `json:"renews"`
+	Revokes     bool `json:"revokes"`
+	ReadsStatus bool `json:"reads_status"`
+	// LastAnswer is when the CA last answered, to a check or an order; absent
+	// until it has.
+	LastAnswer *ExternalCALastAnswer `json:"last_answer,omitempty"`
 	// UpstreamDNS01 is in-process metadata (never serialized): the authority
 	// validates names through tenant DNS-01 provider configs, so the endpoint
 	// preview must confirm one can publish for the requested name.
@@ -94,6 +102,9 @@ type ExternalCAIssueRequest struct {
 	// OwnerID is the team that answers for the certificate. Empty takes the owner of the
 	// certificate that this one replaces, and then the profile's default_owner_id.
 	OwnerID string
+	// IdentityID is the identity an internal caller issues for, so that the CA's
+	// answer can be shown on it. It is never decoded from a client.
+	IdentityID string
 	// RenewsLeafDER is the certificate that an enrollment protocol proved this one replaces.
 	// It is never decoded from a client.
 	RenewsLeafDER []byte
@@ -133,6 +144,23 @@ func (a *API) listExternalCAs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	// Only this list, the one a person reads, asks when each CA last answered.
+	if a.store != nil {
+		ids := make([]string, len(items))
+		for i := range items {
+			ids[i] = items[i].ID
+		}
+		answers, err := a.store.ExternalCALastAnswers(r.Context(), tenantID, ids)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		for i := range items {
+			if last, ok := answers[items[i].ID]; ok {
+				items[i].LastAnswer = &ExternalCALastAnswer{To: last.To, OK: last.OK, Reason: last.Reason, At: last.At}
+			}
+		}
 	}
 	for i := range items {
 		items[i].RevokesBySerial, items[i].RevokesByCertificate = externalCARevocation(items[i])

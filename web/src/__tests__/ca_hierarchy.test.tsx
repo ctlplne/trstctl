@@ -2354,8 +2354,10 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       guidance: "",
     });
     renderCAHierarchy();
-    const native = await screen.findByRole("row", { name: /Production/ });
-    const legacy = await screen.findByRole("row", { name: /Gateway/ });
+    // The connected CAs have their own table; these rows are the issuers'.
+    const issuers = await screen.findByRole("table", { name: "Issuer list" });
+    const native = await within(issuers).findByRole("row", { name: /Production/ });
+    const legacy = await within(issuers).findByRole("row", { name: /Gateway/ });
     expect(within(native).getByText("trstctl can revoke here")).toBeInTheDocument();
     expect(within(legacy).getByText("Revoke at the authority")).toBeInTheDocument();
   });

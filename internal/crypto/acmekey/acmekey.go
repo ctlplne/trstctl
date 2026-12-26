@@ -202,6 +202,37 @@ var ErrSolverNotConfigured = errors.New("acmekey: no challenge solver is configu
 // type this deployment can satisfy.
 var ErrNoSolvableChallenge = errors.New("acmekey: the authority offers no challenge this deployment can solve")
 
+// ProblemDetail returns the sentence of the authority's problem document in
+// err and its HTTP status, or "" when err carries none. The text comes from the
+// authority: clean it before it is kept or shown.
+func ProblemDetail(err error) (int, string) {
+	var problem *acme.Error
+	if errors.As(err, &problem) {
+		return problem.StatusCode, problem.Detail
+	}
+	var order *acme.OrderError
+	if errors.As(err, &order) && order.Problem != nil {
+		return order.Problem.StatusCode, order.Problem.Detail
+	}
+	return 0, ""
+}
+
+// Check reads the directory and asks the authority for this account, without
+// registering one or placing an order. registered is false for a key that the
+// authority does not know yet; the first order registers it.
+func (d *Driver) Check(ctx context.Context) (registered bool, err error) {
+	if _, err := d.client.Discover(ctx); err != nil {
+		return false, fmt.Errorf("acmekey: read directory: %w", err)
+	}
+	if _, err := d.client.GetReg(ctx, ""); err != nil {
+		if errors.Is(err, acme.ErrNoAccount) {
+			return false, nil
+		}
+		return false, fmt.Errorf("acmekey: look up account: %w", err)
+	}
+	return true, nil
+}
+
 // Driver runs an ACME (RFC 8555) order to completion behind the crypto boundary.
 // It wraps golang.org/x/crypto/acme so that callers (the Let's Encrypt CA plugin)
 // drive an order using only neutral types — keeping the third-party ACME/crypto

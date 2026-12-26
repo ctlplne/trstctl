@@ -592,6 +592,7 @@ public final class OpenApiSchemas {
       "ExpiryResolutionRequest",
       "ExpiryResponse",
       "ExternalCA",
+      "ExternalCACheck",
       "ExternalCAHeldIssue",
       "ExternalCAHeldIssueList",
       "ExternalCAHeldIssueResume",

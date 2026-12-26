@@ -1287,7 +1287,23 @@ func componentSchemas() map[string]*Schema {
 		"revokes_by_serial":            {Type: "boolean", Description: "This authority, when available, revokes a certificate trstctl did not issue by its serial alone (A163)."},
 		"revokes_by_certificate":       {Type: "boolean", Description: "This authority, when available, revokes a found certificate from its bytes (an ACME authority, N10)."},
 		"revoke_by":                    {Type: "string", Enum: []string{"thumbprint", "certificate_dn"}, Description: "A Venafi authority's revocation addressing (OD-7): by the certificate's SHA-1 thumbprint, or by the DN of the certificate object that holds it (found by thumbprint, for a policy that revokes only by DN). Absent for other authorities."},
-	}, "id", "type", "name", "status", "revokes_by_serial", "revokes_by_certificate")
+		"issues":                       {Type: "boolean", Description: "trstctl can order certificates from this CA."},
+		"renews":                       {Type: "boolean", Description: "trstctl can renew certificates through this CA."},
+		"revokes":                      {Type: "boolean", Description: "trstctl can revoke at this CA a certificate that it recorded."},
+		"reads_status":                 {Type: "boolean", Description: "trstctl reads a certificate's status back from the CA's OCSP responder when the certificate names one."},
+		"last_answer": object(map[string]*Schema{
+			"to":     {Type: "string", Enum: []string{"check", "order"}},
+			"ok":     {Type: "boolean"},
+			"reason": {Type: "string", Description: "What the CA answered, or what a check found."},
+			"at":     timestamp(),
+		}, "to", "ok", "at"),
+	}, "id", "type", "name", "status", "revokes_by_serial", "revokes_by_certificate", "issues", "renews", "revokes", "reads_status")
+	externalCACheck := object(map[string]*Schema{
+		"id": str(), "ok": {Type: "boolean"}, "checked_at": timestamp(),
+		"steps": {Type: "array", Items: object(map[string]*Schema{
+			"name": str(), "ok": {Type: "boolean"}, "detail": str(),
+		}, "name", "ok", "detail")},
+	}, "id", "ok", "checked_at", "steps")
 	externalCAIssueReq := object(map[string]*Schema{
 		"csr_pem": str(), "dns_names": {Type: "array", Items: str()}, "ttl_seconds": {Type: "integer"},
 		"profile_name": str(), "requested_ekus": {Type: "array", Items: str()},
@@ -2468,7 +2484,8 @@ func componentSchemas() map[string]*Schema {
 		"identity_id": uuid(), "read_at": timestamp(),
 		"receipt": ref("ConnectorDelivery"), "certificate": ref("Certificate"),
 	}, "identity_id", "read_at")
-	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str(), "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "request_key", "reason")
+	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str(), "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "reason")
+	firstIssuanceRetryRequest.Description = "request_key names the failed issuance. Leave it out after a CA sent a certificate that the rule refused: the identity names the order, and one more is made."
 	firstIssuanceRetry := object(map[string]*Schema{
 		"identity_id": uuid(), "request_key": str(), "retry_event_id": str(),
 		"state":    {Type: "string", Enum: []string{"pending"}},
@@ -4460,13 +4477,14 @@ func componentSchemas() map[string]*Schema {
 		"first_ends_at": timestamp(),
 	}, "count")
 	homeAttention := object(map[string]*Schema{
-		"ended_served":     ref("HomeCount"),
-		"renewals_failed":  {Type: "integer", Description: "Sites whose renewal failed."},
-		"renewals_held":    {Type: "integer", Description: "Sites whose renewal is on hold."},
-		"revoked_served":   {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
-		"renewals_waiting": {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
-		"owners_lapsed":    {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
-		"lapsed_sites":     {Type: "integer", Description: "Sites in service that those owner records stand for."},
+		"ended_served":         ref("HomeCount"),
+		"renewals_failed":      {Type: "integer", Description: "Sites whose renewal failed."},
+		"renewals_held":        {Type: "integer", Description: "Sites whose renewal is on hold."},
+		"refused_certificates": {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
+		"revoked_served":       {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
+		"renewals_waiting":     {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
+		"owners_lapsed":        {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
+		"lapsed_sites":         {Type: "integer", Description: "Sites in service that those owner records stand for."},
 		"rules_ending": {Type: "array", Description: "Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules.", Items: object(map[string]*Schema{
 			"name": str(), "ends_at": timestamp(), "identities": {Type: "integer"},
 		}, "name", "ends_at", "identities")},
@@ -10905,6 +10923,7 @@ func componentSchemas() map[string]*Schema {
 		"CALeafEvaluation":               caLeafEvaluation,
 		"ExternalCA":                     externalCA,
 		"ExternalCAList":                 list("ExternalCA"),
+		"ExternalCACheck":                externalCACheck,
 		"ExternalCAIssueRequest":         externalCAIssueReq,
 		"ExternalCAIssuedCertificate":    externalCAIssued,
 		"ExternalCAHeldIssue":            externalCAHeldIssue,

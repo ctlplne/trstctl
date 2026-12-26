@@ -274,6 +274,7 @@ type API struct {
 	acmeDNS01Qualification  ACMEDNS01QualificationService
 	acmeCAAResolver         acmesrv.CAAResolver
 	acmeTXTResolver         acmesrv.Resolver
+	acmeCNAMEResolver       acmesrv.CNAMEResolver
 	acmeARIPosture          ACMEARIPostureProvider
 	acmeEAB                 ACMEEABProvider
 	acmeOperatorPlan        ACMEOperatorPlanProvider
@@ -483,6 +484,7 @@ type config struct {
 	acmeDNS01Qualification     ACMEDNS01QualificationService
 	acmeCAAResolver            acmesrv.CAAResolver
 	acmeTXTResolver            acmesrv.Resolver
+	acmeCNAMEResolver          acmesrv.CNAMEResolver
 	acmeARIPosture             ACMEARIPostureProvider
 	acmeEAB                    ACMEEABProvider
 	acmeOperatorPlan           ACMEOperatorPlanProvider
@@ -848,6 +850,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		acmeDNS01Qualification:      cfg.acmeDNS01Qualification,
 		acmeCAAResolver:             cfg.acmeCAAResolver,
 		acmeTXTResolver:             cfg.acmeTXTResolver,
+		acmeCNAMEResolver:           cfg.acmeCNAMEResolver,
 		acmeARIPosture:              cfg.acmeARIPosture,
 		acmeEAB:                     cfg.acmeEAB,
 		acmeOperatorPlan:            cfg.acmeOperatorPlan,
@@ -1563,6 +1566,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/external-cas", opID: "listExternalCAs", summary: "List configured upstream CA integrations", handler: a.listExternalCAs, resSchema: "ExternalCAList", successCode: "200", perm: authz.IssuersRead},
 		{method: "GET", path: "/api/v1/external-cas/{id}/held-issues", opID: "listExternalCAHeldIssues", summary: "List issuances an upstream CA holds for a manager's approval", handler: a.listExternalCAHeldIssues, pathParams: externalCAPath, resSchema: "ExternalCAHeldIssueList", successCode: "200", perm: authz.CertsRead, scope: scopeIssuerPath("id")},
 		{method: "POST", path: "/api/v1/external-cas/{id}/held-issues/{request_id}/resume", opID: "resumeExternalCAHeldIssue", summary: "Read a held request back from the upstream CA and finish its issuance once approved", handler: a.resumeExternalCAHeldIssue, pathParams: append(append([]param{}, externalCAPath...), pathInteger("request_id", "the CA's request id")), resSchema: "ExternalCAHeldIssueResume", successCode: "200", mutation: true, perm: authz.CertsIssue, scope: scopeIssuerPath("id")},
+		{method: "POST", path: "/api/v1/external-cas/{id}/check", opID: "checkExternalCA", summary: "Check a configured upstream CA's address, TLS trust and credentials without issuing, and record the outcome", handler: a.checkExternalCA, pathParams: externalCAPath, resSchema: "ExternalCACheck", successCode: "200", mutation: true, perm: authz.IssuersWrite, scope: scopeIssuerPath("id")},
 		{method: "POST", path: "/api/v1/external-cas/{id}/issue", opID: "issueExternalCA", summary: "Issue a certificate through a configured upstream CA", handler: a.issueExternalCA, pathParams: externalCAPath, reqSchema: "ExternalCAIssueRequest", resSchema: "ExternalCAIssuedCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue, scope: withoutLimitedTokens(combineRouteScopes(scopeIssuerPath("id"), scopeProfileJSON("profile_name")))},
 		{method: "GET", path: "/api/v1/kubernetes/certificate-signing-requests", opID: "getKubernetesCSRSupport", summary: "Get native Kubernetes CertificateSigningRequest support", handler: a.getKubernetesCSRSupport, resSchema: "KubernetesCSRSupport", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/kubernetes/cert-manager-certificate-requests", opID: "getKubernetesCertManagerRequests", summary: "Get authenticated cert-manager CertificateRequest observations", handler: a.getKubernetesCertManagerRequests, resSchema: "KubernetesCertManagerRequests", successCode: "200", perm: authz.CertsRead},

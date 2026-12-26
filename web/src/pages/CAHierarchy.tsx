@@ -43,6 +43,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { isOfflineRoot } from "@/lib/caAuthority";
 import { CeremonyApprovalStep } from "./cahierarchy/CeremonyApprovalStep";
+import { ConnectedCAs } from "./cahierarchy/CACheckParts";
 import { IssuerSetupDialog } from "./cahierarchy/CAIssuerSetupParts";
 import { CAHorizonBadge, CAHorizonRenewBy, CALineageTree } from "./cahierarchy/CAHierarchyPageParts";
 import { CARolloverDraft } from "./cahierarchy/CARolloverDraft";
@@ -86,6 +87,7 @@ import {
   type Issuer,
   type IssuerCapabilityMatrix,
   type Profile,
+  newIdempotencyKey,
 } from "@/lib/api";
 import type { CAExistingImportCSR } from "@/lib/api-types.gen";
 import { getExistingImportCSR, prepareExistingImportCSR as prepareExistingImportCSRRequest } from "@/lib/caHierarchyImportClient";
@@ -512,11 +514,18 @@ export function CAHierarchy() {
     try {
       const externalCAs = await api.externalCAs();
       const upstream = findExternalCAForIssuer(issuer, externalCAs);
-      if (upstream && externalCAAvailable(upstream)) {
+      const result = upstream ? await api.checkExternalCA(upstream.id, newIdempotencyKey()) : undefined;
+      if (result?.ok) {
         setProbe({ issuerID: issuer.id, issuerName: issuer.name, status: "passed", message: translateNow("source.connection.passed.49369abdb8") });
         return;
       }
-      setProbe({ issuerID: issuer.id, issuerName: issuer.name, status: "failed", message: translateNow("source.connection.failed.1c43266b45") });
+      const failed = result?.steps.find((step) => !step.ok)?.detail;
+      setProbe({
+        issuerID: issuer.id,
+        issuerName: issuer.name,
+        status: "failed",
+        message: failed ?? translateNow("source.connection.failed.1c43266b45"),
+      });
     } catch (err) {
       setProbe({ issuerID: issuer.id, issuerName: issuer.name, status: "failed", message: errorText(err, "connection failed") });
     }
@@ -942,6 +951,7 @@ export function CAHierarchy() {
             </Button>
           </div>
         ) : null}
+        <ConnectedCAs cas={externalCARegistry} canCheck={canWriteAuthorities} onChecked={() => void load()} />
         <IssuerCatalog onConfigure={(type) => setIssuerDialogType(type)} />
       </div>
 
@@ -3061,11 +3071,6 @@ function findExternalCAForIssuer(issuer: Issuer, externalCAs: ExternalCA[]): Ext
   if (exact) return exact;
   const named = externalCAs.filter((externalCA) => externalCA.name.trim().toLowerCase() === issuerName);
   return named.length === 1 ? named[0] : undefined;
-}
-
-function externalCAAvailable(externalCA: ExternalCA): boolean {
-  const status = externalCA.status.trim().toLowerCase();
-  return status !== "" && !["disabled", "down", "error", "failed", "unavailable"].some((bad) => status.includes(bad));
 }
 
 function renderNotice(notice: Notice | null) {

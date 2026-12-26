@@ -311,6 +311,15 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			plan.VerificationSteps = append(plan.VerificationSteps, "Check the original request with the issuing CA. If it signed a certificate, verify revocation of that exact serial and confirm clients reject it. Stopping local issuance alone cannot prove revocation.")
 		}
 	}
+	if to == orchestrator.StateRenewing || to == orchestrator.StateIssued {
+		note, found, err := a.store.ExternalCAIdentityNote(ctx, tenantID, identity.ID)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if found && note.Waiting() {
+			plan.Warnings = append(plan.Warnings, note.Sentence())
+		}
+	}
 	if to == orchestrator.StateRenewing {
 		keyPlan, err := a.renewalKeyPlan(ctx, tenantID, identity)
 		if err != nil {

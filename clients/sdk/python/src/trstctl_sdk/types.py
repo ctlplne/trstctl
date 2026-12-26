@@ -8417,13 +8417,29 @@ ExternalCA = TypedDict(
     'ExternalCA',
     {
         'id': str,
+        'issues': bool,
+        'last_answer': dict[str, Any],
         'name': str,
+        'reads_status': bool,
+        'renews': bool,
         'revoke_by': str,
+        'revokes': bool,
         'revokes_by_certificate': bool,
         'revokes_by_serial': bool,
         'revokes_managed_certificates': bool,
         'status': str,
         'type': str,
+    },
+    total=False,
+)
+
+ExternalCACheck = TypedDict(
+    'ExternalCACheck',
+    {
+        'checked_at': str,
+        'id': str,
+        'ok': bool,
+        'steps': list[dict[str, Any]],
     },
     total=False,
 )
@@ -9006,6 +9022,7 @@ HomeAttention = TypedDict(
         'lapsed_sites': int,
         'owners_lapsed': int,
         'ownership_lapse_stops_renewal': bool,
+        'refused_certificates': list[dict[str, Any]],
         'renewals_failed': int,
         'renewals_held': int,
         'renewals_waiting': list[dict[str, Any]],

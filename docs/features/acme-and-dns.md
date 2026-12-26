@@ -492,6 +492,68 @@ probe in the validation zone, verifies DNS visibility, cleans the probe up, and 
 the sanitized result. A failed run stays visibly unproved and gives the shortest safe
 repair/retry path; it never asks the browser for a TXT value or provider credential.
 
+#### A worked example
+
+You want certificates for `www.corp.example`, and trstctl may write only in the
+zone `validation.example`.
+
+1. In the production zone, add one record and leave it there:
+
+   ```text
+   _acme-challenge.www.corp.example. 300 IN CNAME www.validation.example.
+   ```
+
+2. Create the DNS provider for the validation zone. `zone` covers the names you
+   order; `delegation_target` is the name in the validation zone that the CNAME
+   points at, and the only place trstctl writes:
+
+   ```json
+   {
+     "name": "validation-zone",
+     "provider": "rfc2136",
+     "zone": "corp.example",
+     "delegation_target": "www.validation.example",
+     "config": {"server": "10.20.0.53:53", "zone": "validation.example", "tsig_key_name": "trstctl-key"},
+     "credential_refs": {"tsig_secret_ref": "secret://dns/trstctl-key"},
+     "allowed_methods": ["dns-01"],
+     "allow_upstream_dv": true,
+     "allow_private_endpoint": true,
+     "private_egress_cidrs": ["10.20.0.53/32"]
+   }
+   ```
+
+3. Check it before you order. The answer shows what the validation resolver
+   read for the CNAME:
+
+   ```sh
+   echo '{"config_id": "THE ID", "domain": "www.corp.example"}' > preflight.json
+   trstctl-cli acme dns-01 preflight -f preflight.json
+   ```
+
+One provider names one target, so each delegated name has its own provider.
+
+#### RFC 2136 fields
+
+| Field | Where it goes | Value |
+|---|---|---|
+| `server` | `config` (Provider config JSON) | The DNS server that takes updates, `host` or `host:port`. |
+| `zone` | `config`, or the provider's own `zone` | The zone that is updated. |
+| `tsig_key_name` | `config` | The key's name, as in `key "trstctl-key" { ... }`. |
+| `ttl` | `config` | TTL of the challenge record, in seconds. Default 60. |
+| `tsig_secret_ref` | `credential_refs` (Credential references) | A `secret://` reference to the stored secret. |
+
+Make the key with `tsig-keygen -a hmac-sha256 trstctl-key`, store the text
+between the quotes after `secret` as a trstctl secret, and reference that
+secret. trstctl reads it as base64. A secret that is not valid base64 is used as
+the key bytes, and the provider test says which of the two it did and how long
+the key is. A key name without a secret, or a secret without a key name, is
+refused: trstctl never sends an unsigned update. Only `hmac-sha256` is supported.
+
+Upgrading: releases up to 0.7.5 used the stored characters as the key. A plain-text
+secret that also happens to be valid base64, such as `mysecretkey1`, is now
+decoded, so the server refuses its signature. Store the value from the key's
+`secret "..."` line instead.
+
 ### Who's allowed to issue: CAA (F72)
 
 A **CAA record** (Certification Authority Authorization, RFC 8659) is a DNS record where
@@ -566,7 +628,7 @@ addresses. Two operator settings allow it. They apply to HTTP-01 and TLS-ALPN-01
 | Setting | Environment variable | Meaning |
 | --- | --- | --- |
 | `protocols.acme_validation.private_cidrs` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS` | Comma-separated private or loopback networks that validation may connect to, for example `172.28.0.0/24`. A range must lie inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7` or `::1/128`, and must be a network address (`10.1.2.3/8` is refused). Empty (the default) keeps public addresses only. |
-| `protocols.acme_validation.resolver` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER` | A DNS server (`host:port`, for example `172.28.0.53:53`) that answers the name lookups of validation, for a network whose names the control plane's own resolver does not know. Empty uses the system resolver. |
+| `protocols.acme_validation.resolver` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER` | A DNS server (`host:port`, for example `172.28.0.53:53`) that answers every DNS lookup of validation and of the preflight (challenge TXT, the CNAME of a delegation, CAA, HTTP-01 host names), for a network whose names the control plane's own resolver does not know. CAA is read from the name up to its top-level domain, and a lookup that fails (timeout, SERVFAIL, REFUSED) refuses the order, so use a resolver that answers for the parent zones too. Empty uses the system resolver. |
 
 Everything outside the listed networks stays refused: other private ranges,
 loopback, link-local (which includes the cloud metadata address `169.254.169.254`),

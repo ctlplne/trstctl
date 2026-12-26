@@ -212,21 +212,22 @@ func (a *servedACMEDNS01Automation) Deliver(ctx context.Context, m orchestrator.
 	}
 	provider, err := a.providerForPayload(ctx, m.TenantID, payload)
 	if err != nil {
-		return err
+		return orchestrator.CommandFailure(err, false)
 	}
 	provider, err = a.wrapDelegatedDNS01Provider(payload, provider)
 	if err != nil {
-		return err
+		return orchestrator.CommandFailure(err, false)
 	}
+	ctx, health := watchReceiver(ctx)
 	switch m.Destination {
 	case destinationACMEDNS01Present:
 		if err := provider.PresentTXT(ctx, payload.RecordName, payload.Value); err != nil {
-			return err
+			return health.judge(err)
 		}
 		return a.appendRecordEvent(ctx, m, payload, projections.EventACMEDNS01RecordPresented)
 	case destinationACMEDNS01Cleanup:
 		if err := provider.CleanupTXT(ctx, payload.RecordName, payload.Value); err != nil {
-			return err
+			return health.judge(err)
 		}
 		return a.appendRecordEvent(ctx, m, payload, projections.EventACMEDNS01RecordCleaned)
 	default:
@@ -478,6 +479,8 @@ func (a *servedACMEDNS01Automation) enqueueAndWaitRecord(ctx context.Context, te
 	if err := a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := a.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 			TenantID: tenantID, Destination: destination, IdempotencyKey: idempotencyKey, Payload: body,
+			// One DNS server's trouble holds back its own zone only.
+			EffectLane: destination + ":config:" + payload.ConfigID,
 		})
 		return err
 	}); err != nil {
@@ -643,7 +646,7 @@ func (a *servedACMEDNS01Automation) route53ProviderForPayload(ctx context.Contex
 	if len(secretAccessKey) == 0 {
 		return nil, errors.New("server: route53 dns-01 credential ref aws_secret_key_ref is required")
 	}
-	opts := []dnsroute53.Option{dnsroute53.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsroute53.Option{dnsroute53.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsroute53.WithEndpoint(endpoint))
 	}
@@ -672,7 +675,7 @@ func (a *servedACMEDNS01Automation) googleDNSProviderForPayload(ctx context.Cont
 	if len(token) == 0 {
 		return nil, errors.New("server: googledns dns-01 credential ref oauth_token_ref is required")
 	}
-	opts := []dnsgoogledns.Option{dnsgoogledns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsgoogledns.Option{dnsgoogledns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsgoogledns.WithEndpoint(endpoint))
 	}
@@ -703,7 +706,7 @@ func (a *servedACMEDNS01Automation) azureDNSProviderForPayload(ctx context.Conte
 	if len(token) == 0 {
 		return nil, errors.New("server: azuredns dns-01 credential ref aad_token_ref is required")
 	}
-	opts := []dnsazuredns.Option{dnsazuredns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsazuredns.Option{dnsazuredns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsazuredns.WithEndpoint(endpoint))
 	}
@@ -729,7 +732,7 @@ func (a *servedACMEDNS01Automation) cloudflareProviderForPayload(ctx context.Con
 	if len(token) == 0 {
 		return nil, errors.New("server: cloudflare dns-01 credential ref api_token_ref is required")
 	}
-	opts := []dnscloudflare.Option{dnscloudflare.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnscloudflare.Option{dnscloudflare.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnscloudflare.WithEndpoint(endpoint))
 	}
@@ -779,7 +782,7 @@ func (a *servedACMEDNS01Automation) webhookProviderForPayload(ctx context.Contex
 	if err != nil {
 		return nil, err
 	}
-	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions)))
+	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(dnsAPIClient(payload.egressOptions)))
 	secret.Wipe(token)
 	return provider, nil
 }
@@ -806,7 +809,7 @@ func (a *servedACMEDNS01Automation) ns1ProviderForPayload(ctx context.Context, t
 	if len(apiKey) == 0 {
 		return nil, errors.New("server: ns1 dns-01 credential ref api_key_ref is required")
 	}
-	opts := []dnsns1.Option{dnsns1.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsns1.Option{dnsns1.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsns1.WithEndpoint(endpoint))
 	}
@@ -847,7 +850,7 @@ func (a *servedACMEDNS01Automation) akamaiProviderForPayload(ctx context.Context
 	}
 	return dnsakamai.New(cfg.Zone, dnsakamai.Credentials{
 		ClientToken: clientToken, ClientSecret: clientSecret, AccessToken: accessToken,
-	}, dnsakamai.WithEndpoint(cfg.Endpoint), dnsakamai.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))), nil
+	}, dnsakamai.WithEndpoint(cfg.Endpoint), dnsakamai.WithHTTPClient(dnsAPIClient(payload.egressOptions))), nil
 }
 
 func (a *servedACMEDNS01Automation) ultradnsProviderForPayload(ctx context.Context, tenantID string, payload acmeDNS01OutboxPayload) (acme.DNSProvider, error) {
@@ -872,7 +875,7 @@ func (a *servedACMEDNS01Automation) ultradnsProviderForPayload(ctx context.Conte
 	if len(token) == 0 {
 		return nil, errors.New("server: ultradns dns-01 credential ref bearer_token_ref is required")
 	}
-	opts := []dnsultradns.Option{dnsultradns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsultradns.Option{dnsultradns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsultradns.WithEndpoint(endpoint))
 	}
@@ -902,7 +905,7 @@ func (a *servedACMEDNS01Automation) acmeDNSProviderForPayload(ctx context.Contex
 	if username == "" || len(password) == 0 {
 		return nil, errors.New("server: acmedns dns-01 credential refs username_ref and password_ref are required")
 	}
-	opts := []dnsacmedns.Option{dnsacmedns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsacmedns.Option{dnsacmedns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsacmedns.WithEndpoint(endpoint))
 	}
@@ -924,7 +927,7 @@ func (a *servedACMEDNS01Automation) pluginProviderForPayload(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions)))
+	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(dnsAPIClient(payload.egressOptions)))
 	secret.Wipe(token)
 	return &dns01PluginProvider{
 		plugins: a.plugins, log: a.log, tenantID: tenantID, provider: payload.Provider,

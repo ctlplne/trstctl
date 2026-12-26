@@ -6101,13 +6101,25 @@ export interface ExpiryResponse {
 
 export interface ExternalCA {
   id: string;
+  issues: boolean;
+  last_answer?: { at: string; ok: boolean; reason?: string; to: "check" | "order" };
   name: string;
+  reads_status: boolean;
+  renews: boolean;
   revoke_by?: "thumbprint" | "certificate_dn";
+  revokes: boolean;
   revokes_by_certificate: boolean;
   revokes_by_serial: boolean;
   revokes_managed_certificates?: boolean;
   status: string;
   type: string;
+}
+
+export interface ExternalCACheck {
+  checked_at: string;
+  id: string;
+  ok: boolean;
+  steps: { detail: string; name: string; ok: boolean }[];
 }
 
 export interface ExternalCAHeldIssue {
@@ -6314,7 +6326,7 @@ export interface FirstIssuanceRetry {
 
 export interface FirstIssuanceRetryRequest {
   reason: string;
-  request_key: string;
+  request_key?: string;
   vault_refusal_sha256?: string;
 }
 
@@ -6514,6 +6526,7 @@ export interface HomeAttention {
   lapsed_sites?: number;
   owners_lapsed?: number;
   ownership_lapse_stops_renewal: boolean;
+  refused_certificates?: { detail: string; identity_id: string }[];
   renewals_failed?: number;
   renewals_held?: number;
   renewals_waiting?: RenewalWait[];

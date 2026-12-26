@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"regexp"
@@ -483,6 +484,15 @@ func (a *API) decodeACMEDNS01ProviderConfigRequest(r *http.Request) (dns01Provid
 	if err := validateStoredReferenceFieldsIn(obj["config"], "config"); err != nil {
 		return dns01ProviderConfigRequest{}, err
 	}
+	var written struct {
+		Provider string          `json:"provider"`
+		Config   json.RawMessage `json:"config"`
+	}
+	if json.Unmarshal(raw, &written) == nil {
+		if err := a.refuseMisplacedDNS01Secret(strings.TrimSpace(written.Provider), written.Config); err != nil {
+			return dns01ProviderConfigRequest{}, err
+		}
+	}
 	if containsInlineSecret(obj) {
 		return dns01ProviderConfigRequest{}, errStatus(http.StatusBadRequest, "DNS-01 provider configs accept credential references, not inline secret values")
 	}
@@ -695,7 +705,7 @@ func (a *API) evaluateDNS01Preflight(ctx context.Context, req dns01PreflightRequ
 			checks = append(checks, dns01PreflightCheck{Name: "wildcard_policy", Status: "pass", Detail: "wildcard policy allows this identifier/method pair"})
 		}
 	}
-	checks = append(checks, delegationCheck(recordName, cfg.DelegationTarget, req.ObservedCNAME))
+	checks = append(checks, a.checkDelegation(ctx, recordName, cfg.DelegationTarget, req.ObservedCNAME))
 	observation := a.observeDNS01TXT(ctx, recordName, req)
 	checks = append(checks, propagationCheck(req.ExpectedTXT, observation.Observed))
 	caa, caaPolicy := caaPolicyCheck(ctx, a.acmeCAAResolver, domain, wildcard, cfg.CAAIssuerDomain)
@@ -764,6 +774,32 @@ func sanitizeDNSLookupError(err error) string {
 	return "resolver error"
 }
 
+// checkDelegation compares the delegation with a caller's observation, or else
+// with what the validation resolver answers for the challenge name.
+func (a *API) checkDelegation(ctx context.Context, recordName, wantTarget, observed string) dns01PreflightCheck {
+	if strings.TrimSpace(wantTarget) == "" || strings.TrimSpace(observed) != "" || a.acmeCNAMEResolver == nil {
+		return delegationCheck(recordName, wantTarget, observed)
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, dns01LiveTXTTimeout)
+	defer cancel()
+	found, err := a.acmeCNAMEResolver.LookupCNAME(lookupCtx, recordName)
+	if err != nil {
+		return dns01PreflightCheck{Name: "cname_delegation", Status: "fail",
+			Detail: "the CNAME of " + recordName + " could not be read: " + sanitizeDNSLookupError(err) + resolverAsked(a.acmeCNAMEResolver)}
+	}
+	check := delegationCheck(recordName, wantTarget, found)
+	check.Detail += resolverAsked(a.acmeCNAMEResolver)
+	return check
+}
+
+// resolverAsked names the server a lookup went to, when the resolver knows it.
+func resolverAsked(resolver any) string {
+	if named, ok := resolver.(fmt.Stringer); ok {
+		return " (asked " + named.String() + ")"
+	}
+	return ""
+}
+
 func delegationCheck(recordName, wantTarget, got string) dns01PreflightCheck {
 	wantTarget = strings.TrimSuffix(strings.TrimSpace(wantTarget), ".")
 	got = strings.TrimSuffix(strings.TrimSpace(got), ".")
@@ -827,7 +863,7 @@ func caaPolicyCheck(ctx context.Context, resolver acmesrv.CAAResolver, domain st
 		if len(inspection.Records) == 0 {
 			evidence.Status = "lookup_failed"
 			evidence.RecoverySteps = caaLookupRecovery()
-			return dns01PreflightCheck{Name: "caa_policy", Status: "fail", Detail: "live CAA lookup failed closed: " + sanitizeDNSLookupError(err)}, evidence
+			return dns01PreflightCheck{Name: "caa_policy", Status: "fail", Detail: "live CAA lookup failed closed: " + sanitizeDNSLookupError(err) + resolverAsked(resolver)}, evidence
 		}
 		evidence.Status = "denied"
 		evidence.RecommendedRecords = []string{recommendedCAARecord(inspection.GoverningName, inspection.RelevantTag, issuer)}
@@ -846,7 +882,7 @@ func caaPolicyCheck(ctx context.Context, resolver acmesrv.CAAResolver, domain st
 			"Issuance is allowed because no CAA record currently limits which CA may issue.",
 			"For tighter control, publish the recommended record and run this preflight again.",
 		}
-		return dns01PreflightCheck{Name: "caa_policy", Status: "pass", Detail: "no governing CAA record restricts issuance"}, evidence
+		return dns01PreflightCheck{Name: "caa_policy", Status: "pass", Detail: "no governing CAA record restricts issuance" + resolverAsked(resolver)}, evidence
 	}
 	evidence.Status = "allowed"
 	evidence.RecoverySteps = []string{
@@ -1011,6 +1047,33 @@ func validateDNS01PersistDelegationTarget(delegation, persist string) error {
 		return errStatus(http.StatusBadRequest, "persist_delegation_target needs delegation_target: a direct config publishes _validation-persist records in its own zone")
 	case len(persist) > 253 || !dns01DelegationName.MatchString(persist):
 		return errStatus(http.StatusBadRequest, "persist_delegation_target must be a DNS name (the CNAME target of the _validation-persist names)")
+	}
+	return nil
+}
+
+// refuseMisplacedDNS01Secret names the right field when a secret reference of
+// this provider was written into its configuration, where it would be ignored.
+func (a *API) refuseMisplacedDNS01Secret(provider string, config json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(config, &fields); err != nil {
+		return nil
+	}
+	for _, item := range a.dns01ProviderCatalog() {
+		if item.Name != provider {
+			continue
+		}
+		for _, reference := range item.CredentialReferenceFields {
+			base, isSecret := strings.CutSuffix(reference, "_ref")
+			if !isSecret {
+				continue
+			}
+			for _, written := range []string{reference, base} {
+				if _, found := fields[written]; found {
+					return errStatus(http.StatusBadRequest, "put "+reference+" under credential_refs (Credential references), not "+
+						written+" under config (Provider config JSON): a secret there is not used")
+				}
+			}
+		}
 	}
 	return nil
 }

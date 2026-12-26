@@ -7,6 +7,9 @@ import { ScrollableRegion } from "@/components/ScrollableTableRegion";
 import { Button } from "@/components/ui/button";
 import { translateNow as t } from "@/i18n/I18nProvider";
 import type { IssuerTypeConfig } from "@/lib/issuerCatalog";
+import { CACheck } from "./CACheckParts";
+import { CAExampleSetup } from "./CAExampleParts";
+import { caExamples } from "./caExamples";
 
 function VaultSetup() {
   const { user } = useAuth();
@@ -102,7 +105,13 @@ export function IssuerSetupDialog({
               <li>{t("caSetup.restart")}</li>
               <li>{t("caSetup.verify")}</li>
             </ol>
-            {type.id === "VaultPKI" && <VaultSetup />}
+            {type.id === "VaultPKI" && (
+              <>
+                <VaultSetup />
+                <CACheck id="vault-prod" name="vault-prod" />
+              </>
+            )}
+            {caExamples[type.id] && <CAExampleSetup key={type.id} example={caExamples[type.id]} />}
             <p className="text-sm text-muted-foreground">{t("caSetup.reference")}</p>
           </>
         )}

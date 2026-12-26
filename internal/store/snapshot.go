@@ -453,8 +453,8 @@ import (
 // proposed for the certificate that took the place.
 // Version 173 keeps how often a privileged target was changed, and the moves of every
 // certificate of one authority.
-// Version 174 keeps the tickets in ServiceNow and Jira, and how often the retirement of a
-// rotated account was tried again.
+// Version 174 keeps the tickets in ServiceNow and Jira, how often the retirement of a rotated
+// account was tried again, and what each external CA last answered to an order and to a check.
 const SnapshotFormatVersion = 174
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
@@ -538,6 +538,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	// Format 78: A251's access bundles; grants reference their bundle.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
 	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves", "itsm_tickets",
+	"external_ca_order_notes", "external_ca_checks",
 	"application_catalog_reviews",
 	"cbom_tls_coverage",
 	"ca_account_order_observations",
@@ -1036,6 +1037,8 @@ SELECT jsonb_build_object(
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
   'issuer_moves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM issuer_moves t),
+  'external_ca_order_notes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_order_notes t),
+  'external_ca_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_checks t),
   'ownership_role_answers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ownership_role_answers t),
   'installation_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM installation_checks t),
   'expiry_interim_responders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM expiry_interim_responders t),

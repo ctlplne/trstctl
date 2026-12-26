@@ -102,6 +102,12 @@ func (a *Authority) IssueFromCSR(csrDER []byte, ttl time.Duration) (Issued, erro
 	return a.issueFromCSR(csrDER, boundarycrypto.IssuanceNotBefore(now), now.Add(ttl))
 }
 
+// IssueFromCSRBetween signs a CSR for exactly the validity a request names, as
+// a CA does that honors a requested notBefore and notAfter.
+func (a *Authority) IssueFromCSRBetween(csrDER []byte, notBefore, notAfter time.Time) (Issued, error) {
+	return a.issueFromCSR(csrDER, notBefore, notAfter)
+}
+
 // IssueFromCSRForUTCDays signs for whole UTC calendar days, from midnight on
 // the issue date through the last second of the final day. CertCentral uses
 // this convention for the validity interval on its public TLS certificates.

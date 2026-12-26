@@ -32077,8 +32077,48 @@
           "id": {
             "type": "string"
           },
+          "issues": {
+            "description": "trstctl can order certificates from this CA.",
+            "type": "boolean"
+          },
+          "last_answer": {
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "reason": {
+                "description": "What the CA answered, or what a check found.",
+                "type": "string"
+              },
+              "to": {
+                "enum": [
+                  "check",
+                  "order"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "ok",
+              "at"
+            ],
+            "type": "object"
+          },
           "name": {
             "type": "string"
+          },
+          "reads_status": {
+            "description": "trstctl reads a certificate's status back from the CA's OCSP responder when the certificate names one.",
+            "type": "boolean"
+          },
+          "renews": {
+            "description": "trstctl can renew certificates through this CA.",
+            "type": "boolean"
           },
           "revoke_by": {
             "description": "A Venafi authority's revocation addressing (OD-7): by the certificate's SHA-1 thumbprint, or by the DN of the certificate object that holds it (found by thumbprint, for a policy that revokes only by DN). Absent for other authorities.",
@@ -32087,6 +32127,10 @@
               "certificate_dn"
             ],
             "type": "string"
+          },
+          "revokes": {
+            "description": "trstctl can revoke at this CA a certificate that it recorded.",
+            "type": "boolean"
           },
           "revokes_by_certificate": {
             "description": "This authority, when available, revokes a found certificate from its bytes (an ACME authority, N10).",
@@ -32113,7 +32157,54 @@
           "name",
           "status",
           "revokes_by_serial",
-          "revokes_by_certificate"
+          "revokes_by_certificate",
+          "issues",
+          "renews",
+          "revokes",
+          "reads_status"
+        ],
+        "type": "object"
+      },
+      "ExternalCACheck": {
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "steps": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "ok",
+                "detail"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "ok",
+          "checked_at",
+          "steps"
         ],
         "type": "object"
       },
@@ -33003,6 +33094,7 @@
         "type": "object"
       },
       "FirstIssuanceRetryRequest": {
+        "description": "request_key names the failed issuance. Leave it out after a CA sent a certificate that the rule refused: the identity names the order, and one more is made.",
         "properties": {
           "reason": {
             "type": "string"
@@ -33017,7 +33109,6 @@
           }
         },
         "required": [
-          "request_key",
           "reason"
         ],
         "type": "object"
@@ -33900,6 +33991,26 @@
           "ownership_lapse_stops_renewal": {
             "description": "Whether nothing of a lapsed owner record's sites is renewed, or they renew and a person is asked again.",
             "type": "boolean"
+          },
+          "refused_certificates": {
+            "description": "Identities whose CA sent a certificate that the rule refuses, waiting for a person.",
+            "items": {
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "identity_id",
+                "detail"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "renewals_failed": {
             "description": "Sites whose renewal failed.",
@@ -102657,6 +102768,73 @@
         ],
         "summary": "Execute an approved decision: the issuer's relay approves (certutil -resubmit) or denies the request at the CA only while the CA still holds it as pending, and reads its disposition back",
         "x-trstctl-permission": "certs:issue"
+      }
+    },
+    "/api/v1/external-cas/{id}/check": {
+      "post": {
+        "operationId": "checkExternalCA",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "configured external CA registry id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalCACheck"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Check a configured upstream CA's address, TLS trust and credentials without issuing, and record the outcome",
+        "x-trstctl-permission": "issuers:write"
       }
     },
     "/api/v1/external-cas/{id}/held-issues": {

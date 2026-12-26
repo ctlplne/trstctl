@@ -4,18 +4,14 @@ package smallstep
 
 import (
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"strings"
-	"time"
 
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/ca/catemplate"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/secretjson"
 )
@@ -39,7 +35,7 @@ func (b *backend) Revoke(ctx context.Context, req ca.RevokeRequest) error {
 	if err := b.validateEndpoint(); err != nil {
 		return err
 	}
-	ott, err := b.mintRevokeOTT(serial)
+	ott, err := b.mintOTT(revokePath, serial, nil)
 	if err != nil {
 		return err
 	}
@@ -54,7 +50,7 @@ func (b *backend) Revoke(ctx context.Context, req ca.RevokeRequest) error {
 	var out struct {
 		Status string `json:"status"`
 	}
-	err = b.post(ctx, b.cfg.BaseURL+revokePath, payload, &out)
+	err = b.post(ctx, b.endpoint(revokePath), payload, &out, ott)
 	if errors.Is(err, errAlreadyRevoked) {
 		return nil
 	}
@@ -76,31 +72,6 @@ func decimalSerial(serial string) (string, error) {
 		return "", fmt.Errorf("smallstep: revocation needs a hex serial number; got %q", serial)
 	}
 	return n.String(), nil
-}
-
-// mintRevokeOTT signs a revocation token for one serial through the jose
-// boundary.
-func (b *backend) mintRevokeOTT(serial string) ([]byte, error) {
-	nonce, err := crypto.RandomBytes(16)
-	if err != nil {
-		return nil, err
-	}
-	defer secret.Wipe(nonce)
-	now := b.now()
-	claims, err := json.Marshal(map[string]any{
-		"iss": b.cfg.ProvisionerName,
-		"aud": b.cfg.BaseURL + revokePath,
-		"sub": serial,
-		"iat": now.Unix(),
-		"nbf": now.Add(-time.Minute).Unix(),
-		"exp": now.Add(ottValidity).Unix(),
-		"jti": hex.EncodeToString(nonce),
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer secret.Wipe(claims)
-	return jose.SignHS256Bytes(b.cfg.ProvisionerKey, claims), nil
 }
 
 // reasonText is the RFC 5280 reason name step-ca records beside the code.

@@ -65,6 +65,14 @@ func (c CAAChecker) Check(ctx context.Context, domain string, wildcard bool) err
 // when err is non-nil; Authorized remains false for both a policy denial and a lookup
 // failure.
 func (c CAAChecker) Inspect(ctx context.Context, domain string, wildcard bool) (CAAInspection, error) {
+	inspection, err := c.inspect(ctx, domain, wildcard)
+	if named, ok := c.Resolver.(fmt.Stringer); ok && err != nil {
+		err = fmt.Errorf("%w (asked %s)", err, named.String())
+	}
+	return inspection, err
+}
+
+func (c CAAChecker) inspect(ctx context.Context, domain string, wildcard bool) (CAAInspection, error) {
 	inspection := CAAInspection{RelevantTag: "issue"}
 	if wildcard {
 		inspection.RelevantTag = "issuewild"

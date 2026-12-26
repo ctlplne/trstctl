@@ -363,7 +363,7 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 	case "ca.renew":
 		return d.handleRenew(ctx, m)
 	case "revocation.publish":
-		return d.handleRevoke(ctx, m) // an identity's revocation publish
+		return d.publishRevocation(ctx, m) // an identity's revocation publish
 	case store.CertificateCRLPublicationDestination:
 		return d.handleCertificateCRLPublication(ctx, m) // a certificate's CRL publication
 	case orchestrator.DestinationRevocationProbeRequest:
@@ -432,6 +432,11 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			return orchestrator.DefiniteNoEffect(fmt.Errorf("server: external CA outbox destination is not configured"))
 		}
 		return d.externalCAs.DeliverExternalCAIssue(ctx, m)
+	case orchestrator.DestinationExternalCARevokeRefused:
+		if d.externalCAs == nil {
+			return orchestrator.DefiniteNoEffect(fmt.Errorf("server: external CA outbox destination is not configured"))
+		}
+		return d.externalCAs.DeliverExternalCARevokeRefused(ctx, m)
 	case orchestrator.DestinationExternalCAResumeHeld:
 		if d.externalCAs == nil {
 			return orchestrator.DefiniteNoEffect(fmt.Errorf("server: external CA outbox destination is not configured"))

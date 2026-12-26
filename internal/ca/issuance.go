@@ -44,6 +44,7 @@ type IssuanceService struct {
 	outboxAuthorityID string
 	wakeOutbox        func()
 	dependentRecorder dependents.Recorder
+	refused           RefusedCertificateHandler
 	externalReplay    ExternalIssueReplaySafety
 	issuerLifetime    *issuerLifetime
 
@@ -113,6 +114,16 @@ func WithExternalIssueReplaySafety(safety ExternalIssueReplaySafety) Option {
 // the tagged attach seam without making core import the edition package.
 func WithDependentRecorder(rec dependents.Recorder) Option {
 	return func(s *IssuanceService) { s.dependentRecorder = rec }
+}
+
+// RefusedCertificateHandler is told of a certificate that the CA issued and the
+// rule refuses: the operation it was made for, and what the CA sent and the rule
+// wants in one sentence. The certificate is valid at the CA until revoked.
+type RefusedCertificateHandler func(ctx context.Context, operationKey string, req IssueRequest, cert Certificate, sentence string) error
+
+// WithRefusedCertificateHandler attaches that handler.
+func WithRefusedCertificateHandler(handler RefusedCertificateHandler) Option {
+	return func(s *IssuanceService) { s.refused = handler }
 }
 
 // NewIssuanceService wires an issuance service over a CA and the platform's
@@ -212,7 +223,8 @@ type ExternalIssuePayload struct {
 	KeyOrigin string `json:"key_origin,omitempty"`
 	// OwnerID is the owner that the request named or took over from the certificate it replaces,
 	// settled when the request was accepted so that a delivery after a restart records the same one.
-	OwnerID string `json:"owner_id,omitempty"`
+	OwnerID    string `json:"owner_id,omitempty"`
+	IdentityID string `json:"identity_id,omitempty"`
 }
 
 func externalIssueResultKey(idempotencyKey string) string {
@@ -247,6 +259,7 @@ func newExternalIssuePayload(authorityID string, req IssueRequest) ExternalIssue
 		RequestBinding:         req.RequestBinding,
 		KeyOrigin:              req.KeyOrigin,
 		OwnerID:                req.OwnerID,
+		IdentityID:             req.IdentityID,
 	}
 }
 
@@ -268,6 +281,7 @@ func (p ExternalIssuePayload) IssueRequest() IssueRequest {
 		RequestBinding:         p.RequestBinding,
 		KeyOrigin:              p.KeyOrigin,
 		OwnerID:                p.OwnerID,
+		IdentityID:             p.IdentityID,
 	}
 }
 
@@ -432,6 +446,7 @@ func (s *IssuanceService) issueViaOutbox(ctx context.Context, req IssueRequest, 
 			IdempotencyKey: idempotencyKey,
 			Payload:        payload,
 			EffectLane:     DestinationExternalCAIssue + ":authority:" + s.outboxAuthorityID,
+			NotBefore:      orchestrator.UrgentAt(req.NeededBy),
 		}); err != nil {
 			return err
 		}
@@ -637,7 +652,15 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 	// durable certificate projection closes crash-after-record for all adapters;
 	// only adapters whose receiver actually enforces that token may re-enter the
 	// provider after an ambiguous pre-record failure.
-	effect := func(ctx context.Context) ([]byte, error) {
+	// The idempotency claim keeps only the class of a failed effect. What the CA
+	// said about this order is taken before that and put back on the result.
+	var answer string
+	effect := func(ctx context.Context) (result []byte, effectErr error) {
+		defer func() {
+			if text := AnswerText(effectErr); text != "" {
+				answer = text
+			}
+		}()
 		if recovered, found, err := s.recoverExternalIssue(ctx, m.TenantID, m.IdempotencyKey, req.RequestBinding); err != nil {
 			return nil, err
 		} else if found {
@@ -724,13 +747,22 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 		raw, err = s.idem.DoAtMostOnceEffect(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey), effect)
 	}
 	if err != nil {
-		return preserveOrClassifyExternalIssueError("external_ca_idempotency_failed", "external CA idempotency finalization failed", err)
+		failed := preserveOrClassifyExternalIssueError("external_ca_idempotency_failed", "external CA idempotency finalization failed", err)
+		if answer != "" {
+			failed = Answered(failed, answer)
+		}
+		return failed
 	}
 	var cert Certificate
 	if err := json.Unmarshal(raw, &cert); err != nil {
 		return safeExternalIssueError("external_ca_result_decode_failed", "external CA result decoding failed", err)
 	}
 	if err := s.validateIssuedCertificate(ctx, req, cert); err != nil {
+		if s.refused != nil && errors.Is(err, ErrExternalProfileRefused) {
+			if handleErr := s.refused(ctx, m.IdempotencyKey, req, cert, DescribeRefusedCertificate(req, cert, err)); handleErr != nil {
+				return safeExternalIssueError("external_ca_record_failed", "external CA refused certificate recording failed", handleErr)
+			}
+		}
 		return safeExternalIssueError(enrollmentdiag.SignedProfileRefused, "external CA certificate violates the pinned profile", err)
 	}
 	// The upstream effect is complete once its exact response is durably
@@ -863,6 +895,7 @@ func (s *IssuanceService) resumeProfiledIntent(ctx context.Context, req IssueReq
 	var pinned struct {
 		Revision         *ExternalProfileRevision `json:"profile_revision"`
 		ProviderTTLNanos int64                    `json:"provider_ttl_nanos"`
+		IdentityID       string                   `json:"identity_id"`
 	}
 	if err := json.Unmarshal(stored, &pinned); err != nil {
 		return Certificate{}, false, err
@@ -873,6 +906,7 @@ func (s *IssuanceService) resumeProfiledIntent(ctx context.Context, req IssueReq
 	cmd := newExternalIssuePayload(s.outboxAuthorityID, req)
 	cmd.ProfileRevision = pinned.Revision
 	cmd.ProviderTTLNanos = pinned.ProviderTTLNanos
+	cmd.IdentityID = pinned.IdentityID
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return Certificate{}, false, err

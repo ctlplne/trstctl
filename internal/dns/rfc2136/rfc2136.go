@@ -7,7 +7,9 @@
 package rfc2136
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -17,10 +19,10 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/protocols/acme"
-	"trstctl.com/trstctl/internal/secrettext"
 )
 
 const (
@@ -41,10 +43,34 @@ const (
 var _ acme.DNSProvider = (*Provider)(nil)
 
 // Credentials carry the optional TSIG key used to authenticate UPDATE messages.
-// Secret is held as bytes and never logged.
+// Secret is the key as base64, the form tsig-keygen and BIND print; text that is
+// no valid base64 is used as the key bytes. It is never logged.
 type Credentials struct {
 	KeyName string
 	Secret  []byte
+}
+
+// TSIGKey reads a configured TSIG secret into the key bytes. base64Form reports
+// which of the two readings was used. The caller wipes the key.
+func TSIGKey(configured []byte) (key []byte, base64Form bool) {
+	text := bytes.TrimSpace(configured)
+	decoded := make([]byte, base64.StdEncoding.DecodedLen(len(text)))
+	if n, err := base64.StdEncoding.Strict().Decode(decoded, text); err == nil && n > 0 {
+		return decoded[:n], true
+	}
+	secret.Wipe(decoded)
+	return append([]byte(nil), configured...), false
+}
+
+// DescribeTSIGKey says how a configured secret is read and how long the key is,
+// without any of it.
+func DescribeTSIGKey(configured []byte) string {
+	key, base64Form := TSIGKey(configured)
+	defer secret.Wipe(key)
+	if base64Form {
+		return fmt.Sprintf("The TSIG secret is read as base64: a %d-byte key.", len(key))
+	}
+	return fmt.Sprintf("The TSIG secret is not base64, so its %d characters are the key.", len(key))
 }
 
 // Exchanger sends one DNS wire message and returns its wire response.
@@ -64,9 +90,11 @@ type Provider struct {
 	zone   string
 	ttl    uint32
 	creds  Credentials
-	ex     Exchanger
-	now    func() time.Time
-	nextID func() (uint16, error)
+	// keyReading says which reading of the configured secret signs.
+	keyReading string
+	ex         Exchanger
+	now        func() time.Time
+	nextID     func() (uint16, error)
 }
 
 // Option configures a Provider.
@@ -110,14 +138,19 @@ func WithTTL(ttl uint32) Option {
 
 // New returns an RFC 2136 DNS-01 provider bound to server and zone.
 func New(server, zone string, creds Credentials, opts ...Option) *Provider {
-	creds.Secret = secrettext.Clone(creds.Secret)
+	var reading string
+	if len(creds.Secret) > 0 {
+		reading = DescribeTSIGKey(creds.Secret)
+		creds.Secret, _ = TSIGKey(creds.Secret)
+	}
 	p := &Provider{
-		server: strings.TrimSpace(server),
-		zone:   fqdn(zone),
-		ttl:    defaultTTL,
-		creds:  creds,
-		now:    time.Now,
-		nextID: randomID,
+		server:     strings.TrimSpace(server),
+		zone:       fqdn(zone),
+		ttl:        defaultTTL,
+		creds:      creds,
+		keyReading: reading,
+		now:        time.Now,
+		nextID:     randomID,
 	}
 	p.ex = udpExchange{server: p.server}
 	for _, o := range opts {
@@ -163,12 +196,25 @@ func (p *Provider) update(ctx context.Context, class uint16, ttl uint32, name, v
 		return fmt.Errorf("rfc2136: response id %d did not match request id %d", got, id)
 	}
 	if rcode := resp[3] & 0x0f; rcode != 0 {
-		return fmt.Errorf("rfc2136: update failed with DNS rcode %d", rcode)
+		refused := &RcodeError{Code: int(rcode)}
+		if rcode == 9 {
+			refused.KeyReading = p.keyReading
+		}
+		return refused
 	}
 	return nil
 }
 
 func (p *Provider) buildUpdate(class uint16, ttl uint32, name, value string) ([]byte, uint16, error) {
+	// A key name without its secret, or the reverse, would send the update
+	// unsigned.
+	named := strings.TrimSpace(p.creds.KeyName) != ""
+	switch {
+	case named && len(p.creds.Secret) == 0:
+		return nil, 0, errors.New("rfc2136: the TSIG key has a name and no secret; set tsig_secret_ref in the provider's credential references")
+	case !named && len(p.creds.Secret) > 0:
+		return nil, 0, errors.New("rfc2136: the TSIG secret has no key name; set tsig_key_name in the provider's configuration")
+	}
 	id, err := p.nextID()
 	if err != nil {
 		return nil, 0, err
@@ -187,7 +233,7 @@ func (p *Provider) buildUpdate(class uint16, ttl uint32, name, value string) ([]
 	if msg, err = appendTXTRecord(msg, fqdn(name), class, ttl, value); err != nil {
 		return nil, 0, err
 	}
-	if len(p.creds.Secret) > 0 && strings.TrimSpace(p.creds.KeyName) != "" {
+	if named {
 		msg, err = appendTSIG(msg, id, fqdn(p.creds.KeyName), p.creds.Secret, p.now())
 		if err != nil {
 			return nil, 0, err
@@ -196,6 +242,25 @@ func (p *Provider) buildUpdate(class uint16, ttl uint32, name, value string) ([]
 	}
 	return msg, id, nil
 }
+
+// RcodeError is the DNS server's refusal of an UPDATE.
+type RcodeError struct {
+	Code int
+	// KeyReading says how the TSIG secret was read, on a refused signature.
+	KeyReading string
+}
+
+func (e *RcodeError) Error() string {
+	text := fmt.Sprintf("rfc2136: update failed with DNS rcode %d", e.Code)
+	if e.KeyReading != "" {
+		text += "; the server refused the signature. " + e.KeyReading
+	}
+	return text
+}
+
+// ServerFault reports a refusal that concerns the server or the key, not the
+// record: SERVFAIL, or NOTAUTH, which a TSIG key the server rejects gets.
+func (e *RcodeError) ServerFault() bool { return e.Code == 2 || e.Code == 9 }
 
 type udpExchange struct {
 	server string

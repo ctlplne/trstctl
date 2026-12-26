@@ -168,6 +168,15 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
       });
     }
   }
+  if (lines.includes("renewals")) {
+    for (const refused of (data.refused_certificates ?? []).slice(0, 3)) {
+      rows.push({
+        key: "refused-" + refused.identity_id,
+        to: `/identities?identity=${encodeURIComponent(refused.identity_id)}`,
+        text: t("home.attention.refusedCertificate", { detail: refused.detail }),
+      });
+    }
+  }
   if (lines.includes("revoked") && (data.revoked_served ?? 0) > 0) {
     rows.push({ key: "revoked", to: "/identities?attention=revoked", text: t("home.attention.revoked", { count: data.revoked_served ?? 0 }) });
   }

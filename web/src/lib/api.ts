@@ -388,6 +388,7 @@ import type {
   EventProtectionStatus,
   ADCSPendingRequests,
   ExternalCA as GenExternalCA,
+  ExternalCACheck as GenExternalCACheck,
   ExternalCAHeldIssue,
   ExternalCAHeldIssueList,
   ExternalCAHeldIssueResume,
@@ -1195,6 +1196,8 @@ export type Owner = GenOwner;
 export type { OwnershipException, OwnershipExceptionRequest, OwnershipExceptionRevokeRequest } from "./api-types.gen";
 export type Issuer = GenIssuer;
 export type ExternalCA = GenExternalCA;
+export type ExternalCACheck = GenExternalCACheck;
+export { newIdempotencyKey };
 export type CADiscovery = CADiscoveryInventory;
 export type Identity = GenIdentity;
 export type IdentityTransitionPreview = GenIdentityTransitionPreview;
@@ -2732,6 +2735,7 @@ export interface Api {
   createIssuer(input: IssuerRequest): Promise<Issuer>;
   protocolProfileStatus(): Promise<ProtocolProfileStatus>;
   activateProtocolProfile(): Promise<ProtocolProfileStatus>;
+  checkExternalCA(id: string, idempotencyKey: string): Promise<ExternalCACheck>;
   externalCAs(init?: Pick<RequestInit, "headers" | "signal">): Promise<ExternalCA[]>;
   issueExternalCA(id: string, input: ExternalCAIssueRequest): Promise<ExternalCAIssuedCertificate>;
   /** N1-L1: issuances an AD CS authority holds for a CA manager's approval. */
@@ -3920,6 +3924,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   createIssuer: (input) => mutate<Issuer>("POST", "/api/v1/issuers", input),
   protocolProfileStatus: () => req<ProtocolProfileStatus>("/api/v1/setup/protocols"),
   activateProtocolProfile: () => mutate<ProtocolProfileStatus>("POST", "/api/v1/setup/protocols/activate"),
+  checkExternalCA: (id, key) => mutate<ExternalCACheck>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/check`, undefined, key),
   externalCAs: (init) => req<ExternalCAList>("/api/v1/external-cas", init).then((r) => r.items ?? []),
   issueExternalCA: (id, input) => mutate<ExternalCAIssuedCertificate>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/issue`, input),
   externalCAHeldIssues: (id) => req<ExternalCAHeldIssueList>(`/api/v1/external-cas/${encodeURIComponent(id)}/held-issues`).then((r) => r.items ?? []),

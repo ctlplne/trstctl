@@ -21,7 +21,10 @@ type ACMEValidation struct {
 	// link-local, metadata or shared address stays refused, also on a redirect.
 	PrivateCIDRs []string `json:"private_cidrs,omitempty"`
 	// Resolver is a DNS server (host:port) that answers the name lookups of
-	// validation, for a network whose names the system resolver does not know.
+	// validation (http-01, TXT, the CNAME of a delegation and CAA), for a
+	// network whose names the system resolver does not know. CAA is read up to
+	// the top of each name, and a lookup that fails refuses the order, so it
+	// must answer for the parent zones too.
 	Resolver string `json:"resolver,omitempty"`
 }
 

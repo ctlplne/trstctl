@@ -228,6 +228,9 @@ type ExternalCAConfig struct {
 	// Smallstep.
 	ProvisionerName   string `json:"provisioner_name,omitempty"`
 	ProvisionerKeyRef string `json:"provisioner_key_ref,omitempty"`
+	// ProvisionerPasswordRef opens a provisioner key that is kept encrypted,
+	// such as the encryptedKey that `step ca provisioner list` prints.
+	ProvisionerPasswordRef string `json:"provisioner_password_ref,omitempty"`
 
 	// Vault PKI.
 	NotBeforeDuration string               `json:"not_before_duration,omitempty"`
@@ -576,6 +579,7 @@ func validateExternalCAProvider(where string, c ExternalCAConfig) []error {
 	case "smallstep":
 		require(c.ProvisionerName, "provisioner_name")
 		credential(c.ProvisionerKeyRef, "provisioner_key_ref", false)
+		credential(c.ProvisionerPasswordRef, "provisioner_password_ref", true)
 	case "vaultpki":
 		require(c.Mount, "mount")
 		require(c.Role, "role")

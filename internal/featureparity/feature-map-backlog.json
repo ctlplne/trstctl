@@ -3658,6 +3658,7 @@
                 "listADCSDecisions",
                 "listExternalCAHeldIssues",
                 "resumeExternalCAHeldIssue",
+                "checkExternalCA",
                 "listADCSPendingRequests"
             ],
             "api_na": "",
@@ -3674,6 +3675,7 @@
                 "identities issuance-result",
                 "issuance-requests preview",
                 "identities approve",
+                "external-cas check",
                 "external-cas list",
                 "external-cas issue",
                 "external-cas adcs-requests ask",

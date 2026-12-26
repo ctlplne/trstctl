@@ -937,8 +937,10 @@ remain UTC.
   issuance. Key inventory comes from the durable tenant projection and survives refresh and
   restart; a key from a detached provider stays visible but cannot be changed
   until that provider is restored. The issuer catalog has
-  schema-driven config forms for built-in and upstream issuer types, sensitive-field
-  masking, and per-issuer **Test connection** actions.
+  a settings example for each kind of external CA, made from what you type (file
+  references for secrets, never the secrets), and **Test connection**, which
+  checks the address, the TLS trust and the credential without issuing.
+  **Connected CAs** shows what trstctl can do with each and when it last answered.
   The issuer table shows each chain's certificate count; open **Chain** on a row
   to inspect the full public PEM in a readable dialog.
 

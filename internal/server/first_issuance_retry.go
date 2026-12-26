@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -38,16 +39,40 @@ func (s *Server) retryWithVaultIntent(ctx context.Context, tenantID, identityID,
 	if !ok || d == nil {
 		return store.FirstIssuanceRetryReceipt{}, store.ErrIssuanceRetryUnavailable
 	}
+	if note, found, err := s.store.ExternalCAIdentityNote(ctx, tenantID, identityID); err != nil {
+		return store.FirstIssuanceRetryReceipt{}, err
+	} else if found && note.Waiting() && pin == "" {
+		return d.retryAfterRefusedCertificate(ctx, tenantID, note, requestKey, retryKey, reason)
+	}
+	if requestKey == "" {
+		return store.FirstIssuanceRetryReceipt{}, fmt.Errorf("%w: no refused certificate waits for this identity; give the request_key of the failed issuance", store.ErrIssuanceRetryUnavailable)
+	}
 	return s.orch.RequestFirstIssuanceRetryWithProof(ctx, tenantID, identityID, requestKey, retryKey, reason, pin,
 		func(ctx context.Context, command store.FirstIssuanceRetryCommand, vault *store.VaultRecoveryGrant) (string, error) {
 			return d.qualifyFirstIssuanceRetry(ctx, tenantID, command, vault)
 		})
 }
 
+// retryAfterRefusedCertificate lets one more order be made after the CA sent a
+// certificate that the rule refused.
+func (d *issuanceDispatcher) retryAfterRefusedCertificate(ctx context.Context, tenantID string, note store.ExternalCAOrderNote, requestKey, retryKey, reason string) (store.FirstIssuanceRetryReceipt, error) {
+	if err := d.orch.RecordExternalCARetryAllowed(ctx, tenantID, retryKey, projections.ExternalCARetryAllowed{
+		IdentityID: note.IdentityID, OperationKey: note.OperationKey, Reason: reason}); err != nil {
+		return store.FirstIssuanceRetryReceipt{}, err
+	}
+	return store.FirstIssuanceRetryReceipt{EventID: retryKey, IdentityID: note.IdentityID, RequestKey: requestKey}, nil
+}
+
 func (s *Server) FirstIssuanceRetryReadiness(ctx context.Context, tenantID, identityID, requestKey string) (api.FirstIssuanceRetryReadiness, error) {
 	result := api.FirstIssuanceRetryReadiness{Reason: "The original issuance must be failed before requesting another attempt."}
 	d, ok := s.obHandler.(*issuanceDispatcher)
 	if !ok || d == nil {
+		return result, nil
+	}
+	if note, found, err := d.store.ExternalCAIdentityNote(ctx, tenantID, identityID); err != nil {
+		return result, err
+	} else if found && note.Waiting() {
+		result.Allowed, result.Reason = true, note.Sentence()
 		return result, nil
 	}
 	var command store.FirstIssuanceRetryCommand

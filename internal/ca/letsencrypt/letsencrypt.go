@@ -112,6 +112,25 @@ func WithDVObserver(o acmekey.DVObserver) Option {
 // Name identifies the authority.
 func (p *Plugin) Name() string { return p.name }
 
+var _ ca.Checker = (*Plugin)(nil)
+
+// Check reads the directory and looks up the account. It registers nothing and
+// orders nothing.
+func (p *Plugin) Check(ctx context.Context) []ca.CheckStep {
+	registered, err := p.driver.Check(ctx)
+	if err != nil {
+		detail := "The ACME directory or account could not be read. Check directory_url."
+		if status, problem := acmekey.ProblemDetail(err); problem != "" {
+			detail = ca.AnswerText(ca.Refusal(status, problem)) + ". Check the account and, if the CA needs one, the external account binding."
+		}
+		return []ca.CheckStep{{Name: "ACME account", Detail: detail}}
+	}
+	if !registered {
+		return []ca.CheckStep{{Name: "ACME account", OK: true, Detail: "The directory answers. The CA has no account for trstctl yet; the first order registers it."}}
+	}
+	return []ca.CheckStep{{Name: "ACME account", OK: true, Detail: "The directory answers and the CA knows the account."}}
+}
+
 // Destroy releases the ACME client. Local/test constructors also zero their
 // process-local account scalar; the shipped remote constructor only drops its
 // public-key/transport adapter because signer custody remains out of process.
@@ -139,7 +158,7 @@ func (p *Plugin) Issue(ctx context.Context, req ca.IssueRequest) (ca.Certificate
 		notSubmitted := errors.Is(err, acmekey.ErrIssuanceNotSubmitted)
 		resultErr := err
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			resultErr = dvFailureOrGeneric(err)
+			resultErr = explain(dvFailureOrGeneric(err), err, req.DNSNames)
 		}
 		if notSubmitted {
 			resultErr = fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, resultErr)
@@ -237,6 +256,27 @@ func authorizationFailure(err error) error {
 		return newSafeACMEError("external_ca_authorization_failed",
 			"letsencrypt: the authority did not authorize trstctl's account for every name in the certificate", err)
 	}
+}
+
+// explain says what the authority waits for and which setting answers it, or
+// passes on the authority's own refusal.
+func explain(result, cause error, dnsNames []string) error {
+	names := strings.Join(dnsNames, ", ")
+	const answer = " Set upstream_dns01 and caa_issuer_domain on this CA, and add a DNS provider for the zone " +
+		"that allows upstream validation (allow_upstream_dv)."
+	switch {
+	case errors.Is(cause, acmekey.ErrSolverNotConfigured):
+		return ca.Answered(result, "The CA waits for proof that you control "+names+" (domain validation), and nothing here answers it."+answer)
+	case errors.Is(cause, acmekey.ErrNoSolvableChallenge):
+		return ca.Answered(result, "The CA offers no way to prove control of "+names+" that trstctl can use. trstctl answers DNS-01."+answer)
+	case errors.Is(cause, acme.ErrNoDNS01ProviderConfig):
+		return ca.Answered(result, "The CA waits for a DNS record for "+names+", and no DNS provider covers that zone. "+
+			"Add a DNS provider for the zone that allows upstream validation (allow_upstream_dv).")
+	}
+	if status, detail := acmekey.ProblemDetail(cause); detail != "" {
+		return ca.Answered(result, ca.AnswerText(ca.Refusal(status, detail)))
+	}
+	return result
 }
 
 // dvFailureOrGeneric maps a classified domain-validation failure to a closed

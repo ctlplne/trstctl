@@ -6077,6 +6077,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/external-cas/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a configured upstream CA's address, TLS trust and credentials without issuing, and record the outcome */
+        post: operations["checkExternalCA"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/external-cas/{id}/held-issues": {
         parameters: {
             query?: never;
@@ -22688,12 +22705,29 @@ export interface components {
         };
         ExternalCA: {
             id: string;
+            /** @description trstctl can order certificates from this CA. */
+            issues: boolean;
+            last_answer?: {
+                /** Format: date-time */
+                at: string;
+                ok: boolean;
+                /** @description What the CA answered, or what a check found. */
+                reason?: string;
+                /** @enum {string} */
+                to: "check" | "order";
+            };
             name: string;
+            /** @description trstctl reads a certificate's status back from the CA's OCSP responder when the certificate names one. */
+            reads_status: boolean;
+            /** @description trstctl can renew certificates through this CA. */
+            renews: boolean;
             /**
              * @description A Venafi authority's revocation addressing (OD-7): by the certificate's SHA-1 thumbprint, or by the DN of the certificate object that holds it (found by thumbprint, for a policy that revokes only by DN). Absent for other authorities.
              * @enum {string}
              */
             revoke_by?: "thumbprint" | "certificate_dn";
+            /** @description trstctl can revoke at this CA a certificate that it recorded. */
+            revokes: boolean;
             /** @description This authority, when available, revokes a found certificate from its bytes (an ACME authority, N10). */
             revokes_by_certificate: boolean;
             /** @description This authority, when available, revokes a certificate trstctl did not issue by its serial alone (A163). */
@@ -22702,6 +22736,17 @@ export interface components {
             revokes_managed_certificates?: boolean;
             status: string;
             type: string;
+        };
+        ExternalCACheck: {
+            /** Format: date-time */
+            checked_at: string;
+            id: string;
+            ok: boolean;
+            steps: {
+                detail: string;
+                name: string;
+                ok: boolean;
+            }[];
         };
         ExternalCAHeldIssue: {
             /** @description The CA's own request id; resuming reads the request back by it. */
@@ -22942,9 +22987,10 @@ export interface components {
             /** @enum {string} */
             state: "pending";
         };
+        /** @description request_key names the failed issuance. Leave it out after a CA sent a certificate that the rule refused: the identity names the order, and one more is made. */
         FirstIssuanceRetryRequest: {
             reason: string;
-            request_key: string;
+            request_key?: string;
             /** @description Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery. */
             vault_refusal_sha256?: string;
         };
@@ -23163,6 +23209,12 @@ export interface components {
             owners_lapsed?: number;
             /** @description Whether nothing of a lapsed owner record's sites is renewed, or they renew and a person is asked again. */
             ownership_lapse_stops_renewal: boolean;
+            /** @description Identities whose CA sent a certificate that the rule refuses, waiting for a person. */
+            refused_certificates?: {
+                detail: string;
+                /** Format: uuid */
+                identity_id: string;
+            }[];
             /** @description Sites whose renewal failed. */
             renewals_failed?: number;
             /** @description Sites whose renewal is on hold. */
@@ -52715,6 +52767,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ADCSDecision"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkExternalCA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description configured external CA registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalCACheck"];
                 };
             };
             /** @description client error */

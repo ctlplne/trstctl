@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
     issuers: vi.fn(),
     createIssuer: vi.fn(),
     externalCAs: vi.fn(),
+    checkExternalCA: vi.fn(),
     caDiscoveryInventory: vi.fn(),
     profiles: vi.fn(),
     createCACeremony: vi.fn(),
@@ -82,6 +83,7 @@ describe("C10-1 issuer catalog and connection tests", () => {
       },
     });
     apiMock.externalCAs.mockResolvedValue([{ id: "acme-prod", name: "ACME", type: "ACME", status: "available" }]);
+    apiMock.checkExternalCA.mockResolvedValue({ id: "acme-prod", ok: true, checked_at: "2026-10-01T00:00:00Z", steps: [] });
     apiMock.createIssuer.mockResolvedValue(issuer({ id: "created-acme", name: "Created ACME" }));
     apiMock.createCACeremony.mockResolvedValue({
       id: "ceremony-root-1",
@@ -199,7 +201,9 @@ describe("C10-1 issuer catalog and connection tests", () => {
     await user.click(within(catalog).getByRole("button", { name: "Configure ACME" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Configure ACME issuer" });
-    expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
+    // The dialog makes a settings example from addresses and names. It takes no secret.
+    expect(within(dialog).getByLabelText("ACME directory URL")).toBeInTheDocument();
+    expect(dialog.querySelector('input[type="password"]')).toBeNull();
     expect(within(dialog).queryByLabelText("EAB HMAC Key")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(apiMock.createIssuer).not.toHaveBeenCalled();

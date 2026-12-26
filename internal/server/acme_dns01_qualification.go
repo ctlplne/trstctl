@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	dnsrfc2136 "trstctl.com/trstctl/internal/dns/rfc2136"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/protocols/acme"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // #nosec G101 -- this is an operator-facing disclosure sentence, not credential material.
@@ -56,6 +58,10 @@ func (s *Server) PreviewACMEDNS01Qualification(ctx context.Context, tenantID, co
 		selectionReady = err == nil && selected.ID == cfg.ID
 	}
 
+	keyReady, keyText := true, ""
+	if cfg.Provider == "rfc2136" && automationReady && refsOK {
+		keyReady, keyText = s.acmeDNS01.describeTSIGKey(ctx, tenantID, cfg)
+	}
 	checks := []api.ACMEDNS01QualificationCheck{
 		qualificationCheck("domain", "DNS name", domainOK,
 			"The domain is a normalized ASCII DNS name.",
@@ -82,9 +88,12 @@ func (s *Server) PreviewACMEDNS01Qualification(ctx context.Context, tenantID, co
 			"The test will use the same DNS resolver wired into served ACME validation.",
 			"Enable served ACME with a real DNS-01 validator/resolver, then review the test again."),
 	}
+	if keyText != "" {
+		checks = append(checks, qualificationCheck("tsig-key", "TSIG key", keyReady, keyText, keyText))
+	}
 	blockers := qualificationBlockers(checks)
 	return api.ACMEDNS01QualificationPreview{
-		Ready:                     domainOK && coverageReady && selectionReady && methodReady && wildcardReady && refsOK && automationReady && resolverReady,
+		Ready:                     keyReady && domainOK && coverageReady && selectionReady && methodReady && wildcardReady && refsOK && automationReady && resolverReady,
 		EffectFree:                true,
 		ConfigID:                  cfg.ID,
 		ConfigName:                cfg.Name,
@@ -552,3 +561,27 @@ func displayRecordName(name string) string {
 
 var _ orchestrator.Handler = (*servedACMEDNS01Automation)(nil)
 var _ api.ACMEDNS01QualificationService = (*Server)(nil)
+
+// describeTSIGKey reads the RFC 2136 secret and says how it will be used, or why
+// the provider could not sign an update.
+func (a *servedACMEDNS01Automation) describeTSIGKey(ctx context.Context, tenantID string, cfg store.ACMEDNS01ProviderConfig) (bool, string) {
+	var settings struct {
+		TSIGKeyName string `json:"tsig_key_name"`
+	}
+	_ = json.Unmarshal(cfg.Config, &settings)
+	configured, err := a.secretRef(ctx, tenantID, cfg.CredentialRefs, "tsig_secret_ref")
+	if err != nil {
+		return false, "The secret named by tsig_secret_ref cannot be read. Check that the reference names an existing secret."
+	}
+	defer secret.Wipe(configured)
+	named := strings.TrimSpace(settings.TSIGKeyName) != ""
+	switch {
+	case named && len(configured) == 0:
+		return false, "The TSIG key has a name and no secret. Set tsig_secret_ref under credential references."
+	case !named && len(configured) > 0:
+		return false, "The TSIG secret has no key name. Set tsig_key_name in the provider's configuration."
+	case !named:
+		return true, ""
+	}
+	return true, dnsrfc2136.DescribeTSIGKey(configured)
+}

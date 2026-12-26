@@ -64,8 +64,10 @@ func (a *API) retryFirstIssuance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.RequestKey, req.Reason = strings.TrimSpace(req.RequestKey), strings.TrimSpace(req.Reason)
-	if req.RequestKey == "" || len(req.RequestKey) > 256 || req.Reason == "" || len(req.Reason) > 1024 {
-		a.writeError(w, errStatus(http.StatusBadRequest, "request_key (at most 256 bytes) and reason (at most 1024 bytes) are required"))
+	// request_key may be empty after a refused certificate: the identity's note
+	// names the order.
+	if len(req.RequestKey) > 256 || req.Reason == "" || len(req.Reason) > 1024 {
+		a.writeError(w, errStatus(http.StatusBadRequest, "reason (at most 1024 bytes) is required; request_key is at most 256 bytes"))
 		return
 	}
 	if pin := req.VaultRefusalSHA256; pin != "" {

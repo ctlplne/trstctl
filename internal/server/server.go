@@ -2380,9 +2380,10 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		}),
 		api.WithServiceNowBindings(d.ServiceNowBindings...),
 		api.WithOutboundEnvCredentialBindings(s.outboundCredentials),
-		api.WithACMEDNS01CAAResolver(acme.DefaultCAAResolver()),
+		api.WithACMEDNS01CAAResolver(validationDNSFor(d.Protocols.ACMEValidation).caa),
 		api.WithACMEDNS01PrivateEgressCeiling(d.ACMEDNS01PrivateEgressCIDRs),
-		api.WithACMEDNS01TXTResolver(net.DefaultResolver),
+		api.WithACMEDNS01TXTResolver(validationDNSFor(d.Protocols.ACMEValidation).net),
+		api.WithACMEDNS01CNAMEResolver(validationDNSFor(d.Protocols.ACMEValidation).net),
 		api.WithACMEARIPosture(s.ACMEARIPosture),
 		api.WithLifecycleAutomationPlan(s),
 		api.WithPlatformIssuingCAID(IssuingCAID()),
@@ -2716,6 +2717,9 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 	}
 	if d.Store != nil && d.Log != nil && s.outbox != nil {
 		s.acmeDNS01 = newServedACMEDNS01Automation(d.Store, d.Log, s.outbox, d.KEK, s.plugins, d.TenantCrypto)
+		dns := validationDNSFor(d.Protocols.ACMEValidation)
+		s.acmeDNS01.cnameResolver, s.acmeDNS01.caaResolver = dns.net, dns.caa
+		s.acmeDNS01.txtResolvers = []acme.Resolver{dns.net}
 		s.acmeDNS01.privateEgressCeiling = append([]string(nil), d.ACMEDNS01PrivateEgressCIDRs...)
 		if d.Protocols.ACMEEmail.From != "" {
 			s.acmeEmail = &servedACMEEmailMailer{store: d.Store, outbox: s.outbox, wake: s.wakeOutbox, cfg: d.Protocols.ACMEEmail,

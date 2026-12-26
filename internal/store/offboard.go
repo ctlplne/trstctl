@@ -330,6 +330,9 @@ var TenantScopedTables = []string{
 	"adcs_request_decisions",
 	// N1-L1: issuances an external CA holds for approval; no foreign keys.
 	"external_ca_held_issues",
+	// External CA answers; no foreign keys.
+	"external_ca_order_notes",
+	"external_ca_checks",
 	// N1-L2: AD CS CAs' pending requests; no foreign keys.
 	"adcs_ca_pending_requests",
 	// N9: MDM device check-ins; no foreign keys.

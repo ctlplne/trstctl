@@ -61,6 +61,14 @@ type IssueRequest struct {
 	// the certificate it replaces had one. With none, the profile's default_owner_id applies.
 	OwnerID string
 
+	// IdentityID is the identity the certificate is for, when there is one, so
+	// that the CA's answer can be shown on it.
+	IdentityID string
+
+	// NeededBy is when the certificate that this one replaces ends. It places
+	// the order ahead of less urgent ones; zero is an ordinary order.
+	NeededBy time.Time
+
 	// RenewsLeafDER is the leaf that the same ACME account received for the same names before.
 	// It is the proof that this request renews that certificate. Only the ACME server sets it.
 	RenewsLeafDER []byte

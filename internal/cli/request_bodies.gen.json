@@ -5510,8 +5510,7 @@
    },
    {
     "name": "request_key",
-    "type": "string",
-    "required": true
+    "type": "string"
    },
    {
     "name": "vault_refusal_sha256",

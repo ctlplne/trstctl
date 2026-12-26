@@ -12,7 +12,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { externalSigningGuidance } from "@/lib/vaultSigning";
 import { certificateSerial } from "@/lib/certificatePresentation";
-import { api, type IdentityApplicationView } from "@/lib/api";
+import { api, newIdempotencyKey, type IdentityApplicationView } from "@/lib/api";
 import { continueBindingHref, endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
 import { isAccessDenied } from "@/lib/apiTransport";
@@ -290,6 +290,11 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
             <code className="break-all">{view.identity.issuance_failure_code}</code>
             <span className="block">{externalSigningGuidance(view.identity.issuance_failure_code)}</span>
             {view.identity.issuance_failure_detail ? <span className="block">{view.identity.issuance_failure_detail}</span> : null}
+            {view.identity.issuance_failure_code === "external_ca_profile_refused" && (
+              <Can permission="certs:issue">
+                <RetryRefused identityId={view.identity.id} />
+              </Can>
+            )}
           </Fact>
         )}
         <Fact label={t("identities.application.owner")}>
@@ -648,5 +653,31 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
       <dt className="font-medium text-muted-foreground">{label}</dt>
       <dd>{children}</dd>
     </div>
+  );
+}
+
+/** Asks the CA once more after it sent a certificate that the rule refused. */
+function RetryRefused({ identityId }: { identityId: string }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const [state, setState] = useState<{ busy: boolean; done?: boolean; error?: string }>({ busy: false });
+  async function retry() {
+    setState({ busy: true });
+    try {
+      const reviewedBy = { tenant_id: user?.tenant_id ?? "", subject: user?.subject ?? "" };
+      await api.retryFirstIssuance(identityId, { reason: t("identities.issuance.tryAgain.reason") }, newIdempotencyKey(), reviewedBy);
+      setState({ busy: false, done: true });
+    } catch (err) {
+      setState({ busy: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return (
+    <span className="mt-1 grid justify-items-start gap-1">
+      <Button type="button" size="sm" disabled={state.busy || state.done} onClick={() => void retry()}>
+        {t("identities.issuance.tryAgain")}
+      </Button>
+      {state.done && <span role="status">{t("identities.issuance.tryAgain.done")}</span>}
+      {state.error && <span role="alert">{t("identities.issuance.tryAgain.failed", { reason: state.error })}</span>}
+    </span>
   );
 }

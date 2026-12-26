@@ -78,6 +78,10 @@ type Entry struct {
 	// letting any fleet member claim it would hand agent A the order meant for
 	// agent B. Empty means no per-agent demand.
 	RequiredAgentID string
+	// NotBefore places a new row in its queue. Zero is now; an earlier time
+	// (see UrgentAt) goes ahead of ordinary work. It is no part of the
+	// command's identity.
+	NotBefore time.Time
 }
 
 // OutboxCommandConflictError identifies both sides of a receiver-key collision
@@ -163,10 +167,15 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	if c.budgetSpent(limit) {
 		return true
 	}
+	reason := persistedDeliveryError(err)
+	// A certificate that the rule refuses is kept as the order's answer: the
+	// same command can only read it again, so it ends and waits for a person.
+	if reason == enrollmentdiag.SignedProfileRefused {
+		return true
+	}
 	if !IsDefiniteNoEffect(err) {
 		return false
 	}
-	reason := persistedDeliveryError(err)
 	// A refusal of the profile or of the names, proven before any signature,
 	// repeats on every retry of the same command: end the job at once with its
 	// reason (B4-03).
@@ -710,6 +719,18 @@ func defaultOutboxJitter(base time.Duration) time.Duration {
 
 func (o *Outbox) clockNow() time.Time { return o.now().UTC() }
 
+// placeInQueue moves a new row to the queue position its entry asks for.
+func placeInQueue(ctx context.Context, tx pgx.Tx, e Entry) error {
+	if e.NotBefore.IsZero() {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE outbox SET next_attempt_at = $3 WHERE tenant_id = $1 AND idempotency_key = $2`,
+		e.TenantID, e.IdempotencyKey, e.NotBefore.UTC()); err != nil {
+		return fmt.Errorf("orchestrator: place outbox row: %w", err)
+	}
+	return nil
+}
+
 // Enqueue records an outbox entry on the caller's transaction, so the intent is
 // durable iff the state change it accompanies commits (AN-6). It returns the new
 // entry's id.
@@ -723,6 +744,9 @@ func (o *Outbox) Enqueue(ctx context.Context, tx pgx.Tx, e Entry) (int64, error)
 		e.TenantID, e.Destination, e.Payload, e.IdempotencyKey, lane, e.RequiredAgentRole, e.RequiredAgentID).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("orchestrator: enqueue outbox: %w", err)
+	}
+	if err := placeInQueue(ctx, tx, e); err != nil {
+		return 0, err
 	}
 	return id, nil
 }
@@ -766,6 +790,9 @@ func (o *Outbox) EnqueueIfAbsent(ctx context.Context, tx pgx.Tx, e Entry) (inser
 		 WHERE NOT EXISTS (
 		     SELECT 1 FROM outbox WHERE tenant_id = $1 AND idempotency_key = $4
 		 )`, args...)
+	}
+	if err == nil && tag.RowsAffected() > 0 {
+		err = placeInQueue(ctx, tx, e)
 	}
 	if err != nil {
 		return false, fmt.Errorf("orchestrator: enqueue-if-absent outbox: %w", err)
@@ -1354,7 +1381,8 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		                   AND older.next_attempt_at <= $1
 		                   AND older.tenant_id = o.tenant_id
 		                   AND COALESCE(NULLIF(older.effect_lane, ''), older.destination) = COALESCE(NULLIF(o.effect_lane, ''), o.destination)
-		                   AND (older.next_attempt_at, older.id) < (o.next_attempt_at, o.id)
+		                   AND (CASE WHEN older.destination = ANY($17::text[]) THEN older.attempts ELSE 0 END, older.next_attempt_at, older.id)
+		                     < (CASE WHEN o.destination = ANY($17::text[]) THEN o.attempts ELSE 0 END, o.next_attempt_at, o.id)
 		            )
 		        )
 		      ORDER BY o.next_attempt_at, o.id
@@ -1376,7 +1404,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,''),o.outage_attempts`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.WaitingClasses())
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.WaitingClasses(), freshFirstDestinations)
 	// Nothing the worker learns from the claim would stop its commit, so the recovery,
 	// the claim and COMMIT are one round trip.
 	var claim claimedOutboxEntry
@@ -1511,6 +1539,12 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			// retry budget. It made no new receiver call, so release any probe
 			// reservation without recording either success or another failure.
 			// dispatchClaim releases only the reservation this attempt owns.
+		} else if answered, marked := commandFailureOf(deliverErr); marked {
+			// The failure is this command's own. A reply shows the receiver
+			// works, which ends a probe; no reply says nothing either way.
+			if answered {
+				o.recordCircuitSuccess(claim.msg, now)
+			}
 		} else if !deferred && !IsDefiniteNoEffect(deliverErr) && (waits || !o.callBoundedDestinations[claim.msg.Destination]) {
 			// A definite no-effect failure returned before any receiver I/O
 			// (a local refusal, a missing configuration, a policy gate), so it

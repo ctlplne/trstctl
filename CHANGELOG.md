@@ -184,6 +184,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   secret uses now; the answer names the reference to set. `none` left that account alive. Roles
   that are rotated in place and roles with a pair of accounts take it as before, and a schedule
   made with `none` retires the account of its last run.
+- The TSIG secret of an RFC 2136 DNS provider is read as base64, the form that `tsig-keygen` and
+  BIND print. Up to 0.7.5 its characters were the key. A plain-text secret that also happens to be
+  valid base64, such as `mysecretkey1`, is decoded now, so the server refuses the signature: store
+  the value of BIND's `secret "..."` line instead. The provider's test and the refusal say which
+  reading was used.
+- A CAA record is read from the validation resolver that you configured, no longer from the
+  system's, and a lookup that fails refuses the order. That resolver has to answer for the parent
+  zones of your names too.
 
 ### Certificates and renewals
 
@@ -455,6 +463,26 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An import that needs a key ceremony says how many approvals are missing and where to give them,
   the authority overview updates after an import, and an offline root is no longer offered as an
   issuing CA.
+- One bad name no longer holds up a whole CA. Orders that a CA refused for their own reason (a
+  broken delegation, a rejected challenge, a name that it does not issue) paused every other order
+  at that CA, and a healthy site could run out meanwhile. Only a CA that does not work is paused
+  now: no connection, a server error or a refused credential. A renewal that is due soon goes
+  first, and a new order goes before the repeats of failed ones. The same holds for each DNS
+  provider.
+- step-ca works as `step ca init` installs it. trstctl signs its request with the provisioner's
+  own key (PEM, JWK, or the encrypted key with `provisioner_password_ref`), asks for the lifetime
+  of the certificate rule, and shows what step-ca answered. See
+  [step-ca](docs/configuration.md#step-ca-connect-a-stock-installation).
+- **Test connection** checks an external CA without issuing: its address, its TLS certificate, and
+  the credential where the CA lets one ask. In the console, with `trstctl-cli external-cas check`,
+  and in the API. The list of the connected CAs says what trstctl can do with each and when it
+  last answered, and the console writes a settings example for each kind of CA from what you type.
+- A certificate that breaks its rule is revoked at the CA where the CA allows it. The identity and
+  Home say what the CA sent and what the rule wants, and **Try again** asks once more after the
+  correction. It stayed valid at the CA, and the identity stayed "issuing" with a text that
+  explained nothing.
+- An order that waits says what the CA waits for and which setting answers it, and the same
+  request joins the open order. Each repeat made one more certificate later.
 
 ### Hosts and agents
 
@@ -761,6 +789,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A SCEP message with a weak signing key leaves a record only after its signature verifies, and at
   most a few a minute. Limits per source count an IPv6 client as its /64, and rows of failed
   enrollments no longer multiply with the host name that a sender puts in a request.
+- The DNS-01 preflight reads the CNAME of a delegation, and every lookup of a validation (the
+  challenge, the delegation and CAA) asks the same resolver and names it in the answer.
+- A DNS update is never sent unsigned: a TSIG key without its secret, or a secret without the
+  key's name, is refused with the field to correct, and so is a secret in the wrong field.
 
 ### Kubernetes and workloads
 

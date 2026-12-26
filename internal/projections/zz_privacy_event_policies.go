@@ -1543,6 +1543,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addListenerSessionsPrivacyPolicies(policies)
 	addADCSDatabasePrivacyPolicies(policies)
 	addExternalCAHeldPrivacyPolicies(policies)
+	addExternalCAAnswerPrivacyPolicies(policies)
 	addMDMCheckInPrivacyPolicies(policies)
 	addMDMCheckInWavePrivacyPolicies(policies)
 	addFactoryPrivacyPolicies(policies)
@@ -2210,6 +2211,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	// names and requesters, so it has an exact policy, not a closed shape.
 	shapes[privacyEventPolicyKey{EventADCSDatabaseIngested, 1}] = privacyPayloadShape[ADCSDatabaseIngested]()
 	addExternalCAHeldPrivacyShapes(shapes)
+	addExternalCAAnswerPrivacyShapes(shapes)
 	addMDMCheckInPrivacyShapes(shapes)
 	addMDMCheckInWavePrivacyShapes(shapes)
 	addFactoryPrivacyShapes(shapes)

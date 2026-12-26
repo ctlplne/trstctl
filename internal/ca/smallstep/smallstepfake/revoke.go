@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
-	"time"
-
-	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
 // revocations is the fake's revocation table, keyed by decimal serial the way
@@ -42,33 +39,10 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "could not parse revoke request")
 		return
 	}
-	payload, err := jose.VerifyHS256(s.key, body.OTT)
-	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "the provisioner token signature is invalid")
-		return
-	}
-	var claims struct {
-		Iss string `json:"iss"`
-		Aud string `json:"aud"`
-		Sub string `json:"sub"`
-		Exp int64  `json:"exp"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		writeErr(w, http.StatusUnauthorized, "invalid token claims")
-		return
-	}
+	claims, ok := s.authorize(body.OTT, "/1.0/revoke")
 	switch {
-	case claims.Iss != provisionerName:
-		writeErr(w, http.StatusUnauthorized, "token issued by an unknown provisioner")
-		return
-	case claims.Aud != s.ts.URL+"/1.0/revoke":
-		writeErr(w, http.StatusUnauthorized, "token audience is not the revoke endpoint")
-		return
-	case claims.Sub != body.Serial:
-		writeErr(w, http.StatusUnauthorized, "token subject does not match the serial")
-		return
-	case claims.Exp != 0 && time.Now().Unix() > claims.Exp:
-		writeErr(w, http.StatusUnauthorized, "token has expired")
+	case !ok || claims.Sub != body.Serial:
+		writeErr(w, http.StatusUnauthorized, unauthorized)
 		return
 	case !body.Passive:
 		writeErr(w, http.StatusNotImplemented, "only passive revocation is supported")
@@ -77,7 +51,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	s.revoked.mu.Lock()
 	defer s.revoked.mu.Unlock()
 	if _, ok := s.revoked.reasons[body.Serial]; ok {
-		writeErr(w, http.StatusBadRequest, "certificate with serial number "+body.Serial+" has already been revoked")
+		writeErr(w, http.StatusBadRequest, "The request could not be completed: certificate with serial number '"+body.Serial+"' is already revoked.")
 		return
 	}
 	s.revoked.reasons[body.Serial] = body.ReasonCode

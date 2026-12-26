@@ -641,6 +641,11 @@ Migration 0681 adds `retire_attempt` to `secret_static_rotation_commands`: how o
 retirement of the previous account was tried again. It is 0 for every rotation that exists
 at the upgrade.
 
+Migration 0682 creates the tables `external_ca_order_notes` and `external_ca_checks`: what
+an external CA answered to an order that it refused, made wait or filled with a certificate
+that breaks the rule, and the last connection check of each CA. Both are read models of the
+`external_ca.*` events, and both are empty after the upgrade.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,
