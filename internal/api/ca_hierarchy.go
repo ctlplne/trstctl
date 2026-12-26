@@ -1352,7 +1352,7 @@ func (a *API) writeCAHierarchyError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.As(err, &short):
 		// The count and the place are the whole answer; the wrapping chain only hides them.
-		a.writeError(w, errStatus(http.StatusConflict, short.Error()))
+		a.writeError(w, errStatusFrom(http.StatusConflict, short))
 	case errors.Is(err, events.ErrEventIDIndexBehind):
 		w.Header().Set("Retry-After", "1")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
