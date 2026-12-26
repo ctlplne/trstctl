@@ -1033,7 +1033,7 @@ describe("operational console surface", () => {
     expect(screen.getByText(/newest matching records \(1\)/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Search activity" }));
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByText("1–100 events")).toBeInTheDocument();
+    expect(screen.getByText("1–100 events in the list")).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Result window"), "earliest");
     await user.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => expect(apiMock.auditEvents).toHaveBeenLastCalledWith({ limit: 50, window: "earliest" }, expect.any(AbortSignal)));

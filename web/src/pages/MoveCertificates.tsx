@@ -4,6 +4,7 @@ import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { PageHeader } from "@/components/PageHeader";
 import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -300,7 +301,7 @@ function SiteRow({
       {movable && (
         <>
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={!choice?.skip} onChange={(event) => onChoose({ skip: !event.target.checked })} />
+            <Checkbox checked={!choice?.skip} onChange={(event) => onChoose({ skip: !event.target.checked })} />
             {t("move.include", { name: site.name })}
           </label>
           {site.kind === "found" && !choice?.skip && (

@@ -29,6 +29,7 @@ const report: ComplianceInventoryReport = {
   summary: {
     certificates: 0,
     crypto_assets: 0,
+    crypto_assets_unknown_algorithm: 0,
     discovery_schedules: 0,
     enabled_report_schedules: 1,
     frameworks_supported: 1,
