@@ -38,6 +38,12 @@ vi.mock("@/lib/bootstrapApi", async (orig) => {
   return { ...actual, bootstrapApi: apiMock };
 });
 
+// The tickets of a certificate have their own request and their own test.
+vi.mock("@/lib/heldActionsApi", async (original) => ({
+  ...(await original<typeof import("@/lib/heldActionsApi")>()),
+  listTickets: vi.fn().mockResolvedValue({ items: [] }),
+}));
+
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: apiMock };
