@@ -251,11 +251,20 @@ type RcodeError struct {
 }
 
 func (e *RcodeError) Error() string {
-	text := fmt.Sprintf("rfc2136: update failed with DNS rcode %d", e.Code)
+	text := fmt.Sprintf("rfc2136: update failed with DNS rcode %d (%s)", e.Code, e.Name())
 	if e.KeyReading != "" {
 		text += "; the server refused the signature. " + e.KeyReading
 	}
 	return text
+}
+
+// Name is the response code as RFC 1035 and RFC 2136 call it.
+func (e *RcodeError) Name() string {
+	names := []string{"NOERROR", "FORMERR", "SERVFAIL", "NXDOMAIN", "NOTIMP", "REFUSED", "YXDOMAIN", "YXRRSET", "NXRRSET", "NOTAUTH", "NOTZONE"}
+	if e.Code >= 0 && e.Code < len(names) {
+		return names[e.Code]
+	}
+	return "unassigned code"
 }
 
 // ServerFault reports a refusal that concerns the server or the key, not the

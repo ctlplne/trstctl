@@ -296,6 +296,13 @@ func ExternalIssueKey(operationKey, authorityID string) string {
 	return operationKey + ":external-ca:" + authorityID
 }
 
+// ExternalCertificateID is the id under which the certificate of one order is
+// kept, known from the moment the order is made: an order that the CA fills
+// later is read there.
+func ExternalCertificateID(tenantID, orderKey string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00external-ca\x00"+orderKey)).String()
+}
+
 // ProviderIdempotencyKey derives a provider-safe token from trstctl's
 // Idempotency-Key. Hex keeps it accepted by conservative upstream APIs such as
 // AWS PCA while preserving deterministic retry behavior.
@@ -552,7 +559,7 @@ func (s *IssuanceService) observeLifetime(tenantID string, cert Certificate) {
 	if remaining >= s.lifetimeWarnBelow {
 		return
 	}
-	s.lifetimeLogger.Warn("external CA issued a certificate whose whole lifetime is inside the expiry alert window; the authority chose the lifetime because trstctl does not request an ACME profile yet — expect an immediate expiry alert",
+	s.lifetimeLogger.Warn("external CA issued a certificate whose whole lifetime is inside the expiry alert window; expect an immediate expiry alert, or check the certificate rule and the lifetime that the CA allows",
 		slog.String("tenant_id", tenantID), slog.String("authority_id", s.outboxAuthorityID),
 		slog.Duration("remaining_lifetime", remaining.Round(time.Minute)), slog.Duration("alert_before", s.lifetimeWarnBelow),
 		slog.String("finding", "DP2-032"))
@@ -1137,7 +1144,7 @@ func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBind
 			return err
 		}
 		payload, err := json.Marshal(projections.CertificateRecorded{
-			ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00external-ca\x00"+key)).String(),
+			ID:   ExternalCertificateID(tenantID, key),
 			CAID: caID, OwnerID: optionalOwner(ownerID), Subject: info.Subject, SANs: info.Names(),
 			Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,

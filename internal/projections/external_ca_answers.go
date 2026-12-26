@@ -77,7 +77,7 @@ type ExternalCAChecked struct {
 // ValidateExternalCAOrderNoted checks a note's closed shape.
 func ValidateExternalCAOrderNoted(n ExternalCAOrderNoted) error {
 	if n.AuthorityID == "" || n.OperationKey == "" || n.Detail == "" || len(n.Detail) > externalCAAnswerDetailMaxLength ||
-		n.Generation < 0 || n.Kind != store.ExternalCARefusedCertificate && n.Kind != store.ExternalCAAnswer {
+		n.Generation < 0 || n.Kind != store.ExternalCARefusedCertificate && n.Kind != store.ExternalCAAnswer && n.Kind != store.ExternalCARevocationRefused {
 		return errors.New("projections: an external CA order note needs its authority, operation, kind and a bounded detail")
 	}
 	return nil

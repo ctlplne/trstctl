@@ -2743,7 +2743,7 @@ export interface Api {
   activateProtocolProfile(): Promise<ProtocolProfileStatus>;
   checkExternalCA(id: string, idempotencyKey: string): Promise<ExternalCACheck>;
   externalCAs(init?: Pick<RequestInit, "headers" | "signal">): Promise<ExternalCA[]>;
-  issueExternalCA(id: string, input: ExternalCAIssueRequest): Promise<ExternalCAIssuedCertificate>;
+  issueExternalCA(id: string, input: ExternalCAIssueRequest, idempotencyKey?: string): Promise<ExternalCAIssuedCertificate>;
   /** N1-L1: issuances an AD CS authority holds for a CA manager's approval. */
   externalCAHeldIssues(id: string): Promise<ExternalCAHeldIssue[]>;
   /** N1-L1: reads a held request back by its CA request id and finishes its issuance once approved. */
@@ -3933,7 +3933,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   activateProtocolProfile: () => mutate<ProtocolProfileStatus>("POST", "/api/v1/setup/protocols/activate"),
   checkExternalCA: (id, key) => mutate<ExternalCACheck>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/check`, undefined, key),
   externalCAs: (init) => req<ExternalCAList>("/api/v1/external-cas", init).then((r) => r.items ?? []),
-  issueExternalCA: (id, input) => mutate<ExternalCAIssuedCertificate>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/issue`, input),
+  issueExternalCA: (id, input, key) => mutate<ExternalCAIssuedCertificate>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/issue`, input, key),
   externalCAHeldIssues: (id) => req<ExternalCAHeldIssueList>(`/api/v1/external-cas/${encodeURIComponent(id)}/held-issues`).then((r) => r.items ?? []),
   adcsPendingRequests: (id) => req<ADCSPendingRequests>(`/api/v1/external-cas/${encodeURIComponent(id)}/adcs-requests`),
   resumeExternalCAHeldIssue: (id, requestID) =>

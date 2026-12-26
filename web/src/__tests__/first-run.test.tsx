@@ -253,11 +253,15 @@ describe("first-run served capability journey", () => {
     await user.type(screen.getByLabelText(/external ca dns names/i), "payments.example.com");
     await user.click(screen.getByRole("button", { name: /issue through external ca/i }));
     await waitFor(() =>
-      expect(apiMock.issueExternalCA).toHaveBeenCalledWith("step-ca", {
-        csr_pem: "-----BEGIN CERTIFICATE REQUEST-----\nrequest\n-----END CERTIFICATE REQUEST-----",
-        dns_names: ["payments.example.com"],
-        ttl_seconds: 900,
-      }),
+      expect(apiMock.issueExternalCA).toHaveBeenCalledWith(
+        "step-ca",
+        {
+          csr_pem: "-----BEGIN CERTIFICATE REQUEST-----\nrequest\n-----END CERTIFICATE REQUEST-----",
+          dns_names: ["payments.example.com"],
+          ttl_seconds: 900,
+        },
+        expect.stringMatching(/\S/),
+      ),
     );
 
     await user.click(screen.getByText(/test a dynamic secret provider/i));

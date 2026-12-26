@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
+	"reflect"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -100,7 +100,7 @@ func (o *Orchestrator) poolSnapshotTx(ctx context.Context, tx pgx.Tx, tenantID s
 			Address string `json:"verify_address"`
 			Name    string `json:"verify_server_name"`
 		}
-		if !custody.TargetGeneratesKeyOnHost(target.Type, target.Config) || json.Unmarshal(target.Config, &cfg) != nil || cfg.Name != m.Name || cfg.Address == "" {
+		if !custody.TargetGeneratesKeyOnHost(target.Type, target.Config) || json.Unmarshal(target.Config, &cfg) != nil || !store.CertificateNameCovers(m.Name, cfg.Name) || cfg.Address == "" {
 			return ""
 		}
 		return cfg.Host
@@ -142,7 +142,7 @@ func (o *Orchestrator) EnsureEndpointPoolMember(ctx context.Context, tenantID st
 		return store.Identity{}, poolConflict("the reviewed destination or issuance settings changed")
 	}
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("endpoint-pool-member\x00"+tenantID+"\x00"+issuer.PreviewFingerprint)).String()
-	attrs := map[string]string{"endpoint_pool_identity_id": m.SourceID, "endpoint_pool_sha256": digest, "endpoint_pool_target_revision": m.Revision,
+	attrs := map[string]any{"endpoint_pool_identity_id": m.SourceID, "endpoint_pool_sha256": digest, "endpoint_pool_target_revision": m.Revision,
 		"issuing_authority_source": issuer.Source, "issuing_authority_id": issuer.ID, "issuing_authority_name": issuer.Name, "endpoint_preview_sha256": issuer.PreviewFingerprint,
 		"connector": target.Type, "deployment_connector": target.Type, "target": target.Name, "deployment_target": target.Name, "deployment_target_id": target.ID}
 	if m.Profile != "" {
@@ -154,6 +154,7 @@ func (o *Orchestrator) EnsureEndpointPoolMember(ctx context.Context, tenantID st
 	if route := deploymentRoute(target); route != "" {
 		attrs["deployment_route"] = route
 	}
+	issuer.AddWildcardAttributes(attrs)
 	attributes, err := json.Marshal(attrs)
 	if err != nil {
 		return store.Identity{}, err
@@ -167,8 +168,8 @@ func (o *Orchestrator) EnsureEndpointPoolMember(ctx context.Context, tenantID st
 			return err
 		}
 		if existing, _, err := o.store.IdentityApprovalTargetTx(ctx, tx, tenantID, id, true); err == nil {
-			var current map[string]string
-			if existing.Kind != identity.Kind || existing.OwnerID != m.OwnerID || existing.Name != m.Name || existing.Status == "retired" || existing.Status == "revoked" || json.Unmarshal(existing.Attributes, &current) != nil || !maps.Equal(current, attrs) {
+			var current map[string]any
+			if existing.Kind != identity.Kind || existing.OwnerID != m.OwnerID || existing.Name != m.Name || existing.Status == "retired" || existing.Status == "revoked" || json.Unmarshal(existing.Attributes, &current) != nil || !reflect.DeepEqual(current, attrs) {
 				return poolConflict("the prepared pool member no longer matches its reviewed binding")
 			}
 			return nil
@@ -196,13 +197,13 @@ func (o *Orchestrator) EnsureEndpointPoolMember(ctx context.Context, tenantID st
 }
 
 func (o *Orchestrator) validatePoolIssuanceTx(ctx context.Context, tx pgx.Tx, tenantID string, identity store.Identity) error {
-	var attrs map[string]string
+	var attrs map[string]any
 	if err := json.Unmarshal(identity.Attributes, &attrs); err != nil {
 		return err
 	}
-	m := EndpointPoolMember{SourceID: attrs["endpoint_pool_identity_id"], Name: identity.Name, OwnerID: identity.OwnerID,
-		TargetID: attrs["deployment_target_id"], Revision: attrs["endpoint_pool_target_revision"], IssuerSource: attrs["issuing_authority_source"], IssuerID: attrs["issuing_authority_id"], Profile: attrs["profile_name"], Algorithm: attrs["subject_key_algorithm"]}
-	if attrs["endpoint_replaces_identity_id"] != "" || attrs["profile"] != "" || m.SourceID == "" {
+	m := EndpointPoolMember{SourceID: textAttribute(attrs, "endpoint_pool_identity_id"), Name: identity.Name, OwnerID: identity.OwnerID,
+		TargetID: textAttribute(attrs, "deployment_target_id"), Revision: textAttribute(attrs, "endpoint_pool_target_revision"), IssuerSource: textAttribute(attrs, "issuing_authority_source"), IssuerID: textAttribute(attrs, "issuing_authority_id"), Profile: textAttribute(attrs, "profile_name"), Algorithm: textAttribute(attrs, "subject_key_algorithm")}
+	if textAttribute(attrs, "endpoint_replaces_identity_id") != "" || textAttribute(attrs, "profile") != "" || m.SourceID == "" {
 		return poolConflict("invalid pool enrollment metadata")
 	}
 	digest, err := o.poolSnapshotTx(ctx, tx, tenantID, m, identity.ID, true)

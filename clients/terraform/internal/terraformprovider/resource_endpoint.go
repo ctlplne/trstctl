@@ -52,6 +52,7 @@ type endpointModel struct {
 	ProfileName         types.String `tfsdk:"profile_name"`
 	SubjectKeyAlgorithm types.String `tfsdk:"subject_key_algorithm"`
 	Reason              types.String `tfsdk:"reason"`
+	WildcardAck         types.Bool   `tfsdk:"wildcard_blast_radius_acknowledged"`
 	OnDestroy           types.String `tfsdk:"on_destroy"`
 	WaitForCertificate  types.String `tfsdk:"wait_for_certificate"`
 	Status              types.String `tfsdk:"status"`
@@ -117,6 +118,10 @@ func (r *endpointResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Default:             stringdefault.StaticString(defaultReason),
 				MarkdownDescription: "Why the site is set up, for the audit trail. It is sent when the site is created or its certificate is replaced.",
 			},
+			"wildcard_blast_radius_acknowledged": rschema.BoolAttribute{
+				Optional:            true,
+				MarkdownDescription: "Set it to `true` for a wildcard `name` such as `*.example.test`. The certificate and its key then work for every host directly under the domain, so somebody who takes the key from one server can pretend to be any of them.",
+			},
 			"on_destroy": rschema.StringAttribute{
 				Optional:            true,
 				Computed:            true,
@@ -177,6 +182,9 @@ func (r *endpointResource) ValidateConfig(ctx context.Context, req resource.Vali
 	}
 	if known(cfg.Name) && strings.TrimSpace(cfg.Name.ValueString()) == "" {
 		bad("name", "The name must not be empty.")
+	}
+	if known(cfg.Name) && strings.HasPrefix(cfg.Name.ValueString(), "*.") && !cfg.WildcardAck.IsUnknown() && !cfg.WildcardAck.ValueBool() {
+		bad("wildcard_blast_radius_acknowledged", "A wildcard certificate works for every host directly under its domain. Set this to true to accept that.")
 	}
 	for name, v := range map[string]types.String{"owner_id": cfg.OwnerID, "target_id": cfg.TargetID} {
 		if known(v) && !isUUID(v.ValueString()) {
@@ -315,7 +323,7 @@ func (m *endpointModel) request() EndpointRequest {
 		IdentityName: m.Name.ValueString(), OwnerID: m.OwnerID.ValueString(), TargetID: m.TargetID.ValueString(),
 		Issuer:      Issuer{Source: m.IssuerSource.ValueString(), ID: m.IssuerID.ValueString()},
 		ProfileName: optionalString(m.ProfileName), SubjectKeyAlgorithm: optionalString(m.SubjectKeyAlgorithm),
-		Reason: m.Reason.ValueString(),
+		Reason: m.Reason.ValueString(), WildcardAcknowledged: m.WildcardAck.ValueBool(),
 	}
 }
 

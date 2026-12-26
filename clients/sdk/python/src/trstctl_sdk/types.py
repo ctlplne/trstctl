@@ -4928,6 +4928,7 @@ Certificate = TypedDict(
         'revocation_observations': list[dict[str, Any]],
         'revocation_pending': bool,
         'revocation_reason': str,
+        'revocation_refusal': dict[str, Any],
         'revoked_at': str,
         'sans': list[str],
         'serial': str,
@@ -7785,6 +7786,7 @@ EndpointBindingPlanRequest = TypedDict(
         'subject_key_algorithm': str,
         'target': dict[str, Any],
         'target_id': str,
+        'wildcard_blast_radius_acknowledged': bool,
     },
     total=False,
 )
@@ -7818,6 +7820,7 @@ EndpointBindingPreview = TypedDict(
         'subject_key_algorithm': str,
         'target': dict[str, Any],
         'verification_steps': list[str],
+        'wildcard_blast_radius_acknowledged': bool,
     },
     total=False,
 )
@@ -7836,6 +7839,7 @@ EndpointBindingRequest = TypedDict(
         'subject_key_algorithm': str,
         'target': dict[str, Any],
         'target_id': str,
+        'wildcard_blast_radius_acknowledged': bool,
     },
     total=False,
 )

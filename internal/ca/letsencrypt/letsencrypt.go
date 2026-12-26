@@ -273,6 +273,11 @@ func explain(result, cause error, dnsNames []string) error {
 		return ca.Answered(result, "The CA waits for a DNS record for "+names+", and no DNS provider covers that zone. "+
 			"Add a DNS provider for the zone that allows upstream validation (allow_upstream_dv).")
 	}
+	// What stopped trstctl's own proof, such as a CAA record or the DNS
+	// server's refusal, already has its sentence.
+	if answer := ca.AnswerText(cause); answer != "" {
+		return ca.Answered(result, answer)
+	}
 	if status, detail := acmekey.ProblemDetail(cause); detail != "" {
 		return ca.Answered(result, ca.AnswerText(ca.Refusal(status, detail)))
 	}

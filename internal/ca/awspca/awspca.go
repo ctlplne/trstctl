@@ -139,10 +139,7 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 	if len(req.DNSNames) == 0 {
 		return nil, fmt.Errorf("awspca: at least one DNS name is required")
 	}
-	days := int64(req.TTL / (24 * time.Hour))
-	if days < 1 {
-		days = defaultValidityDays
-	}
+	validity := ValidityFor(req.TTL, time.Now())
 	token := req.ProviderIdempotencyKey
 	if token == "" {
 		var err error
@@ -159,13 +156,27 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 		CertificateAuthorityArn: b.cfg.CertificateAuthorityArn,
 		Csr:                     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: req.CSR}),
 		SigningAlgorithm:        alg,
-		Validity:                Validity{Value: days, Type: "DAYS"},
+		Validity:                validity,
 		IdempotencyToken:        token,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("awspca: issue certificate: %w", err)
 	}
 	return b.awaitCertificate(ctx, out.CertificateArn)
+}
+
+// ValidityFor asks for exactly the lifetime of the rule: whole days as DAYS,
+// and anything else as the moment it ends (ABSOLUTE, in Unix seconds). A request
+// without a lifetime takes the default.
+func ValidityFor(ttl time.Duration, now time.Time) Validity {
+	switch {
+	case ttl <= 0:
+		return Validity{Value: defaultValidityDays, Type: "DAYS"}
+	case ttl%(24*time.Hour) == 0:
+		return Validity{Value: int64(ttl / (24 * time.Hour)), Type: "DAYS"}
+	default:
+		return Validity{Value: now.Add(ttl).Unix(), Type: "ABSOLUTE"}
+	}
 }
 
 // awaitCertificate polls GetCertificate until the certificate is ready, then

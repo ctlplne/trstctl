@@ -416,7 +416,8 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 			return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, observed))
 		}
 		if errors.Is(err, ca.ErrExternalIssuePending) {
-			return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, fmt.Errorf("%w: %w; the same request follows this order", api.ErrExternalCAUpstream, ca.ErrExternalIssuePending))
+			return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, fmt.Errorf("%w: %w; the same request follows this order and returns the certificate once the CA has signed it, which is then also certificate %s",
+				api.ErrExternalCAUpstream, ca.ErrExternalIssuePending, ca.ExternalCertificateID(tenantID, orderKey)))
 		}
 		if crypto.RefusedSubjectKey(err) {
 			// Refused before any connector was called: the request's fault,

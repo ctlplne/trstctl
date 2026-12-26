@@ -680,6 +680,8 @@ before.
 Migration 0692 adds an index on the destination of delivery receipts, built without
 blocking other work.
 
+Migration 0693 lets the notes on an order at an external CA record that the CA refused a
+revocation.
 
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 

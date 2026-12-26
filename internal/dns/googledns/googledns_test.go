@@ -92,7 +92,31 @@ type resourceRecordSet struct {
 	RRDatas []string `json:"rrdatas"`
 }
 
+func (s *fakeCloudDNS) list(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer "+s.token {
+		s.fail(w, http.StatusUnauthorized, "UNAUTHENTICATED", "invalid authentication credentials")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := r.URL.Query().Get("name")
+	values := []string{}
+	for value := range s.records[canonName(name)] {
+		values = append(values, `"`+value+`"`)
+	}
+	sets := []map[string]any{}
+	if len(values) != 0 {
+		sets = append(sets, map[string]any{"name": name, "type": "TXT", "ttl": 60, "rrdatas": values})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"rrsets": sets})
+}
+
 func (s *fakeCloudDNS) handle(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/rrsets") {
+		s.list(w, r)
+		return
+	}
 	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/changes") {
 		s.fail(w, http.StatusNotFound, "notFound", "no such resource")
 		return
@@ -115,7 +139,14 @@ func (s *fakeCloudDNS) handle(w http.ResponseWriter, r *http.Request) {
 
 	// Additions: reject (409 alreadyExists) if the exact rrdata is already present,
 	// matching Cloud DNS; otherwise store the unquoted value.
+	replaced := map[string]bool{}
+	for _, rrs := range req.Deletions {
+		replaced[canonName(rrs.Name)] = true
+	}
 	for _, rrs := range req.Additions {
+		if replaced[canonName(rrs.Name)] {
+			continue
+		}
 		if !strings.EqualFold(rrs.Type, "TXT") {
 			continue
 		}
@@ -135,6 +166,22 @@ func (s *fakeCloudDNS) handle(w http.ResponseWriter, r *http.Request) {
 			s.records[name][unquote(rd)] = true
 		}
 	}
+
+	additions := req.Additions
+	defer func() {
+		for _, rrs := range additions {
+			name := canonName(rrs.Name)
+			if !replaced[name] {
+				continue
+			}
+			if s.records[name] == nil {
+				s.records[name] = map[string]bool{}
+			}
+			for _, rd := range rrs.RRDatas {
+				s.records[name][unquote(rd)] = true
+			}
+		}
+	}()
 
 	// Deletions: reject (404 notFound) if the rrset/rrdata is absent, matching Cloud
 	// DNS, so the provider's no-op cleanup path is exercised; otherwise remove it.
@@ -307,4 +354,29 @@ func mustHost(t *testing.T, raw string) string {
 		t.Fatalf("parse %q: %v", raw, err)
 	}
 	return u.Host
+}
+
+// Another value may stand beside ours under the same name: somebody else's
+// record, or the second order for a name and its wildcard. Publishing and
+// removing ours leaves it in place.
+func TestTXTKeepsTheValueBesideOurs(t *testing.T) {
+	srv := newFakeCloudDNS(testToken)
+	defer srv.Close()
+	p := newProvider(t, srv, goodCreds())
+	ctx := context.Background()
+	const name = "_acme-challenge.example.com"
+	for _, value := range []string{"theirs", "ours"} {
+		if err := p.PresentTXT(ctx, name, value); err != nil {
+			t.Fatalf("present %s: %v", value, err)
+		}
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 2 {
+		t.Fatalf("after two values, records = %v", got)
+	}
+	if err := p.CleanupTXT(ctx, name, "ours"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 1 || got[0] != "theirs" {
+		t.Fatalf("after our cleanup, records = %v, want only theirs", got)
+	}
 }

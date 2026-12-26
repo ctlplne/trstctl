@@ -87,6 +87,11 @@ export const messages = {
     description: "Moving the certificates of one authority.",
   },
   "move.address": { defaultMessage: "Address to check for {name}", description: "Moving the certificates of one authority." },
+  "move.checkName": { defaultMessage: "Host name to check for {name}", description: "Moving the certificates of one authority." },
+  "move.checkNameHelp": {
+    defaultMessage: "A name under the wildcard that this server answers to. Needed with an address to check.",
+    description: "Moving the certificates of one authority.",
+  },
   "move.addressHelp": {
     defaultMessage: "Host and port that the service listens on. trstctl checks the certificate there after the install.",
     description: "Moving the certificates of one authority.",
@@ -17718,6 +17723,12 @@ export const messages = {
     defaultMessage: "Revocation center",
     description: "Heading for the unified X.509 revocation operator journey.",
   },
+  "certificates.revocation.refusedLabel": { defaultMessage: "CA refused to revoke", description: "The issuing CA refused a revocation." },
+  "certificates.revocation.refusedDetail": {
+    defaultMessage:
+      "The CA refused to revoke this certificate, so it is still trusted. The CA said: {answer}. trstctl keeps asking: give its account that right at the CA, or revoke the certificate there.",
+    description: "The issuing CA refused a revocation.",
+  },
   "certificates.revocation.authorityPendingLabel": {
     defaultMessage: "Revocation pending recovery",
     description: "Exact issuer revocation already denies Good OCSP while its retained event awaits projection.",
@@ -34008,6 +34019,16 @@ export const messages = {
   "connectors.binding.selectOwner": { defaultMessage: "Choose an owner", description: "Endpoint lifecycle owner placeholder." },
   "connectors.binding.dnsName": { defaultMessage: "DNS name", description: "Endpoint lifecycle certificate name label." },
   "connectors.binding.dnsHelp": { defaultMessage: "The hostname clients use, for example payments.example.com.", description: "Endpoint lifecycle DNS help." },
+  "connectors.binding.wildcardInstead": { defaultMessage: "Use the wildcard {name} instead", description: "Endpoint lifecycle wildcard choice." },
+  "connectors.binding.wildcardAccept": {
+    defaultMessage:
+      "{name} works for every host directly under {domain}: somebody who takes the key from one server can pretend to be any of them. I accept that.",
+    description: "Endpoint lifecycle wildcard acknowledgement.",
+  },
+  "connectors.binding.wildcardRequired": {
+    defaultMessage: "Accept what the wildcard certificate covers, or use one host name.",
+    description: "Endpoint lifecycle wildcard refusal.",
+  },
   "connectors.binding.dnsPinnedHelp": {
     defaultMessage: "This destination verifies {name}. trstctl uses that exact DNS name so the post-deploy proof cannot fail after files change.",
     description: "Endpoint lifecycle help when the destination fixes the TLS verification name.",

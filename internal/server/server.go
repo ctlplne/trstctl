@@ -5195,6 +5195,11 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		sweepErrors = append(sweepErrors, fmt.Errorf("failing renewal reminders: %w", err))
 	}
 	alerted += reminded
+	leftRecords, err := s.runLeftValidationRecordNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("validation record notices: %w", err))
+	}
+	alerted += leftRecords
 	offline, err := s.runOfflineAgentNoticesAt(ctx, time.Now().UTC())
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("offline agent notices: %w", err))

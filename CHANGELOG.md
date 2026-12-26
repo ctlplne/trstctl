@@ -579,6 +579,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   knows the authority that issued the old certificate. The page says what is missing otherwise.
 - A move holds its lock for one site at a time, so a run over many sites no longer keeps other
   work of the control plane waiting.
+- A wildcard name can be bound to a site with an external CA. The request takes
+  `wildcard_blast_radius_acknowledged`, also in the console, on the command line and in Terraform.
+- A certificate that an external CA delivers after the request was answered can be fetched: the
+  answer names its ID, and `certificates get --include-public-chain` works for certificates
+  ordered at an external CA.
+- A revocation that the CA refuses is shown on the certificate with the CA's words, raises one
+  alert and is tried again.
+- AWS Private CA is asked for the lifetime that was requested when it is under one day; it was
+  asked for a year. Sectigo's refusal of such a lifetime is known before the order.
+- Validation records in DNS are removed also after a refused or cut-off order and after a restart,
+  without touching other values under the name. A removal that fails is tried again and warns
+  after a day. A DNS provider's refusal says what the server answered.
 
 ### Hosts and agents
 
@@ -1440,6 +1452,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   that request's ID and how it is approved. The answer was "Idempotency-Key belongs to a different
   application-secret command", although the key was new.
 - Deleting and restoring a secret keep their request across a reload of the page.
+- One role that a secret provider refuses no longer pauses the provider's other roles.
 
 ### Privileged access, SSH and code signing
 

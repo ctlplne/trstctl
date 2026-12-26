@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -145,23 +146,97 @@ func (p *Provider) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, p.host)
 }
 
-// PresentTXT publishes (or refreshes) the TXT record name=value via an UPSERT, which
-// is idempotent: presenting the same record twice is a no-op (AN-5).
+// PresentTXT adds value to the TXT record set of name and keeps the values that
+// are there already: an UPSERT replaces the whole set. Presenting a value twice
+// changes nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	return p.change(ctx, "UPSERT", name, value)
+	set, found, err := p.read(ctx, name)
+	if err != nil && !mayNotRead(err) {
+		return err
+	}
+	ttl, values := txtTTL, []string{}
+	if found {
+		if slices.Contains(set.values(), quote(value)) {
+			return nil
+		}
+		ttl, values = set.TTL, set.values()
+	}
+	return p.change(ctx, "UPSERT", name, ttl, append(values, quote(value)))
 }
 
-// CleanupTXT removes the TXT record name=value via a DELETE. Removing an absent
-// record is treated as a no-op, so a retried cleanup never errors and never leaves
-// the zone in an inconsistent state (AN-5).
+// CleanupTXT removes value from the TXT record set of name and leaves every other
+// value. A value that is already gone is a no-op, so a retried cleanup never
+// errors (AN-5).
 func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
-	if err := p.change(ctx, "DELETE", name, value); err != nil && !isNotFound(err) {
+	set, found, err := p.read(ctx, name)
+	if mayNotRead(err) {
+		return p.deleteSet(ctx, name, txtTTL, []string{quote(value)})
+	}
+	if err != nil || !found || !slices.Contains(set.values(), quote(value)) {
+		return err
+	}
+	rest := slices.DeleteFunc(set.values(), func(v string) bool { return v == quote(value) })
+	if len(rest) != 0 {
+		return p.change(ctx, "UPSERT", name, set.TTL, rest)
+	}
+	return p.deleteSet(ctx, name, set.TTL, set.values())
+}
+
+// deleteSet removes a whole set. Route 53 does that only when the request names
+// exactly what the set holds.
+func (p *Provider) deleteSet(ctx context.Context, name string, ttl int, values []string) error {
+	if err := p.change(ctx, "DELETE", name, ttl, values); err != nil && !isNotFound(err) {
 		return err
 	}
 	return nil
 }
 
-func (p *Provider) change(ctx context.Context, action, name, value string) error {
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusForbidden
+}
+
+func (s resourceRecordSet) values() []string {
+	values := make([]string, 0, len(s.ResourceRecords))
+	for _, record := range s.ResourceRecords {
+		values = append(values, record.Value)
+	}
+	return values
+}
+
+// read returns the TXT record set of name. The listing starts at the name and may
+// begin with a later one, so the answer is matched by name and type.
+func (p *Provider) read(ctx context.Context, name string) (resourceRecordSet, bool, error) {
+	query := url.Values{"name": {name}, "type": {"TXT"}, "maxitems": {"1"}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+"/"+apiVersion+"/hostedzone/"+p.zoneID+"/rrset?"+query, nil)
+	if err != nil {
+		return resourceRecordSet{}, false, err
+	}
+	raw, err := cloudhttp.Bytes(p.doer, req, cloudhttp.WithSigner(p.sigV4Signer()), cloudhttp.WithStatusMapper(mapRoute53Status))
+	if err != nil {
+		return resourceRecordSet{}, false, fmt.Errorf("route53: read %s: %w", name, err)
+	}
+	var listed struct {
+		Sets []resourceRecordSet `xml:"ResourceRecordSets>ResourceRecordSet"`
+	}
+	if err := xml.Unmarshal(raw, &listed); err != nil {
+		return resourceRecordSet{}, false, fmt.Errorf("route53: read %s: the answer is not a record set list: %w", name, err)
+	}
+	for _, set := range listed.Sets {
+		if set.Type == "TXT" && strings.EqualFold(strings.TrimSuffix(set.Name, "."), strings.TrimSuffix(name, ".")) {
+			return set, true, nil
+		}
+	}
+	return resourceRecordSet{}, false, nil
+}
+
+func (p *Provider) change(ctx context.Context, action, name string, ttl int, values []string) error {
+	records := make([]resourceRecord, 0, len(values))
+	for _, value := range values {
+		records = append(records, resourceRecord{Value: value})
+	}
 	body, err := xml.Marshal(changeRequest{
 		Xmlns: xmlns,
 		ChangeBatch: changeBatch{Changes: []change{{
@@ -169,8 +244,8 @@ func (p *Provider) change(ctx context.Context, action, name, value string) error
 			ResourceRecordSet: resourceRecordSet{
 				Name:            name,
 				Type:            "TXT",
-				TTL:             txtTTL,
-				ResourceRecords: []resourceRecord{{Value: quote(value)}},
+				TTL:             ttl,
+				ResourceRecords: records,
 			},
 		}}},
 	})
@@ -224,7 +299,11 @@ func (p *Provider) signV4(req *http.Request, body []byte, t time.Time) {
 		req.Header.Set("X-Amz-Security-Token", secrettext.String(p.creds.SessionToken))
 	}
 
-	signed := []string{"content-type", "host", "x-amz-date"}
+	signed := []string{"host", "x-amz-date"}
+	// A signed header must be on the request: a read has no body and no type.
+	if req.Header.Get("Content-Type") != "" {
+		signed = append(signed, "content-type")
+	}
 	if len(p.creds.SessionToken) > 0 {
 		signed = append(signed, "x-amz-security-token")
 	}
@@ -243,7 +322,7 @@ func (p *Provider) signV4(req *http.Request, body []byte, t time.Time) {
 	canonicalRequest := strings.Join([]string{
 		req.Method,
 		req.URL.EscapedPath(),
-		"", // no query
+		req.URL.Query().Encode(),
 		canonHeaders.String(),
 		signedHeaders,
 		crypto.SHA256Hex(body),

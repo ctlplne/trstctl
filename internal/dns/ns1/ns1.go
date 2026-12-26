@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"time"
@@ -130,44 +131,108 @@ func (p *Provider) recordURL(name string) string {
 	return p.endpoint + "/zones/" + p.zone + "/" + domain + "/TXT"
 }
 
-// PresentTXT publishes (or refreshes) the TXT record name=value via a PUT, which NS1
-// treats as create-or-replace, so presenting the same record twice is a no-op
-// (AN-5).
+// PresentTXT adds value to the TXT record of name and keeps the answers that are
+// there already. NS1 creates a record with PUT and changes one with POST.
+// Presenting a value twice changes nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	body, err := json.Marshal(recordBody{
-		Answers: []answer{{Answer: []string{value}}},
-	})
-	if err != nil {
-		return fmt.Errorf("ns1: encode record: %w", err)
+	record, found, err := p.read(ctx, name)
+	if err != nil && !mayNotRead(err) {
+		return fmt.Errorf("ns1: present %s: %w", name, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, p.recordURL(name), bytes.NewReader(body))
-	if err != nil {
-		return err
+	if record.index(value) >= 0 {
+		return nil
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if err := p.do(req); err != nil {
+	method := http.MethodPut
+	if found {
+		method = http.MethodPost
+	}
+	record.Answers = append(record.Answers, answer{Answer: []string{value}})
+	if err := p.write(ctx, method, name, record); err != nil {
 		return fmt.Errorf("ns1: present %s: %w", name, err)
 	}
 	return nil
 }
 
-// CleanupTXT removes the TXT record for name via a DELETE. NS1 deletes the whole
-// record set, and a 404 (the record is already gone) is treated as a no-op, so a
-// retried cleanup never errors and never leaves the zone in an inconsistent state
-// (AN-5). value is unused: NS1 addresses records by (zone, name, type).
-func (p *Provider) CleanupTXT(ctx context.Context, name, _ string) error {
+// CleanupTXT removes the answer that holds value and deletes the record only when
+// no other answer is left. A value that is already gone is a no-op, so a retried
+// cleanup never errors (AN-5).
+func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
+	record, found, err := p.read(ctx, name)
+	if mayNotRead(err) {
+		record.Answers, found, err = []answer{{Answer: []string{value}}}, true, nil
+	}
+	if err != nil {
+		return fmt.Errorf("ns1: cleanup %s: %w", name, err)
+	}
+	at := record.index(value)
+	if !found || at < 0 {
+		return nil
+	}
+	record.Answers = slices.Delete(record.Answers, at, at+1)
+	if len(record.Answers) != 0 {
+		err = p.write(ctx, http.MethodPost, name, record)
+	} else {
+		err = p.remove(ctx, name)
+	}
+	if err != nil {
+		return fmt.Errorf("ns1: cleanup %s: %w", name, err)
+	}
+	return nil
+}
+
+func (r recordBody) index(value string) int {
+	return slices.IndexFunc(r.Answers, func(a answer) bool { return strings.Join(a.Answer, "") == value })
+}
+
+func (p *Provider) write(ctx context.Context, method, name string, record recordBody) error {
+	body, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("ns1: encode record: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, p.recordURL(name), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return p.do(req, nil)
+}
+
+func (p *Provider) remove(ctx context.Context, name string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, p.recordURL(name), nil)
 	if err != nil {
 		return err
 	}
-	if err := p.do(req); err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
-			return nil
-		}
-		return fmt.Errorf("ns1: cleanup %s: %w", name, err)
+	if err := p.do(req, nil); err != nil && !isStatus(err, http.StatusNotFound) {
+		return err
 	}
 	return nil
+}
+
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	return isStatus(err, http.StatusForbidden)
+}
+
+// read returns the TXT record of name; a 404 means there is none.
+func (p *Provider) read(ctx context.Context, name string) (recordBody, bool, error) {
+	var record recordBody
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.recordURL(name), nil)
+	if err != nil {
+		return record, false, err
+	}
+	if err := p.do(req, &record); err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			return recordBody{}, false, nil
+		}
+		return record, false, err
+	}
+	return record, true, nil
+}
+
+func isStatus(err error, status int) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == status
 }
 
 // do sets the NS1 auth header on req and runs it through the shared cloudhttp
@@ -175,9 +240,9 @@ func (p *Provider) CleanupTXT(ctx context.Context, name, _ string) error {
 // response is translated into a status-only *apiError so CleanupTXT's 404-is-a-no-op
 // predicate works without retaining attacker-controlled response bytes (AN-8). The
 // NS1 records API returns no body the provider reads, so out is nil.
-func (p *Provider) do(req *http.Request) error {
+func (p *Provider) do(req *http.Request, out any) error {
 	req.Header.Set(apiKeyHeader, secrettext.String(p.creds.APIKey))
-	if err := cloudhttp.JSON(p.doer, req, nil); err != nil {
+	if err := cloudhttp.JSON(p.doer, req, out); err != nil {
 		var se *cloudhttp.StatusError
 		if errors.As(err, &se) {
 			return &apiError{status: se.StatusCode}
@@ -191,10 +256,12 @@ func (p *Provider) do(req *http.Request) error {
 // are sent; NS1 infers zone/domain/type from the request path.
 type recordBody struct {
 	Answers []answer `json:"answers"`
+	TTL     int      `json:"ttl,omitempty"`
 }
 
 type answer struct {
-	Answer []string `json:"answer"`
+	Answer []string        `json:"answer"`
+	Meta   json.RawMessage `json:"meta,omitempty"`
 }
 
 // apiError is a non-2xx NS1 response. It deliberately retains only the status; an

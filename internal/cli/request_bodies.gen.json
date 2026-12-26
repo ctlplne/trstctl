@@ -6356,6 +6356,11 @@
    {
     "name": "target_id",
     "type": "string (uuid)"
+   },
+   {
+    "name": "wildcard_blast_radius_acknowledged",
+    "type": "boolean",
+    "description": "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain"
    }
   ]
  },
@@ -6473,6 +6478,11 @@
    {
     "name": "target_id",
     "type": "string (uuid)"
+   },
+   {
+    "name": "wildcard_blast_radius_acknowledged",
+    "type": "boolean",
+    "description": "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain"
    }
   ]
  },

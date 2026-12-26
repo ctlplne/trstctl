@@ -114,3 +114,37 @@ describe("a saved destination that is not enabled", () => {
     expect(screen.queryByRole("button", { name: "Enable edge/shop" })).toBeNull();
   });
 });
+
+// A wildcard takes one person's acceptance, and a destination that is checked
+// under one host name can still carry the wildcard above it.
+describe("a wildcard certificate on a site", () => {
+  const target = {
+    id: "target-w",
+    name: "edge/apps",
+    connector: "nginx",
+    enabled: true,
+    config: { executor: "agent", verify_address: "127.0.0.1:443", verify_server_name: "app.wild.example.com" },
+  };
+  beforeEach(() => {
+    mock.owners.mockReset().mockResolvedValue([{ id: "owner-a", name: "Payments", kind: "team" }]);
+    mock.caAuthorities.mockReset().mockResolvedValue({ items: [] });
+    mock.profiles.mockReset().mockResolvedValue([]);
+    mock.externalCAs.mockReset().mockResolvedValue([]);
+  });
+  it("offers the wildcard and says what accepting it means", async () => {
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <EndpointBindingWorkflow targets={[target] as never} identities={[]} onComplete={() => {}} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.change(await screen.findByRole("combobox", { name: /^Destination/ }), { target: { value: "target-w" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Use the wildcard *.wild.example.com instead" }));
+    expect(screen.getByRole("textbox", { name: /^DNS name/ })).toHaveValue("*.wild.example.com");
+    const accept = screen.getByRole("checkbox", { name: /works for every host directly under wild\.example\.com/ });
+    expect(accept).not.toBeChecked();
+    fireEvent.click(accept);
+    expect(accept).toBeChecked();
+  });
+});

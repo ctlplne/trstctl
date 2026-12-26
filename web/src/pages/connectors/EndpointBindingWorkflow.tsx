@@ -9,6 +9,7 @@ import { FoundCertificateNote } from "@/components/certs/FoundCertificateNote";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -42,17 +43,35 @@ type FormValues = {
   target_id: string;
   owner_id: string;
   identity_name: string;
+  /** The wildcard name whose reach the person accepted. */
+  wildcard_accepted: string;
   reason: string;
   issuer_key: string;
   profile_name: string;
   subject_key_algorithm: "" | "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
 };
 
+const isWildcard = (name: string) => name.startsWith("*.");
+
+/** The wildcard that covers a host name, when the domain under it has at least two labels. */
+function wildcardFor(host: string): string {
+  const labels = host.split(".");
+  return labels.length > 2 && !isWildcard(host) ? ["*", ...labels.slice(1)].join(".") : "";
+}
+
+/** A listener checked under one host name proves that name, or a wildcard one label above it. */
+function nameCovers(name: string, host: string): boolean {
+  return name === host || (isWildcard(name) && wildcardFor(host) === name);
+}
+
 function bindingPlan(values: FormValues, issuer: EndpointBindingPlanRequest["issuer"]): EndpointBindingPlanRequest {
   return {
     ...(values.mode === "pool" ? { pool_identity_id: values.source_id } : values.mode === "replace" ? { replace_identity_id: values.source_id } : {}),
     owner_id: values.owner_id.trim(),
     identity_name: values.identity_name.trim(),
+    ...(isWildcard(values.identity_name.trim()) && values.wildcard_accepted === values.identity_name.trim()
+      ? { wildcard_blast_radius_acknowledged: true }
+      : {}),
     target_id: values.target_id,
     reason: values.reason.trim(),
     issuer,
@@ -131,6 +150,7 @@ export function EndpointBindingWorkflow({
           target_id: z.string().trim().min(1, t("connectors.binding.required")),
           owner_id: z.string().trim().min(1, t("connectors.binding.required")),
           identity_name: z.string().trim().min(1, t("connectors.binding.required")),
+          wildcard_accepted: z.string(),
           reason: z.string().trim().min(1, t("connectors.binding.required")),
           issuer_key: z.string().trim().min(1, t("connectors.binding.issuerRequired")),
           profile_name: z.string().trim(),
@@ -164,6 +184,7 @@ export function EndpointBindingWorkflow({
       target_id: "",
       owner_id: "",
       identity_name: "",
+      wildcard_accepted: "",
       reason: "",
       issuer_key: "",
       profile_name: "",
@@ -174,6 +195,8 @@ export function EndpointBindingWorkflow({
   const targetID = useWatch({ control, name: "target_id" });
   const mode = useWatch({ control, name: "mode" });
   const originalID = useWatch({ control, name: "source_id" });
+  const identityName = useWatch({ control, name: "identity_name" }).trim();
+  const wildcardAccepted = useWatch({ control, name: "wildcard_accepted" });
 
   const issuerOptions = useMemo(
     () => endpointIssuers(external.items, privateQuery.error ? [] : (privateQuery.data?.items ?? [])),
@@ -224,7 +247,7 @@ export function EndpointBindingWorkflow({
     (identity) =>
       ["x509_certificate", "x509"].includes(identity.kind) &&
       identity.attributes?.deployment_target_id === targetID &&
-      (!selectedTargetVerificationName || identity.name === selectedTargetVerificationName),
+      (!selectedTargetVerificationName || nameCovers(identity.name, selectedTargetVerificationName)),
   );
   const replacementCandidates = destinationIdentities.filter(
     (identity) => ["deployed", "renewal_failed", "revoked"].includes(identity.status) || (identity.status === "issued" && identity.installation_check),
@@ -239,7 +262,7 @@ export function EndpointBindingWorkflow({
         attributes?.deployment_target_id &&
         attributes.deployment_target_id !== targetID &&
         !attributes.endpoint_pool_identity_id &&
-        (!selectedTargetVerificationName || name === selectedTargetVerificationName),
+        (!selectedTargetVerificationName || nameCovers(name, selectedTargetVerificationName)),
     );
   const renewingIdentities = destinationIdentities.filter((identity) => identity.status === "renewing");
 
@@ -275,6 +298,12 @@ export function EndpointBindingWorkflow({
     setValue("identity_name", selectedTargetVerificationName, { shouldDirty: true, shouldValidate: true });
   }, [selectedTargetVerificationName, setValue]);
 
+  const wildcardName = wildcardFor(selectedTargetVerificationName);
+  // An identity that was set up for the wildcard already carries the acceptance.
+  const acceptedBefore =
+    mode !== "enroll" && identities.find((identity) => identity.id === originalID)?.attributes?.wildcard_blast_radius_acknowledged === true;
+  const asksWildcard = isWildcard(identityName) && !acceptedBefore;
+
   const steps: CarouselStep[] = [
     { id: "endpoint", label: t("connectors.binding.endpointStep"), description: t("connectors.binding.endpointStepHelp") },
     { id: "issuer", label: t("connectors.binding.issuerStep"), description: t("connectors.binding.issuerStepHelp") },
@@ -284,7 +313,12 @@ export function EndpointBindingWorkflow({
   async function advance() {
     setActionError(null);
     if (step === 0) {
-      if (await trigger(["target_id", "owner_id", "identity_name", "reason", "mode", "source_id"])) setStep(1);
+      if (!(await trigger(["target_id", "owner_id", "identity_name", "reason", "mode", "source_id"]))) return;
+      if (asksWildcard && wildcardAccepted !== identityName) {
+        setActionError(t("connectors.binding.wildcardRequired"));
+        return;
+      }
+      setStep(1);
       return;
     }
     if (!(await trigger(["issuer_key", "profile_name", "subject_key_algorithm"]))) return;
@@ -554,6 +588,24 @@ export function EndpointBindingWorkflow({
             >
               {(field) => <Input {...field} {...register("identity_name")} autoComplete="off" readOnly={Boolean(selectedTargetVerificationName)} />}
             </Field>
+            {wildcardName && mode === "enroll" ? (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={identityName === wildcardName}
+                  onChange={(event) => setValue("identity_name", event.target.checked ? wildcardName : selectedTargetVerificationName, { shouldDirty: true })}
+                />
+                {t("connectors.binding.wildcardInstead", { name: wildcardName })}
+              </label>
+            ) : null}
+            {asksWildcard ? (
+              <label className="flex items-start gap-2 text-sm md:col-span-2">
+                <Checkbox
+                  checked={wildcardAccepted === identityName}
+                  onChange={(event) => setValue("wildcard_accepted", event.target.checked ? identityName : "", { shouldDirty: true })}
+                />
+                {t("connectors.binding.wildcardAccept", { name: identityName, domain: identityName.slice(2) })}
+              </label>
+            ) : null}
             <Field
               label={t("connectors.targetReadiness.enrollmentReason")}
               description={t("connectors.binding.reasonHelp")}

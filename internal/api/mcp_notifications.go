@@ -98,7 +98,7 @@ func mcpNoticeKind(kind string) string {
 		notify.KindSessionRiskAlert, notify.KindRecordingIncomplete, notify.KindCheckoutRotationBlocked,
 		notify.KindSessionAccountRotationBlocked, notify.KindHoneyTokenTriggered, notify.KindHoneyTokenWatchGap,
 		notify.KindEndpointContainmentFailed, notify.KindAgentResultNotRecorded, notify.KindHeldKeyNotProven, notify.KindAgentOffline, notify.KindChannelFailing, notify.KindCertificateEnded, notify.KindScopedSyncDeliveryFailed, notify.KindBillingSyncHeld,
-		notify.KindBillingSyncFailed, notify.KindPSATicketFailed:
+		notify.KindBillingSyncFailed, notify.KindPSATicketFailed, notify.KindValidationRecordLeft, notify.KindRevocationRefused:
 		return kind
 	default:
 		return "other"

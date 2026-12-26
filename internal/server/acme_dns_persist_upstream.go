@@ -152,12 +152,9 @@ func (s *upstreamACMEDNS01Solver) solvePersist(ctx context.Context, req acmekey.
 		return nil, nil
 	}
 	value := acme.DNSPersistRecordValue(issuer, accountRef, wildcard)
-	// The publish's retraction is dropped on purpose: the record is meant to
-	// stand. Removing it is the operator's act, and the next order then fails.
-	if _, err := s.automation.presentRecord(ctx, tenantID, cfg, identifier, recordName, value); err != nil {
-		return nil, err
-	}
-	return nil, nil
+	// The record is meant to stand. Removing it is the operator's act, and the
+	// next order then fails.
+	return nil, s.automation.presentStanding(ctx, tenantID, cfg, identifier, recordName, value)
 }
 
 // persistResolver reads TXT the way the served ACME validator does.

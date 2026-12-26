@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,9 @@ const (
 	// ExternalCAAnswer is what the CA said about an order it refused or has not
 	// filled yet.
 	ExternalCAAnswer = "answer"
+	// ExternalCARevocationRefused is a CA's refusal to revoke a certificate,
+	// which is therefore still trusted.
+	ExternalCARevocationRefused = "revocation_refused"
 
 	ExternalCARevocationRequested = "requested"
 	ExternalCARevocationDone      = "revoked"
@@ -58,6 +62,36 @@ func (n ExternalCAOrderNote) Sentence() string {
 	default:
 		return n.Detail + " trstctl cannot revoke at this CA: revoke serial " + n.Serial + " there. Then correct the rule or the CA and try again."
 	}
+}
+
+// ExternalCARevocationKey is the operation key of the revocation of one
+// certificate.
+func ExternalCARevocationKey(fingerprint string) string { return "revoke:" + fingerprint }
+
+// RevocationRefusal is what a CA said when it refused to revoke a certificate.
+type RevocationRefusal struct {
+	AuthorityID string
+	Answer      string
+	RefusedAt   time.Time
+}
+
+// revocationRefusalsRead keeps, by fingerprint, the refusals of the CAs.
+func revocationRefusalsRead(tenantID string, fingerprints []string, out map[string]RevocationRefusal) readStep {
+	keys := make([]string, len(fingerprints))
+	for i, fingerprint := range fingerprints {
+		keys[i] = ExternalCARevocationKey(fingerprint)
+	}
+	return readStep{TenantRead{sql: `SELECT operation_key, authority_id, detail, noted_at FROM external_ca_order_notes
+		WHERE tenant_id=$1 AND kind='revocation_refused' AND operation_key=ANY($2::text[])`, args: []any{tenantID, keys}},
+		func(rows pgx.Rows) error {
+			var key string
+			var refusal RevocationRefusal
+			_, err := pgx.ForEachRow(rows, []any{&key, &refusal.AuthorityID, &refusal.Answer, &refusal.RefusedAt}, func() error {
+				out[strings.TrimPrefix(key, "revoke:")] = refusal
+				return nil
+			})
+			return err
+		}}
 }
 
 // ExternalCACheck is the last connection check of one CA.

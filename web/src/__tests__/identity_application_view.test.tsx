@@ -296,6 +296,29 @@ describe("certificate application view (A244)", () => {
     expect(screen.queryByText(/Confirm revocation of any signed certificate/)).not.toBeInTheDocument();
   });
 
+  it("shows the refused certificate's warning before asking again, and asks once", async () => {
+    auth.user.permissions = ["certs:read", "certs:issue"];
+    const view = fixture();
+    view.identity.status = "issuance_failed";
+    view.inventory_state = "issuance_failed";
+    view.certificate = undefined;
+    view.served = undefined;
+    view.identity.issuance_failure_code = "external_ca_profile_refused";
+    const warning = "The CA sent a certificate valid for 24 hours; the rule allows 30 minutes.";
+    view.review_plan = [{ action: "issue", subject: "external:corp", preview: stepPreview({ state: "previewed", warnings: [warning] }) }];
+    read.mockResolvedValue(view);
+    const retry = vi.spyOn(api, "retryFirstIssuance").mockResolvedValue({} as never);
+    show();
+    expect(await screen.findByText(warning, { exact: false })).toBeVisible();
+    const again = screen.getByRole("button", { name: "Try again" });
+    await userEvent.click(again);
+    expect(await screen.findByText("Asked again. The result shows here.")).toBeVisible();
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(retry.mock.calls[0][0]).toBe("app-1");
+    expect(again).toBeDisabled();
+    retry.mockRestore();
+  });
+
   describe("linked decision", () => {
     const id = "885c7e69-597d-4b94-99b6-6b121ecb85c2";
     const approved = {

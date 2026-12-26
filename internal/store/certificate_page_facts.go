@@ -16,6 +16,7 @@ import (
 type CertificateFacts struct {
 	Identities        map[string][]string                          // by certificate: the identities it was issued or delivered for
 	RevocationPending map[string]bool                              // by fingerprint
+	RevocationRefused map[string]RevocationRefusal                 // by fingerprint
 	OwnerAcceptance   map[string]string                            // by owner record
 	NeedsAction       map[string]bool                              // by certificate, the active ones
 	ClientRenewal     map[string]string                            // by certificate: how its own client enrolled
@@ -28,7 +29,8 @@ type CertificateFacts struct {
 func (s *Store) CertificateFacts(ctx context.Context, tenantID string, certs []Certificate, now time.Time) (CertificateFacts, error) {
 	facts := CertificateFacts{
 		Identities: map[string][]string{}, RevocationPending: map[string]bool{}, OwnerAcceptance: map[string]string{},
-		NeedsAction: map[string]bool{}, ReplacedBy: map[string]string{}, LastSeen: map[string]CertificateLastSeen{},
+		RevocationRefused: map[string]RevocationRefusal{},
+		NeedsAction:       map[string]bool{}, ReplacedBy: map[string]string{}, LastSeen: map[string]CertificateLastSeen{},
 		Provenance: map[string][]KubernetesCertificateProvenance{},
 	}
 	if len(certs) == 0 {
@@ -61,7 +63,8 @@ func (s *Store) CertificateFacts(ctx context.Context, tenantID string, certs []C
 	if err != nil {
 		return facts, err
 	}
-	steps = append(steps, pendingRevocationsRead(tenantID, fingerprints, facts.RevocationPending), successorsRead(tenantID, ids, facts.ReplacedBy))
+	steps = append(steps, pendingRevocationsRead(tenantID, fingerprints, facts.RevocationPending), successorsRead(tenantID, ids, facts.ReplacedBy),
+		revocationRefusalsRead(tenantID, fingerprints, facts.RevocationRefused))
 	if len(active) > 0 {
 		steps = append(steps, needsActionRead(tenantID, active, now, facts.NeedsAction))
 	}

@@ -323,6 +323,22 @@ function SiteRow({
             />
             {t("move.include", { name: site.name })}
           </label>
+          {site.kind === "found" && chosen && site.name.startsWith("*.") && (
+            <>
+              <label className="flex items-start gap-2">
+                <Checkbox
+                  checked={Boolean(choice?.wildcard_blast_radius_acknowledged)}
+                  onChange={(event) => onChoose({ wildcard_blast_radius_acknowledged: event.target.checked })}
+                />
+                {t("connectors.binding.wildcardAccept", { name: site.name, domain: site.name.slice(2) })}
+              </label>
+              <Field label={t("move.checkName", { name: site.name })} description={t("move.checkNameHelp")}>
+                {(control) => (
+                  <Input {...control} value={choice?.verify_server_name ?? ""} onChange={(event) => onChoose({ verify_server_name: event.target.value })} />
+                )}
+              </Field>
+            </>
+          )}
           {site.kind === "found" && chosen && (
             <div className="grid gap-2 sm:grid-cols-2">
               <Field label={t("move.keyFile", { name: site.name })} description={site.key_path ? t("move.keyFileFound") : t("move.keyFileMissing")}>

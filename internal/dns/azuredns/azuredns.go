@@ -35,6 +35,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"time"
@@ -144,35 +145,92 @@ func (p *Provider) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, p.host)
 }
 
-// PresentTXT publishes (or refreshes) the TXT record name=value with a PUT to the
-// record set's resource URL. Azure treats the PUT as an upsert of the whole record
-// set, so re-presenting the same record is idempotent (AN-5).
+// PresentTXT adds value to the TXT record set of name and keeps the records that
+// are there already: a PUT replaces the whole set. Presenting a value twice
+// changes nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	body, err := json.Marshal(recordSet{
-		Properties: recordSetProperties{
-			TTL:        txtTTL,
-			TXTRecords: []txtRecord{{Value: []string{value}}},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("azuredns: encode record set: %w", err)
+	set, found, err := p.read(ctx, name)
+	if err != nil && !mayNotRead(err) {
+		return err
 	}
-	if err := p.do(ctx, http.MethodPut, name, body, false); err != nil {
+	if !found {
+		set.Properties.TTL = txtTTL
+	}
+	if set.Properties.index(value) >= 0 {
+		return nil
+	}
+	set.Properties.TXTRecords = append(set.Properties.TXTRecords, txtRecord{Value: []string{value}})
+	if err := p.write(ctx, name, set); err != nil {
 		return fmt.Errorf("azuredns: present %s: %w", name, err)
 	}
 	return nil
 }
 
-// CleanupTXT removes the TXT record set for name with a DELETE. A 404 (the record
-// set is already gone) is treated as a no-op, so a retried cleanup never errors and
-// never leaves the zone in an inconsistent state (AN-5). value is unused: Azure
-// deletes the record set as a whole, which for a transient _acme-challenge record is
-// the intended cleanup.
+// CleanupTXT removes the record that holds value from the TXT record set of name,
+// and deletes the set only when nothing else is in it. A value that is already
+// gone is a no-op, so a retried cleanup never errors (AN-5).
 func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
-	if err := p.do(ctx, http.MethodDelete, name, nil, true); err != nil {
+	set, found, err := p.read(ctx, name)
+	if mayNotRead(err) {
+		set.Properties.TXTRecords, found, err = []txtRecord{{Value: []string{value}}}, true, nil
+	}
+	if err != nil || !found {
+		return err
+	}
+	at := set.Properties.index(value)
+	if at < 0 {
+		return nil
+	}
+	set.Properties.TXTRecords = slices.Delete(set.Properties.TXTRecords, at, at+1)
+	if len(set.Properties.TXTRecords) != 0 {
+		err = p.write(ctx, name, set)
+	} else {
+		err = p.do(ctx, http.MethodDelete, name, nil, true)
+	}
+	if err != nil {
 		return fmt.Errorf("azuredns: cleanup %s: %w", name, err)
 	}
 	return nil
+}
+
+func (s recordSetProperties) index(value string) int {
+	return slices.IndexFunc(s.TXTRecords, func(r txtRecord) bool { return strings.Join(r.Value, "") == value })
+}
+
+func (p *Provider) write(ctx context.Context, name string, set recordSet) error {
+	body, err := json.Marshal(set)
+	if err != nil {
+		return fmt.Errorf("azuredns: encode record set: %w", err)
+	}
+	return p.do(ctx, http.MethodPut, name, body, false)
+}
+
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusForbidden
+}
+
+// read returns the TXT record set of name; a 404 means there is none.
+func (p *Provider) read(ctx context.Context, name string) (recordSet, bool, error) {
+	var set recordSet
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.recordSetURL(name), nil)
+	if err != nil {
+		return set, false, err
+	}
+	req.Header.Set("Authorization", secrettext.Prefixed("Bearer ", p.creds.BearerToken))
+	if err := cloudhttp.JSON(p.doer, req, &set); err != nil {
+		var se *cloudhttp.StatusError
+		if !errors.As(err, &se) {
+			return set, false, err
+		}
+		if se.StatusCode == http.StatusNotFound {
+			return recordSet{}, false, nil
+		}
+		return set, false, fmt.Errorf("azuredns: read %s: %w", name, &apiError{status: se.StatusCode})
+	}
+	return set, true, nil
 }
 
 // do builds an authorized request for the TXT record set named by the FQDN name and
@@ -244,8 +302,9 @@ type recordSet struct {
 }
 
 type recordSetProperties struct {
-	TTL        int         `json:"TTL"`
-	TXTRecords []txtRecord `json:"TXTRecords"`
+	TTL        int               `json:"TTL"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	TXTRecords []txtRecord       `json:"TXTRecords"`
 }
 
 // txtRecord is one TXT record within the set; Value holds the (possibly chunked)

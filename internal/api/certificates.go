@@ -78,8 +78,11 @@ type certificateResponse struct {
 	LastSeenAt        *time.Time `json:"last_seen_at,omitempty"`
 	LastSeenPlace     string     `json:"last_seen_place,omitempty"`
 	RevocationPending bool       `json:"revocation_pending"`
-	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
-	RevocationReason  string     `json:"revocation_reason,omitempty"`
+	// RevocationRefusal is the issuing CA's refusal to revoke: the certificate
+	// is still trusted.
+	RevocationRefusal *revocationRefusalResponse `json:"revocation_refusal,omitempty"`
+	RevokedAt         *time.Time                 `json:"revoked_at,omitempty"`
+	RevocationReason  string                     `json:"revocation_reason,omitempty"`
 	// Custody: where this certificate's private key was generated and what
 	// holds it (epic B5). An auditor asks about the certificate in front of
 	// them, not about the system in general, so this is recorded per
@@ -617,6 +620,12 @@ func (a *API) getCertificateByFingerprint(w http.ResponseWriter, r *http.Request
 	a.writeCertificateDetail(w, r, tenantID, c, false)
 }
 
+type revocationRefusalResponse struct {
+	AuthorityID string    `json:"authority_id"`
+	Answer      string    `json:"answer"`
+	RefusedAt   time.Time `json:"refused_at"`
+}
+
 // Renewal projections retain a completed mint receipt even when the initial
 // issuance event column is empty. Resolve only the deterministic successor
 // event, in the reader's tenant. Keep this evidence local to the read.
@@ -640,7 +649,10 @@ func (a *API) resolveRenewalReceipt(ctx context.Context, tenantID string, c *sto
 // chain. Offer that leaf explicitly. Never reconstruct missing issuers
 // from today's CA configuration or replace an inconsistent stored PEM.
 func certificateDownload(c store.Certificate) (string, []byte, error) {
-	if !c.IssuedByTrstctl() || len(c.CertificateDER) == 0 {
+	// A certificate that trstctl ordered at an external CA keeps the request
+	// that asked for it, which no import or discovery sets.
+	ordered := strings.HasPrefix(c.Source, "external-ca:") && c.IssuanceRequestBinding != ""
+	if !c.IssuedByTrstctl() && !ordered || len(c.CertificateDER) == 0 {
 		return "unavailable", nil, errors.New("no signed public certificate was retained for this issuance")
 	}
 	if c.IssuanceEventID == "" {
@@ -673,6 +685,11 @@ func (a *API) addCertificateFacts(ctx context.Context, tenantID string, certs []
 	for i, c := range certs {
 		item := &items[i]
 		item.RevocationPending = facts.RevocationPending[c.Fingerprint]
+		if refused, ok := facts.RevocationRefused[c.Fingerprint]; ok && c.Status != "revoked" {
+			// trstctl keeps asking until the CA confirms.
+			item.RevocationPending = true
+			item.RevocationRefusal = &revocationRefusalResponse{AuthorityID: refused.AuthorityID, Answer: refused.Answer, RefusedAt: refused.RefusedAt}
+		}
 		item.IdentityIDs = facts.Identities[c.ID]
 		if c.OwnerID != nil {
 			item.OwnerAcceptance = facts.OwnerAcceptance[*c.OwnerID]

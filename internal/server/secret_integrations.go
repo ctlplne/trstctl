@@ -2127,7 +2127,8 @@ func secretIntegrationHTTPClientWithTLSAndBoundary(endpoint string, allowPrivate
 		client.Transport = transport
 	}
 	clone := *client
-	clone.Transport = guard.WrapTransport(client.Transport)
+	// Deliveries learn from it whether the receiver answered.
+	clone.Transport = watchedTransport{guard.WrapTransport(client.Transport)}
 	previousRedirect := client.CheckRedirect
 	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if req == nil || req.URL == nil {

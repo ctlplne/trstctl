@@ -226,6 +226,9 @@ type endpointBindingRequest struct {
 	Issuer              endpointIssuerRequest    `json:"issuer"`
 	Reason              string                   `json:"reason"`
 	PreviewFingerprint  string                   `json:"preview_fingerprint"`
+	// WildcardAcknowledged is a person's acceptance that one key then works for
+	// every host directly under the domain.
+	WildcardAcknowledged bool `json:"wildcard_blast_radius_acknowledged,omitempty"`
 }
 
 type endpointBindingResponse struct {
@@ -277,6 +280,7 @@ type endpointBindingCustody struct {
 }
 
 type endpointBindingPreviewResponse struct {
+	WildcardAcknowledged    bool   `json:"wildcard_blast_radius_acknowledged,omitempty"`
 	PoolIdentityID          string `json:"pool_identity_id,omitempty"`
 	poolDigest              string
 	SubjectKeyAlgorithm     string                                  `json:"subject_key_algorithm,omitempty"`
@@ -1256,9 +1260,6 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 				endpointOwnerReadinessMessage(owner, why))
 		}
 	}
-	if err := validateWildcardIdentityPolicy(req.IdentityName, nil); err != nil {
-		return endpointBindingPreviewResponse{}, err
-	}
 	target, err := a.endpointBindingPreviewTarget(ctx, tenantID, req)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1364,6 +1365,10 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 			identityChange += " It has no certificate profile yet and takes " + req.ProfileName + " for its first certificate and every renewal."
 		}
 	}
+	wildcard, err := a.endpointWildcard(ctx, tenantID, req, existingResp, replacedResp)
+	if err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
 	subjectAlgorithm, err := endpointSubjectChoice(req.SubjectKeyAlgorithm, existingResp, replacedResp)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1401,7 +1406,8 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		ReplacedIdentity        *identityResponse                       `json:"replaced_identity,omitempty"`
 		ReplacedVersion         uint64                                  `json:"replaced_identity_version,omitempty"`
 		PoolDigest              string                                  `json:"pool_digest,omitempty"`
-	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest}
+		WildcardAcknowledged    bool                                    `json:"wildcard_blast_radius_acknowledged,omitempty"`
+	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest, wildcard}
 	raw, err := json.Marshal(fingerprintInput)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1454,6 +1460,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		"The certificate it replaces is not revoked. It stays valid at its own CA until it ends or somebody revokes it there.",
 		"Every server makes its own key. Servers that share a name each need their own destination and their own certificate.",
 	}
+	if wildcard {
+		changes = append(changes, "The certificate and its key work for every host directly under "+strings.TrimPrefix(req.IdentityName, "*.")+". Somebody who takes the key from this server can pretend to be any of them.")
+	}
 	if keyChange != "" {
 		changes = append(changes[:1], append([]string{keyChange}, changes[1:]...)...)
 	}
@@ -1472,6 +1481,7 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	}
 	return withRecoveryReadiness(endpointBindingPreviewResponse{
 		SubjectKeyAlgorithm:     subjectAlgorithm,
+		WildcardAcknowledged:    wildcard,
 		ExistingIdentityVersion: existingVersion,
 		Issuance:                profileRequirement.IssuanceBinding(),
 		ApprovalRequired:        a.gate.RequireApproval || profileRequirement.RequiresApproval,
@@ -1505,6 +1515,41 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	}, recovery, replaced.ID), nil
 }
 
+// endpointWildcard says whether the binding is for a wildcard name, and refuses
+// one whose reach nobody accepted: in this request, or on the identity that it
+// continues, replaces or adds a server to.
+func (a *API) endpointWildcard(ctx context.Context, tenantID string, req endpointBindingRequest, existing, replaced *identityResponse) (bool, error) {
+	if !strings.HasPrefix(req.IdentityName, "*.") {
+		return false, nil
+	}
+	if req.WildcardAcknowledged {
+		return true, nil
+	}
+	var accepted []json.RawMessage
+	for _, identity := range []*identityResponse{existing, replaced} {
+		if identity != nil {
+			accepted = append(accepted, identity.Attributes)
+		}
+	}
+	if req.PoolIdentityID != "" {
+		source, err := a.store.GetIdentity(ctx, tenantID, req.PoolIdentityID)
+		if err != nil {
+			return false, err
+		}
+		accepted = append(accepted, source.Attributes)
+	}
+	for _, attributes := range accepted {
+		var values struct {
+			Acknowledged any `json:"wildcard_blast_radius_acknowledged"`
+		}
+		if json.Unmarshal(attributes, &values) == nil && values.Acknowledged == true {
+			return true, nil
+		}
+	}
+	return false, errStatus(http.StatusBadRequest, req.IdentityName+" is a wildcard name: its certificate and key work for every host directly under "+
+		strings.TrimPrefix(req.IdentityName, "*.")+". Send wildcard_blast_radius_acknowledged=true to accept that")
+}
+
 // validateEndpointBindingVerificationName stops a deploy that is guaranteed to
 // fail its own post-write TLS proof. A host connector's verify_server_name is
 // the SNI/DNS name clients are expected to use. The single-name endpoint
@@ -1517,9 +1562,7 @@ func validateEndpointBindingVerificationName(identityName string, raw json.RawMe
 	if err := json.Unmarshal(raw, &target); err != nil {
 		return errWithStatus(http.StatusBadRequest, err)
 	}
-	want := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(target.VerifyServerName)), ".")
-	got := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(identityName)), ".")
-	if want == "" || got == want {
+	if strings.TrimSpace(target.VerifyServerName) == "" || store.CertificateNameCovers(identityName, target.VerifyServerName) {
 		return nil
 	}
 	return errStatus(http.StatusConflict,

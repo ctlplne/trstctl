@@ -1043,6 +1043,10 @@ func FormatMessage(a Alert) string {
 		b.WriteString("A host did not prove that it holds a key it reported")
 	case KindAgentOffline:
 		b.WriteString("An agent that renews certificates is offline")
+	case KindValidationRecordLeft:
+		b.WriteString("A validation record is still in DNS")
+	case KindRevocationRefused:
+		b.WriteString("A CA refused to revoke a certificate")
 	case KindCertificateEnded:
 		b.WriteString("Certificates ended while nobody was warned")
 	case KindApprovalRequest:

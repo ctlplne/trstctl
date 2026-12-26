@@ -258,7 +258,11 @@ func (s *upstreamACMEDNS01Solver) enforceUpstreamCAA(ctx context.Context, identi
 	// wildcard authorized by an issue record alone is not authorized.
 	wildcard := strings.HasPrefix(identifier, "*.")
 	checker := acme.CAAChecker{Resolver: s.caaResolver(), IssuerDomain: issuer}
-	return checker.Check(ctx, strings.TrimPrefix(identifier, "*."), wildcard)
+	if err := checker.Check(ctx, strings.TrimPrefix(identifier, "*."), wildcard); err != nil {
+		// The order shows it: the refusal names a record that a person can change.
+		return ca.Answered(err, err.Error())
+	}
+	return nil
 }
 
 // caaResolver returns the resolver the CAA check runs through, defaulting to a

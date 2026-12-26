@@ -39,6 +39,7 @@ import { SetupKeyBackup } from "@/pages/wizard/SetupKeyBackup";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
+import { useRetryKey } from "@/lib/useRetryKey";
 
 type WizardStepID = "organization" | "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "warnings" | "complete";
 
@@ -584,6 +585,7 @@ function IntegrationProofStep({
   const { t } = useTranslation();
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
   const externalCAIssue = useCapabilityExecution("F4", "issueExternalCA");
+  const issueRetry = useRetryKey();
   const [connectorKinds, setConnectorKinds] = useState<ConnectorCatalogItem[]>([]);
   const [externalCAs, setExternalCAs] = useState<Array<{ id: string; name: string }>>([]);
   const [connectorKind, setConnectorKind] = useState("nginx");
@@ -684,14 +686,16 @@ function IntegrationProofStep({
     }
     setBusy("external-ca");
     try {
-      const issued = await api.issueExternalCA(externalCAID, {
+      const request = {
         csr_pem: csrPEM,
         dns_names: dnsNames
           .split(",")
           .map((name) => name.trim())
           .filter(Boolean),
         ttl_seconds: 900,
-      });
+      };
+      const issued = await api.issueExternalCA(externalCAID, request, issueRetry.keyFor([externalCAID, request]));
+      issueRetry.finish();
       setExternalCAStatus(`${issued.issuer} issued serial ${issued.serial}`);
     } catch (err) {
       setError(`External-CA issuance failed: ${String(err instanceof Error ? err.message : err)}`);

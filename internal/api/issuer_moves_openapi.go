@@ -65,7 +65,9 @@ func issuerMoveSchemas() map[string]*Schema {
 	choice := object(map[string]*Schema{"key": str(), "skip": boolean(),
 		"confirmed": {Type: "boolean", Description: "A person knows that this host serves the site. A found site whose proof is person is moved only with it, because the scan is the word of that host's own agent."},
 		"owner_id":  str(), "connector": str(), "host_profile": str(),
-		"cert_path": str(), "key_path": str(), "verify_address": str()}, "key")
+		"cert_path": str(), "key_path": str(), "verify_address": str(),
+		"verify_server_name":                 {Type: "string", Description: "The host name to check the address with. A wildcard name needs one under it."},
+		"wildcard_blast_radius_acknowledged": {Type: "boolean", Description: "Accept that the certificate of a found wildcard name works for every host directly under its domain."}}, "key")
 	site := object(map[string]*Schema{"ordinal": integer(), "key": str(), "name": str(), "place": str(),
 		"state": {Type: "string", Enum: []string{issuerStateCannotMove, issuerStateNotStarted, issuerStateWaitingApproval, issuerStateIssuing,
 			issuerStateInstalled, issuerStateServed, issuerStateFailed, issuerStateRollingBack, issuerStateRolledBack}},

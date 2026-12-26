@@ -68,6 +68,18 @@ func TestUpstreamDNSPersistPublishesTheStandingRecordOnce(t *testing.T) {
 	if got := countUpstreamPresentRows(t, ctx, h); got != 1 {
 		t.Fatalf("%d publishes for the first order, want 1", got)
 	}
+	// A challenge record is published with its removal already queued; a standing one is not.
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		var removals int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = $2`,
+			h.tenant, destinationACMEDNS01Cleanup).Scan(&removals)
+		if err == nil && removals != 0 {
+			t.Errorf("%d removals queued for a standing record", removals)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var payload acmeDNS01OutboxPayload
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		var raw []byte

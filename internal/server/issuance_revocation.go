@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -421,10 +424,47 @@ func (d *issuanceDispatcher) revokeExternalCertificate(ctx context.Context, tena
 	if errors.Is(err, ca.ErrRevocationUnsupported) {
 		return fmt.Errorf("%w; use its issuing CA", errExternalRevocationUnsupported)
 	}
+	if answer := ca.AnswerText(err); answer != "" {
+		if noteErr := d.noteRevocationRefused(ctx, tenantID, authorityID, cert, answer); noteErr != nil {
+			return noteErr
+		}
+		return orchestrator.KeepTrying(fmt.Errorf("server: external certificate revocation refused: %s", answer))
+	}
 	if err != nil {
 		return fmt.Errorf("server: external certificate revocation not confirmed: %s", externalCAUpstreamDetail(err))
 	}
 	return nil
+}
+
+// noteRevocationRefused keeps what a CA said when it refused to revoke, so that
+// the certificate shows it, and warns once.
+func (d *issuanceDispatcher) noteRevocationRefused(ctx context.Context, tenantID, authorityID string, cert store.Certificate, answer string) error {
+	if d.orch == nil || d.store == nil || d.outbox == nil {
+		return nil
+	}
+	if err := d.orch.RecordExternalCAOrderNoted(ctx, tenantID, projections.ExternalCAOrderNoted{
+		AuthorityID: authorityID, OperationKey: store.ExternalCARevocationKey(cert.Fingerprint),
+		Kind: store.ExternalCARevocationRefused, Detail: answer, Serial: cert.Serial}, nil); err != nil {
+		return err
+	}
+	key := "revocation-refused:" + cert.Fingerprint
+	payload, err := json.Marshal(notify.Alert{Kind: notify.KindRevocationRefused, TenantID: tenantID, OperationID: key,
+		CertificateID: cert.ID, CertificateFingerprint: cert.Fingerprint, Subject: cert.Subject, Serial: cert.Serial,
+		Severity: notify.AlertSeverityWarning,
+		Detail: "The CA refused to revoke the certificate with serial " + cert.Serial + ", which is therefore still trusted: " + answer +
+			". trstctl keeps asking. Give the account that right at the CA, or revoke the certificate there."})
+	if err != nil {
+		return err
+	}
+	return d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		done, err := d.store.OutboxKeyQueuedTx(ctx, tx, tenantID, key)
+		if err != nil || done {
+			return err
+		}
+		_, err = d.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenantID,
+			Destination: notify.DestinationRevocation, IdempotencyKey: key, Payload: payload})
+		return err
+	})
 }
 
 // caKeyRevoked reports whether a managed CA authority's key was

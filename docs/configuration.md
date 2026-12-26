@@ -624,6 +624,31 @@ policy folder's certificate objects. `revoke_by` (`thumbprint`, the default, or
 `certificate_dn`) is refused on any other authority type, and the external CA list
 (`revoke_by`) and the console's issuer revocation picker show it.
 
+### Certificate lifetime by kind of CA
+
+The certificate rule sets the lifetime. This is what reaches each kind of CA. In
+every case trstctl reads the signed certificate and refuses one that lives longer
+than the rule allows.
+
+| `type` | The lifetime of the rule | What the CA decides |
+| --- | --- | --- |
+| `letsencrypt` (any ACME directory) | not sent | the CA's own lifetime, or the one of `acme_profile` |
+| `smallstep` | sent exactly | refused before the order if the provisioner allows less |
+| `vaultpki` | sent in seconds, rounded down, with room for the issuer's backdating | the role and issuer may shorten it |
+| `awspca` | sent exactly (whole days, or the end time) | the CA's template and policy |
+| `gcpcas` | sent in seconds | the CA pool's policy may shorten it |
+| `azurekv` | used exactly (trstctl builds the certificate, the managed key signs it) | nothing |
+| `digicert` | rounded down to whole days; under one day is refused before the order | the product's longest validity |
+| `sectigo` | rounded down to whole days; under one day is refused before the order | the terms that the certificate type offers |
+| `globalsign` with `atlas_v2` | sent as start and end | the account's validation policy |
+| `globalsign` without `atlas_v2` | not sent | the account's policy |
+| `entrust` with `entrust_gateway_v1` | sent as start and end | the profile's longest validity |
+| `entrust` without it | not sent | the profile |
+| `ejbca` | not sent | the certificate profile |
+| `venafi` | not sent | the policy folder |
+| `adcs` | not sent | the certificate template |
+| `shellca` | not passed to the command | your command |
+
 ### step-ca: connect a stock installation
 
 `step ca init` creates one JWK provisioner with an EC P-256 key. Its private key

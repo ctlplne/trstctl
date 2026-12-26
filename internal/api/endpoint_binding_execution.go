@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/ca/digicert"
+	"trstctl.com/trstctl/internal/ca/sectigo"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -100,8 +101,10 @@ func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID stri
 	if err := validate(request); err != nil {
 		return errStatus(http.StatusUnprocessableEntity, err.Error()+"; choose a certificate profile that permits this endpoint before authorizing issuance; nothing was queued")
 	}
-	if issuer.Source == endpointIssuerExternal && issuer.Type == "digicert" {
-		if err := digicert.ValidateValidity(request.TTL); err != nil {
+	// An authority with whole-day terms is asked before the order, not after.
+	wholeDays := map[string]func(time.Duration) error{"digicert": digicert.ValidateValidity, "sectigo": sectigo.ValidateValidity}
+	if check := wholeDays[issuer.Type]; issuer.Source == endpointIssuerExternal && check != nil {
+		if err := check(request.TTL); err != nil {
 			return errStatusFrom(http.StatusUnprocessableEntity, err)
 		}
 	}
@@ -304,7 +307,8 @@ func (a *API) prepareEndpointEnrollment(ctx context.Context, tenantID, keyDigest
 			return nil, err
 		}
 		issuer := store.IdentityEndpointIssuer{OwnerID: req.OwnerID, Source: snapshot.Preview.Issuer.Source,
-			ID: snapshot.Preview.Issuer.ID, Name: snapshot.Preview.Issuer.Name, PreviewFingerprint: snapshot.Preview.RequestFingerprint, SubjectKeyAlgorithm: snapshot.Preview.SubjectKeyAlgorithm}
+			ID: snapshot.Preview.Issuer.ID, Name: snapshot.Preview.Issuer.Name, PreviewFingerprint: snapshot.Preview.RequestFingerprint, SubjectKeyAlgorithm: snapshot.Preview.SubjectKeyAlgorithm,
+			WildcardAcknowledged: snapshot.Preview.WildcardAcknowledged}
 		var identity store.Identity
 		if req.PoolIdentityID != "" {
 			if snapshot.Preview.PoolIdentityID != req.PoolIdentityID {
@@ -314,7 +318,7 @@ func (a *API) prepareEndpointEnrollment(ctx context.Context, tenantID, keyDigest
 		} else if snapshot.Preview.ReplacedIdentity != nil {
 			identity, err = a.orch.EnsureEndpointReplacementWithProfile(ctx, tenantID, snapshot.Replaced, snapshot.Preview.ReplacedIdentityVersion, target, issuer, req.ProfileName)
 		} else {
-			attrs := map[string]string{"issuing_authority_source": issuer.Source,
+			attrs := map[string]any{"issuing_authority_source": issuer.Source,
 				"issuing_authority_id": issuer.ID, "issuing_authority_name": issuer.Name, "endpoint_preview_sha256": issuer.PreviewFingerprint}
 			if issuer.SubjectKeyAlgorithm != "" {
 				attrs["subject_key_algorithm"] = issuer.SubjectKeyAlgorithm
@@ -322,6 +326,7 @@ func (a *API) prepareEndpointEnrollment(ctx context.Context, tenantID, keyDigest
 			if req.ProfileName != "" {
 				attrs["profile_name"] = req.ProfileName
 			}
+			issuer.AddWildcardAttributes(attrs)
 			attributes, marshalErr := json.Marshal(attrs)
 			if marshalErr != nil {
 				return nil, marshalErr

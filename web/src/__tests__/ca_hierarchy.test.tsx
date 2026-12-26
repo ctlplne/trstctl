@@ -1376,12 +1376,16 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.click(within(issueRegion).getByRole("button", { name: "Issue through external CA" }));
 
     expect(await screen.findByText("outbox-pending")).toBeInTheDocument();
-    expect(apiMock.issueExternalCA).toHaveBeenCalledWith("digicert-prod", {
-      csr_pem: "-----BEGIN CERTIFICATE REQUEST-----\nMIIBexampleCSR\n-----END CERTIFICATE REQUEST-----",
-      dns_names: ["svc.digicert.example.com", "alt.example.com"],
-      profile_name: "web-server",
-      ttl_seconds: 604800,
-    });
+    expect(apiMock.issueExternalCA).toHaveBeenCalledWith(
+      "digicert-prod",
+      {
+        csr_pem: "-----BEGIN CERTIFICATE REQUEST-----\nMIIBexampleCSR\n-----END CERTIFICATE REQUEST-----",
+        dns_names: ["svc.digicert.example.com", "alt.example.com"],
+        profile_name: "web-server",
+        ttl_seconds: 604800,
+      },
+      expect.stringMatching(/\S/),
+    );
 
     resolveIssue({
       certificate_pem: "-----BEGIN CERTIFICATE-----\nISSUED\n-----END CERTIFICATE-----",

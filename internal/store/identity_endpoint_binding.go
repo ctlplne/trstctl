@@ -25,6 +25,34 @@ type IdentityEndpointIssuer struct {
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
 	PreviewFingerprint  string `json:"preview_fingerprint"`
+	// WildcardAcknowledged records that somebody accepted the reach of a
+	// wildcard name.
+	WildcardAcknowledged bool `json:"wildcard_blast_radius_acknowledged,omitempty"`
+}
+
+// AddWildcardAttributes writes what a wildcard identity must say about itself:
+// that its reach was accepted, and that it is proven through DNS.
+func (i IdentityEndpointIssuer) AddWildcardAttributes(attributes map[string]any) {
+	if i.WildcardAcknowledged {
+		attributes["wildcard_blast_radius_acknowledged"], attributes["validation_method"] = true, "dns-01"
+	}
+}
+
+// CertificateNameCovers reports whether a listener that is checked under
+// serverName proves a certificate for name: the same name, or one label under a
+// wildcard.
+func CertificateNameCovers(name, serverName string) bool {
+	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+	serverName = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(serverName)), ".")
+	if name == serverName {
+		return true
+	}
+	suffix, wildcard := strings.CutPrefix(name, "*")
+	if !wildcard || !strings.HasPrefix(suffix, ".") {
+		return false
+	}
+	label, under := strings.CutSuffix(serverName, suffix)
+	return under && label != "" && !strings.ContainsAny(label, ".*")
 }
 
 var ErrIdentityEnrollmentConflict = errors.New("identity cannot be enrolled with this owner and issuer")
@@ -223,7 +251,8 @@ func (s *Store) BindIdentityEndpointIssuerTx(ctx context.Context, tx pgx.Tx, ten
 			'issuing_authority_name', $5::text, 'endpoint_preview_sha256', $6::text)
             || CASE WHEN $7::text = '' THEN '{}'::jsonb ELSE jsonb_build_object('subject_key_algorithm', $7::text) END
             || CASE WHEN $8::text = '' OR jsonb_exists(attributes, 'profile_name') THEN '{}'::jsonb ELSE jsonb_build_object('profile_name', $8::text) END
-		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, issuer.Source, issuer.ID, issuer.Name, issuer.PreviewFingerprint, issuer.SubjectKeyAlgorithm, issuer.Profile)
+            || CASE WHEN $9::boolean THEN jsonb_build_object('wildcard_blast_radius_acknowledged', true, 'validation_method', 'dns-01') ELSE '{}'::jsonb END
+		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, issuer.Source, issuer.ID, issuer.Name, issuer.PreviewFingerprint, issuer.SubjectKeyAlgorithm, issuer.Profile, issuer.WildcardAcknowledged)
 	return err
 }
 

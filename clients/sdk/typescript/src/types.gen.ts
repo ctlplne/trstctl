@@ -18927,6 +18927,13 @@ export interface components {
             /** @description An exact local issuer revocation command is authoritative while its event projection is pending; OCSP Good and predecessor CRLs are refused. */
             revocation_pending?: boolean;
             revocation_reason?: string;
+            revocation_refusal?: {
+                /** @description What the CA said, without anything that was sent to it. */
+                answer: string;
+                authority_id: string;
+                /** Format: date-time */
+                refused_at: string;
+            };
             /** Format: date-time */
             revoked_at?: string;
             sans?: string[];
@@ -22199,6 +22206,8 @@ export interface components {
             target?: components["schemas"]["DeploymentTargetRequest"];
             /** Format: uuid */
             target_id?: string;
+            /** @description Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from. */
+            wildcard_blast_radius_acknowledged?: boolean;
         };
         EndpointBindingPreview: {
             approval_required: boolean;
@@ -22243,6 +22252,8 @@ export interface components {
             subject_key_algorithm?: "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
             target: components["schemas"]["EndpointBindingTarget"];
             verification_steps: string[];
+            /** @description The name is a wildcard and its reach was accepted. */
+            wildcard_blast_radius_acknowledged?: boolean;
         };
         EndpointBindingRequest: {
             identity_name: string;
@@ -22268,6 +22279,8 @@ export interface components {
             target?: components["schemas"]["DeploymentTargetRequest"];
             /** Format: uuid */
             target_id?: string;
+            /** @description Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from. */
+            wildcard_blast_radius_acknowledged?: boolean;
         };
         EndpointBindingTarget: {
             config: Record<string, never>;
@@ -24523,6 +24536,10 @@ export interface components {
                 owner_id?: string;
                 skip?: boolean;
                 verify_address?: string;
+                /** @description The host name to check the address with. A wildcard name needs one under it. */
+                verify_server_name?: string;
+                /** @description Accept that the certificate of a found wildcard name works for every host directly under its domain. */
+                wildcard_blast_radius_acknowledged?: boolean;
             }[];
             subject_key_algorithm?: string;
             to_issuer: components["schemas"]["EndpointIssuer"];

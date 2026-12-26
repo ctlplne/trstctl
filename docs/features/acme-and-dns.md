@@ -361,6 +361,20 @@ The Protocols page also provides a review-before-run provider test:
    recovers the original cleanup request from tenant-scoped storage and never asks the
    browser or CLI to resend it.
 
+**Records do not stay behind.** The removal of a challenge record is queued
+together with its publication, so it also runs after a refused or cut-off order
+and after a restart, at the latest 15 minutes after the publication. trstctl
+removes only the value that it wrote; other values under the same name stay. For
+that, it reads the TXT record set before it writes: give the credential the right to
+read as well (Route 53 `route53:ListResourceRecordSets`, Azure DNS
+`Microsoft.Network/dnsZones/TXT/read`, Google Cloud DNS `dns.resourceRecordSets.list`,
+read access for NS1, Akamai and UltraDNS). A credential that may only write goes on
+working, and then sets and removes the whole record set of the name, as earlier
+versions did. A
+removal that fails is retried for two weeks with the provider config's current
+settings, so repairing a credential finishes it, and after a day it raises a
+warning that names the record.
+
 Headless operators have identical commands:
 `trstctl-cli acme dns-01 provider-configs qualification preview <id> -f request.json`,
 `... qualification run`, `... qualification history`, and

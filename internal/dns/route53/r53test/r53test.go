@@ -83,6 +83,10 @@ func (s *Server) LookupTXT(_ context.Context, name string) ([]string, error) {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/rrset") {
+		s.list(w, r)
+		return
+	}
 	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/rrset") {
 		s.fail(w, http.StatusNotFound, "NoSuchHostedZone", "no such resource")
 		return
@@ -111,9 +115,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		name := canonName(rrs.Name)
 		switch strings.ToUpper(c.Action) {
 		case "UPSERT", "CREATE":
-			if s.records[name] == nil {
-				s.records[name] = map[string]bool{}
-			}
+			s.records[name] = map[string]bool{}
 			for _, rr := range rrs.ResourceRecords {
 				s.records[name][unquote(rr.Value)] = true
 			}
@@ -151,6 +153,27 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		`<ChangeResourceRecordSetsResponse><ChangeInfo>`+
 		`<Id>/change/C0000000000000000000000</Id><Status>INSYNC</Status>`+
 		`</ChangeInfo></ChangeResourceRecordSetsResponse>`)
+}
+
+// list answers ListResourceRecordSets for one name.
+func (s *Server) list(w http.ResponseWriter, r *http.Request) {
+	if !s.verifySigV4(r, nil) {
+		s.fail(w, http.StatusForbidden, "SignatureDoesNotMatch", "the request signature does not match")
+		return
+	}
+	name := canonName(r.URL.Query().Get("name"))
+	var records strings.Builder
+	for _, value := range s.Records(name) {
+		records.WriteString("<ResourceRecord><Value>&quot;" + value + "&quot;</Value></ResourceRecord>")
+	}
+	set := ""
+	if records.Len() != 0 {
+		set = "<ResourceRecordSet><Name>" + name + ".</Name><Type>TXT</Type><TTL>60</TTL><ResourceRecords>" + records.String() +
+			"</ResourceRecords></ResourceRecordSet>"
+	}
+	w.Header().Set("Content-Type", "text/xml")
+	_, _ = io.WriteString(w, `<?xml version="1.0"?><ListResourceRecordSetsResponse><ResourceRecordSets>`+set+
+		`</ResourceRecordSets></ListResourceRecordSetsResponse>`)
 }
 
 // verifySigV4 reconstructs the canonical request from the received request and the
@@ -197,7 +220,7 @@ func (s *Server) verifySigV4(r *http.Request, body []byte) bool {
 	canonicalRequest := strings.Join([]string{
 		r.Method,
 		r.URL.EscapedPath(),
-		"",
+		r.URL.Query().Encode(),
 		canonHeaders.String(),
 		signedHeaders,
 		crypto.SHA256Hex(body),

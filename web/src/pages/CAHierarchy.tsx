@@ -96,6 +96,7 @@ import { certificateSerial } from "@/lib/certificatePresentation";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { isAccessDenied } from "@/lib/apiTransport";
 import { useCapabilityExecution } from "@/lib/capabilities";
+import { useRetryKey } from "@/lib/useRetryKey";
 
 type Notice = { kind: "permission" | "error"; message: string };
 type ProbeState = { issuerID: string; issuerName: string; status: "pending" | "passed" | "failed"; message: string };
@@ -174,6 +175,7 @@ export function CAHierarchy() {
   const tab = caWorkspaceTabFromSearchParam(searchParams.get("tab"));
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
   const externalCAIssue = useCapabilityExecution("F4", "issueExternalCA");
+  const issueRetry = useRetryKey();
   const [issuers, setIssuers] = useState<Issuer[]>([]);
   // R2: the served capability matrix. Null means it could not be read, and the
   // table says "unknown" rather than implying revocation is unavailable — an
@@ -820,7 +822,11 @@ export function CAHierarchy() {
     setExternalIssueBusy(true);
     setExternalIssueResult({ state: "outbox-pending", caID, path });
     try {
-      const certificate = await api.issueExternalCA(caID, externalCAIssueRequest(externalIssueForm));
+      // Pressing again with the same form is the same order: an answer that was
+      // still waited for then returns the certificate.
+      const request = externalCAIssueRequest(externalIssueForm);
+      const certificate = await api.issueExternalCA(caID, request, issueRetry.keyFor([caID, request]));
+      issueRetry.finish();
       setExternalIssueResult({ state: "external-ca-issued", caID, path, certificate });
     } catch (err) {
       setExternalIssueResult(null);

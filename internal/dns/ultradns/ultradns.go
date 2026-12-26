@@ -31,6 +31,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"time"
@@ -120,10 +121,51 @@ func (p *Provider) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, p.host)
 }
 
-// PresentTXT publishes (or refreshes) the TXT record name=value via a PUT upsert of
-// the rrset, which is idempotent: presenting the same record twice is a no-op (AN-5).
+// PresentTXT adds value to the TXT rrset of name and keeps the values that are
+// there already: a PUT replaces the whole rrset. Presenting a value twice changes
+// nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	body, err := json.Marshal(rrset{TTL: txtTTL, RData: []string{quote(value)}})
+	set, found, err := p.read(ctx, name)
+	if err != nil && !mayNotRead(err) {
+		return err
+	}
+	if slices.Contains(set.RData, quote(value)) {
+		return nil
+	}
+	if !found {
+		set.TTL = txtTTL
+	}
+	set.RData = append(set.RData, quote(value))
+	return p.write(ctx, "present", name, set)
+}
+
+// CleanupTXT removes value from the TXT rrset of name and deletes the rrset only
+// when nothing else is in it. A value that is already gone is a no-op, so a
+// retried cleanup never errors (AN-5).
+func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
+	set, found, err := p.read(ctx, name)
+	if mayNotRead(err) {
+		set.RData, found, err = []string{quote(value)}, true, nil
+	}
+	if err != nil || !found || !slices.Contains(set.RData, quote(value)) {
+		return err
+	}
+	set.RData = slices.DeleteFunc(set.RData, func(v string) bool { return v == quote(value) })
+	if len(set.RData) != 0 {
+		return p.write(ctx, "cleanup", name, set)
+	}
+	req, err := p.newRequest(ctx, http.MethodDelete, name, nil)
+	if err != nil {
+		return err
+	}
+	if err := p.do(req, nil, "cleanup", name); err != nil && !isStatus(err, http.StatusNotFound) {
+		return err
+	}
+	return nil
+}
+
+func (p *Provider) write(ctx context.Context, action, name string, set rrset) error {
+	body, err := json.Marshal(set)
 	if err != nil {
 		return fmt.Errorf("ultradns: encode rrset: %w", err)
 	}
@@ -132,25 +174,39 @@ func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	return p.do(req, "present", name)
+	return p.do(req, nil, action, name)
 }
 
-// CleanupTXT removes the TXT rrset for name via a DELETE. A 404 ("rrset not found")
-// is treated as a no-op, so a retried cleanup never errors and never leaves the zone
-// in an inconsistent state (AN-5).
-func (p *Provider) CleanupTXT(ctx context.Context, name, _ string) error {
-	req, err := p.newRequest(ctx, http.MethodDelete, name, nil)
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	return isStatus(err, http.StatusForbidden)
+}
+
+// read returns the TXT rrset of name; a 404 means there is none.
+func (p *Provider) read(ctx context.Context, name string) (rrset, bool, error) {
+	req, err := p.newRequest(ctx, http.MethodGet, name, nil)
 	if err != nil {
-		return err
+		return rrset{}, false, err
 	}
-	if err := p.do(req, "cleanup", name); err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
-			return nil
+	var listed struct {
+		RRSets []rrset `json:"rrSets"`
+	}
+	if err := p.do(req, &listed, "read", name); err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			return rrset{}, false, nil
 		}
-		return err
+		return rrset{}, false, err
 	}
-	return nil
+	if len(listed.RRSets) == 0 {
+		return rrset{}, false, nil
+	}
+	return listed.RRSets[0], true, nil
+}
+
+func isStatus(err error, status int) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == status
 }
 
 // newRequest builds an authenticated request to the TXT rrset path for name.
@@ -170,8 +226,8 @@ func (p *Provider) newRequest(ctx context.Context, method, name string, body io.
 // CleanupTXT's 404-is-a-no-op predicate can inspect the retained status without
 // retaining attacker-controlled response bytes (AN-8). UltraDNS returns no body the
 // provider reads, so out is nil.
-func (p *Provider) do(req *http.Request, action, name string) error {
-	if err := cloudhttp.JSON(p.doer, req, nil); err != nil {
+func (p *Provider) do(req *http.Request, out any, action, name string) error {
+	if err := cloudhttp.JSON(p.doer, req, out); err != nil {
 		var se *cloudhttp.StatusError
 		if errors.As(err, &se) {
 			return &apiError{status: se.StatusCode}

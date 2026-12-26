@@ -194,6 +194,12 @@ const (
 	// KindAgentOffline means an agent that renews certificates has been quiet for longer
 	// than its sites can wait.
 	KindAgentOffline = "agent.offline"
+	// KindValidationRecordLeft means a domain validation TXT record that
+	// trstctl made could not be removed for a day.
+	KindValidationRecordLeft = "dns.validation_record_left"
+	// KindRevocationRefused means a CA refused to revoke a certificate, which
+	// is still trusted.
+	KindRevocationRefused = "certificate.revocation_refused"
 	// KindCertificateEnded means certificates in service ended without a warning before.
 	KindCertificateEnded = "certificate.ended"
 	// KindScopedSyncDeliveryFailed (A237-L4): a scoped secret sync could not

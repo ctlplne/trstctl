@@ -1939,11 +1939,13 @@ function CertificateWorkspace() {
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.status.920e413c7d")}</dt>
                 <dd>
-                  {detail.revocation_pending
-                    ? translateNow("certificates.revocation.authorityPendingLabel")
-                    : detail.status
-                      ? describeStatus("certificate", detail.status).label
-                      : t("source.unknown.b764cdc0ea")}
+                  {detail.revocation_refusal
+                    ? t("certificates.revocation.refusedDetail", { answer: detail.revocation_refusal.answer })
+                    : detail.revocation_pending
+                      ? translateNow("certificates.revocation.authorityPendingLabel")
+                      : detail.status
+                        ? describeStatus("certificate", detail.status).label
+                        : t("source.unknown.b764cdc0ea")}
                 </dd>
               </div>
               {detail.renewal_waits && (
@@ -2498,6 +2500,8 @@ function certificateColumns(
           <span className="block max-w-[18rem] whitespace-normal text-xs text-risk-critical">
             {renewalWaitText(translateNow, formatDateTimePolicy, c.renewal_waits)}
           </span>
+        ) : c.revocation_refusal ? (
+          <StatusBadge value="failed" label={translateNow("certificates.revocation.refusedLabel")} tone="warning" />
         ) : c.revocation_pending ? (
           <StatusBadge value="pending" label={translateNow("certificates.revocation.authorityPendingLabel")} tone="warning" />
         ) : c.status === "active" && c.expected_ephemeral_expiry ? (
@@ -2518,7 +2522,9 @@ function certificateColumns(
       className: "whitespace-nowrap align-middle",
       cell: (c) => (
         <div className="grid gap-1">
-          {c.revocation_pending ? (
+          {c.revocation_refusal ? (
+            <StatusBadge value="failed" label={translateNow("certificates.revocation.refusedLabel")} tone="warning" />
+          ) : c.revocation_pending ? (
             <StatusBadge value="pending" label={translateNow("certificates.revocation.authorityPendingLabel")} tone="warning" />
           ) : (
             <StatusBadge vocabulary="certificate" value={c.status} />

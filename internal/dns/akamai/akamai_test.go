@@ -115,15 +115,23 @@ func (f *fakeAkamai) handle(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.calls++
 	switch r.Method {
+	case http.MethodGet:
+		if f.records[name] == nil {
+			http.Error(w, `{"detail":"record set not found"}`, http.StatusNotFound)
+			return
+		}
+		set := recordBody{Name: name, Type: "TXT", TTL: 60}
+		for value := range f.records[name] {
+			set.RData = append(set.RData, `"`+value+`"`)
+		}
+		_ = json.NewEncoder(w).Encode(set)
 	case http.MethodPut:
 		var rec recordBody
 		if err := json.Unmarshal(body, &rec); err != nil {
 			http.Error(w, `{"detail":"malformed record"}`, http.StatusBadRequest)
 			return
 		}
-		if f.records[name] == nil {
-			f.records[name] = map[string]bool{}
-		}
+		f.records[name] = map[string]bool{}
 		for _, rd := range rec.RData {
 			f.records[name][unquote(rd)] = true
 		}
@@ -422,3 +430,28 @@ func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
 
 // guard: the provider implements the DNS-01 plugin template.
 var _ acme.DNSProvider = (*akamai.Provider)(nil)
+
+// Another value may stand beside ours under the same name: somebody else's
+// record, or the second order for a name and its wildcard. Publishing and
+// removing ours leaves it in place.
+func TestTXTKeepsTheValueBesideOurs(t *testing.T) {
+	srv := newFakeAkamai(testClientToken, testAccessToken, testClientSecret)
+	defer srv.Close()
+	p := newProvider(t, srv, goodCreds())
+	ctx := context.Background()
+	const name = "_acme-challenge.example.com"
+	for _, value := range []string{"theirs", "ours"} {
+		if err := p.PresentTXT(ctx, name, value); err != nil {
+			t.Fatalf("present %s: %v", value, err)
+		}
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 2 {
+		t.Fatalf("after two values, records = %v", got)
+	}
+	if err := p.CleanupTXT(ctx, name, "ours"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 1 || got[0] != "theirs" {
+		t.Fatalf("after our cleanup, records = %v, want only theirs", got)
+	}
+}

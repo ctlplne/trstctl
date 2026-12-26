@@ -3520,6 +3520,7 @@ export interface Certificate {
   revocation_observations?: RevocationEndpointHealth[];
   revocation_pending?: boolean;
   revocation_reason?: string;
+  revocation_refusal?: { answer: string; authority_id: string; refused_at: string };
   revoked_at?: string;
   sans?: string[];
   serial?: string;
@@ -5621,6 +5622,7 @@ export interface EndpointBindingPlanRequest {
   subject_key_algorithm?: "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
   target?: DeploymentTargetRequest;
   target_id?: string;
+  wildcard_blast_radius_acknowledged?: boolean;
 }
 
 export interface EndpointBindingPreview {
@@ -5650,6 +5652,7 @@ export interface EndpointBindingPreview {
   subject_key_algorithm?: "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
   target: EndpointBindingTarget;
   verification_steps: string[];
+  wildcard_blast_radius_acknowledged?: boolean;
 }
 
 export interface EndpointBindingRequest {
@@ -5664,6 +5667,7 @@ export interface EndpointBindingRequest {
   subject_key_algorithm?: "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
   target?: DeploymentTargetRequest;
   target_id?: string;
+  wildcard_blast_radius_acknowledged?: boolean;
 }
 
 export interface EndpointBindingTarget {
@@ -7190,7 +7194,7 @@ export interface IssuerMoveRequest {
   preview_digest?: string;
   profile_name?: string;
   reason?: string;
-  sites?: { cert_path?: string; confirmed?: boolean; connector?: string; host_profile?: string; key: string; key_path?: string; owner_id?: string; skip?: boolean; verify_address?: string }[];
+  sites?: { cert_path?: string; confirmed?: boolean; connector?: string; host_profile?: string; key: string; key_path?: string; owner_id?: string; skip?: boolean; verify_address?: string; verify_server_name?: string; wildcard_blast_radius_acknowledged?: boolean }[];
   subject_key_algorithm?: string;
   to_issuer: EndpointIssuer;
 }

@@ -164,6 +164,9 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	if err == nil || IsDeliveryDeferred(err) || c.waitsForOwnSystems(err) || isReceiverWait(err) {
 		return false
 	}
+	if c.retryAttemptLimit == 0 && keepsTrying(err) && !c.msg.QueuedAt.IsZero() && time.Since(c.msg.QueuedAt) < keepTryingFor {
+		return false
+	}
 	if c.budgetSpent(limit) {
 		return true
 	}
@@ -432,6 +435,16 @@ func IsReceiverReplied(err error) bool {
 func IsDefiniteNoEffect(err error) bool {
 	var definite *DefiniteNoEffectError
 	return errors.As(err, &definite)
+}
+
+// Expedite makes a command that is waiting for its time due now.
+func (o *Outbox) Expedite(ctx context.Context, tenantID, idempotencyKey string) error {
+	return o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET next_attempt_at = $3
+			WHERE tenant_id = $1 AND idempotency_key = $2 AND status = 'pending' AND next_attempt_at > $3`,
+			tenantID, idempotencyKey, o.clockNow())
+		return err
+	})
 }
 
 // Outbox implements AN-6: external calls are recorded in the same transaction as
@@ -2212,6 +2225,11 @@ func (o *Outbox) capTenantCircuitsLocked() {
 // use and the receiver's short code. It is nil, and so NULL, when the error names no channel.
 func failureFactsJSON(err error) []byte {
 	all := notify.AllChannelFailureFacts(err)
+	var answered *deliveryAnswer
+	if len(all) == 0 && errors.As(err, &answered) {
+		raw, _ := json.Marshal([]map[string]string{{"channel": "receiver", "detail": answered.text}})
+		return raw
+	}
 	if len(all) == 0 {
 		return nil
 	}
@@ -2227,4 +2245,16 @@ func failureFactsJSON(err error) []byte {
 	}
 	raw, _ := json.Marshal(out)
 	return raw
+}
+
+// ReceiverAnswer is the sentence that WithAnswer kept in a row's failure facts.
+func ReceiverAnswer(facts []byte) string {
+	var kept []struct {
+		Channel string `json:"channel"`
+		Detail  string `json:"detail"`
+	}
+	if json.Unmarshal(facts, &kept) != nil || len(kept) != 1 || kept[0].Channel != "receiver" {
+		return ""
+	}
+	return kept[0].Detail
 }

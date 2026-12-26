@@ -254,17 +254,17 @@ func (d *secretIntegrationOutboxDispatcher) Deliver(ctx context.Context, m orche
 		}
 		return true, d.recordingUpload(ctx, m)
 	case m.Destination == dynamicSecretIssueDestination:
-		err := d.issueDynamicSecret(ctx, m)
+		err := judgeProvider(ctx, m, d.issueDynamicSecret)
 		if d.afterDynamicSecretDelivery != nil {
 			d.afterDynamicSecretDelivery(err)
 		}
 		return true, err
 	case m.Destination == store.PostgresRenewalDestination:
-		return true, d.renewPostgresLease(ctx, m, false)
+		return true, judgeProvider(ctx, m, func(ctx context.Context, m orchestrator.Message) error { return d.renewPostgresLease(ctx, m, false) })
 	case m.Destination == dynamicSecretCleanupDestination:
-		return true, d.cleanupDynamicSecretLeftover(ctx, m)
+		return true, judgeProvider(ctx, m, d.cleanupDynamicSecretLeftover)
 	case m.Destination == dynamicSecretRevokeDestination:
-		return true, d.revokeDynamicSecret(ctx, m)
+		return true, judgeProvider(ctx, m, d.revokeDynamicSecret)
 	case m.Destination == store.SecretStaticRotationDestination:
 		if d.staticRotation == nil {
 			return true, errors.New("server: static rotation worker is not configured")
@@ -273,7 +273,9 @@ func (d *secretIntegrationOutboxDispatcher) Deliver(ctx context.Context, m orche
 		if err != nil {
 			return true, err
 		}
-		return true, d.staticRotation(ctx, m.TenantID, command.ID, m.Attempts)
+		return true, judgeProvider(ctx, m, func(ctx context.Context, m orchestrator.Message) error {
+			return d.staticRotation(ctx, m.TenantID, command.ID, m.Attempts)
+		})
 	case m.Destination == store.AWSHoneyScanDestination:
 		return true, d.scanAWSHoneyToken(ctx, m)
 	case m.Destination == store.SecretScopedSyncDeleteDestination:
@@ -285,6 +287,16 @@ func (d *secretIntegrationOutboxDispatcher) Deliver(ctx context.Context, m orche
 	default:
 		return false, nil
 	}
+}
+
+// judgeProvider runs one delivery to a secret provider. The provider's lane has
+// one circuit for all its roles, so a failure that the provider answered belongs
+// to its own command: a role that cannot be issued or revoked must not hold
+// back the leases of another. No connection, a server error or a refused
+// credential concern the provider and still count.
+func judgeProvider(ctx context.Context, m orchestrator.Message, deliver func(context.Context, orchestrator.Message) error) error {
+	ctx, health := watchReceiver(ctx)
+	return health.judge(deliver(ctx, m))
 }
 
 func (d *secretIntegrationOutboxDispatcher) dynamicProvidersForTenant(tenantID string) []dynsecret.Provider {

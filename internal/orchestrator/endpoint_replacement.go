@@ -46,7 +46,7 @@ func (o *Orchestrator) EnsureEndpointReplacementWithProfile(ctx context.Context,
 	if err != nil {
 		return store.Identity{}, err
 	}
-	attrs := map[string]string{
+	attrs := map[string]any{
 		"endpoint_replaces_identity_id": reviewed.ID,
 		"endpoint_original_version":     strconv.FormatUint(version, 10),
 		"endpoint_original_sha256":      crypto.SHA256Hex(reviewedJSON),
@@ -64,6 +64,7 @@ func (o *Orchestrator) EnsureEndpointReplacementWithProfile(ctx context.Context,
 	if route := deploymentRoute(target); route != "" {
 		attrs["deployment_route"] = route
 	}
+	issuer.AddWildcardAttributes(attrs)
 	attributes, err := json.Marshal(attrs)
 	if err != nil {
 		return store.Identity{}, err
@@ -114,7 +115,7 @@ func (o *Orchestrator) EnsureEndpointReplacementWithProfile(ctx context.Context,
 			return fmt.Errorf("%w: original already has active replacement %s; complete or revoke it before starting another", store.ErrIdentityEnrollmentConflict, active)
 		}
 		if existing, _, err := o.store.IdentityApprovalTargetTx(ctx, tx, tenantID, id, true); err == nil {
-			var existingAttrs map[string]string
+			var existingAttrs map[string]any
 			if json.Unmarshal(existing.Attributes, &existingAttrs) != nil || existing.Kind != created.Kind ||
 				existing.Name != created.Name || existing.OwnerID != created.OwnerID {
 				return fmt.Errorf("%w: replacement no longer matches its reviewed request", store.ErrIdentityEnrollmentConflict)
@@ -124,7 +125,7 @@ func (o *Orchestrator) EnsureEndpointReplacementWithProfile(ctx context.Context,
 					return fmt.Errorf("%w: replacement binding changed", store.ErrIdentityEnrollmentConflict)
 				}
 			}
-			if existingAttrs["profile_name"] != profileName || existingAttrs["profile"] != "" || existingAttrs["subject_key_algorithm"] != issuer.SubjectKeyAlgorithm {
+			if textAttribute(existingAttrs, "profile_name") != profileName || textAttribute(existingAttrs, "profile") != "" || textAttribute(existingAttrs, "subject_key_algorithm") != issuer.SubjectKeyAlgorithm {
 				return fmt.Errorf("%w: replacement certificate profile changed", store.ErrIdentityEnrollmentConflict)
 			}
 			if existing.Status == "revoked" || existing.Status == "retired" {
@@ -170,7 +171,7 @@ func (o *Orchestrator) validateEndpointReplacementIssuanceTx(ctx context.Context
 	if len(identity.Attributes) == 0 {
 		return nil
 	}
-	var attrs map[string]string
+	var attrs map[string]any
 	// Other identity attributes may contain objects; decode only this contract.
 	var binding struct {
 		OriginalID string `json:"endpoint_replaces_identity_id"`
@@ -205,13 +206,13 @@ func (o *Orchestrator) validateEndpointReplacementIssuanceTx(ctx context.Context
 	if err != nil {
 		return err
 	}
-	if err := store.ValidateEndpointReplacementSource(original, identity.Name, attrs["deployment_target_id"], unconfirmed); err != nil {
+	if err := store.ValidateEndpointReplacementSource(original, identity.Name, textAttribute(attrs, "deployment_target_id"), unconfirmed); err != nil {
 		return err
 	}
-	if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, attrs["deployment_target_id"]); err != nil {
+	if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, textAttribute(attrs, "deployment_target_id")); err != nil {
 		return err
 	}
-	conflicts, err := o.store.ConflictingTargetBindingsTx(ctx, tx, tenantID, attrs["deployment_target_id"], identity.ID, original.ID, false)
+	conflicts, err := o.store.ConflictingTargetBindingsTx(ctx, tx, tenantID, textAttribute(attrs, "deployment_target_id"), identity.ID, original.ID, false)
 	if err != nil {
 		return err
 	}
@@ -225,12 +226,18 @@ func (o *Orchestrator) validateEndpointReplacementIssuanceTx(ctx context.Context
 	if active != "" && active != identity.ID {
 		return fmt.Errorf("%w: original already has active replacement %s", store.ErrIdentityEnrollmentConflict, active)
 	}
-	pending, err := o.store.EndpointReplacementWorkPendingTx(ctx, tx, tenantID, original.ID, attrs["deployment_target_id"])
+	pending, err := o.store.EndpointReplacementWorkPendingTx(ctx, tx, tenantID, original.ID, textAttribute(attrs, "deployment_target_id"))
 	if err != nil {
 		return err
 	}
 	if pending {
-		return fmt.Errorf("%w: %s", store.ErrIdentityEnrollmentConflict, o.replacementWaitsOn(ctx, tx, tenantID, original.ID, attrs["deployment_target_id"]))
+		return fmt.Errorf("%w: %s", store.ErrIdentityEnrollmentConflict, o.replacementWaitsOn(ctx, tx, tenantID, original.ID, textAttribute(attrs, "deployment_target_id")))
 	}
 	return nil
+}
+
+// textAttribute reads one identity attribute that holds text.
+func textAttribute(attributes map[string]any, key string) string {
+	value, _ := attributes[key].(string)
+	return value
 }

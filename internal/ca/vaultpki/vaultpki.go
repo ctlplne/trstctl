@@ -302,7 +302,12 @@ func (b *backend) postJSON(ctx context.Context, url, signingRef string, body, ou
 	}
 	defer secret.Wipe(data)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return vaultStatus(resp.StatusCode)
+		// Vault says why in "errors"; the caller shows that sentence.
+		var refused struct {
+			Errors []string `json:"errors"`
+		}
+		_ = json.Unmarshal(data, &refused)
+		return ca.Answered(vaultStatus(resp.StatusCode), ca.AnswerText(ca.Refusal(resp.StatusCode, strings.Join(refused.Errors, "; "), b.cfg.Token)))
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {

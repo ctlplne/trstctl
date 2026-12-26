@@ -1539,6 +1539,14 @@ reload, because that deployment is guaranteed to fail its own TLS proof. The pai
 creates or reuses the target, creates the X.509 identity for an existing owner, pins
 the selected built-in, private, or external issuer, binds the route, and queues the
 normal `ca.issue`/`connector.deploy` intents after issuance authorization succeeds.
+A wildcard name such as `*.example.com` needs
+`wildcard_blast_radius_acknowledged: true` in the request (a checkbox in the
+console, the attribute of the same name on `trstctl_endpoint`): the certificate
+and its key then work for every host directly under the domain, so somebody who
+takes the key from one server can pretend to be any of them. A replacement, a
+move to another CA and an added server keep the acceptance of the identity they
+start from. A destination's `verify_server_name` is then one host under the
+wildcard.
 Endpoint preview and enrollment both require `certs:issue` as well as
 `connectors:write`: a caller who cannot start issuance gets a clear 403 instead
 of a `ready: true` plan they cannot execute. The destination's **Deploy** action

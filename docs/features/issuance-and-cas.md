@@ -879,7 +879,16 @@ Saving a profile that names an external CA the tenant does not have is refused
 (422). An ACME revoke of an upstream-issued certificate is refused, because
 trstctl's CRL covers only its own CA; revoke it through trstctl's revocation
 (the Revocation center or `POST /api/v1/certificates/bulk-revoke`), which goes
-to the upstream CA.
+to the upstream CA. When the CA refuses, for example because the account lacks
+the right to revoke, the certificate stays **active**: its record shows
+`revocation_refusal` with the CA's sentence, the console says that the CA refused,
+and one alert goes to the revocation channels. trstctl keeps asking for two weeks,
+so granting the right at the CA finishes the revocation.
+
+An order that the CA has not filled yet answers with the id under which the
+certificate will be kept. The same request, or
+`trstctl-cli certificates get <id> --include-public-chain` once it is filled,
+returns it.
 
 **Revoking at AD CS.** Web Enrollment has no revoke call, so an `adcs` issuer
 revokes through a domain-joined network relay named in its `revocation_relay`.

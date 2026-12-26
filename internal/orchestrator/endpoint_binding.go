@@ -119,6 +119,9 @@ func endpointBoundIdentity(identity store.Identity, target store.DeploymentTarge
 		}
 		attrs["profile_name"] = raw
 	}
+	if issuer.WildcardAcknowledged {
+		attrs["wildcard_blast_radius_acknowledged"], attrs["validation_method"] = json.RawMessage("true"), json.RawMessage(`"dns-01"`)
+	}
 	if route := deploymentRoute(target); route != "" {
 		raw, err := json.Marshal(route)
 		if err != nil {

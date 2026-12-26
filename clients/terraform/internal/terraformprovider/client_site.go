@@ -186,6 +186,9 @@ type EndpointRequest struct {
 	Reason              string `json:"reason,omitempty"`
 	ReplaceIdentityID   string `json:"replace_identity_id,omitempty"`
 	PreviewFingerprint  string `json:"preview_fingerprint,omitempty"`
+	// WildcardAcknowledged accepts that a wildcard certificate works for every
+	// host directly under its domain.
+	WildcardAcknowledged bool `json:"wildcard_blast_radius_acknowledged,omitempty"`
 }
 
 // EndpointPreview is what the server says about one site before it changes anything.

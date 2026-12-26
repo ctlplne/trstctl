@@ -18330,6 +18330,27 @@
           "revocation_reason": {
             "type": "string"
           },
+          "revocation_refusal": {
+            "properties": {
+              "answer": {
+                "description": "What the CA said, without anything that was sent to it.",
+                "type": "string"
+              },
+              "authority_id": {
+                "type": "string"
+              },
+              "refused_at": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "authority_id",
+              "answer",
+              "refused_at"
+            ],
+            "type": "object"
+          },
           "revoked_at": {
             "format": "date-time",
             "type": "string"
@@ -29858,6 +29879,10 @@
           "target_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "wildcard_blast_radius_acknowledged": {
+            "description": "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -30000,6 +30025,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "wildcard_blast_radius_acknowledged": {
+            "description": "The name is a wildcard and its reach was accepted.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -30070,6 +30099,10 @@
           "target_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "wildcard_blast_radius_acknowledged": {
+            "description": "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -38020,6 +38053,14 @@
                 },
                 "verify_address": {
                   "type": "string"
+                },
+                "verify_server_name": {
+                  "description": "The host name to check the address with. A wildcard name needs one under it.",
+                  "type": "string"
+                },
+                "wildcard_blast_radius_acknowledged": {
+                  "description": "Accept that the certificate of a found wildcard name works for every host directly under its domain.",
+                  "type": "boolean"
                 }
               },
               "required": [

@@ -62,6 +62,10 @@ type issuerMoveChoice struct {
 	CertPath      string `json:"cert_path,omitempty"`
 	KeyPath       string `json:"key_path,omitempty"`
 	VerifyAddress string `json:"verify_address,omitempty"`
+	// A found site with a wildcard name needs the person's acceptance, and a
+	// name under the wildcard to check the listener with.
+	VerifyServerName     string `json:"verify_server_name,omitempty"`
+	WildcardAcknowledged bool   `json:"wildcard_blast_radius_acknowledged,omitempty"`
 }
 
 type issuerMoveRequest struct {
@@ -203,7 +207,7 @@ func requireTenantReads(ctx context.Context, tenantID string, permissions ...aut
 func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMoveChoice) (endpointBindingRequest, []string, error) {
 	out := endpointBindingRequest{IdentityName: site.Name, ProfileName: req.ProfileName, Issuer: req.ToIssuer,
 		SubjectKeyAlgorithm: req.SubjectKeyAlgorithm, Reason: req.Reason,
-		OwnerID: firstNonEmpty(choice.OwnerID, site.OwnerID, req.OwnerID)}
+		OwnerID: firstNonEmpty(choice.OwnerID, site.OwnerID, req.OwnerID), WildcardAcknowledged: choice.WildcardAcknowledged}
 	var needs []string
 	if out.OwnerID == "" {
 		needs = append(needs, "owner_id")
@@ -231,8 +235,16 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 		config[heldkey.ConfigDemand] = transport.HeldKeyDemand{CertificateSHA256: site.Fingerprint, SPKISHA256: site.spki,
 			Issuer: site.issuerName, IssuerSignatureRequired: !choice.Confirmed}
 	}
+	wildcard := strings.HasPrefix(site.Name, "*.")
+	if wildcard && !choice.WildcardAcknowledged {
+		needs = append(needs, "wildcard_acknowledgement")
+	}
 	if address := choice.VerifyAddress; address != "" {
-		config["verify_address"], config["verify_server_name"] = address, site.Name
+		serverName := firstNonEmpty(choice.VerifyServerName, site.Name)
+		if wildcard && choice.VerifyServerName == "" {
+			needs = append(needs, "verify_server_name")
+		}
+		config["verify_address"], config["verify_server_name"] = address, serverName
 	}
 	raw, err := json.Marshal(config)
 	if err != nil {
@@ -243,7 +255,8 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 }
 
 func issuerNeedsText(needs []string) string {
-	words := map[string]string{"confirmation": "your confirmation that this host serves the site", "owner_id": "an owner", "connector": "the service that uses the certificate", "key_path": "the private key file"}
+	words := map[string]string{"confirmation": "your confirmation that this host serves the site", "owner_id": "an owner", "connector": "the service that uses the certificate", "key_path": "the private key file",
+		"wildcard_acknowledgement": "your acceptance that the wildcard certificate works for every host under its domain", "verify_server_name": "a host name under the wildcard to check the address with"}
 	parts := make([]string, len(needs))
 	for i, need := range needs {
 		parts[i] = words[need]
