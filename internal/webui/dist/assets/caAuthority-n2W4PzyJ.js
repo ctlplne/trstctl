@@ -1,0 +1,1 @@
+function o(o){const n=(o.kind??"").toLowerCase();return"offline_root"===n||"root"===n&&!o.signer_handle}export{o as t};
