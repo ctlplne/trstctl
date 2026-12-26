@@ -65,6 +65,11 @@ export const messages = {
   "move.kind.managed": { defaultMessage: "Managed destination", description: "Moving the certificates of one authority." },
   "move.kind.found": { defaultMessage: "Found by a file scan", description: "Moving the certificates of one authority." },
   "move.kind.cannotMove": { defaultMessage: "Cannot be moved from here", description: "Moving the certificates of one authority." },
+  "move.foundUnchecked": {
+    defaultMessage:
+      "Agent {agent} reported this file. trstctl has not checked that the host holds the key of the certificate. Select the site only if you know that this host serves it.",
+    description: "Moving the certificates of one authority.",
+  },
   "move.include": { defaultMessage: "Move {name}", description: "Moving the certificates of one authority." },
   "move.keyFile": { defaultMessage: "Private key file for {name}", description: "Moving the certificates of one authority." },
   "move.keyFileFound": { defaultMessage: "The scan found this key beside the certificate.", description: "Moving the certificates of one authority." },

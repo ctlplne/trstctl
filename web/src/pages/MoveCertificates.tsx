@@ -289,6 +289,8 @@ function SiteRow({
 }) {
   const { t } = useTranslation();
   const movable = site.kind !== "cannot_move";
+  // trstctl knows a managed site itself. Of a found one it has only the word of the host's agent.
+  const chosen = site.kind === "found" ? Boolean(choice?.confirmed) : !choice?.skip;
   const place = site.target_name || (site.agent_name ? `${site.agent_name}: ${site.cert_path}` : site.address) || "";
   return (
     <li className="grid gap-2 rounded-control border border-border p-3 text-sm wrap-anywhere">
@@ -300,11 +302,15 @@ function SiteRow({
       {!movable && <p className="text-status-warning">{site.reason}</p>}
       {movable && (
         <>
+          {site.kind === "found" && <p className="text-muted-foreground">{t("move.foundUnchecked", { agent: site.agent_name ?? "" })}</p>}
           <label className="flex items-center gap-2">
-            <Checkbox checked={!choice?.skip} onChange={(event) => onChoose({ skip: !event.target.checked })} />
+            <Checkbox
+              checked={chosen}
+              onChange={(event) => onChoose(site.kind === "found" ? { confirmed: event.target.checked } : { skip: !event.target.checked })}
+            />
             {t("move.include", { name: site.name })}
           </label>
-          {site.kind === "found" && !choice?.skip && (
+          {site.kind === "found" && chosen && (
             <div className="grid gap-2 sm:grid-cols-2">
               <Field label={t("move.keyFile", { name: site.name })} description={site.key_path ? t("move.keyFileFound") : t("move.keyFileMissing")}>
                 {(control) => (
@@ -313,11 +319,7 @@ function SiteRow({
               </Field>
               <Field label={t("move.address", { name: site.name })} description={t("move.addressHelp")}>
                 {(control) => (
-                  <Input
-                    {...control}
-                    value={choice?.verify_address ?? site.address ?? ""}
-                    onChange={(event) => onChoose({ verify_address: event.target.value })}
-                  />
+                  <Input {...control} value={choice?.verify_address ?? ""} onChange={(event) => onChoose({ verify_address: event.target.value })} />
                 )}
               </Field>
             </div>

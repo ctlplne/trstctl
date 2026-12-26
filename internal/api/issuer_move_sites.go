@@ -281,6 +281,24 @@ func (s *issuerScan) source(ctx context.Context, id string) (store.DiscoverySour
 	return source, nil
 }
 
+// reporter names the agent whose own scan a source holds, and what that scan reads. Any other
+// source, such as a list that a person wrote, speaks for no agent, whatever its findings say.
+func (s *issuerScan) reporter(ctx context.Context, sourceID string) (agent store.Agent, scan string, known bool, err error) {
+	source, err := s.source(ctx, sourceID)
+	if err != nil || source.Kind != "agent" {
+		return store.Agent{}, "", false, err
+	}
+	var cfg struct {
+		Agent      string `json:"agent"`
+		SourceKind string `json:"source_kind"`
+	}
+	if len(source.Config) > 0 {
+		_ = json.Unmarshal(source.Config, &cfg)
+	}
+	agent, known = s.agents[cfg.Agent]
+	return agent, cfg.SourceKind, known, nil
+}
+
 // findings reads every finding that names one of the fingerprints, many of them at a time.
 func (s *issuerScan) findings(ctx context.Context, filter store.DiscoveryFindingFilter, fingerprints []string, use func(store.DiscoveryFinding) error) error {
 	for chunk := range slices.Chunk(fingerprints, issuerSitePage) {
@@ -318,25 +336,17 @@ func (s *issuerScan) sightings(ctx context.Context, fingerprints []string) (map[
 	var files []foundFile
 	err := s.findings(ctx, store.DiscoveryFindingFilter{State: "open", ExcludeKind: "trust-store"}, fingerprints, func(row store.DiscoveryFinding) error {
 		seen := out[row.Fingerprint]
-		source, err := s.source(ctx, row.SourceID)
+		agent, scan, known, err := s.reporter(ctx, row.SourceID)
 		if err != nil {
 			return err
 		}
-		var cfg struct {
-			Agent      string `json:"agent"`
-			SourceKind string `json:"source_kind"`
-		}
-		if len(source.Config) > 0 {
-			_ = json.Unmarshal(source.Config, &cfg)
-		}
-		if source.Kind != "agent" || cfg.SourceKind != "filesystem" {
+		if scan != "filesystem" {
 			if _, _, err := net.SplitHostPort(row.Ref); err == nil && !slices.Contains(seen.addresses, row.Ref) {
 				seen.addresses = append(seen.addresses, row.Ref)
 			}
 			return nil
 		}
-		agent, ok := s.agents[cfg.Agent]
-		if !ok {
+		if !known {
 			return nil
 		}
 		var meta struct {
@@ -384,19 +394,17 @@ func (s *issuerScan) sightings(ctx context.Context, fingerprints []string) (map[
 // agentKey is a public key that one agent found.
 type agentKey struct{ agentID, spki string }
 
-// keyFiles holds, for each public key, the one private key file that an agent read for it.
-// Two such files on one host leave the choice to a person.
+// keyFiles holds, for each public key, the one private key file that an agent's own scan read for
+// it. Two such files on one host leave the choice to a person.
 func (s *issuerScan) keyFiles(ctx context.Context, spkis []string) (map[agentKey]string, error) {
 	found := map[agentKey]string{}
 	several := map[agentKey]bool{}
 	err := s.findings(ctx, store.DiscoveryFindingFilter{Kind: "private_key"}, spkis, func(row store.DiscoveryFinding) error {
-		var meta struct {
-			AgentID string `json:"agent_id"`
+		agent, scan, known, err := s.reporter(ctx, row.SourceID)
+		if err != nil || !known || scan != "private_key" {
+			return err
 		}
-		if json.Unmarshal(row.Metadata, &meta) != nil {
-			return nil
-		}
-		key := agentKey{meta.AgentID, row.Fingerprint}
+		key := agentKey{agent.ID, row.Fingerprint}
 		if path, ok := found[key]; ok && path != row.Ref {
 			several[key] = true
 		}
@@ -462,10 +470,6 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 			site.Name = siteDNSName(cert)
 			if cert.OwnerID != nil {
 				site.OwnerID = *cert.OwnerID
-			}
-			// One address and one file belong together; with more of either, a person says which.
-			if len(seen.addresses) == 1 && len(seen.files) == 1 {
-				site.Address = seen.addresses[0]
 			}
 			if site.Name == "" {
 				site.Kind, site.Reason = issuerSiteCannotMove, "The certificate names no DNS name, so a replacement cannot be requested for it. Set up the replacement on the Destinations page."

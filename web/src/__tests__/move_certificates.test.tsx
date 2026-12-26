@@ -109,6 +109,13 @@ it("takes a person from a distrusted authority through one review and one confir
 
   fireEvent.change(await screen.findByLabelText(/New authority/), { target: { value: "private:ca-new" } });
   fireEvent.change(screen.getByLabelText(/Service on the scanned hosts/), { target: { value: "nginx" } });
+  // A managed site is chosen. One that only a host's agent reported waits for a person.
+  expect(screen.getByRole("checkbox", { name: "Move pay.example.test" })).toBeChecked();
+  const found = screen.getByRole("checkbox", { name: "Move hr.example.test" });
+  expect(found).not.toBeChecked();
+  expect(screen.getByText(/Agent web-1 reported this file/)).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Private key file for hr\.example\.test/)).not.toBeInTheDocument();
+  fireEvent.click(found);
   fireEvent.click(screen.getByRole("button", { name: "Review the move" }));
   expect(await screen.findByText("Still needed: the private key file.")).toBeInTheDocument();
 
@@ -124,7 +131,7 @@ it("takes a person from a distrusted authority through one review and one confir
     to_issuer: { source: "private", id: "ca-new" },
     connector: "nginx",
     preview_digest: "sha256:reviewed",
-    sites: [{ key: "file:a:/srv/hr.crt", key_path: "/srv/hr.key" }],
+    sites: [{ key: "file:a:/srv/hr.crt", confirmed: true, key_path: "/srv/hr.key" }],
   });
   expect(review).toHaveBeenCalledTimes(2);
 

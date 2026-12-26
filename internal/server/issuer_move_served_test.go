@@ -259,11 +259,12 @@ func TestServedIssuerMoveMovesEverySiteThroughItsOwnBinding(t *testing.T) {
 	if preview.Movable != 2 {
 		t.Fatalf("before the service is named only the managed sites can move: %+v", preview)
 	}
-	// No scan saw these two over the network, so a person says where each one listens.
+	// Only the agent says that these two are on its host, so a person confirms them and says where
+	// each one listens.
 	request["connector"] = "nginx"
 	var listens []map[string]any
 	for _, name := range []string{"hr.move.test", "wiki.move.test"} {
-		listens = append(listens, map[string]any{"key": kinds[name].Key, "verify_address": "127.0.0.1:1443"})
+		listens = append(listens, map[string]any{"key": kinds[name].Key, "confirmed": true, "verify_address": "127.0.0.1:1443"})
 	}
 	request["sites"] = listens
 	decode(call(operator, http.MethodPost, "/api/v1/lifecycle/issuer-moves/preview", request, http.StatusOK), &preview)

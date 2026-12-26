@@ -48,8 +48,11 @@ const (
 // issuerMoveChoice is what only a person knows about one site. A value left empty takes
 // what trstctl knows, then the value given once for the whole move.
 type issuerMoveChoice struct {
-	Key           string `json:"key"`
-	Skip          bool   `json:"skip,omitempty"`
+	Key  string `json:"key"`
+	Skip bool   `json:"skip,omitempty"`
+	// Confirmed is a person's word that the host of a found site serves it. trstctl has only the
+	// report of that host's agent, and a certificate is public: a host could claim any site.
+	Confirmed     bool   `json:"confirmed,omitempty"`
 	OwnerID       string `json:"owner_id,omitempty"`
 	Connector     string `json:"connector,omitempty"`
 	HostProfile   string `json:"host_profile,omitempty"`
@@ -206,6 +209,9 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 		out.ReplaceIdentityID, out.TargetID = site.IdentityID, site.TargetID
 		return out, needs, nil
 	}
+	if !choice.Confirmed {
+		needs = append(needs, "confirmation")
+	}
 	service := firstNonEmpty(choice.Connector, req.Connector)
 	certPath := firstNonEmpty(choice.CertPath, site.CertPath)
 	keyPath := firstNonEmpty(choice.KeyPath, site.KeyPath)
@@ -217,7 +223,7 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 	}
 	config := map[string]string{"executor": "agent", "required_agent_id": site.AgentID, "required_agent_role": "host",
 		"profile": firstNonEmpty(choice.HostProfile, req.HostProfile, "default"), "cert_path": certPath, "key_path": keyPath}
-	if address := firstNonEmpty(choice.VerifyAddress, site.Address); address != "" {
+	if address := choice.VerifyAddress; address != "" {
 		config["verify_address"], config["verify_server_name"] = address, site.Name
 	}
 	raw, err := json.Marshal(config)
@@ -229,7 +235,7 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 }
 
 func issuerNeedsText(needs []string) string {
-	words := map[string]string{"owner_id": "an owner", "connector": "the service that uses the certificate", "key_path": "the private key file"}
+	words := map[string]string{"confirmation": "your confirmation that this host serves the site", "owner_id": "an owner", "connector": "the service that uses the certificate", "key_path": "the private key file"}
 	parts := make([]string, len(needs))
 	for i, need := range needs {
 		parts[i] = words[need]

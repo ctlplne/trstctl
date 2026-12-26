@@ -59,7 +59,9 @@ func issuerMoveSchemas() map[string]*Schema {
 	planProps := siteProps()
 	planProps["movable"], planProps["needs"], planProps["new_key"] = boolean(), list(str()), str()
 	planProps["key_type_changes"], planProps["preview"] = boolean(), ref("EndpointBindingPreview")
-	choice := object(map[string]*Schema{"key": str(), "skip": boolean(), "owner_id": str(), "connector": str(), "host_profile": str(),
+	choice := object(map[string]*Schema{"key": str(), "skip": boolean(),
+		"confirmed": {Type: "boolean", Description: "A person knows that this host serves the site. A site that only a file scan found is moved only with it, because the scan is the word of that host's own agent."},
+		"owner_id":  str(), "connector": str(), "host_profile": str(),
 		"cert_path": str(), "key_path": str(), "verify_address": str()}, "key")
 	site := object(map[string]*Schema{"ordinal": integer(), "key": str(), "name": str(), "place": str(),
 		"state": {Type: "string", Enum: []string{issuerStateCannotMove, issuerStateNotStarted, issuerStateWaitingApproval, issuerStateIssuing,

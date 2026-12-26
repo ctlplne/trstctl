@@ -851,7 +851,9 @@ has **Show where this credential is stored**.
 **Certificate authorities** (**Move certificates of …**), or **Certificates** filtered by issuer
 (**Move these to another authority**). The page lists every site: a destination that trstctl
 manages, or a certificate file that an agent's scan read on a host, with the key file the same
-agent found beside it. A site that was only seen over the network, has no agent or no
+agent found beside it. A scanned file is the word of that host's own agent, and a certificate is
+public, so trstctl selects no scanned site by itself: select it when you know that the host
+serves it. A site that was only seen over the network, has no agent or no
 certificate file is listed with the reason and what would change that. Choose the new authority,
 the rule, an owner for sites without one, the key type and, for scanned files, the service. One
 review covers all sites and one confirmation starts them. Each site then goes through its own
@@ -876,7 +878,8 @@ trstctl-cli lifecycle issuer-moves rollback <move id> -f reason.json
 
 ```json
 {"distrust_entry": "<entry name>", "to_issuer": {"source": "private", "id": "<authority id>"},
- "connector": "nginx", "owner_id": "<owner id>"}
+ "connector": "nginx", "owner_id": "<owner id>",
+ "sites": [{"key": "<key of a scanned site>", "confirmed": true, "verify_address": "10.0.0.5:443"}]}
 ```
 
 **Removing a distrusted root.** When the control plane's distrust list names a
