@@ -18,30 +18,41 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-// A long serial resembles an opaque token. Only the certificate handler can
-// attest that these exact digits belong to this tenant's retained public leaf.
-// Keep that proof inside this request. Never trust a serial solely by its shape.
+// A long serial resembles an opaque token. Only the certificate handler can attest that these
+// exact digits are a certificate's serial number: trstctl keeps the certificate, or its own
+// scan read them from it. Keep that proof inside this request. Never trust a serial solely by
+// its shape.
 type mcpPublicLeaf struct{ id, fingerprint string }
 
 func recordMCPPublicSerial(r *http.Request, c store.Certificate) {
 	review, _ := r.Context().Value(mcpReviewKey{}).(*mcpReview)
-	if review == nil || review.tenant != c.TenantID || c.ID == "" || len(c.CertificateDER) == 0 || len(c.Serial) < 32 || len(c.Serial) > 40 {
-		return
-	}
-	if crypto.SHA256Hex(c.CertificateDER) != c.Fingerprint {
-		return
-	}
-	_, serial, err := crypto.CertificateIssuerAndSerial(c.CertificateDER)
-	if err != nil || serial != c.Serial {
+	if review == nil || review.tenant != c.TenantID || c.ID == "" || !certificateSerialObserved(c) {
 		return
 	}
 	if review.publicSerials == nil {
 		review.publicSerials = make(map[mcpPublicLeaf]string)
 	}
-	review.publicSerials[mcpPublicLeaf{"certificate:" + c.ID, c.Fingerprint}] = store.DisplaySerial(serial)
+	review.publicSerials[mcpPublicLeaf{"certificate:" + c.ID, c.Fingerprint}] = store.DisplaySerial(c.Serial)
 }
 
-// Restore only the serial proven from the DER for this record. Leave the
+// certificateSerialObserved says that trstctl read c's serial number from the certificate. A
+// scan keeps the certificate itself only where its source asks for that, and an import cannot
+// claim to be a scan (validateIngestSource).
+func certificateSerialObserved(c store.Certificate) bool {
+	if c.Serial == "" || len(c.Serial) > 40 || strings.Trim(c.Serial, "0123456789abcdef") != "" {
+		return false
+	}
+	if len(c.CertificateDER) == 0 {
+		return strings.HasPrefix(c.Source, "discovery:")
+	}
+	if crypto.SHA256Hex(c.CertificateDER) != c.Fingerprint {
+		return false
+	}
+	_, serial, err := crypto.CertificateIssuerAndSerial(c.CertificateDER)
+	return err == nil && serial == c.Serial
+}
+
+// Restore only a serial that trstctl read itself for this record. Leave the
 // general redactor unchanged for all other fields and for metadata-only imports.
 func (m *mcpReview) applyPublicSerials(findings []mcpserver.Finding) {
 	for _, f := range findings {

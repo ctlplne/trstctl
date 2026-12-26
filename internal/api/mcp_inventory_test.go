@@ -71,6 +71,39 @@ func TestMCPInventoryReadSerialProofScope(t *testing.T) {
 	}
 }
 
+// A scan keeps the facts of a certificate and usually not the certificate. An operator who asks
+// what runs on a server needs its serial number all the same. The text of an import stays
+// hidden where it looks like a token.
+func TestMCPShowsTheSerialsItsOwnScanRead(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, serial string
+		shown                bool
+	}{
+		{"scan", "discovery:network", strings.Repeat("7a", 20), true},
+		{"scan, serial of 12 bytes", "discovery:network", strings.Repeat("7a", 12), true},
+		{"scan, a digit short of whole bytes", "discovery:network", strings.Repeat("7a", 19) + "7", true},
+		{"cloud account", "discovery:cloud:aws", strings.Repeat("7a", 16), true},
+		{"import", "spreadsheet", strings.Repeat("7a", 20), false},
+		{"scan, not a serial", "discovery:network", strings.Repeat("Zq9", 12), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cert := store.Certificate{TenantID: "local", ID: "found", Source: tc.source, Serial: tc.serial, Fingerprint: strings.Repeat("c", 64)}
+			review := &mcpReview{tenant: "local"}
+			recordMCPPublicSerial(review.bind(httptest.NewRequest(http.MethodGet, "/", nil)), cert)
+			want := store.DisplaySerial(tc.serial)
+			f := mcpserver.Finding{Kind: "certificate", FindingID: "certificate:found",
+				Attributes: map[string]string{"fingerprint": cert.Fingerprint, "serial": aimodel.DefaultRedactor(want)}}
+			if f.Attributes["serial"] == want {
+				t.Fatal("the redactor leaves this serial alone; the case proves nothing")
+			}
+			review.applyPublicSerials([]mcpserver.Finding{f})
+			if shown := f.Attributes["serial"] == want; shown != tc.shown {
+				t.Fatalf("serial shown = %t (%q); want %t", shown, f.Attributes["serial"], tc.shown)
+			}
+		})
+	}
+}
+
 func TestMCPInventoryReadProjections(t *testing.T) {
 	const owner = `{"id":"o-1","name":"Orders","kind":"team","email":"blocked-material","escalation_chain":["blocked-material"],"ownership_verified_by":"blocked-material","ownership_source_ref":"blocked-material","ownership_complete":true,"ownership_attested":true,"ownership_current":false,"ownership_attestation_due_at":"2026-11-01T15:00:00Z","expiry_readiness":{"status":"checked","primary_eligible":false,"backup_eligible":true},"expiry_response_access":{"primary":"blocked-material"}}`
 	const identity = `{"id":"id-1","kind":"secret","name":"staging","status":"active","owner_id":"o-1","attributes":{"private_key":"blocked-material"}}`
