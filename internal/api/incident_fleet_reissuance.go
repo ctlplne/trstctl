@@ -32,6 +32,16 @@ type fleetReissuanceRequest struct {
 	Reason                 string                 `json:"reason"`
 	Cohorts                []migrationStartWave   `json:"cohorts"`
 	RollbackRef            string                 `json:"rollback_ref"`
+	// For an own CA. Cohorts may be left out: the groups are then proposed, one site
+	// first (first_identity_ids) and one group for each host or owner (group_by).
+	GroupBy          string   `json:"group_by,omitempty"`
+	FirstIdentityIDs []string `json:"first_identity_ids,omitempty"`
+	ConfirmGroups    bool     `json:"confirm_groups,omitempty"`
+	TrustAnchorPath  string   `json:"trust_anchor_path,omitempty"`
+	// Where the lists of a preview go on, as next_sites_after and the others answered.
+	SitesAfter     string `json:"sites_after,omitempty"`
+	UnmovableAfter string `json:"unmovable_after,omitempty"`
+	TrustingAfter  string `json:"trusting_after,omitempty"`
 }
 
 var errIncidentPredecessorIssuerMismatch = errors.New("current active certificate is not signed by the compromised issuer")
@@ -39,6 +49,14 @@ var errIncidentPredecessorIssuerMismatch = errors.New("current active certificat
 type fleetReissuanceActionRequest struct {
 	Reason      string `json:"reason"`
 	RollbackRef string `json:"rollback_ref"`
+}
+
+// fleetReissuanceRunAction is what a step on a run may carry. Only a take-back names
+// services or a group; the other routes refuse them.
+type fleetReissuanceRunAction struct {
+	fleetReissuanceActionRequest
+	IdentityIDs []string `json:"identity_ids,omitempty"`
+	Group       string   `json:"group,omitempty"`
 }
 
 type fleetReissuancePreviewResponse struct {
@@ -54,6 +72,20 @@ type fleetReissuancePreviewResponse struct {
 	OutsideCalls           []string `json:"outside_calls"`
 	SignerCalls            int      `json:"signer_calls"`
 	DurableWrites          []string `json:"durable_writes"`
+	// For an own CA: what it and the CAs below it signed, and the groups of the run.
+	Compromised      *fleetCAReference           `json:"compromised_ca,omitempty"`
+	AuthoritiesBelow []fleetCAReference          `json:"authorities_below,omitempty"`
+	Sites            []fleetCompromiseSite       `json:"sites,omitempty"`
+	Unmovable        []fleetUnmovableCertificate `json:"unmovable_certificates,omitempty"`
+	TrustingHosts    []string                    `json:"trusting_hosts,omitempty"`
+	Cohorts          []migrationStartWave        `json:"cohorts,omitempty"`
+	// Counts are complete; each list holds a first part with the key to go on from.
+	Counts             *fleetCompromiseCounts `json:"counts,omitempty"`
+	SitesPerRun        int                    `json:"sites_per_run,omitempty"`
+	SitesLeft          int                    `json:"sites_left_for_later_runs,omitempty"`
+	NextSitesAfter     string                 `json:"next_sites_after,omitempty"`
+	NextUnmovableAfter string                 `json:"next_unmovable_after,omitempty"`
+	NextTrustingAfter  string                 `json:"next_trusting_after,omitempty"`
 }
 
 type fleetReissuancePreparation struct {
@@ -65,6 +97,17 @@ type fleetReissuancePreparation struct {
 	AffectedIdentityIDs    []string
 	GraphImpact            json.RawMessage
 	Reason                 string
+	Compromised            *fleetCAReference
+	AuthoritiesBelow       []fleetCAReference
+	Sites                  []fleetCompromiseSite
+	Unmovable              []fleetUnmovableCertificate
+	TrustingHosts          []string
+	Cohorts                []migrationStartWave
+	Counts                 *fleetCompromiseCounts
+	SitesLeft              int
+	NextSitesAfter         string
+	NextUnmovableAfter     string
+	NextTrustingAfter      string
 }
 
 type fleetReissuanceRunResponse struct {
@@ -127,6 +170,16 @@ type fleetReissuanceRunResponse struct {
 	UpdatedAt             time.Time                   `json:"updated_at"`
 	ReplacementIdentities []identityResponse          `json:"replacement_identities,omitempty"`
 	ConnectorDeliveries   []connectorDeliveryResponse `json:"connector_deliveries,omitempty"`
+	// For an own CA: each service of the run, and what a person can do next.
+	Sites                []fleetRunSite `json:"sites,omitempty"`
+	AwaitingConfirmation string         `json:"awaiting_confirmation,omitempty"`
+	CanRevokeReplaced    bool           `json:"can_revoke_replaced,omitempty"`
+	RevocationStarted    bool           `json:"revocation_started,omitempty"`
+	// Anchors are the trust files of the compromised CA on the hosts. It is part of the
+	// estate, which a read can leave out.
+	Anchors []fleetAnchorFile `json:"anchors,omitempty"`
+
+	skipEstate bool
 }
 
 // fleetRevocationPublicationResponse explains the revocation publication gate.
@@ -236,6 +289,13 @@ func (a *API) previewFleetReissuance(w http.ResponseWriter, r *http.Request) {
 		ExactTrustHosts: plan.ExactTrustHosts, CandidateTrustStoreIDs: plan.CandidateTrustStoreIDs,
 		CandidateTrustHosts: plan.CandidateTrustHosts, AffectedIdentityIDs: plan.AffectedIdentityIDs,
 		OutsideCalls: []string{}, SignerCalls: 0, DurableWrites: []string{},
+		Compromised: plan.Compromised, AuthoritiesBelow: plan.AuthoritiesBelow, Sites: plan.Sites,
+		Unmovable: plan.Unmovable, TrustingHosts: plan.TrustingHosts, Cohorts: plan.Cohorts,
+		Counts: plan.Counts, SitesLeft: plan.SitesLeft, NextSitesAfter: plan.NextSitesAfter,
+		NextUnmovableAfter: plan.NextUnmovableAfter, NextTrustingAfter: plan.NextTrustingAfter,
+	}
+	if plan.Counts != nil {
+		response.SitesPerRun = maxFleetRunSites
 	}
 	if err != nil {
 		var apiErr *apiError
@@ -290,8 +350,8 @@ func (a *API) prepareFleetReissuance(ctx context.Context, tenantID, idempotencyK
 	var plan fleetReissuancePreparation
 	req.IssuerID = strings.TrimSpace(req.IssuerID)
 	req.ReplacementAuthorityID = strings.TrimSpace(req.ReplacementAuthorityID)
-	if req.IssuerID == "" || req.ReplacementAuthorityID == "" || len(req.Cohorts) == 0 {
-		return plan, errStatus(http.StatusBadRequest, "issuer_id, replacement_authority_id, and at least one cohort are required")
+	if req.IssuerID == "" || req.ReplacementAuthorityID == "" {
+		return plan, errStatus(http.StatusBadRequest, "issuer_id and replacement_authority_id are required")
 	}
 	if req.Mode != migration.IncidentModeLive && req.Mode != migration.IncidentModeGameDay {
 		return plan, errStatus(http.StatusBadRequest, "mode must be live or game_day")
@@ -307,6 +367,20 @@ func (a *API) prepareFleetReissuance(ctx context.Context, tenantID, idempotencyK
 	}
 	if req.Mode == migration.IncidentModeGameDay && !principal.Can(authz.IncidentsGameDay, authz.Scope{TenantID: tenantID}) {
 		return plan, errStatus(http.StatusForbidden, "forbidden: incident rehearsal requires "+string(authz.IncidentsGameDay))
+	}
+	plan.Reason = firstNonEmpty(strings.TrimSpace(req.Reason), "verified compromised issuer fleet reissuance")
+	ca, own, err := a.compromisedAuthority(ctx, tenantID, req.IssuerID)
+	if err != nil {
+		return plan, err
+	}
+	if own {
+		return plan, a.prepareAuthorityReissuance(ctx, tenantID, idempotencyKey, req, ca, &plan)
+	}
+	if len(req.Cohorts) == 0 {
+		return plan, errStatus(http.StatusBadRequest, "at least one cohort is required")
+	}
+	if waitsForConfirmation(req.Cohorts) {
+		return plan, errStatus(http.StatusBadRequest, "confirm holds a group of an own CA's run only")
 	}
 	compromisedIssuer, err := a.store.GetIssuer(ctx, tenantID, req.IssuerID)
 	if err != nil {
@@ -333,10 +407,6 @@ func (a *API) prepareFleetReissuance(ctx context.Context, tenantID, idempotencyK
 	plan.CandidateTrustStoreIDs, plan.CandidateTrustHosts = graphNodeIDs(candidateStores), graphNodeNames(candidateHosts)
 	if len(exactStores) == 0 || len(exactHosts) == 0 {
 		return plan, errStatus(http.StatusConflict, "incident execution requires at least one exact certificate/SPKI trust-store relationship and host")
-	}
-	plan.Reason = strings.TrimSpace(req.Reason)
-	if plan.Reason == "" {
-		plan.Reason = "verified compromised issuer fleet reissuance"
 	}
 	candidates, err := a.store.ListRevocableIdentitiesByIssuer(ctx, tenantID, req.IssuerID)
 	if err != nil {
@@ -530,6 +600,9 @@ func (a *API) getFleetReissuanceRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := toFleetReissuanceRunResponse(run)
+	// A page that follows the run asks for the run alone: reading what the CA signed
+	// verifies every certificate and is for when something changed.
+	resp.skipEstate = r.URL.Query().Get("estate") == "false"
 	// C0332: hydration re-enumerates the issuer's estate. One tenant holds at
 	// most two such reads at once, and each has a deadline.
 	release, ok := a.fleetHydration.acquire(tenantID)
@@ -557,6 +630,40 @@ func (a *API) resumeFleetReissuance(w http.ResponseWriter, r *http.Request) {
 	a.mutate(w, r, idempotencyKey, a.fleetReissuanceStateMutation(r, idempotencyKey, "running", "batch_resumed"))
 }
 
+const (
+	fleetStatusTakeBack = "take_back"
+	fleetStatusRevoke   = "revoke_replaced"
+
+	fleetStatusRemoveAnchors = "remove_anchors"
+)
+
+// removeFleetReissuanceAnchors has the hosts remove the trust files of the compromised CA
+// that trstctl wrote and that nothing there needs any more.
+//
+//trstctl:mutation
+func (a *API) removeFleetReissuanceAnchors(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, a.fleetReissuanceStateMutation(r, idempotencyKey, fleetStatusRemoveAnchors, "removing_anchors"))
+}
+
+// takeBackFleetReissuance puts chosen services of a run on the certificate they had before,
+// while the rest stays on the new one.
+//
+//trstctl:mutation
+func (a *API) takeBackFleetReissuance(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, a.fleetReissuanceStateMutation(r, idempotencyKey, fleetStatusTakeBack, "taking_back"))
+}
+
+// revokeReplacedFleetReissuance revokes the certificates that the run replaced. Nothing in
+// the run can go back after it.
+//
+//trstctl:mutation
+func (a *API) revokeReplacedFleetReissuance(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, a.fleetReissuanceStateMutation(r, idempotencyKey, fleetStatusRevoke, "revoking_replaced"))
+}
+
 //trstctl:mutation
 func (a *API) rollbackFleetReissuance(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -566,9 +673,12 @@ func (a *API) rollbackFleetReissuance(w http.ResponseWriter, r *http.Request) {
 func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, status, phase string) func(context.Context, string) (int, any, error) {
 	runID := r.PathValue("id")
 	return func(ctx context.Context, tenantID string) (int, any, error) {
-		var req fleetReissuanceActionRequest
+		var req fleetReissuanceRunAction
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if status != fleetStatusTakeBack && (len(req.IdentityIDs) > 0 || req.Group != "") {
+			return 0, nil, errStatus(http.StatusBadRequest, "only take-back names services or a group")
 		}
 		run, err := a.store.GetIncidentFleetReissuanceRun(ctx, tenantID, runID)
 		if err != nil {
@@ -576,11 +686,11 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 		}
 		// C0333: resuming mints successors on both lanes, so it needs
 		// certs:issue whether or not the run is migration-backed.
-		if status == "running" {
+		if status == "running" || status == fleetStatusTakeBack {
 			if err := requireMigrationIssuePermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
-			if err := requireFleetRunResumable(run); err != nil {
+			if err := requireFleetRunResumable(run); status == "running" && err != nil {
 				return 0, nil, err
 			}
 		}
@@ -596,6 +706,43 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 				operation = "resume"
 			case "rollback_recorded":
 				operation = "rollback"
+			case fleetStatusTakeBack:
+				operation = "take-back"
+			case fleetStatusRevoke:
+				operation = "revoke-replaced"
+			case fleetStatusRemoveAnchors:
+				operation = "remove-anchors"
+			}
+			var removals []migration.AnchorRemoval
+			if operation == "remove-anchors" {
+				held, err := a.store.GetMigrationRun(ctx, tenantID, run.MigrationRunID)
+				if err != nil {
+					return 0, nil, err
+				}
+				if err := a.requireAgentJobKind("trust.distribute", "removing a trust file from a host"); err != nil {
+					return 0, nil, err
+				}
+				if removals, err = a.removableAnchors(ctx, tenantID, held.Run); err != nil {
+					return 0, nil, err
+				}
+			}
+			var takeBack []string
+			var kept map[string]string
+			if operation == "rollback" || operation == "take-back" {
+				held, err := a.store.GetMigrationRun(ctx, tenantID, run.MigrationRunID)
+				if err != nil {
+					return 0, nil, err
+				}
+				if operation == "take-back" {
+					takeBack, err = a.takeBackRun(ctx, tenantID, held.Run, fleetTakeBackRequest{
+						IdentityIDs: req.IdentityIDs, Group: strings.TrimSpace(req.Group)})
+				} else if err = a.refuseGoingBackAfterCARevocation(ctx, tenantID, held.Run); err == nil &&
+					held.Run.Incident != nil && held.Run.Incident.RevocationOnCommand {
+					kept, err = a.membersTheHostCannotRestore(ctx, tenantID, held.Run)
+				}
+				if err != nil {
+					return 0, nil, err
+				}
 			}
 			updatedMigration, err := a.orch.UpdateMigrationRun(ctx, tenantID, run.MigrationRunID,
 				orchestrator.MigrationEventID(tenantID, run.MigrationRunID, "incident-"+operation+":"+idempotencyKey),
@@ -607,7 +754,13 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 					case "resume":
 						return migration.ResumeRun(current)
 					case "rollback":
-						return migration.StartRollback(current, time.Now().UTC())
+						return migration.StartRollback(migration.KeepSuccessors(current, kept), time.Now().UTC())
+					case "take-back":
+						return migration.StartTakeBack(current, takeBack)
+					case "revoke-replaced":
+						return migration.StartRevocation(current)
+					case "remove-anchors":
+						return migration.StartAnchorRemoval(current, removals)
 					default:
 						return current, nil, errors.New("unsupported incident migration operation")
 					}
@@ -635,6 +788,9 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 			resp := toFleetReissuanceRunResponse(updated)
 			a.hydrateFleetReissuanceResponse(ctx, tenantID, &resp)
 			return http.StatusOK, resp, nil
+		}
+		if status == fleetStatusTakeBack || status == fleetStatusRevoke || status == fleetStatusRemoveAnchors {
+			return 0, nil, errStatus(http.StatusConflict, "this run has no groups to take back and revokes each batch by itself")
 		}
 		run.Status = status
 		run.Phase = phase
@@ -700,6 +856,10 @@ func (a *API) exportFleetReissuanceEvidence(w http.ResponseWriter, r *http.Reque
 		a.writeError(w, err)
 		return
 	}
+	if err := a.exportLedRunEvidence(r.Context(), tenantID, &run); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	if run.MigrationRunID != "" && (run.EvidenceBundleFormat != "jws" || strings.TrimSpace(run.EvidenceBundle) == "") {
 		a.writeError(w, errStatus(http.StatusConflict, "incident evidence is sealed only after verified completion or completed rollback"))
 		return
@@ -709,6 +869,29 @@ func (a *API) exportFleetReissuanceEvidence(w http.ResponseWriter, r *http.Reque
 		EvidenceBundle: run.EvidenceBundle, RollbackRefs: run.RollbackRefs,
 		FailedTargets: run.FailedTargets, ExportedAt: run.UpdatedAt,
 	})
+}
+
+// exportLedRunEvidence signs the evidence of a finished run that a person leads: after its
+// replaced certificates were revoked, or after a full rollback.
+func (a *API) exportLedRunEvidence(ctx context.Context, tenantID string, incident *store.IncidentFleetReissuanceRun) error {
+	if incident.MigrationRunID == "" || a.audit == nil || incident.EvidenceBundle != "" {
+		return nil
+	}
+	held, err := a.store.GetMigrationRun(ctx, tenantID, incident.MigrationRunID)
+	if err != nil {
+		return err
+	}
+	run := held.Run
+	finished := run.Status == migration.RunRolledBack || (run.Status == migration.RunComplete && !replacedStillValid(run))
+	if !ledByPerson(run) || !finished {
+		return nil
+	}
+	bundle, err := a.audit.Export(ctx, audit.Query{TenantID: tenantID, Contains: run.ID})
+	if err != nil {
+		return err
+	}
+	incident.EvidenceBundleFormat, incident.EvidenceBundle = "jws", bundle
+	return nil
 }
 
 func graphNodeIDs(nodes []graph.Node) []string {
@@ -861,6 +1044,18 @@ func incidentVerdictGate(current string, verdict migration.Verdict) string {
 	return servedstatus.FleetGatePassed
 }
 
+// ledByPerson says that the run is the compromise response to an own CA.
+func ledByPerson(run migration.Run) bool {
+	return run.Incident != nil && run.Incident.RevocationOnCommand
+}
+
+// replacedStillValid says that every service moved and a person has not asked for the
+// replaced certificates to be revoked yet, so the run has no final evidence.
+func replacedStillValid(run migration.Run) bool {
+	return run.Status == migration.RunComplete && run.Incident != nil &&
+		run.Incident.RevocationOnCommand && !run.Incident.RevocationStarted
+}
+
 func applyMigrationRunToIncident(incident *store.IncidentFleetReissuanceRun, run migration.Run) {
 	if incident == nil {
 		return
@@ -882,6 +1077,9 @@ func applyMigrationRunToIncident(incident *store.IncidentFleetReissuanceRun, run
 	if run.Status == migration.RunComplete {
 		incident.Status = "executed"
 		incident.Phase = "fleet_reissued_verified_and_predecessors_revoked"
+		if replacedStillValid(run) {
+			incident.Status, incident.Phase = "moved", "waiting_to_revoke_replaced_certificates"
+		}
 	}
 	if run.Status == migration.RunRolledBack {
 		incident.Status = "rolled_back"
@@ -892,7 +1090,9 @@ func applyMigrationRunToIncident(incident *store.IncidentFleetReissuanceRun, run
 }
 
 func (a *API) sealTerminalIncidentEvidence(ctx context.Context, tenantID string, run migration.Run, incident *store.IncidentFleetReissuanceRun) error {
-	if run.Status != migration.RunComplete && run.Status != migration.RunRolledBack {
+	// A run that a person leads holds up to a hundred services, and its signed evidence is
+	// then larger than one event: the export builds it when it is asked for.
+	if (run.Status != migration.RunComplete && run.Status != migration.RunRolledBack) || ledByPerson(run) {
 		return nil
 	}
 	if incident == nil || a.audit == nil {
@@ -936,7 +1136,10 @@ func (a *API) hydrateFleetReissuanceResponse(ctx context.Context, tenantID strin
 	// so the verdict is reported rather than implied.
 	if a.store != nil {
 		asserted := operatorAssertedGates(resp.HealthGates)
-		enumeration := a.fleetEnumerationOracle(ctx, tenantID, resp.IssuerID, resp.AffectedIdentityIDs)
+		var enumeration fleetEnumerationOutcome
+		if !resp.skipEstate {
+			enumeration = a.fleetEnumerationOracle(ctx, tenantID, resp.IssuerID, resp.AffectedIdentityIDs)
+		}
 		resp.GraphEnumerationLiveIdentities = enumeration.Live
 		if len(enumeration.Missing) > 0 {
 			resp.GraphEnumerationMissingIdentityIDs = enumeration.Missing
@@ -949,6 +1152,7 @@ func (a *API) hydrateFleetReissuanceResponse(ctx context.Context, tenantID strin
 		}
 		resp.HealthGates = evaluateFleetComputedGate(resp.HealthGates, asserted, fleetRevocationPublicationGateName, fleetRevocationPublicationVerdict(publication))
 	}
+	a.hydrateFleetRunSites(ctx, tenantID, resp)
 	// H3 rows are projections of H2's signed gate receipts. The legacy D6 read
 	// hydration below derives synthetic batch labels from replacement identities;
 	// applying it here would overwrite the authoritative H2 cursor.
@@ -996,6 +1200,37 @@ func (a *API) hydrateFleetReissuanceResponse(ctx context.Context, tenantID strin
 			resp.CanaryState = "pending"
 			resp.CanaryDetail = "the canary batch has not been verified yet; the remaining " +
 				"batches wait rather than proceeding on an unverified first batch"
+		}
+	}
+}
+
+// hydrateFleetRunSites adds the services of a run that a person leads.
+func (a *API) hydrateFleetRunSites(ctx context.Context, tenantID string, resp *fleetReissuanceRunResponse) {
+	if a.store == nil || resp.MigrationRunID == "" {
+		return
+	}
+	held, err := a.store.GetMigrationRun(ctx, tenantID, resp.MigrationRunID)
+	if err != nil || held.Run.Incident == nil || !held.Run.Incident.RevocationOnCommand {
+		return
+	}
+	sites, err := a.fleetRunSites(ctx, tenantID, held.Run)
+	if err != nil {
+		return // The run is still readable; the list appears on the next read.
+	}
+	// The run itself says where it stands. Its mirror in the incident record can lag behind
+	// two receipts that arrive together.
+	mirror := store.IncidentFleetReissuanceRun{}
+	applyMigrationRunToIncident(&mirror, held.Run)
+	resp.Status, resp.Phase, resp.HaltedReason = mirror.Status, mirror.Phase, mirror.HaltedReason
+	resp.Sites, resp.AwaitingConfirmation = sites, held.Run.AwaitingConfirmation
+	resp.RevocationStarted = held.Run.Incident.RevocationStarted
+	resp.CanRevokeReplaced = replacedStillValid(held.Run)
+	if resp.skipEstate {
+		return
+	}
+	if ca, own, err := a.compromisedAuthority(ctx, tenantID, held.Run.Incident.CompromisedIssuerID); err == nil && own {
+		if anchors, err := a.fleetAnchors(ctx, tenantID, ca); err == nil {
+			resp.Anchors = anchors
 		}
 	}
 }

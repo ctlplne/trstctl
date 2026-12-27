@@ -293,14 +293,18 @@ const (
 	// EventDiscoveryFindingProviderAction records one step of an action taken at
 	// the provider on what a finding names: revoking an OAuth grant or blocking
 	// its application (A170, A171).
-	EventDiscoveryFindingProviderAction    = "discovery.finding.provider_action"
-	EventDiscoveryRunCompleted             = "discovery.run.completed"
-	EventADCSInventoryObserved             = "adcs.template.inventory.observed"
-	EventADCSTemplateDriftObserved         = "adcs.template.drift"
-	EventADCSTemplateDriftWorsened         = "adcs.template.drift.worsened"
-	EventRevocationProbeQueued             = "revocation.probe.queued"
-	EventRevocationHealthObserved          = "revocation.health.observed"
-	EventMigrationRunRecorded              = "migration.run.recorded"
+	EventDiscoveryFindingProviderAction = "discovery.finding.provider_action"
+	EventDiscoveryRunCompleted          = "discovery.run.completed"
+	EventADCSInventoryObserved          = "adcs.template.inventory.observed"
+	EventADCSTemplateDriftObserved      = "adcs.template.drift"
+	EventADCSTemplateDriftWorsened      = "adcs.template.drift.worsened"
+	EventRevocationProbeQueued          = "revocation.probe.queued"
+	EventRevocationHealthObserved       = "revocation.health.observed"
+	EventMigrationRunRecorded           = "migration.run.recorded"
+	// The start and the steps of a run that a person leads (migration.Led). Names of their
+	// own, which a release without these runs skips instead of driving them.
+	EventMigrationLedRunStarted            = "migration.led_run.started"
+	EventMigrationLedRunAdvanced           = "migration.led_run.advanced"
 	EventACMEDNS01ProviderConfigUpserted   = "acme.dns01.provider_config.upserted"
 	EventACMEDNS01ProviderConfigDeleted    = "acme.dns01.provider_config.deleted"
 	EventACMEDNS01Preflighted              = "acme.dns01.preflighted"
@@ -6807,6 +6811,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventRevocationProbeQueued:                    {1: true, RevocationDirectoryTLSQueuedSchemaVersion: true},
 	EventRevocationHealthObserved:                 {1: true},
 	EventMigrationRunRecorded:                     {1: true},
+	EventMigrationLedRunStarted:                   {1: true},
+	EventMigrationLedRunAdvanced:                  {1: true},
 	EventACMEDNS01ProviderConfigUpserted:          {1: true},
 	EventACMEDNS01ProviderConfigDeleted:           {1: true},
 	EventACMEDNS01Preflighted:                     {1: true},
@@ -9465,7 +9471,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			})
 		}
 		return p.store.ApplyRevocationEndpointHealthObservedTx(ctx, tx, rows)
-	case EventMigrationRunRecorded:
+	case EventMigrationRunRecorded, EventMigrationLedRunStarted, EventMigrationLedRunAdvanced:
 		var pl MigrationRunRecorded
 		if err := decode(e, &pl); err != nil {
 			return err

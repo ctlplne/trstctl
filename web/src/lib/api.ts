@@ -403,6 +403,7 @@ import type {
   FleetReissuanceRequest,
   FleetReissuanceRun,
   FleetReissuanceRunList,
+  FleetReissuanceTakeBackRequest,
   GraphImpact,
   GraphTrustStores,
   MigrationAssessment,
@@ -1703,6 +1704,7 @@ export type {
   FleetReissuanceRequest,
   FleetReissuanceRun,
   FleetReissuanceRunList,
+  FleetReissuanceTakeBackRequest,
   GraphImpact,
   GraphTrustStores,
   MigrationAssessment,
@@ -2980,6 +2982,10 @@ export interface Api {
   pauseFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
   resumeFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
   rollbackFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
+  takeBackFleetReissuance(id: string, input: FleetReissuanceTakeBackRequest): Promise<FleetReissuanceRun>;
+  revokeReplacedFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
+  removeFleetReissuanceAnchors(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
+  followFleetReissuanceRun(id: string): Promise<FleetReissuanceRun>;
   exportFleetReissuanceEvidence(id: string): Promise<FleetReissuanceEvidence>;
   previewBreakglassIssue(input: BreakglassIssueIntentRequest): Promise<BreakglassIssuePlanPreview>;
   startBreakglassIssueCeremony(input: BreakglassIssueIntentRequest): Promise<BreakglassCeremony>;
@@ -4270,6 +4276,13 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   resumeFleetReissuance: (id, input) => mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/resume`, input),
   rollbackFleetReissuance: (id, input) =>
     mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/rollback`, input),
+  takeBackFleetReissuance: (id, input) =>
+    mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/take-back`, input),
+  revokeReplacedFleetReissuance: (id, input) =>
+    mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/revoke-replaced`, input),
+  removeFleetReissuanceAnchors: (id, input) =>
+    mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/remove-anchors`, input),
+  followFleetReissuanceRun: (id) => req<FleetReissuanceRun>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}?estate=false`),
   exportFleetReissuanceEvidence: (id) => req<FleetReissuanceEvidence>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/evidence`),
   previewBreakglassIssue: (input) => postRead<BreakglassIssuePlanPreview>("/api/v1/breakglass/issue-ceremonies/preview", input),
   startBreakglassIssueCeremony: (input) => mutate<BreakglassCeremony>("POST", "/api/v1/breakglass/issue-ceremonies", input),

@@ -176,7 +176,11 @@ func (a *API) migrationRollbackPreviewFor(ctx context.Context, tenantID string, 
 		return nil, nil
 	}
 	out := &migrationRollbackPreview{Services: []migrationRollbackService{}}
-	after, _, err := migration.StartRollback(run, time.Now().UTC())
+	gone, err := a.membersTheHostCannotRestore(ctx, tenantID, run)
+	if err != nil {
+		return nil, err
+	}
+	after, _, err := migration.StartRollback(migration.KeepSuccessors(run, gone), time.Now().UTC())
 	if err != nil {
 		out.Refused, after = strings.TrimPrefix(err.Error(), "migration: "), run
 	}

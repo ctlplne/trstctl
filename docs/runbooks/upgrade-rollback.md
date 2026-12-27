@@ -192,6 +192,15 @@ Scripts that sent no role to `/api/v1/secrets/pki` get the default rule
   administrator switches this off or changes the limit with
   `trstctl-cli access my-keys set-rule`.
 
+## A compromise run of your own CA across releases
+
+A run that replaces one of your own CAs is recorded and queued in a way that 0.7.5 does not
+read. A 0.7.5 replica beside a newer one does not take any of its steps: it shows the run's
+incident record and can do nothing with it. A host that reports a step to it is refused and
+reports again. If you go back to 0.7.5 during such a run, the run stands still where it was,
+its queued work waits, and it goes on after you upgrade again. Finish or roll back a run
+before you go back.
+
 ## GitHub OIDC trust pins
 
 Before accepting the first trust update with immutable GitHub IDs, pause

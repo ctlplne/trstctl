@@ -33842,6 +33842,29 @@
             },
             "type": "array"
           },
+          "authorities_below": {
+            "items": {
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "blockers": {
             "items": {
               "type": "string"
@@ -33862,6 +33885,63 @@
           },
           "capability": {
             "type": "string"
+          },
+          "cohorts": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationRunStartWave"
+            },
+            "type": "array"
+          },
+          "compromised_ca": {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "status"
+            ],
+            "type": "object"
+          },
+          "counts": {
+            "properties": {
+              "certificates": {
+                "type": "integer"
+              },
+              "hosts": {
+                "type": "integer"
+              },
+              "movable_sites": {
+                "type": "integer"
+              },
+              "sites": {
+                "type": "integer"
+              },
+              "trusting_hosts": {
+                "type": "integer"
+              },
+              "unmovable_certificates": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "certificates",
+              "sites",
+              "movable_sites",
+              "hosts",
+              "trusting_hosts",
+              "unmovable_certificates"
+            ],
+            "type": "object"
           },
           "durable_writes": {
             "items": {
@@ -33884,6 +33964,15 @@
             },
             "type": "array"
           },
+          "next_sites_after": {
+            "type": "string"
+          },
+          "next_trusting_after": {
+            "type": "string"
+          },
+          "next_unmovable_after": {
+            "type": "string"
+          },
           "outside_calls": {
             "items": {
               "type": "string"
@@ -33895,6 +33984,108 @@
           },
           "signer_calls": {
             "type": "integer"
+          },
+          "sites": {
+            "items": {
+              "properties": {
+                "agent_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "ca_name": {
+                  "type": "string"
+                },
+                "host_name": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "movable": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "owner_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "owner_name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "identity_id",
+                "name",
+                "service",
+                "serial",
+                "ca_name",
+                "movable"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "sites_left_for_later_runs": {
+            "type": "integer"
+          },
+          "sites_per_run": {
+            "description": "how many services one run carries",
+            "type": "integer"
+          },
+          "trusting_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unmovable_certificates": {
+            "items": {
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "ca_name": {
+                  "type": "string"
+                },
+                "certificate_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "where": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "certificate_id",
+                "names",
+                "serial",
+                "ca_name",
+                "action"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -33919,6 +34110,26 @@
             },
             "type": "array"
           },
+          "confirm_groups": {
+            "description": "for an own CA without cohorts: hold every proposed group after the first until a person resumes the run",
+            "type": "boolean"
+          },
+          "first_identity_ids": {
+            "description": "for an own CA without cohorts: the services of the first group; one service when left out",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "group_by": {
+            "description": "for an own CA without cohorts: propose one group for each host or owner",
+            "enum": [
+              "host",
+              "owner"
+            ],
+            "type": "string"
+          },
           "issuer_id": {
             "format": "uuid",
             "type": "string"
@@ -33939,13 +34150,28 @@
           },
           "rollback_ref": {
             "type": "string"
+          },
+          "sites_after": {
+            "description": "for a preview: list sites after this one, as next_sites_after answered",
+            "type": "string"
+          },
+          "trust_anchor_path": {
+            "description": "for an own CA: where a host that does not trust the new root yet writes it",
+            "type": "string"
+          },
+          "trusting_after": {
+            "description": "for a preview: list hosts that trust the CA after this one",
+            "type": "string"
+          },
+          "unmovable_after": {
+            "description": "for a preview: list certificates that cannot move after this one",
+            "type": "string"
           }
         },
         "required": [
           "issuer_id",
           "replacement_authority_id",
-          "mode",
-          "cohorts"
+          "mode"
         ],
         "type": "object"
       },
@@ -33958,6 +34184,53 @@
             },
             "type": "array"
           },
+          "anchors": {
+            "items": {
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "command": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "host_name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "can_remove",
+                    "blocked",
+                    "removing",
+                    "removed",
+                    "failed",
+                    "by_hand"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agent_id",
+                "host_name",
+                "path",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "awaiting_confirmation": {
+            "type": "string"
+          },
           "batch_count": {
             "type": "integer"
           },
@@ -33969,6 +34242,9 @@
               "$ref": "#/components/schemas/FleetReissuanceBatch"
             },
             "type": "array"
+          },
+          "can_revoke_replaced": {
+            "type": "boolean"
           },
           "candidate_trust_hosts": {
             "items": {
@@ -34126,6 +34402,9 @@
             },
             "type": "object"
           },
+          "revocation_started": {
+            "type": "boolean"
+          },
           "revoked_identity_ids": {
             "items": {
               "format": "uuid",
@@ -34136,6 +34415,12 @@
           "rollback_refs": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/FleetReissuanceSite"
             },
             "type": "array"
           },
@@ -34195,6 +34480,86 @@
         "required": [
           "items"
         ],
+        "type": "object"
+      },
+      "FleetReissuanceSite": {
+        "properties": {
+          "can_take_back": {
+            "type": "boolean"
+          },
+          "cannot_take_back": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "moved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "moving",
+              "moved",
+              "failed",
+              "going_back",
+              "taken_back",
+              "rolled_back",
+              "replaced_revoked"
+            ],
+            "type": "string"
+          },
+          "taken_back_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity_id",
+          "name",
+          "service",
+          "group",
+          "state",
+          "can_take_back"
+        ],
+        "type": "object"
+      },
+      "FleetReissuanceTakeBackRequest": {
+        "properties": {
+          "group": {
+            "description": "take back every moved service of this group",
+            "type": "string"
+          },
+          "identity_ids": {
+            "description": "the services to take back; or name a group",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rollback_ref": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "GraphAccessGrant": {
@@ -38560,6 +38925,10 @@
           "movable": {
             "type": "integer"
           },
+          "selected": {
+            "description": "How many of the total sites the request names; all of them when it names none.",
+            "type": "integer"
+          },
           "total": {
             "type": "integer"
           },
@@ -38574,7 +38943,8 @@
           "items",
           "movable",
           "blocked",
-          "total"
+          "total",
+          "selected"
         ],
         "type": "object"
       },
@@ -38608,6 +38978,7 @@
             "type": "string"
           },
           "sites": {
+            "description": "Name sites to move only those. Without it every site moves.",
             "items": {
               "properties": {
                 "cert_path": {
@@ -44289,6 +44660,9 @@
           "approval": {
             "$ref": "#/components/schemas/MigrationApprovalUse"
           },
+          "awaiting_confirmation": {
+            "type": "string"
+          },
           "end_reason": {
             "description": "Why a person ended a halted run.",
             "type": "string"
@@ -44392,6 +44766,13 @@
               "ended"
             ],
             "type": "string"
+          },
+          "take_back": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
           },
           "waiting": {
             "description": "The steps of a running or rolling-back run that have not reported.",
@@ -44516,6 +44897,9 @@
           "binding": {
             "$ref": "#/components/schemas/MigrationMemberBinding"
           },
+          "generation": {
+            "type": "integer"
+          },
           "identity_id": {
             "format": "uuid",
             "type": "string"
@@ -44535,6 +44919,10 @@
           "revocation_verdict": {
             "type": "string"
           },
+          "revoked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "rollback_successor_verdict": {
             "type": "string"
           },
@@ -44542,6 +44930,13 @@
             "type": "string"
           },
           "successor_verdict": {
+            "type": "string"
+          },
+          "taken_back": {
+            "type": "boolean"
+          },
+          "taken_back_at": {
+            "format": "date-time",
             "type": "string"
           },
           "traffic_verdict": {
@@ -44671,6 +45066,10 @@
       },
       "MigrationRunStartWave": {
         "properties": {
+          "confirm": {
+            "description": "hold the run before this wave until a person resumes it",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -44693,6 +45092,9 @@
       },
       "MigrationRunWave": {
         "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
           "halt_reason": {
             "type": "string"
           },
@@ -109307,6 +109709,14 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "false leaves out what the compromised CA signed and trusts, which costs more to read",
+            "in": "query",
+            "name": "estate",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -109488,6 +109898,89 @@
         "x-trstctl-permission": "incidents:write"
       }
     },
+    "/api/v1/incidents/fleet-reissuance-runs/{id}/remove-anchors": {
+      "post": {
+        "operationId": "removeFleetReissuanceAnchors",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetReissuanceActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetReissuanceRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Remove the trust files of the compromised CA that trstctl wrote and that no host needs",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "incidents:write"
+      }
+    },
     "/api/v1/incidents/fleet-reissuance-runs/{id}/resume": {
       "post": {
         "operationId": "resumeFleetReissuance",
@@ -109571,6 +110064,89 @@
         "x-trstctl-permission": "incidents:write"
       }
     },
+    "/api/v1/incidents/fleet-reissuance-runs/{id}/revoke-replaced": {
+      "post": {
+        "operationId": "revokeReplacedFleetReissuance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetReissuanceActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetReissuanceRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke the certificates that a run replaced, after which nothing goes back",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:revoke",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "incidents:write"
+      }
+    },
     "/api/v1/incidents/fleet-reissuance-runs/{id}/rollback": {
       "post": {
         "operationId": "rollbackFleetReissuance",
@@ -109645,6 +110221,89 @@
           }
         ],
         "summary": "Roll back the current unrevoked incident cohort",
+        "x-trstctl-permission": "incidents:write"
+      }
+    },
+    "/api/v1/incidents/fleet-reissuance-runs/{id}/take-back": {
+      "post": {
+        "operationId": "takeBackFleetReissuance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetReissuanceTakeBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetReissuanceRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Put chosen services of a run back on their previous certificate",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "incidents:write"
       }
     },

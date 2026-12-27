@@ -57,6 +57,7 @@ const ApiExplorer = lazyPage(() => import("@/pages/ApiExplorer"), "ApiExplorer")
 const Discovery = lazyPage(() => import("@/pages/Discovery"), "Discovery");
 const Posture = lazyPage(() => import("@/pages/Posture"), "Posture");
 const CAHierarchy = lazyPage(() => import("@/pages/CAHierarchy"), "CAHierarchy");
+const CACompromise = lazyPage(() => import("@/pages/CACompromise"), "CACompromise");
 const MoveCertificates = lazyPage(() => import("@/pages/MoveCertificates"), "MoveCertificates");
 // L3: the provider console is a SEPARATE plane — its operator is authenticated
 // by the provider IdP (L1), not a tenant session — so it mounts outside the
@@ -159,6 +160,7 @@ export function AppRoutes() {
           <Route path="request" element={<RequestCredential />} />
           <Route path="ca-hierarchy" element={<CAHierarchy />} />
           <Route path="move-certificates" element={<MoveCertificates />} />
+          <Route path="ca-compromise" element={<CACompromise />} />
           <Route path="workloads" element={<Workloads />} />
           <Route path="protocols" element={<Protocols />} />
           <Route path="ssh" element={<SSHTrust />} />

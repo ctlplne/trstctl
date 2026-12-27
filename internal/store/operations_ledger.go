@@ -159,7 +159,7 @@ func (s *Store) operationLedgerRows(ctx context.Context, tenantID string, after 
 			                         WHERE r.tenant_id = o.tenant_id AND r.job_id = o.id AND r.state = 'rejected'
 			                         ORDER BY r.attempt DESC, r.observed_at DESC LIMIT 1) rj ON true
 			    WHERE o.tenant_id = $1 AND $5 IN ('', 'agent_job') AND (nullif($6, '') IS NULL OR o.id::text = $6)
-			      AND (o.required_agent_role IN ('host', 'network') OR o.claimed_by_agent_id IS NOT NULL)
+			      AND (o.required_agent_role IN ('host', 'host_led', 'network') OR o.claimed_by_agent_id IS NOT NULL)
 			      AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts d WHERE d.tenant_id = o.tenant_id AND d.outbox_id = o.id)
 			      AND ($2::timestamptz IS NULL OR (coalesce(o.agent_recalled_at, o.claim_completed_at, o.delivered_at, o.created_at),
 			           'agent_job:' || o.id::text) < ($2, $3))

@@ -118,6 +118,10 @@ type IncidentPlan struct {
 	ExactTrustStoreIDs     []string     `json:"exact_trust_store_ids"`
 	ExactTrustHosts        []string     `json:"exact_trust_hosts"`
 	AffectedIdentityIDs    []string     `json:"affected_identity_ids"`
+	// RevocationOnCommand holds every predecessor revocation until a person asks for it
+	// (StartRevocation). Until then a site, a group or the whole run can still go back.
+	RevocationOnCommand bool `json:"revocation_on_command,omitempty"`
+	RevocationStarted   bool `json:"revocation_started,omitempty"`
 }
 
 // Action names one exact member effect. It contains no credential material.
@@ -295,6 +299,13 @@ type RunMember struct {
 	// KeptTrust says that a rollback left this member's trust file, because it
 	// or another service on the host stays on the new certificate.
 	KeptTrust bool `json:"kept_trust,omitempty"`
+	// TakenBack says that a person put this service back on its previous certificate and it
+	// has not moved again since. Generation counts how often it was moved again, so that the
+	// new work is not mistaken for the finished one.
+	TakenBack   bool       `json:"taken_back,omitempty"`
+	TakenBackAt *time.Time `json:"taken_back_at,omitempty"`
+	Generation  int        `json:"generation,omitempty"`
+	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
 }
 
 type RunWave struct {
@@ -304,6 +315,8 @@ type RunWave struct {
 	Phase      Phase       `json:"phase"`
 	Started    bool        `json:"started"`
 	HaltReason string      `json:"halt_reason,omitempty"`
+	// Confirm holds the run before this cohort until a person resumes it.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 // Run is the event-projected executable aggregate. RollbackWaveID and
@@ -320,6 +333,12 @@ type Run struct {
 	RollbackStage   ObservationStage `json:"rollback_stage,omitempty"`
 	RollbackAttempt int              `json:"rollback_attempt,omitempty"`
 	PauseReason     string           `json:"pause_reason,omitempty"`
+	// TakeBack names the members that the running rollback puts back; empty means all of them.
+	TakeBack []string `json:"take_back,omitempty"`
+	// AwaitingConfirmation is the cohort that the paused run holds for a person.
+	AwaitingConfirmation string `json:"awaiting_confirmation,omitempty"`
+	// AnchorRemovals are the trust files of the compromised CA that a person had removed.
+	AnchorRemovals []AnchorRemoval `json:"anchor_removals,omitempty"`
 	// EndReason is why a person ended a halted run.
 	EndReason string `json:"end_reason,omitempty"`
 	// RequireObservedTraffic holds each wave's live gate until an observer
@@ -373,6 +392,7 @@ func StartRun(in Run) (Run, []Action, error) {
 	out.RollbackWaveID = ""
 	out.RollbackStage = ""
 	out.RollbackAttempt = 0
+	out.TakeBack, out.AwaitingConfirmation = nil, ""
 	for i := range out.Waves {
 		out.Waves[i].Phase = PhasePlanned
 		out.Waves[i].Started = false
@@ -409,9 +429,11 @@ func openRollbackTrust(out *Run, waveIndex int) []Action {
 	out.RollbackStage = StageRollbackTrust
 	wave := &out.Waves[waveIndex]
 	kept := keptTrust(*out)
+	earlier := earlierTrust(*out, waveIndex)
 	for i := range wave.Members {
 		b := wave.Members[i].Binding
-		keep := b.HasTrustStage() && kept[trustTarget{b.RequiredAgentID, b.TrustAnchorPath}]
+		target := trustTarget{b.RequiredAgentID, b.TrustAnchorPath}
+		keep := b.HasTrustStage() && (kept[target] || earlier[target])
 		if (!b.HasTrustStage() || wave.Members[i].TrustUnchanged || keep) && wave.Members[i].RollbackTrustVerdict == "" {
 			wave.Members[i].KeptTrust = keep
 			wave.Members[i].RollbackTrustVerdict = VerdictNotApplicable
@@ -432,6 +454,9 @@ func openRollbackSuccessor(out *Run, waveIndex int) []Action {
 		if wave.Members[i].KeptSuccessor != "" && wave.Members[i].RollbackSuccessorVerdict == "" {
 			wave.Members[i].RollbackSuccessorVerdict = VerdictNotApplicable
 		}
+	}
+	if len(out.TakeBack) > 0 {
+		return rollbackActions(*out, *wave)
 	}
 	if allVerified(*wave, StageRollbackSuccessor) {
 		return openRollbackTrust(out, waveIndex)
@@ -554,6 +579,10 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 	if obs.Stage == StageTrust {
 		member.TrustUnchanged = obs.HostUnchanged
 	}
+	if obs.Stage == StageRevocation && !obs.At.IsZero() && Led(out) {
+		at := obs.At.UTC()
+		member.RevokedAt = &at
+	}
 	if obs.Stage == StageSuccessor && obs.Verdict == VerdictVerified {
 		fingerprint := strings.TrimSpace(obs.SuccessorFingerprint)
 		if member.Binding.SuccessorFingerprint != "" && fingerprint != "" &&
@@ -596,6 +625,13 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 	if gate == StageObservedTraffic {
 		gate = StageSuccessor // wire evidence completes the same live gate
 	}
+	if len(out.TakeBack) > 0 && obs.Stage == StageRollbackSuccessor {
+		if len(rollbackActions(out, *wave)) > 0 {
+			return out, nil, nil
+		}
+		actions := finishTakeBackWave(&out, waveIndex, obs.At)
+		return out, actions, nil
+	}
 	if !allVerified(*wave, obs.Stage) || (gate == StageSuccessor && !liveGatePassed(out, *wave)) {
 		return out, nil, nil
 	}
@@ -611,25 +647,17 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 		wave.Phase = PhaseVerifyingLive
 		return out, actionsFor(*wave, ActionIssueSuccessor), nil
 	case StageSuccessor:
-		if revokesPredecessors(out) {
+		if revokesPerWave(out) {
 			wave.Phase = PhaseRevokingPredecessor
 			return out, actionsFor(*wave, ActionRevokePredecessor), nil
 		}
 		wave.Phase = PhaseComplete
-		if next := nextPlannedWave(out, waveIndex); next >= 0 {
-			actions := openWave(&out, next)
-			return out, actions, nil
-		}
-		out.Status = RunComplete
-		return out, nil, nil
+		actions := advance(&out)
+		return out, actions, nil
 	case StageRevocation:
 		wave.Phase = PhaseComplete
-		if next := nextPlannedWave(out, waveIndex); next >= 0 {
-			actions := openWave(&out, next)
-			return out, actions, nil
-		}
-		out.Status = RunComplete
-		return out, nil, nil
+		actions := advance(&out)
+		return out, actions, nil
 	case StageRollbackSuccessor:
 		actions := openRollbackTrust(&out, waveIndex)
 		return out, actions, nil
@@ -733,6 +761,7 @@ func ResumeRun(in Run) (Run, []Action, error) {
 	out := cloneRun(in)
 	out.Status = RunRunning
 	out.PauseReason = ""
+	out.AwaitingConfirmation = ""
 	if pausesOnFailure(out) {
 		if retry := retryFailedMembers(&out); len(retry) > 0 {
 			return out, retry, nil
@@ -745,18 +774,27 @@ func ResumeRun(in Run) (Run, []Action, error) {
 			wave.Phase = PhaseVerifyingLive
 			return out, actionsFor(*wave, ActionIssueSuccessor), nil
 		case wave.Phase == PhaseVerifyingLive && liveGatePassed(out, *wave):
-			if revokesPredecessors(out) {
+			if revokesPerWave(out) {
 				wave.Phase = PhaseRevokingPredecessor
 				return out, actionsFor(*wave, ActionRevokePredecessor), nil
 			}
 			wave.Phase = PhaseComplete
-			if next := nextPlannedWave(out, waveIndex); next >= 0 {
-				actions := openWave(&out, next)
-				return out, actions, nil
-			}
-			out.Status = RunComplete
-			return out, nil, nil
+			actions := advance(&out)
+			return out, actions, nil
 		}
+		if waveInProgress(*wave) {
+			return out, ReconcileActions(out), nil
+		}
+	}
+	// Nothing is under way: this resume is the person's word to go on with the next cohort,
+	// or, when every cohort has moved, to move again what was taken back.
+	if next := nextPlannedWave(out, -1); next >= 0 {
+		actions := openWave(&out, next)
+		return out, actions, nil
+	}
+	if next := firstTakenBackWave(out); next >= 0 {
+		actions := reopenTakenBack(&out, next)
+		return out, actions, nil
 	}
 	return out, ReconcileActions(out), nil
 }
@@ -764,7 +802,10 @@ func ResumeRun(in Run) (Run, []Action, error) {
 // ReconcileActions reconstructs only unfinished work for the aggregate's
 // current durable cursor. Outbox idempotency makes republishing safe.
 func ReconcileActions(run Run) []Action {
-	if run.Status == RunPaused || run.Status == RunHalted || run.Status == RunComplete || run.Status == RunRolledBack || run.Status == RunEnded {
+	if run.Status == RunComplete {
+		return pendingAnchorRemovals(run)
+	}
+	if run.Status == RunPaused || run.Status == RunHalted || run.Status == RunRolledBack || run.Status == RunEnded {
 		return nil
 	}
 	if run.Status == RunRollingBack {
@@ -775,6 +816,9 @@ func ReconcileActions(run Run) []Action {
 			kind := ActionRollbackSuccessor
 			if run.RollbackStage == StageRollbackTrust {
 				kind = ActionRemoveTrust
+			}
+			if len(run.TakeBack) > 0 {
+				return rollbackActions(run, wave)
 			}
 			return missingActions(wave, run.RollbackStage, kind)
 		}
@@ -802,7 +846,7 @@ func StartRollback(in Run, at time.Time) (Run, []Action, error) {
 	out := cloneRun(in)
 	if revokesPredecessors(out) {
 		guard := out.Waves
-		if pausesOnFailure(out) {
+		if in.Incident == nil && in.RevokePredecessors {
 			// A planned switch rolls back only its newest started cohort;
 			// cohorts that finished have revoked predecessors and stay switched.
 			guard = nil
@@ -819,10 +863,11 @@ func StartRollback(in Run, at time.Time) (Run, []Action, error) {
 	if out.Status == RunHalted && out.RollbackWaveID != "" {
 		return retryRollback(out)
 	}
+	out.TakeBack, out.AwaitingConfirmation = nil, ""
 	rolling, actions, err := beginRollback(out, out.HaltReason, at)
 	if err == nil && noneGoesBack(out, rolling) {
-		return in, nil, errors.New("migration: no service in this run can go back, because every previous certificate has ended; " +
-			"issue a new certificate from the old CA for each service that must leave the new one")
+		return in, nil, errors.New("migration: no service in this run can go back" + keptReasons(rolling) +
+			"; issue a new certificate from the old CA for each service that must leave the new one")
 	}
 	return rolling, actions, err
 }
@@ -928,6 +973,9 @@ func validateIncidentPlan(run Run, members map[string]bool) error {
 	p := run.Incident
 	if p.Mode != IncidentModeLive && p.Mode != IncidentModeGameDay {
 		return fmt.Errorf("migration: incident mode %q is unsupported", p.Mode)
+	}
+	if p.RevocationStarted && !p.RevocationOnCommand {
+		return errors.New("migration: revocation on command was not planned for this run")
 	}
 	if strings.TrimSpace(p.CompromisedIssuerID) == "" || strings.TrimSpace(p.ReplacementAuthorityID) == "" ||
 		len(p.ExactTrustStoreIDs) == 0 || len(p.ExactTrustHosts) == 0 {
@@ -1069,6 +1117,11 @@ func SharedBindings(run Run) []SharedBinding {
 			if !b.HasTrustStage() {
 				continue
 			}
+			// A run that revokes on command takes a site back without touching its trust
+			// file, and a full rollback keeps a file until its first cohort goes back.
+			if run.Incident != nil && run.Incident.RevocationOnCommand {
+				continue
+			}
 			trust := trustTarget{agentID: b.RequiredAgentID, path: b.TrustAnchorPath}
 			if prior, found := trustWaves[trust]; found && prior != wave.ID {
 				out = append(out, SharedBinding{member.IdentityID, fmt.Sprintf("agent trust path %s cannot be shared across waves: "+
@@ -1196,6 +1249,8 @@ func actionKey(action Action) string {
 
 func cloneRun(in Run) Run {
 	out := in
+	out.TakeBack = append([]string(nil), in.TakeBack...)
+	out.AnchorRemovals = append([]AnchorRemoval(nil), in.AnchorRemovals...)
 	if in.Incident != nil {
 		incident := *in.Incident
 		incident.ExactTrustStoreIDs = append([]string(nil), in.Incident.ExactTrustStoreIDs...)
@@ -1407,7 +1462,7 @@ func nextRollbackWave(run Run, from int) int {
 	// An incident or a planned switch revokes each completed cohort's
 	// predecessor before advancing. Those predecessors cannot be made valid
 	// again, so a failure inverse is deliberately bounded to the current cohort.
-	if revokesPredecessors(run) {
+	if revokesPerWave(run) || (run.Incident == nil && run.RevokePredecessors) {
 		return -1
 	}
 	best, ordinal := -1, -1

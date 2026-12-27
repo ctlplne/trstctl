@@ -86,6 +86,8 @@ const (
 	EventRevocationProbeRequested                 = "revocation.probe.requested"
 	EventRevocationHealthObserved                 = "revocation.health.observed"
 	EventMigrationRunRecorded                     = "migration.run.recorded"
+	EventMigrationLedRunStarted                   = "migration.led_run.started"
+	EventMigrationLedRunAdvanced                  = "migration.led_run.advanced"
 	EventDiscoveryFindingTriageChanged            = "discovery.finding.triage_changed"
 	EventACMEDNS01ProviderConfigUpserted          = "acme.dns01.provider_config.upserted"
 	EventACMEDNS01ProviderConfigDeleted           = "acme.dns01.provider_config.deleted"
@@ -407,10 +409,13 @@ var ledger = []FeatureEvent{
 	{"F9", "Audit log surfaces", "check_feed_schedule", "auditFeedScheduler", []string{EventAuditFeedScheduleChecked}},
 	{"F9", "Audit log surfaces", "queue_feed_batch", "auditFeedScheduler", []string{EventAuditFeedBatchQueued}},
 	{"F9", "Audit log surfaces", "deliver_feed_batch", "auditFeedOutboxWorker", []string{EventAuditFeedBatchDelivered, EventAuditFeedBatchFailed}},
-	{"F32", "CA compromise fleet reissuance", "start_fleet_reissuance", "startFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
+	{"F32", "CA compromise fleet reissuance", "start_fleet_reissuance", "startFleetReissuance", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunStarted}},
+	{"F32", "CA compromise fleet reissuance", "remove_old_anchors", "removeFleetReissuanceAnchors", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunAdvanced}},
 	{"F32", "CA compromise fleet reissuance", "pause_fleet_reissuance", "pauseFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
 	{"F32", "CA compromise fleet reissuance", "resume_fleet_reissuance", "resumeFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
 	{"F32", "CA compromise fleet reissuance", "rollback_fleet_reissuance", "rollbackFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
+	{"F32", "CA compromise fleet reissuance", "take_back_fleet_reissuance", "takeBackFleetReissuance", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunAdvanced}},
+	{"F32", "CA compromise fleet reissuance", "revoke_replaced_fleet_reissuance", "revokeReplacedFleetReissuance", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunAdvanced}},
 
 	// F8 — RBAC: owners, tenant members, API tokens.
 	{"F8", "RBAC", "create_owner", "createOwner", []string{EventOwnerCreated}},

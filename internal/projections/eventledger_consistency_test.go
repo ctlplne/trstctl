@@ -65,6 +65,8 @@ var projectionEventConstants = map[string]string{
 	projections.EventRevocationProbeQueued:                    "EventRevocationProbeQueued",
 	projections.EventRevocationHealthObserved:                 "EventRevocationHealthObserved",
 	projections.EventMigrationRunRecorded:                     "EventMigrationRunRecorded",
+	projections.EventMigrationLedRunStarted:                   "EventMigrationLedRunStarted",
+	projections.EventMigrationLedRunAdvanced:                  "EventMigrationLedRunAdvanced",
 	projections.EventDiscoveryFindingTriageChanged:            "EventDiscoveryFindingTriageChanged",
 	projections.EventACMEDNS01ProviderConfigUpserted:          "EventACMEDNS01ProviderConfigUpserted",
 	projections.EventACMEDNS01ProviderConfigDeleted:           "EventACMEDNS01ProviderConfigDeleted",

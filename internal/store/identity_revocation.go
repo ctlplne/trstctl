@@ -29,7 +29,7 @@ var identityRevocationBinding = `(
     OR EXISTS (SELECT 1 FROM outbox j
      WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
       AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'=$2::text
-      AND ((j.destination='endpoint.renew' AND j.required_agent_role IN ('host','network')
+      AND ((j.destination='endpoint.renew' AND j.required_agent_role IN ('host', 'host_led', 'network')
        AND ` + agentCSRKeyJoinSQL("certificates.issuance_idempotency_key", "j.id::text") + `)
        OR (j.destination='ca.issue' AND certificates.issuance_idempotency_key='issue:' || j.idempotency_key)
        OR (j.destination='ca.renew' AND certificates.issuance_idempotency_key='renew:' || j.idempotency_key)))
@@ -44,7 +44,7 @@ var identityCertificatesSQL = `WITH job AS MATERIALIZED (
     SELECT j.id::text AS id, j.destination, j.idempotency_key, ` + agentCSRRefsSQL("j.id::text") + ` AS ref FROM outbox j
      WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
       AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'=$2::uuid::text
-      AND (j.destination<>'endpoint.renew' OR j.required_agent_role IN ('host','network'))
+      AND (j.destination<>'endpoint.renew' OR j.required_agent_role IN ('host', 'host_led', 'network'))
   ), bound AS (
     SELECT c.id FROM connector_delivery_receipts r
       JOIN certificates c ON c.tenant_id=$1 AND c.fingerprint=r.fingerprint
@@ -94,7 +94,7 @@ func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID,
      OR EXISTS (SELECT 1 FROM outbox j
        WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
          AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'<>$2::text
-         AND ((j.destination='endpoint.renew' AND j.required_agent_role IN ('host','network')
+         AND ((j.destination='endpoint.renew' AND j.required_agent_role IN ('host', 'host_led', 'network')
            AND `+agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text")+`)
            OR (j.destination='ca.issue' AND c.issuance_idempotency_key='issue:' || j.idempotency_key)
            OR (j.destination='ca.renew' AND c.issuance_idempotency_key='renew:' || j.idempotency_key)))

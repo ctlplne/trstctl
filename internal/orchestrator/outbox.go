@@ -1331,7 +1331,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		        -- sweep it on every tick into a handler that does not exist —
 		        -- the exact stamped-but-unenforced defect E1 documented for
 		        -- required_agent_role.
-		        AND o.required_agent_id IS NULL
+		        AND (o.required_agent_id IS NULL OR o.required_agent_id = '`+LedRunControlPlaneID+`'::uuid)
 		        -- Leave agent-only work pending even when a caller names its
 		        -- destination explicitly. Agent authorization and retry timing
 		        -- are enforced separately by ClaimAgentJobs.

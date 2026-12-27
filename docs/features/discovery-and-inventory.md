@@ -53,7 +53,8 @@ Refresh before making decisions on a changing inventory.
 The agent scans the directories configured with `--inventory-cert-roots`
 at startup, again a few seconds after it finishes host jobs (a renewal may have
 replaced a file), and every `--inventory-rescan-every` (default `6h`; `0` keeps only
-the scans after host jobs). In **Runs**, check for a partial result. The agent log counts
+the scans after host jobs). The trust stores named with
+`--inventory-os-trust-roots` and the other trust store flags are read again at the same times. In **Runs**, check for a partial result. The agent log counts
 malformed certificate files, unreadable or oversized entries and scan limits.
 Check the PEM or DER format, file access and sizes, then run the agent again.
 A partial scan still reports the valid certificates it could read.

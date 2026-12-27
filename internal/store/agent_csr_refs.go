@@ -57,7 +57,7 @@ func agentCSRRefsRead(refs map[string]string) (TenantRead, error) {
 func agentCSRRefsForIdentityTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) error {
 	rows, err := tx.Query(ctx,
 		`SELECT id FROM outbox
-		  WHERE tenant_id = $1 AND destination = 'endpoint.renew' AND required_agent_role IN ('host', 'network')
+		  WHERE tenant_id = $1 AND destination = 'endpoint.renew' AND required_agent_role IN ('host', 'host_led', 'network')
 		    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2::text`, tenantID, identityID)
 	if err != nil {
 		return err

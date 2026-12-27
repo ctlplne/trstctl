@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,7 +108,7 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (
 				SELECT 1 FROM outbox WHERE tenant_id=$1 AND status='pending'
 				AND destination IN ('connector.deploy','endpoint.renew','connector.rollback')
-				AND required_agent_role='host' AND claimed_by_agent_id IS NOT NULL
+				AND required_agent_role IN ('host','host_led') AND claimed_by_agent_id IS NOT NULL
 				AND claim_completed_at IS NULL AND agent_recalled_at IS NULL
 				AND convert_from(payload,'UTF8')::jsonb->>'target_id'=$2)`,
 				tenantID, targetID).Scan(&changing); err != nil {
@@ -133,7 +134,7 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			        AND job.destination IN ('connector.deploy', 'endpoint.renew')
 			        AND job.status = 'delivered'
 			        AND job.delivered_at IS NOT NULL
-			        AND job.required_agent_role = 'host'
+			        AND job.required_agent_role IN ('host', 'host_led')
 			        AND job.claimed_by_agent_id IS NOT NULL
 			        AND convert_from(job.payload, 'UTF8')::jsonb ->> 'target_id' = $2
 			 ), routed AS (
@@ -181,6 +182,13 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 		// install), the latest delivery by any host agent is used, because the
 		// agent adopts the pair it found installed before its first deploy
 		// (A45) and refuses the restore itself if it did not retain it.
+		// A replacement binding moves a destination to a new identity, for example
+		// when its certificate authority changes. What the replaced identity served
+		// there is what this host replaced, so it counts as this identity's own.
+		lineage, err := replacedIdentityLineageTx(ctx, tx, tenantID, out.IdentityID)
+		if err != nil {
+			return err
+		}
 		for _, agentPredicate := range []string{
 			"AND prior_job.claimed_by_agent_id = $4::uuid",
 			"AND prior_job.claimed_by_agent_id IS NOT NULL AND $4::uuid IS NOT NULL",
@@ -190,9 +198,9 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			  FROM connector_delivery_receipts receipt
 			  JOIN outbox prior_job ON prior_job.tenant_id = $1 AND prior_job.id = receipt.outbox_id
 			  JOIN certificates cert ON cert.tenant_id = $1 AND cert.fingerprint = receipt.fingerprint
-			 WHERE receipt.tenant_id = $1 AND receipt.identity_id::text = $3
+			 WHERE receipt.tenant_id = $1 AND receipt.identity_id::text = ANY($3)
 			   `+agentPredicate+`
-			   AND prior_job.required_agent_role = 'host'
+			   AND prior_job.required_agent_role IN ('host', 'host_led')
 			   AND prior_job.status = 'delivered'
 			   AND (prior_job.delivered_at < $5
 			     OR (prior_job.delivered_at = $5 AND prior_job.id < $6))
@@ -207,7 +215,7 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			           AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
 			           AND failed.idempotency_key = receipt.idempotency_key || ':verified')))
 			 ORDER BY prior_job.delivered_at DESC, prior_job.id DESC
-			 LIMIT 1`, tenantID, targetID, out.IdentityID, out.AgentID, deliveredAt, currentJobID).Scan(&out.PredecessorFingerprint)
+			 LIMIT 1`, tenantID, targetID, lineage, out.AgentID, deliveredAt, currentJobID).Scan(&out.PredecessorFingerprint)
 			if !errors.Is(err, pgx.ErrNoRows) {
 				break
 			}
@@ -236,6 +244,31 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 		return nil
 	})
 	return out, found, err
+}
+
+// maxReplacedIdentities bounds the walk back through the identities one replaced.
+const maxReplacedIdentities = 32
+
+// replacedIdentityLineageTx names the identity and every identity it replaced.
+func replacedIdentityLineageTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) ([]string, error) {
+	lineage := []string{identityID}
+	for next := identityID; next != "" && len(lineage) <= maxReplacedIdentities; {
+		var replaced string
+		err := tx.QueryRow(ctx, `SELECT coalesce(attributes->>'endpoint_replaces_identity_id', '') FROM identities
+			WHERE tenant_id = $1 AND id::text = $2`, tenantID, next).Scan(&replaced)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if next = replaced; next != "" && !slices.Contains(lineage, next) {
+			lineage = append(lineage, next)
+		} else {
+			break
+		}
+	}
+	return lineage, nil
 }
 
 // LastSuccessfulHostDeployAgentID is the narrow routing-only view retained for
@@ -273,6 +306,10 @@ func (s *Store) AgentJobClaimForResult(ctx context.Context, tenantID, agentID st
 	return out, found, err
 }
 
+// LedHostAgentRole is the role on a host job of a run that a person leads. A host agent's
+// claim carries it in this release; an older control plane gives it to nobody.
+const LedHostAgentRole = "host_led"
+
 // ClaimAgentJobs leases up to limit pending entries on the given destinations to
 // one agent, returning what it took.
 //
@@ -297,6 +334,9 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 	}
 	if roles == nil {
 		roles = []string{}
+	}
+	if slices.Contains(roles, "host") {
+		roles = append(slices.Clone(roles), LedHostAgentRole)
 	}
 	now = now.UTC()
 	expires := now.Add(lease)
@@ -334,7 +374,7 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			           -- Unassigned host work must never be won by an arbitrary machine.
 			           -- Retained legacy rows stay pending until explicitly recovered.
 			           AND (c.required_agent_id IS NOT NULL OR
-			                (c.required_agent_role <> 'host' AND c.destination <> 'endpoint.renew'))
+			                (c.required_agent_role NOT IN ('host', 'host_led') AND c.destination <> 'endpoint.renew'))
 			           AND NOT EXISTS (
 			                 SELECT 1 FROM identities AS i
 			                  WHERE i.tenant_id = c.tenant_id
@@ -732,7 +772,7 @@ func (s *Store) RedeemAgentJobCredential(
 			                  -- asked for: it chooses where the key is generated, and a
 			                  -- host target whose key the control plane generates
 			                  -- redeems that sealed key the same way.
-			                  AND ((o.required_agent_role <> 'host' AND $10::text = '') OR
+			                  AND ((o.required_agent_role NOT IN ('host', 'host_led') AND $10::text = '') OR
 			                       dt.config->>'required_agent_id' = o.claimed_by_agent_id::text)
 			                  AND ($7 <> 'connector.rollback' OR
 			                       dt.config - 'auto_rollback_on_verify_failure' =

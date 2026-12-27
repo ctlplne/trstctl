@@ -35,6 +35,12 @@ func syncIncidentMigrationState(
 	if st == nil || orch == nil {
 		return errors.New("server: incident migration evidence projection is not configured")
 	}
+	// Two receipts of one group can be handled at once. Mirror the run as it stands now, so
+	// that the one that finishes last does not write an older state over a newer one.
+	row, err := st.GetMigrationRun(ctx, tenantID, row.Run.ID)
+	if err != nil {
+		return err
+	}
 	incident, err := st.GetIncidentFleetReissuanceRun(ctx, tenantID, row.Run.ID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -79,7 +85,10 @@ func syncIncidentMigrationState(
 		incident.Batches = append(incident.Batches, batch)
 	}
 	incident.HealthGates = incidentMigrationHealthGates(row.Run)
-	terminal := row.Run.Status == migration.RunComplete || row.Run.Status == migration.RunRolledBack
+	// The signed evidence of a run that a person leads is larger than one event; its export
+	// builds it on request.
+	terminal := (row.Run.Status == migration.RunComplete || row.Run.Status == migration.RunRolledBack) &&
+		!row.Run.Incident.RevocationOnCommand
 	if terminal && (incident.EvidenceBundleFormat != "jws" || strings.TrimSpace(incident.EvidenceBundle) == "") {
 		if auditSvc == nil {
 			return errors.New("server: terminal incident migration cannot seal evidence without the audit signer")
@@ -115,6 +124,9 @@ func incidentMigrationStatus(run migration.Run) (string, string) {
 	}
 	switch run.Status {
 	case migration.RunComplete:
+		if run.Incident != nil && run.Incident.RevocationOnCommand && !run.Incident.RevocationStarted {
+			return "moved", "waiting_to_revoke_replaced_certificates"
+		}
 		return "executed", "fleet_reissued_verified_and_predecessors_revoked"
 	case migration.RunRolledBack:
 		return "rolled_back", "failed_cohort_rolled_back"

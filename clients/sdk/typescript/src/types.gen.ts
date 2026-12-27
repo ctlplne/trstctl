@@ -7173,6 +7173,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/incidents/fleet-reissuance-runs/{id}/remove-anchors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the trust files of the compromised CA that trstctl wrote and that no host needs */
+        post: operations["removeFleetReissuanceAnchors"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/incidents/fleet-reissuance-runs/{id}/resume": {
         parameters: {
             query?: never;
@@ -7190,6 +7207,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/incidents/fleet-reissuance-runs/{id}/revoke-replaced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke the certificates that a run replaced, after which nothing goes back */
+        post: operations["revokeReplacedFleetReissuance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/incidents/fleet-reissuance-runs/{id}/rollback": {
         parameters: {
             query?: never;
@@ -7201,6 +7235,23 @@ export interface paths {
         put?: never;
         /** Roll back the current unrevoked incident cohort */
         post: operations["rollbackFleetReissuance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/fleet-reissuance-runs/{id}/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put chosen services of a run back on their previous certificate */
+        post: operations["takeBackFleetReissuance"];
         delete?: never;
         options?: never;
         head?: never;
@@ -23545,20 +23596,82 @@ export interface components {
         };
         FleetReissuancePreview: {
             affected_identity_ids: string[];
+            authorities_below?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                status: string;
+            }[];
             blockers: string[];
             candidate_trust_hosts?: string[];
             candidate_trust_store_ids?: string[];
             capability: string;
+            cohorts?: components["schemas"]["MigrationRunStartWave"][];
+            compromised_ca?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                status: string;
+            };
+            counts?: {
+                certificates: number;
+                hosts: number;
+                movable_sites: number;
+                sites: number;
+                trusting_hosts: number;
+                unmovable_certificates: number;
+            };
             durable_writes: string[];
             effect_free: boolean;
             exact_trust_hosts: string[];
             exact_trust_store_ids: string[];
+            next_sites_after?: string;
+            next_trusting_after?: string;
+            next_unmovable_after?: string;
             outside_calls: string[];
             ready: boolean;
             signer_calls: number;
+            sites?: {
+                /** Format: uuid */
+                agent_id?: string;
+                ca_name: string;
+                host_name?: string;
+                /** Format: uuid */
+                identity_id: string;
+                movable: boolean;
+                name: string;
+                /** Format: uuid */
+                owner_id?: string;
+                owner_name?: string;
+                reason?: string;
+                serial: string;
+                service: string;
+            }[];
+            sites_left_for_later_runs?: number;
+            /** @description how many services one run carries */
+            sites_per_run?: number;
+            trusting_hosts?: string[];
+            unmovable_certificates?: {
+                action: string;
+                ca_name: string;
+                /** Format: uuid */
+                certificate_id: string;
+                names: string[];
+                serial: string;
+                where?: string;
+            }[];
         };
         FleetReissuanceRequest: {
-            cohorts: components["schemas"]["MigrationRunStartWave"][];
+            cohorts?: components["schemas"]["MigrationRunStartWave"][];
+            /** @description for an own CA without cohorts: hold every proposed group after the first until a person resumes the run */
+            confirm_groups?: boolean;
+            /** @description for an own CA without cohorts: the services of the first group; one service when left out */
+            first_identity_ids?: string[];
+            /**
+             * @description for an own CA without cohorts: propose one group for each host or owner
+             * @enum {string}
+             */
+            group_by?: "host" | "owner";
             /** Format: uuid */
             issuer_id: string;
             /** @enum {string} */
@@ -23567,12 +23680,33 @@ export interface components {
             /** Format: uuid */
             replacement_authority_id: string;
             rollback_ref?: string;
+            /** @description for a preview: list sites after this one, as next_sites_after answered */
+            sites_after?: string;
+            /** @description for an own CA: where a host that does not trust the new root yet writes it */
+            trust_anchor_path?: string;
+            /** @description for a preview: list hosts that trust the CA after this one */
+            trusting_after?: string;
+            /** @description for a preview: list certificates that cannot move after this one */
+            unmovable_after?: string;
         };
         FleetReissuanceRun: {
             affected_identity_ids: string[];
+            anchors?: {
+                agent_id: string;
+                /** Format: date-time */
+                at?: string;
+                command?: string;
+                detail?: string;
+                host_name: string;
+                path: string;
+                /** @enum {string} */
+                state: "can_remove" | "blocked" | "removing" | "removed" | "failed" | "by_hand";
+            }[];
+            awaiting_confirmation?: string;
             batch_count: number;
             batch_size: number;
             batches: components["schemas"]["FleetReissuanceBatch"][];
+            can_revoke_replaced?: boolean;
             candidate_trust_hosts: string[];
             candidate_trust_store_ids: string[];
             connector?: string;
@@ -23616,8 +23750,10 @@ export interface components {
                 stale?: number;
                 unreachable?: number;
             };
+            revocation_started?: boolean;
             revoked_identity_ids: string[];
             rollback_refs: string[];
+            sites?: components["schemas"]["FleetReissuanceSite"][];
             status: string;
             target?: string;
             /** Format: uuid */
@@ -23628,6 +23764,31 @@ export interface components {
         FleetReissuanceRunList: {
             items: components["schemas"]["FleetReissuanceRun"][];
             next_cursor?: string;
+        };
+        FleetReissuanceSite: {
+            can_take_back: boolean;
+            cannot_take_back?: string;
+            group: string;
+            /** Format: uuid */
+            identity_id: string;
+            /** Format: date-time */
+            moved_at?: string;
+            name: string;
+            /** Format: date-time */
+            revoked_at?: string;
+            service: string;
+            /** @enum {string} */
+            state: "waiting" | "moving" | "moved" | "failed" | "going_back" | "taken_back" | "rolled_back" | "replaced_revoked";
+            /** Format: date-time */
+            taken_back_at?: string;
+        };
+        FleetReissuanceTakeBackRequest: {
+            /** @description take back every moved service of this group */
+            group?: string;
+            /** @description the services to take back; or name a group */
+            identity_ids?: string[];
+            reason?: string;
+            rollback_ref?: string;
         };
         GraphAccessGrant: {
             /** @description people who approved it */
@@ -24920,6 +25081,8 @@ export interface components {
                 target_name?: string;
             }[];
             movable: number;
+            /** @description How many of the total sites the request names; all of them when it names none. */
+            selected: number;
             total: number;
             truncated?: boolean;
         };
@@ -24933,6 +25096,7 @@ export interface components {
             preview_digest?: string;
             profile_name?: string;
             reason?: string;
+            /** @description Name sites to move only those. Without it every site moves. */
             sites?: {
                 cert_path?: string;
                 /** @description A person knows that this host serves the site. A found site whose proof is person is moved only with it, because the scan is the word of that host's own agent. */
@@ -26587,6 +26751,7 @@ export interface components {
         };
         MigrationRun: {
             approval?: components["schemas"]["MigrationApprovalUse"];
+            awaiting_confirmation?: string;
             /** @description Why a person ended a halted run. */
             end_reason?: string;
             halt_reason?: string;
@@ -26619,6 +26784,7 @@ export interface components {
             rollback_wave_id?: string;
             /** @enum {string} */
             status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete" | "ended";
+            take_back?: string[];
             /** @description The steps of a running or rolling-back run that have not reported. */
             waiting?: {
                 agent_name?: string;
@@ -26653,6 +26819,7 @@ export interface components {
         MigrationRunMember: {
             attempt?: number;
             binding: components["schemas"]["MigrationMemberBinding"];
+            generation?: number;
             /** Format: uuid */
             identity_id: string;
             /** @description Why a rollback leaves this member on its new certificate and trust. */
@@ -26662,9 +26829,14 @@ export interface components {
             /** Format: date-time */
             live_verified_at?: string;
             revocation_verdict?: string;
+            /** Format: date-time */
+            revoked_at?: string;
             rollback_successor_verdict?: string;
             rollback_trust_verdict?: string;
             successor_verdict?: string;
+            taken_back?: boolean;
+            /** Format: date-time */
+            taken_back_at?: string;
             traffic_verdict?: string;
             /** @description True when the host refused the trust file and wrote nothing, so that a rollback has nothing to remove there. */
             trust_unchanged?: boolean;
@@ -26710,11 +26882,14 @@ export interface components {
             waves: components["schemas"]["MigrationRunStartWave"][];
         };
         MigrationRunStartWave: {
+            /** @description hold the run before this wave until a person resumes it */
+            confirm?: boolean;
             id: string;
             members: components["schemas"]["MigrationRunStartMember"][];
             ordinal: number;
         };
         MigrationRunWave: {
+            confirm?: boolean;
             halt_reason?: string;
             id: string;
             members: components["schemas"]["MigrationRunMember"][];
@@ -56730,7 +56905,10 @@ export interface operations {
     };
     getFleetReissuanceRun: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description false leaves out what the compromised CA signed and trusts, which costs more to read */
+                estate?: boolean;
+            };
             header?: never;
             path: {
                 id: string;
@@ -56855,7 +57033,101 @@ export interface operations {
             };
         };
     };
+    removeFleetReissuanceAnchors: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetReissuanceActionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetReissuanceRun"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     resumeFleetReissuance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetReissuanceActionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetReissuanceRun"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeReplacedFleetReissuance: {
         parameters: {
             query?: never;
             header: {
@@ -56917,6 +57189,53 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FleetReissuanceActionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetReissuanceRun"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeBackFleetReissuance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetReissuanceTakeBackRequest"];
             };
         };
         responses: {

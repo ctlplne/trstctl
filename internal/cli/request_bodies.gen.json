@@ -5824,8 +5824,26 @@
   "fields": [
    {
     "name": "cohorts",
-    "type": "array of MigrationRunStartWave",
-    "required": true
+    "type": "array of MigrationRunStartWave"
+   },
+   {
+    "name": "confirm_groups",
+    "type": "boolean",
+    "description": "for an own CA without cohorts: hold every proposed group after the first until a person resumes the run"
+   },
+   {
+    "name": "first_identity_ids",
+    "type": "array of string",
+    "description": "for an own CA without cohorts: the services of the first group; one service when left out"
+   },
+   {
+    "name": "group_by",
+    "type": "string",
+    "enum": [
+     "host",
+     "owner"
+    ],
+    "description": "for an own CA without cohorts: propose one group for each host or owner"
    },
    {
     "name": "issuer_id",
@@ -5853,6 +5871,26 @@
    {
     "name": "rollback_ref",
     "type": "string"
+   },
+   {
+    "name": "sites_after",
+    "type": "string",
+    "description": "for a preview: list sites after this one, as next_sites_after answered"
+   },
+   {
+    "name": "trust_anchor_path",
+    "type": "string",
+    "description": "for an own CA: where a host that does not trust the new root yet writes it"
+   },
+   {
+    "name": "trusting_after",
+    "type": "string",
+    "description": "for a preview: list hosts that trust the CA after this one"
+   },
+   {
+    "name": "unmovable_after",
+    "type": "string",
+    "description": "for a preview: list certificates that cannot move after this one"
    }
   ]
  },
@@ -5861,8 +5899,26 @@
   "fields": [
    {
     "name": "cohorts",
-    "type": "array of MigrationRunStartWave",
-    "required": true
+    "type": "array of MigrationRunStartWave"
+   },
+   {
+    "name": "confirm_groups",
+    "type": "boolean",
+    "description": "for an own CA without cohorts: hold every proposed group after the first until a person resumes the run"
+   },
+   {
+    "name": "first_identity_ids",
+    "type": "array of string",
+    "description": "for an own CA without cohorts: the services of the first group; one service when left out"
+   },
+   {
+    "name": "group_by",
+    "type": "string",
+    "enum": [
+     "host",
+     "owner"
+    ],
+    "description": "for an own CA without cohorts: propose one group for each host or owner"
    },
    {
     "name": "issuer_id",
@@ -5890,10 +5946,43 @@
    {
     "name": "rollback_ref",
     "type": "string"
+   },
+   {
+    "name": "sites_after",
+    "type": "string",
+    "description": "for a preview: list sites after this one, as next_sites_after answered"
+   },
+   {
+    "name": "trust_anchor_path",
+    "type": "string",
+    "description": "for an own CA: where a host that does not trust the new root yet writes it"
+   },
+   {
+    "name": "trusting_after",
+    "type": "string",
+    "description": "for a preview: list hosts that trust the CA after this one"
+   },
+   {
+    "name": "unmovable_after",
+    "type": "string",
+    "description": "for a preview: list certificates that cannot move after this one"
    }
   ]
  },
  "POST /api/v1/incidents/fleet-reissuance-runs/{id}/pause": {
+  "schema": "FleetReissuanceActionRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "rollback_ref",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/incidents/fleet-reissuance-runs/{id}/remove-anchors": {
   "schema": "FleetReissuanceActionRequest",
   "fields": [
    {
@@ -5919,9 +6008,45 @@
    }
   ]
  },
+ "POST /api/v1/incidents/fleet-reissuance-runs/{id}/revoke-replaced": {
+  "schema": "FleetReissuanceActionRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "rollback_ref",
+    "type": "string"
+   }
+  ]
+ },
  "POST /api/v1/incidents/fleet-reissuance-runs/{id}/rollback": {
   "schema": "FleetReissuanceActionRequest",
   "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "rollback_ref",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/incidents/fleet-reissuance-runs/{id}/take-back": {
+  "schema": "FleetReissuanceTakeBackRequest",
+  "fields": [
+   {
+    "name": "group",
+    "type": "string",
+    "description": "take back every moved service of this group"
+   },
+   {
+    "name": "identity_ids",
+    "type": "array of string",
+    "description": "the services to take back; or name a group"
+   },
    {
     "name": "reason",
     "type": "string"
@@ -6617,7 +6742,8 @@
    },
    {
     "name": "sites",
-    "type": "array of object"
+    "type": "array of object",
+    "description": "Name sites to move only those"
    },
    {
     "name": "subject_key_algorithm",
@@ -6700,7 +6826,8 @@
    },
    {
     "name": "sites",
-    "type": "array of object"
+    "type": "array of object",
+    "description": "Name sites to move only those"
    },
    {
     "name": "subject_key_algorithm",

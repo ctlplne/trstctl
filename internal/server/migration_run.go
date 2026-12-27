@@ -23,8 +23,10 @@ type migrationReceiptClaim struct {
 	runID, waveID, identityID string
 	stage                     migration.ObservationStage
 	trust                     *relay.TrustDistributionIntent
-	renew                     *RelayDeployIntent
-	rollback                  *relay.RollbackIntent
+	// anchor marks the removal of an old trust file, which belongs to no member.
+	anchor   bool
+	renew    *RelayDeployIntent
+	rollback *relay.RollbackIntent
 	// appliance is a network relay's connector.deploy of a control-plane
 	// issued successor (A33), read from the sealed payload's public wrapper.
 	appliance *RelayDeployIntent
@@ -64,6 +66,9 @@ func (s *Server) recordMigrationResult(
 	} else if claim.trust != nil {
 		// Only the closed phrases pass: an agent's own words never enter the run.
 		obs.Cause, obs.HostUnchanged = transport.TrustFileCause(report)
+	}
+	if claim.anchor {
+		return true, s.recordAnchorRemoval(ctx, tenantID, agentID, idempotencyKey, claim, obs)
 	}
 	receipt := "receipt:" + idempotencyKey
 	if attempt > 1 {
@@ -122,6 +127,25 @@ func (s *Server) recordMigrationResult(
 	return true, syncIncidentMigrationState(ctx, s.store, s.orch, s.audit, tenantID, updated)
 }
 
+// recordAnchorRemoval records what a host answered for the removal of an old trust file.
+func (s *Server) recordAnchorRemoval(ctx context.Context, tenantID, agentID, idempotencyKey string,
+	claim migrationReceiptClaim, obs migration.Observation) error {
+	updated, err := s.orch.UpdateMigrationRun(ctx, tenantID, claim.runID,
+		orchestrator.MigrationEventID(tenantID, claim.runID, "receipt:"+idempotencyKey),
+		func(current migration.Run) (migration.Run, []migration.Action, error) {
+			removal, found := migration.AnchorRemovalAt(current, claim.identityID)
+			if !found || removal.AgentID != agentID || removal.Path != claim.trust.AnchorPath ||
+				cleanFingerprint(removal.Fingerprint) != cleanFingerprint(claim.trust.AnchorFingerprint) {
+				return current, nil, errors.New("server: trust removal drifted from what the run asked for")
+			}
+			return migration.ObserveAnchorRemoval(current, claim.identityID, obs.Verdict, obs.Cause, obs.At)
+		})
+	if err != nil {
+		return err
+	}
+	return syncIncidentMigrationState(ctx, s.store, s.orch, s.audit, tenantID, updated)
+}
+
 func decodeMigrationReceiptClaim(destination string, payload []byte) (migrationReceiptClaim, bool, error) {
 	var claim migrationReceiptClaim
 	switch destination {
@@ -141,6 +165,7 @@ func decodeMigrationReceiptClaim(destination string, payload []byte) (migrationR
 			claim.stage = migration.StageTrust
 		case relay.TrustRemove:
 			claim.stage = migration.StageRollbackTrust
+			claim.anchor = intent.WaveID == migration.AnchorRemovalWave
 		default:
 			return claim, true, errors.New("server: migration trust claim has an unsupported operation")
 		}

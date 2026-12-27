@@ -125,7 +125,7 @@ const issuanceReceiptsSQL = `(SELECT false, id, status, attempts, destination, p
         UNION ALL
         (SELECT true, id, status, attempts, destination, NULL::bytea, COALESCE(last_error,'') FROM outbox
         WHERE tenant_id=$1 AND idempotency_key='host-issue:issue:' || $2 AND destination='endpoint.renew'
-          AND required_agent_role IN ('host','network')
+          AND required_agent_role IN ('host', 'host_led', 'network')
           AND convert_from(payload,'UTF8')::jsonb->>'identity_id'=$3::text LIMIT 2)`
 
 func readIssuanceReceipts(rows pgx.Rows, identityID string) (*IdentityIssuanceDelivery, int64, error) {

@@ -14421,6 +14421,9 @@
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/pause",
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/resume",
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/rollback",
+                "/api/v1/incidents/fleet-reissuance-runs/{id}/take-back",
+                "/api/v1/incidents/fleet-reissuance-runs/{id}/remove-anchors",
+                "/api/v1/incidents/fleet-reissuance-runs/{id}/revoke-replaced",
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/evidence",
                 "internal/api/incident_fleet_reissuance.go",
                 "internal/server/incident_fleet_reissuance_served_test.go"
@@ -14440,6 +14443,9 @@
                 "pauseFleetReissuance",
                 "resumeFleetReissuance",
                 "rollbackFleetReissuance",
+                "takeBackFleetReissuance",
+                "removeFleetReissuanceAnchors",
+                "revokeReplacedFleetReissuance",
                 "exportFleetReissuanceEvidence",
                 "saveRehearsalScenario",
                 "listRehearsalScenarios",
@@ -14458,6 +14464,9 @@
                 "incidents fleet-reissuance pause",
                 "incidents fleet-reissuance resume",
                 "incidents fleet-reissuance rollback",
+                "incidents fleet-reissuance take-back",
+                "incidents fleet-reissuance remove-anchors",
+                "incidents fleet-reissuance revoke-replaced",
                 "incidents fleet-reissuance evidence",
                 "rehearsals scenarios save",
                 "rehearsals scenarios list",
@@ -14501,6 +14510,9 @@
                         "CLI command: incidents fleet-reissuance pause",
                         "CLI command: incidents fleet-reissuance resume",
                         "CLI command: incidents fleet-reissuance rollback",
+                        "CLI command: incidents fleet-reissuance take-back",
+                        "CLI command: incidents fleet-reissuance remove-anchors",
+                        "CLI command: incidents fleet-reissuance revoke-replaced",
                         "CLI command: incidents fleet-reissuance evidence"
                     ],
                     "refs": [
@@ -14517,6 +14529,9 @@
                         "OpenAPI operationId: pauseFleetReissuance",
                         "OpenAPI operationId: resumeFleetReissuance",
                         "OpenAPI operationId: rollbackFleetReissuance",
+                        "OpenAPI operationId: takeBackFleetReissuance",
+                        "OpenAPI operationId: removeFleetReissuanceAnchors",
+                        "OpenAPI operationId: revokeReplacedFleetReissuance",
                         "OpenAPI operationId: exportFleetReissuanceEvidence"
                     ],
                     "refs": [
@@ -14695,6 +14710,9 @@
                             "OpenAPI operationId: pauseFleetReissuance",
                             "OpenAPI operationId: resumeFleetReissuance",
                             "OpenAPI operationId: rollbackFleetReissuance",
+                            "OpenAPI operationId: takeBackFleetReissuance",
+                            "OpenAPI operationId: removeFleetReissuanceAnchors",
+                            "OpenAPI operationId: revokeReplacedFleetReissuance",
                             "OpenAPI operationId: exportFleetReissuanceEvidence",
                             "CLI command: incidents fleet-reissuance start",
                             "CLI command: incidents fleet-reissuance list",
@@ -14702,6 +14720,9 @@
                             "CLI command: incidents fleet-reissuance pause",
                             "CLI command: incidents fleet-reissuance resume",
                             "CLI command: incidents fleet-reissuance rollback",
+                            "CLI command: incidents fleet-reissuance take-back",
+                            "CLI command: incidents fleet-reissuance remove-anchors",
+                            "CLI command: incidents fleet-reissuance revoke-replaced",
                             "CLI command: incidents fleet-reissuance evidence"
                         ]
                     }

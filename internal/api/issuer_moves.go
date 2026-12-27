@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/heldkey"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -98,7 +99,9 @@ type issuerMovePreview struct {
 	Movable    int                  `json:"movable"`
 	Blocked    int                  `json:"blocked"`
 	Total      int                  `json:"total"`
-	Truncated  bool                 `json:"truncated,omitempty"`
+	// Selected counts the sites that the request names; all of them when it names none.
+	Selected  int  `json:"selected"`
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 type issuerMoveSiteView struct {
@@ -278,6 +281,9 @@ func (a *API) planIssuerMove(r *http.Request, tenantID string, req issuerMoveReq
 	}
 	choices := make(map[string]issuerMoveChoice, len(req.Sites))
 	for _, choice := range req.Sites {
+		if !slices.ContainsFunc(list.Items, func(found issuerSite) bool { return found.Key == choice.Key }) {
+			return issuerMovePreview{}, nil, errStatus(http.StatusBadRequest, "sites names "+choice.Key+", which is not a site of this authority; read the list of sites again")
+		}
 		choices[choice.Key] = choice
 	}
 	out := issuerMovePreview{Authority: list.Authority, IssuerName: list.IssuerName, Total: list.Total,
@@ -290,7 +296,14 @@ func (a *API) planIssuerMove(r *http.Request, tenantID string, req issuerMoveReq
 			item.Proof, item.ProofNote = issuerSiteProof(found, firstNonEmpty(choices[found.Key].Connector, req.Connector))
 		}
 		kept := store.IssuerMoveSite{Ordinal: i, Key: found.Key, Name: found.Name, Place: issuerSitePlace(found), CurrentKey: found.CurrentKey}
-		choice := choices[found.Key]
+		choice, named := choices[found.Key]
+		// A request that names sites moves those and no other.
+		if len(req.Sites) > 0 && !named {
+			item.Reason = "Not named in this move."
+			out.Items = append(out.Items, item)
+			continue
+		}
+		out.Selected++
 		switch {
 		case found.Kind == issuerSiteCannotMove:
 		case choice.Skip:
@@ -547,6 +560,31 @@ type issuerSiteState struct {
 	retryReceipt string
 }
 
+// issuerRollbackRefusal says, before anybody presses, why an installed site cannot go back:
+// its host keeps one earlier certificate and key, so only the last change there can be undone.
+// It is empty when the restore is possible, or when the site is not one that a host restores.
+func (a *API) issuerRollbackRefusal(ctx context.Context, tenantID string, site store.IssuerMoveSite) (string, error) {
+	target, err := a.store.GetDeploymentTarget(ctx, tenantID, site.TargetID)
+	if store.IsNotFound(err) {
+		return "Its destination no longer exists.", nil
+	} else if err != nil {
+		return "", err
+	}
+	if !connector.CanRollbackOnHost(target.Type) {
+		return "", nil
+	}
+	evidence, found, err := a.store.LastSuccessfulHostDeployEvidence(ctx, tenantID, target.ID)
+	switch {
+	case err != nil:
+		return "", err
+	case !found || evidence.PredecessorFingerprint == "":
+		return "This host keeps no earlier certificate for this site. Issue a new certificate from the CA of before instead.", nil
+	case evidence.IdentityID != site.IdentityID:
+		return "A later change replaced this certificate, and the host keeps only one earlier one. Issue a new certificate from the CA of before instead.", nil
+	}
+	return "", nil
+}
+
 // issuerSiteProgress reads where one site stands from its identity and delivery receipts.
 func (a *API) issuerSiteProgress(ctx context.Context, tenantID string, site store.IssuerMoveSite) (issuerSiteState, error) {
 	if len(site.Request) == 0 {
@@ -629,7 +667,14 @@ func (a *API) issuerMoveDetail(ctx context.Context, tenantID, id string) (issuer
 		if err != nil {
 			return issuerMoveView{}, err
 		}
-		view.Sites = append(view.Sites, issuerMoveSiteView{Ordinal: site.Ordinal, Key: site.Key, Name: site.Name, Place: site.Place,
+		refusal := ""
+		if progress.canRollback {
+			if refusal, err = a.issuerRollbackRefusal(ctx, tenantID, site); err != nil {
+				return issuerMoveView{}, err
+			}
+			progress.canRollback = refusal == ""
+		}
+		view.Sites = append(view.Sites, issuerMoveSiteView{RollbackRefused: refusal, Ordinal: site.Ordinal, Key: site.Key, Name: site.Name, Place: site.Place,
 			State: progress.state, Detail: progress.detail, CurrentKey: site.CurrentKey, NewKey: site.NewKey,
 			IdentityID: site.IdentityID, TargetID: site.TargetID, ApprovalRequestID: site.ApprovalRequestID,
 			CanRetry: progress.retry != nil || (progress.unbound && progress.state != issuerStateNotStarted), CanRollback: progress.canRollback})
@@ -732,6 +777,13 @@ func (a *API) undoIssuerMove(ctx context.Context, tenantID, id, key string, req 
 			if err != nil || !progress.canRollback {
 				return err
 			}
+			// The same answer as the page gives before anybody presses.
+			if reason, err := a.issuerRollbackRefusal(ctx, tenantID, site); err != nil || reason != "" {
+				if reason != "" {
+					refused[site.Ordinal] = reason
+				}
+				return err
+			}
 			_, _, err = a.queueTargetRollback(ctx, tenantID, site.TargetID,
 				connectorTargetActionRequest{IdentityID: site.IdentityID, Reason: req.Reason}, key+":"+strconv.Itoa(site.Ordinal))
 			var refusal *apiError
@@ -748,12 +800,27 @@ func (a *API) undoIssuerMove(ctx context.Context, tenantID, id, key string, req 
 			return 0, nil, err
 		}
 	}
-	if queued == 0 && len(refused) == 0 {
-		return 0, nil, errStatus(http.StatusConflict, "none of the selected sites has an installed certificate to roll back")
-	}
 	view, err := a.issuerMoveDetail(ctx, tenantID, id)
-	for i := range view.Sites {
-		view.Sites[i].RollbackRefused = refused[view.Sites[i].Ordinal]
+	if err != nil {
+		return 0, nil, err
 	}
-	return http.StatusOK, view, err
+	for i, site := range view.Sites {
+		if reason := refused[site.Ordinal]; reason != "" {
+			view.Sites[i].RollbackRefused = reason
+		}
+	}
+	// A command that took nothing back ends with an error, so that a script stops too.
+	if queued == 0 {
+		var reasons []string
+		for _, site := range view.Sites {
+			if (req.Sites == nil || slices.Contains(req.Sites, site.Ordinal)) && site.RollbackRefused != "" {
+				reasons = append(reasons, site.Name+": "+site.RollbackRefused)
+			}
+		}
+		if len(reasons) == 0 {
+			return 0, nil, errStatus(http.StatusConflict, "none of the selected sites has an installed certificate to roll back")
+		}
+		return 0, nil, errStatus(http.StatusConflict, "nothing was taken back. "+strings.Join(reasons, " "))
+	}
+	return http.StatusOK, view, nil
 }

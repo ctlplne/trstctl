@@ -2082,7 +2082,7 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			healed += inserted
 			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 		}
-		if ev.Type == projections.EventMigrationRunRecorded {
+		if isMigrationRunEvent(ev.Type) {
 			inserted, err := o.reconcileMigrationRun(ctx, ev)
 			if err != nil {
 				return err

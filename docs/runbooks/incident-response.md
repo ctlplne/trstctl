@@ -64,11 +64,190 @@ process; its compromise is the worst case.
    new CA. Ceremony-gated rotation and cross-signing are served. Trust-store
    distribution remains operator-owned for any target without a configured
    connector or enrolled agent.
-5. **Re-issue and redeploy** active credentials under the new CA. Use the exact-H1
+5. **Re-issue and redeploy** active credentials under the new CA. For a CA of your own
+   trstctl hierarchy, follow
+   [one of your own issuing CAs is compromised](#scenario-one-of-your-own-issuing-cas-is-compromised).
+   For a registered issuer, use the exact-H1
    fleet workflow at `POST /api/v1/incidents/fleet-reissuance-runs` (or
    `trstctl-cli incidents fleet-reissuance start`) so pause, resume, rollback, and
    signed evidence stay attached to the incident. Verify each target after delivery.
 6. **Recover** any lost state from backup ([DR runbook](../disaster-recovery.md)).
+
+## Scenario: one of your own issuing CAs is compromised
+
+Use this when the key of a CA in your trstctl hierarchy may be in someone else's hands.
+The steps are the same in the console and on the command line. Sites keep running: each one
+gets a certificate from another CA before the old one is revoked.
+
+**Before the day.** Every control plane replica must run the same release: an older one
+leaves such a run untouched. You need a second signer-backed CA that is not below the compromised
+one, host agents on the servers, and `trust.distribute`, `endpoint.renew` and
+`connector.rollback` among the job kinds that agents may claim. You need `incidents:write`,
+`certs:issue` and `certs:revoke`. Revoking a CA also needs its ceremony approvals.
+
+**Act now instead, if a thief is using the key.** Revoke the CA at once (step 5). Every
+client that checks revocation then refuses its certificates, so sites that still have one
+are down for those clients until you move them.
+
+### 1. Declare it
+
+Console: **Certificate authorities**, **Details** on the compromised CA, then
+**This CA is compromised**.
+Choose the CA that takes over, write what happened, and choose **See what it affects**.
+
+Command line: write `plan.json`, with the two CA IDs from `trstctl-cli ca authorities list`.
+
+```json
+{
+  "issuer_id": "<the compromised CA>",
+  "replacement_authority_id": "<the CA that takes over>",
+  "mode": "live",
+  "reason": "the key of the issuing CA was copied",
+  "group_by": "host",
+  "confirm_groups": true
+}
+```
+
+```bash
+trstctl-cli incidents fleet-reissuance preview -f plan.json > preview.json
+```
+
+### 2. Read what it affects
+
+The preview changes nothing. It finds certificates by the CA that signed them, also the
+CAs below it. `counts` gives the full numbers. Each list shows its first 200 entries; send the
+`next_sites_after` value back as `sites_after` (and `next_unmovable_after` as
+`unmovable_after`) to read on. One run moves at most 100 services. When more are left, finish
+this run, then preview and start the next one with the same file: what has moved no longer
+serves a certificate of the old CA.
+
+| In the console | In `preview.json` | What to do |
+| --- | --- | --- |
+| CAs below it | `authorities_below` | They are compromised too. Their services move with the rest. |
+| Services | `sites` | Each names its host, owner and certificate. One that cannot move says why. |
+| Certificates that cannot move from here | `unmovable_certificates` | Follow the action on each. They do not hold up the others. |
+| Hosts that trust it directly | `trusting_hosts` | Note them for step 6. |
+
+If the new CA has another root, give `trust_anchor_path` (in the console, **Trust file**):
+a file the agent may write. The run installs the new root on each host before it issues
+anything there.
+
+### 3. Move one site, look, then the rest in groups
+
+The first group is one service; `first_identity_ids` chooses it. Then comes one group for
+each host, or for each owner with `group_by: owner`. To group by hand, give services the
+same group name in the console, or copy `cohorts` from `preview.json` into `plan.json` and
+edit it.
+
+Console: **Start with the first group**. Command line:
+
+```bash
+trstctl-cli incidents fleet-reissuance start -f plan.json --force > run.json
+RUN="$(jq -r .id run.json)"
+printf '{"reason":"the first site works"}' > go.json
+trstctl-cli incidents fleet-reissuance get "$RUN"
+trstctl-cli incidents fleet-reissuance resume "$RUN" -f go.json --force
+```
+
+With `confirm_groups` the run waits before every group after the first. `get` then shows
+`"status": "paused"` and names the group in `awaiting_confirmation`. Test what has moved, then
+**Go on** (the `resume` command). Repeat until the status is `moved`.
+
+**Pause** stops new work at once. A job that a host already took still finishes, and its
+result is kept:
+
+```bash
+trstctl-cli incidents fleet-reissuance pause "$RUN" -f go.json --force
+```
+
+**Take back** a group or one site when something breaks. The host puts the certificate and
+key of before in place. The run must be waiting or paused. Name the group as `get` shows it
+(`first`, or for example `host web2`), or name services with
+`{"identity_ids":["<id>"],"reason":"..."}`:
+
+```bash
+printf '{"group":"host web2","reason":"an old client fails"}' > back.json
+trstctl-cli incidents fleet-reissuance take-back "$RUN" -f back.json --force
+```
+
+**Go on** again when you have looked. Groups that have not moved go first. The ones you took
+back move after one more **Go on**, when you have repaired the cause. **Take everything back**
+returns every moved service and ends the run:
+
+```bash
+trstctl-cli incidents fleet-reissuance rollback "$RUN" -f go.json --force
+```
+
+A host keeps one earlier certificate. When a later change replaced it, the site says so
+under `cannot_take_back`; issue it a certificate from the CA of before instead.
+
+A site whose check fails pauses the run. Read the reason on the run, repair the host, and
+**Go on** to try that site again.
+
+### 4. Revoke the replaced certificates
+
+Do this when every service works on its new certificate. **After it nothing can go back.**
+Wait until the run's status is `executed` before you revoke the CA.
+
+Console: **Revoke the replaced certificates**. Command line:
+
+```bash
+trstctl-cli incidents fleet-reissuance revoke-replaced "$RUN" -f go.json --force
+```
+
+### 5. Revoke the compromised CA
+
+Console: **Certificate authorities**, **Lifecycle**, under **Revoke a CA key** choose the CA and
+the reason, then **Start revoke ceremony**. Give the ceremony ID to the approvers. Each signs
+in, loads it under **Find ceremony by ID** on the same tab, and chooses **Approve**. Then fill
+in the ID and choose **Revoke CA key**. Command line, with `ceremony.json` holding
+`{"operation":"revoke_ca","authority_id":"<CA>","reason":"key_compromise","threshold":2}`:
+
+```bash
+trstctl-cli ca ceremonies start -f ceremony.json
+# Each approver: trstctl-cli ca ceremonies approve <ceremony id>
+printf '{"ceremony_id":"<ceremony id>","reason":"key_compromise"}' > revoke.json
+trstctl-cli ca authorities revoke <CA> -f revoke.json --force
+```
+
+The CA's parent lists it on its revocation list, and it signs nothing more.
+
+### 6. Remove its anchor from hosts
+
+The list comes from each agent's last inventory, which it takes at start, after its jobs and
+every six hours. A host that trusts only the root above the compromised CA needs nothing. Where the CA itself
+is trusted, the run lists each trust file, by host and path, under **Remove its anchor from
+hosts** and in `anchors`:
+
+```bash
+trstctl-cli incidents fleet-reissuance get "$RUN" | jq '.anchors // []'
+```
+
+A file that a run of trstctl wrote shows `can_remove` once no service on that host needs it.
+Choose **Remove the trust files that trstctl wrote**, or:
+
+```bash
+trstctl-cli incidents fleet-reissuance remove-anchors "$RUN" -f go.json --force
+```
+
+The host agent removes each file and reads it back as gone; the state becomes `removed`. A
+file somebody else filled shows `by_hand` with the command for that host, for example
+`sudo rm '/usr/local/share/ca-certificates/old-ca.crt' && sudo update-ca-certificates --fresh`
+on Debian. trstctl finds such files through the host agent's trust store inventory
+(`--inventory-os-trust-roots`). Also remove the CA from clients that have no agent.
+
+### 7. Write the report
+
+Console: **Download the report**. It lists each service with when it moved, when it went
+back and when its old certificate was revoked. Command line:
+
+```bash
+trstctl-cli incidents fleet-reissuance get "$RUN" \
+  | jq -r '.sites[] | [.name,.group,.state,.moved_at,.taken_back_at,.revoked_at] | @tsv'
+trstctl-cli incidents fleet-reissuance evidence "$RUN" > evidence.json
+```
+
+The signed evidence exists after step 4, or after a full rollback.
 
 ## Scenario: unexpected certificate (mis-issuance)
 

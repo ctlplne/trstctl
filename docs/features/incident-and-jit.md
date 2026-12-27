@@ -174,6 +174,18 @@ Bypass detection counts only syslog lines tagged as the real `sshd` (the journal
 
 ### Fleet re-issuance for CA compromise (F32)
 
+**A CA of your own hierarchy** needs no registered issuer: give its ID as `issuer_id`, or
+choose **This CA is compromised** on its page. trstctl finds the certificates that it and
+the CAs below it signed, moves a first site and then groups by host, owner or hand, waits
+for you between groups, takes a group or a site back while nothing is revoked, and revokes
+the replaced certificates only when you ask. A host that trusts the new CA's root already
+needs no trust change. Afterwards it removes the trust files of the compromised CA that it wrote,
+and lists the files that somebody else filled with the command for each host. The steps are in
+[the incident runbook](../runbooks/incident-response.md#scenario-one-of-your-own-issuing-cas-is-compromised).
+
+The rest of this section describes a **registered issuer**, whose run revokes each cohort
+as soon as its successors are served.
+
 If an X.509 CA is compromised, every active identity whose current certificate is
 signed by that issuer must be replaced, and every exact trust consumer must be
 visible before the first estate effect. Historical identity-to-issuer links do not

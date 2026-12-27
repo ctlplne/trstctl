@@ -126,6 +126,11 @@ func (s *Store) ApplyMigrationRunRecordedTx(
 	// exactly as durable and replayable as the paused status itself.
 	switch run.Status {
 	case migration.RunPaused:
+		// A run that holds before its next cohort has no work out: the only unfinished job
+		// is the one whose result is being recorded.
+		if run.AwaitingConfirmation != "" {
+			break
+		}
 		if err := s.recallMigrationAgentJobsTx(ctx, tx, tenantID, run.ID, at); err != nil {
 			return err
 		}
@@ -173,10 +178,12 @@ func (s *Store) recallMigrationAgentJobsTx(ctx context.Context, tx pgx.Tx, tenan
 // afresh; the idempotent intent makes a re-execution converge.
 func (s *Store) releaseRecalledMigrationAgentJobsTx(ctx context.Context, tx pgx.Tx, tenantID, runID string) error {
 	_, err := tx.Exec(ctx,
+		// A job that reported while the pause was recorded has finished: it keeps the agent
+		// that did it, which says which host holds the previous certificate.
 		`UPDATE outbox
 		    SET agent_recalled_at = NULL,
-		        claimed_by_agent_id = NULL,
-		        claim_expires_at = NULL,
+		        claimed_by_agent_id = CASE WHEN delivered_at IS NOT NULL THEN claimed_by_agent_id END,
+		        claim_expires_at = CASE WHEN delivered_at IS NOT NULL THEN claim_expires_at END,
 		        last_error = ''
 		  WHERE tenant_id = $1
 		    AND agent_recalled_at IS NOT NULL

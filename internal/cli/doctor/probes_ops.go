@@ -89,7 +89,7 @@ func runOpsProbes(ctx context.Context, s *store.Store, opts options) []Probe {
 		FROM outbox
 		WHERE status = 'pending' AND delivered_at IS NULL
 		  AND claimed_by_agent_id IS NULL
-		  AND required_agent_role IN ('host', 'network')
+		  AND required_agent_role IN ('host', 'host_led', 'network')
 		GROUP BY 1, 2
 		ORDER BY 3`)
 	if fabricErr != nil {

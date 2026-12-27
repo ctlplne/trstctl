@@ -266,6 +266,22 @@ func TestServedIssuerMoveMovesEverySiteThroughItsOwnBinding(t *testing.T) {
 	for _, name := range []string{"hr.move.test", "wiki.move.test"} {
 		listens = append(listens, map[string]any{"key": kinds[name].Key, "confirmed": true, "verify_address": "127.0.0.1:1443"})
 	}
+	// A request that names sites moves those and no other: naming the two found sites
+	// alone would leave the managed ones where they are.
+	request["sites"] = listens
+	var some struct {
+		Movable, Selected, Total int
+		Digest                   string
+	}
+	decode(call(operator, http.MethodPost, "/api/v1/lifecycle/issuer-moves/preview", request, http.StatusOK), &some)
+	if some.Movable != 2 || some.Selected != 2 || some.Total != 5 {
+		t.Fatalf("a move of two named sites: %+v", some)
+	}
+	for _, site := range list.Items {
+		if site.Name != "hr.move.test" && site.Name != "wiki.move.test" {
+			listens = append(listens, map[string]any{"key": site.Key})
+		}
+	}
 	request["sites"] = listens
 	decode(call(operator, http.MethodPost, "/api/v1/lifecycle/issuer-moves/preview", request, http.StatusOK), &preview)
 	if preview.Movable != 4 {

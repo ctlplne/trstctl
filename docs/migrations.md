@@ -730,6 +730,10 @@ restricted secrets environment. For 30 days that person goes on counting as a se
 Migration 0707 adds `tenant_personal_keys`: whether the people of an organization may make access
 keys for themselves, and how long such a key may last. Without a row they may, for 30 days.
 
+Migrations 0708 and 0709 let a host job carry the role `host_led`, for the steps of a run that a
+person leads, and index such jobs. An older control plane gives that role to no agent, so it
+cannot take a step of a run whose record it does not read.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

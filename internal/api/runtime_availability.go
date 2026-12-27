@@ -26,6 +26,7 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	case "listIncidentExecutions", "getIncidentExecution",
 		"startFleetReissuance", "listFleetReissuanceRuns", "getFleetReissuanceRun",
 		"pauseFleetReissuance", "resumeFleetReissuance", "rollbackFleetReissuance", "exportFleetReissuanceEvidence",
+		"takeBackFleetReissuance", "revokeReplacedFleetReissuance", "removeFleetReissuanceAnchors",
 		"listRemediationPlaybooks", "runRemediationPlaybook", "listRemediationPlaybookRuns", "getRemediationPlaybookRun",
 		"listOwnerRemediationActions", "acceptOwnerRemediationAction", "dispatchResponseIntegrations":
 		return runtimeDependency(a.remediation,

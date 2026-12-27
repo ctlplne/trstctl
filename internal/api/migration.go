@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -81,6 +82,8 @@ type migrationStartWave struct {
 	ID      string                 `json:"id"`
 	Ordinal int                    `json:"ordinal"`
 	Members []migrationStartMember `json:"members"`
+	// Confirm holds the run before this wave until a person resumes it.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 type migrationStartMember struct {
@@ -388,6 +391,9 @@ func (a *API) startMigrationRun(w http.ResponseWriter, r *http.Request) {
 			if err := requireMigrationIssuePermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
+			if waitsForConfirmation(req.Waves) {
+				return 0, nil, errStatus(http.StatusBadRequest, "confirm holds a wave of a compromise response only; pause this run instead")
+			}
 			run, gated, err := a.buildMigrationRun(ctx, tenantID, idempotencyKey, req)
 			if err != nil {
 				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
@@ -444,6 +450,10 @@ func (a *API) startMigrationRun(w http.ResponseWriter, r *http.Request) {
 			}
 			return http.StatusCreated, recorded.Run, nil
 		})
+}
+
+func waitsForConfirmation(waves []migrationStartWave) bool {
+	return slices.ContainsFunc(waves, func(wave migrationStartWave) bool { return wave.Confirm })
 }
 
 func (a *API) buildMigrationRun(ctx context.Context, tenantID, idempotencyKey string, req migrationStartRequest) (migration.Run, []migrationGatedMember, error) {
@@ -598,7 +608,7 @@ func (a *API) assembleMigrationRun(ctx context.Context, tenantID, idempotencyKey
 		RevokePredecessors: req.RevokePredecessors}
 	var gated []migrationGatedMember
 	for _, requestedWave := range req.Waves {
-		wave := migration.RunWave{ID: strings.TrimSpace(requestedWave.ID), Ordinal: requestedWave.Ordinal}
+		wave := migration.RunWave{ID: strings.TrimSpace(requestedWave.ID), Ordinal: requestedWave.Ordinal, Confirm: requestedWave.Confirm}
 		for _, requestedMember := range requestedWave.Members {
 			member, gatedMember, err := a.buildMigrationMember(ctx, tenantID, issuer.id, issuer.anchorPEM, issuer.anchorFingerprint,
 				requestedMember.IdentityID, requestedMember.AgentID, requestedMember.TrustAnchorPath)
@@ -1246,6 +1256,14 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 		if err := refuseIncidentMigrationMutation(held.Run); err != nil {
 			return 0, nil, err
 		}
+		// A host keeps one earlier certificate. A service that a later change touched stays
+		// on its certificate and the rest of the run goes back.
+		var kept map[string]string
+		if operation == "rollback" {
+			if kept, err = a.membersTheHostCannotRestore(ctx, tenantID, held.Run); err != nil {
+				return 0, nil, err
+			}
+		}
 		updated, err := a.orch.UpdateMigrationRun(ctx, tenantID, runID,
 			orchestrator.MigrationEventID(tenantID, runID, operation+":"+idempotencyKey),
 			func(current migration.Run) (migration.Run, []migration.Action, error) {
@@ -1256,7 +1274,7 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 				case "resume":
 					return migration.ResumeRun(current)
 				case "rollback":
-					return migration.StartRollback(current, time.Now().UTC())
+					return migration.StartRollback(migration.KeepSuccessors(current, kept), time.Now().UTC())
 				case "end":
 					next, err := migration.EndRun(current, req.Reason)
 					return next, nil, err

@@ -6461,33 +6461,55 @@ export interface FleetReissuanceHealthGate {
 
 export interface FleetReissuancePreview {
   affected_identity_ids: string[];
+  authorities_below?: { id: string; name: string; status: string }[];
   blockers: string[];
   candidate_trust_hosts?: string[];
   candidate_trust_store_ids?: string[];
   capability: string;
+  cohorts?: MigrationRunStartWave[];
+  compromised_ca?: { id: string; name: string; status: string };
+  counts?: { certificates: number; hosts: number; movable_sites: number; sites: number; trusting_hosts: number; unmovable_certificates: number };
   durable_writes: string[];
   effect_free: boolean;
   exact_trust_hosts: string[];
   exact_trust_store_ids: string[];
+  next_sites_after?: string;
+  next_trusting_after?: string;
+  next_unmovable_after?: string;
   outside_calls: string[];
   ready: boolean;
   signer_calls: number;
+  sites?: { agent_id?: string; ca_name: string; host_name?: string; identity_id: string; movable: boolean; name: string; owner_id?: string; owner_name?: string; reason?: string; serial: string; service: string }[];
+  sites_left_for_later_runs?: number;
+  sites_per_run?: number;
+  trusting_hosts?: string[];
+  unmovable_certificates?: { action: string; ca_name: string; certificate_id: string; names: string[]; serial: string; where?: string }[];
 }
 
 export interface FleetReissuanceRequest {
-  cohorts: MigrationRunStartWave[];
+  cohorts?: MigrationRunStartWave[];
+  confirm_groups?: boolean;
+  first_identity_ids?: string[];
+  group_by?: "host" | "owner";
   issuer_id: string;
   mode: "live" | "game_day";
   reason?: string;
   replacement_authority_id: string;
   rollback_ref?: string;
+  sites_after?: string;
+  trust_anchor_path?: string;
+  trusting_after?: string;
+  unmovable_after?: string;
 }
 
 export interface FleetReissuanceRun {
   affected_identity_ids: string[];
+  anchors?: ({ agent_id: string; at?: string; command?: string; detail?: string; host_name: string; path: string; state: "can_remove" | "blocked" | "removing" | "removed" | "failed" | "by_hand" })[];
+  awaiting_confirmation?: string;
   batch_count: number;
   batch_size: number;
   batches: FleetReissuanceBatch[];
+  can_revoke_replaced?: boolean;
   candidate_trust_hosts: string[];
   candidate_trust_store_ids: string[];
   connector?: string;
@@ -6518,8 +6540,10 @@ export interface FleetReissuanceRun {
   replacement_identities?: Identity[];
   replacement_identity_ids: string[];
   revocation_publication?: { current?: boolean; expiring?: number; fresh?: number; observed?: boolean; stale?: number; unreachable?: number };
+  revocation_started?: boolean;
   revoked_identity_ids: string[];
   rollback_refs: string[];
+  sites?: FleetReissuanceSite[];
   status: string;
   target?: string;
   tenant_id: string;
@@ -6529,6 +6553,26 @@ export interface FleetReissuanceRun {
 export interface FleetReissuanceRunList {
   items: FleetReissuanceRun[];
   next_cursor?: string;
+}
+
+export interface FleetReissuanceSite {
+  can_take_back: boolean;
+  cannot_take_back?: string;
+  group: string;
+  identity_id: string;
+  moved_at?: string;
+  name: string;
+  revoked_at?: string;
+  service: string;
+  state: "waiting" | "moving" | "moved" | "failed" | "going_back" | "taken_back" | "rolled_back" | "replaced_revoked";
+  taken_back_at?: string;
+}
+
+export interface FleetReissuanceTakeBackRequest {
+  group?: string;
+  identity_ids?: string[];
+  reason?: string;
+  rollback_ref?: string;
 }
 
 export interface GraphAccessGrant {
@@ -7258,6 +7302,7 @@ export interface IssuerMovePreview {
   issuer_name: string;
   items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; key_type_changes?: boolean; kind: "managed" | "found" | "cannot_move"; movable: boolean; name: string; needs?: string[]; new_key?: string; owner_id?: string; preview?: EndpointBindingPreview; proof?: "host" | "person"; proof_note?: string; reason?: string; target_id?: string; target_name?: string })[];
   movable: number;
+  selected: number;
   total: number;
   truncated?: boolean;
 }
@@ -8524,6 +8569,7 @@ export interface MigrationPredecessorPreview {
 
 export interface MigrationRun {
   approval?: MigrationApprovalUse;
+  awaiting_confirmation?: string;
   end_reason?: string;
   halt_reason?: string;
   id: string;
@@ -8537,6 +8583,7 @@ export interface MigrationRun {
   rollback_stage?: string;
   rollback_wave_id?: string;
   status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete" | "ended";
+  take_back?: string[];
   waiting?: ({ agent_name?: string; detail: string; identity_id: string; job_kind: string; reason: "job_kind_not_allowed" | "agent_removed" | "agent_not_reporting" | "agent_working" | "waiting_for_agent" | "waiting_for_control_plane" | "delivery_failed" | "waiting_for_traffic"; service: string; since?: string; wave_id: string })[];
   waves: MigrationRunWave[];
 }
@@ -8554,14 +8601,18 @@ export interface MigrationRunList {
 export interface MigrationRunMember {
   attempt?: number;
   binding: MigrationMemberBinding;
+  generation?: number;
   identity_id: string;
   kept_successor?: string;
   kept_trust?: boolean;
   live_verified_at?: string;
   revocation_verdict?: string;
+  revoked_at?: string;
   rollback_successor_verdict?: string;
   rollback_trust_verdict?: string;
   successor_verdict?: string;
+  taken_back?: boolean;
+  taken_back_at?: string;
   traffic_verdict?: string;
   trust_unchanged?: boolean;
   trust_verdict?: string;
@@ -8596,12 +8647,14 @@ export interface MigrationRunStartRequest {
 }
 
 export interface MigrationRunStartWave {
+  confirm?: boolean;
   id: string;
   members: MigrationRunStartMember[];
   ordinal: number;
 }
 
 export interface MigrationRunWave {
+  confirm?: boolean;
   halt_reason?: string;
   id: string;
   members: MigrationRunMember[];

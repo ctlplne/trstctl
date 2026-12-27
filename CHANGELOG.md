@@ -681,6 +681,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   an uncertain delivery for a person: the order goes on when the lease of the dead worker ends,
   and the CA still signs one certificate. A CA that refuses the finalize request, for example with
   a rate limit, is asked again later instead of the order being held.
+- **A compromised CA of your own is replaced in steps that you control.** Open the CA and choose
+  **This CA is compromised**: move one site, then groups that you choose, pause, take a group
+  back, go on, and revoke the old certificates only when everything works. At the end, trstctl
+  removes the trust files of that CA that it wrote, and lists the others with the command for each
+  host.
+- Fleet re-issuance takes the ID of a CA of your own.
+- A rollback of a move gives a managed site the certificate that it had before, a move that names
+  sites moves only those, and a rollback that takes nothing back ends with an error that says why.
 
 ### Hosts and agents
 
@@ -874,6 +882,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Files with private keys that an interrupted delivery left behind are wiped and removed at the
   next start of the agent, and by the purge of a compromised key.
 - A trust job that is sent again no longer keeps the root of the run through a rollback.
+- The agent reads its trust stores again after each job and at its rescan interval, not only at
+  its start.
 
 ### Discovery and inventory
 

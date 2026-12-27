@@ -32,7 +32,7 @@ const hostRetryEvidenceSQL = `
         o.id, o.status, c.issuance_idempotency_key, signed.statement
  FROM connector_delivery_receipts r
  JOIN outbox o ON o.tenant_id=r.tenant_id AND o.id=r.outbox_id
-      AND o.destination='endpoint.renew' AND o.required_agent_role='host'
+      AND o.destination='endpoint.renew' AND o.required_agent_role IN ('host','host_led')
       AND o.idempotency_key=r.idempotency_key AND o.agent_recalled_at IS NULL
  JOIN connector_delivery_receipts v ON v.tenant_id=r.tenant_id
       AND v.idempotency_key=r.idempotency_key||':verified' AND v.status='verify_failed'
@@ -77,7 +77,7 @@ const hostRetryEvidenceSQL = `
                      AND newer.latest_event_sequence>v.latest_event_sequence)
    AND NOT EXISTS (SELECT 1 FROM outbox other WHERE other.tenant_id=r.tenant_id
                    AND other.id<>o.id AND (other.id>o.id OR other.status IN ('pending','processing'))
-                   AND other.required_agent_role='host'
+                   AND other.required_agent_role IN ('host','host_led')
                    AND CASE WHEN other.destination IN ('connector.rollback','connector.deploy','endpoint.renew','endpoint.contain','endpoint.purge')
                      THEN convert_from(other.payload,'UTF8')::jsonb->>'target_id' END=t.id::text)
 `

@@ -42,6 +42,7 @@ import { CapabilityActionNotice, capabilityExecutionReason } from "@/components/
 import { useTranslation, type I18nContextValue, translateNow } from "@/i18n/I18nProvider";
 import { IncidentExecutionProof, IncidentSeverityBadge, IncidentSituationSummary } from "./incidents/IncidentsPageParts";
 import { FleetReissuanceConfiguration, FleetReissuanceTable } from "./incidents/FleetReissuanceParts";
+import { OwnCACompromise } from "./incidents/OwnCACompromise";
 import { OutboxRecoveryPanel } from "./incidents/OutboxRecoveryPanel";
 import { RehearsalsPanel } from "./incidents/RehearsalsPanel";
 import { formatDateTime } from "@/i18n/format";
@@ -1413,6 +1414,7 @@ export function Incidents() {
           </h2>
           <p className="mt-1 max-w-4xl text-sm text-muted-foreground">{translateNow("incidents.fleet.planSummary")}</p>
         </div>
+        <OwnCACompromise />
         <FleetReissuanceConfiguration initialReason={form.reason} running={runningFleet} onStart={(request) => startFleetReissuance(request)} />
         {fleetError && <ErrorState title={translateNow("source.fleet.reissuance.failed.734d656156")}>{fleetError}</ErrorState>}
         {latestFleetRun && (

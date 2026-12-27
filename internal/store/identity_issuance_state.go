@@ -178,7 +178,7 @@ func issuanceStatesBoundTx(ctx context.Context, tx pgx.Tx, tenantID string, ids 
           AND convert_from(j.payload,'UTF8')::jsonb->>'to'='issued'
         LEFT JOIN outbox h ON h.tenant_id=t.tenant_id AND h.destination='endpoint.renew'
           AND h.idempotency_key='host-issue:issue:transition:'||t.idempotency_key
-          AND h.required_agent_role IN ('host','network')
+          AND h.required_agent_role IN ('host', 'host_led', 'network')
           AND convert_from(h.payload,'UTF8')::jsonb->>'identity_id'=t.identity_id::text
         WHERE t.tenant_id=$1 AND t.identity_id=ANY($2::uuid[])
           AND t.event_type='identity.issued' AND t.from_state='requested'

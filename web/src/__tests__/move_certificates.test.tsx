@@ -44,6 +44,7 @@ function preview(withKey: boolean): IssuerMovePreview {
     movable: withKey ? 2 : 1,
     blocked: withKey ? 1 : 2,
     total: 3,
+    selected: 3,
     items: sites.items.map((item) => ({
       ...item,
       movable: item.kind === "managed" || (withKey && item.kind === "found"),
@@ -136,7 +137,8 @@ it("takes a person from a distrusted authority through one review and one confir
     to_issuer: { source: "private", id: "ca-new" },
     connector: "nginx",
     preview_digest: "sha256:reviewed",
-    sites: [{ key: "file:a:/srv/hr.crt", confirmed: true, skip: false, key_path: "/srv/hr.key" }],
+    // Once a choice is made every movable site is named: a request that names sites moves only those.
+    sites: [{ key: "identity:1" }, { key: "file:a:/srv/hr.crt", confirmed: true, skip: false, key_path: "/srv/hr.key" }],
   });
   expect(review).toHaveBeenCalledTimes(2);
 

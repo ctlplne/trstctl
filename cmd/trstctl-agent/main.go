@@ -1113,9 +1113,8 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	defer stopOther() // cancel before the mTLS channel closes on rotation
 	startupDone := startInventorySteps(otherCtx, startupInventorySteps(o, a, reports))
 	var rescanner *certificateRescanner
-	if len(o.inventoryCertRoots) > 0 {
-		rescanner = startCertificateRescanner(otherCtx, startupDone, o.inventoryRescanEvery, inventoryRescanSettle, minInventoryRescanEvery,
-			func(c context.Context) error { return reportFilesystemInventory(c, a, reports, o.inventoryCertRoots) })
+	if rescan := inventoryRescan(o, a, reports); rescan != nil {
+		rescanner = startCertificateRescanner(otherCtx, startupDone, o.inventoryRescanEvery, inventoryRescanSettle, minInventoryRescanEvery, rescan)
 	}
 
 	stopObserver := startObserver(ctx, a, ch) // X1: passive handshake observation, observer role only
@@ -1579,6 +1578,26 @@ func reportWindowsStoreInventory(ctx context.Context, a *agent.Agent, ch agent.C
 		found = append(found, got...)
 	}
 	return reportFoundInventory(ctx, a, ch, agentdiscovery.SourceWindowsCert, found, 30, "windows certificate store inventory")
+}
+
+// inventoryRescan is what a later scan reads again: the certificate folders and the trust
+// stores, which host jobs and people both change while the agent runs. It is nil when the
+// agent reads neither.
+func inventoryRescan(o agentOptions, a *agent.Agent, ch agent.ChannelClient) func(context.Context) error {
+	certificates, trust := len(o.inventoryCertRoots) > 0, hasTrustStoreInventory(o)
+	if !certificates && !trust {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		var err error
+		if certificates {
+			err = reportFilesystemInventory(ctx, a, ch, o.inventoryCertRoots)
+		}
+		if trust {
+			err = errors.Join(err, reportTrustStoreInventory(ctx, a, ch, o))
+		}
+		return err
+	}
 }
 
 func hasTrustStoreInventory(o agentOptions) bool {

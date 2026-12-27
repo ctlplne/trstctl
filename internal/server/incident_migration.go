@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // handleIncidentMigrationRevoke is H3's exact predecessor gate. It runs on the
@@ -83,10 +85,14 @@ func (d *issuanceDispatcher) handleIncidentMigrationRevoke(ctx context.Context, 
 			return err
 		}
 	} else {
-		if err := d.orch.RevokeCertificateForCAWithEventID(ctx, m.TenantID,
-			orchestrator.MigrationEventID(m.TenantID, intent.RunID, "predecessor-revoked:"+m.IdempotencyKey),
-			cert.Fingerprint, cert.Serial, intent.PredecessorCAID, reason, reasonCode); err != nil {
-			return err
+		// A redelivery after a later step failed finds the revocation made. The issuer
+		// takes one decision for a serial, so it is not asked for a second one.
+		if cert.Status != "revoked" {
+			if err := d.orch.RevokeCertificateForCAWithEventID(ctx, m.TenantID,
+				orchestrator.MigrationEventID(m.TenantID, intent.RunID, "predecessor-revoked:"+m.IdempotencyKey),
+				cert.Fingerprint, cert.Serial, intent.PredecessorCAID, reason, reasonCode); err != nil {
+				return err
+			}
 		}
 		// The predecessor's issuing authority owns its CRL. Publish that exact
 		// authority before acknowledging the revocation gate; a platform CRL
@@ -107,7 +113,7 @@ func (d *issuanceDispatcher) handleIncidentMigrationRevoke(ctx context.Context, 
 			}
 			return migration.Observe(current, migration.Observation{
 				WaveID: intent.WaveID, IdentityID: intent.IdentityID,
-				Stage: migration.StageRevocation, Verdict: migration.VerdictVerified,
+				Stage: migration.StageRevocation, Verdict: migration.VerdictVerified, At: time.Now().UTC(),
 			})
 		})
 	if err != nil {
@@ -117,6 +123,13 @@ func (d *issuanceDispatcher) handleIncidentMigrationRevoke(ctx context.Context, 
 }
 
 func (d *issuanceDispatcher) publishPredecessorCRL(ctx context.Context, tenantID, caID string) error {
+	// A revoked CA signs no revocation list any more. Its parent lists the CA itself,
+	// which ends every certificate below it.
+	if authority, err := d.store.GetCAAuthority(ctx, tenantID, caID); err == nil && authority.Status == "revoked" {
+		return nil
+	} else if err != nil && !store.IsNotFound(err) {
+		return err
+	}
 	if caID == IssuingCAID() {
 		if d.publishCRL == nil {
 			return errors.New("server: predecessor platform CA CRL publication is unavailable")

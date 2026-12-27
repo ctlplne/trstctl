@@ -74,6 +74,11 @@ func migrationRunPrivacyPolicy() events.PrivacyEventPolicy {
 		privacyRule("/run/waves/*/members/*/binding/predecessor_ca_id", opaque),
 		privacyRule("/run/waves/*/members/*/binding/environment", opaque),
 		privacyRule("/run/waves/*/members/*/binding/successor_fingerprint", opaque),
+		privacyRule("/run/anchor_removals/*/agent_id", opaque), privacyRule("/run/anchor_removals/*/path", token),
+		privacyRule("/run/anchor_removals/*/fingerprint", opaque), privacyRule("/run/anchor_removals/*/anchor_pem", opaque),
+		privacyRule("/run/anchor_removals/*/verdict", opaque), privacyRule("/run/anchor_removals/*/cause", clear),
+		privacyRule("/run/take_back/*", opaque), privacyRule("/run/awaiting_confirmation", token),
+		privacyRule("/run/waves/*/members/*/kept_successor", clear),
 		privacyRule("/actions/*/kind", opaque), privacyRule("/actions/*/wave_id", token),
 		privacyRule("/actions/*/identity_id", opaque),
 	)

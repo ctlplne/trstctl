@@ -635,6 +635,8 @@ public final class OpenApiSchemas {
       "FleetReissuanceRequest",
       "FleetReissuanceRun",
       "FleetReissuanceRunList",
+      "FleetReissuanceSite",
+      "FleetReissuanceTakeBackRequest",
       "GraphAccessGrant",
       "GraphAccessLink",
       "GraphEdge",

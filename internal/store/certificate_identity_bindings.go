@@ -153,6 +153,11 @@ func certificateBindingsSQL(selection, identitySQL string) string {
 			JOIN outbox j ON j.tenant_id=$1 AND j.destination='endpoint.renew'
 			 AND j.required_agent_role='host'
 			 AND ` + agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text") + `
+			UNION ALL
+			SELECT c.id, j.payload FROM selected c
+			JOIN outbox j ON j.tenant_id=$1 AND j.destination='endpoint.renew'
+			 AND j.required_agent_role='host_led'
+			 AND ` + agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text") + `
 		), bindings AS MATERIALIZED (
 			SELECT c.id AS certificate_id, t.identity_id::text FROM selected c
 			JOIN identity_transitions t ON t.tenant_id=$1 AND t.idempotency_key <> ''

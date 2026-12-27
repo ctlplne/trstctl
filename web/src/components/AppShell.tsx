@@ -432,6 +432,7 @@ function routeLabel(pathname: string, t: (key: MessageKey) => string): string {
   if (pathname === "/") return t("nav.item.dashboard");
   if (pathname === "/wizard") return t("source.set.up.trstctl.b56c208e41");
   if (pathname === "/styleguide") return "Design system";
+  if (pathname === "/ca-compromise") return t("compromise.title");
   for (const item of primaryNavItems) {
     const base = item.to.split("?")[0];
     if (base === pathname) return t(item.labelKey);

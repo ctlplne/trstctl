@@ -92,6 +92,11 @@ contains the equivalent reviewed CLI transitions and external-issuer limits.
 
 ## 3. Replace a compromised CA across its fleet
 
+For an issuing CA of your own trstctl hierarchy, follow
+[the runbook steps](../runbooks/incident-response.md#scenario-one-of-your-own-issuing-cas-is-compromised):
+you can stop, take a group back, and revoke at the end. The text below is for an issuer
+that you registered.
+
 Use **Security incidents → Fleet re-issuance** for CA compromise. Select the
 compromised issuer and clean replacement authority, then assign every affected
 active identity to an exact enrolled agent and public trust-anchor path in ordered

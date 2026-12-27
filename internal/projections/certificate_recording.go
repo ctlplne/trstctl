@@ -383,6 +383,7 @@ var certificateMetadataEventTypes = [...]string{
 	EventCertificateCustodyAttested, EventCertificateCustodyDeviceAttested, EventCertificateRevoked, EventCertificateSuperseded,
 	EventCertificateReprotectionCutover,
 	EventCertificateRevocationBatchApplied, EventMigrationRunRecorded,
+	EventMigrationLedRunStarted, EventMigrationLedRunAdvanced,
 	EventOwnerDeleted, EventPrivacySubjectErased, EventPrivacyRetentionEnforced,
 	EventEndpointVerified, EventOwnershipAssigned,
 	// A215: recovered certificate bytes fill a row's empty DER.

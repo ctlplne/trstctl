@@ -2634,6 +2634,11 @@ function AuthorityDetailDialog({
         <CARolloverDraft authority={authority} />
         {offlineRoot && <p className="rounded-control border border-border bg-muted/40 p-3 text-sm">{t("caHierarchy.offline.rootReadOnly")}</p>}
         <footer className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+          {!offlineRoot && (
+            <Link className="mr-auto self-center text-link underline" to={`/ca-compromise?ca=${encodeURIComponent(authority.id)}`}>
+              {t("compromise.open")}
+            </Link>
+          )}
           {offlineRoot ? (
             <Button type="button" onClick={onOpenImports}>
               {t("caHierarchy.offline.createIntermediate")}

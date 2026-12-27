@@ -60,7 +60,7 @@ func (s *Store) WakeTargetDeliveries(ctx context.Context, tenantID, targetID str
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE outbox SET next_attempt_at = now()
 			 WHERE tenant_id = $1 AND destination = 'connector.deploy' AND effect_lane = $2
-			   AND status = 'pending' AND required_agent_role IS DISTINCT FROM 'host' AND next_attempt_at > now()`,
+			   AND status = 'pending' AND COALESCE(required_agent_role, '') NOT IN ('host', 'host_led') AND next_attempt_at > now()`,
 			tenantID, ConnectorTargetLanePrefix+targetID)
 		return err
 	})
@@ -72,7 +72,7 @@ const serverRetrySQL = `
  SELECT r.identity_id::text, t.id::text, t.revision_id, r.fingerprint, r.attempts, o.id
    FROM connector_delivery_receipts r
    JOIN outbox o ON o.tenant_id = r.tenant_id AND o.id = r.outbox_id AND o.destination = 'connector.deploy'
-        AND o.status IN ('pending', 'failed') AND o.required_agent_role IS DISTINCT FROM 'host'
+        AND o.status IN ('pending', 'failed') AND COALESCE(o.required_agent_role, '') NOT IN ('host', 'host_led')
    JOIN identities i ON i.tenant_id = r.tenant_id AND i.id = r.identity_id
    JOIN deployment_targets t ON t.tenant_id = r.tenant_id AND t.id = r.bound_target_id AND t.enabled
    JOIN certificates c ON c.tenant_id = r.tenant_id AND c.fingerprint = r.fingerprint

@@ -5377,8 +5377,30 @@ func componentSchemas() map[string]*Schema {
 		"issuer_id": uuid(), "replacement_authority_id": uuid(),
 		"mode":   {Type: "string", Enum: []string{"live", "game_day"}},
 		"reason": str(), "cohorts": {Type: "array", Items: ref("MigrationRunStartWave")},
-		"rollback_ref": str(),
-	}, "issuer_id", "replacement_authority_id", "mode", "cohorts")
+		"rollback_ref":       str(),
+		"group_by":           {Type: "string", Enum: []string{groupByHost, groupByOwner}, Description: "for an own CA without cohorts: propose one group for each host or owner"},
+		"first_identity_ids": {Type: "array", Items: uuid(), Description: "for an own CA without cohorts: the services of the first group; one service when left out"},
+		"confirm_groups":     {Type: "boolean", Description: "for an own CA without cohorts: hold every proposed group after the first until a person resumes the run"},
+		"trust_anchor_path":  {Type: "string", Description: "for an own CA: where a host that does not trust the new root yet writes it"},
+		"sites_after":        {Type: "string", Description: "for a preview: list sites after this one, as next_sites_after answered"},
+		"unmovable_after":    {Type: "string", Description: "for a preview: list certificates that cannot move after this one"},
+		"trusting_after":     {Type: "string", Description: "for a preview: list hosts that trust the CA after this one"},
+	}, "issuer_id", "replacement_authority_id", "mode")
+	fleetCAReferenceSchema := object(map[string]*Schema{"id": uuid(), "name": str(), "status": str()}, "id", "name", "status")
+	fleetSiteSchema := object(map[string]*Schema{
+		"identity_id": uuid(), "name": str(), "owner_id": uuid(), "owner_name": str(), "agent_id": uuid(), "host_name": str(),
+		"service": str(), "serial": str(), "ca_name": str(), "movable": {Type: "boolean"}, "reason": str(),
+	}, "identity_id", "name", "service", "serial", "ca_name", "movable")
+	fleetUnmovableSchema := object(map[string]*Schema{
+		"certificate_id": uuid(), "names": {Type: "array", Items: str()}, "serial": str(), "ca_name": str(), "where": str(), "action": str(),
+	}, "certificate_id", "names", "serial", "ca_name", "action")
+	fleetRunSiteSchema := object(map[string]*Schema{
+		"identity_id": uuid(), "name": str(), "service": str(), "group": str(),
+		"state": {Type: "string", Enum: []string{fleetSiteWaiting, fleetSiteMoving, fleetSiteMoved, fleetSiteFailed,
+			fleetSiteGoingBack, fleetSiteTakenBack, fleetSiteRestored, fleetSiteRevoked}},
+		"moved_at": timestamp(), "taken_back_at": timestamp(), "revoked_at": timestamp(),
+		"can_take_back": {Type: "boolean"}, "cannot_take_back": str(),
+	}, "identity_id", "name", "service", "group", "state", "can_take_back")
 	fleetReissuancePreview := object(map[string]*Schema{
 		"capability": str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"blockers":                  {Type: "array", Items: str()},
@@ -5390,9 +5412,27 @@ func componentSchemas() map[string]*Schema {
 		"outside_calls":             {Type: "array", Items: str()},
 		"signer_calls":              {Type: "integer"},
 		"durable_writes":            {Type: "array", Items: str()},
+		"compromised_ca":            fleetCAReferenceSchema,
+		"authorities_below":         {Type: "array", Items: fleetCAReferenceSchema},
+		"sites":                     {Type: "array", Items: fleetSiteSchema},
+		"unmovable_certificates":    {Type: "array", Items: fleetUnmovableSchema},
+		"trusting_hosts":            {Type: "array", Items: str()},
+		"cohorts":                   {Type: "array", Items: ref("MigrationRunStartWave")},
+		"counts": object(map[string]*Schema{
+			"certificates": {Type: "integer"}, "sites": {Type: "integer"}, "movable_sites": {Type: "integer"},
+			"hosts": {Type: "integer"}, "trusting_hosts": {Type: "integer"}, "unmovable_certificates": {Type: "integer"},
+		}, "certificates", "sites", "movable_sites", "hosts", "trusting_hosts", "unmovable_certificates"),
+		"sites_per_run":             {Type: "integer", Description: "how many services one run carries"},
+		"sites_left_for_later_runs": {Type: "integer"},
+		"next_sites_after":          str(), "next_unmovable_after": str(), "next_trusting_after": str(),
 	}, "capability", "ready", "effect_free", "blockers", "exact_trust_store_ids", "exact_trust_hosts", "affected_identity_ids", "outside_calls", "signer_calls", "durable_writes")
 	fleetReissuanceActionReq := object(map[string]*Schema{
 		"reason": str(), "rollback_ref": str(),
+	})
+	fleetReissuanceTakeBackReq := object(map[string]*Schema{
+		"reason": str(), "rollback_ref": str(),
+		"identity_ids": {Type: "array", Items: uuid(), Description: "the services to take back; or name a group"},
+		"group":        {Type: "string", Description: "take back every moved service of this group"},
 	})
 	serviceNowTicketReq := object(map[string]*Schema{
 		"instance_url":           str(),
@@ -7140,6 +7180,7 @@ func componentSchemas() map[string]*Schema {
 	migrationRunStartWave := object(map[string]*Schema{
 		"id": str(), "ordinal": {Type: "integer"},
 		"members": {Type: "array", Items: ref("MigrationRunStartMember")},
+		"confirm": {Type: "boolean", Description: "hold the run before this wave until a person resumes it"},
 	}, "id", "ordinal", "members")
 	migrationRunStartRequest := object(map[string]*Schema{
 		"plan_id": str(), "new_authority_id": {Type: "string", Format: "uuid", Description: "the trstctl CA authority the members move to; omit with new_external_ca_id"},
@@ -7177,12 +7218,14 @@ func componentSchemas() map[string]*Schema {
 		"rollback_successor_verdict": str(), "rollback_trust_verdict": str(),
 		"traffic_verdict": str(), "live_verified_at": timestamp(),
 		"revocation_verdict": str(), "attempt": {Type: "integer"},
+		"taken_back": {Type: "boolean"}, "taken_back_at": timestamp(), "generation": {Type: "integer"}, "revoked_at": timestamp(),
 		"trust_unchanged": {Type: "boolean", Description: "True when the host refused the trust file and wrote nothing, so that a rollback has nothing to remove there."},
 		"kept_successor":  {Type: "string", Description: "Why a rollback leaves this member on its new certificate and trust."},
 		"kept_trust":      {Type: "boolean", Description: "A rollback left this member's trust file, because a service on the host stays on the new certificate."},
 	}, "identity_id", "binding")
 	migrationRunWave := object(map[string]*Schema{
 		"id": str(), "ordinal": {Type: "integer"}, "phase": str(), "started": {Type: "boolean"}, "halt_reason": str(),
+		"confirm": {Type: "boolean"},
 		"members": {Type: "array", Items: ref("MigrationRunMember")},
 	}, "id", "ordinal", "members", "phase", "started")
 	migrationRun := object(map[string]*Schema{
@@ -7191,6 +7234,8 @@ func componentSchemas() map[string]*Schema {
 		}},
 		"waves":       {Type: "array", Items: ref("MigrationRunWave")},
 		"halt_reason": str(), "rollback_wave_id": str(), "rollback_stage": str(), "rollback_attempt": {Type: "integer"}, "pause_reason": str(), "end_reason": {Type: "string", Description: "Why a person ended a halted run."},
+		"take_back":                       {Type: "array", Items: uuid()},
+		"awaiting_confirmation":           str(),
 		"approval":                        ref("MigrationApprovalUse"),
 		"require_observed_traffic":        {Type: "boolean"},
 		"observed_traffic_window_seconds": {Type: "integer"},
@@ -7960,6 +8005,14 @@ func componentSchemas() map[string]*Schema {
 		"idempotency_key": str(), "created_by": str(), "created_at": timestamp(), "updated_at": timestamp(),
 		"replacement_identities": {Type: "array", Items: ref("Identity")},
 		"connector_deliveries":   {Type: "array", Items: ref("ConnectorDelivery")},
+		"sites":                  {Type: "array", Items: ref("FleetReissuanceSite")},
+		"awaiting_confirmation":  str(),
+		"can_revoke_replaced":    {Type: "boolean"},
+		"revocation_started":     {Type: "boolean"},
+		"anchors": {Type: "array", Items: object(map[string]*Schema{
+			"agent_id": str(), "host_name": str(), "path": str(), "detail": str(), "command": str(), "at": timestamp(),
+			"state": {Type: "string", Enum: []string{anchorCanRemove, anchorBlocked, anchorRemoving, anchorRemoved, anchorFailed, anchorByHand}},
+		}, "agent_id", "host_name", "path", "state")},
 	}, "id", "tenant_id", "issuer_id", "mode", "exact_trust_store_ids", "exact_trust_hosts",
 		"candidate_trust_store_ids", "candidate_trust_hosts", "status", "phase", "batch_size",
 		"batch_count", "next_batch_index", "graph_impact", "affected_identity_ids",
@@ -10312,6 +10365,8 @@ func componentSchemas() map[string]*Schema {
 		"FleetReissuanceRequest":                fleetReissuanceReq,
 		"FleetReissuancePreview":                fleetReissuancePreview,
 		"FleetReissuanceActionRequest":          fleetReissuanceActionReq,
+		"FleetReissuanceTakeBackRequest":        fleetReissuanceTakeBackReq,
+		"FleetReissuanceSite":                   fleetRunSiteSchema,
 		"FleetReissuanceRun":                    fleetReissuanceRun,
 		"FleetReissuanceRunList":                list("FleetReissuanceRun"),
 		"FleetReissuanceEvidence":               fleetReissuanceEvidence,

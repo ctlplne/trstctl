@@ -62,6 +62,28 @@ func MigrationRunID(tenantID, idempotencyKey string) string {
 		[]byte("run\x00"+tenantID+"\x00"+idempotencyKey)).String()
 }
 
+// A run that a person leads is recorded under names of its own: a release without its holds
+// and take-backs would drive it wrongly from the shared record, and skips a name that it does
+// not know.
+func migrationStartEventType(run migration.Run) string {
+	if migration.Led(run) {
+		return projections.EventMigrationLedRunStarted
+	}
+	return projections.EventMigrationRunRecorded
+}
+
+func migrationAdvanceEventType(run migration.Run) string {
+	if migration.Led(run) {
+		return projections.EventMigrationLedRunAdvanced
+	}
+	return projections.EventMigrationRunRecorded
+}
+
+func isMigrationRunEvent(eventType string) bool {
+	return eventType == projections.EventMigrationRunRecorded ||
+		eventType == projections.EventMigrationLedRunStarted || eventType == projections.EventMigrationLedRunAdvanced
+}
+
 // RecordMigrationRun appends one complete aggregate snapshot, projects it, and
 // publishes only the effects this transition newly licensed in one tenant SQL
 // transaction. The append may win before SQL; ReconcileOutbox replays Actions.
@@ -101,7 +123,7 @@ func (o *Orchestrator) RecordMigrationRun(
 			return err
 		}
 		if found {
-			if retained.ID != eventID || retained.Type != projections.EventMigrationRunRecorded ||
+			if retained.ID != eventID || retained.Type != migrationStartEventType(run) ||
 				retained.TenantID != tenantID || !bytes.Equal(retained.Data, payload) {
 				return fmt.Errorf("%w: canonical migration run differs", store.ErrIdempotencyConflict)
 			}
@@ -126,13 +148,13 @@ func (o *Orchestrator) RecordMigrationRun(
 			}
 		}
 		ev, err := o.log.Append(ctx, events.Event{
-			ID: eventID, Type: projections.EventMigrationRunRecorded,
+			ID: eventID, Type: migrationStartEventType(run),
 			TenantID: tenantID, Time: eventTime, Data: payload,
 		})
 		if err != nil {
 			return err
 		}
-		if ev.ID != eventID || ev.Type != projections.EventMigrationRunRecorded ||
+		if ev.ID != eventID || ev.Type != migrationStartEventType(run) ||
 			ev.TenantID != tenantID || !bytes.Equal(ev.Data, payload) {
 			return fmt.Errorf("%w: canonical migration run differs", store.ErrIdempotencyConflict)
 		}
@@ -239,13 +261,13 @@ func (o *Orchestrator) UpdateMigrationRun(
 			return err
 		}
 		ev, err := o.log.Append(ctx, events.Event{
-			ID: eventID, Type: projections.EventMigrationRunRecorded,
+			ID: eventID, Type: migrationAdvanceEventType(next),
 			TenantID: tenantID, Data: payload,
 		})
 		if err != nil {
 			return err
 		}
-		if ev.ID != eventID || ev.TenantID != tenantID || ev.Type != projections.EventMigrationRunRecorded ||
+		if ev.ID != eventID || ev.TenantID != tenantID || ev.Type != migrationAdvanceEventType(next) ||
 			!bytes.Equal(ev.Data, payload) {
 			return fmt.Errorf("%w: canonical migration mutation differs", store.ErrIdempotencyConflict)
 		}
@@ -277,7 +299,8 @@ func (o *Orchestrator) catchUpMigrationRunTx(
 			return err
 		}
 		return o.log.ReplayTenantTailThrough(readCtx, tenantID, from, head,
-			[]string{projections.EventMigrationRunRecorded}, func(ev events.Event) error {
+			[]string{projections.EventMigrationRunRecorded, projections.EventMigrationLedRunStarted,
+				projections.EventMigrationLedRunAdvanced}, func(ev events.Event) error {
 				var recorded projections.MigrationRunRecorded
 				if err := json.Unmarshal(ev.Data, &recorded); err != nil {
 					return fmt.Errorf("orchestrator: decode retained migration run: %w", err)
@@ -291,7 +314,7 @@ func (o *Orchestrator) catchUpMigrationRunTx(
 }
 
 func validateMigrationEventBinding(ev events.Event, tenantID, runID string) error {
-	if ev.Type != projections.EventMigrationRunRecorded || ev.TenantID != tenantID {
+	if !isMigrationRunEvent(ev.Type) || ev.TenantID != tenantID {
 		return errors.New("orchestrator: retained migration event has a different envelope binding")
 	}
 	var recorded projections.MigrationRunRecorded
@@ -383,7 +406,52 @@ type IncidentPredecessorRevocationIntent struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// LedRunControlPlaneID marks the control plane's work of a run that a person leads. A
+// release before these runs never takes a row that demands one agent, so it cannot claim
+// the revocation of a run that it does not know.
+const LedRunControlPlaneID = "00000000-0000-4000-8000-0000000000ed"
+
 func migrationActionEntry(tenantID string, run migration.Run, action migration.Action) (Entry, error) {
+	entry, err := plainMigrationActionEntry(tenantID, run, action)
+	if err != nil || !migration.Led(run) {
+		return entry, err
+	}
+	switch entry.RequiredAgentRole {
+	case mtls.AgentRoleHost:
+		// A role that only this release gives to its host agents' claims.
+		entry.RequiredAgentRole = store.LedHostAgentRole
+	case "control_plane":
+		entry.RequiredAgentID = LedRunControlPlaneID
+	default:
+		return Entry{}, errors.New("orchestrator: a compromise run moves certificates on enrolled hosts only")
+	}
+	return entry, nil
+}
+
+// anchorRemovalEntry is the host job that takes one trust file of a compromised CA away.
+func anchorRemovalEntry(tenantID string, run migration.Run, action migration.Action) (Entry, error) {
+	removal, found := migration.AnchorRemovalAt(run, action.IdentityID)
+	if !found {
+		return Entry{}, errors.New("orchestrator: migration action names no anchor removal")
+	}
+	payload, err := json.Marshal(relay.TrustDistributionIntent{
+		RunID: run.ID, WaveID: action.WaveID, IdentityID: action.IdentityID, Operation: relay.TrustRemove,
+		AnchorPath: removal.Path, AnchorPEM: removal.AnchorPEM, AnchorFingerprint: removal.Fingerprint,
+		RequiredAgentID: removal.AgentID,
+	})
+	if err != nil {
+		return Entry{}, err
+	}
+	return Entry{TenantID: tenantID, Destination: relay.KindTrustDistribute,
+		IdempotencyKey: migrationActionKey(run, action), Payload: payload,
+		EffectLane:        TrustAnchorEffectLane(removal.AgentID, removal.Path),
+		RequiredAgentRole: mtls.AgentRoleHost, RequiredAgentID: removal.AgentID}, nil
+}
+
+func plainMigrationActionEntry(tenantID string, run migration.Run, action migration.Action) (Entry, error) {
+	if action.Kind == migration.ActionRemoveOldAnchor {
+		return anchorRemovalEntry(tenantID, run, action)
+	}
 	member, ok := migration.Member(run, action.WaveID, action.IdentityID)
 	if !ok {
 		return Entry{}, errors.New("orchestrator: migration action does not name a run member")
@@ -513,6 +581,11 @@ func migrationActionKey(run migration.Run, action migration.Action) string {
 	key := "migration:" + run.ID + ":" + action.WaveID + ":" + action.IdentityID + ":" + string(action.Kind)
 	if action.Kind == migration.ActionRollbackSuccessor || action.Kind == migration.ActionRemoveTrust {
 		key += fmt.Sprintf(":attempt:%d", run.RollbackAttempt)
+	}
+	if action.Kind == migration.ActionIssueSuccessor {
+		if member, ok := migration.Member(run, action.WaveID, action.IdentityID); ok && member.Generation > 0 {
+			key += fmt.Sprintf(":again:%d", member.Generation)
+		}
 	}
 	return key
 }

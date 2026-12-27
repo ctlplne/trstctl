@@ -146,7 +146,11 @@ function MoveReview({ selector, onStarted }: { selector: IssuerSelector; onStart
       subject_key_algorithm: keyType || undefined,
       connector: connector || undefined,
       host_profile: hostProfile.trim() || undefined,
-      sites: Object.values(choices),
+      // A request that names sites moves only those, so once a choice is made every
+      // movable site is named with it.
+      sites: Object.keys(choices).length
+        ? list.items.filter((site) => site.kind !== "cannot_move").map((site) => choices[site.key] ?? { key: site.key })
+        : undefined,
     };
     setBusy(true);
     setError("");

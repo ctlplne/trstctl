@@ -5014,6 +5014,9 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: pauseFleetReissuance",
             "OpenAPI operationId: resumeFleetReissuance",
             "OpenAPI operationId: rollbackFleetReissuance",
+            "OpenAPI operationId: takeBackFleetReissuance",
+            "OpenAPI operationId: removeFleetReissuanceAnchors",
+            "OpenAPI operationId: revokeReplacedFleetReissuance",
             "OpenAPI operationId: exportFleetReissuanceEvidence",
             "CLI command: incidents fleet-reissuance start",
             "CLI command: incidents fleet-reissuance list",
@@ -5021,6 +5024,9 @@ export const canonicalCapabilities = [
             "CLI command: incidents fleet-reissuance pause",
             "CLI command: incidents fleet-reissuance resume",
             "CLI command: incidents fleet-reissuance rollback",
+            "CLI command: incidents fleet-reissuance take-back",
+            "CLI command: incidents fleet-reissuance remove-anchors",
+            "CLI command: incidents fleet-reissuance revoke-replaced",
             "CLI command: incidents fleet-reissuance evidence"
           ]
         }
