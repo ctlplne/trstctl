@@ -34,9 +34,7 @@ func TestChangingTheProfileOfAReviewedIdentityWaitsForTheSameReview(t *testing.T
 	if st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles/approvals/"+pendingRule.ID+"/approvals", first, "profile-review", map[string]string{"reason": "reviewed"}); st != http.StatusOK {
 		t.Fatalf("approve the governed rule = %d %s", st, body)
 	}
-	if st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", actor, "plain-web", map[string]any{"name": "plain-web", "spec": map[string]any{"max_validity": "24h"}}); st != http.StatusCreated {
-		t.Fatalf("create the plain rule = %d %s", st, body)
-	}
+	createReviewedProfile(t, h, actor, first, "plain-web", map[string]any{"name": "plain-web", "spec": map[string]any{"max_validity": "24h"}})
 	id := servedCreateID(t, h, actor, "governed-leaf", "/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": "gateway.example.test", "owner_id": owner,
 		"attributes": map[string]any{"profile_name": "governed-web", "profile_version": 1}})
 	transition := func(key, state, reason string) (int, []byte) {
@@ -151,9 +149,7 @@ func TestAnEndpointBindingCannotDropTheReviewOfAnIdentity(t *testing.T) {
 	if st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles/approvals/"+pendingRule.ID+"/approvals", reviewer, "rule-review", map[string]string{"reason": "reviewed"}); st != http.StatusOK {
 		t.Fatalf("approve the governed rule = %d %s", st, body)
 	}
-	if st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", actor, "plain", map[string]any{"name": "plain-web", "spec": map[string]any{"max_validity": "24h"}}); st != http.StatusCreated {
-		t.Fatalf("create the plain rule = %d %s", st, body)
-	}
+	createReviewedProfile(t, h, actor, reviewer, "plain", map[string]any{"name": "plain-web", "spec": map[string]any{"max_validity": "24h"}})
 	const arn = "arn:aws:acm:us-east-1:123456789012:certificate/review-test"
 	target := servedCreateID(t, h, actor, "target", "/api/v1/connectors/targets", map[string]any{"name": arn, "connector": "aws-acm",
 		"config": map[string]any{"target": arn, "secret_access_key_ref": "secret://connectors/aws-acm/review-test"}})

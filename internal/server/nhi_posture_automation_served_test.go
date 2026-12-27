@@ -60,7 +60,9 @@ type nhiPostureAutomationPlan struct {
 // whose nhi_posture rules ask to revoke the first and right-size the second.
 func nhiPostureAutomationFixture(t *testing.T, opts ...func(*Deps)) (*servedHarness, string, string, string) {
 	t.Helper()
-	h := newOperatingServedHarness(t, config.Protocols{}, append([]func(*Deps){func(d *Deps) { d.EnablePolicyGate = true }}, opts...)...)
+	twoPeople := false
+	h := newOperatingServedHarness(t, config.Protocols{}, append(append([]func(*Deps){func(d *Deps) { d.EnablePolicyGate = true }}, opts...),
+		func(d *Deps) { twoPeople = d.RequireApproval })...)
 	owner, err := h.store.CreateOwner(t.Context(), store.Owner{TenantID: h.tenant, Kind: store.OwnerService, Name: "payments", Email: "payments@example.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +97,13 @@ func nhiPostureAutomationFixture(t *testing.T, opts ...func(*Deps)) (*servedHarn
 	if status != http.StatusCreated || json.Unmarshal(raw, &created) != nil || created.ID == "" {
 		t.Fatalf("create NHI posture policy = %d %s", status, raw)
 	}
-	if status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/policy/versions/"+created.ID+"/activate", author, "a100-policy-activate",
-		map[string]any{"reason": "NHI posture rules reviewed", "evidence_refs": []string{"pr:nhi-posture-1"}}); status != http.StatusOK {
+	activate := func() (int, []byte) {
+		return secretsReqKey(t, h, http.MethodPost, "/api/v1/policy/versions/"+created.ID+"/activate", author, "a100-policy-activate",
+			map[string]any{"reason": "NHI posture rules reviewed", "evidence_refs": []string{"pr:nhi-posture-1"}})
+	}
+	if twoPeople {
+		afterASecondPerson(t, h.ts, activate, seedScopedTokenSubject(t, h.store, h.tenant, "nhi-posture-reviewer@example.test", "policy:write"))
+	} else if status, raw := activate(); status != http.StatusOK {
 		t.Fatalf("activate NHI posture policy = %d %s", status, raw)
 	}
 	reader := seedScopedToken(t, h.store, h.tenant, "nhi:read")
@@ -211,7 +218,7 @@ func TestServedNHIPostureRulesActAutomatically(t *testing.T) {
 // refuses it, the refusal is a playbook run, the identity stays as it was,
 // and the next sweep does not re-ask within the back-off.
 func TestServedNHIPostureRevokeIsRefusedUnderDualControl(t *testing.T) {
-	h, reader, dormant, _ := nhiPostureAutomationFixture(t, func(d *Deps) { d.RequireApproval = true })
+	h, reader, dormant, _ := nhiPostureAutomationFixture(t, func(d *Deps) { d.RequireApproval, d.RequiredApprovals = true, 1 })
 	result, err := h.srv.runNHIPostureAutomationOnce(t.Context(), time.Now().UTC())
 	if err != nil || result.Revoked != 0 || result.Refused != 1 {
 		t.Fatalf("sweep = %+v err=%v; want the revoke refused", result, err)

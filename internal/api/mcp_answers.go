@@ -500,9 +500,13 @@ func (m *mcpAnswer) approvals() {
 	if m.principal.Can(authz.AccessRead, scope) && m.principal.Assistant {
 		return
 	}
-	for _, right := range []authz.Permission{authz.CertsIssue, authz.SecretsWrite, authz.KeysApprove, authz.AccessApprove, authz.SSHKRLAdopt} {
+	for _, right := range authz.ApprovalRights() {
+		what := "approvals that need " + string(right)
+		if right == authz.Wildcard {
+			what = "approvals that only an administrator decides"
+		}
 		if !m.principal.Can(right, scope) {
-			m.hidden("approvals that need "+string(right), right)
+			m.hidden(what, right)
 		}
 	}
 }

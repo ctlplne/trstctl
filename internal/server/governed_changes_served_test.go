@@ -4,10 +4,33 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"testing"
 )
+
+// afterASecondPerson sends a change that a second person decides, has each of the others
+// approve it and sends it again.
+func afterASecondPerson(t *testing.T, ts *httptest.Server, send func() (int, []byte), approvers ...string) {
+	t.Helper()
+	code, body := send()
+	pending := regexp.MustCompile(`request_id=([0-9a-f-]+) intent_digest=(sha256:[0-9a-f]+)`).FindSubmatch(body)
+	if code != http.StatusForbidden || pending == nil {
+		t.Fatalf("a governed change before a second person decided = %d %s", code, body)
+	}
+	path := "/api/v1/approval-requests/" + string(pending[1]) + "/approvals"
+	for i, approver := range approvers {
+		key := fmt.Sprintf("approve-%s-%d", pending[1], i)
+		if code, body := doBearer(t, ts, http.MethodPost, path, approver, key, map[string]string{"intent_digest": string(pending[2])}); code != http.StatusOK {
+			t.Fatalf("approve a governed change = %d %s", code, body)
+		}
+	}
+	if code, body := send(); code != http.StatusOK {
+		t.Fatalf("a governed change after the approval = %d %s", code, body)
+	}
+}
 
 // Where a second person decides, activating a rule, giving a role that decides and erasing a
 // person are each asked for, decided by somebody else and recorded with the reason and what

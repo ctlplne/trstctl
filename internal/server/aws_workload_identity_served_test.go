@@ -97,9 +97,9 @@ func TestServedAWSFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("drain federated AWS sync: %v", err)
 	}
-	// One read, to keep the kind of an existing secret, and one write.
-	if fixture.stsCalls.Load() != 1 || fixture.secretManagerCalls.Load() != 2 {
-		t.Fatalf("outbox delivery calls: sts=%d secretsmanager=%d, want 1/2",
+	// Two reads, whose value stands there and what kind it is, and one write.
+	if fixture.stsCalls.Load() != 1 || fixture.secretManagerCalls.Load() != 3 {
+		t.Fatalf("outbox delivery calls: sts=%d secretsmanager=%d, want 1/3",
 			fixture.stsCalls.Load(), fixture.secretManagerCalls.Load())
 	}
 	if got := fixture.value("prod/payments/db-password"); got != "federated-sync-value" {
@@ -110,9 +110,15 @@ func TestServedAWSFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	if err != nil || job.Status != store.SecretSyncJobDelivered || job.Attempts != 1 {
 		t.Fatalf("federated sync job = %+v err=%v", job, err)
 	}
+	// A preview reads the store with the same identity, so the copy can be taken back too.
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/cloud-footprint/removals/preview", token,
+		map[string]string{"target": servedAWSFederatedTargetID, "name": "prod/payments/db-password"})
+	if status != http.StatusOK || !strings.Contains(string(body), `"holds_delivered"`) {
+		t.Fatalf("preview the removal of the copy = %d %s", status, body)
+	}
 	source, err := h.store.GetSecretSyncWorkloadIdentitySource(t.Context(), h.tenant, sourceID)
 	if err != nil || source.Status != store.SecretSyncWorkloadIdentityActive ||
-		source.StatusReason != "credential_exchanged" || source.TokenExpiresAt == nil {
+		source.StatusReason != "credential_cache_hit" || source.TokenExpiresAt == nil {
 		t.Fatalf("federated source status = %+v err=%v", source, err)
 	}
 
@@ -346,6 +352,10 @@ func (f *awsFederatedSecretSyncFixture) handleSecretManager(w http.ResponseWrite
 	// The write reads first, to keep the kind of a secret that exists.
 	if strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".GetSecretValue") {
 		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		if held := f.value(request.SecretID); held != "" {
+			_, _ = fmt.Fprintf(w, `{"Name":%q,"SecretBinary":%q}`, request.SecretID, base64.StdEncoding.EncodeToString([]byte(held)))
+			return
+		}
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"__type":"ResourceNotFoundException"}`))
 		return

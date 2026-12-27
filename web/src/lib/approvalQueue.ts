@@ -2,8 +2,19 @@ import type { Me, PendingApprovalRequest } from "@/lib/api";
 
 export type ApprovalActionKind = PendingApprovalRequest["action"];
 export type ApprovalQueueRow = PendingApprovalRequest;
-// Mirror authz.ApprovalsReview. The API still checks the allowed domain for each request.
-export const reviewPermissions = ["certs:issue", "secrets:write", "keys:approve", "access:approve", "ssh:krl.adopt"] as const;
+// Mirrors authz.ApprovalRights (a Go test compares them); an administrator holds them all. The
+// API still checks the right for each request.
+export const reviewPermissions = [
+  "policy:write",
+  "access:write",
+  "privacy:write",
+  "certs:issue",
+  "issuers:write",
+  "keys:approve",
+  "ssh:krl.adopt",
+  "access:approve",
+  "secrets:write",
+] as const;
 
 // A different reviewer can see a different set of pending and historical decisions.
 // Never retain a prior role's cached list, open review or draft denial.

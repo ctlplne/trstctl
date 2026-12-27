@@ -407,8 +407,8 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 		if n := issued(t, "%.slow.test%"); n != 0 {
 			t.Fatalf("%d orders of the zone that never shows were issued", n)
 		}
-		// The six wait without a database session, and the tenant still counts
-		// them as work in progress rather than as unknown outcomes.
+		// The six wait without a database session. Their CA has been asked for nothing
+		// yet, so they hold up neither the suspension nor the erasure of the tenant.
 		deadline := time.Now().Add(20 * time.Second)
 		for h.store.PoolStats()["lock"].Acquired != 0 {
 			if time.Now().After(deadline) {
@@ -416,9 +416,8 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
-		err := h.store.RequireTenantAgentWorkQuiescent(t.Context(), h.tenant)
-		if !errors.Is(err, store.ErrTenantServiceBusy) || errors.Is(err, store.ErrTenantOutcomeUncertain) {
-			t.Fatalf("waiting orders read as %v, want work in progress", err)
+		if err := h.store.RequireTenantAgentWorkQuiescent(t.Context(), h.tenant); err != nil {
+			t.Fatalf("orders that only wait hold up the tenant: %v", err)
 		}
 	})
 	t.Run("a delegated name", func(t *testing.T) {

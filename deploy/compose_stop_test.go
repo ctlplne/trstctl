@@ -20,7 +20,7 @@ func TestComposeStopsTheControlPlaneCleanly(t *testing.T) {
 		t.Fatal("docker-compose.yml has no trstctl service")
 	}
 	service, _, _ = strings.Cut(service, "\n    environment:")
-	for _, want := range []string{"stop_grace_period: 30s", "depends_on:", "postgres:"} {
+	for _, want := range []string{"stop_grace_period: 45s", "depends_on:", "postgres:"} {
 		if !strings.Contains(service, want) {
 			t.Errorf("the trstctl service lacks %q", want)
 		}

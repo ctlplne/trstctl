@@ -92,6 +92,13 @@ func TestEndpointEnrollmentHonorsIssuanceAuthority(t *testing.T) {
 					}
 				}
 				code, body := secretsReq(t, h, http.MethodPost, "/api/v1/lifecycle/endpoint-bindings/preview", admin, request)
+				if scenario == "policy rejects issuance" {
+					// The preview says no already, and what would help.
+					if code != http.StatusForbidden || !bytes.Contains(body, []byte("set profile_name")) {
+						t.Fatalf("preview of what the policy refuses: status=%d body=%s", code, body)
+					}
+					return
+				}
 				if code != http.StatusOK {
 					t.Fatalf("preview: status=%d body=%s", code, body)
 				}
@@ -134,7 +141,7 @@ func TestEndpointEnrollmentHonorsIssuanceAuthority(t *testing.T) {
 						return err
 					}
 					if !found {
-						return fmt.Errorf("prepared identity not found")
+						return nil // the policy is asked before the identity exists, too
 					}
 					changed, err := h.store.GetDeploymentTarget(ctx, h.tenant, target)
 					if err != nil {

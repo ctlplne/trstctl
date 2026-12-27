@@ -92,7 +92,7 @@ func TestCatchUpReadsOnlyNewerEvents(t *testing.T) {
 		appendOwner(t, log, tenantB, "one", 0)
 		appendOwner(t, log, tenantB, "two", 0)
 		read := catchUpReads(t, p, log)
-		if read < 3 || read >= uint64(size) {
+		if read < 3 || read >= uint64(size) { // #nosec G115 -- a small number of this test (CWE-190)
 			t.Fatalf("history of %d: a catch-up with 3 new events read %d envelopes", size, read)
 		}
 		afterNew = append(afterNew, read)

@@ -45,7 +45,7 @@ func write(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := os.WriteFile(path, raw, 0o600); err != nil { // #nosec G703 -- the file that the rehearsal names (CWE-22)
 		return err
 	}
 	fmt.Printf("-X trstctl.com/trstctl/internal/license.builtinPubKeysB64=%s -X trstctl.com/trstctl/internal/license.builtinInstallID=%s\n",

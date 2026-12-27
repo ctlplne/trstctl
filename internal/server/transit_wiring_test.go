@@ -81,7 +81,7 @@ func TestTransitKeyringSurvivesServerRebuild(t *testing.T) {
 		if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "transit tenant", EventSeq: 1}); err != nil {
 			t.Fatalf("seed tenant: %v", err)
 		}
-		srv := buildTransitTestServer(t, ctx, cfg, st, filepath.Join(t.TempDir(), "nats-1"))
+		srv := buildTransitTestServer(t, ctx, cfg, st, filepath.Join(persistentRoot, "nats"))
 		if !srv.transitShared {
 			t.Fatal("production-assembled server keeps its transit keyring to itself instead of the shared keyring")
 		}
@@ -106,7 +106,7 @@ func TestTransitKeyringSurvivesServerRebuild(t *testing.T) {
 			t.Fatalf("reopen store for second life: %v", err)
 		}
 		t.Cleanup(st.Close)
-		srv := buildTransitTestServer(t, ctx, cfg, st, filepath.Join(t.TempDir(), "nats-2"))
+		srv := buildTransitTestServer(t, ctx, cfg, st, filepath.Join(persistentRoot, "nats"))
 		defer func() { _ = srv.Shutdown(context.Background()) }()
 		posture := srv.transitRuntimePosture(false, false, "", tenantID)
 		if !posture.Served || !posture.PersistenceConfigured || !posture.Shared {

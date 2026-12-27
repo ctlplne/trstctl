@@ -2142,13 +2142,6 @@ func (d *issuanceDispatcher) resolveDeployPayload(ctx context.Context, m orchest
 	return p, &identityID, "lifecycle transition deploy payload", nil
 }
 
-func (d *issuanceDispatcher) sealConnectorDeploySideEffect(ctx context.Context, payloadCtx orchestrator.SideEffectPayloadContext) ([]byte, error) {
-	if payloadCtx.Destination != "connector.deploy" {
-		return payloadCtx.Payload, nil
-	}
-	return d.sealConnectorDeployBytes(ctx, payloadCtx.TenantID, payloadCtx.Destination, payloadCtx.IdempotencyKey, payloadCtx.Payload)
-}
-
 func (d *issuanceDispatcher) sealConnectorDeployBytes(ctx context.Context, tenantID, destination, idempotencyKey string, payload []byte) ([]byte, error) {
 	var p connector.DeployPayload
 	if err := json.Unmarshal(payload, &p); err != nil {

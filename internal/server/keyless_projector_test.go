@@ -57,6 +57,7 @@ var keylessProjectorFiles = []string{
 	"server/event_protection_source.go",
 	"server/external_ca_ari_worker.go",
 	"server/identity_terminal_recovery.go",
+	"server/host_files.go", // paths, modes and fingerprints of files; no value of any
 	"server/issuance.go",
 	"server/issuance_recovery.go",
 	"server/pam.go",

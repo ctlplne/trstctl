@@ -29,9 +29,11 @@ func TestAttachEEHASupportRequiresEnterpriseLicense(t *testing.T) {
 		Region:    "us-west-2",
 	}}
 
+	// Without the license the start is refused: a region that looks healthy and imports
+	// nothing would be found out on the day it is needed.
 	deps := &server.Deps{}
-	if err := attachEE(context.Background(), cfg, nil, license.Community(), deps); err != nil {
-		t.Fatalf("community attachEE: %v", err)
+	if err := attachEE(context.Background(), cfg, nil, license.Community(), deps); err == nil || !strings.Contains(err.Error(), "ha_support") {
+		t.Fatalf("community attachEE with federation on: %v, want a refusal that names the feature", err)
 	}
 	if deps.FederationFactory != nil {
 		t.Fatal("community attach must not mount the federation worker factory")

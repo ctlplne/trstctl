@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,19 +73,16 @@ func (r *approvalQueueRecorder) ListApprovalRequests(_ context.Context, _ string
 func TestApprovalQueueFiltersEachDomainByItsRealReviewPermission(t *testing.T) {
 	records := approvalAuthorizationFixtures()
 	for _, tc := range []struct {
-		name     string
-		perm     authz.Permission
-		wantIDs  []string
-		wantCert bool
-		wantSec  bool
-		wantKey  bool
+		name    string
+		perm    authz.Permission
+		wantIDs []string
 	}{
 		{name: "certificate reviewer", perm: authz.CertsIssue,
-			wantIDs: []string{records[0].ID, records[1].ID, records[2].ID}, wantCert: true},
+			wantIDs: []string{records[0].ID, records[1].ID, records[2].ID}},
 		{name: "secret reviewer", perm: authz.SecretsWrite,
-			wantIDs: []string{records[3].ID}, wantSec: true},
+			wantIDs: []string{records[3].ID}},
 		{name: "managed key reviewer", perm: authz.KeysApprove,
-			wantIDs: []string{records[4].ID}, wantKey: true},
+			wantIDs: []string{records[4].ID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &approvalQueueRecorder{records: records}
@@ -113,9 +111,8 @@ func TestApprovalQueueFiltersEachDomainByItsRealReviewPermission(t *testing.T) {
 			if len(recorder.queries) != 1 {
 				t.Fatalf("list calls = %d, want 1", len(recorder.queries))
 			}
-			query := recorder.queries[0]
-			if query.CertificateOperations != tc.wantCert || query.SecretOperations != tc.wantSec || query.ManagedKeyOperations != tc.wantKey {
-				t.Fatalf("domain visibility = %+v, want cert=%v secret=%v key=%v", query, tc.wantCert, tc.wantSec, tc.wantKey)
+			if visible := recorder.queries[0].Visibility; !slices.Equal(visible, store.OperationApprovalVisibility{tc.perm}) {
+				t.Fatalf("the store was asked for the requests of %v, want only those of %s", visible, tc.perm)
 			}
 		})
 	}

@@ -105,7 +105,8 @@ func (m *ManagedFiles) Record(connectorName, targetID, fingerprint string, paths
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now().UTC()
+	// The control plane names a delivery by this time and keeps microseconds.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	for _, path := range paths {
 		file, data, err := readManagedFile(path)
 		if err != nil {

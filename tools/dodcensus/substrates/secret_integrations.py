@@ -609,21 +609,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(404)
             return
         if self.state.entry_id == "secret_sync.gcp_secret_manager" and parsed.path.endswith("/versions/latest:access"):
-            if self.headers.get("Authorization") != "Bearer dod-gcp-sync-token" or not self.headers.get("Idempotency-Key"):
+            if self.headers.get("Authorization") != "Bearer dod-gcp-sync-token":
                 self.send_body(401); return
             key = unquote(parsed.path.split("/secrets/", 1)[1].split("/versions/", 1)[0])
             if key not in self.state.values:
                 self.send_body(404); return
-            self.state.reconciled = True
+            # Only the read of a delivery, which names its operation, settles a lost answer.
+            self.state.reconciled |= bool(self.headers.get("Idempotency-Key"))
             self.send_body(200, json.dumps({"payload": {"data": base64.b64encode(self.state.values[key]).decode()}}).encode())
             return
         if self.state.entry_id == "secret_sync.azure_key_vault" and "/secrets/" in parsed.path:
-            if self.headers.get("Authorization") != "Bearer dod-azure-sync-token" or not self.headers.get("Idempotency-Key"):
+            if self.headers.get("Authorization") != "Bearer dod-azure-sync-token":
                 self.send_body(401); return
             key = unquote(parsed.path.split("/secrets/", 1)[1])
             if key not in self.state.values:
                 self.send_body(404); return
-            self.state.reconciled = True
+            self.state.reconciled |= bool(self.headers.get("Idempotency-Key"))
             self.send_body(200, json.dumps({"value": base64.b64encode(self.state.values[key]).decode()}).encode())
             return
         self.send_body(404)

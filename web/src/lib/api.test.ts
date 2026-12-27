@@ -868,6 +868,8 @@ describe("exported API surface census", () => {
       // idempotency key would imply a side effect it does not have.
       "/api/v1/migrations/assess",
       "/api/v1/agents/enrollment-tokens/preview",
+      // Names what a removal would delete in the cloud account; it removes nothing.
+      "/api/v1/cloud-footprint/removals/preview",
       "/api/v1/issuance-requests/preview",
       // F32: reads the exact H1/H2 incident scope and game-day boundaries
       // without recording a run, queuing a cohort, or contacting the signer.

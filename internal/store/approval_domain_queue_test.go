@@ -18,31 +18,24 @@ func TestOperationApprovalDomainsFilterBeforePagination(t *testing.T) {
 	s := newOperationApprovalStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
-	type domain = store.OperationApprovalDomainVisibility
-	cert := domain{CertificateOperations: true}
-	secret := domain{SecretOperations: true}
-	key := domain{ManagedKeyOperations: true}
-	pam := domain{PAMOperations: true}
-	krl := domain{SSHKRLOperations: true}
-	platform := domain{AdministratorOperations: true}
 	cases := []struct {
-		d            domain
+		right        authz.Permission // "" for a pair that no right decides
 		kind, action string
 	}{
-		{cert, "identity", "rotate"},
-		{secret, "secret", "rotate"},
-		{pam, "pam_checkout", "reveal"},
-		{key, "code_signing", "csr"},
-		{cert, "code_signing", "sign"},
-		{pam, "pam_import", "import"},
-		{pam, "pam_account", "reassign"},
-		{pam, "pam_account", "rotate_disable"},
-		{krl, "ssh_krl_adoption", "adopt"},
-		{platform, "uncertain_delivery", "release"},
-		{platform, "mcp_tool", "execute"},
-		{domain{}, "pam_checkout", "rotate_disable"},
-		{domain{}, "identity", "execute"},
-		{domain{}, "ssh_krl_adoption", "apply"},
+		{authz.CertsIssue, "identity", "rotate"},
+		{authz.SecretsWrite, "secret", "rotate"},
+		{authz.AccessApprove, "pam_checkout", "reveal"},
+		{authz.KeysApprove, "code_signing", "csr"},
+		{authz.CertsIssue, "code_signing", "sign"},
+		{authz.AccessApprove, "pam_import", "import"},
+		{authz.AccessApprove, "pam_account", "reassign"},
+		{authz.AccessApprove, "pam_account", "rotate_disable"},
+		{authz.SSHKRLAdopt, "ssh_krl_adoption", "adopt"},
+		{authz.Wildcard, "uncertain_delivery", "release"},
+		{authz.Wildcard, "mcp_tool", "execute"},
+		{"", "pam_checkout", "rotate_disable"},
+		{"", "identity", "execute"},
+		{"", "ssh_krl_adoption", "apply"},
 	}
 	var saved []store.OperationApprovalRequest
 	for i, c := range cases {
@@ -56,11 +49,15 @@ func TestOperationApprovalDomainsFilterBeforePagination(t *testing.T) {
 		}
 		saved = append(saved, row)
 	}
-	all := store.AllOperationApprovalDomains()
-	for _, d := range []domain{{}, cert, secret, key, pam, krl, platform, all} {
+	all := store.AllOperationApprovals()
+	only := func(right authz.Permission) store.OperationApprovalVisibility {
+		return store.OperationApprovalVisibility{right}
+	}
+	for _, d := range []store.OperationApprovalVisibility{nil, only(authz.CertsIssue), only(authz.SecretsWrite), only(authz.KeysApprove),
+		only(authz.AccessApprove), only(authz.SSHKRLAdopt), only(authz.Wildcard), all} {
 		var want, got []string
 		for i := len(cases) - 1; i >= 0; i-- {
-			if cases[i].d != (domain{}) && (d == all || d == cases[i].d) {
+			if cases[i].right != "" && slices.Contains(d, cases[i].right) {
 				want = append(want, saved[i].ID)
 			}
 		}
@@ -86,15 +83,15 @@ func TestOperationApprovalDomainsFilterBeforePagination(t *testing.T) {
 	// Inbox lookups also use the same domain fence. An empty set is distinct from nil.
 	selected := []string{saved[2].ID, saved[8].ID, saved[10].ID}
 	for _, tc := range []struct {
-		d      domain
+		d      store.OperationApprovalVisibility
 		tenant string
 		ids    []string
 		want   string
 	}{
-		{pam, tenantA, selected, saved[2].ID},
-		{krl, tenantA, selected, saved[8].ID},
-		{platform, tenantA, selected, saved[10].ID},
-		{cert, tenantA, selected, ""},
+		{only(authz.AccessApprove), tenantA, selected, saved[2].ID},
+		{only(authz.SSHKRLAdopt), tenantA, selected, saved[8].ID},
+		{only(authz.Wildcard), tenantA, selected, saved[10].ID},
+		{only(authz.SecretsWrite), tenantA, selected, ""},
 		{all, tenantA, []string{}, ""},
 		{all, tenantB, selected, ""},
 	} {

@@ -182,49 +182,43 @@ func (r OperationApprovalRequest) RequiresSignedInPerson() bool {
 	return r.ResourceKind == MCPApprovalKind || PersonalPAMApproval(r.ResourceKind, r.Action, r.EvidenceRefs)
 }
 
-// OperationApprovalDomainVisibility keeps the shared queue from flattening
-// independent review authorities. A caller sees only the closed-set operation
-// families for which the served API already proved its real domain permission.
-// Unknown kind/action pairs match no family and therefore stay hidden until an
-// explicit authorization mapping is added.
-type OperationApprovalDomainVisibility struct {
-	CertificateOperations   bool
-	SecretOperations        bool
-	ManagedKeyOperations    bool
-	PAMOperations           bool
-	SSHKRLOperations        bool
-	CAOperations            bool
-	AdministratorOperations bool
-}
+// OperationApprovalVisibility is the rights whose requests a caller may see in the shared
+// queue. What each right decides is read from authz.ApprovalOperations, so a new kind of
+// request is in the queue of its reviewers with its one entry there. A pair without an entry
+// stays hidden from everybody.
+type OperationApprovalVisibility []authz.Permission
 
-// OperationApprovalVisibilityFor says which families a caller may see, given a test for whether
-// the caller holds a right. Each family is the requests whose kind the right decides
-// (authz.ApprovalKindOf), so the queue lists a request to the people who can decide it.
-func OperationApprovalVisibilityFor(holds func(authz.Permission) bool) OperationApprovalDomainVisibility {
-	return OperationApprovalDomainVisibility{
-		CertificateOperations:   holds(authz.CertsIssue),
-		SecretOperations:        holds(authz.SecretsWrite),
-		ManagedKeyOperations:    holds(authz.KeysApprove),
-		PAMOperations:           holds(authz.AccessApprove),
-		SSHKRLOperations:        holds(authz.SSHKRLAdopt),
-		CAOperations:            holds(authz.IssuersWrite),
-		AdministratorOperations: holds(authz.Wildcard),
+// OperationApprovalVisibilityFor asks once for each right that decides a request in the queue
+// whether the caller holds it. Listing and deciding use the same rights.
+func OperationApprovalVisibilityFor(holds func(authz.Permission) bool) OperationApprovalVisibility {
+	var out OperationApprovalVisibility
+	for _, right := range authz.ApprovalRights() {
+		if holds(right) {
+			out = append(out, right)
+		}
 	}
+	return out
 }
 
-// AllOperationApprovalDomains is for trusted internal callers and tests that need
+// AllOperationApprovals is for trusted internal callers and tests that need
 // the complete tenant projection. Served reviewer traffic constructs the narrower
 // visibility from the authenticated principal instead.
-func AllOperationApprovalDomains() OperationApprovalDomainVisibility {
-	return OperationApprovalDomainVisibility{
-		CertificateOperations:   true,
-		SecretOperations:        true,
-		ManagedKeyOperations:    true,
-		PAMOperations:           true,
-		SSHKRLOperations:        true,
-		CAOperations:            true,
-		AdministratorOperations: true,
+func AllOperationApprovals() OperationApprovalVisibility {
+	return OperationApprovalVisibilityFor(func(authz.Permission) bool { return true })
+}
+
+// operations lists the resource and the action of each request that the rights decide, side
+// by side.
+func (v OperationApprovalVisibility) operations() (resources, actions []string) {
+	for _, op := range authz.ApprovalOperations() {
+		if !slices.Contains(v, op.Kind.Right()) {
+			continue
+		}
+		for _, action := range op.Actions {
+			resources, actions = append(resources, op.Resource), append(actions, action)
+		}
 	}
+	return resources, actions
 }
 
 // OperationApprovalListOptions is a stable newest-first keyset page. CreatedAt
@@ -237,7 +231,7 @@ type OperationApprovalListOptions struct {
 	AfterCreatedAt *time.Time
 	AfterID        string
 	Limit          int
-	Visibility     OperationApprovalDomainVisibility
+	Visibility     OperationApprovalVisibility
 }
 
 // OperationApprovalDecision is one immutable principal decision over an exact
@@ -938,18 +932,20 @@ func (s *Store) LockOperationApprovalScopeTx(ctx context.Context, tx pgx.Tx, ten
 // terminal status; time cannot turn an invalid grant back into authority.
 func (s *Store) ListOperationApprovals(ctx context.Context, tenantID, status string, limit int) ([]OperationApprovalRequest, error) {
 	return s.ListOperationApprovalsPage(ctx, tenantID, OperationApprovalListOptions{
-		Status: status, Limit: limit, Visibility: AllOperationApprovalDomains(),
+		Status: status, Limit: limit, Visibility: AllOperationApprovals(),
 	})
 }
 
 // CountApprovalsForAdministrators counts the waiting requests that only an administrator may
-// see: what an assistant asked for, and the release of an uncertain delivery.
+// see, for example what an assistant asked for and the release of an uncertain delivery.
 func (s *Store) CountApprovalsForAdministrators(ctx context.Context, tenantID string) (int, error) {
+	resources, actions := OperationApprovalVisibility{authz.Wildcard}.operations()
 	var waiting int
 	err := s.tenantQueryRow(ctx, tenantID, `
 		SELECT count(*) FROM operation_approval_requests
-		 WHERE tenant_id = $1 AND status = 'pending' AND expires_at > now() AND resource_kind IN ('mcp_tool', 'uncertain_delivery')`,
-		[]any{tenantID}, func(row pgx.Row) error { return row.Scan(&waiting) })
+		 WHERE tenant_id = $1 AND status = 'pending' AND expires_at > now()
+		   AND (resource_kind, action) IN (SELECT * FROM unnest($2::text[], $3::text[]))`,
+		[]any{tenantID, resources, actions}, func(row pgx.Row) error { return row.Scan(&waiting) })
 	return waiting, err
 }
 
@@ -962,7 +958,8 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 	if options.Limit <= 0 || options.Limit > 500 {
 		options.Limit = 200
 	}
-	if options.Visibility == (OperationApprovalDomainVisibility{}) {
+	resources, actions := options.Visibility.operations()
+	if len(resources) == 0 {
 		return []OperationApprovalRequest{}, nil
 	}
 	afterID := options.AfterID
@@ -1003,7 +1000,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			rows, err := tx.Query(ctx, `
 			SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
 			 WHERE r.tenant_id = $1
-			   AND ($10::uuid[] IS NULL OR r.id=ANY($10::uuid[]))
+			   AND ($8::uuid[] IS NULL OR r.id=ANY($8::uuid[]))
                AND CASE
 			         WHEN $2 = '' THEN TRUE
 			         WHEN $2 = 'pending' THEN r.expires_at > now() AND (
@@ -1017,51 +1014,10 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			       END
 			   AND ($3::timestamptz IS NULL OR r.created_at < $3
 			        OR (r.created_at = $3 AND r.id < $4::uuid))
-			   AND (
-			        ($6 AND (
-			          (r.resource_kind = 'identity' AND r.action IN ('issue', 'rotate', 'revoke', 'sign'))
-			          OR (r.resource_kind = 'identity_profile' AND r.action = 'change')
-			          OR (r.resource_kind = 'ca_authority' AND r.action = 'issue')
-			          OR (r.resource_kind = 'revocation_set' AND r.action IN ('revoke_certificates', 'revoke_identities', 'hand_over_identities'))
-			          OR (r.resource_kind = 'ephemeral' AND r.action = 'issue')
-			          OR (r.resource_kind = 'pki_engine' AND r.action = 'issue')
-			          OR (r.resource_kind = 'code_signing' AND r.action = 'sign')
-			          OR (r.resource_kind IN ('migration_run', 'pqc_migration_run') AND r.action = 'start')
-			          OR (r.resource_kind = 'ssh_trust_rollout' AND r.action = 'apply')
-			          OR (r.resource_kind = 'adcs_request' AND r.action IN ('approve', 'deny'))
-			          OR (r.resource_kind = 'mdm_device' AND r.action = 'check_in')
-			          OR (r.resource_kind = 'mdm_check_in_wave' AND r.action = 'check_in')
-			          OR (r.resource_kind = 'broker_agent' AND r.action = 'withdraw')
-			        ))
-			        OR ($7 AND r.resource_kind = 'secret' AND r.action IN ('create', 'rotate', 'recover', 'delete', 'undelete'))
-			        OR ($7 AND r.resource_kind = 'secret_promotion' AND r.action = 'promote')
-			        OR ($7 AND r.resource_kind = 'secret_scoped_sync' AND r.action = 'apply')
-		        OR ($8 AND r.resource_kind = 'managed_key'
-		             AND r.action IN ('managedkey:rotate', 'managedkey:revoke', 'managedkey:zeroize'))
-		        OR ($8 AND r.resource_kind = 'code_signing'
-		             AND r.action IN ('csr', 'issue_certificate', 'attach_certificate', 'detach_certificate', 'disable_key', 'enable_key', 'create_key', 'exchange_key'))
-			        OR ($9 AND (
-			          (r.resource_kind = 'pam' AND r.action = 'activate')
-			          OR (r.resource_kind = 'pam_command' AND r.action = 'execute')
-			          OR (r.resource_kind = 'pam_service_reconcile' AND r.action = 'reconcile')
-			          OR (r.resource_kind = 'cloud_machine' AND r.action IN ('revoke_key','tighten_policy','replace_key'))
-			          OR (r.resource_kind = 'pam_checkout' AND r.action = 'reveal')
-			          OR (r.resource_kind = 'pam_import' AND r.action = 'import')
-			          OR (r.resource_kind = 'pam_account' AND r.action IN ('reassign','rotate_disable'))
-			          OR (r.resource_kind = 'broker_agent' AND r.action IN ('register','change','release'))
-			        ))
-			        OR ($11 AND r.resource_kind = 'ssh_krl_adoption' AND r.action = 'adopt')
-			        OR ($13 AND r.resource_kind = 'revocation_set' AND r.action = 'revoke_ca_certificates')
-			        OR ($12 AND (
-			          (r.resource_kind = 'uncertain_delivery' AND r.action = 'release')
-			          OR (r.resource_kind = 'mcp_tool' AND r.action = 'execute')
-			        ))
-		       )
+			   AND (r.resource_kind, r.action) IN (SELECT * FROM unnest($6::text[], $7::text[]))
 			 ORDER BY r.created_at DESC, r.id DESC LIMIT $5`,
 				tenantID, options.Status, options.AfterCreatedAt, afterID, options.Limit,
-				options.Visibility.CertificateOperations, options.Visibility.SecretOperations,
-				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations, options.RequestIDs,
-				options.Visibility.SSHKRLOperations, options.Visibility.AdministratorOperations, options.Visibility.CAOperations)
+				resources, actions, options.RequestIDs)
 			if err != nil {
 				return err
 			}

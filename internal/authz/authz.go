@@ -12,6 +12,7 @@
 package authz
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -596,8 +597,7 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 		if p.Assistant && p.Can(AccessRead, target) {
 			return true
 		}
-		return p.Can(CertsIssue, target) || p.Can(SecretsWrite, target) || p.Can(KeysApprove, target) || p.Can(AccessApprove, target) || p.Can(SSHKRLAdopt, target) ||
-			p.Can(PolicyWrite, target) || p.Can(PrivacyWrite, target)
+		return slices.ContainsFunc(ApprovalRights(), func(right Permission) bool { return p.Can(right, target) })
 	}
 	if perm == SecretsMembersManage {
 		return p.Can(AccessWrite, target) || p.Can(SecretsWrite, target)

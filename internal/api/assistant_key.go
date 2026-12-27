@@ -40,7 +40,7 @@ const (
 		"Do this with your own sign-in."
 )
 
-var errAssistantKeyElsewhere = errors.New(assistantKeyElsewhere)
+var errAssistantKeyElsewhere = errors.New("a key for an assistant works only with the assistant interface")
 
 type assistantAdmittedKey struct{}
 
@@ -63,7 +63,7 @@ func (a *API) admitAssistantKey(w http.ResponseWriter, r *http.Request) *http.Re
 	const tools = "/api/v1/mcp/tools"
 	listing := r.Method == http.MethodGet && r.URL.Path == tools
 	call := r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, tools+"/")
-	if auth.IsAssistantKey(vault) || !(listing || call) {
+	if auth.IsAssistantKey(vault) || !listing && !call {
 		a.writeProblem(localizedProblemWriter(w, r), problem.New(http.StatusForbidden, assistantKeyElsewhere))
 		return nil
 	}

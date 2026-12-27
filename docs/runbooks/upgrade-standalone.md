@@ -47,7 +47,7 @@ test -f "$safe/recovery.key" || openssl rand -out "$safe/recovery.key" 32
 
    ```bash
    new='v<new release>'
-   installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/9e0becd2b68052c1fa53d7fec7d29072ab9d81b0/scripts/install-standalone.sh) && bash -c "$installer" -- "$new"
+   installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/203f7b8c32efa987fa1702b386881b72551ad30e/scripts/install-standalone.sh) && bash -c "$installer" -- "$new"
    "$root/bin/trstctl" --version
    ```
 

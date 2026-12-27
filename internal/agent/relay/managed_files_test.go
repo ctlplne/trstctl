@@ -123,7 +123,9 @@ func TestInstalledFilesThatChangeAreReportedAndPutBack(t *testing.T) {
 		{"key deleted", at("tls.key"), transport.ManagedFileMissing, func(p string) { check(t, os.Remove(p)) }},
 		{"certificate replaced", at("tls.crt"), transport.ManagedFileContent, func(p string) { writeManaged(t, p, foreignCert) }},
 		{"key moved", at("tls.key"), transport.ManagedFileMissing, func(p string) { check(t, os.Rename(p, p+".bak")) }},
-		{"key opened to everybody", at("tls.key"), transport.ManagedFileMode, func(p string) { check(t, os.Chmod(p, 0o666)) }},
+		{"key opened to everybody", at("tls.key"), transport.ManagedFileMode, func(p string) {
+			check(t, os.Chmod(p, 0o666)) // #nosec G302 -- the fault that this case looks for (CWE-276)
+		}},
 		{"key given to another group", at("tls.key"), transport.ManagedFileOwner, func(p string) {
 			if other < 0 {
 				t.Skip("this account has only one group")

@@ -79,7 +79,7 @@ func TestServedCloudSourceThatCannotConnectIsNotReady(t *testing.T) {
 		status, raw := secretsReq(t, h, http.MethodPost, "/api/v1/discovery/plans/preview", token, map[string]any{
 			"name": "cloud", "kind": "cloud_certificate", "config": map[string]any{"providers": []map[string]any{{
 				"provider": "aws-acm", "region": "us-east-1", "endpoint": endpoint,
-				"access_key_id_ref": "env:TRSTCTL_X_ID", "secret_access_key_ref": "env:TRSTCTL_X_KEY",
+				"access_key_id_ref": "env:TRSTCTL_X_ID", "secret_access_key_ref": "env:TRSTCTL_X_KEY", // #nosec G101 -- names of variables, no credential (CWE-798)
 			}}},
 		})
 		if status != http.StatusOK || !strings.Contains(string(raw), `"ready":false`) || !strings.Contains(string(raw), want) {

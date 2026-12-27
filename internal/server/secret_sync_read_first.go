@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/cloudauth"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secretsync"
@@ -37,9 +38,11 @@ func (d *secretIntegrationOutboxDispatcher) stopAtForeignValue(ctx context.Conte
 	if err != nil || authority.ReceiverIOStarts > 0 {
 		return false, err
 	}
-	exists, held, err := scoped.ReadDigest(ctx, job.RemoteKey)
+	// The read is part of this job: a cloud that trusts a workload records which job asked.
+	exists, held, err := scoped.ReadDigest(secretsync.WithOperationID(ctx, job.ID), job.RemoteKey)
 	switch {
-	case secretsync.RightMissing(err):
+	// With the air gap on the delivery ends the job at once and names the setting.
+	case secretsync.RightMissing(err), errors.Is(err, cloudauth.ErrOfflineDisabled):
 		return false, nil
 	case err != nil:
 		return false, refusedByTarget(ctx, d.store, m, "reading "+job.RemoteKey+" at the target "+job.Target, err)

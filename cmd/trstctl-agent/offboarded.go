@@ -98,7 +98,7 @@ func tellServiceManager(state string) {
 	if socket == "" {
 		return
 	}
-	conn, err := net.Dial("unixgram", socket)
+	conn, err := net.Dial("unixgram", socket) // #nosec G704 -- the local socket that systemd names for this service (CWE-918)
 	if err != nil {
 		return
 	}

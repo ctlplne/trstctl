@@ -58,6 +58,17 @@ func TestActiveUngovernedProfileEditWaitsForIndependentReview(t *testing.T) {
 	}
 }
 
+// createReviewedProfile creates a rule that another person has to look at first: it lets a
+// requester have, without a review, what a rule in force gives only after one.
+func createReviewedProfile(t *testing.T, h *servedHarness, author, reviewer, key string, rule map[string]any) {
+	t.Helper()
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", author, key, rule)
+	if status != http.StatusAccepted {
+		t.Fatalf("create the rule %s = %d %s, want it to wait for a review", key, status, body)
+	}
+	approveServedProfileChange(t, h, reviewer, body)
+}
+
 func approveServedProfileChange(t *testing.T, h *servedHarness, reviewer string, response []byte) {
 	t.Helper()
 	var parked struct {

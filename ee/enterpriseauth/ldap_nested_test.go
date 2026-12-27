@@ -44,7 +44,6 @@ func TestServedLDAPNestedGroupsMapTheGrandparentRole(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	resetServerTestStore(t, st)
 	ldapURL := startOpenLDAPContainer(t)
 	bindPasswordFile := filepath.Join(t.TempDir(), "ldap-bind.secret")
 	if err := os.WriteFile(bindPasswordFile, []byte("admin-password"), 0o600); err != nil {
@@ -59,6 +58,8 @@ func TestServedLDAPNestedGroupsMapTheGrandparentRole(t *testing.T) {
 	}
 	login := func(cfg config.LDAP) (int, http.CookieJar, string) {
 		t.Helper()
+		// Each server has a history of its own, so the read model starts anew with it.
+		resetServerTestStore(t, st)
 		srv := buildLDAPServer(t, ctx, dsn, tenantID, cfg)
 		defer func() { _ = srv.Shutdown(context.Background()) }()
 		ln, err := net.Listen("tcp", "127.0.0.1:0")

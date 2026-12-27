@@ -56,10 +56,10 @@ describe("feature coverage ledger removal", () => {
     expect(existsSync(path.join(SRC, "lib/feature-map-backlog.json"))).toBe(false);
   });
 
-  it("redirects /coverage to the customer dashboard without a coverage nav item", async () => {
+  it("has no page at /coverage and no coverage nav item", async () => {
     renderAt("/coverage");
 
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByText("There is no page here")).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Primary" });
     expect(within(nav).queryByRole("link", { name: /coverage/i })).not.toBeInTheDocument();
     expect(screen.queryByText("Backend-to-GUI coverage")).not.toBeInTheDocument();

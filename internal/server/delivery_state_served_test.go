@@ -107,10 +107,8 @@ func TestServedRefusedDeliveryNeverReadsDeployedForAnyConnector(t *testing.T) {
 	for _, family := range connector.SupportMatrix() {
 		names = append(names, family.Family)
 	}
-	for _, name := range []string{"nginx", "apache", "caddy", "iis", "haproxy", "postfix", "traefik", "java-keystore",
-		"postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat", "files", "envoy", "k8s_secret", "azure-keyvault"} {
-		names = append(names, name)
-	}
+	names = append(names, "nginx", "apache", "caddy", "iis", "haproxy", "postfix", "traefik", "java-keystore",
+		"postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat", "files", "envoy", "k8s_secret", "azure-keyvault")
 	seen := map[string]bool{}
 	for _, name := range names {
 		if !seen[name] {

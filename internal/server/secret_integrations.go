@@ -1498,6 +1498,12 @@ func (p *configuredSyncPusher) withScoped(ctx context.Context, key string, use f
 	if !p.ScopedKeys() {
 		return errors.New("server: this secret-sync target does not support scoped sync")
 	}
+	// A cloud that trusts a workload records which operation asked. A delivery brings its own
+	// name; a preview has one for each key and hour.
+	if secretsync.OperationID(ctx) == "" {
+		ctx = secretsync.WithOperationID(ctx, "preview-"+uuid.NewSHA1(secretSyncWorkloadIdentityEventNamespace,
+			[]byte(p.tenantID+"\x00"+p.cfg.ID+"\x00"+key+"\x00"+time.Now().UTC().Format("2006-01-02T15"))).String())
+	}
 	return withConfiguredSecretSyncPusher(ctx, p, key, func(concrete secretsync.Pusher) error {
 		scoped, ok := concrete.(secretsync.ScopedTarget)
 		if !ok {

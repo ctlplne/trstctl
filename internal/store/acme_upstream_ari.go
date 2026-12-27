@@ -322,6 +322,10 @@ func (s *Store) ApplyACMEUpstreamARIRequestedTx(ctx context.Context, tx pgx.Tx, 
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
+	// A rebuild queues nothing, so it must not take away what waits either.
+	if effectsAlreadyQueued(ctx) {
+		return nil
+	}
 	// A request replaces the poll that was waiting, so asking now does not start
 	// a second schedule beside the first.
 	if _, err := tx.Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND destination=$2 AND status='pending'

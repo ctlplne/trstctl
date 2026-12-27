@@ -10,7 +10,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"trstctl.com/trstctl/internal/eventstest"
+
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/auditanchor"
@@ -186,6 +189,11 @@ func TestTerminalIncidentEvidenceRetainsSignableBudgetAboveDownloadLimit(t *test
 		last = ev.Sequence
 	}
 	row := store.MigrationRun{Run: migration.Run{ID: runID, Status: migration.RunRolledBack, Incident: &migration.IncidentPlan{Mode: migration.IncidentModeGameDay}}, LastEventSequence: last}
+	if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return st.ApplyMigrationRunRecordedTx(ctx, tx, tenantID, row.Run, last, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := syncIncidentMigrationState(ctx, st, srv.orch, srv.audit, tenantID, row); err != nil {
 		t.Fatalf("terminal incident evidence must remain signable: %v", err)
 	}

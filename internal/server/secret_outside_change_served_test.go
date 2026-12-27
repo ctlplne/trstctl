@@ -106,7 +106,7 @@ func TestServedChangedSecretIsAnnouncedAndHeldOrWrittenOver(t *testing.T) {
 	trail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		record, _ := json.Marshal(map[string]any{"eventName": "PutSecretValue", "eventTime": time.Now().UTC().Format(time.RFC3339),
 			"sourceIPAddress": "203.0.113.9", "userIdentity": map[string]string{"arn": "arn:aws:iam::123456789012:user/mallory"},
-			"requestParameters": map[string]string{"secretId": "arn:aws:secretsmanager:us-east-1:123456789012:secret:app/db-a1b2c3"}})
+			"requestParameters": map[string]string{"secretId": "arn:aws:secretsmanager:us-east-1:123456789012:secret:app/db-a1b2c3"}}) // #nosec G101 -- the name of a secret, not its value (CWE-798)
 		_ = json.NewEncoder(w).Encode(map[string]any{"Events": []map[string]string{{"CloudTrailEvent": string(record)}}})
 	}))
 	t.Cleanup(trail.Close)
@@ -185,7 +185,7 @@ func TestServedChangedSecretIsAnnouncedAndHeldOrWrittenOver(t *testing.T) {
 // A job asked for by hand stops at a value that trstctl did not put there, and replaces it
 // only when told to. Its preview says so first.
 func TestServedOneTimeSyncStopsAtSomebodyElsesValue(t *testing.T) {
-	account := &secretsManagerAccount{stored: map[string]map[string]string{"app/db": {"SecretString": "set by the team"}}, mayRead: true}
+	account := &secretsManagerAccount{stored: map[string]map[string]string{"app/db": {"SecretString": "set by the team"}}, mayRead: true} // #nosec G101 -- a made-up value of this test (CWE-798)
 	server := httptest.NewServer(account)
 	t.Cleanup(server.Close)
 	h := newOutsideHarness(t, []config.SecretSyncTargetConfig{awsAccountTarget(t, server.URL)})

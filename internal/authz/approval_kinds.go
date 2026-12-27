@@ -2,6 +2,8 @@
 
 package authz
 
+import "slices"
+
 // ApprovalKind names a kind of request that a second person decides. It is the one place that
 // says which right decides each kind: the approval route admits a reviewer by it, and
 // single-operator mode asks who else holds it. A kind with no entry here has no right, so
@@ -146,6 +148,18 @@ var approvalOperations = []ApprovalOperation{
 // ApprovalOperations returns the queue's operations in the order the contract lists them.
 func ApprovalOperations() []ApprovalOperation {
 	return approvalOperations
+}
+
+// ApprovalRights returns each right that decides a request in the queue, once. Whoever holds
+// one of them may open the queue, and sees there the requests that it decides.
+func ApprovalRights() []Permission {
+	var out []Permission
+	for _, op := range approvalOperations {
+		if right := op.Kind.Right(); !slices.Contains(out, right) {
+			out = append(out, right)
+		}
+	}
+	return out
 }
 
 // ApprovalKindOf says which kind of request an operation approval is. It answers "" for a pair

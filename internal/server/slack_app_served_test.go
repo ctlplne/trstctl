@@ -239,7 +239,17 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 
 	// Members link their Slack users by typing a one-time code into Slack.
 	for _, subject := range []string{"slack-reviewer@example.test", "slack-requester@example.test"} {
-		call(admin, http.MethodPut, "/api/v1/access/members/"+subject, "n8-member-"+subject, map[string]any{"display_name": subject, "roles": []string{"operator"}, "source": "manual"}, http.StatusOK)
+		member := func() (int, []byte) {
+			return secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/"+subject, admin, "n8-member-"+subject,
+				map[string]any{"display_name": subject, "roles": []string{"operator"}, "source": "manual", "reason": "joins the PKI team"})
+		}
+		if subject == "slack-reviewer@example.test" { // nobody could approve the first one
+			if status, body := member(); status != http.StatusOK {
+				t.Fatalf("first member = %d %s", status, body)
+			}
+			continue
+		}
+		afterASecondPerson(t, h.ts, member, seedScopedTokenSubject(t, h.store, h.tenant, "slack-reviewer@example.test", "access:write"))
 	}
 	link := func(token, slackUser string) {
 		t.Helper()

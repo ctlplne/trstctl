@@ -40,7 +40,7 @@ func TestServedGCPFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/syncs",
 		token, "gcp-wif-outbox-operation", map[string]any{
 			"name": servedGCPFederatedSecretName, "target": servedGCPFederatedTargetID,
-			"remote_key": "prod/payments/db-password",
+			"remote_key": "prod-payments-db-password",
 		})
 	if status != http.StatusOK {
 		t.Fatalf("queue federated GCP sync: status=%d body=%s", status, body)
@@ -59,8 +59,8 @@ func TestServedGCPFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 		t.Fatalf("drain federated GCP sync: %v", err)
 	}
 	if fixture.stsCalls.Load() != 1 || fixture.impersonationCalls.Load() != 1 ||
-		fixture.secretManagerCalls.Load() != 4 {
-		t.Fatalf("outbox delivery calls: sts=%d impersonation=%d secretmanager=%d, want 1/1/4",
+		fixture.secretManagerCalls.Load() != 5 {
+		t.Fatalf("outbox delivery calls: sts=%d impersonation=%d secretmanager=%d, want 1/1/5",
 			fixture.stsCalls.Load(), fixture.impersonationCalls.Load(), fixture.secretManagerCalls.Load())
 	}
 	if got := fixture.value(); got != "gcp-federated-sync-value" {
@@ -73,7 +73,7 @@ func TestServedGCPFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	}
 	source, err := h.store.GetSecretSyncWorkloadIdentitySource(t.Context(), h.tenant, sourceID)
 	if err != nil || source.Status != store.SecretSyncWorkloadIdentityActive ||
-		source.StatusReason != "credential_exchanged" || source.TokenExpiresAt == nil ||
+		source.StatusReason != "credential_cache_hit" || source.TokenExpiresAt == nil ||
 		source.Provider != "gcp" || source.ServiceAccount != servedGCPServiceAccount {
 		t.Fatalf("federated source status = %+v err=%v", source, err)
 	}
@@ -129,7 +129,7 @@ func TestServedGCPFederatedAirGapIsTerminalWithoutNetwork(t *testing.T) {
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/syncs",
 		token, "gcp-wif-airgap-operation", map[string]any{
 			"name": servedGCPFederatedSecretName, "target": servedGCPFederatedTargetID,
-			"remote_key": "prod/payments/db-password",
+			"remote_key": "prod-payments-db-password",
 		})
 	if status != http.StatusOK {
 		t.Fatalf("queue air-gap federated GCP sync: status=%d body=%s", status, body)
@@ -234,7 +234,7 @@ func configureServedGCPFederatedSource(t *testing.T, h *servedHarness, token str
 			"service_account": servedGCPServiceAccount,
 			"audience":        "trstctl", "subject": servedGCPFederatedSubject,
 			"target_id":                   servedGCPFederatedTargetID,
-			"allowed_remote_key_prefixes": []string{"prod/payments/"},
+			"allowed_remote_key_prefixes": []string{"prod-payments-"},
 			"workload_proof_ref":          "secret://" + servedGCPFederatedProofName,
 			"trust_source_id":             trustResponse.ID,
 		})

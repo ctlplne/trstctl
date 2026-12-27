@@ -39,9 +39,16 @@ func TestAllowServiceRecordsNoLineThatAFileNameWrote(t *testing.T) {
 	stub("bin/pkaction", `echo "pkaction version 124"`)
 	stub("bin/chown", `printf '%s|' "$@" >>'`+chownLog+`'; echo >>'`+chownLog+`'`)
 	stub("bin/stat", `format="$2"; shift 2
-case "$format" in *%a*) echo "mode 755" ;; *) for f in "$@"; do printf 'owner 0 0 %s\n' "$f"; done ;; esac`)
+case "$format" in %g) echo 0 ;; *%a*) echo "mode 755" ;; *) for f in "$@"; do printf 'owner 0 0 %s\n' "$f"; done ;; esac`)
 	stub("bin/sha256sum", `if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum; fi; exec shasum -a 256`)
-	stub("bin/find", `for a in "$@"; do shift; [ "$a" = trstctl-agent ] && a="$(/usr/bin/id -un)"; set -- "$@" "$a"; done; exec /usr/bin/find "$@"`)
+	stub("bin/find", `before=
+for a in "$@"; do
+	shift
+	case "$before $a" in "-group trstctl-agent") a="$(/usr/bin/id -gn)" ;; *" trstctl-agent") a="$(/usr/bin/id -un)" ;; esac
+	before="$a"
+	set -- "$@" "$a"
+done
+exec /usr/bin/find "$@"`)
 
 	script := strings.NewReplacer("/etc/", root+"/etc/", "root=/etc", "root="+root+"/etc", "/run/systemd", root+"/run/systemd",
 		"/usr/sbin/nginx", root+"/usr/sbin/nginx").Replace(read(t, "scripts/agent-allow-service.sh"))

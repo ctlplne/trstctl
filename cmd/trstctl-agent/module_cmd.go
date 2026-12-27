@@ -119,7 +119,7 @@ func moduleSign(out io.Writer, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, signature, 0o644); err != nil { // #nosec G306 -- a public signature (CWE-276)
+		if err := os.WriteFile(path, signature, 0o644); err != nil { // #nosec G306 G703 -- a public signature beside the file that the operator names (CWE-276)
 			return err
 		}
 	}

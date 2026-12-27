@@ -108,7 +108,7 @@ func (s *Store) UpsertHostFileChangeTx(ctx context.Context, tx pgx.Tx, tenantID 
 		       resolved_at = NULL, event_sequence = EXCLUDED.event_sequence
 		 WHERE host_file_changes.event_sequence < EXCLUDED.event_sequence`,
 		tenantID, c.ID, c.AgentID, c.AgentName, c.TargetID, c.Connector, c.Path, c.Fingerprint,
-		c.PrivateKey, c.Differences, c.Mode, c.WantMode, c.CanRestore, c.DeliveredAt, c.DetectedAt, int64(sequence))
+		c.PrivateKey, c.Differences, c.Mode, c.WantMode, c.CanRestore, c.DeliveredAt, c.DetectedAt, int64(sequence)) // #nosec G115 -- JetStream sequence is bounded by PostgreSQL bigint (CWE-190)
 	return err
 }
 
@@ -119,7 +119,7 @@ func (s *Store) ResolveHostFileChangesTx(ctx context.Context, tx pgx.Tx, tenantI
 		UPDATE host_file_changes SET resolved_at = $4, event_sequence = $5
 		 WHERE tenant_id = $1 AND agent_id = $2 AND resolved_at IS NULL
 		   AND event_sequence < $5 AND id::text <> ALL($3::text[])`,
-		tenantID, agentID, still, at, int64(sequence))
+		tenantID, agentID, still, at, int64(sequence)) // #nosec G115 -- JetStream sequence is bounded by PostgreSQL bigint (CWE-190)
 	return err
 }
 

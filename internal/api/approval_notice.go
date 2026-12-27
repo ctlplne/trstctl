@@ -62,7 +62,7 @@ func (a *API) approvalNoticeViews(r *http.Request, tenant string, rows []store.N
 	}
 	visibility := a.approvalListVisibility(review, p, tenant)
 	decisions, err := a.store.ListOperationApprovalsPage(r.Context(), tenant, store.OperationApprovalListOptions{
-		Limit: len(ids), RequestIDs: ids, Visibility: store.OperationApprovalDomainVisibility(visibility),
+		Limit: len(ids), RequestIDs: ids, Visibility: visibility,
 	})
 	if err != nil {
 		return nil, err

@@ -28,7 +28,6 @@ import (
 // manifest bytes inside signed_export.
 type consoleEvidenceSigner struct {
 	*reportWorkerSigner
-	tenantID string
 }
 
 func (s consoleEvidenceSigner) ExportEvidencePack(ctx context.Context, tenantID string, framework api.ComplianceFramework) (api.ComplianceEvidencePack, error) {

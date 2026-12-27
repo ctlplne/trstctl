@@ -328,15 +328,7 @@ func (r storeApprovalRecorder) ValidateApprovalRequest(ctx context.Context, tena
 func (r storeApprovalRecorder) ListApprovalRequests(ctx context.Context, tenantID string, options api.ApprovalRequestListOptions) ([]api.ApprovalRequestRecord, error) {
 	rows, err := r.store.ListOperationApprovalsPage(ctx, tenantID, store.OperationApprovalListOptions{
 		Status: options.Status, AfterCreatedAt: options.AfterCreatedAt, AfterID: options.AfterID, Limit: options.Limit,
-		Visibility: store.OperationApprovalDomainVisibility{
-			CertificateOperations:   options.CertificateOperations,
-			SecretOperations:        options.SecretOperations,
-			ManagedKeyOperations:    options.ManagedKeyOperations,
-			PAMOperations:           options.PAMOperations,
-			SSHKRLOperations:        options.SSHKRLOperations,
-			CAOperations:            options.CAOperations,
-			AdministratorOperations: options.AdministratorOperations,
-		},
+		Visibility: options.Visibility,
 	})
 	if err != nil {
 		return nil, err

@@ -568,7 +568,7 @@ function OperationWorkList({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-semibold text-foreground">{label}</h3>
+                  <h3 className="min-w-0 break-words font-semibold text-foreground">{label}</h3>
                   <StatusBadge value={row.statusKey} label={humanStatus(row)} tone={statusTone(row.statusKey)} />
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{operationSummary(row)}</p>
@@ -588,18 +588,26 @@ function OperationWorkList({
                     size="sm"
                     variant="outline"
                     disabled={busyKey === row.id || !approvalActionText(row.approval)}
+                    aria-label={translateNow("source.approve.value1.for.value2.f59c2fc633", {
+                      value1: row.approval.action,
+                      value2: row.approval.resource_name || row.approval.resource_id,
+                    })}
                     onClick={() => onApprove(row)}
                   >
-                    {translateNow("source.approve.value1.for.value2.f59c2fc633", {
-                      value1: row.approval.action,
-                      value2: row.approval.resource_name || row.approval.resource_id,
-                    })}
+                    {translateNow("policy.accessChange.approve")}
                   </Button>
-                  <Button type="button" size="sm" variant="outline" disabled={busyKey === row.id} onClick={() => onReject(row)}>
-                    {translateNow("source.reject.value1.for.value2.30ca8dca77", {
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyKey === row.id}
+                    aria-label={translateNow("source.reject.value1.for.value2.30ca8dca77", {
                       value1: row.approval.action,
                       value2: row.approval.resource_name || row.approval.resource_id,
                     })}
+                    onClick={() => onReject(row)}
+                  >
+                    {translateNow("policy.accessChange.deny")}
                   </Button>
                 </div>
               ) : (

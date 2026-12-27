@@ -6,26 +6,14 @@ ARG APACHE_IMAGE=httpd:2.4-alpine3.24@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c
 FROM ${TRSTCTL_IMAGE} AS trstctl
 FROM ${APACHE_IMAGE}
 
-# Alpine publishes the two architectures independently. Keep all three
-# packages produced from BusyBox on the same revision for each architecture.
-RUN set -eu; \
-    case "$(apk --print-arch)" in \
-      x86_64) busybox_ver=1.37.0-r35; haproxy_ver=3.4.10-r0 ;; \
-      *) busybox_ver=1.37.0-r32; haproxy_ver=3.4.9-r0 ;; \
-    esac; \
-    apk add --no-cache \
-    busybox="$busybox_ver" \
-    busybox-binsh="$busybox_ver" \
-    ssl_client="$busybox_ver" \
-    libexpat=2.11.0-r0 \
-    libxml2=2.13.9-r5 \
-    nginx=1.30.9-r0 \
-    haproxy="$haproxy_ver" \
-    caddy=2.11.9-r0 \
-    traefik=3.7.1-r2 \
-    postgresql16=16.16-r0 \
-    postgresql16-client=16.16-r0 \
-    openssl=3.5.10-r0 \
+# Alpine keeps only the newest build of a package, so an exact pin stops this image from
+# building with the next security update. Each program stays on its release line here, and
+# the lower bounds are fixes that the base image lacks.
+RUN apk add --no-cache \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+    'libexpat>=2.11.0-r0' 'libxml2>=2.13.9-r5' \
+    'nginx~1.30' 'haproxy~3.4' 'caddy~2.11' 'traefik~3.7' \
+    'postgresql16~16' 'postgresql16-client~16' 'openssl~3.5' \
     && addgroup -S -g 65532 trstctl \
     && adduser -S -D -H -u 65532 -G trstctl trstctl
 COPY --from=trstctl /usr/local/bin/trstctl-agent /usr/local/bin/trstctl-agent

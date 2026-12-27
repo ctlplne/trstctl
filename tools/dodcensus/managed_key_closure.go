@@ -198,7 +198,7 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 		`"--mount", "type=bind,src="+groupMountSource+",dst=/etc/group,readonly"`,
 		`os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)`,
 		`"--scopes", "keys:read,keys:write,keys:approve"`,
-		`"--scopes", "keys:approve"`,
+		`seedServedAPIToken(r.t, ctx, database, tenant, subject, []string{"keys:approve"})`,
 		`r.approvalSubjects = []string{"dod-hsm-custodian-one", "dod-hsm-custodian-two"}`,
 		`denied.StatusCode != http.StatusForbidden`,
 		`self.StatusCode != http.StatusForbidden`,

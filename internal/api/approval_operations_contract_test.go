@@ -3,13 +3,43 @@
 package api
 
 import (
+	"os"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
+
+// The console opens the queue for whoever holds a right that decides a request.
+func TestTheConsoleOpensTheQueueForEveryRightThatDecides(t *testing.T) {
+	raw, err := os.ReadFile("../../web/src/lib/approvalQueue.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, _ := strings.Cut(string(raw), "export const reviewPermissions = [")
+	list, _, found := strings.Cut(list, "] as const")
+	if !found {
+		t.Fatal("approvalQueue.ts has no list reviewPermissions")
+	}
+	var console, decides []string
+	for _, match := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(list, -1) {
+		console = append(console, match[1])
+	}
+	for _, right := range authz.ApprovalRights() {
+		if right != authz.Wildcard {
+			decides = append(decides, string(right))
+		}
+	}
+	slices.Sort(console)
+	slices.Sort(decides)
+	if !slices.Equal(console, decides) {
+		t.Errorf("the console opens the queue for %v; the rights that decide are %v", console, decides)
+	}
+}
 
 func TestApprovalOperationsMatchEveryQueueAndDecisionSchema(t *testing.T) {
 	schemas := New(nil, nil, nil).Spec().Components.Schemas

@@ -85,20 +85,14 @@ type ApprovalRecorder interface {
 }
 
 // ApprovalRequestListOptions is the served queue's stable newest-first keyset
-// cursor plus the exact domains the authenticated principal may review. The store
-// applies these booleans in SQL; the API independently rechecks every returned row.
+// cursor plus the rights whose requests the authenticated principal may review. The store
+// applies them in SQL; the API independently rechecks every returned row.
 type ApprovalRequestListOptions struct {
-	Status                  string
-	AfterCreatedAt          *time.Time
-	AfterID                 string
-	Limit                   int
-	CertificateOperations   bool
-	SecretOperations        bool
-	ManagedKeyOperations    bool
-	PAMOperations           bool
-	SSHKRLOperations        bool
-	CAOperations            bool
-	AdministratorOperations bool
+	Status         string
+	AfterCreatedAt *time.Time
+	AfterID        string
+	Limit          int
+	Visibility     store.OperationApprovalVisibility
 }
 
 type ApprovalRequestLister interface {
@@ -206,19 +200,12 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
 	visibility := a.approvalListVisibility(r, principal, tenantID)
-	if visibility == (approvalDomainVisibility{}) {
+	if len(visibility) == 0 {
 		a.writeError(w, errStatus(http.StatusForbidden, "forbidden: no approval-review domain is authorized"))
 		return
 	}
 	items, next, err := a.visibleApprovalPage(r, principal, tenantID, lister, ApprovalRequestListOptions{
-		Status: status, AfterCreatedAt: afterCreatedAt, AfterID: afterID, Limit: limit,
-		CertificateOperations:   visibility.CertificateOperations,
-		SecretOperations:        visibility.SecretOperations,
-		ManagedKeyOperations:    visibility.ManagedKeyOperations,
-		PAMOperations:           visibility.PAMOperations,
-		SSHKRLOperations:        visibility.SSHKRLOperations,
-		CAOperations:            visibility.CAOperations,
-		AdministratorOperations: visibility.AdministratorOperations,
+		Status: status, AfterCreatedAt: afterCreatedAt, AfterID: afterID, Limit: limit, Visibility: visibility,
 	})
 	if err != nil {
 		a.writeError(w, err)
@@ -237,7 +224,7 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	list := approvalRequestList{Items: items, NextCursor: next}
-	if !visibility.AdministratorOperations && a.store != nil && (status == "" || status == store.ApprovalStatusPending) {
+	if !slices.Contains(visibility, authz.Wildcard) && a.store != nil && (status == "" || status == store.ApprovalStatusPending) {
 		if list.AwaitingAdministrator, err = a.store.CountApprovalsForAdministrators(r.Context(), tenantID); err != nil {
 			a.writeError(w, err)
 			return
@@ -440,12 +427,10 @@ func (a *API) preflightApprovalDecision(r *http.Request, command ApprovalDecisio
 	return record, nil
 }
 
-type approvalDomainVisibility store.OperationApprovalDomainVisibility
-
-func (a *API) approvalListVisibility(r *http.Request, principal authz.Principal, tenantID string) approvalDomainVisibility {
-	return approvalDomainVisibility(store.OperationApprovalVisibilityFor(func(right authz.Permission) bool {
+func (a *API) approvalListVisibility(r *http.Request, principal authz.Principal, tenantID string) store.OperationApprovalVisibility {
+	return store.OperationApprovalVisibilityFor(func(right authz.Permission) bool {
 		return a.approvalReadable(r, principal, tenantID, right)
-	}))
+	})
 }
 
 func (a *API) approvalRecordAuthorized(r *http.Request, principal authz.Principal, tenantID string, record ApprovalRequestRecord) bool {

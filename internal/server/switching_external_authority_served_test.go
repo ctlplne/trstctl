@@ -62,6 +62,11 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	post := func(path, key string, body any) map[string]any {
 		t.Helper()
 		code, raw := doBearer(t, h.ts, http.MethodPost, path, token, key, body)
+		if code == http.StatusAccepted && path == "/api/v1/profiles" {
+			// Beside a rule with a review, a rule without one is looked at first.
+			approveServedProfileChange(t, h, seedScopedTokenSubject(t, h.store, h.tenant, "rule-reviewer", "profiles:read", "profiles:write"), raw)
+			return nil
+		}
 		if code != http.StatusCreated && code != http.StatusOK {
 			t.Fatalf("%s returned %d: %.600s", path, code, raw)
 		}

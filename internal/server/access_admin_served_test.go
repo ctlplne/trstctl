@@ -100,11 +100,13 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	}
 	upsertMember(t, ts, adminToken, "requester", []string{"ra-officer", "requester-token-writer"})
 	assertAccessMemberEvidenceOrderAUD68(t, ctx, log, tenantID, "requester")
-	upsertMember(t, ts, adminToken, "issuer", []string{"operator"})
-	upsertMember(t, ts, adminToken, "approver-one", []string{"operator"})
-	upsertMember(t, ts, adminToken, "approver-two", []string{"operator"})
-
 	requesterBootstrap := seedServedAPIToken(t, ctx, st, tenantID, "requester", []string{string(authz.AccessWrite), string(authz.IdentitiesWrite), string(authz.CertsRequest)})
+	// From the first person on who can decide access changes, the grant of a role that
+	// decides needs the two approvals of this deployment.
+	otherAdministrator := seedServedAPIToken(t, ctx, st, tenantID, "access-administrator", []string{string(authz.AccessWrite)})
+	for _, subject := range []string{"issuer", "approver-one", "approver-two"} {
+		grantWithSecondPerson(t, ts, adminToken, subject, "operator", requesterBootstrap, otherAdministrator)
+	}
 	issuerBootstrap := seedServedAPIToken(t, ctx, st, tenantID, "issuer", []string{string(authz.AccessWrite), string(authz.IdentitiesWrite), string(authz.CertsIssue), string(authz.CertsRequest)})
 	requesterToken := createServedToken(t, ts, requesterBootstrap, "requester", []string{string(authz.IdentitiesWrite), string(authz.CertsRequest)})
 	issuerToken := createServedToken(t, ts, issuerBootstrap, "issuer", []string{string(authz.IdentitiesWrite), string(authz.CertsIssue), string(authz.CertsRequest)})
@@ -248,6 +250,16 @@ func upsertMember(t *testing.T, ts *httptest.Server, adminToken, subject string,
 	if code != http.StatusOK {
 		t.Fatalf("upsert member %s = %d, want 200; body=%s", subject, code, body)
 	}
+}
+
+// grantWithSecondPerson gives a role that decides requests: somebody else approves the grant.
+func grantWithSecondPerson(t *testing.T, ts *httptest.Server, adminToken, subject, role string, approvers ...string) {
+	t.Helper()
+	afterASecondPerson(t, ts, func() (int, []byte) {
+		return doBearer(t, ts, http.MethodPut, "/api/v1/access/members/"+subject, adminToken, "member-"+subject, map[string]any{
+			"display_name": subject, "roles": []string{role}, "source": "manual", "reason": "joins the PKI team",
+		})
+	}, approvers...)
 }
 
 func createServedToken(t *testing.T, ts *httptest.Server, adminToken, subject string, scopes []string) string {

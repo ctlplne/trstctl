@@ -110,14 +110,14 @@ func TestExampleConnectorModuleFollowsTheGuide(t *testing.T) {
 
 func copyExample(t *testing.T, name, to, old, replacement string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(exampleModule, name))
+	raw, err := os.ReadFile(filepath.Join(exampleModule, name)) // #nosec G304 -- a file of this repository (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if old != "" {
 		raw = bytes.ReplaceAll(raw, []byte(old), []byte(replacement))
 	}
-	if err := os.WriteFile(to, raw, 0o600); err != nil {
+	if err := os.WriteFile(to, raw, 0o600); err != nil { // #nosec G703 -- a file in the folder of this test (CWE-22)
 		t.Fatal(err)
 	}
 }
@@ -130,7 +130,7 @@ func TestExampleConnectorModuleBuilds(t *testing.T) {
 		t.Skip("tinygo is not installed; the stored module stands for the build")
 	}
 	command := exec.Command(tinygo, "build", "-o", filepath.Join(t.TempDir(), "module.wasm"),
-		"-target=wasm-unknown", "-buildmode=c-shared", "-no-debug", ".")
+		"-target=wasm-unknown", "-buildmode=c-shared", "-no-debug", ".") // #nosec G204 -- the compiler found on this machine (CWE-78)
 	command.Dir = exampleModule
 	if out, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("tinygo build: %v\n%s", err, out)
