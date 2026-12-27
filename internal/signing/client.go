@@ -590,8 +590,8 @@ func (c *Client) GenerateConstrainedKeyHandle(ctx context.Context, algorithm cry
 	}, nil
 }
 
-// GenerateLicensedKeyHandle creates a key for a proprietary algorithm whose
-// concrete name is owned by an EE package. The caller supplies the neutral
+// GenerateLicensedKeyHandle creates a key for an algorithm whose
+// concrete name is owned by another package, such as PQC. The caller supplies the neutral
 // signer-protocol slot and the algorithm label to bind onto the returned remote
 // signer; core callers should use GenerateConstrainedKeyHandle instead.
 func (c *Client) GenerateLicensedKeyHandle(ctx context.Context, protoAlg signerpb.Algorithm, algorithm crypto.Algorithm, handle string, allowedPurposes []KeyPurpose, declaredPurpose KeyPurpose) (*RemoteSigner, error) {

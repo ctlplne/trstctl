@@ -13,8 +13,7 @@
 // this package holds no issuance key and calls no signer to mint). The in-signer
 // verify-before-keygen enforcement that CONSUMES this comparator lives in AGID-04.
 // All hashing routes through the core internal/crypto AN-3 boundary; no crypto/* is
-// imported here. This package is proprietary Enterprise/Provider material under the
-// ee/ fence; core never imports it.
+// imported here.
 package delegation
 
 import (

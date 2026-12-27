@@ -38,7 +38,7 @@ var InScopePackages = []string{
 // DeferredPackages is the allow-list: in-scope packages whose exported constructors are
 // EXEMPT from the "must have a non-test caller / must be RTA-reachable" bar because
 // they are external-consumer-only by construction. internal/agentid/verify (and its ./wasm
-// build) is the proprietary OFFLINE relying-party verifier SDK (AGID-claim-28) consumed
+// build) is the OFFLINE relying-party verifier SDK (AGID-claim-28) consumed
 // OUTSIDE this repo; a control-plane caller would be a contrived, meaningless
 // invocation. This mirrors the PCAS gate's DEFERRED tier (the offline PCAS-07 verifier
 // is likewise external-consumer-only). Rationale: internal/agentid/verify/doc.go.
@@ -86,8 +86,8 @@ func hasPathPrefix(p, prefix string) bool {
 }
 
 // SanctionedSeams are the ONLY production roots through which an internal/agentid constructor
-// may become reachable (the ee_attach seam). Files, relative to the module root, all
-// carrying //go:build !trstctl_core. The seam assertion (TestProdCaller_
+// may become reachable (the attach_families seam). Files are relative to the module
+// root. The seam assertion (TestProdCaller_
 // SeamIsOnlySanctionedRoot) verifies each REQUIRED constructor's non-test caller chain
 // roots here and that a purely test-helper caller does not satisfy the gate.
 var SanctionedSeams = []string{
@@ -166,31 +166,31 @@ var Inventory = []Constructor{
 	{Pkg: "internal/agentid/agentstack", Name: "New", File: "internal/agentid/agentstack/representation.go", Tier: TierDeferred, SeededVia: "issuer-side builder / external consumer (AN-8: no control-plane caller)"},
 
 	// ---- api (external AGID surface) ---------------------------------------------
-	{Pkg: "internal/agentid/api", Name: "NewAPIOptionsFactory", File: "internal/agentid/api/api.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (FeatureAgentDelegation API attach)"},
+	{Pkg: "internal/agentid/api", Name: "NewAPIOptionsFactory", File: "internal/agentid/api/api.go", Tier: TierRequired, SeededVia: "cmd/trstctl attach_families (AGID API attach)"},
 	{Pkg: "internal/agentid/api", Name: "NewService", File: "internal/agentid/api/service.go", Tier: TierRequired, SeededVia: "api.NewAPIOptionsFactory (built by the attach seam)"},
 	{Pkg: "internal/agentid/api", Name: "NewServiceWithSignerFloors", File: "internal/agentid/api/service.go", Tier: TierRequired, SeededVia: "api.NewAPIOptionsFactory (AGID root-anchor and attestor provisioning)"},
 	{Pkg: "internal/agentid/api", Name: "NewGraphSource", File: "internal/agentid/api/graphsource.go", Tier: TierRequired, SeededVia: "api.NewAPIOptionsFactory (the access graph's reader of AGID delegation chains)"},
 
 	// ---- orchestrator (licensed-outbox worker: the production caller) ------------
-	{Pkg: "internal/agentid/orchestrator", Name: "NewLicensedOutboxFactory", File: "internal/agentid/orchestrator/orchestrator.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (FeatureAgentDelegation outbox attach)"},
+	{Pkg: "internal/agentid/orchestrator", Name: "NewLicensedOutboxFactory", File: "internal/agentid/orchestrator/orchestrator.go", Tier: TierRequired, SeededVia: "cmd/trstctl attach_families (AGID outbox attach)"},
 	{Pkg: "internal/agentid/orchestrator", Name: "NewSignerIssuanceGateWithRevocationProof", File: "internal/agentid/orchestrator/signergate.go", Tier: TierRequired, SeededVia: "orchestrator issuance worker (signer GatedIssue adapter with tenant non-revocation proof, CR-053)"},
 
 	// ---- delegation (AGID-01/03/04): registry, binding, signer gate, verifier ----
 	{Pkg: "internal/agentid/delegation", Name: "NewToolRegistry", File: "internal/agentid/delegation/authority.go", Tier: TierRequired, SeededVia: "orchestrator issuance worker (tool canonicalization)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewBindingMaterial", File: "internal/agentid/delegation/bind.go", Tier: TierRequired, SeededVia: "delegation verifier (credential binding on the gate path)"},
-	{Pkg: "internal/agentid/delegation", Name: "NewSignerGate", File: "internal/agentid/delegation/signerwiring.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer ee_attach (WithIssuanceGate)"},
-	{Pkg: "internal/agentid/delegation", Name: "NewSignerIssuanceKeyOp", File: "internal/agentid/delegation/signerwiring.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer ee_attach (WithIssuanceKeyOp)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewSignerGate", File: "internal/agentid/delegation/signerwiring.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families (WithIssuanceGate)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewSignerIssuanceKeyOp", File: "internal/agentid/delegation/signerwiring.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families (WithIssuanceKeyOp)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewIssuanceKeyOp", File: "internal/agentid/delegation/issuancekeyop.go", Tier: TierRequired, SeededVia: "delegation.NewSignerIssuanceKeyOp (builds the AGID-INT-WIRE in-signer issuance key op)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewGate", File: "internal/agentid/delegation/verifier.go", Tier: TierRequired, SeededVia: "delegation.NewSignerGate (builds the AGID-04b verifier gate)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewTrustStore", File: "internal/agentid/delegation/verifier.go", Tier: TierRequired, SeededVia: "delegation.NewSignerGate (builds the root-anchor trust store)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewTenantTrustStore", File: "internal/agentid/delegation/verifier.go", Tier: TierRequired, SeededVia: "delegation.NewSignerGate (builds tenant-scoped root-anchor trust)"},
-	{Pkg: "internal/agentid/delegation", Name: "NewDurableAnchorStore", File: "internal/agentid/delegation/anchorstore.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer ee_attach + api.NewAPIOptionsFactory (durable signer root-anchor floor)"},
-	{Pkg: "internal/agentid/delegation", Name: "NewDurableReachabilityTrustStore", File: "internal/agentid/delegation/reachtruststore.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer ee_attach + orchestrator.NewLicensedOutboxFactory (durable signer reachability-verdict trust floor)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewDurableAnchorStore", File: "internal/agentid/delegation/anchorstore.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families + api.NewAPIOptionsFactory (durable signer root-anchor floor)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewDurableReachabilityTrustStore", File: "internal/agentid/delegation/reachtruststore.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families + orchestrator.NewLicensedOutboxFactory (durable signer reachability-verdict trust floor)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewDurableProofConsumer", File: "internal/agentid/delegation/revocation_proof_store.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families (durable one-use non-revocation proof replay floor, CR-053)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewDurableAttestationTrustStore", File: "internal/agentid/delegation/attestorstore.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families (durable signer attestor trust: operator floor, tenant floor provisioned over the signer transport, spent-evidence floor)"},
-	{Pkg: "internal/agentid/delegation", Name: "NewTenantBrokerTaskEnvelopeGate", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (broker task-envelope verification seam)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewTenantBrokerTaskEnvelopeGate", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierRequired, SeededVia: "cmd/trstctl attach_families (broker task-envelope verification seam)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewBrokerTaskEnvelopeGate", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierDeferred, SeededVia: "single-trust-lookup form of the tenant-scoped gate the control plane attaches (C0056)"},
-	{Pkg: "internal/agentid/delegation", Name: "NewDurableTaskEnvelopeTrustStore", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (operator-provisioned requester trust floor)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewDurableTaskEnvelopeTrustStore", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierRequired, SeededVia: "cmd/trstctl attach_families (operator-provisioned requester trust floor)"},
 
 	// ---- delegation/store (AGID-02 projection-backed repo) -----------------------
 	{Pkg: "internal/agentid/delegation/store", Name: "New", File: "internal/agentid/delegation/store/store.go", Tier: TierRequired, SeededVia: "api.NewService + orchestrator handler (AGID-02 repo)"},
@@ -199,7 +199,7 @@ var Inventory = []Constructor{
 
 	// ---- delegation/brokerstore (AGID-07b chain-bound issuance precondition) ------
 	{Pkg: "internal/agentid/delegation/brokerstore", Name: "NewMemoryIdempotencer", File: "internal/agentid/delegation/brokerstore/precondition.go", Tier: TierRequired, SeededVia: "brokerstore.NewBrokerPrecondition (default Idem)"},
-	{Pkg: "internal/agentid/delegation/brokerstore", Name: "NewFailClosedBrokerPrecondition", File: "internal/agentid/delegation/brokerstore/precondition.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (BrokerIssuancePrecondition)"},
+	{Pkg: "internal/agentid/delegation/brokerstore", Name: "NewFailClosedBrokerPrecondition", File: "internal/agentid/delegation/brokerstore/precondition.go", Tier: TierRequired, SeededVia: "cmd/trstctl attach_families (BrokerIssuancePrecondition)"},
 	{Pkg: "internal/agentid/delegation/brokerstore", Name: "NewBrokerPrecondition", File: "internal/agentid/delegation/brokerstore/precondition.go", Tier: TierRequired, SeededVia: "orchestrator issuance worker (per-request precondition)"},
 	{Pkg: "internal/agentid/delegation/brokerstore", Name: "New", File: "internal/agentid/delegation/brokerstore/recorder.go", Tier: TierRequired, SeededVia: "orchestrator issuance worker (issuance recorder)"},
 

@@ -54,8 +54,8 @@ type Broker struct {
 	cfg Config
 	// issuancePrecondition is the optional, feature-neutral chain-bound issuance
 	// precondition attached via WithIssuancePrecondition (issuanceprecondition.go).
-	// Nil by default: the free single-hop Issue path never consults it, so an
-	// unlicensed / core-only broker behaves exactly as before (INV-A10).
+	// Nil by default: the free single-hop Issue path never consults it, so a
+	// broker without one behaves exactly as before (INV-A10).
 	issuancePrecondition IssuancePrecondition
 }
 

@@ -518,8 +518,8 @@ type Service interface {
 	KEMPublicKey(ctx context.Context, tenantID, identityID string, epoch uint64) (KEMPublicKeyResponse, bool, error)
 }
 
-// NewAPIOptionsFactory returns the licensed-route factory that attaches the PCAS API
-// under the FeaturePCAS block (ee_attach). The concrete service is built from the
+// NewAPIOptionsFactory returns the route factory that attaches the PCAS API
+// in every build. The concrete service is built from the
 // server-provided store, event log, and outbox.
 func NewAPIOptionsFactory(opts ...ServiceOption) editionseam.LicensedAPIOptionsFactory {
 	return func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {

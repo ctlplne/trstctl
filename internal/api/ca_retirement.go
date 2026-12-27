@@ -70,11 +70,10 @@ type RetirementChecklist struct {
 // RetirementChecklistSource is the licensed seam that answers the checklist.
 //
 // An interface rather than a direct call because internal/api is core and
-// may never import ee/ (AN-9). Nil means the licensed feature is not attached,
-// and the route then refuses rather than reporting an empty checklist — an
-// unlicensed deployment showing "0 outstanding dependents" would read as
-// permission to destroy a key, which is the worst possible way for a license
-// check to fail.
+// may never import ee/ (AN-9). Nil means decommission is not attached,
+// and the route then refuses rather than reporting an empty checklist — a
+// deployment showing "0 outstanding dependents" would read as
+// permission to destroy a key, which is the worst possible way to fail.
 type RetirementChecklistSource interface {
 	RetirementChecklist(r *http.Request, tenantID, keyID string) (RetirementChecklist, error)
 }
@@ -158,14 +157,14 @@ func (a *API) explainRevokedDependents(ctx context.Context, tenantID string, dep
 // retirementUnavailable reports whether the checklist can be produced at all.
 //
 // Split out so the failure DIRECTION is testable without standing up a server:
-// it is the only property of this surface that really matters. An unlicensed
-// deployment must refuse rather than return an empty outstanding list, because
+// it is the only property of this surface that really matters. A deployment
+// without it must refuse rather than return an empty outstanding list, because
 // an empty list reads as "this key has no dependents" — permission to perform an
 // irreversible act on evidence that was never gathered.
 func retirementUnavailable(src RetirementChecklistSource) (string, bool) {
 	if src != nil {
 		return "", false
 	}
-	return "verifiable decommission is not licensed on this deployment, so no retirement " +
-		"checklist can be produced; this is not a statement that the key has no dependents", true
+	return "verifiable decommission is not set up on this server, so no retirement " +
+		"checklist can be produced; check the server log; this is not a statement that the key has no dependents", true
 }

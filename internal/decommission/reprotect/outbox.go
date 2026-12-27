@@ -35,7 +35,7 @@ type factoryConfig struct {
 // Option customizes the production VDEC outbox factory.
 type Option func(*factoryConfig)
 
-// WithStore supplies the VDEC read-model repository built at the EE attach seam.
+// WithStore supplies the VDEC read-model repository built at the core attach seam.
 func WithStore(repo *decstore.Repo) Option {
 	return func(cfg *factoryConfig) {
 		cfg.store = repo

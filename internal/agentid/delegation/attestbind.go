@@ -26,7 +26,7 @@ import (
 // AttestationBindingDestination is the AN-6 outbox destination the attestation-binding
 // publish intent is enqueued under. A separate worker drains it at-least-once; the
 // carried idempotency key renders the downstream effect exactly-once (AN-5/AN-6). It is
-// non-secret and edition-scoped. The brokerstore recorder enqueues under it.
+// non-secret. The brokerstore recorder enqueues under it.
 const AttestationBindingDestination = "agid.attestation.bound"
 
 // Binding/TTL errors (shared by the precondition here and the brokerstore recorder).

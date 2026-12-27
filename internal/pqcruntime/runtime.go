@@ -9,7 +9,7 @@ import (
 
 // Runtime is the complete PQC issuance object graph attached by the one AN-9
 // seam. Keeping the construction in one called function gives production and
-// the wiring census the same closed inventory: licensed X.509 signing, hybrid
+// the wiring census the same closed inventory: PQC X.509 signing, hybrid
 // CSR inspection, RFC 10073 composite and RFC 9881 pure ML-DSA parsing, and multi-key SPIFFE issuance.
 type Runtime struct {
 	LeafSigner         editionseam.LicensedLeafSigner

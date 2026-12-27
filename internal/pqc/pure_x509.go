@@ -19,7 +19,7 @@ const (
 	MLDSA87OID = "2.16.840.1.101.3.4.3.19"
 )
 
-// ParsePureMLDSACSR is the licensed parser seam for RFC 9881 PKCS#10
+// ParsePureMLDSACSR is the parser seam for RFC 9881 PKCS#10
 // requests. recognized is false only when the request uses no ML-DSA OID. Once
 // either the subject or signature claims ML-DSA, every field is checked
 // strictly and a malformed or mixed-algorithm request fails closed.

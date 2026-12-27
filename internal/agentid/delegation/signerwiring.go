@@ -8,8 +8,7 @@ import (
 )
 
 // signerwiring.go builds the production in-signer gate attached in
-// cmd/trstctl-signer/ee_attach.go (the one allowlisted core edit replaces the 04a
-// placeholder with NewSignerGate). It assembles the gate with production-safe,
+// cmd/trstctl-signer/attach_families.go. It assembles the gate with production-safe,
 // fail-closed defaults so the free single-hop issuance path stays free while every
 // delegated / attested issuance is verified inside the AN-4 boundary before any key op.
 //
@@ -26,7 +25,7 @@ import (
 // computer-readable-medium form of AGID-claim-1: a medium storing instructions that, when
 // executed by one or more processors of a machine-credential control plane, cause it to
 // perform that method. This file is the honest anchor for that form. It is the
-// construction seam the SHIPPED trstctl-signer binary links: cmd/trstctl-signer/ee_attach.go
+// construction seam the SHIPPED trstctl-signer binary links: cmd/trstctl-signer/attach_families.go
 // calls NewSignerGate and NewSignerIssuanceKeyOp here, and the resulting program image --
 // the release binary and the packages that carry it, produced from this source by the
 // release pipeline -- is the medium whose stored instructions perform the method on
@@ -147,7 +146,7 @@ func NewSignerGate(cfg SignerConfig) (*Gate, crypto.PublicKey, error) {
 // approved decision (INV-A1). It reuses the SignerConfig's SignerID (for the bootstrap
 // issuing-CA common name); when the deployment provisions a durable issuing CA it is
 // supplied here, otherwise the key op bootstraps a signer-internal CA inside the boundary.
-// Attached beside NewSignerGate in cmd/trstctl-signer ee_attach so the gate and the key op
+// Attached beside NewSignerGate in cmd/trstctl-signer/attach_families.go so the gate and the key op
 // are wired together.
 func NewSignerIssuanceKeyOp(cfg SignerConfig) *IssuanceKeyOp {
 	return NewIssuanceKeyOp(IssuanceKeyOpConfig{SignerID: cfg.SignerID})

@@ -24,8 +24,8 @@ type privateKeyBytesExporter interface {
 }
 
 // KeyFactory creates and restores signer-held keys. The core factory supports
-// only the MPL algorithms; proprietary backends are injected from the tagged EE
-// attach seam so core never imports ee/ or proprietary key implementations.
+// only the classical algorithms; other backends, such as PQC, are injected at the
+// attach seam so this package does not import them.
 type KeyFactory interface {
 	GenerateSigningKey(crypto.Algorithm) (Key, error)
 	GenerateSigningKeyFromProto(signerpb.Algorithm) (Key, error)

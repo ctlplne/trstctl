@@ -25,7 +25,7 @@ import (
 // constant — re-pointing the topic changed nothing. This drives the SERVED
 // route built by the same factory the attach seam mounts, with a namespaced
 // topic, and asserts (a) the enqueued outbox row carries the CONFIGURED
-// destination and (b) the licensed dispatcher configured the same way OWNS both
+// destination and (b) the dispatcher configured the same way OWNS both
 // that destination and the canonical constant — the latter so rows enqueued
 // before a topic change are never orphaned.
 func TestKEMRewrap_ConfiguredOutboxTopicBinds(t *testing.T) {
@@ -88,7 +88,7 @@ func TestKEMRewrap_ConfiguredOutboxTopicBinds(t *testing.T) {
 	for _, dest := range []string{namespacedTopic, succorch.KEMRewrapDestination} {
 		handled, _ := handler.DeliverLicensed(ctx, orchestrator.Message{TenantID: tenantA, Destination: dest})
 		if !handled {
-			t.Fatalf("licensed dispatcher does not own destination %q — enqueued rows would dead-letter (AUD-7)", dest)
+			t.Fatalf("PCAS dispatcher does not own destination %q — enqueued rows would dead-letter (AUD-7)", dest)
 		}
 	}
 }

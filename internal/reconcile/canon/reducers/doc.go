@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package reducers maps read-only authority inventory snapshots into XREC
-// canonical observed records. It holds only EE adapter logic: canonicalization
+// canonical observed records. It holds only adapter logic: canonicalization
 // remains in internal/reconcile/canon, while capability gating consumes the generic
 // pluginhost grant model used by the free connector substrate.
 //

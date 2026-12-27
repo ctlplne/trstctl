@@ -10,7 +10,7 @@ import (
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
-// NewSignerKeyFactory supplies proprietary PQC key implementations to the
+// NewSignerKeyFactory supplies the PQC key implementations to the
 // isolated signer process through signing's compile-time DI seam.
 func NewSignerKeyFactory() signing.KeyFactory {
 	return signerKeyFactory{}

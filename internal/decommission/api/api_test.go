@@ -7,7 +7,7 @@
 // never receive one job. Both tests therefore drive the REAL wiring end to end —
 // the factory the attach seam mounts, the served HTTP routes, a real PostgreSQL
 // read model, and (for re-protection) the real outbox swept into the real
-// licensed handler. A test that injected fakes at the option seam would pass on
+// VDEC handler. A test that injected fakes at the option seam would pass on
 // the broken tree; these cannot.
 package api_test
 
@@ -136,7 +136,7 @@ func openDecommissionAPILog(t *testing.T, st *corestore.Store) *events.Log {
 var vdecRole = authz.Role{Name: "vdec-operator", Permissions: []authz.Permission{authz.KeysRead, authz.KeysWrite, authz.ConnectorsRead}}
 
 // newServedAPI assembles the core API exactly the way the server does for a
-// VDEC-licensed deployment: the licensed options come from the SAME factory the
+// deployment with VDEC: the options come from the SAME factory the
 // attach seam mounts, over the same store and outbox.
 func newServedAPI(t *testing.T, cs *corestore.Store, outbox *orchestrator.Outbox, logs ...*events.Log) *api.API {
 	t.Helper()
@@ -196,7 +196,7 @@ func seedKeyState(t *testing.T, cs *corestore.Store) {
 }
 
 // TestRetirementChecklist_ServedFromReadModel is the AUD-3 regression: the
-// checklist route must answer 200 from the real read model when the licensed
+// checklist route must answer 200 from the real read model when the VDEC
 // factory is applied, and keep refusing 501 when it is not. A handler-level test
 // injecting a fake source could not catch the missing production caller.
 func TestRetirementChecklist_ServedFromReadModel(t *testing.T) {
@@ -228,16 +228,16 @@ func TestRetirementChecklist_ServedFromReadModel(t *testing.T) {
 		t.Fatalf("outstanding rows = %v, want ct-1 (ciphertext) and wrap-1 (wrapped_key)", got.Outstanding)
 	}
 
-	// Direction check: an unlicensed API (no factory options) must refuse with
+	// Direction check: an API (no factory options) must refuse with
 	// 501, never serve an empty checklist.
 	principal := authz.Principal{TenantID: tenantA, Subject: "op", Grants: []authz.Grant{{Role: vdecRole, Scope: authz.Scope{TenantID: tenantA}}}}
-	unlicensed := api.New(cs, orchestrator.NewIdempotency(cs), nil,
+	unattached := api.New(cs, orchestrator.NewIdempotency(cs), nil,
 		api.WithRoles(vdecRole),
 		api.WithPrincipalResolver(func(*http.Request) (authz.Principal, error) { return principal, nil }))
 	rr = httptest.NewRecorder()
-	unlicensed.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/ca/keys/key-a/retirement", nil))
+	unattached.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/ca/keys/key-a/retirement", nil))
 	if rr.Code != http.StatusNotImplemented {
-		t.Fatalf("unlicensed GET retirement = %d, want 501", rr.Code)
+		t.Fatalf("unattached GET retirement = %d, want 501", rr.Code)
 	}
 }
 
@@ -255,13 +255,13 @@ func TestRetirementRequestRejectsCallerAssertedQuorumClassAndOperators(t *testin
 	}
 }
 
-// TestReprotection_StartFlowsThroughOutboxToLicensedHandler is the AUD-2
+// TestReprotection_StartFlowsThroughOutboxToHandler is the AUD-2
 // regression, and it must go through the outbox: POST plans jobs for exactly the
 // unaccounted dependents, records them as outbox rows, and a dispatcher sweep
-// hands BOTH rows to the SAME licensed handler the attach seam mounts
+// hands BOTH rows to the SAME handler the attach seam mounts
 // (handled=true). The pre-fix tree fails here twice over: no route, and no
 // producer for the handler to receive from.
-func TestReprotection_StartFlowsThroughOutboxToLicensedHandler(t *testing.T) {
+func TestReprotection_StartFlowsThroughOutboxToHandler(t *testing.T) {
 	cs := openStoreOn(t, "vdec_api_reprotect")
 	seedKeyState(t, cs)
 	outbox := orchestrator.NewOutbox(cs)
@@ -320,7 +320,7 @@ func TestReprotection_StartFlowsThroughOutboxToLicensedHandler(t *testing.T) {
 	sweep := orchestrator.HandlerFunc(func(ctx context.Context, m orchestrator.Message) error {
 		handled, err := handler.DeliverLicensed(ctx, m)
 		if !handled {
-			return fmt.Errorf("licensed handler did not own destination %q", m.Destination)
+			return fmt.Errorf("VDEC handler did not own destination %q", m.Destination)
 		}
 		mu.Lock()
 		reached[m.IdempotencyKey] = true
@@ -342,7 +342,7 @@ func TestReprotection_StartFlowsThroughOutboxToLicensedHandler(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("outbox sweep delivered %d re-protection jobs to the licensed handler, want 2", n)
+			t.Fatalf("outbox sweep delivered %d re-protection jobs to the VDEC handler, want 2", n)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

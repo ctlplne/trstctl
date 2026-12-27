@@ -88,7 +88,7 @@ func TestLeafProfilesCannotMintReservedWorkloadIdentities(t *testing.T) {
 			if err == nil || !IsLeafProfileViolation(err) || len(der) != 0 || signer.calls != 0 {
 				t.Errorf("ordinary CSR reached signing or was accepted for reserved URI %q (signs=%d)", uri, signer.calls)
 			}
-			// Opaque licensed subject algorithms enter through this same
+			// Opaque subject algorithms enter through this same
 			// backend-agnostic profile check after their signature verifier.
 			if err := EnforceLeafProfileInfo(CSRInfo{URIs: []string{uri}}, time.Minute, profile); err == nil || !IsLeafProfileViolation(err) {
 				t.Errorf("shared profile check allowed reserved URI %q", uri)

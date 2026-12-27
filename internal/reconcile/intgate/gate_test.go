@@ -68,7 +68,7 @@ func TestProdCaller_SeamIsOnlySanctionedRoot(t *testing.T) {
 	}
 	if len(offenders) > 0 {
 		sort.Strings(offenders)
-		t.Fatalf("XREC-INT-CALL SEAM FAILED: %d XREC constructor(s) are not on a non-test caller chain rooted at cmd/*/ee_attach.go:\n  - %s",
+		t.Fatalf("XREC-INT-CALL SEAM FAILED: %d XREC constructor(s) are not on a non-test caller chain rooted at cmd/*/attach_families.go:\n  - %s",
 			len(offenders), joinLines(offenders))
 	}
 }

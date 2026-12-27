@@ -3617,7 +3617,7 @@ export const canonicalCapabilities = [
       "dependencies": [
         "Issuance: configured broker, enabled tenant attestation trust, scope policy, trust domain and isolated signer-backed CA.",
         "History: certs:read and the shared certificate projection; broker issuance may be disabled independently.",
-        "Optional task envelope: attached licensed verification gate; absence refuses the envelope rather than dropping its restriction."
+        "Optional task envelope: attached verification gate; absence refuses the envelope rather than dropping its restriction."
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -4136,7 +4136,7 @@ export const canonicalCapabilities = [
         "/posture"
       ],
       "permissionAuthority": "internal/api route registry and feature authorization manifest",
-      "edition": "core_with_licensed_extensions",
+      "edition": "core",
       "dependencies": [],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -4199,7 +4199,7 @@ export const canonicalCapabilities = [
             "internal/server/crypto_agility_served_test.go",
             "The served crypto-agility test proves unsupported profile algorithms are rejected and classical labels are accepted through the internal crypto boundary.",
             "internal/pqcmigration",
-            "Licensed migration tests prove re-issuance and rollback behind the editions boundary.",
+            "Migration tests prove re-issuance and rollback.",
             "A live run proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
             "A live browser run proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
           ]
@@ -4248,7 +4248,7 @@ export const canonicalCapabilities = [
         "/posture"
       ],
       "permissionAuthority": "internal/api route registry and feature authorization manifest",
-      "edition": "core_with_licensed_extensions",
+      "edition": "core",
       "dependencies": [
         "One or more lifecycle or console stages remain incomplete and are shown in the stage ledger."
       ],
@@ -4819,7 +4819,7 @@ export const canonicalCapabilities = [
         "/incidents"
       ],
       "permissionAuthority": "internal/api route registry and feature authorization manifest",
-      "edition": "core_with_licensed_extensions",
+      "edition": "core",
       "dependencies": [
         "Configuration, deployment, or edition prerequisite is named by the served capability evidence."
       ],

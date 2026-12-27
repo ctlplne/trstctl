@@ -24,7 +24,7 @@ func (s *Server) PreviewBrokerAgentIdentity(ctx context.Context, tenantID, reque
 // PreviewBrokerAgentIdentity answers what issuing the same command would answer,
 // without writing, signing or consuming anything: the binding and registration
 // of the agent ID, the proof where reading it has no effect, and the policy
-// without a decision record. The licensed task gate does not run.
+// without a decision record. The task gate does not run.
 func (s *agentBrokerService) PreviewBrokerAgentIdentity(ctx context.Context, tenantID, requester string, req api.BrokerAgentIdentityRequest) (api.BrokerAgentIdentityPreview, error) {
 	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(requester) == "" {
 		return api.BrokerAgentIdentityPreview{}, fmt.Errorf("%w: tenant and requester are required", api.ErrBrokerInvalid)
@@ -67,7 +67,7 @@ func (s *agentBrokerService) PreviewBrokerAgentIdentity(ctx context.Context, ten
 		taskVerification = "execution_only"
 		if s.taskEnvelopeGate == nil {
 			taskVerification = "unavailable"
-			blockers = append(blockers, "This deployment cannot verify the supplied task envelope. Configure the licensed task gate; the broker will not silently issue an unscoped identity.")
+			blockers = append(blockers, "This deployment cannot verify the supplied task envelope. Check the server log for the agent delegation setup; the broker will not silently issue an unscoped identity.")
 		}
 	}
 	return api.BrokerAgentIdentityPreview{

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package rpverify is the proprietary relying-party verifier for PCAS succession
+// Package rpverify is the relying-party verifier for PCAS succession
 // chains (independent PCAS-claim-13). It verifies a chain OFFLINE: no algorithm
 // negotiation, no runtime cryptographic-provider load, and no network fetch — the
 // caller supplies the chain. Verification primitives come from internal/succession

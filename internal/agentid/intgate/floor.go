@@ -429,7 +429,7 @@ func ControlPlaneCallers(root, name, defFile string, searchRoots []string) ([]Ca
 
 // defaultSearchRoots are the module subtrees a production caller could live in: the
 // AGID family itself (an in-scope constructor calling another is a legitimate non-test
-// caller, e.g. NewSignerGate -> NewGate), plus cmd (the ee_attach seams) and internal
+// caller, e.g. NewSignerGate -> NewGate), plus cmd (the attach seams) and internal
 // (the feature-neutral server/broker wiring the seam configures). It mirrors the PCAS
 // gate's ROOTS=(ee internal cmd).
 var defaultSearchRoots = []string{"internal/agentid", "cmd", "internal"}

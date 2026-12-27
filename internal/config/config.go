@@ -2581,7 +2581,7 @@ func ValidSSHHostKeyFingerprint(fp string) bool {
 // The rounds worker existed, was registered, and appeared in the runtime worker
 // roster — and hit a len(Schedules)==0 guard on its first tick, then blocked for
 // the life of the process. Zero rounds ever ran, no witness was ever raised, and
-// the served agreement report answered "0 open witnesses" forever. A licensed
+// the served agreement report answered "0 open witnesses" forever. An
 // operator saw a healthy registered worker and concluded reconciliation was
 // running while nothing was ever compared.
 //

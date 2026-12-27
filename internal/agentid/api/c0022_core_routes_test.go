@@ -10,7 +10,7 @@ import (
 )
 
 // TestC0022CoreFamiliesMountCoreRoutes: core PCAS, AGID and XREC mutation
-// routes must not go through the commercial read-only wrapper, or an expired
+// routes must not go through the read-only wrapper for commercial routes, or an expired
 // licence would turn agent-delegation revocation into a 403.
 func TestC0022CoreFamiliesMountCoreRoutes(t *testing.T) {
 	for _, dir := range []string{".", "../../succession/api"} {

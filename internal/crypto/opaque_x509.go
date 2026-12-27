@@ -4,7 +4,7 @@ package crypto
 
 // This file is the feature-neutral X.509 seam for subject algorithms the Go
 // standard library can structurally parse but does not yet implement. It does
-// not name or register any proprietary algorithm. An edition parser verifies
+// not name or register any such algorithm. An attached parser verifies
 // the request signature, then hands the already-validated public request shape
 // back here so all certificate construction and CA signing remain inside the
 // AN-3 boundary.
@@ -51,7 +51,7 @@ type opaquePublicKeyInfo struct {
 // InspectOpaqueCSR parses all profile-relevant PKCS#10 fields without claiming
 // that the request signature is valid. It exists because x509.CheckSignature
 // quite correctly rejects algorithms the Go release does not implement. The
-// licensed algorithm implementation must verify RawTBS/Signature before it
+// attached algorithm implementation must verify RawTBS/Signature before it
 // returns this request to the server as recognized.
 func InspectOpaqueCSR(der []byte) (OpaqueCSR, error) {
 	csr, err := x509.ParseCertificateRequest(der)

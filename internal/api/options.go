@@ -48,7 +48,7 @@ func WithAuditAnchor(anchor AuditAnchorFunc) Option {
 	return func(c *config) { c.auditAnchor = anchor }
 }
 
-// WithRetirementChecklist wires the licensed VDEC source for the CA-key
+// WithRetirementChecklist wires the VDEC source for the CA-key
 // retirement checklist (epic H4).
 //
 // Optional, and its absence FAILS CLOSED at the route rather than yielding an
@@ -330,8 +330,9 @@ func WithFeatureObserver(fn func(feature, action, outcome string, seconds float6
 	return func(c *config) { c.featureObserver = fn }
 }
 
-// LicensedRoute lets proprietary edition packages mount their own guarded API
-// routes without making the core import ee/. The route metadata is still fed
+// LicensedRoute lets attached packages mount their own guarded API routes
+// without this package importing them. They are licensed features and, through
+// WithCoreRoutes, free ones. The route metadata is still fed
 // through the shared OpenAPI/RBAC/idempotency machinery.
 type LicensedRoute struct {
 	Method            string
@@ -366,7 +367,8 @@ func PathStringParam(name, desc string) RouteParam {
 	return RouteParam{Name: name, Type: "string", Description: desc}
 }
 
-// WithLicensedRoutes appends proprietary edition routes to this API instance.
+// WithLicensedRoutes appends attached routes to this API instance. A lapsed
+// commercial license turns them read-only; free features use WithCoreRoutes.
 func WithLicensedRoutes(routes ...LicensedRoute) Option {
 	return func(c *config) { c.licensedRoutes = append(c.licensedRoutes, routes...) }
 }

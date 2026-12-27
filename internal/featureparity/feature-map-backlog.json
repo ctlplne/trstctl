@@ -3257,7 +3257,7 @@
             "priority": 51,
             "served_state": "served",
             "backend_status": "served-cbom-scan-and-inventory",
-            "current_frontend_mapping": "served three-step CBOM scope/review/scan/recovery workflow and standalone core PQC migration campaigns are operated from /posture; the effect-free server plan normalizes exact targets and states read/write ceilings before execution, while campaigns remain useful without a licence and the Enterprise engine is an optional execution handoff",
+            "current_frontend_mapping": "served three-step CBOM scope/review/scan/recovery workflow and standalone core PQC migration campaigns are operated from /posture; the effect-free server plan normalizes exact targets and states read/write ceilings before execution, while campaigns remain useful without a licence and hand over to the automated migration, which is part of the core too",
             "target_gui_mapping": "CBOM UI showing algorithms, key sizes, TLS versions, weak crypto, PQC posture, source host/service, and policy violations.",
             "acceptance_test": "internal/server/cbom_served_test.go proves effect-free preview, invalid-scope refusal, normalized bounded execution, real TLS/host inspection, event-backed inventory, and migration posture; web/src/__tests__/accept/WIRE-03.test.tsx proves review-first execution plus preview/execution recovery; internal/server/pqc_migration_campaign_served_test.go proves tenant-scoped manual campaign closure and offline-verifiable signed evidence.",
             "source_docs": [
@@ -3383,7 +3383,7 @@
                     "evidence": [
                         "server.Build wires api.WithCBOM, mounting effect-free POST /api/v1/cbom/scans/preview, bounded POST /api/v1/cbom/scans, and GET /api/v1/cbom/assets on the served handler.",
                         "internal/server/cbom.go uses one normalized plan for preview and execution, invokes tlssource/hostsource through a four-worker/64-queue cbom.Scanner, caps per-source findings, and persists observations only after cbom.asset.observed is appended.",
-                        "Core campaign routes stay mounted without a licence and track manual or external remediation through signed closure; automated execution is explicitly unavailable by edition.",
+                        "Campaign routes track manual or external remediation through signed closure; automated execution is a separate core workflow. Neither needs a license.",
                         "served_state=served",
                         "backend_status=served-cbom-scan-and-inventory"
                     ],
@@ -10475,7 +10475,7 @@
                 "web/src/pages/workloads/BrokerPlanReview.tsx"
             ],
             "status": "closed",
-            "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation. B-7 lets the broker's single-hop path carry an AGID-05 task envelope: the request accepts task_envelope_base64 and the response returns the bound task_envelope_digest. Verification is the licensed gate (requester signature over canonical bytes against an operator-provisioned trust store the caller cannot inject into, plus expiry); an envelope supplied to a build with no gate is REFUSED rather than downgraded to an unscoped credential. Covered by TestBrokerTaskEnvelopeGate* (ee) and TestBrokerRefusesTaskEnvelopeWithoutLicensedGate (core).",
+            "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation. B-7 lets the broker's single-hop path carry an AGID-05 task envelope: the request accepts task_envelope_base64 and the response returns the bound task_envelope_digest. Verification is the task gate (requester signature over canonical bytes against an operator-provisioned trust store the caller cannot inject into, plus expiry); an envelope supplied to a build with no gate is REFUSED rather than downgraded to an unscoped credential. Covered by TestBrokerTaskEnvelopeGate* (ee) and TestBrokerRefusesTaskEnvelopeWithoutLicensedGate (core).",
             "api_surface": [
                 "previewBrokerAgentIdentity",
                 "listBrokerAgentIdentities",
@@ -10699,7 +10699,7 @@
                 "dependencies": [
                     "Issuance: configured broker, enabled tenant attestation trust, scope policy, trust domain and isolated signer-backed CA.",
                     "History: certs:read and the shared certificate projection; broker issuance may be disabled independently.",
-                    "Optional task envelope: attached licensed verification gate; absence refuses the envelope rather than dropping its restriction."
+                    "Optional task envelope: attached verification gate; absence refuses the envelope rather than dropping its restriction."
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -12334,7 +12334,7 @@
                     "/posture"
                 ],
                 "permission_authority": "internal/api route registry and feature authorization manifest",
-                "edition": "core_with_licensed_extensions",
+                "edition": "core",
                 "dependencies": [],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -12397,7 +12397,7 @@
                             "internal/server/crypto_agility_served_test.go",
                             "The served crypto-agility test proves unsupported profile algorithms are rejected and classical labels are accepted through the internal crypto boundary.",
                             "internal/pqcmigration",
-                            "Licensed migration tests prove re-issuance and rollback behind the editions boundary.",
+                            "Migration tests prove re-issuance and rollback.",
                             "A live run proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
                             "A live browser run proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
                         ]
@@ -12436,10 +12436,10 @@
             "phase": "P2",
             "priority": 68,
             "served_state": "partial",
-            "backend_status": "partial: core campaign ownership/readiness/disposition/signed closure is served standalone; automated fleet planning/start/progress/rollback attaches from ee/ when licensed",
-            "current_frontend_mapping": "served split on Posture at /posture: PQCCampaigns is the standalone core ownership/evidence workflow; PQCMigrationWorkflow is the licence-aware fleet plan/start/progress/rollback workflow",
-            "target_gui_mapping": "Keep the useful standalone core campaign workflow and the licensed fleet-execution workflow visibly separate on Posture.",
-            "acceptance_test": "TestPQCMigrationCampaignServedManualClosureSignedEvidence proves manual or external work can close with signed evidence in core; TestPQCMigrationCampaignTenantIsolation proves the campaign path is tenant-scoped; internal/pqcmigration tests prove licensed planning, execution, progress, and rollback.",
+            "backend_status": "partial: campaign ownership/readiness/disposition/signed closure and automated fleet planning/start/progress/rollback are served by the core without a license",
+            "current_frontend_mapping": "served split on Posture at /posture: PQCCampaigns is the ownership/evidence workflow; PQCMigrationWorkflow is the fleet plan/start/progress/rollback workflow",
+            "target_gui_mapping": "Keep the campaign workflow and the fleet-execution workflow visibly separate on Posture.",
+            "acceptance_test": "TestPQCMigrationCampaignServedManualClosureSignedEvidence proves manual or external work can close with signed evidence in core; TestPQCMigrationCampaignTenantIsolation proves the campaign path is tenant-scoped; internal/pqcmigration tests prove planning, execution, progress, and rollback.",
             "source_docs": [
                 "docs/features/lifecycle-and-pqc.md",
                 "docs/cli.md",
@@ -12463,7 +12463,7 @@
                 "web/src/__tests__/posture.test.tsx"
             ],
             "status": "closed",
-            "notes": "Owner edition decision: campaign seeing, ownership, assignment, readiness, manual or external disposition, and signed closure evidence are CORE and remain genuinely useful without a licence; automated fleet execution remains EE. Community can find, own, track, and prove closure over core CBOM findings by any execution means. The separate licence-aware workflow may plan/start/read/rollback fleet execution only when internal/pqcmigration is attached.",
+            "notes": "Owner edition decision: campaign seeing, ownership, assignment, readiness, manual or external disposition, and signed closure evidence and automated fleet execution are core and need no license. Findings can be found, owned, tracked and closed by any execution means.",
             "api_surface": [
                 "startPQCMigrationCampaign",
                 "listPQCMigrationCampaigns",
@@ -12496,10 +12496,10 @@
                 "served": {
                     "evidence": [
                         "Core serves tenant-scoped PQC campaigns for owner, deadline, wave, readiness, manual or external finding disposition, and signed closure evidence over core CBOM findings.",
-                        "The core campaign remains useful without a licence and never requires the EE engine to record operator work or prove closure.",
-                        "internal/pqcmigration attaches planPQCMigration, startPQCMigration, getPQCMigrationProgress, and rollbackPQCMigration only when licensed; the core-only dependency graph links zero ee/ packages.",
+                        "A campaign never requires the automated engine to record operator work or prove closure.",
+                        "cmd/trstctl/attach_families.go attaches planPQCMigration, startPQCMigration, getPQCMigrationProgress, and rollbackPQCMigration from internal/pqcmigration in every build; no license is asked.",
                         "served_state=partial",
-                        "backend_status=partial: core campaign ownership/readiness/disposition/signed closure is served standalone; automated fleet planning/start/progress/rollback attaches from ee/ when licensed"
+                        "backend_status=partial: campaign ownership/readiness/disposition/signed closure and automated fleet planning/start/progress/rollback are served by the core without a license"
                     ],
                     "refs": [
                         "internal/api/pqc_migration_campaign.go",
@@ -12519,7 +12519,7 @@
                 "ui": {
                     "evidence": [
                         "Posture at /posture mounts PQCCampaigns for the core create/list/detail/readiness/disposition/close/export workflow.",
-                        "The same page mounts PQCMigrationWorkflow for licensed plan/start/status/rollback and honestly says fleet execution is unavailable when the edition does not attach it."
+                        "The same page mounts PQCMigrationWorkflow for plan/start/status/rollback."
                     ],
                     "refs": [
                         "web/src/pages/Posture.tsx",
@@ -12532,7 +12532,7 @@
                 "cli": {
                     "evidence": [
                         "Core CLI serves pqc campaigns create, list, get, update, readiness, disposition, close, and evidence against the eight core campaign operations.",
-                        "Separate migration plan/start/status/rollback entries are thin HTTP-client commands for attach-time licensed routes; they carry no core execution engine and receive 404 when EE is not attached."
+                        "Separate migration plan/start/status/rollback entries are thin HTTP-client commands; the server executes."
                     ],
                     "refs": [
                         "internal/cli/command.go",
@@ -12559,8 +12559,8 @@
                     "evidence": [
                         "TestPQCMigrationCampaignServedManualClosureSignedEvidence proves a core campaign can track manually performed work and close with independently verifiable signed evidence.",
                         "TestPQCMigrationCampaignTenantIsolation and TestPQCMigrationCampaignConcurrentCloseSerializesSignedEvidence prove tenant isolation and serialized closure.",
-                        "pqc_campaigns.test.tsx proves the core operator workflow; posture.test.tsx proves the licence-aware execution plan/start/status/rollback workflow and honest Community degradation.",
-                        "internal/pqcmigration tests prove the licensed engine plans from CBOM findings, queues execution through the outbox, reports progress, and rolls back.",
+                        "pqc_campaigns.test.tsx proves the core operator workflow; posture.test.tsx proves the execution plan/start/status/rollback workflow.",
+                        "internal/pqcmigration tests prove that the engine plans from CBOM findings, queues execution through the outbox, reports progress, and rolls back.",
                         "FeatureFacetCoverage enforces served/UI/CLI/API/test/docs/RBAC/audit/telemetry/a11y/i18n cells for this row.",
                         "Route parity and feature coverage tests keep feature evidence tied to registered customer routes."
                     ],
@@ -12576,8 +12576,8 @@
                 },
                 "docs": {
                     "evidence": [
-                        "docs/features/lifecycle-and-pqc.md separates core campaign tracking/evidence from licensed automated fleet execution.",
-                        "docs/cli.md lists all eight core campaign verbs and the separate licensed migration client workflow.",
+                        "docs/features/lifecycle-and-pqc.md separates campaign tracking/evidence from automated fleet execution.",
+                        "docs/cli.md lists all eight campaign verbs and the separate migration client workflow.",
                         "docs/web-console.md and docs/limitations.md document the Posture edition boundary and honest Community behavior."
                     ],
                     "refs": [
@@ -12603,7 +12603,7 @@
                 "audit": {
                     "evidence": [
                         "Core campaign mutations append pqc.migration_campaign.started, pqc.migration_campaign.updated, pqc.migration_campaign.finding_dispositioned, and pqc.migration_campaign.closed; closure carries signer-produced JWS and public JWKS evidence.",
-                        "Licensed execution appends licensed_crypto.migration.started, licensed_crypto.migration.asset_completed, licensed_crypto.migration.rollback_completed, and protocol.issued."
+                        "Automated execution appends licensed_crypto.migration.started, licensed_crypto.migration.asset_completed, licensed_crypto.migration.rollback_completed, and protocol.issued."
                     ],
                     "refs": [
                         "internal/projections/projections.go",
@@ -12615,7 +12615,7 @@
                 "telemetry": {
                     "evidence": [
                         "Core campaign HTTP operations are covered by normalized request metrics and tracing without tenant or finding labels.",
-                        "Licensed plan/start/progress/rollback calls ObserveFeature for pqc_migration inside the EE route bundle."
+                        "Plan/start/progress/rollback call ObserveFeature for pqc_migration."
                     ],
                     "refs": [
                         "internal/observ/middleware.go",
@@ -12625,7 +12625,7 @@
                 },
                 "a11y": {
                     "evidence": [
-                        "feature-specific a11y receipt: Posture exposes semantic, keyboard-reachable core campaign forms and the separate licence-aware migration workflow; the registered route is rendered under axe by feature_a11y_receipts.test.tsx."
+                        "feature-specific a11y receipt: Posture exposes semantic, keyboard-reachable campaign forms and the separate migration workflow; the registered route is rendered under axe by feature_a11y_receipts.test.tsx."
                     ],
                     "refs": [
                         "web/src/__tests__/feature_a11y_receipts.test.tsx",
@@ -12638,7 +12638,7 @@
                 },
                 "i18n": {
                     "evidence": [
-                        "Core campaign and licensed migration labels, edition-unavailable copy, loading/error states, and action text live in the typed English message and runtime catalogs with npm run i18n:check coverage."
+                        "Campaign and migration labels, loading/error states, and action text live in the typed English message and runtime catalogs with npm run i18n:check coverage."
                     ],
                     "refs": [
                         "web/src/i18n/messages.ts",
@@ -12662,7 +12662,7 @@
                     "/posture"
                 ],
                 "permission_authority": "internal/api route registry and feature authorization manifest",
-                "edition": "core_with_licensed_extensions",
+                "edition": "core",
                 "dependencies": [
                     "One or more lifecycle or console stages remain incomplete and are shown in the stage ledger."
                 ],
@@ -14356,7 +14356,7 @@
                     "/incidents"
                 ],
                 "permission_authority": "internal/api route registry and feature authorization manifest",
-                "edition": "core_with_licensed_extensions",
+                "edition": "core",
                 "dependencies": [
                     "Configuration, deployment, or edition prerequisite is named by the served capability evidence."
                 ],

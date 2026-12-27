@@ -28,7 +28,7 @@ import (
 	corestore "trstctl.com/trstctl/internal/store"
 )
 
-// issuance.go is the PRODUCTION CALLER for the chain-bound issuance path — the paid
+// issuance.go is the PRODUCTION CALLER for the chain-bound issuance path — the
 // "chains of authority" feature. It turns an agentid.issue-chain-bound outbox message
 // into a real drive of the two mechanisms the AGID design attached but nothing invoked:
 //

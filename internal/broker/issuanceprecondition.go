@@ -12,10 +12,10 @@ import (
 // precondition seam. It is the control-plane analog of the AN-4 signer's
 // signing.WithIssuanceGate seam: the core defines ONLY this generic extension point;
 // what a precondition actually verifies, and how a decision is reached, lives entirely
-// in an edition implementation attached via WithIssuancePrecondition. The core-only
-// build attaches none and the seam is inert.
+// in the AGID implementation attached via WithIssuancePrecondition. Without one
+// the seam is inert.
 //
-// The seam names nothing edition-specific. It takes a generic IssuanceView (a
+// The seam names nothing AGID-specific. It takes a generic IssuanceView (a
 // read-only projection of the already-public IssueRequest) and returns a plain error:
 // nil approves, non-nil refuses. It exists so an external precondition can be consulted
 // on a CHAIN-BOUND issuance path (Broker.IssueChainBound) without the core knowing what
@@ -23,9 +23,8 @@ import (
 //
 // Zero-removal guarantee (INV-A10): this seam does NOT touch the free single-hop
 // attested-ephemeral badge. Broker.Issue is unchanged and never consults a precondition;
-// the hook engages ONLY on the explicit chain-bound path, and only when attached. An
-// unlicensed / core-only deployment attaches nothing, so the seam is dormant and the
-// free badge issues exactly as before.
+// the hook engages ONLY on the explicit chain-bound path, and only when attached. With
+// nothing attached the seam is dormant and the badge issues exactly as before.
 
 // IssuanceView is the generic, read-only projection of an issuance request handed to an
 // attached precondition. It carries only fields the request already exposes and names
@@ -102,9 +101,9 @@ type BrokerOption func(*Broker)
 
 // WithIssuancePrecondition attaches a generic issuance precondition consulted on the
 // chain-bound issuance path (Broker.IssueChainBound). A nil precondition is ignored, so
-// an unlicensed attach leaves the seam inert. This is the broker analog of
-// signing.WithIssuanceGate: the core names only the generic seam; the edition supplies
-// the implementation without importing ee/ into core.
+// attaching nothing leaves the seam inert. This is the broker analog of
+// signing.WithIssuanceGate: the core names only the generic seam; the attached code
+// supplies the implementation.
 func WithIssuancePrecondition(p IssuancePrecondition) BrokerOption {
 	return func(b *Broker) {
 		if p != nil {
@@ -114,7 +113,7 @@ func WithIssuancePrecondition(p IssuancePrecondition) BrokerOption {
 }
 
 // ErrNoIssuancePrecondition is returned when Broker.IssueChainBound is called but no
-// issuance precondition is attached (core-only / unlicensed build). The chain-bound
+// issuance precondition is attached (as in a test server). The chain-bound
 // path fails closed with this error and mints nothing, mirroring
 // signing.ErrNoIssuanceGate. The free single-hop Broker.Issue path is unaffected.
 var ErrNoIssuancePrecondition = errors.New("broker: no issuance precondition attached")
@@ -135,7 +134,7 @@ func (b *Broker) viewFor(req IssueRequest) IssuanceView {
 // IssueChainBound is the chain-bound issuance path: it consults the attached issuance
 // precondition BEFORE any credential is minted, and mints ONLY when the precondition
 // approves (returns nil). It fails closed when no precondition is attached
-// (ErrNoIssuancePrecondition, the core-only / unlicensed state) and when the
+// (ErrNoIssuancePrecondition) and when the
 // precondition refuses (returning its error), performing NO mint in either case.
 //
 // On approval it hands off to the unchanged single-hop Issue, so the chain-bound path
@@ -143,7 +142,7 @@ func (b *Broker) viewFor(req IssueRequest) IssuanceView {
 // is what keeps the free single-hop badge byte-for-byte intact (INV-A10): Issue itself
 // is never modified and never consults the precondition; only this explicit path does.
 // The attaching edition supplies the real precondition through WithIssuancePrecondition;
-// the core proves only the ordering here and names nothing edition-specific.
+// the core proves only the ordering here and names nothing AGID-specific.
 func (b *Broker) IssueChainBound(ctx context.Context, req IssueRequest) (AgentIdentity, error) {
 	if req.AgentID == "" {
 		return AgentIdentity{}, errors.New("broker: AgentID required")

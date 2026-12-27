@@ -28,8 +28,7 @@
 // secret-class input (a raw system prompt before digesting) is held in an
 // internal/crypto/secret locked, zeroizable buffer (AN-8) — never a string —
 // and its plaintext is never logged; the representation itself stores only
-// digests, which are safe to carry. This package is proprietary
-// Enterprise/Provider material under the ee/ fence; core never imports it.
+// digests, which are safe to carry.
 package agentstack
 
 import (

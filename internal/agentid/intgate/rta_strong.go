@@ -6,7 +6,7 @@ package intgate
 
 // rta_strong.go is the STRONG check (CI-only, //go:build agidrta): an RTA call graph
 // over the WHOLE program, seeded from the main.main of the in-scope binaries built
-// WITHOUT -tags trstctl_core (so the ee_attach seam is linked), used to prove every
+// WITHOUT -tags trstctl_core (as the release binaries are), used to prove every
 // REQUIRED internal/agentid constructor is a REACHABLE node.
 //
 // It is behind the agidrta build tag because loading the whole program (911+ packages)
@@ -28,7 +28,7 @@ import (
 )
 
 // inScopeBinaries are the cmd/* mains RTA seeds from. All three are compiled WITHOUT
-// -tags trstctl_core so the //go:build !trstctl_core ee_attach seams are linked.
+// -tags trstctl_core as the release binaries are.
 // cmd/trstctl links the AGID API + orchestrator worker; cmd/trstctl-signer links the
 // in-signer delegation gate; cmd/trstctl-agent links neither AGID package but is
 // included per the card (its reachable set simply contributes nothing to internal/agentid).
@@ -46,7 +46,7 @@ var inScopeBinaries = []string{
 //
 // Loading ALL dependency bodies from source (not export data) is essential: the AGID
 // attach seam composes the licensed factories through function-typed struct fields via
-// appendAPIFactory / appendOutboxFactory (cmd/trstctl/ee_attach.go). The value the
+// appendAPIFactory / appendOutboxFactory (cmd/trstctl/attach_families.go). The value the
 // server invokes at internal/server/server.go is a CLOSURE that calls another closure
 // returned by eeagentapi.NewAPIOptionsFactory() / eeagentorch.NewLicensedOutboxFactory().
 // With export-data-only SSA those returned closures are not built (their bodies are
@@ -61,8 +61,7 @@ func rtaReachability() (unreachable []Constructor, loadedPkgCount int, err error
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 			packages.NeedImports | packages.NeedDeps | packages.NeedTypes |
 			packages.NeedSyntax | packages.NeedTypesInfo | packages.NeedModule,
-		// EE build: NO -tags trstctl_core, so the ee_attach seam (//go:build !trstctl_core)
-		// is linked. BuildFlags left empty == default tags.
+		// Release build: NO -tags trstctl_core. BuildFlags left empty == default tags.
 		Tests: false,
 	}
 	initial, err := packages.Load(cfg, inScopeBinaries...)

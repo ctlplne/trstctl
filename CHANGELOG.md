@@ -61,6 +61,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A certificate whose delivery to Certificate Manager, Key Vault or an appliance fails is
   delivered again until it arrives, and the receipt says why it waits.
 - A full backup can be restored when a secret has an owner. Until now it could not, also in 0.7.5.
+- Error messages about task envelopes and key retirement no longer say that these free features
+  need a license.
 
 ### Before you upgrade
 

@@ -196,7 +196,7 @@ func (s *service) RegisterRootAnchor(ctx context.Context, tenantID string, req R
 }
 
 // ListRootAnchors returns the tenant's registered root anchors. When no store is wired
-// (for example an unlicensed/core-only shape in tests), it fails soft with an empty list.
+// (as in some tests), it fails soft with an empty list.
 func (s *service) ListRootAnchors(ctx context.Context, tenantID string) (RootAnchorsResponse, error) {
 	resp := RootAnchorsResponse{Anchors: []RootAnchorResponse{}}
 	if s.repo == nil {

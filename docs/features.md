@@ -96,7 +96,7 @@ See **[Workload identity](features/workload-identity.md)** and
 | F59 | Non-human identity lifecycle management |
 | F61 | AI-agent / NHI identity broker |
 
-Licensed AGID chain-bound agent credentials are documented in
+AGID chain-bound agent credentials are documented in
 [Agent delegation](features/agent-delegation.md).
 
 ## SSH

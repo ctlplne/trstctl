@@ -134,7 +134,7 @@ func TestFeatureServedStateClassifiesRuntimeConditionsAndResiduals(t *testing.T)
 		"F54": "conditional", // agent_channel.enabled gates embedded-client renewal
 		"F55": "conditional", // protocols.cmp.enabled
 		"F56": "conditional", // live MDM enrollment depends on configured SCEP
-		"F57": "partial",     // licensed PQC spine exists; end-to-end residuals remain
+		"F57": "partial",     // PQC spine exists; end-to-end residuals remain
 		"F58": "conditional", // secrets.enable_api
 		"F60": "conditional", // secrets.enable_api
 		"F62": "conditional", // Enterprise governance/evidence-pack license

@@ -50,10 +50,9 @@ import (
 
 // attach_families.go is the core attach seam. The patent-pending families — PCAS
 // (succession), AGID (agent delegation), XREC (reconcile), VDEC (verifiable
-// decommission) — and PQC are part of the licensed work under the BSL, so they
-// wire in every build: no license feature and no build tag switches them off.
-// Until 2026-09-20 each sat behind one lic.Has(feature) block in ee_attach.go;
-// the ee/ seam now carries only what a signed license adds.
+// decommission) — and PQC are part of the free core, so they
+// wire in every build: no license and no build tag switches them off. The ee/
+// seam carries only what a signed license adds.
 
 // attachAll is the composition root handed to the server: the core families
 // first, then whatever the signed license attaches through the tagged ee/ seam
@@ -273,7 +272,7 @@ func attachReconcile(cfg *config.Config, log *slog.Logger, deps *server.Deps) er
 		// AUD-1: this was the missing half. The rounds worker registered, hit a
 		// len(Schedules)==0 guard on its first tick and blocked for the life of
 		// the process — zero rounds, zero witnesses, and a served agreement
-		// report answering "0 open witnesses" forever while a licensed operator
+		// report answering "0 open witnesses" forever while an operator
 		// watched a healthy worker in the roster. There was no config key to
 		// populate schedules; now there is, and an empty one still reports
 		// collecting=false rather than letting silence read as agreement.
@@ -618,7 +617,7 @@ func attachVerifiableDecommission(log *slog.Logger, deps *server.Deps) error {
 		return state.Status, true, nil
 	}
 	// The H4 surface: the retirement checklist source (without it the core route
-	// answers 501 on every deployment, licensed included — AUD-3) and the
+	// answers 501 on every deployment — AUD-3) and the
 	// re-protection start route plus the signer-gated retirement producer. The
 	// latter writes only an outbox intent; this process never owns the key handle.
 	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory, runtime.APIOptionsFactory)

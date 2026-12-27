@@ -4,7 +4,7 @@
 // is the production caller that DRIVES the two AGID user journeys the mechanisms were
 // built for but nothing yet invoked from cmd/trstctl.
 //
-//  1. Chain-bound agent-credential issuance (the paid "chains of authority" feature):
+//  1. Chain-bound agent-credential issuance (the "chains of authority" feature):
 //     a POST accepts a delegation chain + agent-stack representation + attestation
 //     (+ optional task envelope) + validity, enqueues an agentid.issue-chain-bound
 //     outbox message, and returns an issuance id. The orchestrator (internal/agentid/
@@ -290,8 +290,8 @@ type Service interface {
 	CredentialStatus(ctx context.Context, tenantID, credentialID string) (CredentialStatusResponse, error)
 }
 
-// NewAPIOptionsFactory returns the licensed-route factory that attaches the AGID API
-// under the FeatureAgentDelegation block (ee_attach). The concrete service is built from
+// NewAPIOptionsFactory returns the route factory that attaches the AGID API
+// in every build. The concrete service is built from
 // the server-provided store, event log, and outbox — exactly like PCAS
 // NewAPIOptionsFactory.
 func NewAPIOptionsFactory() editionseam.LicensedAPIOptionsFactory {

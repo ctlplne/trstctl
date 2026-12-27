@@ -435,7 +435,7 @@ func TestCoreOnly_AppliesZeroVDECMigrations(t *testing.T) {
 		t.Fatalf("core-only migrate created a VDEC table: %q", *reg)
 	}
 	if reg := regclass(t, core, "decommission_retirements"); reg != nil {
-		t.Fatalf("core-only migrate created the licensed retirement table: %q", *reg)
+		t.Fatalf("core-only migrate created the VDEC retirement table: %q", *reg)
 	}
 
 	seamed, err := corestore.Open(ctx, dsn)

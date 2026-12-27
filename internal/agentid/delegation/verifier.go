@@ -179,7 +179,7 @@ func (t *TrustStore) AnchorForTenant(tenantID, keyID string) (RootAnchor, bool) 
 }
 
 // Config constructs the gate with its dependencies so it is testable with software
-// crypto + fakes and wireable in cmd/trstctl-signer/ee_attach.go. Every dependency is
+// crypto + fakes and wireable in cmd/trstctl-signer/attach_families.go. Every dependency is
 // an interface or a value the caller supplies; the gate reaches out to nothing global.
 type Config struct {
 	// SignerID names this signer in signed refusals (non-secret).
@@ -264,7 +264,7 @@ type Gate struct {
 }
 
 // Compile-time assertion that Gate satisfies the core seam interface, so the attach
-// line in cmd/trstctl-signer/ee_attach.go type-checks.
+// line in cmd/trstctl-signer/attach_families.go type-checks.
 var _ signing.IssuanceGate = (*Gate)(nil)
 
 // Gate construction errors.
@@ -322,7 +322,7 @@ type verifyResult struct {
 func (g *Gate) VerifyIssuancePreconditions(_ context.Context, req signing.IssuancePreconditions) (signing.IssuanceDecision, error) {
 	// Free single-hop path: a request that asserts NO delegation preconditions, NO
 	// attestation, and NO agent-stack subject is the ungated single-hop issuance the
-	// control plane owns (license/policy gating is AGID-07, not the signer's). It is
+	// control plane owns (policy gating is AGID-07, not the signer's). It is
 	// approved with an empty binding so the signer's own key-op path mints it, exactly
 	// as the 04a placeholder did -- the 04b verifier ENGAGES only when delegation
 	// preconditions, attestation, or an agent-stack subject are actually present. This

@@ -9,12 +9,12 @@ import (
 	pqc "trstctl.com/trstctl/internal/pqc"
 )
 
-// CBOM licensed posture: the core inventories cryptography but deliberately
-// names no licensed algorithm, so its migration targets are edition-neutral
+// CBOM post-quantum posture: the cbom package inventories cryptography but
+// names no post-quantum algorithm, so its own migration targets are
 // placeholders and its classifier treats post-quantum families as unknown.
 // These two resolvers are installed through cbom.InstallLicensedPosture by the
-// tagged attach seam (cmd/trstctl/ee_attach.go attachPQC) when FeaturePQC is
-// licensed. They give every classical finding its FIPS-mandated replacement and
+// core attach seam (cmd/trstctl/attach_families.go attachPQC) in every build.
+// They give every classical finding its FIPS-mandated replacement and
 // recognize the post-quantum families so a migrated asset counts as
 // future-ready instead of "unrecognized".
 
@@ -78,7 +78,7 @@ func cbomClassicalFamily(algorithm string) string {
 //     still carry a classical component, so the migration endpoint remains the
 //     pure post-quantum algorithm.
 //
-// ok=false hands anything else back to the core's edition-neutral placeholder.
+// ok=false hands anything else back to the cbom package's placeholder.
 func CBOMTargetFor(f cbom.Finding) (cbom.MigrationTarget, bool) {
 	if f.Protocol != "" || f.Cipher != "" {
 		return cbom.MigrationTarget{

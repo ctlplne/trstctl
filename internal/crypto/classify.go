@@ -20,18 +20,18 @@ type Classification struct {
 
 // licensedClassifier recognizes algorithm labels the core deliberately does
 // not know. It is installed exactly once, from the tagged attach seam
-// (cmd/trstctl/attach_families.go), before serving begins; nil keeps the
-// strict core behavior, so an unlicensed binary fails closed on those labels.
+// (cmd/trstctl/attach_families.go), before serving begins; with nil those
+// labels fail closed.
 var licensedClassifier func(Algorithm) (Classification, bool)
 
-// InstallLicensedAlgorithmClassifier registers the licensed algorithm
-// classifier. Call it once at process attach time, never per request.
+// InstallLicensedAlgorithmClassifier registers the attached (post-quantum)
+// algorithm classifier. It needs no license. Call it once at process attach time, never per request.
 func InstallLicensedAlgorithmClassifier(fn func(Algorithm) (Classification, bool)) {
 	licensedClassifier = fn
 }
 
 // Classify returns the classification of an algorithm, or an error if it is
-// unknown. An installed licensed classifier is consulted for algorithms the
+// unknown. An installed classifier is consulted for algorithms the
 // core does not recognize before failing closed.
 func Classify(a Algorithm) (Classification, error) {
 	switch a {

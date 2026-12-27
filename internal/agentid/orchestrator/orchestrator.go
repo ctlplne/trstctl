@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package orchestrator is the AGID licensed-outbox worker: the PRODUCTION CALLER that
+// Package orchestrator is the AGID outbox worker: the PRODUCTION CALLER that
 // DRAINS the AGID outbox destinations enqueued by internal/agentid/api and DRIVES the AGID
 // mechanisms, exactly as internal/succession/orchestrator drains pcas.succession-request and
 // drives the minter. It is the control-plane counterpart to the API: the API stages a
 // request onto the AN-6 outbox and returns an id; this worker turns that staged request
 // into a real invocation of the mechanism.
 //
-// It registers, on the server's outbox dispatcher (INT-04, via the FeatureAgentDelegation
-// attach block), handlers for the two AGID user journeys plus the cascade's own job
+// It registers, on the server's outbox dispatcher (INT-04, via the AGID
+// attach stage), handlers for the two AGID user journeys plus the cascade's own job
 // destinations:
 //
 //   - agentid.issue-chain-bound  -> issuance.go: compute the reachability verdict with
@@ -82,9 +82,9 @@ const (
 	AttestationBindingDestination = delegation.AttestationBindingDestination // "agid.attestation.bound"
 )
 
-// NewLicensedOutboxFactory returns the AGID licensed-outbox factory (INT-04). The
-// control-plane attach seam registers it on the server's outbox dispatcher, gated on the
-// AGID (FeatureAgentDelegation) license, which makes the AGID mechanisms real production
+// NewLicensedOutboxFactory returns the AGID outbox factory (INT-04). The
+// control-plane attach seam registers it on the server's outbox dispatcher in every
+// build, which makes the AGID mechanisms real production
 // callers: an agentid.issue-chain-bound message enqueued by the API is drained here and
 // driven through reach.NewEngine + broker.IssueChainBound; an agentid.revoke-directive
 // message is driven through the cascade; the cascade's own jobs execute through the
@@ -125,7 +125,7 @@ func WithReachCeilingPolicy(policy *reach.CeilingPolicy) Option {
 	}
 }
 
-// handler is the composed AGID licensed-outbox handler. It holds the live substrates the
+// handler is the composed AGID outbox handler. It holds the live substrates the
 // mechanisms run against (store, log, outbox, repo) and the control-plane evidence signer,
 // and routes each AGID destination to the mechanism it drives.
 type handler struct {
@@ -136,7 +136,7 @@ type handler struct {
 }
 
 // DeliverLicensed routes the AGID outbox destinations. It returns handled=false for a
-// non-AGID destination so the composed (chained) handler can try the next edition's
+// non-AGID destination so the composed (chained) handler can try the next
 // handler, exactly as the PCAS handler does.
 func (h *handler) DeliverLicensed(ctx context.Context, m coreorch.Message) (bool, error) {
 	switch m.Destination {

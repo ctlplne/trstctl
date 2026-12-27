@@ -32,8 +32,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Algorithm mirrors internal/crypto.Algorithm. Proprietary algorithms use
-// neutral licensed slots; the EE attach seam owns their concrete names.
+// Algorithm mirrors internal/crypto.Algorithm. Algorithms that an extension brings use
+// neutral slots; the attach seam owns their concrete names.
 type Algorithm int32
 
 const (

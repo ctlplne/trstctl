@@ -32,7 +32,7 @@ import (
 //
 // It takes the generic broker.IssuanceView (the same the core broker forwards on its
 // chain-bound path) so a renewal is driven through the identical seam as an issuance; the
-// edition control plane stages the renewal's chain/attestation via the RequestResolver
+// AGID control plane stages the renewal's chain/attestation via the RequestResolver
 // keyed by the view's idempotency key, exactly as for a first issuance.
 func (p *BrokerPrecondition) CheckRenewalPrecondition(ctx context.Context, view broker.IssuanceView) error {
 	_, err := p.evaluate(ctx, view, true)

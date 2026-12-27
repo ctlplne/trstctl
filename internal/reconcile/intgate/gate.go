@@ -15,10 +15,7 @@ import (
 
 const modulePath = "trstctl.com/trstctl"
 
-// InScopePackages are the XREC packages. ee/federation (the licensed HA import
-// worker, attached from the tagged ee/ seam) was listed here while XREC was
-// itself an ee/ feature; it is not part of the family and left the list when
-// XREC moved into the core on 2026-09-20.
+// InScopePackages are the XREC packages.
 var InScopePackages = []string{
 	"internal/reconcile",
 	"internal/reconcile/canon",

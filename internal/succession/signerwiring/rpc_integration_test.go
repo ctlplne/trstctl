@@ -107,8 +107,8 @@ func TestINT01_MintSuccessorOverTransport(t *testing.T) {
 	}
 }
 
-// TestINT01_FailsClosedWithoutMinter: a signer with no attached minter (core-only
-// or unlicensed) refuses to mint with UNIMPLEMENTED, rather than silently
+// TestINT01_FailsClosedWithoutMinter: a signer with no attached minter refuses
+// to mint with UNIMPLEMENTED, rather than silently
 // succeeding or panicking.
 func TestINT01_FailsClosedWithoutMinter(t *testing.T) {
 	svc := signing.NewServer() // no WithSuccessionMinter

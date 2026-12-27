@@ -48,7 +48,7 @@ type BrokerAgentIdentityRequest struct {
 	// credential to one authorized task (B-7). The chain-bound delegation path
 	// has carried one since AGID-05; the broker's single-hop path could not,
 	// so a broker-issued agent credential could not be task-scoped at all.
-	// Core never interprets these bytes: verification is the licensed AGID
+	// Core never interprets these bytes: verification is the AGID
 	// gate's job, reached through BrokerTaskEnvelopeGate.
 	TaskEnvelope []byte
 }

@@ -14,9 +14,10 @@ import (
 	"trstctl.com/trstctl/internal/succession"
 )
 
-// NewLicensedOutboxFactory returns the PCAS licensed-outbox factory (INT-04). The
-// control-plane attach seam registers it on the server's outbox dispatcher, gated on
-// the PCAS license, which makes the INT-03 succession worker a real production caller:
+// NewLicensedOutboxFactory returns the PCAS outbox factory (INT-04). The
+// Licensed* seam type also carries free features such as this one. The
+// control-plane attach seam registers it on the server's outbox dispatcher in every
+// build, which makes the INT-03 succession worker a real production caller:
 // a pcas.succession-request message enqueued by the API is drained here and turned
 // into a mint over the signer transport, recorded + published + high-water advanced in
 // one transaction. A pcas.rp-publish message is acknowledged (the minted record is
@@ -52,7 +53,7 @@ func NewLicensedOutboxFactory(opts ...FactoryOption) editionseam.LicensedOutboxF
 	}
 }
 
-// FactoryOption customizes the PCAS licensed-outbox factory.
+// FactoryOption customizes the PCAS outbox factory.
 type FactoryOption func(*factoryConfig)
 
 type factoryConfig struct {
@@ -153,7 +154,7 @@ func keyCustodyOf(custody editionseam.KEMCustody) KeyCustody {
 }
 
 // DeliverLicensed routes the PCAS outbox destinations. It returns handled=false for a
-// non-PCAS destination so a composed handler can try the next edition's handler.
+// non-PCAS destination so a composed handler can try the next handler.
 func (h *licensedOutboxHandler) DeliverLicensed(ctx context.Context, m coreorch.Message) (bool, error) {
 	feature, action, observed := h.featureAction(m.Destination)
 	start := time.Now()

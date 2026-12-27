@@ -8,7 +8,7 @@
 // Both attach through the feature-neutral api.Option seam (the internal/succession
 // precedent); no VDEC route, handler, or DTO lives in the static API package. Before this
 // adapter existed the core route was registered and published in OpenAPI but its
-// source had no production caller, so every deployment — licensed or not —
+// source had no production caller, so every deployment
 // answered 501 (AUD-3), and the re-protection pipeline behind the outbox handler
 // had no producer at all (AUD-2). This package is the missing wiring, not new
 // capability: the read model, the planner, and the executors all predate it.
@@ -554,7 +554,7 @@ func retirementNotice(outstanding []string) (int, []string, string) {
 			"Re-protect or release each dependent, then retire the key again.", len(outstanding))
 }
 
-// Routes declares the licensed VDEC REST surface. The start-re-protection route
+// Routes declares the VDEC REST surface. The start-re-protection route
 // is a mutation with no request body: the key id in the path and the header
 // idempotency key are the whole request (AN-5).
 func Routes(enq *reprotect.Enqueuer, coordinator *retirement.Coordinator, releaser *release.Coordinator) []api.LicensedRoute {

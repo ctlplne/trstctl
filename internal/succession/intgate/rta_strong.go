@@ -15,7 +15,7 @@ import (
 )
 
 // inScopeBinaries are the cmd/* mains the RTA analysis seeds from. All three are
-// compiled WITHOUT -tags trstctl_core so the //go:build !trstctl_core EE seams link:
+// compiled WITHOUT -tags trstctl_core, as the release binaries are:
 // cmd/trstctl attaches the PCAS API and outbox worker, cmd/trstctl-signer the in-signer
 // minter, and cmd/trstctl-agent the co-signer service.
 var inScopeBinaries = []string{

@@ -64,9 +64,8 @@ var FeatureTelemetryManifest = []FeatureSignal{
 	{FeatureID: "F6", Feature: "deployment", Actions: []string{"deploy", "renew"}},
 	{FeatureID: "F2", Feature: "discovery", Actions: []string{"start_run"}},
 	{FeatureID: "F1", Feature: "inventory", Actions: []string{"ingest"}},
-	// PCAS is Enterprise-mounted through the tagged edition seam, but the metric
-	// contract is core-owned: the binary exposes these same low-cardinality labels
-	// whether the operation begins at HTTP, outbox delivery, or a leader worker.
+	// The PCAS metric contract is owned here: the binary exposes these same
+	// low-cardinality labels whether the operation begins at HTTP, outbox delivery, or a leader worker.
 	{FeatureID: "PCAS", Feature: "pcas_succession", Actions: []string{"request", "chain", "ack", "mint", "publish"}},
 	{FeatureID: "PCAS", Feature: "pcas_delegation", Actions: []string{"scope", "floor"}},
 	{FeatureID: "PCAS", Feature: "pcas_recovery", Actions: []string{"policy", "request", "mint"}},

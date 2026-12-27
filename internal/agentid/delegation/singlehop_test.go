@@ -10,7 +10,7 @@ import (
 
 // TestGate_FreeSingleHopApproved proves the free single-hop path stays free: a request
 // asserting NO delegation preconditions, NO attestation, and NO agent-stack subject is
-// approved with an empty binding (the control plane owns license/policy gating, AGID-07),
+// approved with an empty binding (the control plane owns policy gating, AGID-07),
 // so replacing the 04a passthrough with the real 04b verifier does NOT gate the free
 // path. The signer's own key-op path mints it.
 func TestGate_FreeSingleHopApproved(t *testing.T) {

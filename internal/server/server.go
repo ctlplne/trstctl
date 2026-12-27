@@ -323,20 +323,18 @@ type Deps struct {
 	// Enterprise audit-compliance feature is licensed. Nil keeps compliance evidence
 	// routes unmounted; plain history export and privacy mechanisms stay core.
 	GovernanceFactory GovernanceFactory
-	// BrokerIssuancePrecondition is supplied only by the tagged EE attach seam when
-	// the Enterprise agent-delegation feature is licensed. It is the feature-neutral
+	// BrokerIssuancePrecondition is supplied by the core attach seam (AGID). It is the feature-neutral
 	// chain-bound issuance precondition attached to the broker via
 	// broker.WithIssuancePrecondition; the broker consults it ONLY on its chain-bound
 	// issuance path. Nil leaves the seam inert, so the free single-hop attested badge
-	// (broker.Issue) is unaffected and Community/core-only deployments run no
-	// chain-bound precondition (INV-A10 zero removal). AGID-07b consumes this when it
+	// (broker.Issue) is unaffected (INV-A10 zero removal). AGID-07b consumes this when it
 	// wires the broker.
 	BrokerIssuancePrecondition broker.IssuancePrecondition
-	// BrokerTaskEnvelopeGate is supplied only by the tagged EE attach seam
-	// (B-7). It verifies an AGID-05 task envelope as a precondition of broker
-	// issuance and returns the digest the credential binds. Nil in Community /
-	// core-only builds, where a request carrying an envelope is REFUSED rather
-	// than silently issued unscoped.
+	// BrokerTaskEnvelopeGate is supplied by the core attach seam (B-7).
+	// It verifies an AGID-05 task envelope as a precondition of broker
+	// issuance and returns the digest the credential binds. When nil,
+	// a request carrying an envelope is REFUSED rather than silently issued
+	// unscoped.
 	BrokerTaskEnvelopeGate BrokerTaskEnvelopeGate
 	// IssuanceAdmission is a feature-neutral pre-mint policy seam for served issuance
 	// and renewal side effects. Nil leaves core behavior unchanged; tagged edition
@@ -368,7 +366,7 @@ type Deps struct {
 	EnablePCAS                bool                 // PCAS: proof-carrying algorithm succession (internal/succession); the succession API/orchestrator wiring keys off this
 	LicensedAPIOptionsFactory LicensedAPIOptionsFactory
 	LicensedOutboxFactory     LicensedOutboxFactory
-	// PQC host posture keeps edition logic outside the core agent channel.
+	// PQC host posture keeps migration logic outside the core agent channel.
 	// Nil callbacks refuse the job instead of accepting an unverifiable effect.
 	PQCPostureJobOpen                    func(context.Context, string, string, string, []byte) ([]byte, error)
 	PQCPostureJobResult                  func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
@@ -3117,7 +3115,7 @@ func (s *Server) gatedDestruction() GatedDestruction {
 }
 
 // issuanceGate returns the out-of-process signer as an AGID chain-bound issuance gate for
-// the licensed-outbox seam (AGID-INT-WIRE), or nil when no signer is configured — in which
+// the outbox seam (AGID-INT-WIRE), or nil when no signer is configured — in which
 // case the AGID chain-bound path fails closed (brokerstore.ErrNoSignerGate) and mints
 // nothing. The control plane never obtains key material: the gated issuance crosses the
 // signer transport (the signer verifies the chain and mints inside the boundary; only
@@ -3206,8 +3204,8 @@ func (s *Server) configureAgentBrokerSurface(d Deps) error {
 		Config: d.AgentBroker, Store: d.Store, Log: d.Log, Orch: s.orch, RegulatedGovernance: d.RegulatedGovernance,
 		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(), LeafProfile: s.leafProfile,
 		Audit: brokerAuditor(d.Log),
-		// Feature-neutral: forward the chain-bound issuance precondition the EE attach
-		// seam may have set. Nil in Community / core-only, leaving the broker's
+		// Feature-neutral: forward the chain-bound issuance precondition the attach
+		// seam may have set. Nil leaves the broker's
 		// chain-bound seam inert and the free single-hop badge unaffected (INV-A10).
 		IssuancePrecondition: d.BrokerIssuancePrecondition,
 		TaskEnvelopeGate:     d.BrokerTaskEnvelopeGate,
@@ -4006,8 +4004,8 @@ func (s *Server) IssueLicensedLeafWithProfile(ctx context.Context, csrDER []byte
 	if err := s.admitPlatformCSR(ctx, csrDER); err != nil {
 		return nil, err
 	}
-	// Licensed algorithms share the same issuer-time boundary as core issuance.
-	// The edition seam may change the leaf algorithm, never CA validity rules.
+	// Post-quantum algorithms share the same issuer-time boundary as classical
+	// issuance. The attach seam may change the leaf algorithm, never CA validity rules.
 	leafProfile.ClampTTLToIssuer = true
 	leafProfile.RefuseTimeStamping = true // CR-052, as in issueLeafWithValidity
 	if s.licensedLeafSigner == nil {

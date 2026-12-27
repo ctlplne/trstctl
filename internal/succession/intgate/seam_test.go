@@ -45,9 +45,9 @@ func TestProdCaller_SeamIsOnlySanctionedRoot(t *testing.T) {
 			offenders = append(offenders, r.Constructor.Qualified()+" ("+r.Constructor.File+")")
 			continue
 		}
-		via := "transitively from an EE attach seam"
+		via := "transitively from a core attach seam"
 		if r.DirectFromSeam {
-			via = "directly from a sanctioned EE attach seam file"
+			via = "directly from a sanctioned core attach seam file"
 		}
 		t.Logf("SEAM-ROOTED %-46s %s", r.Constructor.Qualified(), via)
 	}
@@ -56,7 +56,7 @@ func TestProdCaller_SeamIsOnlySanctionedRoot(t *testing.T) {
 	}
 	if len(offenders) > 0 {
 		sort.Strings(offenders)
-		t.Fatalf("PCAS-INT-CALL SEAM FAILED: %d internal/succession constructor(s) are not on a non-test caller chain rooted at a sanctioned EE attach seam:\n  - %s",
+		t.Fatalf("PCAS-INT-CALL SEAM FAILED: %d internal/succession constructor(s) are not on a non-test caller chain rooted at a sanctioned core attach seam:\n  - %s",
 			len(offenders), joinLines(offenders))
 	}
 }

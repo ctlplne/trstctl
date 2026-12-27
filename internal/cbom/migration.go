@@ -4,9 +4,9 @@ package cbom
 
 import "trstctl.com/trstctl/internal/store"
 
-// MigrationTarget names the edition-neutral replacement posture a finding should
-// move toward. Concrete licensed algorithm choices are supplied by ee/ through
-// the InstallLicensedPosture seam.
+// MigrationTarget names the replacement posture a finding should
+// move toward. Concrete algorithm choices are supplied through the
+// InstallLicensedPosture seam.
 type MigrationTarget struct {
 	Algorithm  string `json:"algorithm"`
 	Standard   string `json:"standard"`
@@ -23,8 +23,8 @@ const (
 )
 
 // MigrationTargetFor maps observed cryptography to a remediation target. An
-// installed licensed resolver names concrete algorithms; the core fallback
-// deliberately does not, and emits edition-neutral placeholders.
+// installed resolver names concrete algorithms; the fallback here
+// deliberately does not, and emits placeholders.
 func MigrationTargetFor(f Finding) MigrationTarget {
 	if licensedTargetFor != nil {
 		if t, ok := licensedTargetFor(f); ok {

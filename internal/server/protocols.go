@@ -284,9 +284,9 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		if err := refuseCompromisedCSRKey(ctx, p.store, tenantID, csrDER); err != nil {
 			return nil, err
 		}
-		// Sign through the signer (AN-3/AN-4). Proprietary CSR formats are recognized
-		// only by the licensed attach seam; core sees a boolean and never imports the
-		// proprietary implementation.
+		// Sign through the signer (AN-3/AN-4). Post-quantum CSR formats are recognized
+		// only through the attach seam; the server sees a boolean and does not import
+		// the implementation.
 		var certDER []byte
 		if route.managed != "" {
 			leaf, _, err := p.hierarchy.signLeafForExactAuthority(ctx, tenantID, issuerID, csrDER, selectedTTL, leafProfile, origin, exactAuthorityLeafOptions{})
@@ -435,7 +435,7 @@ func (p *protocolIssuer) issueUpstream(ctx context.Context, tenantID, protocolNa
 
 // inspectCSR is the one served parser decision for every enrollment protocol.
 // Core verifies algorithms it implements first. Only when that fails may the
-// tagged licensed parser claim and verify the request; unrecognized requests
+// attached parser claim and verify the request; unrecognized requests
 // retain the original core failure.
 func (p *protocolIssuer) inspectCSR(csrDER []byte) (crypto.CSRInfo, bool, error) {
 	info, coreErr := crypto.InspectCSR(csrDER)

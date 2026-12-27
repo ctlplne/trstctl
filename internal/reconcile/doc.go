@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package reconcile assembles the proprietary XREC runtime behind the tagged
-// attach seam. It keeps XREC product wiring in ee/ while core sees only generic
-// server seams.
+// Package reconcile assembles the XREC runtime for the core attach
+// seam (cmd/trstctl/attach_families.go). The server sees only generic seams.
 //
 // The assembled runtime is the system embodiment of the XREC filing
 // (XREC-claims-1, 16): read-only observation of two or more credential

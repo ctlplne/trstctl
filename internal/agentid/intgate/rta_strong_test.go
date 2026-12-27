@@ -31,7 +31,7 @@ func TestProdCaller_ReachableFromBinaryMain(t *testing.T) {
 			names = append(names, c.Qualified()+" ("+c.File+")")
 		}
 		sort.Strings(names)
-		t.Fatalf("STRONG CHECK FAILED: %d REQUIRED internal/agentid constructor(s) are NOT RTA-reachable from any in-scope binary main built without -tags trstctl_core — the lexical floor found a non-test caller, but it is not on a live call path from an entrypoint (a dead non-test helper). Wire it through the ee_attach seam:\n  - %s",
+		t.Fatalf("STRONG CHECK FAILED: %d REQUIRED internal/agentid constructor(s) are NOT RTA-reachable from any in-scope binary main built without -tags trstctl_core — the lexical floor found a non-test caller, but it is not on a live call path from an entrypoint (a dead non-test helper). Wire it through the attach_families seam:\n  - %s",
 			len(unreachable), joinLines(names))
 	}
 	for _, c := range requiredConstructors() {

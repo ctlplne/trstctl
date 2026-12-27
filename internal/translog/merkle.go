@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package translog is the proprietary append-only Merkle-tree transparency log for
+// Package translog is the append-only Merkle-tree transparency log for
 // PCAS succession records (RFC 6962-style), plus the misissuance-proof builder.
 // All hashing routes through the core internal/crypto AN-3 boundary; this package
 // imports no crypto/* directly.

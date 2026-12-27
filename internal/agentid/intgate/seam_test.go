@@ -8,8 +8,8 @@ import (
 )
 
 // TestProdCaller_SeamIsOnlySanctionedRoot proves the SEAM property: the ONLY sanctioned
-// production root is the ee_attach seam (cmd/trstctl/ee_attach.go +
-// cmd/trstctl-signer/ee_attach.go, both //go:build !trstctl_core), and reachability
+// production root is the attach_families seam (cmd/trstctl/attach_families.go +
+// cmd/trstctl-signer/attach_families.go), and reachability
 // through a test helper does NOT count.
 //
 // It checks three things:
@@ -61,12 +61,12 @@ func TestProdCaller_SeamIsOnlySanctionedRoot(t *testing.T) {
 		}
 		via := "transitively from the attach_families seam"
 		if r.DirectFromSeam {
-			via = "DIRECTLY from a sanctioned ee_attach seam file"
+			via = "DIRECTLY from a sanctioned attach_families seam file"
 		}
 		t.Logf("SEAM-ROOTED %-46s %s", r.Constructor.Qualified(), via)
 	}
 	if directCount == 0 {
-		t.Errorf("no REQUIRED constructor is called DIRECTLY from a sanctioned seam file: the ee_attach seam must be the attach root (expected api.NewAPIOptionsFactory, orchestrator.NewLicensedOutboxFactory, brokerstore.NewFailClosedBrokerPrecondition, delegation.NewSignerGate)")
+		t.Errorf("no REQUIRED constructor is called DIRECTLY from a sanctioned seam file: the attach_families seam must be the attach root (expected api.NewAPIOptionsFactory, orchestrator.NewLicensedOutboxFactory, brokerstore.NewFailClosedBrokerPrecondition, delegation.NewSignerGate)")
 	}
 	if len(notRooted) > 0 {
 		sort.Strings(notRooted)
@@ -87,7 +87,7 @@ func TestProdCaller_SeamIsOnlySanctionedRoot(t *testing.T) {
 	}
 }
 
-// TestSeam_DirectAttachTargets documents the exact constructors the ee_attach seam
+// TestSeam_DirectAttachTargets documents the exact constructors the attach_families seam
 // invokes directly, so a change to the seam's attach set is a visible, reviewed diff.
 // These four are the roots from which every other REQUIRED constructor is transitively
 // reachable.
@@ -108,7 +108,7 @@ func TestSeam_DirectAttachTargets(t *testing.T) {
 	}
 	for _, w := range want {
 		if !targets[ctorKey(w.pkg, w.name)] {
-			t.Errorf("expected sanctioned seam to call %s.%s directly, but no seam file does (the AGID attach root changed — verify cmd/trstctl/ee_attach.go and cmd/trstctl-signer/ee_attach.go)", lastPathSegment(w.pkg), w.name)
+			t.Errorf("expected sanctioned seam to call %s.%s directly, but no seam file does (the AGID attach root changed — verify cmd/trstctl/attach_families.go and cmd/trstctl-signer/attach_families.go)", lastPathSegment(w.pkg), w.name)
 		}
 	}
 }

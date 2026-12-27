@@ -21,7 +21,7 @@ var (
 )
 
 // PQCMigrationCampaign is the tenant-scoped read model projected from immutable
-// pqc.migration_campaign.* events. The licensed migration engine is deliberately
+// pqc.migration_campaign.* events. The migration engine is deliberately
 // absent: this core record tracks work performed by any means.
 type PQCMigrationCampaign struct {
 	ID                    string

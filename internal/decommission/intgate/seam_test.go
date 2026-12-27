@@ -50,7 +50,7 @@ func TestProdCaller_SeamIsOnlySanctionedRoot(t *testing.T) {
 	}
 	if len(offenders) > 0 {
 		sort.Strings(offenders)
-		t.Fatalf("VDEC-INT-CALL SEAM FAILED: %d internal/decommission constructor(s) are not on a non-test caller chain rooted at cmd/*/ee_attach.go:\n  - %s",
+		t.Fatalf("VDEC-INT-CALL SEAM FAILED: %d internal/decommission constructor(s) are not on a non-test caller chain rooted at cmd/*/attach_families.go:\n  - %s",
 			len(offenders), joinLines(offenders))
 	}
 }

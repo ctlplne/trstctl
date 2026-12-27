@@ -551,7 +551,7 @@ func TestAIAgentBrokerNarrowedToServedReadOnlyMCPVsLibraryBroker(t *testing.T) {
 	}
 }
 
-// ---- TRACE-008: licensed PQC end-to-end residuals are served but bounded -----------
+// ---- TRACE-008: PQC end-to-end residuals are served but bounded -----------
 
 // TestPQCMigrationServedResidualsDisclosed pins TRACE-008. PQC and its migration
 // engine moved into the core on 2026-09-20; the docs must say so and keep the

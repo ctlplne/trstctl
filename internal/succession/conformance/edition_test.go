@@ -32,7 +32,7 @@ func moduleRoot(t *testing.T) string {
 // pcasPackageDirs are the PCAS package trees. Every path is under internal/ with
 // a BUSL-1.1 header (TestEdition_AllPCASPackagesAreCore) and the core-only build
 // links the family (TestEdition_CoreBuildLinksPCASAndNoEE): since 2026-09-20 PCAS
-// is part of the licensed work, not an ee/ feature.
+// is part of the free core.
 var pcasPackageDirs = []string{"internal/succession", "internal/rpverify", "internal/translog"}
 
 // TestEdition_CoreBuildLinksPCASAndNoEE pins the editions gate as a test: the
@@ -64,8 +64,8 @@ func TestEdition_CoreBuildLinksPCASAndNoEE(t *testing.T) {
 
 // TestEdition_AllPCASPackagesAreCore proves every PCAS package path is under
 // internal/ and every PCAS source file carries the BUSL-1.1 SPDX header: the
-// family is part of the licensed work, fleet-wide, with no file left under the
-// proprietary or the MPL header.
+// family is part of the free core, with no file left under the
+// commercial or the MPL header.
 func TestEdition_AllPCASPackagesAreCore(t *testing.T) {
 	root := moduleRoot(t)
 	// Walk and read the PCAS trees through an os.Root handle on the module root. Every

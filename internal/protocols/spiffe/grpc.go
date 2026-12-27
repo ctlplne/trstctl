@@ -81,7 +81,7 @@ const LocalWorkloadsRefusedMessage = "spiffe: the control plane's own Workload A
 
 // AdditionalX509SVID is one extra key/certificate pair in the standard
 // repeated X509SVID response. It is the feature-neutral extension point used by
-// a licensed hybrid issuer; core neither names nor implements that algorithm.
+// an attached hybrid issuer; core neither names nor implements that algorithm.
 type AdditionalX509SVID struct {
 	CertificateDER  []byte
 	PrivateKeyPKCS8 []byte

@@ -39,7 +39,7 @@ func (f fakeDrift) SnapshotForTenant(tenantID string) rounds.DriftSnapshot {
 
 func TestAnUnconfiguredDeploymentIsNotReportedAsAgreeing(t *testing.T) {
 	t.Parallel()
-	// No drift projection: XREC is unlicensed or unattached.
+	// No drift projection: XREC is unattached.
 	report := reconcileapi.NewService(nil, nil).Report("tenant-a")
 	if report.Configured {
 		t.Fatal("a deployment with no reconciliation runtime reported itself configured")

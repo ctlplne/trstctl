@@ -128,8 +128,8 @@ func keyFamily(algorithm string) string {
 }
 
 // ClassifyKey classifies an asymmetric public key by family and size. RSA,
-// ECDSA, EdDSA, and DSA are quantum-vulnerable. An installed licensed
-// classifier is consulted first, so licensed algorithm families the core
+// ECDSA, EdDSA, and DSA are quantum-vulnerable. An installed
+// classifier is consulted first, so algorithm families this package
 // deliberately does not know classify correctly instead of falling into
 // "unrecognized".
 func ClassifyKey(algorithm string, bits int, p Policy) Classification {

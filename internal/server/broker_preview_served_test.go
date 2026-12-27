@@ -71,7 +71,7 @@ func TestServedBrokerPreviewAnswersAsIssuanceWouldAndChangesNothing(t *testing.T
 			t.Fatalf("incorrect or incomplete broker preview: %+v", preview)
 		}
 		if withEnvelope && (preview.TaskEnvelopeSHA256 != crypto.SHA256Hex([]byte("one-time-task")) || preview.TaskEnvelopeVerification != "unavailable" || len(preview.Blockers) == 0) {
-			t.Fatalf("missing licensed task gate did not block preview: %+v", preview)
+			t.Fatalf("missing task gate did not block preview: %+v", preview)
 		}
 		for _, proof := range []string{"one-time-proof", "one-time-task"} {
 			encoded := base64.StdEncoding.EncodeToString([]byte(proof))

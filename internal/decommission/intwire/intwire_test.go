@@ -232,7 +232,7 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 		retryOperation.XPermission != string(authz.KeysWrite) ||
 		served.Spec().Components.Schemas["VDECRetirementRetryRequest"] == nil ||
 		served.Spec().Components.Schemas["VDECRetirementRetryReceipt"] == nil {
-		t.Fatal("bounded retirement recovery is missing from the served licensed OpenAPI contract")
+		t.Fatal("bounded retirement recovery is missing from the served OpenAPI contract")
 	}
 	licensedHandler, err := runtime.RetirementOutboxFactory(editionseam.LicensedOutboxDeps{
 		Store: h.store, Log: h.log, GatedDestruction: h.signer, DestructionAuthorizer: h.approval,

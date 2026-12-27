@@ -98,14 +98,14 @@ type PolicyEvaluator interface {
 // Compile-time proof that the S10.1 engine (through broker's gate) is a valid evaluator.
 var _ PolicyEvaluator = (broker.PolicyGate)(nil)
 
-// ChainBoundRequest is the resolved, edition-private context for one chain-bound
+// ChainBoundRequest is the resolved, AGID-private context for one chain-bound
 // issuance: the self-describing delegation chain to verify, the attestation evidence, the
 // agent-stack representation to bind, the designated authority class, and the requested
 // TTL. The generic broker.IssuanceView the core forwards carries only public scalars
-// (agent id, method, idempotency key); the ee control plane resolves the rest out of band
+// (agent id, method, idempotency key); the AGID control plane resolves the rest out of band
 // (the chain/attestation the caller shipped over its own API), which is exactly the split
 // the AGID-04a seam already uses in the signer (the core forwards opaque bodies; the
-// edition owns their meaning).
+// AGID code owns their meaning).
 type ChainBoundRequest struct {
 	// Chain is the self-describing delegation chain (root-first), each hop carrying its
 	// delegator public key DER + signed Record.
@@ -145,8 +145,8 @@ type ChainBoundRequest struct {
 	PolicyAttrs map[string]any
 }
 
-// RequestResolver resolves the edition-private ChainBoundRequest for a generic issuance
-// view. The ee control plane implements it (keyed by the request's idempotency key, which
+// RequestResolver resolves the AGID-private ChainBoundRequest for a generic issuance
+// view. The AGID control plane implements it (keyed by the request's idempotency key, which
 // the view carries), staging the chain/attestation the caller shipped over the AGID API
 // before invoking broker.IssueChainBound. found=false means no chain-bound context was
 // staged for this view — the precondition then fails closed (ErrNoRequestContext),
@@ -185,7 +185,7 @@ type Config struct {
 	// Policy is the S10.1 decision gate (AGID-claim-14). Nil ⇒ every chain-bound request is
 	// refused (ErrNoPolicyGate), fail-closed.
 	Policy PolicyEvaluator
-	// Resolver resolves the edition-private chain-bound context for a view. Nil ⇒ every
+	// Resolver resolves the AGID-private chain-bound context for a view. Nil ⇒ every
 	// chain-bound request is refused (ErrNoRequestContext), fail-closed.
 	Resolver RequestResolver
 	// Recorder persists the attestation binding + issuance + AN-6 outbox intent and
@@ -261,12 +261,12 @@ var (
 
 // NewFailClosedBrokerPrecondition builds the REAL chain-bound precondition in its
 // fail-closed default form (all dependencies nil), for the AGID activation block in
-// cmd/trstctl/ee_attach.go. It REPLACES the AGID-07a placeholder: it is the production
+// cmd/trstctl/attach_families.go. It REPLACES the AGID-07a placeholder: it is the production
 // *BrokerPrecondition type, so once AGID-INT-WIRE provisions the gate, policy, resolver,
 // and store the SAME type verifies for real — but until then every chain-bound request is
 // refused (no gate ⇒ ErrNoSignerGate, no policy ⇒ ErrNoPolicyGate, no resolver ⇒
-// ErrNoRequestContext), exactly the placeholder's fail-closed stance. An operator who
-// licenses AGID before the substrate is wired gets a refusal, never an unverified
+// ErrNoRequestContext), exactly the placeholder's fail-closed stance. A deployment
+// whose substrate is not wired gets a refusal, never an unverified
 // chain-bound credential (INV-A1). The free single-hop badge is untouched: this hook is
 // consulted ONLY on broker.IssueChainBound (INV-A10).
 func NewFailClosedBrokerPrecondition() *BrokerPrecondition {
@@ -275,8 +275,8 @@ func NewFailClosedBrokerPrecondition() *BrokerPrecondition {
 
 // NewBrokerPrecondition builds the real chain-bound precondition. It fails closed by
 // construction: a precondition built with any of gate/policy/resolver/recorder nil
-// refuses the corresponding step, so an operator who licenses AGID before AGID-INT-WIRE
-// provisions the dependencies gets a refusal, never an unverified chain-bound credential.
+// refuses the corresponding step, so a deployment without the
+// provisioned dependencies gets a refusal, never an unverified chain-bound credential.
 func NewBrokerPrecondition(cfg Config) *BrokerPrecondition {
 	if cfg.Audit == nil {
 		cfg.Audit = auditsink.Nop{}
@@ -326,7 +326,7 @@ func (p *BrokerPrecondition) CheckIssuancePreconditionResult(ctx context.Context
 // SAME policy + in-signer verification before any key op, AGID-claim-8 — the flag exists only to
 // tag the audit trail and to document that no step is skipped on renewal).
 func (p *BrokerPrecondition) evaluate(ctx context.Context, view broker.IssuanceView, renewal bool) (evaluationResult, error) {
-	// Resolve the edition-private chain-bound context. Fail closed if none staged.
+	// Resolve the AGID-private chain-bound context. Fail closed if none staged.
 	if p.cfg.Resolver == nil {
 		return evaluationResult{}, ErrNoRequestContext
 	}

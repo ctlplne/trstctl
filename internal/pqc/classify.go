@@ -4,13 +4,12 @@ package pqc
 
 import "trstctl.com/trstctl/internal/crypto"
 
-// ClassifyAlgorithm is the licensed algorithm classifier installed through
-// crypto.InstallLicensedAlgorithmClassifier by the tagged attach seam when
-// FeaturePQC is licensed. It makes the post-quantum and hybrid labels
+// ClassifyAlgorithm is the post-quantum algorithm classifier that the
+// core attach seam installs through crypto.InstallLicensedAlgorithmClassifier in
+// every build. It makes the post-quantum and hybrid labels
 // first-class citizens of every surface that classifies through the crypto
 // boundary — most importantly certificate-profile `allowed_key_algorithms`
-// validation, which previously failed closed on these labels even with the
-// license present.
+// validation, which would otherwise fail closed on these labels.
 //
 // Enforcement semantics stay exact-match: a profile listing "ML-DSA-65"
 // admits pure ML-DSA-65 CSRs (whose inspected KeyAlgorithm is exactly that

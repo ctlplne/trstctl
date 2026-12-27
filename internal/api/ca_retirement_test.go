@@ -12,16 +12,15 @@ import (
 // The retirement checklist's failure direction (epic H4).
 //
 // Destruction is irreversible, so the only question that matters about this
-// surface is what it says when it does not know. An unlicensed deployment
+// surface is what it says when it does not know. A deployment without the source
 // rendering an empty checklist would read as "this key has no dependents" —
-// permission to destroy — which is the worst available way for a license check
-// to fail.
+// permission to destroy — which is the worst available way to fail.
 
-func TestAnUnlicensedDeploymentRefusesRatherThanReportingNoDependents(t *testing.T) {
+func TestADeploymentWithoutDecommissionRefusesRatherThanReportingNoDependents(t *testing.T) {
 	t.Parallel()
 	reason, unavailable := retirementUnavailable(nil)
 	if !unavailable {
-		t.Fatal("an unlicensed deployment would produce a checklist; an empty outstanding list " +
+		t.Fatal("a deployment without decommission would produce a checklist; an empty outstanding list " +
 			"reads as permission to destroy a key whose dependents were never enumerated")
 	}
 	// The refusal has to distinguish itself from an empty result, in words.
@@ -31,7 +30,7 @@ func TestAnUnlicensedDeploymentRefusesRatherThanReportingNoDependents(t *testing
 	}
 }
 
-func TestAnUnlicensedDeploymentDoesNotMountIrreversibleRetirement(t *testing.T) {
+func TestADeploymentWithoutDecommissionDoesNotMountIrreversibleRetirement(t *testing.T) {
 	t.Parallel()
 	served := New(nil, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ca/keys/ca-old/retirement",
@@ -40,7 +39,7 @@ func TestAnUnlicensedDeploymentDoesNotMountIrreversibleRetirement(t *testing.T) 
 	rr := httptest.NewRecorder()
 	served.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNotFound {
-		t.Fatalf("unlicensed POST retirement = %d body=%s, want absent licensed route (404)", rr.Code, rr.Body.String())
+		t.Fatalf("unattached POST retirement = %d body=%s, want absent route (404)", rr.Code, rr.Body.String())
 	}
 }
 

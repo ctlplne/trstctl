@@ -69,15 +69,15 @@ type agentBrokerService struct {
 	caCertDER           []byte
 	caID                string
 	// issuancePrecondition is the feature-neutral chain-bound issuance precondition
-	// supplied only by the tagged EE attach seam (Deps.BrokerIssuancePrecondition). It
+	// supplied by the core attach seam (Deps.BrokerIssuancePrecondition). It
 	// is passed to broker.New via broker.WithIssuancePrecondition so the broker consults
-	// it ONLY on its chain-bound issuance path (broker.IssueChainBound). Nil in
-	// Community / core-only builds, leaving the seam inert and the free single-hop badge
+	// it ONLY on its chain-bound issuance path (broker.IssueChainBound). Nil
+	// leaves the seam inert and the free single-hop badge
 	// (broker.Issue) unaffected (INV-A10 zero removal). The core names only the generic
-	// seam type; what the precondition verifies lives entirely in the edition.
+	// seam type; what the precondition verifies lives entirely in the attached code.
 	issuancePrecondition broker.IssuancePrecondition
 	// taskEnvelopeGate is the feature-neutral AGID-05 task-envelope gate (B-7),
-	// supplied only by the tagged EE attach seam. Core never interprets envelope
+	// supplied by the core attach seam (AGID). Core never interprets envelope
 	// bytes; it only enforces the rule that makes the binding meaningful — see
 	// bindTaskEnvelope.
 	taskEnvelopeGate BrokerTaskEnvelopeGate
@@ -98,9 +98,8 @@ type agentBrokerDeps struct {
 	IssuancePrecondition broker.IssuancePrecondition
 	// RegulatedGovernance is ca.governance_mode: regulated.
 	RegulatedGovernance bool
-	// TaskEnvelopeGate is the AGID-05 task-envelope gate (B-7); nil in
-	// Community / core-only builds, where an envelope-bearing request is
-	// refused rather than downgraded.
+	// TaskEnvelopeGate is the AGID-05 task-envelope gate (B-7); when nil, an
+	// envelope-bearing request is refused rather than downgraded.
 	TaskEnvelopeGate BrokerTaskEnvelopeGate
 }
 
@@ -215,7 +214,7 @@ func (s *agentBrokerService) bindTaskEnvelope(ctx context.Context, tenantID stri
 		return nil, nil
 	}
 	if s.taskEnvelopeGate == nil {
-		return nil, fmt.Errorf("%w: task_envelope requires the licensed agent-identity gate; refusing to issue an unscoped credential in its place", api.ErrBrokerRejected)
+		return nil, fmt.Errorf("%w: this server cannot verify task_envelope; send the request without it or check the server log for the agent delegation setup. No unscoped credential is issued in its place", api.ErrBrokerRejected)
 	}
 	digest, err := s.taskEnvelopeGate(ctx, tenantID, req.TaskEnvelope, time.Now().UTC())
 	if err != nil {
@@ -340,9 +339,9 @@ func (s *agentBrokerService) issueForAgent(ctx context.Context, tenantID, idempo
 	if err != nil {
 		return api.BrokerAgentIdentity{}, err
 	}
-	// Attach the feature-neutral chain-bound issuance precondition when the EE seam
-	// supplied one. WithIssuancePrecondition(nil) is a no-op, so Community / core-only
-	// builds construct the exact single-hop broker they did before, and the served path
+	// Attach the feature-neutral chain-bound issuance precondition when the attach seam
+	// supplied one. WithIssuancePrecondition(nil) is a no-op, so servers without one
+	// construct the exact single-hop broker they did before, and the served path
 	// below (which calls b.Issue, the free single-hop path) never consults the
 	// precondition regardless — only broker.IssueChainBound does (INV-A10 zero removal).
 	b, err := broker.New(broker.Config{

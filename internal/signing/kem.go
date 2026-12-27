@@ -13,7 +13,7 @@ import (
 )
 
 // KEMCustody is the signer's private-key custody surface for PCAS KEM re-wrap.
-// The concrete algorithm implementation is attached by EE through WithKEMCustody;
+// The concrete algorithm implementation is attached through WithKEMCustody;
 // core only names the transport-neutral operation shape. KEM private keys are not
 // signing keys and are unreachable through Sign.
 type KEMCustody interface {
@@ -39,13 +39,12 @@ type KEMPublicKey struct {
 	PublicDER []byte
 }
 
-// ErrNoKEMCustody is returned when the signer was not licensed or configured for
-// KEM custody.
+// ErrNoKEMCustody is returned when the signer has no
+// KEM custody configured.
 var ErrNoKEMCustody = errors.New("signing: no KEM custody attached")
 
-// WithKEMCustody attaches the KEM custody implementation to the signer. The core
-// build never attaches one; the EE signer attach does so only under the PCAS
-// license gate.
+// WithKEMCustody attaches the KEM custody implementation to the signer. The signer
+// attaches it in every build (cmd/trstctl-signer/attach_families.go).
 func WithKEMCustody(c KEMCustody) ServerOption {
 	return func(s *Server) {
 		if c != nil {

@@ -7,8 +7,7 @@
 // core store through the feature-neutral WithExtraMigrations seam and the
 // RLS-scoped Store.WithTenant transaction; it forks neither the core store nor its
 // migration runner (AN-1, AN-9). AGID DDL ships here as embedded migrations/*.sql
-// and is registered only through the tagged ee_attach seam, so the core-only build
-// applies zero AGID migrations.
+// and is registered through the core attach seam in every build.
 //
 // Scope (AGID-02): schema + repositories + read projections only. The signer's
 // in-custody verification (AGID-04), minting, the cascade job execution / outbox
@@ -43,8 +42,7 @@ var migrationsFS embed.FS
 
 // MigrationsFS returns the AGID delegation DDL as a migration source for the core
 // store's feature-neutral WithExtraMigrations seam. It is wired only through the
-// tagged ee_attach seam; the core-only build never references it, so the core-only
-// build applies zero AGID migrations (INV-A10 / acceptance criterion 5). The AGID
+// core attach seam in every build. The AGID
 // DDL uses the reserved high version band (>= 910000) so it cannot collide with
 // core or succession migration versions.
 func MigrationsFS() fs.FS { return migrationsFS }

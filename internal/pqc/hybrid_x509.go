@@ -133,8 +133,8 @@ func verifiedHybridLeafProfile(csrDER []byte, prof boundarycrypto.LeafProfile) (
 }
 
 // InspectHybridCSR verifies the hybrid proof extension and reports whether the
-// licensed signer path must handle this CSR. The core receives only the
-// boolean decision through the edition seam.
+// hybrid signer path must handle this CSR. The core receives only the
+// boolean decision through the attach seam.
 func InspectHybridCSR(csrDER []byte, _ boundarycrypto.CSRInfo) (bool, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {

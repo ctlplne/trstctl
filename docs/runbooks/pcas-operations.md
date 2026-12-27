@@ -687,7 +687,7 @@ go test ./internal/succession/conformance -run TestINT21_PCASOpsSLOBackpressureA
 ```
 
 The shared `make test` and `make editions-gate` checks cover the core package and
-edition boundary; there is no separate proprietary PCAS release target.
+edition boundary; there is no separate PCAS release target.
 
 ## Backpressure Model
 

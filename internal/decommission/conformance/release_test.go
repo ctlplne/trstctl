@@ -183,7 +183,7 @@ func TestConformance_TraceabilityMatrixAllClaimsProven(t *testing.T) {
 	// one existed, so it silently changed oracles between a developer machine and CI.
 	//
 	// It now cross-checks against ee/docs/claim-traceability.md, which is GENERATED
-	// from the VDEC-claim-N citations in ee/ source and kept byte-fresh by
+	// from the VDEC-claim-N citations in the source and kept byte-fresh by
 	// `make claim-traceability-check`. A claim counts as proven only when the
 	// generated table carries a row for it with both an implementation and a test.
 	root := moduleRoot(t)
@@ -223,7 +223,7 @@ func TestConformance_TraceabilityMatrixAllClaimsProven(t *testing.T) {
 	}
 	if len(missing) > 0 {
 		t.Fatalf("VDEC-TRACE-001: %d VDEC claim(s) have no generated row carrying BOTH an implementation and a test: %s. "+
-			"Cite them from the ee/ code that practices them and regenerate with make claim-traceability-check -- "+
+			"Cite them from the code that practices them and regenerate with make claim-traceability-check -- "+
 			"do not record them as proven by hand.", len(missing), strings.Join(missing, ", "))
 	}
 }

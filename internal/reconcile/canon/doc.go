@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package canon implements the proprietary XREC canonicalization reference
+// Package canon implements the XREC canonicalization reference
 // profile: deterministic, tenant-scoped reduction of observed credential state
 // into no-secret canonical records.
 //

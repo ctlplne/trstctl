@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package succession implements the proprietary (Enterprise/Provider) core of
+// Package succession implements the core of
 // Proof-Carrying Algorithm Succession (PCAS): the append-only, per-identity
 // cryptographic-succession lifecycle for non-human identities — the method of
 // PCAS-claim-1 (stable identity identifier invariant across algorithm changes,

@@ -5077,11 +5077,11 @@ than sending an operator looking for a credential that was never there.
 - XREC reconciliation rounds are configurable (AUD-1, C4): a `reconcile` block
   in the config file supplies the schedules the rounds worker needs. Before
   this, `roundSchedules` was declared and never assigned, so the worker —
-  registered, licensed, and visible in the runtime roster — hit its
+  registered and visible in the runtime roster — hit its
   `len(Schedules)==0` guard on the first tick and blocked for the life of the
   process. Zero anti-entropy rounds ever ran, no `xrec.witness.recorded` event
   was ever appended, and `GET /api/v1/reconcile/agreement` answered "0 open
-  witnesses" forever. A licensed operator watching a healthy worker would
+  witnesses" forever. An operator watching a healthy worker would
   reasonably conclude reconciliation was running while nothing was ever
   compared. A schedule naming FEWER THAN TWO authorities is dropped rather than
   scheduled: comparing an authority to itself produces no witness and would make

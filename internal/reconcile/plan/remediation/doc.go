@@ -5,7 +5,7 @@
 //
 // It is deliberately a child package of internal/reconcile/plan: the parent package is
 // signer-linked and stays free of SQL/outbox imports, while this package is
-// control-plane-only and is mounted through the tagged FeatureReconcile attach
+// control-plane-only and is mounted through the core attach
 // seam.
 //
 // The authorization row and its corrective job are written in one transaction and

@@ -1244,14 +1244,14 @@ domain, enabled methods, effective lifetime, safe input digests, and recovery
 steps. It answers what the request would answer: it checks the binding and
 registration of the agent ID, reads the proof (returning the `attested_subject`) and
 asks the policy. It records no decision, appends no event, takes no agent ID and never
-calls the signer or the licensed task gate. A TPM quote is not read, because reading it
+calls the signer or the task gate. A TPM quote is not read, because reading it
 uses up its challenge.
 
 **Ready means the same request would be accepted now.** Issuance checks everything
 again and refuses invalid, expired or
 not-yet-valid proof and revoked trust. JWT proof uses the same required expiry
 and optional start/issued-at checks described above. A supplied
-`task_envelope_base64` requires the licensed task gate;
+`task_envelope_base64` requires the task gate;
 a deployment without that gate refuses it instead of silently dropping its task
 restriction. Preview exposes this as a blocker without consuming task proof.
 Requested scopes are issuance-policy inputs: the certificate proves identity,

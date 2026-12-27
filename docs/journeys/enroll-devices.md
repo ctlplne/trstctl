@@ -233,7 +233,7 @@ against its rules, and hands back a signed certificate.
    [Enrollment protocols](../features/enrollment-protocols.md).
 
    > Served boundary: EST, SCEP, CMP, embedded bootstrap, and embedded renewal are
-   > cross-checked end to end. With the Enterprise/PQC license attached, the same EST
+   > cross-checked end to end. The same EST
    > route accepts an RFC 9881 ML-DSA-65 CSR produced by stock OpenSSL 3.5 and returns
    > a pure ML-DSA leaf that stock OpenSSL verifies. The local Intune-style JWS
    > enrollment path is served and uses enabled policy `secret://` public trust

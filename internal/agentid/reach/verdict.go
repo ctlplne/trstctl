@@ -30,8 +30,7 @@
 //     store.
 //   - AN-3: all hashing and signature verification route through internal/crypto; no
 //     crypto/* is imported here.
-//   - EE fence (§1.6): proprietary Enterprise/Provider material behind ee/; core never
-//     imports it, and this package imports nothing that would drag a datastore into the
+//   - Signer link (AN-4): this package imports nothing that would drag a datastore into the
 //     isolated signer's verify path (this package depends only on internal/crypto).
 package reach
 
