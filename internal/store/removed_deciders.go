@@ -73,10 +73,10 @@ func (s *Store) NoteRemovedRolePermissionsTx(ctx context.Context, tx pgx.Tx, ten
 // roleHoldersSQL selects the people in tenant $1 who hold role $2: members, and those whose
 // last sign-in through an identity provider gave it, unless a member record decides.
 const roleHoldersSQL = `
-	SELECT m.subject FROM tenant_members m
+	SELECT m.tenant_id, m.subject FROM tenant_members m
 	 WHERE m.tenant_id = $1 AND $2 = ANY(m.roles) AND m.status <> 'offboarded'
 	UNION
-	SELECT p.subject FROM sso_people p
+	SELECT p.tenant_id, p.subject FROM sso_people p
 	 WHERE p.tenant_id = $1 AND p.roles_from = 'group_rule' AND $2 = ANY(p.roles)
 	   AND NOT EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.subject = p.subject
 	         AND (m.status = 'offboarded' OR EXISTS (SELECT 1 FROM unnest(m.roles) AS named WHERE btrim(named) <> '')))`
@@ -85,7 +85,7 @@ const roleHoldersSQL = `
 func (s *Store) TenantCustomRoleReach(ctx context.Context, tenantID, name string) (int, error) {
 	var n int
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM (`+roleHoldersSQL+`) AS holders`, tenantID, name).Scan(&n)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM (`+roleHoldersSQL+`) AS holders WHERE holders.tenant_id = $1`, tenantID, name).Scan(&n)
 	})
 	return n, err
 }
