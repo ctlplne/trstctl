@@ -832,9 +832,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         with self.state.lock:
             self.state.requests.append(("GET", path))
+            # The path is there with a field of somebody else. A value in our own field that
+            # trstctl did not deliver would rightly stop the delivery.
             record = self.state.vault_records.setdefault(key, {
                 "version": 1,
-                "data": {"owner": b"platform", "value": b"preexisting-value"},
+                "data": {"owner": b"platform"},
             })
             if key in self.state.values and record["data"].get("value") == self.state.values[key]:
                 self.state.reconciled = True
@@ -1364,7 +1366,7 @@ class Handler(BaseHTTPRequestHandler):
                 # version 2, preserve the independently changed sibling field,
                 # and retry with cas=2.
                 record["version"] += 1
-                record["data"] = {"owner": b"concurrent-writer", "value": b"concurrent-value"}
+                record["data"] = {"owner": b"concurrent-writer"}
                 self.state.vault_race_injected.add(key)
                 self.state.cas_conflicts += 1
                 self.send_body(400, b'{"errors":["check-and-set parameter did not match current version"]}')
