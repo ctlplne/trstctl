@@ -7,6 +7,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { Notification } from "@/lib/api";
 import { useQueryClient } from "@/lib/query";
 import { api } from "@/lib/api";
+import { who } from "@/lib/people";
 
 type Props = { notification: Notification; onFollow: (id: string) => Promise<void> };
 
@@ -96,11 +97,17 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
     <section aria-label={t("notifications.response.title")} className="grid gap-2 rounded-md border bg-muted/30 p-4 text-sm">
       <h3 className="font-semibold">{t("notifications.response.title")}</h3>
       <p aria-live="polite" className="wrap-anywhere">
-        {t(expiryResponseLabel(r, notification.owner_id, notification.certificate_renewed))} {r.actor || r.responder || t("notifications.response.unavailable")}
+        {t(expiryResponseLabel(r, notification.owner_id, notification.certificate_renewed))}{" "}
+        {who(r.actor, r.actor_person) || who(r.responder, r.responder_person) || t("notifications.response.unavailable")}
       </p>
       <p className="text-muted-foreground">{t("notifications.response.deadline", { time: replyTime(r.due_at) })}</p>
       {r.accepted_at && r.state !== "accepted" ? (
-        <p>{t("notifications.response.earlier", { person: r.responder || t("notifications.response.unavailable"), time: replyTime(r.accepted_at) })}</p>
+        <p>
+          {t("notifications.response.earlier", {
+            person: who(r.responder, r.responder_person) || t("notifications.response.unavailable"),
+            time: replyTime(r.accepted_at),
+          })}
+        </p>
       ) : null}
       {r.decided_at && (r.state === "accepted" || r.decided_at !== r.accepted_at) ? (
         <p>{t("notifications.response.record", { time: replyTime(r.decided_at) })}</p>

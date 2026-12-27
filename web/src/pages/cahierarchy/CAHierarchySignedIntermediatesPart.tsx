@@ -8,6 +8,7 @@ import { api, type CAAuthority } from "@/lib/api";
 import type { CASignedIntermediate, CASignedIntermediateList } from "@/lib/api-types.gen";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { downloadText } from "@/lib/downloadText";
+import { who, whoAll } from "@/lib/people";
 
 /**
  * The CA certificates that an authority signed for keys held outside trstctl, for another
@@ -73,8 +74,8 @@ export function SignedIntermediatesDialog({ authority, onClose }: { authority: C
     if (item.standing_approval_id) {
       return t("caHierarchy.signed.byStandingApproval", { principal: item.standing_approval_principal || item.standing_approval_id });
     }
-    const approvers = item.ceremony_approved_by.length > 0 ? item.ceremony_approved_by.join(", ") : "-";
-    return t("caHierarchy.signed.byCeremony", { opener: item.ceremony_opened_by || "-", approvers });
+    const approvers = item.ceremony_approved_by.length > 0 ? whoAll(item.ceremony_approved_by, item.ceremony_approved_by_people) : "-";
+    return t("caHierarchy.signed.byCeremony", { opener: who(item.ceremony_opened_by, item.ceremony_opened_by_person) || "-", approvers });
   }
 
   function state(item: CASignedIntermediate): string {

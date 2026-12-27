@@ -83,6 +83,7 @@ import { SecretScanningWorkflow } from "./secrets/SecretScanningWorkflow";
 import { DynamicSecretWorkflow } from "./secrets/DynamicSecretWorkflow";
 import { hasShareToken, shareTokenFrom } from "./secrets/shareLink";
 import { fragmentWasLost } from "@/auth/keptFragment";
+import { who } from "@/lib/people";
 
 const SecretImport = lazy(() => import("@/components/secrets/SecretImport").then((module) => ({ default: module.SecretImport })));
 const SecretRotationScheduleTable = lazy(() =>
@@ -838,9 +839,16 @@ function SecretsWorkspace() {
         status: "approved",
         approvals: approval.approvals,
         approver: approval.approver,
+        approver_person: approval.approver_person,
         error: undefined,
       });
-      setNotice(t("secrets.approvals.approvedNotice", { approver: approval.approver, action: secretApprovalActionLabel(item.action, t), name: item.name }));
+      setNotice(
+        t("secrets.approvals.approvedNotice", {
+          approver: who(approval.approver, approval.approver_person),
+          action: secretApprovalActionLabel(item.action, t),
+          name: item.name,
+        }),
+      );
     } catch (err) {
       updateApprovalQueueItem(item.id, { error: apiProblemMessage(err, t("secrets.approvals.approveFailed")) });
     } finally {
@@ -2586,7 +2594,7 @@ function SecretsWorkspace() {
                                 <span className="block text-xs text-muted-foreground">
                                   {row.revoked_by === row.principal
                                     ? t("secrets.sessions.endedItself")
-                                    : t("secrets.sessions.revokedBy", { subject: row.revoked_by })}
+                                    : t("secrets.sessions.revokedBy", { subject: who(row.revoked_by, row.revoked_by_person) })}
                                 </span>
                               )}
                             </td>

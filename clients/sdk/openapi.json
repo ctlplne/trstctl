@@ -343,6 +343,10 @@
           },
           "set_by": {
             "type": "string"
+          },
+          "set_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           }
         },
         "required": [
@@ -2096,6 +2100,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "serial": {
             "type": "string"
           },
@@ -2223,6 +2231,10 @@
                   "type": "integer"
                 },
                 "requested_by": {
+                  "type": "string"
+                },
+                "requested_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "serial": {
@@ -3218,6 +3230,10 @@
                 "requester": {
                   "type": "string"
                 },
+                "requester_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "template": {
                   "type": "string"
                 }
@@ -3731,6 +3747,10 @@
           "minted_by": {
             "type": "string"
           },
+          "minted_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "origin": {
             "description": "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one).",
             "enum": [
@@ -3758,6 +3778,10 @@
           "revoked_by": {
             "type": "string"
           },
+          "revoked_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "scopes": {
             "items": {
               "type": "string"
@@ -3765,6 +3789,10 @@
             "type": "array"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -3855,6 +3883,10 @@
           "minted_by": {
             "type": "string"
           },
+          "minted_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "origin": {
             "enum": [
               "api",
@@ -3876,6 +3908,10 @@
             "type": "array"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -4518,6 +4554,10 @@
               "principal": {
                 "type": "string"
               },
+              "principal_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "q": {
                 "type": "string"
               }
@@ -4549,6 +4589,10 @@
                 "actor": {
                   "type": "string"
                 },
+                "actor_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "at": {
                   "format": "date-time",
                   "type": "string"
@@ -4572,6 +4616,10 @@
                   "type": "string"
                 },
                 "principal": {
+                  "type": "string"
+                },
+                "principal_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "run_id": {
@@ -4633,6 +4681,10 @@
                 "actor": {
                   "type": "string"
                 },
+                "actor_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "at": {
                   "format": "date-time",
                   "type": "string"
@@ -4656,6 +4708,10 @@
                   "type": "string"
                 },
                 "principal": {
+                  "type": "string"
+                },
+                "principal_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "run_id": {
@@ -4728,6 +4784,10 @@
                 "granted_by": {
                   "type": "string"
                 },
+                "granted_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -4735,6 +4795,10 @@
                   "type": "boolean"
                 },
                 "principal": {
+                  "type": "string"
+                },
+                "principal_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "principal_type": {
@@ -4749,6 +4813,10 @@
                   "type": "string"
                 },
                 "removed_by": {
+                  "type": "string"
+                },
+                "removed_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "removed_reason": {
@@ -4812,6 +4880,10 @@
           "principal": {
             "type": "string"
           },
+          "principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "runs": {
             "items": {
               "properties": {
@@ -4831,6 +4903,10 @@
                   "items": {
                     "properties": {
                       "actor": {
+                        "type": "string"
+                      },
+                      "actor_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "at": {
@@ -4885,6 +4961,10 @@
                 "issued_by": {
                   "type": "string"
                 },
+                "issued_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "label": {
                   "type": "string"
                 },
@@ -4897,11 +4977,19 @@
                 "principal": {
                   "type": "string"
                 },
+                "principal_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "revoked_at": {
                   "format": "date-time",
                   "type": "string"
                 },
                 "revoked_by": {
+                  "type": "string"
+                },
+                "revoked_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -5010,6 +5098,10 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },
@@ -5030,6 +5122,10 @@
                 "granted_by": {
                   "type": "string"
                 },
+                "granted_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -5037,6 +5133,10 @@
                   "type": "boolean"
                 },
                 "principal": {
+                  "type": "string"
+                },
+                "principal_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "principal_type": {
@@ -5051,6 +5151,10 @@
                   "type": "string"
                 },
                 "removed_by": {
+                  "type": "string"
+                },
+                "removed_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "removed_reason": {
@@ -5112,6 +5216,10 @@
                       "actor": {
                         "type": "string"
                       },
+                      "actor_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "type": "string"
+                      },
                       "at": {
                         "format": "date-time",
                         "type": "string"
@@ -5164,6 +5272,10 @@
                 "issued_by": {
                   "type": "string"
                 },
+                "issued_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "label": {
                   "type": "string"
                 },
@@ -5176,11 +5288,19 @@
                 "principal": {
                   "type": "string"
                 },
+                "principal_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "revoked_at": {
                   "format": "date-time",
                   "type": "string"
                 },
                 "revoked_by": {
+                  "type": "string"
+                },
+                "revoked_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -5313,6 +5433,10 @@
                     "granted_by": {
                       "type": "string"
                     },
+                    "granted_by_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "type": "string"
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -5320,6 +5444,10 @@
                       "type": "boolean"
                     },
                     "principal": {
+                      "type": "string"
+                    },
+                    "principal_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "principal_type": {
@@ -5334,6 +5462,10 @@
                       "type": "string"
                     },
                     "removed_by": {
+                      "type": "string"
+                    },
+                    "removed_by_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "removed_reason": {
@@ -5397,6 +5529,10 @@
               "principal": {
                 "type": "string"
               },
+              "principal_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "runs": {
                 "items": {
                   "properties": {
@@ -5416,6 +5552,10 @@
                       "items": {
                         "properties": {
                           "actor": {
+                            "type": "string"
+                          },
+                          "actor_person": {
+                            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                             "type": "string"
                           },
                           "at": {
@@ -5470,6 +5610,10 @@
                     "issued_by": {
                       "type": "string"
                     },
+                    "issued_by_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "type": "string"
+                    },
                     "label": {
                       "type": "string"
                     },
@@ -5482,11 +5626,19 @@
                     "principal": {
                       "type": "string"
                     },
+                    "principal_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "type": "string"
+                    },
                     "revoked_at": {
                       "format": "date-time",
                       "type": "string"
                     },
                     "revoked_by": {
+                      "type": "string"
+                    },
+                    "revoked_by_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "status": {
@@ -5544,6 +5696,10 @@
               "granted_by": {
                 "type": "string"
               },
+              "granted_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "id": {
                 "type": "string"
               },
@@ -5551,6 +5707,10 @@
                 "type": "boolean"
               },
               "principal": {
+                "type": "string"
+              },
+              "principal_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               },
               "principal_type": {
@@ -5565,6 +5725,10 @@
                 "type": "string"
               },
               "removed_by": {
+                "type": "string"
+              },
+              "removed_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               },
               "removed_reason": {
@@ -5682,6 +5846,10 @@
                 "created_by": {
                   "type": "string"
                 },
+                "created_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "description": {
                   "type": "string"
                 },
@@ -5702,6 +5870,10 @@
                       "granted_by": {
                         "type": "string"
                       },
+                      "granted_by_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "type": "string"
+                      },
                       "id": {
                         "type": "string"
                       },
@@ -5709,6 +5881,10 @@
                         "type": "boolean"
                       },
                       "principal": {
+                        "type": "string"
+                      },
+                      "principal_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "principal_type": {
@@ -5723,6 +5899,10 @@
                         "type": "string"
                       },
                       "removed_by": {
+                        "type": "string"
+                      },
+                      "removed_by_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "removed_reason": {
@@ -5784,6 +5964,10 @@
                             "actor": {
                               "type": "string"
                             },
+                            "actor_person": {
+                              "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                              "type": "string"
+                            },
                             "at": {
                               "format": "date-time",
                               "type": "string"
@@ -5836,6 +6020,10 @@
                       "issued_by": {
                         "type": "string"
                       },
+                      "issued_by_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "type": "string"
+                      },
                       "label": {
                         "type": "string"
                       },
@@ -5848,11 +6036,19 @@
                       "principal": {
                         "type": "string"
                       },
+                      "principal_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "type": "string"
+                      },
                       "revoked_at": {
                         "format": "date-time",
                         "type": "string"
                       },
                       "revoked_by": {
+                        "type": "string"
+                      },
+                      "revoked_by_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "status": {
@@ -6014,6 +6210,10 @@
           "granted_by": {
             "type": "string"
           },
+          "granted_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -6032,6 +6232,10 @@
             "type": "string"
           },
           "revoked_by": {
+            "type": "string"
+          },
+          "revoked_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "role": {
@@ -6108,6 +6312,10 @@
                 "granted_by": {
                   "type": "string"
                 },
+                "granted_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -6126,6 +6334,10 @@
                   "type": "string"
                 },
                 "revoked_by": {
+                  "type": "string"
+                },
+                "revoked_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "role": {
@@ -6267,6 +6479,10 @@
               "granted_by": {
                 "type": "string"
               },
+              "granted_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "id": {
                 "type": "string"
               },
@@ -6285,6 +6501,10 @@
                 "type": "string"
               },
               "revoked_by": {
+                "type": "string"
+              },
+              "revoked_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               },
               "role": {
@@ -6355,6 +6575,10 @@
       "AccessChangeDecision": {
         "properties": {
           "approver_subject": {
+            "type": "string"
+          },
+          "approver_subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "decided_at": {
@@ -6492,6 +6716,10 @@
             "type": "string"
           },
           "requester_subject": {
+            "type": "string"
+          },
+          "requester_subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -6654,6 +6882,10 @@
                 "actor": {
                   "type": "string"
                 },
+                "actor_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "at": {
                   "format": "date-time",
                   "type": "string"
@@ -6706,6 +6938,10 @@
           "issued_by": {
             "type": "string"
           },
+          "issued_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "label": {
             "type": "string"
           },
@@ -6718,11 +6954,19 @@
           "principal": {
             "type": "string"
           },
+          "principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "revoked_at": {
             "format": "date-time",
             "type": "string"
           },
           "revoked_by": {
+            "type": "string"
+          },
+          "revoked_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -6823,6 +7067,10 @@
                     "actor": {
                       "type": "string"
                     },
+                    "actor_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "type": "string"
+                    },
                     "at": {
                       "format": "date-time",
                       "type": "string"
@@ -6875,6 +7123,10 @@
               "issued_by": {
                 "type": "string"
               },
+              "issued_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "label": {
                 "type": "string"
               },
@@ -6887,11 +7139,19 @@
               "principal": {
                 "type": "string"
               },
+              "principal_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "revoked_at": {
                 "format": "date-time",
                 "type": "string"
               },
               "revoked_by": {
+                "type": "string"
+              },
+              "revoked_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               },
               "status": {
@@ -6955,6 +7215,10 @@
                       "actor": {
                         "type": "string"
                       },
+                      "actor_person": {
+                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "type": "string"
+                      },
                       "at": {
                         "format": "date-time",
                         "type": "string"
@@ -7007,6 +7271,10 @@
                 "issued_by": {
                   "type": "string"
                 },
+                "issued_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "label": {
                   "type": "string"
                 },
@@ -7019,11 +7287,19 @@
                 "principal": {
                   "type": "string"
                 },
+                "principal_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "revoked_at": {
                   "format": "date-time",
                   "type": "string"
                 },
                 "revoked_by": {
+                  "type": "string"
+                },
+                "revoked_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -7271,6 +7547,10 @@
             "type": "string"
           },
           "offboarded_by": {
+            "type": "string"
+          },
+          "offboarded_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "presence": {
@@ -9832,6 +10112,10 @@
           },
           "reviewer": {
             "type": "string"
+          },
+          "reviewer_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           }
         },
         "required": [
@@ -10514,6 +10798,10 @@
           "approver": {
             "type": "string"
           },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10614,6 +10902,10 @@
             "type": "integer"
           },
           "approver": {
+            "type": "string"
+          },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -10759,6 +11051,10 @@
           "placed_by": {
             "type": "string"
           },
+          "placed_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "reason": {
             "type": "string"
           },
@@ -10840,6 +11136,10 @@
             "type": "string"
           },
           "requester": {
+            "type": "string"
+          },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -11591,6 +11891,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "verified_at": {
             "format": "date-time",
             "type": "string"
@@ -11768,6 +12072,10 @@
             "type": "integer"
           },
           "requester": {
+            "type": "string"
+          },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_permission": {
@@ -12240,6 +12548,21 @@
       "AuditEvent": {
         "properties": {
           "actor": {
+            "properties": {
+              "roles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "subject_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              }
+            },
             "type": "object"
           },
           "data": {
@@ -12644,6 +12967,21 @@
       "AuditReadableEvent": {
         "properties": {
           "actor": {
+            "properties": {
+              "roles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "subject_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              }
+            },
             "type": "object"
           },
           "data": {
@@ -12851,6 +13189,10 @@
             "$ref": "#/components/schemas/BreakglassRotation"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -13198,6 +13540,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "verification_steps": {
             "items": {
               "type": "string"
@@ -13264,6 +13610,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "tenant_id": {
             "format": "uuid",
             "type": "string"
@@ -13317,6 +13667,10 @@
             "type": "string"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "ttl_seconds": {
@@ -13381,6 +13735,10 @@
           },
           "requester_named": {
             "type": "boolean"
+          },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           },
           "subject": {
             "type": "string"
@@ -13608,6 +13966,10 @@
           "subject_pattern": {
             "type": "boolean"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "trust_source": {
             "description": "the ID of the trust source whose keys verified the workload, the one platform the ID is bound to; empty until the next proof for a binding made before sources were kept",
             "type": "string"
@@ -13617,6 +13979,10 @@
             "type": "string"
           },
           "updated_by": {
+            "type": "string"
+          },
+          "updated_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -13927,6 +14293,10 @@
             "type": "integer"
           },
           "requester": {
+            "type": "string"
+          },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_permission": {
@@ -14359,6 +14729,10 @@
             "description": "the authenticated principal that asked for this identity (Q4); absent on older issuances",
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "requested_ttl_seconds": {
             "type": "integer"
           },
@@ -14369,6 +14743,10 @@
             "type": "array"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "task_envelope_digest": {
@@ -15757,6 +16135,10 @@
           "closed_by": {
             "type": "string"
           },
+          "closed_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -15839,6 +16221,10 @@
                 "type": "array"
               },
               "principal": {
+                "type": "string"
+              },
+              "principal_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               },
               "public_key_sha256": {
@@ -16325,10 +16711,21 @@
             },
             "type": "array"
           },
+          "ceremony_approved_by_people": {
+            "description": "Names and addresses in the order of ceremony_approved_by; empty where unknown. Present when known and the caller may read people.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ceremony_id": {
             "type": "string"
           },
           "ceremony_opened_by": {
+            "type": "string"
+          },
+          "ceremony_opened_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "certificate_id": {
@@ -16389,6 +16786,10 @@
             "type": "string"
           },
           "standing_approval_principal": {
+            "type": "string"
+          },
+          "standing_approval_principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -16522,6 +16923,10 @@
           "granted_by": {
             "type": "string"
           },
+          "granted_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -16533,6 +16938,10 @@
           "principal": {
             "type": "string"
           },
+          "principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "revoke_reason": {
             "type": "string"
           },
@@ -16541,6 +16950,10 @@
             "type": "string"
           },
           "revoked_by": {
+            "type": "string"
+          },
+          "revoked_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "signings": {
@@ -22067,6 +22480,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "result": {
             "$ref": "#/components/schemas/CloudMachineChangeResult"
           },
@@ -22120,6 +22537,10 @@
             "type": "integer"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "verified_at": {
@@ -22699,6 +23120,13 @@
             },
             "type": "array"
           },
+          "approved_by_people": {
+            "description": "Names and addresses in the order of approved_by; empty where unknown. Present when known and the caller may read people.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "artifact_name": {
             "type": "string"
           },
@@ -22736,6 +23164,10 @@
             "type": "string"
           },
           "requested_by": {
+            "type": "string"
+          },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -22845,6 +23277,10 @@
             "type": "string"
           },
           "attached_by": {
+            "type": "string"
+          },
+          "attached_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "chain_pem": {
@@ -23066,6 +23502,10 @@
           "disabled_by": {
             "type": "string"
           },
+          "disabled_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "disabled_reason": {
             "type": "string"
           },
@@ -23081,6 +23521,10 @@
             "type": "string"
           },
           "replaced_by": {
+            "type": "string"
+          },
+          "replaced_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "replaces": {
@@ -23695,6 +24139,10 @@
               "by": {
                 "type": "string"
               },
+              "by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "reason": {
                 "type": "string"
               },
@@ -23873,6 +24321,10 @@
             "type": "string"
           },
           "recipient_ref": {
+            "type": "string"
+          },
+          "recipient_ref_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "report_type": {
@@ -24133,6 +24585,10 @@
             "type": "integer"
           },
           "decided_by": {
+            "type": "string"
+          },
+          "decided_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "declared_at": {
@@ -24727,6 +25183,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "weak_crypto_context": {
             "type": "integer"
           },
@@ -24875,6 +25335,10 @@
           "set_by": {
             "type": "string"
           },
+          "set_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "source": {
             "description": "registration: a new tenant starts off; upgrade: a tenant that predates the switch, decided once from its own use; operator: a change with a reason.",
             "enum": [
@@ -25009,6 +25473,10 @@
             "type": "integer"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -25936,6 +26404,10 @@
                     "subject": {
                       "type": "string"
                     },
+                    "subject_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "type": "string"
+                    },
                     "via": {
                       "type": "string"
                     }
@@ -25977,6 +26449,10 @@
                       "type": "string"
                     },
                     "subject": {
+                      "type": "string"
+                    },
+                    "subject_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "to": {
@@ -26773,6 +27249,10 @@
             "description": "the first program that opened the file, with its host",
             "type": "string"
           },
+          "trigger_subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "triggered_at": {
             "format": "date-time",
             "type": "string"
@@ -26866,6 +27346,10 @@
           },
           "trigger_subject": {
             "description": "the first principal that read the decoy's value",
+            "type": "string"
+          },
+          "trigger_subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "triggered_at": {
@@ -27731,6 +28215,10 @@
               "moved_by": {
                 "type": "string"
               },
+              "moved_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "reference": {
                 "type": "string"
               },
@@ -27764,7 +28252,15 @@
           "triage_actor": {
             "type": "string"
           },
+          "triage_actor_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "triage_assignee": {
+            "type": "string"
+          },
+          "triage_assignee_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "triage_due_at": {
@@ -28439,6 +28935,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "required_agent_id": {
             "format": "uuid",
             "type": "string"
@@ -28966,6 +29466,10 @@
           },
           "subject": {
             "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           }
         },
         "required": [
@@ -29172,7 +29676,15 @@
           "triage_actor": {
             "type": "string"
           },
+          "triage_actor_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "triage_assignee": {
+            "type": "string"
+          },
+          "triage_assignee_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "triage_due_at": {
@@ -29366,6 +29878,10 @@
           },
           "requested_by": {
             "description": "The subject whose request opened the lease; absent for a lease from before it was recorded.",
+            "type": "string"
+          },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "revocation_attempts": {
@@ -30012,6 +30528,10 @@
           },
           "renewed_by": {
             "description": "the delegation that renewed this one",
+            "type": "string"
+          },
+          "renewed_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "renewed_from": {
@@ -31474,6 +31994,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "serving_fingerprint": {
             "type": "string"
           },
@@ -32278,6 +32802,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "tenant_id": {
             "format": "uuid",
             "type": "string"
@@ -32383,6 +32911,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "token_data_handling": {
             "type": "string"
           },
@@ -32461,6 +32993,10 @@
             "type": "integer"
           },
           "approver": {
+            "type": "string"
+          },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -32705,6 +33241,10 @@
             "type": "integer"
           },
           "requester": {
+            "type": "string"
+          },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -33144,6 +33684,10 @@
             "description": "Interim responder owner ID, empty when no responder is configured. This does not assign certificates.",
             "type": "string"
           },
+          "responder_id_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "revision": {
             "description": "Reviewed revision. Empty before the first assignment.",
             "type": "string"
@@ -33216,6 +33760,10 @@
             "type": "string"
           },
           "actor": {
+            "type": "string"
+          },
+          "actor_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "assigned_to_you": {
@@ -33305,6 +33853,10 @@
             "type": "object"
           },
           "responder": {
+            "type": "string"
+          },
+          "responder_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "shared_recovery": {
@@ -33939,6 +34491,10 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "delegation_id": {
             "type": "string"
           },
@@ -34053,6 +34609,10 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "delegation_id": {
             "type": "string"
           },
@@ -34115,6 +34675,10 @@
                   "type": "string"
                 },
                 "created_by": {
+                  "type": "string"
+                },
+                "created_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "delegation_id": {
@@ -34978,6 +35542,10 @@
             "type": "string"
           },
           "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "evidence_bundle": {
@@ -37550,6 +38118,10 @@
                 },
                 "subject": {
                   "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -38378,6 +38950,10 @@
               "consent_by": {
                 "type": "string"
               },
+              "consent_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "consent_check_id": {
                 "format": "uuid",
                 "type": "string"
@@ -38641,6 +39217,10 @@
           "closed_by": {
             "type": "string"
           },
+          "closed_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "incident_id": {
             "type": "string"
           },
@@ -38674,6 +39254,10 @@
             "type": "string"
           },
           "decided_by": {
+            "type": "string"
+          },
+          "decided_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "event": {
@@ -38729,6 +39313,10 @@
             "type": "string"
           },
           "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "evidence_bundle": {
@@ -38854,6 +39442,10 @@
           "closed_by": {
             "type": "string"
           },
+          "closed_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "covers": {
             "items": {
               "properties": {
@@ -38883,6 +39475,10 @@
             "type": "string"
           },
           "declared_by": {
+            "type": "string"
+          },
+          "declared_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -39085,6 +39681,10 @@
             "type": "string"
           },
           "requested_by": {
+            "type": "string"
+          },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "server_name": {
@@ -39359,6 +39959,10 @@
           "decided_by": {
             "type": "string"
           },
+          "decided_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "decision_reason": {
             "type": "string"
           },
@@ -39399,6 +40003,10 @@
           "issued_by": {
             "type": "string"
           },
+          "issued_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "issuer": {
             "$ref": "#/components/schemas/IssuanceRequestIssuer"
           },
@@ -39430,6 +40038,10 @@
           "requester": {
             "type": "string"
           },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "sole_operator": {
             "type": "boolean"
           },
@@ -39445,6 +40057,10 @@
             "type": "string"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -39739,6 +40355,10 @@
           "requester": {
             "type": "string"
           },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "steps": {
             "items": {
               "type": "string"
@@ -39746,6 +40366,10 @@
             "type": "array"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "submission_effects": {
@@ -39947,6 +40571,10 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -40068,6 +40696,10 @@
                   "type": "string"
                 },
                 "created_by": {
+                  "type": "string"
+                },
+                "created_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "failed": {
@@ -40955,6 +41587,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "resource_id": {
             "type": "string"
           },
@@ -41016,6 +41652,10 @@
                   "type": "string"
                 },
                 "requested_by": {
+                  "type": "string"
+                },
+                "requested_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "resource_id": {
@@ -41479,6 +42119,10 @@
             "description": "the first reader: the principal that read the Secret, or the client that used the token, with its address",
             "type": "string"
           },
+          "trigger_subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "triggered_at": {
             "format": "date-time",
             "type": "string"
@@ -41628,6 +42272,10 @@
           },
           "trigger_subject": {
             "description": "the first reader: the principal that read the Secret, or the client that used the token, with its address",
+            "type": "string"
+          },
+          "trigger_subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "triggered_at": {
@@ -42824,6 +43472,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "queued",
@@ -42940,6 +43592,10 @@
                 "requested_by": {
                   "type": "string"
                 },
+                "requested_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "status": {
                   "enum": [
                     "queued",
@@ -43030,6 +43686,10 @@
             "type": "string"
           },
           "requested_by": {
+            "type": "string"
+          },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -43147,6 +43807,10 @@
                   "type": "string"
                 },
                 "requested_by": {
+                  "type": "string"
+                },
+                "requested_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -44327,6 +44991,10 @@
           "principal": {
             "type": "string"
           },
+          "principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "replaced": {
             "description": "The earlier session the request named in replaces was ended.",
             "type": "boolean"
@@ -44374,11 +45042,19 @@
           "principal": {
             "type": "string"
           },
+          "principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "revoked_at": {
             "format": "date-time",
             "type": "string"
           },
           "revoked_by": {
+            "type": "string"
+          },
+          "revoked_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "scopes": {
@@ -44504,6 +45180,10 @@
             "type": "integer"
           },
           "approver": {
+            "type": "string"
+          },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "resource": {
@@ -45162,6 +45842,10 @@
           "provisioned_by": {
             "type": "string"
           },
+          "provisioned_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "region": {
             "type": "string"
           },
@@ -45255,6 +45939,10 @@
             "type": "string"
           },
           "offboarded_by": {
+            "type": "string"
+          },
+          "offboarded_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "roles": {
@@ -45453,6 +46141,10 @@
             "type": "string"
           },
           "requester": {
+            "type": "string"
+          },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -48229,7 +48921,15 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "reviewer_subject": {
+            "type": "string"
+          },
+          "reviewer_subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "revoked_count": {
@@ -48460,6 +49160,10 @@
             "type": "string"
           },
           "decision_by": {
+            "type": "string"
+          },
+          "decision_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "decision_evidence_refs": {
@@ -48986,6 +49690,10 @@
             "type": "string"
           },
           "assigned_by": {
+            "type": "string"
+          },
+          "assigned_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "items": {
@@ -50279,6 +50987,10 @@
           "principal": {
             "type": "string"
           },
+          "principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "provider": {
             "enum": [
               "okta",
@@ -50428,6 +51140,10 @@
             "type": "array"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -51522,6 +52238,10 @@
           "ownership_verified_by": {
             "type": "string"
           },
+          "ownership_verified_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "service": {
             "type": "string"
           },
@@ -52069,6 +52789,10 @@
           "assigned_by": {
             "type": "string"
           },
+          "assigned_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "mail": {
             "enum": [
               "mail",
@@ -52306,6 +53030,10 @@
                 "assigned_by": {
                   "type": "string"
                 },
+                "assigned_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "other": {
                   "description": "The deputy of an owner, or the owner of a deputy.",
                   "type": "string"
@@ -52409,6 +53137,10 @@
           "assigned_by": {
             "maxLength": 512,
             "minLength": 1,
+            "type": "string"
+          },
+          "assigned_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "owner_id": {
@@ -52693,6 +53425,10 @@
           "granted_by": {
             "type": "string"
           },
+          "granted_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -52712,6 +53448,10 @@
             "type": "string"
           },
           "revoked_by": {
+            "type": "string"
+          },
+          "revoked_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -52861,6 +53601,10 @@
             "type": "string"
           },
           "saved_by": {
+            "type": "string"
+          },
+          "saved_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "web_sign_in": {
@@ -53069,6 +53813,10 @@
           "actioned_by": {
             "type": "string"
           },
+          "actioned_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "approval_request_id": {
             "format": "uuid",
             "type": "string"
@@ -53181,6 +53929,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "target_id": {
             "type": "string"
           },
@@ -53266,6 +54018,10 @@
             "type": "string"
           },
           "saved_by": {
+            "type": "string"
+          },
+          "saved_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "single_operator": {
@@ -53459,6 +54215,10 @@
           "ended_by": {
             "type": "string"
           },
+          "ended_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
             "type": "string"
@@ -53474,6 +54234,10 @@
             "type": "string"
           },
           "requested_by": {
+            "type": "string"
+          },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "revealed_at": {
@@ -55347,6 +56111,10 @@
             "description": "the principal who ran it, or scheduler",
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "started_at": {
             "format": "date-time",
             "type": "string"
@@ -55446,6 +56214,10 @@
                 "description": "the principal who ran it, or scheduler",
                 "type": "string"
               },
+              "requested_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
               "started_at": {
                 "format": "date-time",
                 "type": "string"
@@ -55483,6 +56255,10 @@
             "type": "string"
           },
           "saved_by": {
+            "type": "string"
+          },
+          "saved_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -55575,6 +56351,13 @@
             },
             "type": "array"
           },
+          "notified_approvers_people": {
+            "description": "Names and addresses in the order of notified_approvers; empty where unknown. Present when known and the caller may read people.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "opened_at": {
             "format": "date-time",
             "type": "string"
@@ -55583,6 +56366,10 @@
             "type": "string"
           },
           "responder": {
+            "type": "string"
+          },
+          "responder_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "review": {
@@ -55602,6 +56389,10 @@
                 "type": "string"
               },
               "reviewer": {
+                "type": "string"
+              },
+              "reviewer_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               },
               "sole_operator": {
@@ -55779,6 +56570,10 @@
             "type": "string"
           },
           "saved_by": {
+            "type": "string"
+          },
+          "saved_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "targets": {
@@ -56160,6 +56955,10 @@
           },
           "saved_by": {
             "type": "string"
+          },
+          "saved_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           }
         },
         "required": [
@@ -56254,6 +57053,10 @@
             "type": "string"
           },
           "imported_by": {
+            "type": "string"
+          },
+          "imported_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "key": {
@@ -56738,6 +57541,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "target_id": {
             "type": "string"
           },
@@ -56870,6 +57677,10 @@
           "principal": {
             "type": "string"
           },
+          "principal_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "serial": {
             "type": "integer"
           },
@@ -56899,6 +57710,10 @@
             "$ref": "#/components/schemas/PAMServiceDependentScanHead"
           },
           "saved_by": {
+            "type": "string"
+          },
+          "saved_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "updated_at": {
@@ -57028,6 +57843,10 @@
       "PAMServiceDependentReview": {
         "properties": {
           "actor": {
+            "type": "string"
+          },
+          "actor_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "entry_count": {
@@ -57331,6 +58150,10 @@
       "PAMServiceDependentRotation": {
         "properties": {
           "actor": {
+            "type": "string"
+          },
+          "actor_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "command_id": {
@@ -57647,6 +58470,10 @@
             "type": "string"
           },
           "queued_by": {
+            "type": "string"
+          },
+          "queued_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "queued_event_id": {
@@ -57983,6 +58810,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "revocation_failed_at": {
             "format": "date-time",
             "type": "string"
@@ -58000,6 +58831,10 @@
           "revocation_requested_by": {
             "type": "string"
           },
+          "revocation_requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "role": {
             "type": "string"
           },
@@ -58014,6 +58849,10 @@
             "type": "string"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "target_id": {
@@ -58372,6 +59211,10 @@
           "disabled_by": {
             "type": "string"
           },
+          "disabled_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "disabled_reason": {
             "type": "string"
           },
@@ -58479,6 +59322,10 @@
             "type": "string"
           },
           "registered_by": {
+            "type": "string"
+          },
+          "registered_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "revision": {
@@ -59112,6 +59959,10 @@
             "type": "string"
           },
           "queued_by": {
+            "type": "string"
+          },
+          "queued_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "queued_event_id": {
@@ -59898,6 +60749,10 @@
           "requested_by": {
             "type": "string"
           },
+          "requested_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "require_observed_traffic": {
             "type": "boolean"
           },
@@ -60348,7 +61203,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The requester's name and address as their sign-in brought them, when known.",
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -60856,6 +61711,10 @@
           "actor": {
             "type": "string"
           },
+          "actor_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "permission": {
             "type": "string"
           },
@@ -60863,6 +61722,10 @@
             "type": "string"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -60934,6 +61797,10 @@
                 "actor": {
                   "type": "string"
                 },
+                "actor_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "at": {
                   "format": "date-time",
                   "type": "string"
@@ -60954,6 +61821,10 @@
                   "type": "string"
                 },
                 "subject": {
+                  "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "was_allowed": {
@@ -61045,6 +61916,10 @@
           "activated_by": {
             "type": "string"
           },
+          "activated_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "active": {
             "type": "boolean"
           },
@@ -61059,6 +61934,10 @@
             "type": "string"
           },
           "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "description": {
@@ -62114,6 +62993,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "subject_ref": {
             "type": "string"
           },
@@ -62183,6 +63066,10 @@
             "type": "boolean"
           },
           "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "ended": {
@@ -62299,6 +63186,10 @@
           "approver": {
             "type": "string"
           },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "at": {
             "format": "date-time",
             "type": "string"
@@ -62399,6 +63290,10 @@
             "type": "string"
           },
           "requester": {
+            "type": "string"
+          },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -62638,6 +63533,10 @@
           },
           "subject": {
             "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           }
         },
         "required": [
@@ -62683,6 +63582,10 @@
                 },
                 "subject": {
                   "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -62721,6 +63624,10 @@
             "type": "string"
           },
           "set_by": {
+            "type": "string"
+          },
+          "set_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -62820,6 +63727,10 @@
                 "by": {
                   "type": "string"
                 },
+                "by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "expires_at": {
                   "format": "date-time",
                   "type": "string"
@@ -62834,6 +63745,10 @@
                   "type": "array"
                 },
                 "subject": {
+                  "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -62890,6 +63805,10 @@
             "type": "string"
           },
           "set_by": {
+            "type": "string"
+          },
+          "set_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "work": {
@@ -62988,6 +63907,10 @@
           "ended_by": {
             "type": "string"
           },
+          "ended_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
             "type": "string"
@@ -63028,6 +63951,14 @@
             "type": "string"
           },
           "operator_id": {
+            "type": "string"
+          },
+          "operator_id_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "operator_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "reason": {
@@ -63253,6 +64184,10 @@
           "started_by": {
             "type": "string"
           },
+          "started_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "running",
@@ -63416,6 +64351,10 @@
                 "started_by": {
                   "type": "string"
                 },
+                "started_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "status": {
                   "enum": [
                     "running",
@@ -63508,6 +64447,10 @@
             "type": "string"
           },
           "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "data_set": {
@@ -63656,6 +64599,10 @@
                   "type": "string"
                 },
                 "created_by": {
+                  "type": "string"
+                },
+                "created_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "data_set": {
@@ -64251,6 +65198,10 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "evidence_refs": {
             "items": {
               "type": "string"
@@ -64667,6 +65618,10 @@
             "type": "string"
           },
           "acknowledged_by": {
+            "type": "string"
+          },
+          "acknowledged_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "cut_at": {
@@ -65327,6 +66282,10 @@
                 "type": "string"
               },
               "subject": {
+                "type": "string"
+              },
+              "subject_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               }
             },
@@ -66320,6 +67279,10 @@
             "description": "Authenticated issuer subject recorded for this certificate, not an independently approved identity.",
             "type": "string"
           },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "attestation": {
             "$ref": "#/components/schemas/Attestation"
           },
@@ -66371,6 +67334,10 @@
         "properties": {
           "approver": {
             "description": "Authenticated issuer subject that this request will record; this is not a separate two-person approval.",
+            "type": "string"
+          },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "attestation_verification": {
@@ -67381,6 +68348,10 @@
           "reset_by": {
             "type": "string"
           },
+          "reset_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "reset_not_after": {
             "description": "hosts accept the reset until this time",
             "format": "date-time",
@@ -67595,6 +68566,10 @@
             "type": "string"
           },
           "reset_by": {
+            "type": "string"
+          },
+          "reset_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "reset_not_after": {
@@ -68118,6 +69093,10 @@
           "requester": {
             "type": "string"
           },
+          "requester_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "state": {
             "description": "attention_required whenever a host failed or refused, even with other hosts still queued past the window; execution_window_expired only when hosts are queued past it and none failed. window_expired reports the expiry on its own.",
             "enum": [
@@ -68392,6 +69371,10 @@
       "SSOPersonSessionsEnded": {
         "properties": {
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -68974,6 +69957,10 @@
           "subject": {
             "type": "string"
           },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "surfaces": {
             "items": {
               "properties": {
@@ -69247,6 +70234,10 @@
           "approver": {
             "type": "string"
           },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -69458,6 +70449,10 @@
                   "description": "the subject that wrote the version; absent for a version from before it was kept",
                   "type": "string"
                 },
+                "written_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "written_via": {
                   "description": "by what the version was written; absent for a version from before it was kept",
                   "enum": [
@@ -69615,6 +70610,10 @@
                 },
                 "subject": {
                   "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -69635,11 +70634,19 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "cut_over_at": {
             "format": "date-time",
             "type": "string"
           },
           "cut_over_by": {
+            "type": "string"
+          },
+          "cut_over_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "digest": {
@@ -69914,6 +70921,10 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "environments": {
             "items": {
               "properties": {
@@ -70001,6 +71012,10 @@
                 "granted_by": {
                   "type": "string"
                 },
+                "granted_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "granted_via": {
                   "description": "present when a tenant administrator made the grant for a project that had no administrator",
                   "enum": [
@@ -70021,6 +71036,10 @@
                   "type": "string"
                 },
                 "subject": {
+                  "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -71634,6 +72653,10 @@
           "defined_by": {
             "type": "string"
           },
+          "defined_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "delete_scope": {
             "type": "string"
           },
@@ -72121,6 +73144,10 @@
             "type": "integer"
           },
           "retire_approved_by": {
+            "type": "string"
+          },
+          "retire_approved_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "retire_not_before": {
@@ -72828,6 +73855,10 @@
             "type": "string"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "target_id": {
@@ -73570,6 +74601,10 @@
           "set_by": {
             "type": "string"
           },
+          "set_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "sole_operator_standing": {
             "description": "True when the caller currently has sole-operator standing for every kind of request they can decide (see kinds for each one). Each approval still checks its required permission and tenant membership at decision time.",
             "type": "boolean"
@@ -73630,6 +74665,10 @@
             "type": "string"
           },
           "installed_by": {
+            "type": "string"
+          },
+          "installed_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "team_id": {
@@ -73731,6 +74770,10 @@
                   "type": "string"
                 },
                 "subject": {
+                  "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -73861,6 +74904,10 @@
           },
           "subject": {
             "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           }
         },
         "required": [
@@ -73911,6 +74958,10 @@
             "type": "string"
           },
           "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "format": {
@@ -73972,6 +75023,10 @@
                 "type": "string"
               },
               "requested_by": {
+                "type": "string"
+              },
+              "requested_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                 "type": "string"
               },
               "round": {
@@ -74050,6 +75105,10 @@
                 "created_by": {
                   "type": "string"
                 },
+                "created_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "format": {
                   "type": "string"
                 },
@@ -74109,6 +75168,10 @@
                       "type": "string"
                     },
                     "requested_by": {
+                      "type": "string"
+                    },
+                    "requested_by_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "round": {
@@ -74642,6 +75705,10 @@
           "created_by": {
             "type": "string"
           },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -74671,6 +75738,10 @@
             "type": "string"
           },
           "rolled_back_by": {
+            "type": "string"
+          },
+          "rolled_back_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "rows": {
@@ -74765,6 +75836,10 @@
                 "created_by": {
                   "type": "string"
                 },
+                "created_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -74794,6 +75869,10 @@
                   "type": "string"
                 },
                 "rolled_back_by": {
+                  "type": "string"
+                },
+                "rolled_back_by_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "rows": {
@@ -75627,6 +76706,10 @@
             "type": "integer"
           },
           "last_transition_actor": {
+            "type": "string"
+          },
+          "last_transition_actor_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "last_transition_at": {
@@ -77223,6 +78306,13 @@
             },
             "type": "array"
           },
+          "approvers_people": {
+            "description": "Names and addresses in the order of approvers; empty where unknown. Present when known and the caller may read people.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "destination": {
             "type": "string"
           },
@@ -77245,6 +78335,10 @@
             "type": "string"
           },
           "released_by": {
+            "type": "string"
+          },
+          "released_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "released_markers": {
@@ -78851,6 +79945,10 @@
             "type": "array"
           },
           "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           }
         },

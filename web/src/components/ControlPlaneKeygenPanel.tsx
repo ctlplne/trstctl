@@ -9,6 +9,7 @@ import { formatDateTime } from "@/i18n/format";
 import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { who } from "@/lib/people";
 
 // Owner decision 2026-10-24: the tenant's switch over control-plane key
 // generation. New tenants start with it off; a change names its reason, and
@@ -55,7 +56,7 @@ export function ControlPlaneKeygenPanel() {
       {state ? <p className="text-sm font-medium">{translateNow(state)}</p> : null}
       {p?.decided && p.set_at ? (
         <p className="text-caption text-muted-foreground">
-          {translateNow("keygen.decidedBy", { who: p.set_by || "?", at: formatDateTime(p.set_at), reason: p.reason || "" })}
+          {translateNow("keygen.decidedBy", { who: who(p.set_by, p.set_by_person) || "?", at: formatDateTime(p.set_at), reason: p.reason || "" })}
         </p>
       ) : null}
       {p?.source === "upgrade" && p.evidence ? (

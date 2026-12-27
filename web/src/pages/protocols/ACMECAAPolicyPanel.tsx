@@ -14,6 +14,7 @@ import { ApiError } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 type PolicyRead = { kind: "ready"; policy: Awaited<ReturnType<typeof getACMECAAPolicy>> } | { kind: "permission-denied" } | { kind: "unavailable" };
 
@@ -107,7 +108,7 @@ export function ACMECAAPolicyPanel() {
                 />
                 {policy.set_by && policy.set_at ? (
                   <p className="text-caption text-muted-foreground">
-                    {t("protocols.caaPolicy.setBy", { who: policy.set_by, at: formatDateTime(policy.set_at) })}
+                    {t("protocols.caaPolicy.setBy", { who: who(policy.set_by, policy.set_by_person), at: formatDateTime(policy.set_at) })}
                   </p>
                 ) : null}
               </div>

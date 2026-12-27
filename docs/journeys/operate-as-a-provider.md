@@ -882,6 +882,11 @@ delegation or Slack app, and no change to how privileged access is approved and 
 token made on the provider's host is refused the same things once the customer's own people
 hold the workspace. Ask one of the customer's administrators to do them.
 
+A work session also cannot set up anything that would go on sending after it ends: an audit
+stream, an observer, a notification channel or a scheduled report delivery, each with its key.
+Certificates that the session issues are part of the allowed work. They stay valid until they
+expire or somebody revokes them.
+
 The customer ends a session at once on the same page. That also ends the operator's own
 privileged sessions, SSH certificates and project memberships in the workspace. The page keeps
 ended sessions with everything that was changed in them; so does

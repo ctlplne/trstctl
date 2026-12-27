@@ -12,6 +12,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { api, type AccessActivityFilter, type AccessAuthority, type AccessBundle, type AccessRun, type AccessRunIssued } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
 import { BundleStandingApprovals } from "./agentaccess/BundleStandingApprovals";
+import { who } from "@/lib/people";
 
 // A251: agent access bundles. A bundle is a reusable set of permissions for
 // custom agents, CI jobs and private MCP servers; a grant gives it to a user or
@@ -525,7 +526,7 @@ export function AgentAccess() {
                 <p key={r.id}>
                   {t("agentAccess.authority.run", {
                     id: r.id,
-                    chain: r.chain.map((link) => (link.actor ? `${link.step} (${link.actor})` : link.step)).join(" → "),
+                    chain: r.chain.map((link) => (link.actor ? `${link.step} (${who(link.actor, link.actor_person)})` : link.step)).join(" → "),
                   })}
                 </p>
               ))}

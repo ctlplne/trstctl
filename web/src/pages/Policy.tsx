@@ -48,6 +48,7 @@ import {
   type PolicyVersionRequest,
   type NHIReviewItemRequest,
 } from "@/lib/api";
+import { who } from "@/lib/people";
 
 type ComplianceFramework = ComplianceEvidencePack["framework"];
 type ComplianceReportType = ComplianceReportScheduleRequest["report_type"];
@@ -1672,8 +1673,9 @@ function NHIReviewCampaignPanel({
             {campaign.name}
           </h3>
           <p className="mt-1 text-muted-foreground">
-            {campaign.status} {translateNow("source.requested.by.42aea0b1dd")} {campaign.requested_by} {translateNow("source.reviewer.63c2827d64")}{" "}
-            {isUnassigned ? t("policy.nhiReview.anyDistinctReviewer") : campaign.reviewer_subject}
+            {campaign.status} {translateNow("source.requested.by.42aea0b1dd")} {who(campaign.requested_by, campaign.requested_by_person)}{" "}
+            {translateNow("source.reviewer.63c2827d64")}{" "}
+            {isUnassigned ? t("policy.nhiReview.anyDistinctReviewer") : who(campaign.reviewer_subject, campaign.reviewer_subject_person)}
           </p>
         </div>
         <span className="rounded-md border border-border px-3 py-2 font-mono text-xs">{campaign.id}</span>
@@ -1693,7 +1695,7 @@ function NHIReviewCampaignPanel({
             ? t("policy.nhiReview.accessWriteRequired")
             : isUnassigned
               ? t("policy.nhiReview.signInAsDistinctReviewer")
-              : t("policy.nhiReview.signInAsReviewer", { subject: campaign.reviewer_subject })}
+              : t("policy.nhiReview.signInAsReviewer", { subject: who(campaign.reviewer_subject, campaign.reviewer_subject_person) })}
         </p>
       )}
 
@@ -1775,7 +1777,7 @@ function NHIReviewCampaignPanel({
                       ) : (
                         <div>
                           <p>{item.decision_reason || translateNow("source.recorded.c7175fa7a0")}</p>
-                          {item.decision_by && <p className="mt-1 text-xs text-muted-foreground">{item.decision_by}</p>}
+                          {item.decision_by && <p className="mt-1 text-xs text-muted-foreground">{who(item.decision_by, item.decision_by_person)}</p>}
                           {(item.decision_evidence_refs?.length ?? 0) > 0 && (
                             <p className="mt-1 break-all text-xs text-muted-foreground">{item.decision_evidence_refs?.join(", ")}</p>
                           )}
@@ -1837,7 +1839,8 @@ function AccessChangeRequestPanel({
             {request.display_name}
           </h3>
           <p className="mt-1 text-muted-foreground">
-            {request.requested_action} · {request.status} {translateNow("source.requested.by.42aea0b1dd")} {request.requester_subject}
+            {request.requested_action} · {request.status} {translateNow("source.requested.by.42aea0b1dd")}{" "}
+            {who(request.requester_subject, request.requester_subject_person)}
           </p>
         </div>
         <span className="rounded-md border border-border px-3 py-2 font-mono text-xs">{request.id}</span>
@@ -1921,7 +1924,7 @@ function AccessChangeRequestPanel({
             <tbody>
               {decisions.map((decision) => (
                 <tr key={`${decision.request_id}:${decision.approver_subject}`} className="align-top">
-                  <td className="break-all">{decision.approver_subject}</td>
+                  <td className="break-all">{who(decision.approver_subject, decision.approver_subject_person)}</td>
                   <td>{decision.decision}</td>
                   <td>{decision.reason || t("policy.accessChange.recorded")}</td>
                   <td>{decision.decision_evidence_refs.join(", ") || t("policy.accessChange.noEvidenceRef")}</td>

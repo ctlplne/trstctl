@@ -15,6 +15,7 @@ import { readOutcome } from "@/lib/readOutcome";
 import type { StatusTone } from "@/lib/statusVocab";
 import { useLoad } from "@/lib/useLoad";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 export const keyVaultSource = "cloud-azure-keyvault";
 
@@ -131,7 +132,7 @@ export function KeyVaultDisablePanel({ certificateId, location }: { certificateI
           <tbody>
             {items.map((item) => (
               <tr key={item.id}>
-                <td>{t("keyVaultDisable.askedBy", { name: item.requested_by, time: formatDateTime(item.requested_at) })}</td>
+                <td>{t("keyVaultDisable.askedBy", { name: who(item.requested_by, item.requested_by_person), time: formatDateTime(item.requested_at) })}</td>
                 <td>{item.reason}</td>
                 <td>
                   <StatusBadge value={item.status} label={t(statusName[item.status])} tone={statusTone[item.status]} />

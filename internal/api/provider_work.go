@@ -294,14 +294,38 @@ var providerWorkRefusedPermissions = []authz.Permission{
 const providerWorkRefusal = "a provider's work session cannot approve requests, change who gets in, " +
 	"make credentials or change what the provider may do; ask one of the customer's administrators"
 
-// providerWorkRoute applies the two rules of a work session to a mutation: what stays with the
-// customer is refused, and everything else that the session changes is recorded.
-func (a *API) providerWorkRoute(rt route, next http.HandlerFunc) http.HandlerFunc {
+// providerWorkOutlives names, by operation, what would go on working after the work session
+// ended: a delivery, signed or opened with a key, to an address that the caller chooses.
+var providerWorkOutlives = map[string]string{ // #nosec G101 -- names of operations and plain words, no credential (CWE-798)
+	"putAuditFeed":                   "an audit stream and its key",
+	"registerObserver":               "an observer that receives events, signed with a key",
+	"updateObserver":                 "an observer that receives events, signed with a key",
+	"createNotificationChannel":      "a notification channel and its secret",
+	"updateNotificationChannel":      "a notification channel and its secret",
+	"createComplianceReportSchedule": "a scheduled report delivery and its key",
+}
+
+// providerWorkRefusalFor is what a work session is told when it calls this operation, or ""
+// when it may.
+func providerWorkRefusalFor(rt route) string {
+	if what, ok := providerWorkOutlives[rt.opID]; ok {
+		return "a provider's work session cannot set up " + what + ", because it would go on working after the session ends; " +
+			"ask one of the customer's administrators"
+	}
 	_, listed := hostTokenRouteRefusals[rt.opID]
 	_, guarded := hostTokenGuarded[rt.opID]
 	// An enrollment token of a work session ends with the session, one of the host does not.
 	listed = listed && rt.opID != "createEnrollmentToken"
-	refused := rt.approval || listed || guarded || slices.Contains(providerWorkRefusedPermissions, rt.perm)
+	if rt.approval || listed || guarded || slices.Contains(providerWorkRefusedPermissions, rt.perm) {
+		return providerWorkRefusal
+	}
+	return ""
+}
+
+// providerWorkRoute applies the two rules of a work session to a mutation: what stays with the
+// customer is refused, and everything else that the session changes is recorded.
+func (a *API) providerWorkRoute(rt route, next http.HandlerFunc) http.HandlerFunc {
+	refusal := providerWorkRefusalFor(rt)
 	preview := strings.Contains(strings.ToLower(rt.opID), "preview")
 	return func(w http.ResponseWriter, r *http.Request) {
 		principal, err := requestAuthzPrincipal(r.Context())
@@ -309,8 +333,8 @@ func (a *API) providerWorkRoute(rt route, next http.HandlerFunc) http.HandlerFun
 			next(w, r)
 			return
 		}
-		if refused {
-			a.writeError(w, errStatus(http.StatusForbidden, providerWorkRefusal))
+		if refusal != "" {
+			a.writeError(w, errStatus(http.StatusForbidden, refusal))
 			return
 		}
 		a.listProviderWorkChange(w, r, principal, rt.summary, preview, next)

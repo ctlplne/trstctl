@@ -5,6 +5,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type ApplicationEstate } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useQueryClient } from "@/lib/query";
+import { who } from "@/lib/people";
 
 type OpenReview = (application: string, reviewID?: string) => void;
 
@@ -121,7 +122,7 @@ export function CatalogReview({ data, file, open, disabled }: { data: Applicatio
         <>
           <p>
             {t("posture.reviews.receipt", {
-              reviewer: review.reviewer,
+              reviewer: who(review.reviewer, review.reviewer_person),
               time: formatDateTime(review.reviewed_at),
             })}
           </p>

@@ -7,6 +7,7 @@ import { hasPermission } from "@/lib/access";
 import type { ProviderPermissions } from "@/lib/api-types.gen";
 import { useApiQuery } from "@/lib/query";
 import { readProviderSettings } from "@/lib/tenantProviderPermissions";
+import { who } from "@/lib/people";
 
 type HostAction = NonNullable<ProviderPermissions["host_actions"]>[number];
 
@@ -37,7 +38,8 @@ function Lines() {
       <ul className="grid gap-1">
         {actions.map((action, index) => (
           <li key={index} className="wrap-anywhere">
-            {formatDateTime(action.at)} · {t(sentences[action.action] ?? "providerHost.other", { by: action.by, subject: action.subject })}
+            {formatDateTime(action.at)} ·{" "}
+            {t(sentences[action.action] ?? "providerHost.other", { by: who(action.by, action.by_person), subject: who(action.subject, action.subject_person) })}
             {action.reason ? <> {t("providerHost.reason", { reason: action.reason })}</> : null}
             {action.scopes?.length ? <> {t("providerHost.rights", { rights: action.scopes.join(", ") })}</> : null}
             {action.expires_at ? <> {t("providerHost.ends", { at: formatDateTime(action.expires_at) })}</> : null}

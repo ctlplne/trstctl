@@ -11,6 +11,7 @@ import { Dialog } from "@/components/Dialog";
 import { CredentialChip } from "@/components/CredentialChip";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 import { ReauthenticationNotice } from "@/components/ReauthenticationNotice";
+import { who } from "@/lib/people";
 
 // A261: check-outs of vaulted accounts. A check-out is reviewed by others
 // before its requester reveals the account's credential, once; checking it
@@ -105,7 +106,7 @@ export function PAMCheckoutPanel({ subject, canRequest, canCheckInAny }: { subje
       return t("admin.access.checkout.checkedInNotice", { target: ended.target_id });
     });
   function state(checkout: PAMCheckout): string {
-    if (checkout.status === "checked_in") return t("admin.access.checkout.stateCheckedIn", { actor: checkout.ended_by ?? "" });
+    if (checkout.status === "checked_in") return t("admin.access.checkout.stateCheckedIn", { actor: who(checkout.ended_by, checkout.ended_by_person) ?? "" });
     if (checkout.status === "expired") return t("admin.access.checkout.stateExpired");
     if (new Date(checkout.expires_at).getTime() <= now) return t("admin.access.checkout.statePastDeadline");
     return t("admin.access.checkout.stateRevealed", { deadline: formatDateTime(checkout.expires_at, policy) });
@@ -207,7 +208,7 @@ export function PAMCheckoutPanel({ subject, canRequest, canCheckInAny }: { subje
                   <td>
                     {checkout.target_id} <span className="text-muted-foreground">({checkout.account_secret})</span>
                   </td>
-                  <td>{checkout.requested_by}</td>
+                  <td>{who(checkout.requested_by, checkout.requested_by_person)}</td>
                   <td>{state(checkout)}</td>
                   <td>
                     {checkout.status === "revealed" && (canCheckInAny || checkout.requested_by === subject) ? (

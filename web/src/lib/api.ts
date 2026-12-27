@@ -1013,6 +1013,7 @@ export interface MisusePolicyThresholds {
 export interface MisusePolicy extends MisusePolicyThresholds {
   custom: boolean;
   set_by?: string;
+  set_by_person?: string;
   updated_at?: string;
 }
 

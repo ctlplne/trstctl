@@ -9,6 +9,7 @@ import type { Me } from "@/lib/api";
 import type { ProviderPermissions, ProviderWorkChangeList, ProviderWorkSession } from "@/lib/api-types.gen";
 import { mutate, req } from "@/lib/apiTransport";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { who } from "@/lib/people";
 
 const capabilities = [
   "read_secrets",
@@ -113,7 +114,12 @@ export function ProviderWorkSettings({
     .slice(0, endedShown);
   const row = (work: ProviderWorkSession) => (
     <span className="min-w-0 wrap-anywhere">
-      {t("providerWork.row", { operator: work.operator, role: work.role, until: formatDateTime(work.ended_at ?? work.expires_at), reason: work.reason })}
+      {t("providerWork.row", {
+        operator: who(work.operator, work.operator_person),
+        role: work.role,
+        until: formatDateTime(work.ended_at ?? work.expires_at),
+        reason: work.reason,
+      })}
       <SessionChanges work={work} />
     </span>
   );

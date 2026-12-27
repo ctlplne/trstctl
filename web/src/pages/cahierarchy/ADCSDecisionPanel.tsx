@@ -20,6 +20,7 @@ import { readOutcome } from "@/lib/readOutcome";
 import type { StatusTone } from "@/lib/statusVocab";
 import { useLoad } from "@/lib/useLoad";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 type PendingRequest = ADCSPendingRequests["items"][number];
 export type DecisionTarget = { authorityID: string; authorityName: string; caConfig: string; request: PendingRequest };
@@ -74,7 +75,7 @@ export function ADCSDecisionHistory({ authorityID, reloadToken }: { authorityID:
                 <td>
                   {item.decision === "approve" ? t("adcsDecisions.approve") : t("adcsDecisions.deny")}
                   <span className="block text-2xs text-muted-foreground">
-                    {t("adcsDecisions.by", { name: item.requested_by, time: formatDateTime(item.queued_at) })}
+                    {t("adcsDecisions.by", { name: who(item.requested_by, item.requested_by_person), time: formatDateTime(item.queued_at) })}
                   </span>
                 </td>
                 <td>{item.reason}</td>

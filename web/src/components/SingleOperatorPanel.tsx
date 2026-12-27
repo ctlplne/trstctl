@@ -10,6 +10,7 @@ import { useCan } from "@/components/rbac";
 import { singleOperatorQueryKey } from "@/components/SingleOperatorApproval";
 import { SingleOperatorTurnOn } from "@/components/SingleOperatorTurnOn";
 import { Button } from "@/components/ui/button";
+import { who } from "@/lib/people";
 
 function kindStatus(kind: NonNullable<SingleOperator["kinds"]>[number]): string {
   if (kind.may_approve_alone) return translateNow("singleOperator.kinds.alone");
@@ -64,7 +65,7 @@ export function SingleOperatorPanel() {
       {s ? (
         <p className="text-caption text-muted-foreground">
           {s.configured && s.set_at
-            ? translateNow("singleOperator.setBy", { who: s.set_by || "?", at: formatDateTime(s.set_at) })
+            ? translateNow("singleOperator.setBy", { who: who(s.set_by, s.set_by_person) || "?", at: formatDateTime(s.set_at) })
             : translateNow("singleOperator.neverSet")}
         </p>
       ) : null}

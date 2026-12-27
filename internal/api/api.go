@@ -975,6 +975,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	}
 	mux := http.NewServeMux()
 	a.guardedPatterns = make(map[string]bool)
+	a.spec = buildSpec(a.routes(), a.licensedSchemas)
 	for _, r := range a.routes() {
 		if !a.routeEnabled(r) {
 			// Deliberately hidden until its service is attached: a caller
@@ -1006,6 +1007,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			return p.tenantRequired && p.Permission == authz.CertsIssue
 		}) {
 			handler = a.guardTenantIssuance(handler)
+		}
+		if answersNamePeople(r.resSchema, a.spec.Components.Schemas) {
+			handler = a.namePeople(r.resSchema, handler)
 		}
 		holdsKeyDomain := a.tenantCrypto != nil && r.perm != "" && !tenantCryptoExemptOperation(r.opID)
 		if holdsKeyDomain {
@@ -1122,7 +1126,6 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 
 	mux.HandleFunc("/", a.notFound)
 	a.mux = mux
-	a.spec = buildSpec(a.routes(), a.licensedSchemas)
 	return a
 }
 

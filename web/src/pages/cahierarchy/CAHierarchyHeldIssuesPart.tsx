@@ -7,6 +7,7 @@ import { api, ApiError, type ADCSPendingRequests, type ExternalCA, type External
 import { apiProblemMessage } from "@/lib/apiProblem";
 import type { ADCSDecisionApproval } from "@/lib/api-types.gen";
 import { ADCSDecisionDialog, ADCSDecisionHistory, type DecisionTarget } from "./ADCSDecisionPanel";
+import { who } from "@/lib/people";
 
 type HeldNotice = { tone: "status" | "alert"; text: string };
 
@@ -191,7 +192,7 @@ export function ExternalCAHeldIssuesPanel({ externalCAs }: { externalCAs: Extern
                           <td className="font-mono">{request.request_id}</td>
                           <td>{request.template || "-"}</td>
                           <td>{request.common_name || "-"}</td>
-                          <td>{request.requester || "-"}</td>
+                          <td>{who(request.requester, request.requester_person) || "-"}</td>
                           <td>{request.held_issuance ? t("caHierarchy.heldIssues.heldHere") : "-"}</td>
                           <td>
                             {canDecide ? (

@@ -42,6 +42,7 @@ import { CloudChangeIntent } from "./discovery/CloudChangeIntent";
 import { getCloudMachineChange } from "@/lib/cloudMachineApi";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorKinds, type SingleOperatorKindPick } from "@/components/SingleOperatorApproval";
+import { who } from "@/lib/people";
 
 type Notice = { kind: "permission" | "error"; message: string };
 type OpenSections = { queue: boolean; history: boolean; specialized: boolean; slack: boolean };
@@ -498,7 +499,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
       {
         id: "requester",
         header: t("approvals.design.requester"),
-        cell: (row) => row.requester,
+        cell: (row) => who(row.requester, row.requester_person),
       },
       {
         id: "reason",
@@ -662,7 +663,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
                   <div>
                     <span className="font-medium">{request.profile_name}</span>
                     <p className="text-caption text-muted-foreground">
-                      {request.requester} · {formatDateTime(request.expires_at)}
+                      {who(request.requester, request.requester_person)} · {formatDateTime(request.expires_at)}
                     </p>
                   </div>
                   <Button type="button" variant="outline" onClick={() => setSelectedProfile(request)}>
@@ -800,7 +801,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
               {t("source.value1.approval.recorded.for.value2.by.val.87cb845f84", {
                 value1: ephemeralApproval.action,
                 value2: ephemeralApproval.resource,
-                value3: ephemeralApproval.approver,
+                value3: who(ephemeralApproval.approver, ephemeralApproval.approver_person),
                 value4: ephemeralApproval.approvals,
               })}
             </p>
@@ -994,7 +995,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
             </div>
             <ProfileRequestSummary request={selectedProfile} />
             <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
-              <ReviewFact label={t("approvals.design.requester")} value={selectedProfile.requester} />
+              <ReviewFact label={t("approvals.design.requester")} value={who(selectedProfile.requester, selectedProfile.requester_person)} />
               <ReviewFact label={t("approvals.design.approvalProgress")} value={`${selectedProfile.approvals.length}/${selectedProfile.required_approvals}`} />
               <ReviewFact label={t("approvals.design.expires")} value={formatDateTime(selectedProfile.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedProfile.id} mono />
@@ -1095,7 +1096,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
             <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
               <ReviewFact label={t("approvals.design.policyResult")} value={t("approvals.design.policyRequired")} />
-              <ReviewFact label={t("approvals.design.requester")} value={selectedIssuance.requester} />
+              <ReviewFact label={t("approvals.design.requester")} value={who(selectedIssuance.requester, selectedIssuance.requester_person)} />
               <ReviewFact label={translateNow("source.profile.d696a35bdd")} value={selectedIssuance.profile || "—"} mono />
               <ReviewFact
                 label={translateNow("source.owner.4b1b8aa360")}
@@ -1387,7 +1388,7 @@ function actionSummary(row: ApprovalQueueRow): string {
 
 // The sign-in's name and address stand beside the identity provider's ID, when known.
 function personText(request: { requester: string; requester_person?: string }): string {
-  return request.requester_person ? `${request.requester_person} · ${request.requester}` : request.requester;
+  return who(request.requester, request.requester_person);
 }
 
 function rowKey(row: ApprovalQueueRow): string {

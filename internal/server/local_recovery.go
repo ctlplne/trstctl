@@ -73,13 +73,10 @@ func RunLocalSigninReset(ctx context.Context, cfg *config.Config, opts LocalRese
 // recordedHostReset is issueHostReset for a command: in a provider's customer that its own
 // people hold, it needs a reason and is put into their history.
 func recordedHostReset(ctx context.Context, cfg *config.Config, st *store.Store, orch *orchestrator.Orchestrator, tenantID, username string, ttl time.Duration, opts LocalResetOptions) (*LocalResetResult, error) {
-	held, err := heldProviderCustomer(ctx, st, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("local-signin reset: %w", err)
-	}
 	opts.Reason = strings.TrimSpace(opts.Reason)
-	if held && opts.Reason == "" {
-		return nil, errors.New("local-signin reset: this customer's own people hold the workspace and read what is done here. Add --reason <why>")
+	held, err := hostResetHeld(ctx, st, tenantID, opts.Reason)
+	if err != nil {
+		return nil, err
 	}
 	result, err := issueHostReset(ctx, cfg, st, orch, tenantID, username, ttl)
 	if err != nil || !held {
@@ -92,6 +89,19 @@ func recordedHostReset(ctx context.Context, cfg *config.Config, st *store.Store,
 		return nil, err
 	}
 	return result, nil
+}
+
+// hostResetHeld reports whether the reset is made in a provider's customer that its own
+// people hold, and refuses one there that says no reason.
+func hostResetHeld(ctx context.Context, st *store.Store, tenantID, reason string) (bool, error) {
+	held, err := heldProviderCustomer(ctx, st, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("local-signin reset: %w", err)
+	}
+	if held && strings.TrimSpace(reason) == "" {
+		return false, errors.New("local-signin reset: this customer's own people hold the workspace and read what is done here. Add --reason <why>")
+	}
+	return held, nil
 }
 
 // RunLocalSigninEnable restores the claimed tenant's local sign-in policy when

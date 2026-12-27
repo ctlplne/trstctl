@@ -17,6 +17,7 @@ import { closeIncidentExecution, getIncidentClosure } from "@/lib/heldActionsApi
 import type { StatusTone } from "@/lib/statusVocab";
 import { useLoad } from "@/lib/useLoad";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 const snowName: Record<NonNullable<IncidentClosure["servicenow"]>, MessageKey> = {
   queued: "incidents.closure.snow.queued",
@@ -89,7 +90,7 @@ export function IncidentClosurePanel({ executionId }: { executionId: string }) {
         <dl className="mt-2 grid gap-2">
           <div>
             <dt className="text-xs font-medium text-muted-foreground">{t("incidents.closure.closedBy")}</dt>
-            <dd>{t("incidents.closure.closedByValue", { name: closed.closed_by, time: formatDateTime(closed.closed_at) })}</dd>
+            <dd>{t("incidents.closure.closedByValue", { name: who(closed.closed_by, closed.closed_by_person), time: formatDateTime(closed.closed_at) })}</dd>
           </div>
           <div>
             <dt className="text-xs font-medium text-muted-foreground">{t("incidents.closure.resolution")}</dt>

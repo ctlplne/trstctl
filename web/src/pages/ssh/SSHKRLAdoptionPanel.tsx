@@ -19,6 +19,7 @@ import { findOwnOpenApproval } from "@/lib/openApproval";
 import { readOutcome } from "@/lib/readOutcome";
 import { useLoad } from "@/lib/useLoad";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 const MAX_LIST_BYTES = 4 * 1024 * 1024;
 
@@ -332,7 +333,12 @@ function Detail({
               </div>
             ) : null}
             {data.status === "reset" ? (
-              <p>{t("sshAdopt.alreadyReset", { by: data.reset_by ?? "", time: data.reset_not_after ? formatDateTime(data.reset_not_after) : "-" })}</p>
+              <p>
+                {t("sshAdopt.alreadyReset", {
+                  by: who(data.reset_by, data.reset_by_person) ?? "",
+                  time: data.reset_not_after ? formatDateTime(data.reset_not_after) : "-",
+                })}
+              </p>
             ) : !canReset ? (
               <p className="text-muted-foreground">{t("sshAdopt.resetNeedsPermission")}</p>
             ) : !resetKeysConfigured ? (
@@ -453,7 +459,7 @@ export function SSHKRLAdoptionPanel() {
                       />
                       {item.status === "reset" && item.reset_not_after ? (
                         <span className="block text-2xs text-muted-foreground">
-                          {t("sshAdopt.resetBy", { by: item.reset_by ?? "", time: formatDateTime(item.reset_not_after) })}
+                          {t("sshAdopt.resetBy", { by: who(item.reset_by, item.reset_by_person) ?? "", time: formatDateTime(item.reset_not_after) })}
                         </span>
                       ) : null}
                     </td>

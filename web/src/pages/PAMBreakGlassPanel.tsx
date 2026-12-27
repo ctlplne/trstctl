@@ -11,6 +11,7 @@ import { Dialog } from "@/components/Dialog";
 import { OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { CredentialChip } from "@/components/CredentialChip";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
+import { who, whoAll } from "@/lib/people";
 
 // A272: break-glass identity provider administrators. A named responder
 // releases one at once, without review: every approver is notified, the
@@ -262,10 +263,14 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
                       {t("admin.access.breakglass.grantID", { id: grant.session_id })}
                     </span>
                   </td>
-                  <td>{grant.responder}</td>
+                  <td>{who(grant.responder, grant.responder_person)}</td>
                   <td>{grant.reason}</td>
                   <td>{formatDateTime(grant.opened_at, policy)}</td>
-                  <td>{grant.notified_approvers?.length ? grant.notified_approvers.join(", ") : t("admin.access.breakglass.notifiedNone")}</td>
+                  <td>
+                    {grant.notified_approvers?.length
+                      ? whoAll(grant.notified_approvers, grant.notified_approvers_people)
+                      : t("admin.access.breakglass.notifiedNone")}
+                  </td>
                   <td>
                     {grant.review.status === "pending" ? (
                       canDecide(grant) ? (
@@ -293,7 +298,10 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
                       </>
                     ) : (
                       <>
-                        {t("admin.access.breakglass.reviewed", { outcome: grant.review.outcome ?? "", reviewer: grant.review.reviewer ?? "" })}
+                        {t("admin.access.breakglass.reviewed", {
+                          outcome: grant.review.outcome ?? "",
+                          reviewer: who(grant.review.reviewer, grant.review.reviewer_person) ?? "",
+                        })}
                         {grant.review.reviewed_at ? (
                           <time className="block text-xs" dateTime={grant.review.reviewed_at}>
                             {formatDateTime(grant.review.reviewed_at, policy, { timeStyle: "long" })}
@@ -325,7 +333,8 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
           <div className="grid gap-1 break-words">
             <strong className="break-all">{t("admin.access.breakglass.grantID", { id: reviewing.grant.session_id })}</strong>
             <p>
-              {reviewing.grant.target_type}/{reviewing.grant.target_id} · {t("admin.access.breakglass.responder")} {reviewing.grant.responder}
+              {reviewing.grant.target_type}/{reviewing.grant.target_id} · {t("admin.access.breakglass.responder")}{" "}
+              {who(reviewing.grant.responder, reviewing.grant.responder_person)}
             </p>
             <p>
               {t("admin.access.breakglass.opened")} {formatDateTime(reviewing.grant.opened_at, policy, { timeStyle: "long" })}

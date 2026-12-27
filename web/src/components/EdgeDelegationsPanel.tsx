@@ -12,6 +12,7 @@ import type { EdgeDelegationList, EdgeSegmentPolicyInput, EdgeSegmentPolicyList 
 import { hasPermission } from "@/lib/access";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { who } from "@/lib/people";
 
 const certificatePEM = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
 const keyProviders = ["tpm2", "pkcs11", "software"] as const;
@@ -501,7 +502,9 @@ export function EdgeDelegationsPanel() {
                       >
                         {d.status}
                         {d.renewed_by ? (
-                          <span className="block text-xs text-muted-foreground">{translateNow("edge.delegation.renewedBy", { id: d.renewed_by })}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {translateNow("edge.delegation.renewedBy", { id: who(d.renewed_by, d.renewed_by_person) })}
+                          </span>
                         ) : null}
                         {d.renewed_from ? (
                           <span className="block text-xs text-muted-foreground">{translateNow("edge.delegation.renewedFrom", { id: d.renewed_from })}</span>

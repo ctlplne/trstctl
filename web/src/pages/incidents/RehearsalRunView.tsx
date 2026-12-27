@@ -7,6 +7,7 @@ import type { RehearsalRun } from "@/lib/api-types.gen";
 import { claimsLive, liveClaimIsBacked, rehearsalRunLabel } from "@/lib/rehearsalsApi";
 import type { StatusTone } from "@/lib/statusVocab";
 import { modeHelp, modeName, sourceName } from "./rehearsalCopy";
+import { who } from "@/lib/people";
 
 type StepRow = {
   index: number;
@@ -147,7 +148,9 @@ export function RehearsalRunView({ run }: { run: RehearsalRun }) {
           <Eyebrow as="dt">{t("incidents.rehearsal.run.started")}</Eyebrow>
           <dd>
             <Num>{formatDateTime(run.started_at)}</Num>
-            {run.started_by ? <span className="ms-2 text-muted-foreground">{t("incidents.rehearsal.run.startedBy", { who: run.started_by })}</span> : null}
+            {run.started_by ? (
+              <span className="ms-2 text-muted-foreground">{t("incidents.rehearsal.run.startedBy", { who: who(run.started_by, run.started_by_person) })}</span>
+            ) : null}
           </dd>
         </div>
         {run.completed_at ? (

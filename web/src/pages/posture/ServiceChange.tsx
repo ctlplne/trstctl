@@ -87,7 +87,14 @@ function Ticket({ change }: { change: NonNullable<Coverage["change"]> }) {
       {exception && (
         <>
           <p className="font-medium">{t(label(exceptions, change.exception_state, "posture.change.unknownEx"))}</p>
-          <p>{t("posture.change.exception", { id: exception.id, by: exception.by, time: date(exception.at), end: date(exception.expires_at) })}</p>
+          <p>
+            {t("posture.change.exception", {
+              id: exception.id,
+              by: exception.by,
+              time: date(exception.at),
+              end: date(exception.expires_at),
+            })}
+          </p>
           <p>{exception.reason}</p>
         </>
       )}

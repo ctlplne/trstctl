@@ -9,6 +9,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api, ApiError, type SlackApp, type SlackChannelList, type SlackInstallStart, type SlackLinkCode, type SlackLinkList } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { who } from "@/lib/people";
 
 // N8: approval requests posted to one Slack channel with Approve and Deny
 // buttons. Connector operators install the app through Slack's consent screen
@@ -148,7 +149,9 @@ export function SlackApprovalsPanel() {
           {status.installed_at ? (
             <div>
               <dt className="inline font-medium">{t("approvals.slack.installed")}: </dt>
-              <dd className="inline">{t("approvals.slack.installedBy", { by: status.installed_by ?? "", at: formatDateTime(status.installed_at) })}</dd>
+              <dd className="inline">
+                {t("approvals.slack.installedBy", { by: who(status.installed_by, status.installed_by_person) ?? "", at: formatDateTime(status.installed_at) })}
+              </dd>
             </div>
           ) : null}
         </dl>

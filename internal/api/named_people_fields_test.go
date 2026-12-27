@@ -270,6 +270,7 @@ func TestEveryAnswerThatNamesAnOwnerOrAnAgentIsAccountedFor(t *testing.T) {
 
 type contractSchema struct {
 	Ref                  string                    `json:"$ref"`
+	Type                 string                    `json:"type"`
 	Properties           map[string]contractSchema `json:"properties"`
 	Items                *contractSchema           `json:"items"`
 	OneOf                []contractSchema          `json:"oneOf"`

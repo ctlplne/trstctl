@@ -25,6 +25,7 @@ import {
   type ThirdPartySecretScanPosture,
 } from "@/lib/api";
 import { StatusBadge } from "@/components/StatusBadge";
+import { who } from "@/lib/people";
 
 export { GrantSecretVerification } from "./GrantSecretVerification";
 
@@ -274,6 +275,7 @@ export type SecretApprovalQueueItem = {
   ended?: string;
   approvals?: number;
   approver?: string;
+  approver_person?: string;
   error?: string;
 };
 
@@ -792,7 +794,7 @@ export function DynamicLeaseMetadata({ lease }: { lease: DynamicLease }) {
         {lease.requested_by ? (
           <div>
             <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.requestedBy")}</dt>
-            <dd className="break-all">{lease.requested_by}</dd>
+            <dd className="break-all">{who(lease.requested_by, lease.requested_by_person)}</dd>
           </div>
         ) : null}
         <div>
@@ -1071,8 +1073,9 @@ function secretApprovalStatusLabel(item: SecretApprovalQueueItem, t: Translate):
   if (item.status === "completed") return t("secrets.approvals.statusCompleted");
   if (item.status === "closed") return t("secrets.approvals.statusClosed");
   if (item.status === "approved") {
-    if (item.approver && item.approvals != null) return t("secrets.approvals.statusApprovedWithCount", { approver: item.approver, count: item.approvals });
-    if (item.approver) return t("secrets.approvals.statusApprovedBy", { approver: item.approver });
+    if (item.approver && item.approvals != null)
+      return t("secrets.approvals.statusApprovedWithCount", { approver: who(item.approver, item.approver_person), count: item.approvals });
+    if (item.approver) return t("secrets.approvals.statusApprovedBy", { approver: who(item.approver, item.approver_person) });
     return t("secrets.approvals.statusApproved");
   }
   return item.approvals != null ? t("secrets.approvals.statusCount", { count: item.approvals }) : t("secrets.approvals.statusAwaiting");

@@ -10,6 +10,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type AccessBundle, type AccessBundleStandingApproval } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useApiQuery } from "@/lib/query";
+import { who } from "@/lib/people";
 
 type Account = { target_type: AccessBundle["access_targets"][number]["target_type"]; target_id: string; role: string };
 type Notice = { tone: "status" | "alert"; text: string };
@@ -162,7 +163,9 @@ export function BundleStandingApprovals({ bundle, onChanged }: { bundle: AccessB
                   </td>
                   <td>
                     {item.reason}
-                    <span className="block text-xs text-muted-foreground">{t("agentAccess.standing.grantedBy", { actor: item.granted_by })}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {t("agentAccess.standing.grantedBy", { actor: who(item.granted_by, item.granted_by_person) })}
+                    </span>
                   </td>
                   <td>
                     {item.status === "active" && canWrite ? (

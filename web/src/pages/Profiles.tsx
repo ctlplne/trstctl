@@ -25,6 +25,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
+import { who } from "@/lib/people";
 
 type ProfileSpec = Record<string, unknown>;
 type BuilderMode = "guided" | "json";
@@ -301,7 +302,7 @@ export function Profiles() {
         return teams.find((team) => team.id === ownerID)?.name ?? (canReadOwners ? t("profiles.defaultOwner.unavailable") : ownerID);
       },
     },
-    { id: "createdby", header: "Created by", cell: (group) => group.active.created_by ?? "-" },
+    { id: "createdby", header: "Created by", cell: (group) => who(group.active.created_by, group.active.created_by_person) ?? "-" },
   ];
 
   return (

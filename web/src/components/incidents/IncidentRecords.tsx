@@ -15,6 +15,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 import { incidentRecordsApi } from "@/lib/incidentRecordsApi";
 import { useLoad } from "@/lib/useLoad";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 type Task = IncidentRecord["remaining"][number]["task"];
 
@@ -112,7 +113,9 @@ function IncidentCard({ incident, onClosed }: { incident: IncidentRecord; onClos
       <h3 id={headingId} className="font-semibold">
         {incident.title}
       </h3>
-      <p className="text-muted-foreground">{t("incidents.records.declaredBy", { time: formatDateTime(incident.declared_at), name: incident.declared_by })}</p>
+      <p className="text-muted-foreground">
+        {t("incidents.records.declaredBy", { time: formatDateTime(incident.declared_at), name: who(incident.declared_by, incident.declared_by_person) })}
+      </p>
       {incident.covers_count > 0 ? (
         <p className="wrap-break-word">
           {t("incidents.records.covers", { count: incident.covers_count, names: incident.covers.map((item) => item.name || item.ref).join(", ") })}
@@ -136,7 +139,12 @@ function IncidentCard({ incident, onClosed }: { incident: IncidentRecord; onClos
         </div>
       ) : (
         <div className="mt-2">
-          <p>{t("incidents.records.closedBy", { time: formatDateTime(incident.closed_at ?? ""), name: incident.closed_by ?? "" })}</p>
+          <p>
+            {t("incidents.records.closedBy", {
+              time: formatDateTime(incident.closed_at ?? ""),
+              name: who(incident.closed_by, incident.closed_by_person) ?? "",
+            })}
+          </p>
           <p className="wrap-break-word">{incident.close_note}</p>
           <p className="text-muted-foreground">
             {incident.left_open.length === 0

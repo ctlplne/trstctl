@@ -50,6 +50,7 @@ import { RehearsalsPanel } from "./incidents/RehearsalsPanel";
 import { formatDateTime } from "@/i18n/format";
 import { describeStatus, humanizeStatus, type StatusTone } from "@/lib/statusVocab";
 import { useCapabilityExecution } from "@/lib/capabilities";
+import { who } from "@/lib/people";
 
 const defaultExecution: IncidentExecutionRequest = {
   identity_id: "",
@@ -1539,7 +1540,9 @@ export function Incidents() {
             <IncidentDetailRow term="Phase">{evidenceRunDetail.phase}</IncidentDetailRow>
             <IncidentDetailRow term="Created">
               {formatDateTime(evidenceRunDetail.created_at)}
-              {evidenceRunDetail.created_by ? translateNow("source.value1.d610afc356", { value1: evidenceRunDetail.created_by }) : ""}
+              {evidenceRunDetail.created_by
+                ? translateNow("source.value1.d610afc356", { value1: who(evidenceRunDetail.created_by, evidenceRunDetail.created_by_person) })
+                : ""}
             </IncidentDetailRow>
             <IncidentDetailRow term="Updated">{formatDateTime(evidenceRunDetail.updated_at)}</IncidentDetailRow>
             <IncidentDetailRow term="Reason">{evidenceRunDetail.reason || "-"}</IncidentDetailRow>

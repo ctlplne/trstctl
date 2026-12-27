@@ -5,6 +5,7 @@ import type { FleetReissuanceRun, IncidentExecution } from "@/lib/api";
 import { humanizeStatus } from "@/lib/statusVocab";
 import { IncidentClosurePanel } from "./IncidentClosurePanel";
 import { TicketsPanel } from "@/components/TicketsPanel";
+import { who } from "@/lib/people";
 
 // S-C17 (extracted per R-09 before editing the Incidents monolith): a
 // compromise execution reported a bare `phase` string like
@@ -76,7 +77,7 @@ export function IncidentExecutionProof({ execution }: { execution: IncidentExecu
   const { t, formatDateTime } = useTranslation();
   const deliveryState = execution.connector_delivery?.status ?? execution.connector_delivery_id ?? t("incidents.proof.notRecorded");
   const approvalState = execution.created_by
-    ? t("incidents.proof.approvalMissingWithActor", { actor: execution.created_by })
+    ? t("incidents.proof.approvalMissingWithActor", { actor: who(execution.created_by, execution.created_by_person) })
     : t("incidents.proof.approvalMissing");
 
   const [opened, setOpened] = useState(false);

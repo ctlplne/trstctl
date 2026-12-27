@@ -16,6 +16,7 @@ import { CodeSigningKeyIssueForm } from "@/pages/codesigning/CodeSigningKeyIssue
 import { CodeSigningKeyCSRForm } from "@/pages/codesigning/CodeSigningKeyCSR";
 import { CodeSigningRekorEntry } from "@/pages/codesigning/CodeSigningRekorEntry";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
+import { who, whoAll } from "@/lib/people";
 
 const turnOnUrl = "https://docs.trstctl.com/configuration/#code-signing";
 
@@ -314,9 +315,11 @@ function SigningOutcomes({ items, serverCut }: { items: CodeSigningIdentity[]; s
                   ) : null}
                 </td>
                 <td className="text-sm">
-                  {item.requested_by ? <div>{t("codesign.outcomes.askedBy", { name: item.requested_by })}</div> : null}
+                  {item.requested_by ? <div>{t("codesign.outcomes.askedBy", { name: who(item.requested_by, item.requested_by_person) })}</div> : null}
                   <div className="text-muted-foreground">
-                    {item.approved_by?.length ? t("codesign.outcomes.approvedBy", { names: item.approved_by.join(", ") }) : t("codesign.outcomes.noApproval")}
+                    {item.approved_by?.length
+                      ? t("codesign.outcomes.approvedBy", { names: whoAll(item.approved_by, item.approved_by_people) })
+                      : t("codesign.outcomes.noApproval")}
                   </div>
                 </td>
                 <td className="whitespace-nowrap text-sm">{formatDateTime(item.approved_at ?? item.created_at)}</td>

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -106,6 +107,14 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 		if err != nil {
 			return zero, nil, err
 		}
+		// A refusal is said here. Inside the at-most-once effect below the operator
+		// would only read that the outcome is unknown.
+		if !newTenant {
+			checked := command
+			if _, err := limitCustomerHostToken(ctx, s.store, &checked, time.Now()); err != nil {
+				return zero, nil, err
+			}
+		}
 		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
 			raw, err := mintBootstrapToken(ctx, s.store, s.orch, command, newTenant)
 			return meta, raw, err
@@ -141,6 +150,9 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 				return zero, nil, err
 			}
 			return zero, nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
+		}
+		if _, err := hostResetHeld(ctx, s.store, tenantID, req.Reason); err != nil {
+			return zero, nil, err
 		}
 		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
 			res, err := recordedHostReset(ctx, cfg, s.store, s.orch, tenantID, username, ttl,

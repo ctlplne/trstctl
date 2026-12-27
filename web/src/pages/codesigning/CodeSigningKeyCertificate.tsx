@@ -9,6 +9,7 @@ import { ErrorState } from "@/components/StatePrimitives";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type CodeSigningKeyCertificate as KeyCertificate } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
+import { who } from "@/lib/people";
 
 /** CodeSigningKeyCertificate reads the certificate chain stock signing tools
  * get for a managed code-signing key, and attaches or rotates it (P9-L1):
@@ -94,7 +95,7 @@ export function CodeSigningKeyCertificate() {
           {certificate.attached_by ? (
             <div className="md:col-span-2">
               <dt className="text-muted-foreground">{t("codesign.keyCertificate.attachedBy")}</dt>
-              <dd>{certificate.attached_by}</dd>
+              <dd>{who(certificate.attached_by, certificate.attached_by_person)}</dd>
             </div>
           ) : null}
         </dl>

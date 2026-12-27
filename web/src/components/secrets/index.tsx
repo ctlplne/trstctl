@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api, type SecretMeta } from "@/lib/api";
 import { formatDateTime } from "@/i18n/format";
 import { translateNow } from "@/i18n/I18nProvider";
+import { who } from "@/lib/people";
 
 export interface SecretFolder {
   path: string;
@@ -208,7 +209,14 @@ export function EnvDiffPanel({ secrets }: { secrets: SecretMeta[] }) {
 
 // One stored version of a secret as the history lists it. A version from before
 // the writer was kept has no written_via.
-type VersionRow = { version: number; written_at?: string; written_by?: string; written_via?: string; recovered_from_version?: number };
+type VersionRow = {
+  version: number;
+  written_at?: string;
+  written_by?: string;
+  written_by_person?: string;
+  written_via?: string;
+  recovered_from_version?: number;
+};
 
 export function VersionHistory({ name, latestVersion, onRecovered }: { name: string; latestVersion: number; onRecovered?: (meta: SecretMeta) => void }) {
   const [revealed, setRevealed] = useState<{ version: number; value: string } | null>(null);
@@ -277,7 +285,10 @@ export function VersionHistory({ name, latestVersion, onRecovered }: { name: str
                   {[
                     translateNow("secrets.versions.written", { at: formatDateTime(entry.written_at) }),
                     entry.written_via
-                      ? translateNow("secrets.versions.by", { who: entry.written_by || "—", how: viaLabel[entry.written_via] ?? entry.written_via })
+                      ? translateNow("secrets.versions.by", {
+                          who: who(entry.written_by, entry.written_by_person) || "—",
+                          how: viaLabel[entry.written_via] ?? entry.written_via,
+                        })
                       : translateNow("secrets.versions.notRecorded"),
                     entry.recovered_from_version ? translateNow("secrets.versions.copyOf", { version: String(entry.recovered_from_version) }) : "",
                   ]

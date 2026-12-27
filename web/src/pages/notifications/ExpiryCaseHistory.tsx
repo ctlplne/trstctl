@@ -3,6 +3,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api, type Notification } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
+import { who } from "@/lib/people";
 
 // The route of a notice in an expiry case, read from its key: expiry[-kind]:<certificate>.
 const caseSteps = {
@@ -53,7 +54,8 @@ export function ExpiryCaseHistory({ certificateId }: { certificateId: string }) 
                     ? " · " +
                       t("notifications.case.response", {
                         state: notice.response.state,
-                        actor: notice.response.actor || notice.response.responder || "-",
+                        actor:
+                          who(notice.response.actor, notice.response.actor_person) || who(notice.response.responder, notice.response.responder_person) || "-",
                       })
                     : ""}
                 </p>

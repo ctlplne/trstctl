@@ -28,6 +28,7 @@ import { optionalApiCall } from "@/lib/optionalApi";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
+import { who } from "@/lib/people";
 
 const certRevocationReasons = [
   "unspecified",
@@ -1421,7 +1422,7 @@ function AgentDetail({ agent, onChanged }: { agent: Agent; onChanged: () => void
             {agent.offboarded_by && (
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.offboarded.by.4c49b0d40c")}</dt>
-                <dd className="break-all font-mono text-xs">{agent.offboarded_by}</dd>
+                <dd className="break-all font-mono text-xs">{who(agent.offboarded_by, agent.offboarded_by_person)}</dd>
               </div>
             )}
             {agent.offboard_reason && (

@@ -8,6 +8,7 @@ import { useToast } from "@/components/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { who } from "@/lib/people";
 
 /** What the signed-in person was asked to accept: the responsibility an owner record gives them,
  * with the deputy, and the two answers. Shown on Home and on Alerts. It shows nothing when
@@ -59,7 +60,7 @@ function RequestList({ items, canAnswer }: { items: Items; canAnswer: boolean })
             <li key={key} className="grid gap-2 text-sm">
               <p>
                 {t("owners.role.requests.item", {
-                  who: item.assigned_by || t("owners.role.requests.unknownWho"),
+                  who: who(item.assigned_by, item.assigned_by_person) || t("owners.role.requests.unknownWho"),
                   owner: item.owner_name,
                   count: String(item.assets),
                 })}
@@ -84,7 +85,9 @@ function RequestList({ items, canAnswer }: { items: Items; canAnswer: boolean })
                     {t("owners.role.declineReason")}
                     <Textarea className="min-h-16 font-normal" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={2000} />
                   </label>
-                  <p className="text-muted-foreground">{t("owners.role.declineNote", { name: item.assigned_by || t("owners.role.requests.unknownWho") })}</p>
+                  <p className="text-muted-foreground">
+                    {t("owners.role.declineNote", { name: who(item.assigned_by, item.assigned_by_person) || t("owners.role.requests.unknownWho") })}
+                  </p>
                   <div className="flex gap-2">
                     <Button type="button" size="sm" disabled={busy || !reason.trim()} onClick={() => void answer(item.owner_id, item.role, "declined")}>
                       {t("owners.role.declineConfirm")}

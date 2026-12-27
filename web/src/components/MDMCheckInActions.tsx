@@ -19,6 +19,7 @@ import { readOutcome } from "@/lib/readOutcome";
 import type { StatusTone } from "@/lib/statusVocab";
 import { useLoad } from "@/lib/useLoad";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 export type CheckInTarget = { mdm: "intune" | "jamf"; deviceId: string; deviceName: string };
 
@@ -69,7 +70,7 @@ export function MDMCheckInHistory({ mdm, reloadToken }: { mdm: "intune" | "jamf"
               <tr key={item.id}>
                 <td>{item.device_name || item.device_id}</td>
                 <td>{item.reason}</td>
-                <td>{t("mdm.checkIn.by", { name: item.requested_by, time: formatDateTime(item.queued_at) })}</td>
+                <td>{t("mdm.checkIn.by", { name: who(item.requested_by, item.requested_by_person), time: formatDateTime(item.queued_at) })}</td>
                 <td>
                   <StatusBadge value={item.status} label={t(statusName[item.status])} tone={statusTone[item.status]} />
                 </td>

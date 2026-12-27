@@ -34,7 +34,6 @@ type ApprovalRequestRecord struct {
 	ResourceKind      string                    `json:"resource_kind"`
 	Action            string                    `json:"action"`
 	Requester         string                    `json:"requester"`
-	RequesterPerson   string                    `json:"requester_person,omitempty"`
 	FromState         string                    `json:"from_state,omitempty"`
 	ToState           string                    `json:"to_state,omitempty"`
 	TargetVersion     string                    `json:"target_version"`
@@ -212,10 +211,6 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.describeSigningReviews(r, principal, tenantID, items); err != nil {
-		a.writeError(w, err)
-		return
-	}
-	if err := a.namePeople(r.Context(), tenantID, items); err != nil {
 		a.writeError(w, err)
 		return
 	}

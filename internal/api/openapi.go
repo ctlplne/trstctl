@@ -128,6 +128,8 @@ type Schema struct {
 	AdditionalProperties *Schema `json:"additionalProperties,omitempty"`
 	// ApprovalActions preserves the valid pairs behind two separate string enums.
 	ApprovalActions map[string][]string `json:"x-trstctl-approval-actions,omitempty"`
+	// namesField is the field whose person this field names (person_names.go).
+	namesField string
 }
 
 func ref(name string) *Schema { return &Schema{Ref: "#/components/schemas/" + name} }
@@ -307,6 +309,7 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range extraSchemas {
 		schemas[name] = schema
 	}
+	addPersonFields(routes, schemas)
 	doc := &Document{
 		OpenAPI: "3.1.0",
 		Info: Info{
@@ -450,6 +453,11 @@ func schemaForParam(p param) *Schema {
 
 func object(props map[string]*Schema, required ...string) *Schema {
 	return &Schema{Type: "object", Properties: props, Required: required}
+}
+
+// auditActor is who made a change, as the history records it.
+func auditActor() *Schema {
+	return object(map[string]*Schema{"subject": str(), "roles": {Type: "array", Items: str()}})
 }
 
 func componentSchemas() map[string]*Schema {
@@ -1672,8 +1680,7 @@ func componentSchemas() map[string]*Schema {
 		"id":                 uuid(), "intent_digest": str(), "resource_id": str(), "resource_name": str(),
 		"resource_kind": {Type: "string", Enum: operationApprovalResourceKinds},
 		"action":        {Type: "string", Enum: operationApprovalActions}, "requester": str(),
-		"requester_person": {Type: "string", Description: "The requester's name and address as their sign-in brought them, when known."},
-		"from_state":       str(), "to_state": str(), "target_version": str(), "reason": str(),
+		"from_state": str(), "to_state": str(), "target_version": str(), "reason": str(),
 		"evidence_refs": {Type: "array", Items: str()},
 		"asked": {Type: "array", Description: "What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown.",
 			Items: object(map[string]*Schema{"argument": str(), "text": str()}, "argument", "text")},
@@ -5818,11 +5825,11 @@ func componentSchemas() map[string]*Schema {
 
 	auditEvent := object(map[string]*Schema{
 		"sequence": {Type: "integer"}, "id": str(), "type": str(),
-		"tenant_id": uuid(), "time": timestamp(), "actor": {Type: "object"}, "data": {Type: "object"}, "hash": str(),
+		"tenant_id": uuid(), "time": timestamp(), "actor": auditActor(), "data": {Type: "object"}, "hash": str(),
 	}, "sequence", "type", "tenant_id", "time")
 	auditReadableEvent := object(map[string]*Schema{
 		"sequence": {Type: "integer", Description: "Tenant-local sequence of the exact immutable event."},
-		"id":       str(), "actor": {Type: "object"}, "data": {Type: "object"},
+		"id":       str(), "actor": auditActor(), "data": {Type: "object"},
 		"sensitive_erased": {Type: "boolean", Description: "Current independent custody verifies erasure; no readable actor or data is returned."},
 	}, "sequence", "id")
 	auditArchivedPrefix := object(map[string]*Schema{

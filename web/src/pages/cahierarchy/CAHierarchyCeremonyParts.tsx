@@ -25,6 +25,7 @@ import {
 import { useApiQuery } from "@/lib/query";
 import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
 import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
+import { who } from "@/lib/people";
 
 const managedIntermediateSpec = z
   .object({
@@ -553,7 +554,7 @@ function CeremonyPanel({
         <CeremonyValue label="Approvals" value={`${ceremony.approvals} / ${ceremony.threshold} approvals`} />
         <CeremonyValue label="Status" value={ceremony.status} />
         <CeremonyValue label="Opened by" value={ceremony.opener || "-"} />
-        {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={ceremony.closed_by} />}
+        {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={who(ceremony.closed_by, ceremony.closed_by_person)} />}
         {ceremony.close_reason && <CeremonyValue label={t("caHierarchy.ceremonyCancel.reason")} value={ceremony.close_reason} />}
       </dl>
       {!ceremony.release_review && (
@@ -807,7 +808,7 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
           <CeremonyValue label="Created" value={ceremony.created_at} />
           <CeremonyValue label="Threshold" value={`${ceremony.threshold} approvals required`} />
           {ceremony.closed_at && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedAt")} value={ceremony.closed_at} />}
-          {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={ceremony.closed_by} />}
+          {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={who(ceremony.closed_by, ceremony.closed_by_person)} />}
           {ceremony.close_reason && <CeremonyValue label={t("caHierarchy.ceremonyCancel.reason")} value={ceremony.close_reason} />}
         </dl>
         <footer className="flex justify-end border-t border-border pt-4">

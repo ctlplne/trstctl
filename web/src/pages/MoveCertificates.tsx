@@ -17,6 +17,7 @@ import { issuerMovesApi, selectorFrom, type IssuerSelector } from "@/lib/issuerM
 import { useApiQuery } from "@/lib/query";
 import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { who } from "@/lib/people";
 
 const postQuantumKeys = ["ML-DSA-65", "ML-DSA-87"];
 
@@ -416,7 +417,7 @@ function MoveProgress({ id }: { id: string }) {
           total: data.sites.length,
         })}
       </p>
-      {!data.can_continue && <p>{t("move.onlyReviewer", { person: data.created_by })}</p>}
+      {!data.can_continue && <p>{t("move.onlyReviewer", { person: who(data.created_by, data.created_by_person) })}</p>}
       <ul className="grid gap-2">
         {data.sites.map((site) => (
           <li key={site.ordinal} className="grid gap-1 rounded-control border border-border p-3 text-sm wrap-anywhere">

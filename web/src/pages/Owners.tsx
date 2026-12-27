@@ -26,6 +26,7 @@ import { useToast } from "@/components/ToastProvider";
 import { OrphanGovernance } from "@/components/nhi";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { who } from "@/lib/people";
 
 type OwnerDisclosure = "directory" | "gaps" | "evidence";
 
@@ -273,14 +274,14 @@ function UnownedQueuePanel({ canWrite, directory, onReview }: { canWrite: boolea
                 <p>{entry.reason}</p>
                 <p className="text-caption text-muted-foreground">
                   {t("owners.readiness.exceptionEvidence", {
-                    actor: entry.granted_by,
+                    actor: who(entry.granted_by, entry.granted_by_person),
                     date: formatDate(entry.expires_at),
                   })}
                 </p>
                 {entry.revoked_at && (
                   <p className="text-caption text-muted-foreground">
                     {t("owners.readiness.revocationEvidence", {
-                      actor: entry.revoked_by ?? t("owners.readiness.unknownActor"),
+                      actor: who(entry.revoked_by, entry.revoked_by_person) ?? t("owners.readiness.unknownActor"),
                       date: formatDate(entry.revoked_at),
                       reason: entry.revocation_reason ?? "",
                     })}

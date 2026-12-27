@@ -1440,6 +1440,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Approvals and access control
 
+- With single sign-on, approvals, history, certificates, incidents and reports show the name and
+  address of a person beside their ID, to anyone who may read people (`access:read`). The record
+  keeps the ID, and an erased person stays without a name. API answers add `..._person` fields.
+- A provider's work session can no longer set up an audit stream, an observer, a notification
+  channel or a scheduled report delivery, which would go on working after the session ended.
 - One person can run every approval in the console. The pages that waited for a second
   custodian, the setup wizard among them, showed a one-person installation an **Approve**
   button that stayed disabled. They now offer single-operator mode where it is off and

@@ -17,6 +17,7 @@ import { useCapabilityExecution } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
 import { BrokerRevokeAction } from "./BrokerRevokeAction";
 import { BrokerFact } from "./BrokerPlanReview";
+import { who } from "@/lib/people";
 
 const stateLabels: Record<BrokerAgentIdentityHistory["state"], MessageKey> = {
   valid: "broker.state.valid",
@@ -240,7 +241,9 @@ export function BrokerIdentityHistory({ scope }: { scope: string }) {
                   <BrokerFact label={t("workloads.ephemeral.effectiveTTL")}>
                     {t("workloads.ephemeral.seconds", { count: row.issuance.effective_ttl_seconds })}
                   </BrokerFact>
-                  {row.issuance.requested_by ? <BrokerFact label={t("broker.requestedBy")}>{row.issuance.requested_by}</BrokerFact> : null}
+                  {row.issuance.requested_by ? (
+                    <BrokerFact label={t("broker.requestedBy")}>{who(row.issuance.requested_by, row.issuance.requested_by_person)}</BrokerFact>
+                  ) : null}
                 </dl>
               </>
             ) : (

@@ -2,6 +2,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { BreakglassOfflineCertificateList } from "@/lib/api-types.gen";
 import { req } from "@/lib/apiTransport";
 import { useApiQuery } from "@/lib/query";
+import { who } from "@/lib/people";
 
 /** Emergency certificates that the disconnected signer issued, after they were reconciled. */
 export function BreakglassOfflineHistory() {
@@ -24,7 +25,7 @@ export function BreakglassOfflineHistory() {
             <p className="wrap-break-word">{t("breakglass.offline.reason", { reason: item.reason })}</p>
             <p className="wrap-break-word">
               {t(item.requester_named ? "breakglass.offline.askedNamed" : "breakglass.offline.askedNotProven", {
-                name: item.requester || t("breakglass.offline.nobody"),
+                name: who(item.requester, item.requester_person) || t("breakglass.offline.nobody"),
               })}
             </p>
             <p className="wrap-break-word">{t("breakglass.offline.approved", { names: item.approvals.join(", ") })}</p>

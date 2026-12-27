@@ -18,6 +18,7 @@ import {
   type Operation,
   type ProviderSettings,
 } from "@/lib/tenantProviderPermissions";
+import { who } from "@/lib/people";
 
 export function TenantProviderPermissionsPanel() {
   const { user, preview } = useAuth();
@@ -109,7 +110,9 @@ function PermissionEditor({ actor, admin }: { actor: Me; admin: boolean }) {
       ) : (
         <>
           <p>{t(settings.claimed ? "tenantProvider.claimed" : "tenantProvider.unclaimed")}</p>
-          {settings.configured && <p>{t("tenantProvider.updated", { actor: settings.set_by, time: formatDateTime(settings.set_at) })}</p>}
+          {settings.configured && (
+            <p>{t("tenantProvider.updated", { actor: who(settings.set_by, settings.set_by_person), time: formatDateTime(settings.set_at) })}</p>
+          )}
           <ul>
             {permissionClasses.map((key) => {
               const value = settings.operations[key];

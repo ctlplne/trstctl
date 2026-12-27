@@ -8,6 +8,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { api, type ComplianceInventoryReport, type ComplianceReportSchedule, type NHIComplianceReport } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { ReportSigningKeyDownload, ScheduleRunNow } from "./ScheduleReportActions";
+import { who } from "@/lib/people";
 
 // A208: the state of the legal hold a report hold sets in the archive bucket.
 const storageHoldMessageKeys: Record<string, MessageKey> = {
@@ -271,7 +272,11 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
             )}
             {run.legal_hold && (
               <p className="text-sm">
-                {t("policy.reporting.legalHold", { by: run.legal_hold.by, date: formatDateTime(run.legal_hold.at), reason: run.legal_hold.reason })}
+                {t("policy.reporting.legalHold", {
+                  by: who(run.legal_hold.by, run.legal_hold.by_person),
+                  date: formatDateTime(run.legal_hold.at),
+                  reason: run.legal_hold.reason,
+                })}
               </p>
             )}
             {run.legal_hold?.storage && (

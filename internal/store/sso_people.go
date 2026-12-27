@@ -115,22 +115,32 @@ func administratorRoles() []string {
 	return out
 }
 
-// SignInNames returns "name <address>" for each of these subjects whose sign-in brought one.
-func (s *Store) SignInNames(ctx context.Context, tenantID string, subjects []string) (map[string]string, error) {
+// SubjectNames returns "name <address>" for each of these subjects that has a known name, in
+// one query. What the sign-in brought wins over the member record. An erased person has
+// neither row any more.
+func (s *Store) SubjectNames(ctx context.Context, tenantID string, subjects []string) (map[string]string, error) {
 	out := map[string]string{}
-	err := s.tenantQuery(ctx, tenantID, `SELECT subject, display_name, email FROM sso_people
-		WHERE tenant_id = $1 AND subject = ANY($2)`, []any{tenantID, subjects}, func(rows pgx.Rows) error {
+	err := s.tenantQuery(ctx, tenantID, `SELECT DISTINCT ON (subject) subject, display_name, email FROM (
+		  SELECT subject, display_name, email, 0 AS source FROM sso_people WHERE tenant_id = $1 AND subject = ANY($2)
+		  UNION ALL
+		  SELECT subject, display_name, email, 1 FROM tenant_members WHERE tenant_id = $1 AND subject = ANY($2)
+		) known
+		WHERE display_name NOT IN ('', subject) OR email NOT IN ('', subject)
+		ORDER BY subject, source`, []any{tenantID, subjects}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var subject, name, email string
 			if err := rows.Scan(&subject, &name, &email); err != nil {
 				return err
+			}
+			if name == subject {
+				name = ""
 			}
 			switch {
 			case name != "" && email != "" && name != email:
 				out[subject] = name + " <" + email + ">"
 			case name != "":
 				out[subject] = name
-			case email != "":
+			default:
 				out[subject] = email
 			}
 		}

@@ -21,6 +21,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { archiveLegalHolds, placeArchiveLegalHold, releaseArchiveLegalHold } from "@/lib/reportsApi";
 import type { StatusTone } from "@/lib/statusVocab";
+import { who } from "@/lib/people";
 
 const statusKeys: Record<ArchiveLegalHold["status"], MessageKey> = {
   pending: "audit.holds.status.pending",
@@ -179,7 +180,7 @@ export function AuditLegalHoldsPanel() {
             {
               id: "placed",
               header: t("audit.holds.col.placed"),
-              cell: (hold) => t("audit.holds.placedBy", { by: hold.placed_by, time: formatDateTime(hold.placed_at) }),
+              cell: (hold) => t("audit.holds.placedBy", { by: who(hold.placed_by, hold.placed_by_person), time: formatDateTime(hold.placed_at) }),
             },
             { id: "released", header: t("audit.holds.col.released"), cell: (hold) => (hold.released_at ? formatDateTime(hold.released_at) : "-") },
             {

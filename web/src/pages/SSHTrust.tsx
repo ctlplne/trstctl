@@ -29,6 +29,7 @@ import { hasPermission } from "@/lib/access";
 import { SSHKRLAdoptionPanel } from "@/pages/ssh/SSHKRLAdoptionPanel";
 import { SSHKRLFleetPanel } from "@/pages/ssh/SSHKRLFleetPanel";
 import { SSHRevocationWorkflow, type SSHRevocationSeed } from "@/pages/ssh/SSHRevocationWorkflow";
+import { who } from "@/lib/people";
 
 const rolloutStatuses: SSHTrustRolloutRequest["status"][] = ["planned", "validating", "health_passed", "rolled_back", "failed"];
 
@@ -710,7 +711,7 @@ export function SSHTrust() {
                       </div>
                       <div>
                         <dt className="text-caption text-muted-foreground">{t("sshTrust.attested.approver")}</dt>
-                        <dd className="mt-1 wrap-break-word font-mono text-sm">{exactAttestedPlan.approver}</dd>
+                        <dd className="mt-1 wrap-break-word font-mono text-sm">{who(exactAttestedPlan.approver, exactAttestedPlan.approver_person)}</dd>
                       </div>
                     </dl>
                     <p className="text-sm text-muted-foreground">{t("workloads.attested.proofDeferred")}</p>

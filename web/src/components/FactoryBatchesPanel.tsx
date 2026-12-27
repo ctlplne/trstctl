@@ -13,6 +13,7 @@ import type { FactoryReconcileRequest, FactoryReconcileResult } from "@/lib/api-
 import { hasPermission } from "@/lib/access";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { who } from "@/lib/people";
 
 const certificatePEM = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
 
@@ -160,7 +161,7 @@ export function FactoryBatchesPanel() {
                       <span className="block text-caption text-muted-foreground">{t("edge.factory.attested", { unattested: item.unattested ?? 0 })}</span>
                     ) : null}
                   </td>
-                  <td>{t("edge.factory.created", { by: item.created_by, at: formatDateTime(item.created_at) })}</td>
+                  <td>{t("edge.factory.created", { by: who(item.created_by, item.created_by_person), at: formatDateTime(item.created_at) })}</td>
                 </tr>
               ))}
             </tbody>

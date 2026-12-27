@@ -73,6 +73,7 @@ import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
 import { PersonalKeyRule } from "@/pages/access/PersonalKeyRule";
 import { SSOPeoplePanel } from "@/pages/access/SSOPeoplePanel";
 import type { StatusTone } from "@/lib/statusVocab";
+import { who } from "@/lib/people";
 
 // Every session type a request may name: the browser opens SSH, PostgreSQL
 // and Kubernetes sessions itself (A259); every other type is reached through
@@ -2153,7 +2154,9 @@ function PAMDetailDialog({
         <DetailRow term={translateNow("source.reason.f81ab834de")}>{current.reason || "—"}</DetailRow>
         <DetailRow term={t("admin.access.started")}>{formatOptionalDate(current.started_at, formatPolicy)}</DetailRow>
         <DetailRow term={t("admin.access.expires")}>{formatOptionalDate(current.expires_at, formatPolicy)}</DetailRow>
-        {current.revocation_requested_by ? <DetailRow term={t("admin.access.revokeRequestedBy")}>{current.revocation_requested_by}</DetailRow> : null}
+        {current.revocation_requested_by ? (
+          <DetailRow term={t("admin.access.revokeRequestedBy")}>{who(current.revocation_requested_by, current.revocation_requested_by_person)}</DetailRow>
+        ) : null}
         {current.revocation_reason ? <DetailRow term={t("admin.access.revokeReason")}>{current.revocation_reason}</DetailRow> : null}
         {current.revocation_failure ? <DetailRow term={t("admin.access.revocationFailure")}>{current.revocation_failure}</DetailRow> : null}
         {current.revocation_failed_at ? (

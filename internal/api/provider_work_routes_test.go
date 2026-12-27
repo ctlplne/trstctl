@@ -4,7 +4,6 @@ package api
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -70,7 +69,7 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"rollbackFleetReissuance runRemediationPlaybook acceptOwnerRemediationAction updateOwnProfile " +
 			"registerPAMTarget updatePAMTarget checkPAMTargetHealth requestPAMSession openPAMSession " +
 			"placePAMSessionRecordingLegalHold releasePAMSessionRecordingLegalHold createProfile " +
-			"restoreProfileVersion putAuditFeed enforcePrivacyRetention attestPrivacyArchiveErasure " +
+			"restoreProfileVersion enforcePrivacyRetention attestPrivacyArchiveErasure " +
 			"requestEventProtection startCryptoReadinessAction startMigrationRun resumeMigrationRun " +
 			"rollbackMigrationRun startCBOMScan startPQCMigrationCampaign updatePQCMigrationCampaign " +
 			"setPQCMigrationCampaignReadiness dispositionPQCMigrationFinding startPQCPilot createSecret " +
@@ -97,13 +96,13 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"rotateCAAuthority rekeyCAAuthority crossSignCAAuthority importOfflineRootCrossSign rekeyOfflineRoot " +
 			"attachCodeSigningKeyCertificate detachCodeSigningKeyCertificate issueCodeSigningKeyCertificate " +
 			"enableCodeSigningKey createCodeSigningKeyCSR signCodeArtifact signCodeArtifactKeyless " +
-			"createComplianceReportSchedule resumeComplianceReportSchedule runComplianceReportScheduleNow " +
+			"resumeComplianceReportSchedule runComplianceReportScheduleNow " +
 			"placeComplianceReportLegalHold releaseComplianceReportLegalHold placeArchiveLegalHold " +
 			"releaseArchiveLegalHold requeueComplianceReportRun requestEndpointRecoveryCheck " +
-			"createNotificationChannel updateNotificationChannel testNotificationChannel " +
+			"testNotificationChannel " +
 			"createNotificationRoutingPolicy updateNotificationRoutingPolicy markNotificationRead " +
-			"acceptExpiryNotice resolveExpiryNotice handOffExpiryNotice requeueNotification registerObserver " +
-			"updateObserver recordObservation answerOwnerRole askOwnerRoles changeExpiryCoverage importOwnership " +
+			"acceptExpiryNotice resolveExpiryNotice handOffExpiryNotice requeueNotification " +
+			"recordObservation answerOwnerRole askOwnerRoles changeExpiryCoverage importOwnership " +
 			"resolveOwnershipConflict putCMDBReconcileSchedule runCMDBReconcileNow openIssuanceRequest " +
 			"putTicketIntakeSchedule prepareIssuanceRequest completeIssuanceRequest putMDMPollSchedule " +
 			"openAgentUpgradeCampaign resumeAgentUpgradeCampaign assignAgentUpgradeRing " +
@@ -127,9 +126,7 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			continue
 		}
 		seen[r.opID] = true
-		_, listed := hostTokenRouteRefusals[r.opID]
-		_, guarded := hostTokenGuarded[r.opID]
-		refused := r.approval || guarded || listed && r.opID != "createEnrollmentToken" || slices.Contains(providerWorkRefusedPermissions, r.perm)
+		refused := providerWorkRefusalFor(r) != ""
 		switch {
 		case refused && allowed[r.opID] != "":
 			t.Errorf("%s is refused for a work session and also listed as allowed", r.opID)

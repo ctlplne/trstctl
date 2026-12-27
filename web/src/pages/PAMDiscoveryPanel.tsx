@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { PAMServiceDependentsDialog } from "./PAMServiceDependentsDialog";
 import { Dialog } from "@/components/Dialog";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
+import { who } from "@/lib/people";
 
 // A260: privileged account discovery. A source is one of the tenant's
 // dynamic-secret providers; a scan reads its target read-only and stages the
@@ -426,7 +427,7 @@ export function PAMDiscoveryPanel({ canManage, providerAccess }: { canManage: bo
                     {account.name} <span className="text-muted-foreground">({account.provider_id})</span>
                   </td>
                   <td className="font-mono text-xs">{account.privileges.join(" ")}</td>
-                  <td>{account.imported_by}</td>
+                  <td>{who(account.imported_by, account.imported_by_person)}</td>
                   <td>
                     {typeof importedNativeByID.get(account.id)?.details?.native_sid === "string" ? (
                       <Button

@@ -18,6 +18,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { TicketIntakeSchedulesPanel } from "@/components/issuance/TicketIntakeSchedulesPanel";
 import { externalSigningGuidance, vaultSigningGuidance } from "@/lib/vaultSigning";
+import { who } from "@/lib/people";
 
 export function readIssuanceRequests(): Promise<IssuanceRequestList> {
   return optionalApiCall<IssuanceRequestList>("issuanceRequests", { items: [], open: 0, total: 0, guidance: "" });
@@ -289,10 +290,10 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                   <span className="mt-1 block text-caption text-muted-foreground">
                     {item.decided_by
                       ? translateNow("source.issuance.requests.decidedby.i3req00004", {
-                          value1: item.requester,
-                          value2: item.decided_by,
+                          value1: who(item.requester, item.requester_person),
+                          value2: who(item.decided_by, item.decided_by_person),
                         })
-                      : item.requester}
+                      : who(item.requester, item.requester_person)}
                   </span>
                   <span className="mt-1 block text-caption text-muted-foreground">
                     {translateNow("request.wizard.issuerLabel")}:{" "}
@@ -384,7 +385,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                   ) : null}
                   {item.status === "issued" && item.issued_by ? (
                     <p className="mt-2 text-caption text-muted-foreground">
-                      {translateNow("source.issuance.requests.issuedevidence.i3req00026", { value1: item.issued_by })}
+                      {translateNow("source.issuance.requests.issuedevidence.i3req00026", { value1: who(item.issued_by, item.issued_by_person) })}
                     </p>
                   ) : null}
                   {denyRequestID === item.id ? (

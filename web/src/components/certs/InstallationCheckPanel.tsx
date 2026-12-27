@@ -8,6 +8,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type DeploymentTarget, type InstallationCheck, type InstallationCheckPreview } from "@/lib/api";
 import { ApiError, newIdempotencyKey } from "@/lib/apiTransport";
 import type { InstallationRenewalKey } from "@/lib/installationCheckApi";
+import { who } from "@/lib/people";
 
 type Props = {
   identityId: string;
@@ -218,7 +219,7 @@ export function InstallationCheckPanel({ identityId, identityStatus, boundTarget
             </div>
             <div>
               <dt className="text-muted-foreground">{t("installationCheck.requestedBy")}</dt>
-              <dd>{current.requested_by}</dd>
+              <dd>{who(current.requested_by, current.requested_by_person)}</dd>
             </div>
           </dl>
         </div>

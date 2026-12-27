@@ -19,6 +19,7 @@ import { isAccessDenied } from "@/lib/apiTransport";
 import { ApplicationBackends } from "./ApplicationBackends";
 import { ApplicationHostPool } from "./ApplicationHostPool";
 import { ApplicationBill } from "./ApplicationBill";
+import { who } from "@/lib/people";
 
 const stateCopy = {
   issuing: "identities.application.state.issuing",
@@ -116,7 +117,12 @@ function OriginalDecision({ identity }: { identity: IdentityApplicationView["ide
         !Number.isFinite(Date.parse(request.decided_at))
       )
         return null;
-      return { requester: request.requester, actor: request.decided_by, at: request.decided_at, solo: request.sole_operator };
+      return {
+        requester: who(request.requester, request.requester_person),
+        actor: who(request.decided_by, request.decided_by_person),
+        at: request.decided_at,
+        solo: request.sole_operator,
+      };
     },
     { enabled: allowed && valid, retry: false, gcTime: 0, live: { intervalMs: 30_000 } },
   );

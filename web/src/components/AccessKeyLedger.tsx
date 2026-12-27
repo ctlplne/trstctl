@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime } from "@/i18n/format";
 import { ApiError, api, type APIToken, type APITokenList } from "@/lib/api";
+import { who } from "@/lib/people";
 
 type Props = {
   page: APITokenList;
@@ -139,7 +140,7 @@ export function AccessKeyLedger({ page, admin = false, canRevoke, onAccepted, on
                   <td>
                     {token.made_on_host_by
                       ? t("keyReview.madeOnHost", { user: token.made_on_host_by, host: token.made_on_host || "?" })
-                      : token.minted_by || "—"}
+                      : who(token.minted_by, token.minted_by_person) || "—"}
                   </td>
                   <td className="font-mono text-xs">
                     {token.scopes.join(", ")}
