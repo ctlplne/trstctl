@@ -1,10 +1,11 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api
+package enterpriseauth
 
 import (
 	"net/http"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 )
 
@@ -17,16 +18,16 @@ const (
 	samlReturnPartLimit = 3500
 )
 
-func (a *API) setSAMLReturnCookies(w http.ResponseWriter, r *http.Request, state, requestID string) error {
+func setSAMLReturnCookies(h api.SignInHost, w http.ResponseWriter, r *http.Request, state, requestID string) error {
 	raw := r.URL.Query().Get("return_to")
-	if safeLoginReturnPath(raw) == "" {
-		a.clearCookie(w, samlReturnCookie0)
-		a.clearCookie(w, samlReturnCookie1)
+	if api.SafeLoginReturnPath(raw) == "" {
+		h.ClearCookie(w, samlReturnCookie0)
+		h.ClearCookie(w, samlReturnCookie1)
 		return nil
 	}
 	// Retain raw input: URL normalization can expand valid UTF-8 beyond 4096
 	// bytes, so applying the raw-input bound to normalized output would lose it.
-	token, err := a.auth.Sessions.SealLoginReturn(samlReturnPurpose, state, requestID, raw)
+	token, err := h.Sessions().SealLoginReturn(samlReturnPurpose, state, requestID, raw)
 	if err != nil {
 		return err
 	}
@@ -34,12 +35,12 @@ func (a *API) setSAMLReturnCookies(w http.ResponseWriter, r *http.Request, state
 	if mid == 0 || len(token)-mid > samlReturnPartLimit {
 		return auth.ErrLoginReturn
 	}
-	a.setTransientCookie(w, samlReturnCookie0, token[:mid])
-	a.setTransientCookie(w, samlReturnCookie1, token[mid:])
+	h.SetProviderPostCookie(w, samlReturnCookie0, token[:mid])
+	h.SetProviderPostCookie(w, samlReturnCookie1, token[mid:])
 	return nil
 }
 
-func (a *API) samlReturnPath(r *http.Request, state, requestID string) (string, error) {
+func samlReturnPath(h api.SignInHost, r *http.Request, state, requestID string) (string, error) {
 	var parts [2]string
 	var counts [2]int
 	for _, cookie := range r.Cookies() {
@@ -61,5 +62,5 @@ func (a *API) samlReturnPath(r *http.Request, state, requestID string) (string, 
 		len(parts[0]) > samlReturnPartLimit || len(parts[1]) > samlReturnPartLimit {
 		return "", auth.ErrLoginReturn
 	}
-	return a.auth.Sessions.OpenLoginReturn(samlReturnPurpose, state, requestID, parts[0]+parts[1])
+	return h.Sessions().OpenLoginReturn(samlReturnPurpose, state, requestID, parts[0]+parts[1])
 }

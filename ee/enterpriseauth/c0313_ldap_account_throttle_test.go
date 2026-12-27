@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api_test
+package enterpriseauth
 
 import (
 	"bytes"
@@ -25,7 +25,7 @@ func TestC0313LDAPLoginThrottlesFailedBindsPerAccount(t *testing.T) {
 		binds++
 		return auth.Claims{}, errors.New("bad credentials")
 	}
-	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 	post := func(i int, user string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/auth/ldap/login", bytes.NewReader([]byte(`{"username":"`+user+`","password":"guess"}`)))
 		req.RemoteAddr = fmt.Sprintf("203.0.113.%d:1234", i%250+1)

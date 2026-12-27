@@ -37,7 +37,7 @@ func TestLdapPasswordDecodesWithoutAStringIntermediate(t *testing.T) {
 		{"empty", `""`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var p ldapPassword
+			var p SignInPassword
 			if err := json.Unmarshal([]byte(tc.json), &p); err != nil {
 				t.Fatalf("unmarshal %s: %v", tc.json, err)
 			}
@@ -46,7 +46,7 @@ func TestLdapPasswordDecodesWithoutAStringIntermediate(t *testing.T) {
 			}
 
 			// The whole point: what was decoded is addressable and can be zeroed.
-			p.wipe()
+			p.Wipe()
 			for i, b := range p {
 				if b != 0 {
 					t.Fatalf("byte %d survived wipe() as %#x; the password is still in memory", i, b)
@@ -69,9 +69,9 @@ func TestLdapPasswordMatchesEncodingJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &want); err != nil {
 			t.Fatalf("fixture %s is not valid JSON: %v", raw, err)
 		}
-		var got ldapPassword
+		var got SignInPassword
 		if err := json.Unmarshal([]byte(raw), &got); err != nil {
-			t.Fatalf("ldapPassword rejected %s which encoding/json accepts: %v", raw, err)
+			t.Fatalf("SignInPassword rejected %s which encoding/json accepts: %v", raw, err)
 		}
 		if string(got) != want {
 			t.Errorf("%s decoded to %q, encoding/json gives %q", raw, string(got), want)
@@ -83,13 +83,13 @@ func TestLdapPasswordMatchesEncodingJSON(t *testing.T) {
 // where a password belongs is a malformed request, not an empty password.
 func TestLdapPasswordRejectsNonStrings(t *testing.T) {
 	for _, raw := range []string{`123`, `{"a":1}`, `[]`, `true`, `"unterminated`} {
-		var p ldapPassword
+		var p SignInPassword
 		if err := json.Unmarshal([]byte(raw), &p); err == nil {
 			t.Errorf("%s was accepted as a password and decoded to %q", raw, string(p))
 		}
 	}
 	// null is the one non-string that is meaningful: no password supplied.
-	var p ldapPassword
+	var p SignInPassword
 	if err := json.Unmarshal([]byte(`null`), &p); err != nil {
 		t.Errorf("null password rejected: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestLdapPasswordRejectsNonStrings(t *testing.T) {
 func TestLdapPasswordDecodeDoesNotReallocate(t *testing.T) {
 	password := strings.Repeat("p", 100)
 	raw := []byte(`"` + password + `"`)
-	var p ldapPassword
+	var p SignInPassword
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestLdapPasswordRejectsControlBytesAndMalformedSurrogates(t *testing.T) {
 		{"invalid surrogate pair", []byte(`"\ud800\ud800"`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var p ldapPassword
+			var p SignInPassword
 			if err := json.Unmarshal(tc.raw, &p); err == nil {
 				t.Fatalf("%s was accepted and decoded to %q; two malformed inputs must not alias one password", tc.name, string(p))
 			}

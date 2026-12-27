@@ -142,9 +142,11 @@ func TestConsoleDownloadsVerifyOffline(t *testing.T) {
 	if err := projections.New(h.store).Apply(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
-	if processed, err := h.srv.RunComplianceReportsOnce(ctx); err != nil || processed != 1 {
-		t.Fatalf("due sweep = %d, %v", processed, err)
+	schedule, err := h.store.GetComplianceReportSchedule(ctx, h.tenant, scheduleID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	produceScheduledReport(t, h.srv, schedule)
 	run, err := h.store.GetComplianceReportRunByDue(ctx, h.tenant, scheduleID, due)
 	if err != nil {
 		t.Fatal(err)

@@ -416,7 +416,9 @@ trstctl-cli --idempotency-key retry-soc2-run-1 compliance report-runs requeue RU
 
 ### Report retention and legal holds
 
-Signed reports are kept until removed. Setting `audit.report_retention` (or
+Signed reports are kept until removed. The report retention is part of Enterprise
+audit compliance; it goes on after a license ends, and without any license it
+removes nothing. Setting `audit.report_retention` (or
 `TRSTCTL_AUDIT_REPORT_RETENTION`, a Go duration of at least `1h`, such as
 `2160h`) turns on the report retention: on each scheduler sweep, every completed
 run older than the window that no person holds has its removal queued, at most

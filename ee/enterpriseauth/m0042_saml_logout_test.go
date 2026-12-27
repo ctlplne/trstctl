@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api_test
+package enterpriseauth
 
 import (
 	"net/http"
@@ -27,7 +27,7 @@ func TestM0042ReplayedSAMLLogoutRequestEndsNothingNew(t *testing.T) {
 	cfg.VerifySAMLLogoutRequest = func(*http.Request) (auth.SAMLLogoutRequest, error) {
 		return auth.SAMLLogoutRequest{ID: "id-1", Issuer: "https://idp.example.test", NameID: "saml-user", IssueInstant: issued}, nil
 	}
-	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 
 	before, err := sessions.IssueContext(t.Context(), "saml-user", testTenant, "u@example.test", []string{"viewer"})
 	if err != nil {
@@ -78,7 +78,7 @@ func TestM0042SAMLLogoutRequestNarrowsToSessionIndex(t *testing.T) {
 		return auth.SAMLLogoutRequest{ID: "id-" + index, Issuer: "https://idp.example.test", NameID: "saml-user",
 			SessionIndex: index, IssueInstant: time.Now().UTC().Add(time.Minute)}, nil
 	}
-	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 	mint := func(idx string) string {
 		t.Helper()
 		tok, err := sessions.IssueSAMLContext(t.Context(), "saml-user", testTenant, "u@example.test", []string{"viewer"},

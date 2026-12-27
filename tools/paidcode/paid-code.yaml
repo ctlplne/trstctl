@@ -169,18 +169,6 @@ features:
       routes: [/scim/v2, /auth/saml, /auth/ldap, /api/v1/auth/saml, /api/v1/auth/ldap]
       prefixes: [TRSTCTL_AUTH_SAML, TRSTCTL_AUTH_LDAP, TRSTCTL_AUTH_SCIM, TRSTCTL_SCIM]
     outside:
-      - path: internal/api/saml_replay.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise.
-      - path: internal/api/auth_saml_return.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise.
-      - path: internal/api/ldap_account_throttle.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise.
       - path: internal/orchestrator/ldap_writeback.go
         state: stays
         reason: Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth.
@@ -188,9 +176,8 @@ features:
         state: stays
         reason: Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth.
       - path: internal/api/auth.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Its SAML and LDAP handlers move; local and OIDC sign-in stay.
+        state: stays
+        reason: "Local and OIDC sign-in, sessions and the rules for a session; another sign-in way exists only when the Enterprise code registers it."
       - path: internal/crypto/samlsp
         state: stays
         reason: Parsing and signature checks are direct cryptography.
@@ -201,7 +188,7 @@ features:
       - path: internal/api/api.go
         state: stays
         reason: The route table of all features; without the Enterprise code the route refuses.
-        covers: [/scim/v2/, GET /auth/saml/acs, GET /auth/saml/login, GET /auth/saml/metadata, GET /auth/saml/slo, POST /auth/ldap/login, POST /auth/ldap/password, POST /auth/saml/acs, POST /auth/saml/slo]
+        covers: ["/scim/v2/"]
       - path: internal/api/api_admission.go
         state: stays
         reason: A shared safety check on request size and origin.
@@ -232,57 +219,41 @@ features:
       routes: [/api/v1/audit/anchors, /api/v1/compliance/report-schedules, /api/v1/compliance/report-runs, /api/v1/compliance/report-signing-key]
     outside:
       - path: internal/server/audit_anchoring.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Runs and reports the anchoring that the Enterprise code supplies, and says what a free installation reads without it.
       - path: internal/api/audit_anchors.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: An organization reads the anchors it already has; nothing here makes one.
       - path: internal/api/routes_compliance_reports.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: The route table of free reports, legal holds, reads of existing runs and schedule requests that refuse without the Enterprise signer.
+        covers: ["/api/v1/compliance/report-runs/{id}", "/api/v1/compliance/report-runs/{id}/artifact", "/api/v1/compliance/report-runs/{id}/legal-hold", "/api/v1/compliance/report-runs/{id}/requeue", "/api/v1/compliance/report-schedules", "/api/v1/compliance/report-schedules/preview", "/api/v1/compliance/report-schedules/{id}/pause", "/api/v1/compliance/report-schedules/{id}/resume", "/api/v1/compliance/report-schedules/{id}/run", "/api/v1/compliance/report-schedules/{id}/runs", "/api/v1/compliance/report-signing-key"]
       - path: internal/api/compliance.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Free evidence packs and inventory, and reads and pauses of existing schedules; a new or resumed schedule refuses without the Enterprise signer.
+        covers: ["GET /api/v1/compliance/report-runs/{id}", "GET /api/v1/compliance/report-runs/{id}/artifact", "GET /api/v1/compliance/report-schedules", "GET /api/v1/compliance/report-schedules/{id}/runs", "POST /api/v1/compliance/report-runs/{id}/requeue", "POST /api/v1/compliance/report-schedules", "POST /api/v1/compliance/report-schedules/preview", "POST /api/v1/compliance/report-schedules/{id}/pause", "POST /api/v1/compliance/report-schedules/{id}/resume", "Read GET /api/v1/compliance/report-schedules and match the exact definition and enabled state."]
       - path: internal/api/compliance_report_runs.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: An organization reads and downloads the reports it already has; a requeue refuses without the Enterprise signer.
       - path: internal/api/compliance_report_retention.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Legal holds never need a license.
       - path: internal/api/compliance_scheduled.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
-      - path: internal/server/compliance_report_retention.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
-      - path: internal/server/compliance_report_worker.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Builds report contents from the free reports and verifies saved ones; only the Enterprise signer can sign one.
       - path: internal/orchestrator/compliance_report.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Events of schedules that Core keeps and replays; the API refuses without the Enterprise signer.
       - path: internal/orchestrator/compliance_report_dispatch.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Events and outbox rows of reports that exist, replayed and reconciled by Core.
+        covers: ["/api/v1/compliance/report-runs/"]
       - path: internal/orchestrator/compliance_report_retention.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Events of legal holds, which never need a license, and of removals that Core replays.
       - path: internal/orchestrator/compliance_report_run.go
-        state: moves soon
-        order: company sign-in and audit retention
-        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+        state: stays
+        reason: Events of report runs that Core keeps and replays.
       - path: web/src/pages/audit/AuditAnchoringPanel.tsx
         state: moves soon
         order: console panels

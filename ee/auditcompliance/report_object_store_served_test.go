@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package server
+package auditcompliance_test
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"trstctl.com/trstctl/internal/server"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
@@ -44,7 +45,7 @@ func TestServedScheduledEvidencePackIsArchivedInTheObjectStore(t *testing.T) {
 	t.Cleanup(key.Destroy)
 	signer := evidencePackReportSigner{&reportWorkerSigner{key: key}}
 	srv := s3test.NewServer(t)
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *server.Deps) {
 		d.ArchiveObjectStore = srv.Open(t)
 		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(signer))
 	})
@@ -94,10 +95,10 @@ func TestServedScheduledEvidencePackIsArchivedInTheObjectStore(t *testing.T) {
 	if status != http.StatusOK || !bytes.Equal(body, stored) {
 		t.Fatalf("served artifact = %d, %d bytes; want the %d stored bytes", status, len(body), len(stored))
 	}
-	if err := h.srv.api.VerifyScheduledComplianceArtifact(body, run); err != nil {
+	if err := h.reportAPI(t).VerifyScheduledComplianceArtifact(body, run); err != nil {
 		t.Fatalf("the downloaded artifact does not verify: %v", err)
 	}
-	if err := h.srv.proj.Rebuild(ctx, h.log); err != nil {
+	if err := projections.New(h.store).Rebuild(ctx, h.log); err != nil {
 		t.Fatalf("a rebuild refused the object reference: %v", err)
 	}
 	if rebuilt, err := h.store.GetComplianceReportRun(ctx, h.tenant, run.ID); err != nil || rebuilt.ArtifactRef != wantRef {

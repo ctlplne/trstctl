@@ -936,21 +936,19 @@ type Server struct {
 	store               *store.Store
 	log                 *events.Log
 	// unboundedLogins are the login methods without subject or claim bounds.
-	unboundedLogins    []api.UnboundedLoginMethod
-	audit              *audit.Service
-	reportArchive      reportarchive.Archive
-	reportSweepMu      sync.Mutex
-	reportTenantOffset int
-	reportRetention    time.Duration           // the opt-in report retention (A206); zero keeps reports
-	reportExpiry       *complianceReportExpiry // removes reports under the report retention (A206)
-	archiveHolds       *archiveLegalHoldDelivery
-	outbox             *orchestrator.Outbox
-	outboxWake         chan struct{}
-	outboxDrainers     atomic.Int64
-	outboxSubmitters   atomic.Int64
-	outboxChanges      atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
-	idemGC             *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
-	outboxGC           *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
+	unboundedLogins  []api.UnboundedLoginMethod
+	audit            *audit.Service
+	reportArchive    reportarchive.Archive
+	reportsFactory   func(editionseam.ScheduledReportDeps) editionseam.ScheduledReports
+	reports          editionseam.ScheduledReports // the licensed report worker
+	archiveHolds     *archiveLegalHoldDelivery
+	outbox           *orchestrator.Outbox
+	outboxWake       chan struct{}
+	outboxDrainers   atomic.Int64
+	outboxSubmitters atomic.Int64
+	outboxChanges    atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
+	idemGC           *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
+	outboxGC         *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
 	// blockedRenewalsSeen is where the last sweep over the renewals under way stopped.
 	blockedRenewalsSeen atomic.Pointer[store.UnfinishedRenewal]
 	obHandler           orchestrator.Handler
@@ -1217,14 +1215,16 @@ type Server struct {
 	federation FederationWorker
 
 	// Audit retention worker (R4.4); nil unless retention + archive are configured.
-	retention    editionseam.AuditRetentionWorker
-	anchoring    *auditAnchoring
-	mRetRuns     *observ.Counter
-	mRetArchived *observ.Counter
-	mRetPruned   *observ.Counter
-	mRetRetained *observ.Counter
-	mRetFailures *observ.Counter
-	mRetLastOK   *observ.Gauge
+	retention editionseam.AuditRetentionWorker
+	anchoring editionseam.AuditAnchoring
+	// anchorOffReason is set when anchoring is licensed; see auditAnchoringStatus.
+	anchorOffReason *string
+	mRetRuns        *observ.Counter
+	mRetArchived    *observ.Counter
+	mRetPruned      *observ.Counter
+	mRetRetained    *observ.Counter
+	mRetFailures    *observ.Counter
+	mRetLastOK      *observ.Gauge
 
 	// Non-audit personal-data retention worker (PRIVACY-003); nil unless enabled.
 	privacyRetention         *orchestrator.PrivacyRetentionWorker
@@ -1550,7 +1550,6 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		store:                     d.Store,
 		log:                       d.Log,
 		reportArchive:             reportarchive.Archive{Dir: reportarchive.Dir{Root: d.AuditArchiveDir}, Objects: d.ArchiveObjectStore},
-		reportRetention:           d.ComplianceReportRetention,
 		outboxWake:                make(chan struct{}, 1),
 		signer:                    d.Signer,
 		signerTopology:            d.SignerMode,
@@ -2345,23 +2344,22 @@ func (s *Server) appendAuditAPIOptions(d Deps, options *[]api.Option) *audit.Ser
 	s.audit = auditSvc
 	*options = append(*options, api.WithAudit(auditSvc), api.WithAssurance(s.assuranceAssembler(d.Store, auditSvc)))
 	anchorInterval, anchorOff := auditAnchorCadence(d)
-	var anchoring editionseam.AuditAnchorWorker
 	if d.AuditComplianceFactory != nil {
 		runtime := d.AuditComplianceFactory(editionseam.AuditComplianceDeps{
 			Audit: auditSvc, Log: d.Log, Signer: d.AuditSigningKey, Checkpoints: d.Store,
 			Timestamper: auditTimestamper{srv: s}, Retention: d.AuditRetention, ArchiveDir: d.AuditArchiveDir,
 			ArchiveStore: d.ArchiveObjectStore, AnchorInterval: anchorInterval, Tenants: d.Store,
+			AnchorOffReason: anchorOff, Registry: s.registry, Logger: s.logger,
 		})
 		s.retention = runtime.Retention
-		anchoring = runtime.Anchoring
+		s.anchoring, s.anchorOffReason, s.reportsFactory = runtime.Anchoring, &anchorOff, runtime.Reports
 		*options = append(*options, api.WithAuditAnchor(runtime.Anchor))
 	}
-	s.anchoring = newAuditAnchoring(s.registry, anchoring, d.AuditComplianceFactory != nil, anchorInterval, anchorOff)
 	var anchors api.AuditAnchorReader
 	if d.Store != nil {
 		anchors = d.Store
 	}
-	*options = append(*options, api.WithAuditAnchoring(s.anchoring.status, anchors))
+	*options = append(*options, api.WithAuditAnchoring(s.auditAnchoringStatus, anchors))
 	return auditSvc
 }
 
@@ -3032,15 +3030,15 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	if d.Store != nil {
 		credentials := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
 		s.observerEvents = newObserverEventDelivery(d.Store, credentials.ResolveConfiguredTenantCredential)
-		s.reportExpiry = &complianceReportExpiry{store: d.Store, orch: orch, archive: s.reportArchive}
+		s.attachScheduledReports(d, orch)
 		s.archiveHolds = &archiveLegalHoldDelivery{orch: orch, objects: d.ArchiveObjectStore}
 	}
 	switch {
 	case s.obHandler != nil:
 	case s.caSigner != nil:
-		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: s.reportExpiry, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, issue: s.issueLeafWithValidity, authorityIssue: authorityIssue, chainPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.caCertDER}), orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, defaultProfile: d.DefaultProfile, leafProfile: s.leafProfile, ensureCRL: ensureCRL, publishCRL: publishCRL, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
+		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, issue: s.issueLeafWithValidity, authorityIssue: authorityIssue, chainPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.caCertDER}), orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, defaultProfile: d.DefaultProfile, leafProfile: s.leafProfile, ensureCRL: ensureCRL, publishCRL: publishCRL, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
 	default:
-		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: s.reportExpiry, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, authorityIssue: authorityIssue, orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
+		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, authorityIssue: authorityIssue, orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
 	}
 	if dispatcher, ok := s.obHandler.(*issuanceDispatcher); ok {
 		dispatcher.driftRoots = append([]string(nil), d.DriftRoots...)

@@ -293,11 +293,15 @@ func WithComplianceReportObjectStore(store objectstore.Store) Option {
 	return func(c *config) { c.complianceReportArchive.Objects = store }
 }
 
+// scheduledReportsNeedLicense is the one sentence for a build or license that
+// makes no signed reports.
+const scheduledReportsNeedLicense = "Scheduled compliance reports need an Enterprise license."
+
 func (a *API) complianceReportBlockers() []string {
 	blockers := []string{}
 	signer, ok := a.complianceEvidence.(ComplianceScheduledSigner)
 	if !ok || len(signer.ScheduledVerificationKeyDER()) == 0 {
-		blockers = append(blockers, "Scheduled compliance reports need an Enterprise license.")
+		blockers = append(blockers, scheduledReportsNeedLicense)
 	}
 	if err := a.complianceReportArchive.Ready(); err != nil {
 		blockers = append(blockers, "Configure audit.archive_dir as a mounted private 0700 directory writable by the control plane, or audit.archive_object_store with an object store.")

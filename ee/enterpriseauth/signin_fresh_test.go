@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api_test
+package enterpriseauth
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ func TestDirectorySignInIsFreshA277(t *testing.T) {
 	cfg.VerifyLDAPLogin = func(_ context.Context, username string, _ []byte) (auth.Claims, error) {
 		return auth.Claims{Subject: username, Email: username + "@example.test"}, nil
 	}
-	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 	before := time.Now().Add(-time.Second).Unix()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/auth/ldap/login", bytes.NewReader([]byte(`{"username":"alice","password":"correct horse"}`)))

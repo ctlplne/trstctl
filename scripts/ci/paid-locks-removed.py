@@ -257,7 +257,7 @@ def says_no(text: str) -> bool:
         return True
     if '"ready":false' in flat and "license" in flat:
         return True
-    return '"items":[]' in flat or '"support_tiers":[]' in flat
+    return any(f'"{name}":[]' in flat for name in ("items", "schedules", "support_tiers"))
 
 
 def tool_says_no(text: str, token: str) -> bool:

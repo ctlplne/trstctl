@@ -3696,9 +3696,11 @@ func TestTenantEnterpriseAuthCompositionBoundary(t *testing.T) {
 	}
 	checks := map[string][]string{
 		"../cmd/trstctl/ee_attach.go":          {"lic.Has(license.FeatureEnterpriseSSO)", "deps.TenantAuthFactory = eeenterpriseauth.Build"},
-		"../internal/server/auth.go":           {"buildOIDCAuthConfig", "d.TenantAuthFactory(", "mergeSAMLAuthConfig", "mergeLDAPAuthConfig", "newBrowserSessionIssuer(secret, ttl, d.Store)"},
+		"../internal/server/auth.go":           {"buildOIDCAuthConfig", "d.TenantAuthFactory(", "withSignInWays(oidcCfg, extra.Ways)", "newBrowserSessionIssuer(secret, ttl, d.Store)"},
 		"../internal/api/scim.go":              {"func WithSCIM(", "a.allowSpecialRouteRequest(", "a.scim.NewHandler("},
 		"../internal/api/api.go":               {`mux.Handle("/scim/v2/", handler)`},
+		"../internal/api/signin_way.go":        {"func (a *API) mountSignInWays(", "issueLoginSessionWithBindings("},
+		"../ee/enterpriseauth/builders.go":     {"out.Ways = append(out.Ways, saml.way())", "out.Ways = append(out.Ways, ldap.way())"},
 		"../ee/enterpriseauth/scim_handler.go": {"a.idem.DoBound(", "a.idem.LookupBound(", "a.allowRequest(w, r, tenantID, tokenKey)"},
 	}
 	for path, needles := range checks {

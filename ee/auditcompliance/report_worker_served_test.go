@@ -1,21 +1,17 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package server
+package auditcompliance_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	"trstctl.com/trstctl/internal/server"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
@@ -24,38 +20,6 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 )
-
-type reportWorkerSigner struct {
-	key         crypto.DigestSigner
-	calls       atomic.Int32
-	fail        atomic.Bool
-	unavailable atomic.Bool
-}
-
-func (s *reportWorkerSigner) ExportEvidencePack(context.Context, string, api.ComplianceFramework) (api.ComplianceEvidencePack, error) {
-	return api.ComplianceEvidencePack{}, errors.New("unexpected evidence-pack export")
-}
-
-func (s *reportWorkerSigner) SignScheduledManifest(_ context.Context, manifest json.RawMessage) (json.RawMessage, error) {
-	s.calls.Add(1)
-	if s.unavailable.Load() {
-		return nil, status.Error(codes.Unavailable, "test isolated signer unavailable")
-	}
-	if s.fail.Load() {
-		return nil, errors.New("test signer unavailable")
-	}
-	signature, err := crypto.SignMessage(s.key, manifest)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(struct {
-		Manifest     json.RawMessage `json:"manifest"`
-		Signature    []byte          `json:"signature"`
-		PublicKeyDER []byte          `json:"public_key_der"`
-	}{manifest, signature, s.key.Public().DER})
-}
-
-func (s *reportWorkerSigner) ScheduledVerificationKeyDER() []byte { return s.key.Public().DER }
 
 func TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge(t *testing.T) {
 	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
@@ -69,7 +33,7 @@ func TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge(t *testing.T
 	if err := os.Chmod(archiveRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *server.Deps) {
 		d.AuditArchiveDir = archiveRoot
 		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(signer))
 	})
@@ -108,7 +72,7 @@ func TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge(t *testing.T
 	if err != nil || !selected.NextRunAt.Equal(due) {
 		t.Fatalf("seeded due schedule = %+v, %v", selected, err)
 	}
-	if _, _, _, err := h.srv.reportArchive.FindRun(ctx, h.tenant,
+	if _, _, _, err := h.worker(t).Deps().Archive.FindRun(ctx, h.tenant,
 		orchestrator.ComplianceReportRunID(h.tenant, scheduleID, due)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("empty private archive should have no signed run: %v", err)
 	}
@@ -124,7 +88,7 @@ func TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge(t *testing.T
 		t.Fatalf("failed signer receipt = %+v, %v", run, err)
 	}
 	signer.unavailable.Store(false)
-	didProcess, err := h.srv.runComplianceReportDue(ctx, selected, time.Now().UTC().Add(2*time.Minute))
+	didProcess, err := h.worker(t).RunDue(ctx, selected, time.Now().UTC().Add(2*time.Minute))
 	if err != nil || !didProcess {
 		t.Fatalf("retry due edge = %t, %v", didProcess, err)
 	}
@@ -132,8 +96,8 @@ func TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge(t *testing.T
 	if err != nil || completed.Status != "completed" || completed.Attempt != 2 || completed.ArtifactDigest == "" {
 		t.Fatalf("completed report receipt = %+v, %v", completed, err)
 	}
-	artifact, err := h.srv.reportArchive.Read(ctx, completed.ArtifactRef, h.tenant, run.ID, completed.ArtifactDigest)
-	if err != nil || h.srv.api.VerifyScheduledComplianceArtifact(artifact, completed) != nil {
+	artifact, err := h.worker(t).Deps().Archive.Read(ctx, completed.ArtifactRef, h.tenant, run.ID, completed.ArtifactDigest)
+	if err != nil || h.reportAPI(t).VerifyScheduledComplianceArtifact(artifact, completed) != nil {
 		t.Fatalf("independent archived signed readback = %v, artifact bytes %d", err, len(artifact))
 	}
 	if err := api.New(h.store, nil, nil).VerifyScheduledComplianceArtifact(artifact, completed); err != nil {
@@ -183,7 +147,7 @@ func TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge(t *testing.T
 		t.Fatalf("completed report did not advance next due edge: %+v, %v", advanced, err)
 	}
 	// Repeating the old selected due edge cannot sign or complete again.
-	didProcess, err = h.srv.runComplianceReportDue(ctx, selected, time.Now().UTC().Add(2*time.Minute))
+	didProcess, err = h.worker(t).RunDue(ctx, selected, time.Now().UTC().Add(2*time.Minute))
 	if err != nil || didProcess || signer.calls.Load() != 2 {
 		t.Fatalf("old due edge repeated: processed %t calls %d err %v", didProcess, signer.calls.Load(), err)
 	}
@@ -225,7 +189,7 @@ func TestComplianceReportWorkerDeadLetterRequeueAndRecover(t *testing.T) {
 	if err := os.Chmod(archiveRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *server.Deps) {
 		d.AuditArchiveDir = archiveRoot
 		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(signer))
 	})
@@ -250,7 +214,7 @@ func TestComplianceReportWorkerDeadLetterRequeueAndRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	for attempt := 1; attempt <= 5; attempt++ {
-		processed, err := h.srv.runComplianceReportDue(ctx, schedule, time.Now().UTC().Add(time.Hour))
+		processed, err := h.worker(t).RunDue(ctx, schedule, time.Now().UTC().Add(time.Hour))
 		if err != nil || !processed {
 			t.Fatalf("failed report attempt %d = %t, %v", attempt, processed, err)
 		}
@@ -279,7 +243,7 @@ func TestComplianceReportWorkerDeadLetterRequeueAndRecover(t *testing.T) {
 		t.Fatalf("requeued due edge = %+v, %v", requeued, err)
 	}
 	signer.fail.Store(false)
-	processed, err := h.srv.runComplianceReportDue(ctx, schedule, time.Now().UTC().Add(time.Hour))
+	processed, err := h.worker(t).RunDue(ctx, schedule, time.Now().UTC().Add(time.Hour))
 	if err != nil || !processed {
 		t.Fatalf("recovery attempt = %t, %v", processed, err)
 	}
@@ -307,7 +271,7 @@ func TestComplianceReportScheduleRunNowMakesTheNextPassRunIt(t *testing.T) {
 	if err := os.Chmod(archiveRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *server.Deps) {
 		d.AuditArchiveDir = archiveRoot
 		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(&reportWorkerSigner{key: key}))
 	})
@@ -357,7 +321,7 @@ func TestOneBrokenReportScheduleDoesNotStopTheOthers(t *testing.T) {
 	if err := os.Chmod(archiveRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *server.Deps) {
 		d.AuditArchiveDir = archiveRoot
 		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(&reportWorkerSigner{key: key}))
 	})

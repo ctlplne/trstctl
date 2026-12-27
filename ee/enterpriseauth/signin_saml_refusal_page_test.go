@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api_test
+package enterpriseauth
 
 import (
 	"errors"
@@ -18,8 +18,8 @@ import (
 // with an explanation instead of a raw problem document; an API caller keeps
 // the 401 problem. A user who maps to no tenant gets the tenant-access page.
 func TestSAMLRefusalSendsABrowserToTheSignInPage(t *testing.T) {
-	post := func(cfg api.AuthConfig, accept string) *httptest.ResponseRecorder {
-		h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	post := func(cfg authFixture, accept string) *httptest.ResponseRecorder {
+		h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 		form := url.Values{"SAMLResponse": {"fixture-assertion"}}
 		req := httptest.NewRequest(http.MethodPost, "/auth/saml/acs", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

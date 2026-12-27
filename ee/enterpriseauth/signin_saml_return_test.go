@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api_test
+package enterpriseauth
 
 import (
 	"net/http"
@@ -14,7 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 )
 
-func samlReturnConfig(t *testing.T) (api.AuthConfig, *auth.SessionIssuer) {
+func samlReturnConfig(t *testing.T) (authFixture, *auth.SessionIssuer) {
 	t.Helper()
 	cfg, sessions := authConfig()
 	cfg.SAMLEnabled = true
@@ -43,7 +43,7 @@ func TestSAMLReturnContextRejectsTamperingBeforeAssertionVerification(t *testing
 				verified = true
 				return auth.Claims{Subject: "saml-user"}, nil
 			}
-			h := api.New(nil, nil, nil, api.WithAuth(cfg))
+			h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 			login := httptest.NewRecorder()
 			h.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/saml/login?return_to=%2Fcertificates", nil))
 			if login.Code != http.StatusFound {
@@ -76,7 +76,7 @@ func TestSAMLReturnContextRejectsTamperingBeforeAssertionVerification(t *testing
 			if name == "wrong key" {
 				cfg.Sessions = auth.NewSessionIssuer([]byte(strings.Repeat("x", 32)), time.Hour)
 				cfg.Sessions.Now = func() time.Time { return clock }
-				h = api.New(nil, nil, nil, api.WithAuth(cfg))
+				h = api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 			}
 			completed := httptest.NewRecorder()
 			h.ServeHTTP(completed, samlReturnCallback(modified))
@@ -91,7 +91,7 @@ func TestSAMLReturnCookiesAndIDPDefault(t *testing.T) {
 	for _, secure := range []bool{true, false} {
 		cfg, _ := samlReturnConfig(t)
 		cfg.Secure = secure
-		h := api.New(nil, nil, nil, api.WithAuth(cfg))
+		h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 		login := httptest.NewRecorder()
 		h.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/saml/login?return_to=%2Fcertificates", nil))
 		found := 0
@@ -137,7 +137,7 @@ func TestSAMLReturnCookiesAndIDPDefault(t *testing.T) {
 			}
 			return auth.Claims{Subject: "idp-user"}, nil
 		}
-		h = api.New(nil, nil, nil, api.WithAuth(cfg))
+		h = api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 		form := url.Values{"SAMLResponse": {"fixture-assertion"}, "return_to": {"/unbound-form"}}
 		req := httptest.NewRequest(http.MethodPost, "/auth/saml/acs?return_to=%2Funbound-query", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -193,8 +193,8 @@ func TestSAMLLoginResumesBoundLocalPathAcrossInstances(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			startConfig, _ := samlReturnConfig(t)
 			callbackConfig, sessions := samlReturnConfig(t)
-			start := api.New(nil, nil, nil, api.WithAuth(startConfig))
-			finish := api.New(nil, nil, nil, api.WithAuth(callbackConfig))
+			start := api.New(nil, nil, nil, api.WithAuth(startConfig.config()))
+			finish := api.New(nil, nil, nil, api.WithAuth(callbackConfig.config()))
 			login := httptest.NewRecorder()
 			start.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/saml/login?return_to="+url.QueryEscape(tc.input), nil))
 			if login.Code != http.StatusFound {

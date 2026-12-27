@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package server
+package auditcompliance_test
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"trstctl.com/trstctl/internal/server"
 
 	"github.com/jackc/pgx/v5"
 
@@ -54,7 +55,7 @@ func newA206Retention(t *testing.T, objects objectstore.Store, retention time.Du
 	if err := os.Mkdir(r.archive, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r.h = newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	r.h = newOperatingServedHarness(t, config.Protocols{}, func(d *server.Deps) {
 		if objects != nil {
 			d.ArchiveObjectStore = objects
 		} else {
@@ -105,7 +106,7 @@ func (r *a206Retention) upsertSchedule(t *testing.T, scheduleID string, i int, e
 // returns how many removals it queued.
 func (r *a206Retention) expire(t *testing.T, after time.Duration) int {
 	t.Helper()
-	queued, err := r.h.srv.expireComplianceReportsOnce(t.Context(), time.Now().UTC().Add(after))
+	queued, err := r.h.worker(t).Expire(t.Context(), time.Now().UTC().Add(after))
 	if err != nil {
 		t.Fatalf("retention sweep: %v", err)
 	}
@@ -194,7 +195,7 @@ func (r *a206Retention) dueRemoval(t *testing.T, id string) {
 func (r *a206Retention) dispatchRemoval(t *testing.T) bool {
 	t.Helper()
 	scope := orchestrator.DestinationScope{IncludeDestinations: []string{store.ComplianceReportArtifactExpiryDestination}}
-	claimed, err := r.h.srv.outbox.DispatchOneScoped(t.Context(), r.h.srv.obHandler, scope)
+	claimed, err := r.h.srv.Outbox().DispatchOneScoped(t.Context(), r.h.worker(t), scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +309,7 @@ func TestServedReportRetentionRemovesUnheldReportsAndKeepsHeldOnes(t *testing.T)
 			if !present(held) {
 				t.Fatal("the held report was removed")
 			}
-			if status, body := r.download(t, held.ID); status != http.StatusOK || r.h.srv.api.VerifyScheduledComplianceArtifact(body, held) != nil {
+			if status, body := r.download(t, held.ID); status != http.StatusOK || r.h.reportAPI(t).VerifyScheduledComplianceArtifact(body, held) != nil {
 				t.Fatalf("download of the held report = %d (%d bytes)", status, len(body))
 			}
 
@@ -326,7 +327,7 @@ func TestServedReportRetentionRemovesUnheldReportsAndKeepsHeldOnes(t *testing.T)
 			}
 
 			// A rebuild from the log converges on the same holds and removals.
-			if err := r.h.srv.proj.Rebuild(t.Context(), r.h.log); err != nil {
+			if err := projections.New(r.h.store).Rebuild(t.Context(), r.h.log); err != nil {
 				t.Fatalf("rebuild: %v", err)
 			}
 			for _, run := range r.runs {
@@ -431,7 +432,7 @@ func TestServedReportRetentionNeverRecordsARemovalItCannotConfirm(t *testing.T) 
 		t.Fatalf("removal rows = %q, want one retrying", rows)
 	}
 	var openUntil time.Time
-	for _, c := range r.h.srv.outbox.CircuitStates() {
+	for _, c := range r.h.srv.Outbox().CircuitStates() {
 		if c.TenantID == r.h.tenant && c.Destination == store.ComplianceReportArtifactExpiryDestination &&
 			c.State == orchestrator.CircuitOpen && c.Failures == 3 {
 			openUntil = c.OpenUntil

@@ -4,17 +4,13 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"math"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -25,25 +21,17 @@ import (
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/store"
 )
 
 // Cookie names for the browser SSO login + session flow.
 const (
-	sessionCookieName       = "__Host-trstctl_session"
-	devSessionCookieName    = "trstctl_session"
-	preLoginCookieName      = "trstctl_oidc_prelogin"
-	stateCookieName         = "trstctl_oidc_state"
-	nonceCookieName         = "trstctl_oidc_nonce"
-	pkceCookieName          = "trstctl_oidc_pkce"
-	samlStateCookieName     = "trstctl_saml_state"
-	samlRequestIDCookieName = "trstctl_saml_request_id"
-	// samlReauthCookieName (A277-O1) marks an SP-initiated sign-in that must
-	// be fresh: the instant it began, which the assertion's AuthnInstant must
-	// not precede.
-	samlReauthCookieName = "trstctl_saml_reauth"
+	sessionCookieName    = "__Host-trstctl_session"
+	devSessionCookieName = "trstctl_session"
+	preLoginCookieName   = "trstctl_oidc_prelogin"
+	stateCookieName      = "trstctl_oidc_state"
+	nonceCookieName      = "trstctl_oidc_nonce"
+	pkceCookieName       = "trstctl_oidc_pkce"
 	// csrfCookieName carries the double-submit CSRF token. Unlike the session
 	// cookie it is NOT HttpOnly: the SPA reads it and echoes it in the
 	// X-CSRF-Token header on every mutating request, which a cross-site attacker
@@ -51,12 +39,6 @@ const (
 	csrfCookieName = "trstctl_csrf"
 	// csrfHeaderName is the header the SPA echoes the CSRF token in.
 	csrfHeaderName = "X-CSRF-Token"
-	// maxSAMLResponseBytes bounds ACS form parsing. A SAML response is XML and
-	// signature material; 2 MiB is generous for enterprise assertions while still
-	// preventing unbounded reads on the public ACS endpoint.
-	maxSAMLResponseBytes = 2 << 20
-	// maxLDAPLoginBytes bounds the public username/password login body.
-	maxLDAPLoginBytes = 16 << 10
 )
 
 // AuthTenantMapping is the non-secret part of an OIDC tenant mapping published
@@ -136,57 +118,9 @@ type AuthConfig struct {
 	// session-store authority removal fails. It must be paired with the verifier.
 	ReleaseOIDCLogoutJTI func(jti string)
 
-	SAMLEnabled bool
-	// SAMLLoginRedirect creates an SP-initiated AuthnRequest redirect URL and returns
-	// the generated request ID, so the ACS can correlate the signed response.
-	SAMLLoginRedirect func(relayState string) (redirectURL string, requestID string, err error)
-	// SAMLFreshLoginRedirect is SAMLLoginRedirect asking the IdP to
-	// authenticate the person again (ForceAuthn), for a fresh sign-in (A277-O1).
-	SAMLFreshLoginRedirect func(relayState string) (redirectURL string, requestID string, err error)
-	// VerifySAMLResponse validates the ACS POST's SAMLResponse and returns claims in
-	// the same shape as OIDC. Production wires enterpriseauth.SAMLVerifier.Verify.
-	VerifySAMLResponse func(r *http.Request, possibleRequestIDs []string) (auth.Claims, error)
-	// ResolveSAMLTenant maps SAML claims to the tenant/roles for the browser session.
-	ResolveSAMLTenant func(auth.Claims) (tenantID string, roles []string, err error)
-	// SAMLMetadata returns the SP metadata document served at /auth/saml/metadata.
-	SAMLMetadata func() ([]byte, error)
-	// SAMLSingleLogout and the four hooks below serve SAML single logout (A78).
-	// SAMLLogoutRedirect builds the SP-initiated LogoutRequest redirect for a
-	// SAML-born session and returns its request ID; VerifySAMLLogoutResponse
-	// checks the IdP's answer against that ID; VerifySAMLLogoutRequest validates
-	// an IdP-initiated LogoutRequest; SAMLLogoutResponseRedirect answers it.
-	SAMLSingleLogout           bool
-	SAMLLogoutRedirect         func(nameID, sessionIndex, relayState string) (redirectURL, requestID string, err error)
-	VerifySAMLLogoutResponse   func(r *http.Request, requestID string) error
-	VerifySAMLLogoutRequest    func(r *http.Request) (auth.SAMLLogoutRequest, error)
-	SAMLLogoutResponseRedirect func(requestID, relayState string) (string, error)
-
-	// KerberosEnabled and KerberosLogin serve Kerberos/GSSAPI browser login
-	// (A79). KerberosLogin wraps a continuation in the SPNEGO negotiation: the
-	// returned handler challenges with Negotiate, verifies the ticket behind
-	// the cryptography boundary, and calls next with the verified claims.
-	// Production wires enterpriseauth.KerberosVerifier.
-	KerberosEnabled       bool
-	KerberosLogin         func(next func(http.ResponseWriter, *http.Request, auth.Claims)) http.Handler
-	ResolveKerberosTenant func(auth.Claims) (tenantID string, roles []string, err error)
-	// NTLMEnabled and NTLMLogin serve NTLM browser login through a
-	// domain-joined helper (A80), with the same continuation shape as Kerberos.
-	NTLMEnabled       bool
-	NTLMLogin         func(next func(http.ResponseWriter, *http.Request, auth.Claims)) http.Handler
-	ResolveNTLMTenant func(auth.Claims) (tenantID string, roles []string, err error)
-
-	LDAPEnabled bool
-	// VerifyLDAPLogin binds the supplied directory credentials and returns normalized
-	// claims with directory groups. Production wires enterpriseauth.LDAPVerifier.Verify.
-	VerifyLDAPLogin func(ctx context.Context, username string, password []byte) (auth.Claims, error)
-	// ResolveLDAPTenant maps LDAP claims/groups to the tenant/roles for the browser
-	// session.
-	ResolveLDAPTenant func(auth.Claims) (tenantID string, roles []string, err error)
-	// ChangeLDAPPassword serves POST /auth/ldap/password (A81): it proves the
-	// current password and changes it in the directory. A directory refusal of
-	// the new password is a *PasswordRefusedError; a wrong current password is
-	// any other error. Nil leaves the route unmounted.
-	ChangeLDAPPassword func(ctx context.Context, username string, current, next []byte) error
+	// Ways are the further sign-in ways this build and license added. Their
+	// routes exist only when they are here.
+	Ways []SignInWay
 
 	Sessions      *auth.SessionIssuer
 	LoginRedirect string // where to send the browser after login (default "/")
@@ -263,116 +197,20 @@ func (a *API) externalBrowserAuthMethods() authMethodsResponse {
 	var methods authMethodsResponse
 	if a.auth != nil {
 		methods.OIDC = a.auth.OIDCEnabled || a.auth.Exchange != nil || a.auth.VerifyIDToken != nil
-		methods.SAML = a.auth.SAMLEnabled || a.auth.VerifySAMLResponse != nil
-		methods.LDAP = a.auth.LDAPEnabled || a.auth.VerifyLDAPLogin != nil
-		methods.Kerberos = a.auth.KerberosEnabled || a.auth.KerberosLogin != nil
-		methods.NTLM = a.auth.NTLMEnabled || a.auth.NTLMLogin != nil
-		methods.LDAPPasswordChange = a.auth.ChangeLDAPPassword != nil
+		for _, way := range a.auth.Ways {
+			switch way.Name {
+			case "saml":
+				methods.SAML = true
+			case "ldap":
+				methods.LDAP, methods.LDAPPasswordChange = true, way.PasswordChange
+			case "kerberos":
+				methods.Kerberos = true
+			case "ntlm":
+				methods.NTLM = true
+			}
+		}
 	}
 	return methods
-}
-
-type ldapLoginRequest struct {
-	Username string       `json:"username"`
-	Password ldapPassword `json:"password"`
-}
-
-type ldapPasswordChangeRequest struct {
-	Username        string       `json:"username"`
-	CurrentPassword ldapPassword `json:"current_password"`
-	NewPassword     ldapPassword `json:"new_password"`
-}
-
-// PasswordRefusedError carries a directory's own reason for refusing a new
-// password (A81); the API answers 422 with that reason.
-type PasswordRefusedError struct{ Reason string }
-
-func (e *PasswordRefusedError) Error() string {
-	return "the directory refused the new password: " + e.Reason
-}
-
-// authLDAPPasswordChange serves POST /auth/ldap/password (A81).
-func (a *API) authLDAPPasswordChange(w http.ResponseWriter, r *http.Request) {
-	if a.auth == nil || a.auth.ChangeLDAPPassword == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "LDAP password change is not configured"))
-		return
-	}
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
-	var req ldapPasswordChangeRequest
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid LDAP password change request"))
-		return
-	}
-	defer req.CurrentPassword.wipe()
-	defer req.NewPassword.wipe()
-	if strings.TrimSpace(req.Username) == "" || len(req.CurrentPassword) == 0 || len(req.NewPassword) == 0 {
-		a.writeError(w, errStatus(http.StatusBadRequest, "username, current_password and new_password are required"))
-		return
-	}
-	if !a.allowLDAPAccount(w, req.Username) {
-		return
-	}
-	err := a.auth.ChangeLDAPPassword(r.Context(), req.Username, []byte(req.CurrentPassword), []byte(req.NewPassword))
-	var refused *PasswordRefusedError
-	switch {
-	case err == nil:
-		a.ldapAccounts.succeed(req.Username)
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-	case errors.As(err, &refused):
-		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, "the directory refused the new password: "+refused.Reason))
-	default:
-		a.ldapAccounts.fail(req.Username)
-		a.writeError(w, errStatus(http.StatusUnauthorized, "LDAP bind failed"))
-	}
-}
-
-type ldapPassword []byte
-
-// UnmarshalJSON decodes the JSON string into bytes WITHOUT going through a Go
-// string, via the shared internal/secretjson decoder (AUD-201 follow-up
-// I2/V14+V24).
-//
-// The obvious implementation — unmarshal into a string, then copy to []byte —
-// silently defeats wipe() below. A Go string is immutable, so that copy of the
-// password stays on the heap until the GC happens to collect it, and nothing can
-// zero it in the meantime (AN-8).
-//
-// The previous hand-rolled decoder here defeated the wipe a second way: it grew
-// its output from a cap-0 slice, so a 100-byte password left a trail of
-// abandoned 8/16/32/64-byte prefix arrays on the heap that wipe() can never
-// reach — the exact mechanism the Mongo builder fixed with preallocation. It
-// had also diverged from secretjson: it accepted unescaped control bytes and
-// folded lone or invalid surrogates to U+FFFD, lossy for a bind credential
-// (two malformed inputs decoded to the same password bytes). secretjson
-// preallocates exactly once, rejects both, and wipes the previous buffer; this
-// wrapper keeps only the null case and the API-branded error.
-//
-// One residual worth naming: raw itself is the decoder's buffer over the request
-// body and still holds the password. Wiping that is the HTTP layer's problem,
-// not this type's, and it is a mutable []byte, so it remains addressable.
-func (p *ldapPassword) UnmarshalJSON(raw []byte) error {
-	if len(raw) == 4 && string(raw) == "null" {
-		secret.Wipe(*p)
-		*p = (*p)[:0]
-		return nil
-	}
-	out, err := secretjson.UnquoteBytes(raw)
-	if err != nil {
-		return fmt.Errorf("api: password must be a valid JSON string")
-	}
-	secret.Wipe(*p)
-	*p = out
-	return nil
-}
-
-func (p ldapPassword) wipe() {
-	for i := range p {
-		p[i] = 0
-	}
-	runtime.KeepAlive(p)
 }
 
 // authLogin starts the OIDC flow: it sets short-lived state and nonce cookies
@@ -619,345 +457,6 @@ func (a *API) recordPreLoginMismatch(ctx context.Context, reason string) {
 	a.auth.RecordPreLoginMismatch(ctx, reason)
 }
 
-// authSAMLLogin starts an SP-initiated SAML flow and redirects the browser to the
-// IdP's SSO endpoint.
-func (a *API) authSAMLLogin(w http.ResponseWriter, r *http.Request) {
-	if a.auth.SAMLLoginRedirect == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "SAML login is not configured"))
-		return
-	}
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
-	state, err := auth.RandomState()
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	// A277-O1: reauth=1 asks the IdP to authenticate the person again
-	// (ForceAuthn); the ACS proves it from the assertion's AuthnInstant.
-	reauth := r.URL.Query().Get("reauth") == "1"
-	redirect := a.auth.SAMLLoginRedirect
-	if reauth {
-		if a.auth.SAMLFreshLoginRedirect == nil {
-			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "a fresh SAML sign-in is not configured"))
-			return
-		}
-		redirect = a.auth.SAMLFreshLoginRedirect
-	}
-	redirectURL, requestID, err := redirect(state)
-	if err != nil {
-		a.writeError(w, errStatus(http.StatusBadGateway, "SAML AuthnRequest failed"))
-		return
-	}
-	if err := a.setSAMLReturnCookies(w, r, state, requestID); err != nil {
-		a.writeError(w, errStatus(http.StatusInternalServerError, "SAML return context could not be created"))
-		return
-	}
-	a.setTransientCookie(w, samlStateCookieName, state)
-	a.setTransientCookie(w, samlRequestIDCookieName, requestID)
-	if reauth {
-		a.setTransientCookie(w, samlReauthCookieName, strconv.FormatInt(time.Now().Unix(), 10))
-	} else {
-		a.clearCookie(w, samlReauthCookieName)
-	}
-	http.Redirect(w, r, redirectURL, http.StatusFound)
-}
-
-// authSAMLACS completes both SP-initiated and IdP-initiated SAML POST-binding
-// login, then mints the normal browser session.
-func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
-	if a.auth.VerifySAMLResponse == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "SAML login is not configured"))
-		return
-	}
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
-	// M0029: the POST binding is always a urlencoded form, so any other body
-	// type (a cross-site text/plain form) is refused before it is parsed.
-	if r.Method == http.MethodPost && !isSAMLFormContentType(r.Header.Get("Content-Type")) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid SAML response"))
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxSAMLResponseBytes)
-	if err := r.ParseForm(); err != nil {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid SAML response"))
-		return
-	}
-	var possibleRequestIDs []string
-	var returnTo string
-	clearCookies := []string{samlReturnCookie0, samlReturnCookie1}
-	if relayState := r.Form.Get("RelayState"); relayState != "" {
-		// The cookies stay: another site can post here with any state, and must not
-		// end a sign-in that this browser has under way.
-		refuse := func(detail string, cause error) {
-			a.refuseBrowserSignIn(w, r, "saml", http.StatusBadRequest, detail, cause, "sign_in_refused", "")
-		}
-		stateCookie, err := r.Cookie(samlStateCookieName)
-		if err != nil || stateCookie.Value == "" || stateCookie.Value != relayState {
-			refuse("invalid SAML state", errors.New("this browser started no sign-in, took too long, or started another one since"))
-			return
-		}
-		requestIDCookie, err := r.Cookie(samlRequestIDCookieName)
-		if err != nil || requestIDCookie.Value == "" {
-			refuse("missing SAML request ID", nil)
-			return
-		}
-		possibleRequestIDs = []string{requestIDCookie.Value}
-		returnTo, err = a.samlReturnPath(r, relayState, requestIDCookie.Value)
-		if err != nil {
-			refuse("invalid or expired SAML return context; restart sign-in", err)
-			return
-		}
-		clearCookies = append(clearCookies, samlStateCookieName, samlRequestIDCookieName, samlReauthCookieName)
-	}
-	claims, err := a.auth.VerifySAMLResponse(r, possibleRequestIDs)
-	if err != nil {
-		a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", err, "sign_in_refused", returnTo, clearCookies...)
-		return
-	}
-	// C0292: a verified response is accepted once. The replay window is the
-	// verifier's freshness bound, so a second post of the same bytes is refused.
-	if !a.samlReplay.firstUse(r.Form.Get("SAMLResponse"), time.Now()) {
-		a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", errors.New("this SAML response was already used"), "sign_in_refused", returnTo, clearCookies...)
-		return
-	}
-	// A277-O1: a fresh sign-in must be one. An IdP that reused its session
-	// (an AuthnInstant before this sign-in began, or none) did not
-	// authenticate the person again, so no session is minted and the old one
-	// stays as it was. One minute allows for the IdP's clock.
-	if started, fresh := a.samlReauthStarted(r, possibleRequestIDs); fresh &&
-		(claims.AuthTime == 0 || claims.AuthTime < started.Add(-time.Minute).Unix()) {
-		for _, name := range clearCookies {
-			a.clearCookie(w, name)
-		}
-		if prefersLoginRecoveryPage(r) {
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Referrer-Policy", "no-referrer")
-			recovery := "/login?reauth=1&error=reauthentication_not_proven"
-			if returnTo != "" {
-				recovery += "&return_to=" + url.QueryEscape(returnTo)
-			}
-			http.Redirect(w, r, recovery, http.StatusSeeOther)
-			return
-		}
-		a.writeProblem(w, problem.New(http.StatusUnauthorized, "the identity provider did not sign you in again; a fresh sign-in is required").
-			WithExtension("error", "insufficient_user_authentication"))
-		return
-	}
-	resolve := a.auth.ResolveSAMLTenant
-	if resolve == nil {
-		resolve = a.auth.ResolveTenant
-	}
-	tenantID, roles, err := a.resolveLoginTenantWith(claims, resolve)
-	if err != nil {
-		a.refuseBrowserSignIn(w, r, "saml", http.StatusForbidden, "no tenant for this user", err, "tenant_access_not_configured", returnTo, clearCookies...)
-		return
-	}
-	// C0292: the same response is also refused by every replica and after a
-	// restart, through the tenant's single-use record.
-	if first, err := a.firstSAMLResponse(r.Context(), tenantID, r.Form.Get("SAMLResponse")); err != nil {
-		a.writeError(w, err)
-		return
-	} else if !first {
-		a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", errors.New("this SAML response was already used"), "sign_in_refused", returnTo, clearCookies...)
-		return
-	}
-	// C0292: the assertion ID is single-use too, so a re-wrapped copy of a
-	// used assertion (different bytes, same signed assertion) is refused.
-	if claims.SAMLAssertionID != "" {
-		if first, err := a.firstSAMLAssertion(r.Context(), tenantID, claims); err != nil {
-			a.writeError(w, err)
-			return
-		} else if !first {
-			a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", errors.New("this SAML assertion was already used"), "sign_in_refused", returnTo, clearCookies...)
-			return
-		}
-	}
-	a.issueLoginSessionWithBindings(w, r, claims, tenantID, roles, returnTo, nil, &auth.SAMLSessionBinding{Issuer: claims.Issuer, NameID: claims.SAMLNameID, SessionIndex: claims.SAMLSessionIndex}, clearCookies...)
-}
-
-// samlReauthStarted is when an SP-initiated fresh sign-in began (A277-O1);
-// only a response correlated to that sign-in's own request carries it.
-func (a *API) samlReauthStarted(r *http.Request, possibleRequestIDs []string) (time.Time, bool) {
-	if len(possibleRequestIDs) == 0 {
-		return time.Time{}, false
-	}
-	cookie, err := r.Cookie(samlReauthCookieName)
-	if err != nil || cookie.Value == "" {
-		return time.Time{}, false
-	}
-	at, err := strconv.ParseInt(cookie.Value, 10, 64)
-	if err != nil || at <= 0 {
-		// A damaged marker still asked for a fresh sign-in: prove it from now.
-		return time.Now(), true
-	}
-	return time.Unix(at, 0), true
-}
-
-func (a *API) authSAMLMetadata(w http.ResponseWriter, _ *http.Request) {
-	if a.auth.SAMLMetadata == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "SAML metadata is not configured"))
-		return
-	}
-	data, err := a.auth.SAMLMetadata()
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/samlmetadata+xml")
-	_, _ = w.Write(data)
-}
-
-// isSAMLFormContentType reports whether a SAML ACS POST is declared as a
-// urlencoded form, the only encoding the POST binding uses.
-func isSAMLFormContentType(v string) bool {
-	mediaType, _, err := mime.ParseMediaType(v)
-	return err == nil && mediaType == "application/x-www-form-urlencoded"
-}
-
-// decodeLDAPAuthBody reads a pre-login LDAP request (M0029): it must be declared
-// application/json, which a cross-site form cannot send, and must hold exactly
-// one JSON value, so a text/plain form body cannot pass as one.
-func decodeLDAPAuthBody(w http.ResponseWriter, r *http.Request, v any) error {
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		return errors.New("content type must be application/json")
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxLDAPLoginBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return errors.New("unexpected data after the request body")
-	}
-	return nil
-}
-
-// authLDAPLogin completes a username/password directory bind, maps directory
-// groups to tenant roles, then mints the normal browser session.
-func (a *API) authLDAPLogin(w http.ResponseWriter, r *http.Request) {
-	if a.auth.VerifyLDAPLogin == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "LDAP login is not configured"))
-		return
-	}
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
-	var req ldapLoginRequest
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid LDAP login request"))
-		return
-	}
-	defer req.Password.wipe()
-	if !a.allowLDAPAccount(w, req.Username) {
-		return
-	}
-	claims, err := a.auth.VerifyLDAPLogin(r.Context(), req.Username, []byte(req.Password))
-	if err != nil {
-		if errors.Is(err, auth.ErrPasswordChangeRequired) {
-			// A81: the credential is right but the directory wants it changed;
-			// the console opens the password-change form on this problem.
-			a.writeProblem(w, problem.New(http.StatusForbidden, "password change required"))
-			return
-		}
-		a.ldapAccounts.fail(req.Username)
-		// The reason (unreachable directory, TLS trust, unknown user, the
-		// directory's bind answer) goes to the operator log only; the person
-		// signing in learns nothing that tells an attacker which part failed.
-		slog.Warn("ldap sign-in refused", slog.String("username", logSafeName(req.Username)), slog.String("reason", err.Error()))
-		a.writeError(w, errStatus(http.StatusUnauthorized, "LDAP bind failed"))
-		return
-	}
-	a.ldapAccounts.succeed(req.Username)
-	resolve := a.auth.ResolveLDAPTenant
-	if resolve == nil {
-		resolve = a.auth.ResolveTenant
-	}
-	tenantID, roles, err := a.resolveLoginTenantWith(claims, resolve)
-	if err != nil {
-		a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
-		return
-	}
-	// A277: the directory just verified the password the person typed, so
-	// this sign-in is fresh as of now.
-	claims.AuthTime = time.Now().Unix()
-	a.issueLoginSession(w, r, claims, tenantID, roles)
-}
-
-// authKerberosLogin serves GET /auth/kerberos/login (A79): the SPNEGO
-// negotiation runs behind the cryptography boundary; once the ticket verifies,
-// the principal is mapped to a tenant and the normal browser session is minted,
-// honoring a local return_to like the other login routes.
-func (a *API) authKerberosLogin(w http.ResponseWriter, r *http.Request) {
-	if a.auth == nil || a.auth.KerberosLogin == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "Kerberos login is not configured"))
-		return
-	}
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
-	a.kerberosOnce.Do(func() {
-		a.kerberosHandler = a.auth.KerberosLogin(func(w http.ResponseWriter, r *http.Request, claims auth.Claims) {
-			resolve := a.auth.ResolveKerberosTenant
-			if resolve == nil {
-				resolve = a.auth.ResolveTenant
-			}
-			returnTo := safeLoginReturnPath(r.URL.Query().Get("return_to"))
-			tenantID, roles, err := a.resolveLoginTenantWith(claims, resolve)
-			if err != nil {
-				a.refuseBrowserSignIn(w, r, "kerberos", http.StatusForbidden, "no tenant for this user",
-					fmt.Errorf("%w (subject %s)", err, logSafeName(claims.Subject)), "tenant_access_not_configured", returnTo)
-				return
-			}
-			if claims, err = a.directoryAccountClaims(r.Context(), tenantID, claims); err != nil {
-				a.writeError(w, err)
-				return
-			}
-			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, returnTo, nil)
-		})
-	})
-	a.kerberosHandler.ServeHTTP(w, r)
-}
-
-// authNTLMLogin serves GET /auth/ntlm/login (A80): the NTLM challenge sequence
-// is relayed to the configured domain-joined helper; once it reports the
-// authenticated account, the account is mapped to a tenant and the normal
-// browser session is minted, honoring a local return_to.
-func (a *API) authNTLMLogin(w http.ResponseWriter, r *http.Request) {
-	if a.auth == nil || a.auth.NTLMLogin == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "NTLM login is not configured"))
-		return
-	}
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
-	a.ntlmOnce.Do(func() {
-		a.ntlmHandler = a.auth.NTLMLogin(func(w http.ResponseWriter, r *http.Request, claims auth.Claims) {
-			resolve := a.auth.ResolveNTLMTenant
-			if resolve == nil {
-				resolve = a.auth.ResolveTenant
-			}
-			returnTo := safeLoginReturnPath(r.URL.Query().Get("return_to"))
-			tenantID, roles, err := a.resolveLoginTenantWith(claims, resolve)
-			if err != nil {
-				a.refuseBrowserSignIn(w, r, "ntlm", http.StatusForbidden, "no tenant for this user",
-					fmt.Errorf("%w (subject %s)", err, logSafeName(claims.Subject)), "tenant_access_not_configured", returnTo)
-				return
-			}
-			if claims, err = a.directoryAccountClaims(r.Context(), tenantID, claims); err != nil {
-				a.writeError(w, err)
-				return
-			}
-			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, returnTo, nil)
-		})
-	})
-	a.ntlmHandler.ServeHTTP(w, r)
-}
-
 // directoryAccountClaims gives a Kerberos or NTLM sign-in the subject its
 // tenant already records for the account (C0130). The verifiers hand over one
 // canonical spelling, but a member recorded before they did, or added by hand,
@@ -1191,14 +690,14 @@ func (a *API) authLogout(w http.ResponseWriter, r *http.Request) {
 	if !a.enforceCSRF(w, r) {
 		return
 	}
-	var samlSession *auth.Session
+	var ended *auth.Session
 	if a.auth != nil && a.auth.Sessions != nil {
 		if cookie, err := r.Cookie(a.browserSessionCookieName()); err == nil {
 			session, err := a.auth.Sessions.VerifyForLogoutContext(r.Context(), cookie.Value)
 			if err == nil {
 				err = a.auth.Sessions.RevokeContext(r.Context(), session.TenantID, session.ID)
-				if err == nil && session.SAMLNameID != "" {
-					samlSession = &session
+				if err == nil {
+					ended = &session
 				}
 			}
 			if err != nil && !errors.Is(err, auth.ErrSessionInvalid) &&
@@ -1210,207 +709,26 @@ func (a *API) authLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	a.clearCookie(w, a.browserSessionCookieName())
 	a.clearCookie(w, csrfCookieName)
-	// A78: a SAML-born session is also ended at the IdP. The local session is
-	// already revoked above; the browser is handed the IdP's single logout
-	// redirect, and the IdP's LogoutResponse lands on /auth/saml/slo.
-	if samlSession != nil && a.auth.SAMLSingleLogout && a.auth.SAMLLogoutRedirect != nil {
-		relayState, err := auth.RandomState()
-		if err != nil {
-			a.writeError(w, err)
-			return
+	// A78: a session born at an identity provider may also be ended there. The
+	// local session is already revoked above; the browser is handed the
+	// provider's logout address.
+	if ended != nil {
+		for _, way := range a.auth.Ways {
+			if way.ProviderLogout == nil {
+				continue
+			}
+			logoutURL, err := way.ProviderLogout(SignInHost{a: a}, w, *ended)
+			if err != nil {
+				a.writeError(w, err)
+				return
+			}
+			if logoutURL != "" {
+				a.writeJSON(w, http.StatusOK, map[string]string{"logout_url": logoutURL})
+				return
+			}
 		}
-		logoutURL, requestID, err := a.auth.SAMLLogoutRedirect(samlSession.SAMLNameID, samlSession.SAMLSessionIndex, relayState)
-		if err != nil {
-			a.writeError(w, errStatus(http.StatusBadGateway, "SAML logout request could not be built; the local session is signed out"))
-			return
-		}
-		binding, err := a.auth.Sessions.SealLoginReturn(samlLogoutBindingPurpose, relayState, requestID, "/")
-		if err != nil {
-			a.writeError(w, errStatus(http.StatusBadGateway, "SAML logout context could not be issued; the local session is signed out"))
-			return
-		}
-		a.setTransientCookie(w, samlLogoutStateCookieName, relayState)
-		a.setTransientCookie(w, samlLogoutRequestIDCookieName, requestID)
-		a.setTransientCookie(w, samlLogoutBindingCookieName, binding)
-		a.writeJSON(w, http.StatusOK, map[string]string{"logout_url": logoutURL})
-		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-const (
-	samlLogoutStateCookieName     = "trstctl_saml_logout_state"
-	samlLogoutRequestIDCookieName = "trstctl_saml_logout_request_id"
-	samlLogoutBindingCookieName   = "trstctl_saml_logout_binding"
-	samlLogoutBindingPurpose      = "tenant-saml-logout"
-)
-
-// authSAMLSLO is the SP's single logout service (A78). A SAMLResponse answers
-// this browser's own sign-out (SP-initiated): it must match the request this
-// browser started, and then the browser lands on the login page. A SAMLRequest
-// is the IdP ending the user's sessions (IdP-initiated): it is verified against
-// the IdP metadata, every session of that NameID in the tenant the SAML mapping
-// resolves is revoked, and the IdP receives a LogoutResponse.
-func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
-	if a.auth == nil || !a.auth.SAMLSingleLogout || a.auth.VerifySAMLLogoutResponse == nil || a.auth.VerifySAMLLogoutRequest == nil {
-		a.writeProblem(w, problem.New(http.StatusNotFound, "SAML single logout is not configured"))
-		return
-	}
-	if len(r.URL.RawQuery) > 384<<10 {
-		a.writeError(w, errStatus(http.StatusRequestEntityTooLarge, "SAML logout query is too large"))
-		return
-	}
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
-	select {
-	case a.samlLogoutSlots <- struct{}{}:
-		defer func() { <-a.samlLogoutSlots }()
-	default:
-		a.writeRateLimitExceeded(w, time.Second)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxSAMLResponseBytes)
-	if err := r.ParseForm(); err != nil {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid SAML logout message"))
-		return
-	}
-	switch {
-	case r.Form.Get("SAMLResponse") != "":
-		stateCookie, err := r.Cookie(samlLogoutStateCookieName)
-		requestCookie, reqErr := r.Cookie(samlLogoutRequestIDCookieName)
-		bindingCookie, bindingErr := r.Cookie(samlLogoutBindingCookieName)
-		if err != nil || reqErr != nil || bindingErr != nil || a.auth.Sessions == nil ||
-			stateCookie.Value == "" || requestCookie.Value == "" || stateCookie.Value != r.Form.Get("RelayState") {
-			a.writeError(w, errStatus(http.StatusBadRequest, "SAML logout response does not belong to a sign-out this browser started"))
-			return
-		}
-		if destination, err := a.auth.Sessions.OpenLoginReturn(samlLogoutBindingPurpose,
-			stateCookie.Value, requestCookie.Value, bindingCookie.Value); err != nil || destination != "/" {
-			a.writeError(w, errStatus(http.StatusBadRequest, "SAML logout response does not belong to a sign-out this browser started"))
-			return
-		}
-		if err := a.auth.VerifySAMLLogoutResponse(r, requestCookie.Value); err != nil {
-			a.writeError(w, errStatus(http.StatusUnauthorized, "SAML logout response verification failed"))
-			return
-		}
-		a.clearCookie(w, samlLogoutStateCookieName)
-		a.clearCookie(w, samlLogoutRequestIDCookieName)
-		a.clearCookie(w, samlLogoutBindingCookieName)
-		a.clearCookie(w, a.browserSessionCookieName())
-		a.clearCookie(w, csrfCookieName)
-		redirect := a.auth.LoginRedirect
-		if redirect == "" {
-			redirect = "/"
-		}
-		http.Redirect(w, r, redirect, http.StatusFound)
-	case r.Form.Get("SAMLRequest") != "":
-		logout, err := a.auth.VerifySAMLLogoutRequest(r)
-		if err != nil {
-			a.writeError(w, errStatus(http.StatusUnauthorized, "SAML logout request verification failed"))
-			return
-		}
-		resolve := a.auth.ResolveSAMLTenant
-		if resolve == nil {
-			resolve = a.auth.ResolveTenant
-		}
-		// C0216: a LogoutRequest carries the NameID and nothing else, so the
-		// sessions are found by the IdP and NameID the sign-in recorded, in
-		// whichever tenant and under whichever subject the sign-in mapped to.
-		var located auth.SAMLLogoutOutcome
-		if a.auth.Sessions != nil {
-			located, err = a.auth.Sessions.RevokeSAMLBindingContext(r.Context(), logout.Issuer, logout.NameID, logout.SessionIndex, logout.IssueInstant)
-			if err != nil {
-				a.writeError(w, errStatus(http.StatusServiceUnavailable, "session revocation is not confirmed; the identity provider may retry"))
-				return
-			}
-		}
-		// Sessions from before that record are found the earlier way: by the
-		// tenant the NameID alone maps to.
-		tenantID, _, mapErr := a.resolveLoginTenantWith(auth.Claims{Subject: logout.NameID, Issuer: logout.Issuer, SAMLNameID: logout.NameID}, resolve)
-		if mapErr != nil && located.Known == 0 {
-			// Nothing here is known by that name: the IdP is not told Success.
-			a.writeProblem(w, problem.New(http.StatusForbidden, "the SAML logout request names a user with no session on record and no tenant; nothing was signed out"))
-			return
-		}
-		if mapErr != nil {
-			tenantID = located.Tenants[0]
-		}
-		if a.auth.Sessions != nil && mapErr == nil {
-			// M0042: only sessions that existed when the IdP issued the request
-			// end, so a replay cannot sign out a later sign-in.
-			if err := a.auth.Sessions.RevokeSubjectCreatedBeforeContext(r.Context(), tenantID, logout.NameID, logout.SessionIndex, logout.IssueInstant); err != nil {
-				a.writeError(w, errStatus(http.StatusServiceUnavailable, "session revocation is not confirmed; the identity provider may retry"))
-				return
-			}
-		}
-		// M0042: a request ID is honored once. The record follows the
-		// revocation, which is idempotent, so an IdP retry after a failed
-		// revocation is not mistaken for a replay.
-		first, err := a.firstSAMLLogoutRequest(r.Context(), tenantID, logout)
-		if err != nil {
-			a.writeError(w, errStatus(http.StatusServiceUnavailable, "SAML logout request could not be recorded; the identity provider may retry"))
-			return
-		}
-		if !first {
-			a.writeError(w, errStatus(http.StatusBadRequest, "SAML logout request was already processed"))
-			return
-		}
-		if a.auth.SAMLLogoutResponseRedirect == nil {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		responseURL, err := a.auth.SAMLLogoutResponseRedirect(logout.ID, r.Form.Get("RelayState"))
-		if err != nil {
-			a.writeError(w, errStatus(http.StatusBadGateway, "the sessions are signed out but the SAML logout response could not be built"))
-			return
-		}
-		a.clearCookie(w, a.browserSessionCookieName())
-		a.clearCookie(w, csrfCookieName)
-		http.Redirect(w, r, responseURL, http.StatusFound)
-	default:
-		a.writeError(w, errStatus(http.StatusBadRequest, "the SAML logout message carries neither SAMLRequest nor SAMLResponse"))
-	}
-}
-
-// firstSAMLResponse records the digest of a verified SAML response per tenant
-// and reports whether it had not been used. The record lives as long as the
-// in-process cache's window and is shared by replicas and kept across
-// restarts; without a store the per-process cache above is the only guard.
-func (a *API) firstSAMLResponse(ctx context.Context, tenantID, response string) (bool, error) {
-	if a.store == nil || response == "" {
-		return true, nil
-	}
-	key := crypto.SHA256Hex([]byte(response))
-	return a.store.FirstMachineCredentialUse(ctx, tenantID, "saml-acs", key, time.Now().Add(samlReplayTTL), 0)
-}
-
-// firstSAMLAssertion records the assertion ID per tenant and IdP and reports
-// whether it had not been used (C0292).
-func (a *API) firstSAMLAssertion(ctx context.Context, tenantID string, claims auth.Claims) (bool, error) {
-	key := crypto.SHA256Hex([]byte(claims.Issuer + "\x00" + claims.SAMLAssertionID))
-	if a.store == nil {
-		return a.samlReplay.firstUse("saml-assertion\x00"+tenantID+"\x00"+key, time.Now()), nil
-	}
-	return a.store.FirstMachineCredentialUse(ctx, tenantID, "saml-assertion", key, time.Now().Add(samlReplayTTL), 0)
-}
-
-// samlLogoutReplayTTL outlives the verifier's IssueInstant window plus its
-// clock skew, so a request cannot be replayed after its record is gone.
-const samlLogoutReplayTTL = 10 * time.Minute
-
-// firstSAMLLogoutRequest records the request's ID per tenant and IdP and
-// reports whether it had not been seen. It is durable when the API has a store
-// (shared by replicas, kept across restarts) and per process otherwise.
-func (a *API) firstSAMLLogoutRequest(ctx context.Context, tenantID string, logout auth.SAMLLogoutRequest) (bool, error) {
-	if logout.ID == "" {
-		return true, nil
-	}
-	key := crypto.SHA256Hex([]byte(logout.Issuer + "\x00" + logout.ID))
-	if a.store == nil {
-		return a.samlReplay.firstUse("saml-logout\x00"+tenantID+"\x00"+key, time.Now()), nil
-	}
-	return a.store.FirstMachineCredentialUse(ctx, tenantID, "saml-logout", key, time.Now().Add(samlLogoutReplayTTL), 0)
 }
 
 func preferredWebLocale(acceptLanguage string) string {
@@ -1609,13 +927,16 @@ func (a *API) sessionLookup(r *http.Request) (auth.Session, bool, error) {
 }
 
 func (a *API) setTransientCookie(w http.ResponseWriter, name, value string) {
-	// OIDC returns by top-level GET, so Lax preserves its correlation cookies.
-	// SAML POST binding needs None on its HTTPS correlation/return cookies; Lax
-	// drops them on the cross-site ACS POST. None requires Secure in browsers.
-	// Plaintext development keeps Lax and cannot support cross-site SAML POST.
+	a.setCorrelationCookie(w, name, value, false)
+}
+
+// setCorrelationCookie keeps a sign-in's state for ten minutes. OIDC returns by
+// top-level GET, so Lax preserves its cookies. An identity provider's cross-site
+// form post (the SAML POST binding) needs None, which browsers accept only on a
+// Secure cookie; plaintext development keeps Lax and cannot take such a post.
+func (a *API) setCorrelationCookie(w http.ResponseWriter, name, value string, crossSitePost bool) {
 	sameSite := http.SameSiteLaxMode
-	if a.auth.Secure && (name == samlStateCookieName || name == samlRequestIDCookieName || name == samlReturnCookie0 || name == samlReturnCookie1 ||
-		name == samlLogoutStateCookieName || name == samlLogoutRequestIDCookieName || name == samlLogoutBindingCookieName) {
+	if crossSitePost {
 		sameSite = http.SameSiteNoneMode
 	}
 	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004)
@@ -1664,25 +985,6 @@ func (a *API) clearCookie(w http.ResponseWriter, name string) {
 		Name: name, Value: "", Path: "/", HttpOnly: true,
 		Secure: a.auth.Secure, SameSite: http.SameSiteStrictMode, MaxAge: -1,
 	})
-}
-
-// allowLDAPAccount applies the per-account failed-bind budget to the LDAP login
-// and password-change routes (C0313).
-func (a *API) allowLDAPAccount(w http.ResponseWriter, username string) bool {
-	ok, retryAfter := a.ldapAccounts.allow(username)
-	if !ok {
-		// A per-account lock after repeated wrong passwords, not a tenant rate
-		// limit: it refuses the right password too until it expires.
-		minutes := int(math.Ceil(retryAfter.Minutes()))
-		if minutes < 1 {
-			minutes = 1
-		}
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
-		slog.Warn("ldap sign-in refused", slog.String("username", logSafeName(username)), slog.String("reason", "account locked after repeated failed sign-ins"))
-		a.writeProblem(w, problem.New(http.StatusTooManyRequests,
-			fmt.Sprintf("too many failed sign-ins for this account; it is locked for %d more minutes, even with the right password", minutes)))
-	}
-	return ok
 }
 
 // logSafeName bounds a caller-supplied account name for the operator log and

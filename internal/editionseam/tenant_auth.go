@@ -31,11 +31,10 @@ type TenantAuthDeps struct {
 	SAMLEncryptionKeyPKCS8 []byte
 }
 type TenantAuthConfig struct {
-	SAML     *api.AuthConfig
-	LDAP     *api.AuthConfig
-	Kerberos *api.AuthConfig
-	NTLM     *api.AuthConfig
-	SCIM     *api.SCIMConfig
+	// Ways are the added sign-in ways, in the order their settings win when
+	// several share a session: SAML, LDAP, Kerberos, NTLM.
+	Ways []api.SignInWay
+	SCIM *api.SCIMConfig
 	// LDAPWriteback attaches LDAP directory writeback (A83); nil when off.
 	LDAPWriteback *api.LDAPWritebackConfig
 }

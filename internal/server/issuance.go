@@ -140,7 +140,7 @@ type issuanceDispatcher struct {
 	// observerEvents posts rotation and rollback events to external observers
 	// (A180).
 	observerEvents *observerEventDelivery
-	reportExpiry   *complianceReportExpiry // removes reports under the report retention (A206)
+	reportExpiry   *reportExpiryDelivery // removes reports under the report retention (A206)
 	// cloudStorePropagationWindow bounds a cloud-store member's wait for its
 	// load balancer to serve the store's certificate (A166-L3).
 	cloudStorePropagationWindow time.Duration

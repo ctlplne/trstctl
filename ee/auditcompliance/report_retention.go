@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package server
+package auditcompliance
 
 import (
 	"context"
@@ -14,8 +14,6 @@ import (
 	"trstctl.com/trstctl/internal/objectstore"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
-	"trstctl.com/trstctl/internal/reportarchive"
-	"trstctl.com/trstctl/internal/store"
 )
 
 // A206: the opt-in report retention (audit.report_retention). Each scheduler
@@ -34,17 +32,17 @@ const complianceReportRetentionSweepLimit = 100
 // again.
 const complianceReportLegalHoldRecheck = 24 * time.Hour
 
-// expireComplianceReportsOnce queues the removal of up to 100 reports past the
+// expireOnce queues the removal of up to 100 reports past the
 // retention window.
-func (s *Server) expireComplianceReportsOnce(ctx context.Context, now time.Time) (int, error) {
-	if s.reportRetention <= 0 || s.store == nil || s.orch == nil {
+func (s *ReportWorker) expireOnce(ctx context.Context, now time.Time) (int, error) {
+	if s.d.Retention <= 0 || s.d.Store == nil || s.d.Orch == nil {
 		return 0, nil
 	}
-	tenants, err := s.store.TenantsWithCompletedComplianceReports(ctx)
+	tenants, err := s.d.Store.TenantsWithCompletedComplianceReports(ctx)
 	if err != nil {
 		return 0, err
 	}
-	cutoff := now.Add(-s.reportRetention)
+	cutoff := now.Add(-s.d.Retention)
 	requested := 0
 	// One tenant's failure is reported and the sweep goes on to the others.
 	var failures []error
@@ -52,7 +50,7 @@ func (s *Server) expireComplianceReportsOnce(ctx context.Context, now time.Time)
 		if requested >= complianceReportRetentionSweepLimit {
 			break
 		}
-		due, err := s.store.ComplianceReportRunsPastRetention(ctx, tenantID, cutoff, now, complianceReportRetentionSweepLimit-requested)
+		due, err := s.d.Store.ComplianceReportRunsPastRetention(ctx, tenantID, cutoff, now, complianceReportRetentionSweepLimit-requested)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("compliance report retention of tenant %s: %w", tenantID, err))
 			continue
@@ -61,8 +59,8 @@ func (s *Server) expireComplianceReportsOnce(ctx context.Context, now time.Time)
 			queued := false
 			// A busy run (a hold change, its own removal, an overlapping
 			// leader) is left for the next sweep.
-			if _, err := s.store.WithComplianceReportRunLock(ctx, candidate.TenantID, candidate.ScheduleID, candidate.DueAt, func() error {
-				run, err := s.store.GetComplianceReportRun(ctx, candidate.TenantID, candidate.ID)
+			if _, err := s.d.Store.WithComplianceReportRunLock(ctx, candidate.TenantID, candidate.ScheduleID, candidate.DueAt, func() error {
+				run, err := s.d.Store.GetComplianceReportRun(ctx, candidate.TenantID, candidate.ID)
 				if err != nil {
 					return err
 				}
@@ -71,7 +69,7 @@ func (s *Server) expireComplianceReportsOnce(ctx context.Context, now time.Time)
 					(run.Retention.StorageLockedUntil != nil && now.Before(*run.Retention.StorageLockedUntil)) {
 					return nil
 				}
-				if err := s.orch.RequestComplianceReportArtifactExpiry(ctx, run, s.reportRetention); err != nil {
+				if err := s.d.Orch.RequestComplianceReportArtifactExpiry(ctx, run, s.d.Retention); err != nil {
 					return err
 				}
 				queued = true
@@ -108,36 +106,23 @@ func (e *complianceReportRemovalError) Error() string             { return e.err
 func (e *complianceReportRemovalError) Unwrap() error             { return e.err }
 func (e *complianceReportRemovalError) SafeDeliveryClass() string { return e.class }
 
-// complianceReportExpiry is the outbox delivery that removes one report.
-type complianceReportExpiry struct {
-	store   *store.Store
-	orch    *orchestrator.Orchestrator
-	archive reportarchive.Archive
-	now     func() time.Time
-}
-
-func (e *complianceReportExpiry) Deliver(ctx context.Context, m orchestrator.Message) error {
-	if e == nil {
-		return orchestrator.DefiniteNoEffect(errors.New("server: report retention is not configured"))
-	}
+// Deliver is the outbox delivery that removes one report.
+func (e *ReportWorker) Deliver(ctx context.Context, m orchestrator.Message) error {
 	var pl projections.ComplianceReportArtifactExpiry
 	if err := json.Unmarshal(m.Payload, &pl); err != nil || pl.RunID == "" {
-		return orchestrator.DefiniteNoEffect(fmt.Errorf("server: report expiry payload: %v", err))
+		return orchestrator.DefiniteNoEffect(fmt.Errorf("auditcompliance: report expiry payload: %v", err))
 	}
-	run, err := e.store.GetComplianceReportRun(ctx, m.TenantID, pl.RunID)
+	run, err := e.d.Store.GetComplianceReportRun(ctx, m.TenantID, pl.RunID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return orchestrator.DefiniteNoEffect(errors.New("server: the report run is gone"))
+		return orchestrator.DefiniteNoEffect(errors.New("auditcompliance: the report run is gone"))
 	}
 	if err != nil {
 		return err
 	}
 	now := time.Now
-	if e.now != nil {
-		now = e.now
-	}
 	var outcome error
-	acquired, err := e.store.WithComplianceReportRunLock(ctx, run.TenantID, run.ScheduleID, run.DueAt, func() error {
-		current, err := e.store.GetComplianceReportRun(ctx, run.TenantID, run.ID)
+	acquired, err := e.d.Store.WithComplianceReportRunLock(ctx, run.TenantID, run.ScheduleID, run.DueAt, func() error {
+		current, err := e.d.Store.GetComplianceReportRun(ctx, run.TenantID, run.ID)
 		if err != nil {
 			return err
 		}
@@ -146,7 +131,7 @@ func (e *complianceReportExpiry) Deliver(ctx context.Context, m orchestrator.Mes
 		if current.Retention.ArtifactExpiredAt != nil || current.Retention.Held() || current.ArtifactDigest != pl.Digest {
 			return nil
 		}
-		if err := e.archive.Remove(ctx, current.ArtifactRef, current.TenantID, current.ID, current.ArtifactDigest); err != nil {
+		if err := e.d.Archive.Remove(ctx, current.ArtifactRef, current.TenantID, current.ID, current.ArtifactDigest); err != nil {
 			// A208: the archive's Object Lock protects the report. Record
 			// until when, so the sweep asks again then instead of retrying.
 			var locked *objectstore.ErrLocked
@@ -155,24 +140,24 @@ func (e *complianceReportExpiry) Deliver(ctx context.Context, m orchestrator.Mes
 				if locked.LegalHold || until.IsZero() {
 					until = now().Add(complianceReportLegalHoldRecheck)
 				}
-				return e.orch.DeferComplianceReportArtifactExpiry(ctx, current.TenantID, current.ID, current.ArtifactDigest, until, locked.LegalHold)
+				return e.d.Orch.DeferComplianceReportArtifactExpiry(ctx, current.TenantID, current.ID, current.ArtifactDigest, until, locked.LegalHold)
 			}
 			outcome = &complianceReportRemovalError{complianceReportRemovalRefused,
-				fmt.Errorf("server: remove report %s under retention: %w", current.ID, err)}
+				fmt.Errorf("auditcompliance: remove report %s under retention: %w", current.ID, err)}
 			return nil
 		}
-		gone, err := e.archive.Gone(ctx, current.ArtifactRef, current.TenantID, current.ID, current.ArtifactDigest)
+		gone, err := e.d.Archive.Gone(ctx, current.ArtifactRef, current.TenantID, current.ID, current.ArtifactDigest)
 		switch {
 		case err != nil:
 			outcome = &complianceReportRemovalError{complianceReportRemovalUnconfirmed,
-				fmt.Errorf("server: confirm report %s is gone: %w", current.ID, err)}
+				fmt.Errorf("auditcompliance: confirm report %s is gone: %w", current.ID, err)}
 			return nil
 		case !gone:
 			outcome = &complianceReportRemovalError{complianceReportRemovalKept,
-				fmt.Errorf("server: report %s is still present after removal", current.ID)}
+				fmt.Errorf("auditcompliance: report %s is still present after removal", current.ID)}
 			return nil
 		}
-		return e.orch.RecordComplianceReportArtifactExpired(ctx, current.TenantID, current.ID, current.ArtifactDigest,
+		return e.d.Orch.RecordComplianceReportArtifactExpired(ctx, current.TenantID, current.ID, current.ArtifactDigest,
 			time.Duration(pl.RetentionSeconds)*time.Second, now())
 	})
 	if err != nil {
@@ -180,7 +165,7 @@ func (e *complianceReportExpiry) Deliver(ctx context.Context, m orchestrator.Mes
 	}
 	if !acquired {
 		// A hold change holds the run's lock; the outbox retries.
-		return fmt.Errorf("server: report %s is busy; the removal retries", run.ID)
+		return fmt.Errorf("auditcompliance: report %s is busy; the removal retries", run.ID)
 	}
 	return outcome
 }

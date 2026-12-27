@@ -67,7 +67,7 @@ func (r *a206Retention) hold208(t *testing.T, id string) a208Hold {
 func TestServedArchiveLegalHoldIsSetInTheBucketAndReadBack(t *testing.T) {
 	srv := s3test.NewServer(t)
 	objects := &lockingObjectStore{Store: srv.Open(t), until: map[string]time.Time{}, holds: map[string]bool{}}
-	r := newA206Retention(t, objects, 24*time.Hour, 2)
+	r := newA206Retention(t, objects, 2)
 	object := r.runs[0].ArtifactRef
 	place := func(object, reason string) (int, []byte) {
 		return secretsReq(t, r.h, http.MethodPost, "/api/v1/archives/legal-holds", r.writer, map[string]string{"object": object, "reason": reason})
@@ -199,7 +199,7 @@ func TestServedArchiveLegalHoldIsSetInTheBucketAndReadBack(t *testing.T) {
 func TestServedReportLegalHoldAlsoHoldsItsObjectInTheBucket(t *testing.T) {
 	srv := s3test.NewServer(t)
 	objects := &lockingObjectStore{Store: srv.Open(t), until: map[string]time.Time{}, holds: map[string]bool{}, configured: true}
-	r := newA206Retention(t, objects, 24*time.Hour, 1)
+	r := newA206Retention(t, objects, 1)
 	run := r.runs[0]
 	status, body := r.hold(t, run.ID, "litigation hold 2026-208")
 	if status != http.StatusOK || !bytes.Contains(body, []byte(`"storage":{"id"`)) || !bytes.Contains(body, []byte(`"status":"pending"`)) {

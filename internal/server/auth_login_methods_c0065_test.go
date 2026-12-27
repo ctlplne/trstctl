@@ -14,7 +14,7 @@ import (
 // subject namespace.
 func TestC0065BrowserLoginMethodsNamesEveryEnabledMethod(t *testing.T) {
 	cfg := &api.AuthConfig{}
-	got := browserLoginMethods(cfg, editionseam.TenantAuthConfig{SAML: cfg, NTLM: cfg})
+	got := browserLoginMethods(cfg, editionseam.TenantAuthConfig{Ways: []api.SignInWay{{Name: "saml"}, {Name: "ntlm"}}})
 	if want := []string{"oidc", "saml", "ntlm"}; !slices.Equal(got, want) {
 		t.Fatalf("methods = %v, want %v", got, want)
 	}

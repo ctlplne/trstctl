@@ -89,15 +89,34 @@ func buildOIDCAuth(o config.OIDC, secure bool, httpClient *http.Client) (api.Opt
 // browserLoginMethods names the browser login methods that are configured.
 func browserLoginMethods(oidcCfg *api.AuthConfig, extra editionseam.TenantAuthConfig) []string {
 	var methods []string
-	for _, m := range []struct {
-		name string
-		cfg  *api.AuthConfig
-	}{{"oidc", oidcCfg}, {"saml", extra.SAML}, {"ldap", extra.LDAP}, {"kerberos", extra.Kerberos}, {"ntlm", extra.NTLM}} {
-		if m.cfg != nil {
-			methods = append(methods, m.name)
-		}
+	if oidcCfg != nil {
+		methods = append(methods, "oidc")
+	}
+	for _, way := range extra.Ways {
+		methods = append(methods, way.Name)
 	}
 	return methods
+}
+
+// withSignInWays adds the licensed sign-in ways to the OIDC configuration. With
+// no OIDC the first way's settings carry the sessions.
+func withSignInWays(base *api.AuthConfig, ways []api.SignInWay) *api.AuthConfig {
+	for _, way := range ways {
+		if base == nil {
+			first := way.Base
+			base = &first
+		}
+		if base.LoginRedirect == "" {
+			base.LoginRedirect = way.Base.LoginRedirect
+		}
+		if base.Sessions == nil {
+			base.Sessions = way.Base.Sessions
+		}
+	}
+	if base != nil {
+		base.Ways = ways
+	}
+	return base
 }
 
 // buildBrowserAuthWithDirectory builds the browser login options and also
@@ -140,27 +159,7 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 			"so until a member has signed in, another method that can issue the same subject could claim the record (C0065)",
 			"methods", strings.Join(methods, ","))
 	}
-	base := oidcCfg
-	if base == nil {
-		base = extra.SAML
-	} else if extra.SAML != nil {
-		mergeSAMLAuthConfig(base, extra.SAML)
-	}
-	if base == nil {
-		base = extra.LDAP
-	} else if extra.LDAP != nil {
-		mergeLDAPAuthConfig(base, extra.LDAP)
-	}
-	if base == nil {
-		base = extra.Kerberos
-	} else if extra.Kerberos != nil {
-		mergeKerberosAuthConfig(base, extra.Kerberos)
-	}
-	if base == nil {
-		base = extra.NTLM
-	} else if extra.NTLM != nil {
-		mergeNTLMAuthConfig(base, extra.NTLM)
-	}
+	base := withSignInWays(oidcCfg, extra.Ways)
 	// Local sign-in rides on the same session issuer the identity providers use,
 	// so a cookie it issues verifies whatever is configured. With no identity
 	// provider the base config exists only to carry sessions: that is what makes
@@ -380,58 +379,6 @@ func oidcClientSecretAAD(tenantID, ref string) []byte {
 	// Keep this exact wire scope compatible with internal/secrets.Vault. The
 	// tenant cipher owns the open after migration; a deployment-only Vault cannot.
 	return []byte(tenantID + "/" + auth.OIDCClientSecretScope + "/" + ref + "/" + auth.OIDCClientSecretName)
-}
-
-func mergeSAMLAuthConfig(dst, src *api.AuthConfig) {
-	dst.SAMLEnabled = src.SAMLEnabled
-	dst.SAMLLoginRedirect = src.SAMLLoginRedirect
-	dst.SAMLFreshLoginRedirect = src.SAMLFreshLoginRedirect
-	dst.VerifySAMLResponse = src.VerifySAMLResponse
-	dst.ResolveSAMLTenant = src.ResolveSAMLTenant
-	dst.SAMLMetadata = src.SAMLMetadata
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
-}
-
-func mergeLDAPAuthConfig(dst, src *api.AuthConfig) {
-	dst.LDAPEnabled = src.LDAPEnabled
-	dst.VerifyLDAPLogin = src.VerifyLDAPLogin
-	dst.ResolveLDAPTenant = src.ResolveLDAPTenant
-	dst.ChangeLDAPPassword = src.ChangeLDAPPassword
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
-}
-
-func mergeKerberosAuthConfig(dst, src *api.AuthConfig) {
-	dst.KerberosEnabled = src.KerberosEnabled
-	dst.KerberosLogin = src.KerberosLogin
-	dst.ResolveKerberosTenant = src.ResolveKerberosTenant
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
-}
-
-func mergeNTLMAuthConfig(dst, src *api.AuthConfig) {
-	dst.NTLMEnabled = src.NTLMEnabled
-	dst.NTLMLogin = src.NTLMLogin
-	dst.ResolveNTLMTenant = src.ResolveNTLMTenant
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
 }
 
 func authMappingsForAPI(o config.OIDC) []api.AuthTenantMapping {

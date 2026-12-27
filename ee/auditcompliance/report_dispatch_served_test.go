@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package server
+package auditcompliance_test
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"trstctl.com/trstctl/internal/server"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
@@ -42,7 +43,7 @@ func TestServedScheduledReportDispatchAnnouncesCompletedRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	const instanceURL, tokenRef = "https://grc.service-now.example.test", "secret://itsm/grc-token" // #nosec G101 -- fabricated fixture reference; no value is real (CWE-798)
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *server.Deps) {
 		d.AuditArchiveDir = archiveRoot
 		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(signer))
 		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, InstanceURL: instanceURL, TokenRef: tokenRef}}
@@ -51,10 +52,7 @@ func TestServedScheduledReportDispatchAnnouncesCompletedRuns(t *testing.T) {
 	// The tenant webhook's public URL stays the contract; only this injected
 	// client maps its host to an owned local sink, so delivery is real.
 	sink := newFamilySink(t)
-	if h.srv.notificationTenantChannels == nil {
-		t.Fatal("the served dispatcher has no tenant channel resolver")
-	}
-	h.srv.notificationTenantChannels.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	h.srv.SetNotificationHTTPClientForTests(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Hostname() != "grc.example.test" {
 			return nil, errors.New("unexpected notification host " + req.URL.Hostname())
 		}
@@ -243,10 +241,10 @@ func TestServedScheduledReportDispatchAnnouncesCompletedRuns(t *testing.T) {
 	}
 
 	// Reconciliation and a repeated completion converge on the same rows.
-	if _, err := h.srv.orch.ReconcileOutbox(ctx, h.srv.log); err != nil {
+	if _, err := h.worker(t).Deps().Orch.ReconcileOutbox(ctx, h.log); err != nil {
 		t.Fatalf("reconcile outbox: %v", err)
 	}
-	if _, err := h.srv.orch.RecordComplianceReportRun(ctx, run); err != nil {
+	if _, err := h.worker(t).Deps().Orch.RecordComplianceReportRun(ctx, run); err != nil {
 		t.Fatalf("repeat completion: %v", err)
 	}
 	if notices, tickets, _, _ := outboxRows(run.ID); notices != 1 || tickets != 1 {

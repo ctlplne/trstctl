@@ -3,7 +3,6 @@
 package enterpriseauth
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,6 +20,7 @@ import (
 	cryptosamlsp "trstctl.com/trstctl/internal/crypto/samlsp"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/editionseam"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Build constructs tenant SAML, LDAP and SCIM only after the licensed attach seam
@@ -30,22 +30,33 @@ func Build(d editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
 	if (d.SAML.Enabled || d.LDAP.Enabled || d.Kerberos.Enabled || d.NTLM.Enabled) && d.NewSessionIssuer == nil {
 		return out, errors.New("enterprise auth requires the core browser-session issuer")
 	}
-	var err error
-	out.SAML, err = buildSAMLAuthConfig(d.SAML, d.Secure, d.NewSessionIssuer, d.SAMLEncryptionCertDER, d.SAMLEncryptionKeyPKCS8)
+	saml, err := buildSAMLSignIn(d.Store, d.SAML, d.Secure, d.NewSessionIssuer, d.SAMLEncryptionCertDER, d.SAMLEncryptionKeyPKCS8)
 	if err != nil {
 		return out, err
 	}
-	out.LDAP, err = buildLDAPAuthConfig(d.LDAP, d.Secure, d.NewSessionIssuer)
+	if saml != nil {
+		out.Ways = append(out.Ways, saml.way())
+	}
+	ldap, err := buildLDAPSignIn(d.LDAP, d.Secure, d.NewSessionIssuer)
 	if err != nil {
 		return out, err
 	}
-	out.Kerberos, err = buildKerberosAuthConfig(d.Kerberos, d.Secure, d.NewSessionIssuer)
+	if ldap != nil {
+		out.Ways = append(out.Ways, ldap.way())
+	}
+	kerberos, err := buildKerberosSignIn(d.Kerberos, d.Secure, d.NewSessionIssuer)
 	if err != nil {
 		return out, err
 	}
-	out.NTLM, err = buildNTLMAuthConfig(d.NTLM, d.Secure, d.NewSessionIssuer)
+	if kerberos != nil {
+		out.Ways = append(out.Ways, kerberos.way())
+	}
+	ntlm, err := buildNTLMSignIn(d.NTLM, d.Secure, d.NewSessionIssuer)
 	if err != nil {
 		return out, err
+	}
+	if ntlm != nil {
+		out.Ways = append(out.Ways, ntlm.way())
 	}
 	out.LDAPWriteback, err = buildLDAPWritebackConfig(d.LDAP)
 	if err != nil {
@@ -67,7 +78,7 @@ func Build(d editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
 	return out, nil
 }
 
-func buildSAMLAuthConfig(s config.SAML, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer, encryptionCertDER, encryptionKeyPKCS8 []byte) (*api.AuthConfig, error) {
+func buildSAMLSignIn(st *store.Store, s config.SAML, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer, encryptionCertDER, encryptionKeyPKCS8 []byte) (*samlSignIn, error) {
 	if !s.Enabled {
 		return nil, nil
 	}
@@ -114,45 +125,47 @@ func buildSAMLAuthConfig(s config.SAML, secure bool, newSessionIssuer func([]byt
 		TenantClaim:      s.TenantClaim,
 		GroupsClaim:      s.GroupsClaim,
 	}
-	cfg := &api.AuthConfig{
-		SAMLEnabled:        s.Enabled,
-		TenantClaim:        s.TenantClaim,
-		GroupsClaim:        s.GroupsClaim,
-		ClaimIsTenant:      s.ClaimIsTenant,
-		TenantMappings:     samlMappingsForAPI(s),
-		AllowDefaultTenant: s.AllowDefaultTenant,
-		DefaultTenant:      s.DefaultTenant,
-		DefaultRoles:       s.DefaultRoles,
-		SAMLLoginRedirect: func(relayState string) (string, string, error) {
+	return &samlSignIn{
+		base: api.AuthConfig{
+			TenantClaim:        s.TenantClaim,
+			GroupsClaim:        s.GroupsClaim,
+			ClaimIsTenant:      s.ClaimIsTenant,
+			TenantMappings:     samlMappingsForAPI(s),
+			AllowDefaultTenant: s.AllowDefaultTenant,
+			DefaultTenant:      s.DefaultTenant,
+			DefaultRoles:       s.DefaultRoles,
+			Sessions:           sessions,
+			LoginRedirect:      s.LoginRedirect,
+			Secure:             secure,
+		},
+		loginRedirect: func(relayState string) (string, string, error) {
 			redirect, err := verifier.LoginRedirect(relayState)
 			if err != nil {
 				return "", "", err
 			}
 			return redirect.URL, redirect.RequestID, nil
 		},
-		SAMLFreshLoginRedirect: func(relayState string) (string, string, error) {
+		freshLoginRedirect: func(relayState string) (string, string, error) {
 			redirect, err := verifier.FreshLoginRedirect(relayState)
 			if err != nil {
 				return "", "", err
 			}
 			return redirect.URL, redirect.RequestID, nil
 		},
-		VerifySAMLResponse:         verifier.Verify,
-		ResolveSAMLTenant:          mapper.ResolveTenant,
-		SAMLSingleLogout:           s.SingleLogout,
-		SAMLLogoutRedirect:         verifier.LogoutRedirect,
-		VerifySAMLLogoutResponse:   verifier.VerifyLogoutResponse,
-		VerifySAMLLogoutRequest:    verifier.VerifyLogoutRequest,
-		SAMLLogoutResponseRedirect: verifier.LogoutResponseRedirect,
-		SAMLMetadata:               verifier.MetadataXML,
-		Sessions:                   sessions,
-		LoginRedirect:              s.LoginRedirect,
-		Secure:                     secure,
-	}
-	return cfg, nil
+		verify:                 verifier.Verify,
+		resolveTenant:          mapper.ResolveTenant,
+		singleLogout:           s.SingleLogout,
+		logoutRedirect:         verifier.LogoutRedirect,
+		verifyLogoutResponse:   verifier.VerifyLogoutResponse,
+		verifyLogoutRequest:    verifier.VerifyLogoutRequest,
+		logoutResponseRedirect: verifier.LogoutResponseRedirect,
+		metadata:               verifier.MetadataXML,
+		replay:                 newSAMLReplayCache(),
+		logoutSlots:            make(chan struct{}, samlLogoutSlotCount),
+	}, nil
 }
 
-func buildLDAPAuthConfig(l config.LDAP, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer) (*api.AuthConfig, error) {
+func buildLDAPSignIn(l config.LDAP, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer) (*ldapSignIn, error) {
 	if !l.Enabled {
 		return nil, nil
 	}
@@ -209,29 +222,24 @@ func buildLDAPAuthConfig(l config.LDAP, secure bool, newSessionIssuer func([]byt
 		verifier.NestedMaxDepth = l.NestedGroups.MaxDepth
 		verifier.NestedGroupFilter = l.NestedGroups.GroupFilter
 	}
-	cfg := &api.AuthConfig{
-		LDAPEnabled:        l.Enabled,
-		TenantMappings:     ldapMappingsForAPI(l),
-		AllowDefaultTenant: l.AllowDefaultTenant,
-		DefaultTenant:      l.DefaultTenant,
-		DefaultRoles:       l.DefaultRoles,
-		VerifyLDAPLogin:    verifier.Verify,
-		ResolveLDAPTenant:  mapper.ResolveTenant,
-		Sessions:           sessions,
-		LoginRedirect:      l.LoginRedirect,
-		Secure:             secure,
+	way := &ldapSignIn{
+		base: api.AuthConfig{
+			TenantMappings:     ldapMappingsForAPI(l),
+			AllowDefaultTenant: l.AllowDefaultTenant,
+			DefaultTenant:      l.DefaultTenant,
+			DefaultRoles:       l.DefaultRoles,
+			Sessions:           sessions,
+			LoginRedirect:      l.LoginRedirect,
+			Secure:             secure,
+		},
+		verify:        verifier.Verify,
+		resolveTenant: mapper.ResolveTenant,
+		accounts:      newLDAPAccountThrottle(),
 	}
 	if l.PasswordChange.Enabled {
-		cfg.ChangeLDAPPassword = func(ctx context.Context, username string, current, next []byte) error {
-			err := verifier.ChangePassword(ctx, username, current, next)
-			var refused *LDAPPasswordRefusedError
-			if errors.As(err, &refused) {
-				return &api.PasswordRefusedError{Reason: refused.Reason}
-			}
-			return err
-		}
+		way.changePassword = verifier.ChangePassword
 	}
-	return cfg, nil
+	return way, nil
 }
 
 func samlMappingsForAPI(s config.SAML) []api.AuthTenantMapping {

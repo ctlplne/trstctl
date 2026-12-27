@@ -220,15 +220,9 @@ func TestServedSecondLoginMethodCannotSignInAsBoundMemberC0065(t *testing.T) {
 			SessionSecretFile: t.TempDir() + "/session.secret", SessionTTL: "1h",
 			TenantClaim: "tenant", ClaimIsTenant: true, DefaultRoles: []string{"viewer"},
 		},
-		// A stand-in directory method: any username signs in as that subject.
+		// A stand-in sign-in way: any username signs in as that subject.
 		TenantAuthFactory: func(editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
-			return editionseam.TenantAuthConfig{LDAP: &api.AuthConfig{
-				LDAPEnabled: true,
-				VerifyLDAPLogin: func(_ context.Context, username string, _ []byte) (auth.Claims, error) {
-					return auth.Claims{Subject: username, Issuer: "ldap:ldaps://directory.example", Method: "ldap"}, nil
-				},
-				ResolveLDAPTenant: func(auth.Claims) (string, []string, error) { return tenantID, []string{"viewer"}, nil },
-			}}, nil
+			return editionseam.TenantAuthConfig{Ways: []api.SignInWay{standInDirectoryWay(tenantID)}}, nil
 		},
 	})
 	if err != nil {
@@ -302,4 +296,25 @@ func TestServedSecondLoginMethodCannotSignInAsBoundMemberC0065(t *testing.T) {
 	if code, _ := directoryLogin("carol"); code != http.StatusFound {
 		t.Fatalf("directory sign-in for a subject with no member record = %d, want 302", code)
 	}
+}
+
+// standInDirectoryWay signs in whoever names itself, as a directory would.
+func standInDirectoryWay(tenantID string) api.SignInWay {
+	return api.SignInWay{Name: "ldap", Routes: func(h api.SignInHost) map[string]http.HandlerFunc {
+		return map[string]http.HandlerFunc{"POST /auth/ldap/login": func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Username string             `json:"username"`
+				Password api.SignInPassword `json:"password"`
+			}
+			if err := api.DecodeSignInBody(w, r, &req); err != nil {
+				h.Refuse(w, http.StatusBadRequest, "invalid sign-in request")
+				return
+			}
+			defer req.Password.Wipe()
+			h.IssueSession(w, r, api.BrowserSignIn{
+				Claims:   auth.Claims{Subject: req.Username, Issuer: "ldap:ldaps://directory.example", Method: "ldap"},
+				TenantID: tenantID, Roles: []string{"viewer"},
+			})
+		}}
+	}}
 }

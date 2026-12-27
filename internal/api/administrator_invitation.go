@@ -167,8 +167,8 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 		Code       localSecret `json:"code"`
 		Passphrase localSecret `json:"passphrase"`
 	}
-	defer func() { req.Code.wipe(); req.Passphrase.wipe() }()
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
+	defer func() { req.Code.Wipe(); req.Passphrase.Wipe() }()
+	if err := DecodeSignInBody(w, r, &req); err != nil {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "invalid invitation request"))
 		return
 	}

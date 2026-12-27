@@ -107,12 +107,9 @@ Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
-| `internal/api/saml_replay.go` | moves soon (company sign-in and audit retention) | Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise. |
-| `internal/api/auth_saml_return.go` | moves soon (company sign-in and audit retention) | Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise. |
-| `internal/api/ldap_account_throttle.go` | moves soon (company sign-in and audit retention) | Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise. |
 | `internal/orchestrator/ldap_writeback.go` | stays | Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth. |
 | `internal/orchestrator/scim_writeback.go` | stays | Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth. |
-| `internal/api/auth.go` | moves soon (company sign-in and audit retention) | Its SAML and LDAP handlers move; local and OIDC sign-in stay. |
+| `internal/api/auth.go` | stays | Local and OIDC sign-in, sessions and the rules for a session; another sign-in way exists only when the Enterprise code registers it. |
 | `internal/crypto/samlsp` | stays | Parsing and signature checks are direct cryptography. |
 | `internal/api/scim.go` | stays | The Core contract that the Enterprise code fills. |
 | `internal/api/api.go` | stays | The route table of all features; without the Enterprise code the route refuses. |
@@ -135,19 +132,17 @@ Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
-| `internal/server/audit_anchoring.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/api/audit_anchors.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/api/routes_compliance_reports.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/api/compliance.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/api/compliance_report_runs.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/api/compliance_report_retention.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/api/compliance_scheduled.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/server/compliance_report_retention.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/server/compliance_report_worker.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/orchestrator/compliance_report.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/orchestrator/compliance_report_dispatch.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/orchestrator/compliance_report_retention.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
-| `internal/orchestrator/compliance_report_run.go` | moves soon (company sign-in and audit retention) | Audit anchoring, retention and scheduled compliance reports are Enterprise. |
+| `internal/server/audit_anchoring.go` | stays | Runs and reports the anchoring that the Enterprise code supplies, and says what a free installation reads without it. |
+| `internal/api/audit_anchors.go` | stays | An organization reads the anchors it already has; nothing here makes one. |
+| `internal/api/routes_compliance_reports.go` | stays | The route table of free reports, legal holds, reads of existing runs and schedule requests that refuse without the Enterprise signer. |
+| `internal/api/compliance.go` | stays | Free evidence packs and inventory, and reads and pauses of existing schedules; a new or resumed schedule refuses without the Enterprise signer. |
+| `internal/api/compliance_report_runs.go` | stays | An organization reads and downloads the reports it already has; a requeue refuses without the Enterprise signer. |
+| `internal/api/compliance_report_retention.go` | stays | Legal holds never need a license. |
+| `internal/api/compliance_scheduled.go` | stays | Builds report contents from the free reports and verifies saved ones; only the Enterprise signer can sign one. |
+| `internal/orchestrator/compliance_report.go` | stays | Events of schedules that Core keeps and replays; the API refuses without the Enterprise signer. |
+| `internal/orchestrator/compliance_report_dispatch.go` | stays | Events and outbox rows of reports that exist, replayed and reconciled by Core. |
+| `internal/orchestrator/compliance_report_retention.go` | stays | Events of legal holds, which never need a license, and of removals that Core replays. |
+| `internal/orchestrator/compliance_report_run.go` | stays | Events of report runs that Core keeps and replays. |
 | `web/src/pages/audit/AuditAnchoringPanel.tsx` | moves soon (console panels) | Paid screens for anchoring and report schedules leave the Core console. |
 | `web/src/pages/policy/ScheduleReportActions.tsx` | moves soon (console panels) | Paid screens for anchoring and report schedules leave the Core console. |
 | `web/src/pages/policy/ComplianceScheduleParts.tsx` | moves soon (console panels) | Paid screens for anchoring and report schedules leave the Core console. |

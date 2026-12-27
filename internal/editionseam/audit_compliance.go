@@ -4,6 +4,8 @@ package editionseam
 
 import (
 	"context"
+	"encoding/json"
+	"log/slog"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
@@ -12,6 +14,9 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/objectstore"
+	"trstctl.com/trstctl/internal/observ"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/reportarchive"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -21,13 +26,45 @@ type AuditRetentionWorker interface {
 	RunOnce(context.Context) (audit.Summary, error)
 }
 
-// AuditAnchorWorker is supervised by core: on its cadence it timestamps each
-// tenant's full audit chain that grew since its last anchor and appends the
-// anchor to that tenant's audit log (A147). Its policy and execution are
-// supplied only by the licensed composition root.
-type AuditAnchorWorker interface {
+// AuditAnchoring is continuous audit anchoring: on its cadence it timestamps
+// each tenant's full audit chain that grew since its last anchor and appends
+// the anchor to that tenant's audit log (A147). Core runs it on the leader and
+// shows its status; the licensed composition root supplies it.
+type AuditAnchoring interface {
+	Run(context.Context)
 	RunOnce(context.Context) (AuditAnchorSummary, error)
-	Interval() time.Duration
+	Status() api.AuditAnchoringRuntime
+}
+
+// ScheduledReports produces scheduled reports and runs the report retention.
+// Core keeps the schedules, the runs, their reads and legal holds, and the
+// outbox; without this nothing is produced and nothing is removed.
+type ScheduledReports interface {
+	Run(context.Context)
+	RunOnce(context.Context) (int, error)
+	// Deliver removes one report that the retention queued.
+	Deliver(context.Context, orchestrator.Message) error
+}
+
+// ScheduledReportBuilder is what core's reporting does for the worker.
+type ScheduledReportBuilder interface {
+	BuildScheduledComplianceArtifact(ctx context.Context, tenantID string, schedule store.ComplianceReportSchedule, runID string, generatedAt time.Time) (json.RawMessage, error)
+	VerifyScheduledComplianceArtifact(artifact []byte, run store.ComplianceReportRun) error
+	ComplianceReportTicketApproved(store.ComplianceReportTicket) bool
+}
+
+// ScheduledReportDeps are the core services the report worker uses.
+type ScheduledReportDeps struct {
+	Store   *store.Store
+	Orch    *orchestrator.Orchestrator
+	Archive reportarchive.Archive
+	Reports ScheduledReportBuilder
+	// Retention is audit.report_retention; zero keeps every report.
+	Retention time.Duration
+	Logger    *slog.Logger
+	// TenantDeferred returns nil when err says the tenant is out of service,
+	// after logging it, and the error to report otherwise.
+	TenantDeferred func(job, tenantID string, err error) error
 }
 
 // AuditAnchorSummary is what one anchoring pass did.
@@ -60,12 +97,18 @@ type AuditComplianceDeps struct {
 	// AnchorInterval is the continuous anchoring cadence; zero turns it off.
 	AnchorInterval time.Duration
 	Tenants        AuditTenants
+	// AnchorOffReason says why AnchorInterval is zero.
+	AnchorOffReason string
+	Registry        *observ.Registry
+	Logger          *slog.Logger
 }
 
 type AuditComplianceRuntime struct {
 	Anchor    api.AuditAnchorFunc
 	Retention AuditRetentionWorker
-	Anchoring AuditAnchorWorker
+	Anchoring AuditAnchoring
+	// Reports builds the report worker once core has its reporting services.
+	Reports func(ScheduledReportDeps) ScheduledReports
 }
 
 type AuditComplianceFactory func(AuditComplianceDeps) AuditComplianceRuntime

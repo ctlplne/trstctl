@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api_test
+package enterpriseauth
 
 import (
 	"net/http"
@@ -19,13 +19,16 @@ func TestSAMLLoginCookiesSupportCrossSitePOSTWithoutRelaxingOIDC(t *testing.T) {
 	cfg.SAMLLoginRedirect = func(state string) (string, string, error) {
 		return "https://idp.example.test/sso?RelayState=" + url.QueryEscape(state), "request-1", nil
 	}
-	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	cfg.SAMLFreshLoginRedirect = cfg.SAMLLoginRedirect
+	h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 	for _, tc := range []struct {
 		path     string
 		names    []string
 		sameSite http.SameSite
 	}{
 		{"/auth/saml/login", []string{"trstctl_saml_state", "trstctl_saml_request_id"}, http.SameSiteNoneMode},
+		// Without the marker a sign-in that the IdP did not repeat looks like an ordinary one.
+		{"/auth/saml/login?reauth=1", []string{"trstctl_saml_state", "trstctl_saml_request_id", "trstctl_saml_reauth"}, http.SameSiteNoneMode},
 		{"/auth/login", []string{"trstctl_oidc_state", "trstctl_oidc_nonce"}, http.SameSiteLaxMode},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
@@ -72,7 +75,7 @@ func TestSAMLPOSTCookiePolicyPreservesStateBindingAndStrictSession(t *testing.T)
 				return auth.Claims{Subject: "saml-user"}, nil
 			}
 			cfg.ResolveSAMLTenant = cfg.ResolveTenant
-			h := api.New(nil, nil, nil, api.WithAuth(cfg))
+			h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 			form := url.Values{"RelayState": {"server-state"}, "SAMLResponse": {"fixture-assertion"}}
 			req := httptest.NewRequest(http.MethodPost, "/auth/saml/acs", strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -116,7 +119,7 @@ func TestSAMLPlaintextDevelopmentRetainsLaxCorrelationCookies(t *testing.T) {
 	cfg.SAMLLoginRedirect = func(state string) (string, string, error) {
 		return "https://idp.example.test/sso?RelayState=" + url.QueryEscape(state), "request-1", nil
 	}
-	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/saml/login", nil))
 	if rec.Code != http.StatusFound {

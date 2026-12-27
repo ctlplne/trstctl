@@ -77,7 +77,7 @@ type ProviderTenantServices interface {
 var (
 	// ErrReportSignerUnavailable: no licensed governance signer is attached,
 	// so no scheduled report is signed and there is no key to pin.
-	ErrReportSignerUnavailable = errors.New("compliance: the licensed, isolated governance report signer is not attached")
+	ErrReportSignerUnavailable = errors.New(scheduledReportsNeedLicense)
 	// ErrReportRunNotFound: the tenant has no completed customer assurance
 	// report run with that ID.
 	ErrReportRunNotFound = errors.New("compliance: no completed customer assurance report run has that id")

@@ -194,8 +194,8 @@ func (l *localSignIn) withSlot(fn func()) bool {
 }
 
 // localSecret carries a passphrase or setup code as wiped bytes, decoded
-// without a Go string (see ldapPassword).
-type localSecret = ldapPassword
+// without a Go string (see SignInPassword).
+type localSecret = SignInPassword
 
 type setupClaimRequest struct {
 	Code       localSecret `json:"code"`
@@ -526,14 +526,14 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req setupClaimRequest
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
-		req.Code.wipe()
-		req.Passphrase.wipe()
+	if err := DecodeSignInBody(w, r, &req); err != nil {
+		req.Code.Wipe()
+		req.Passphrase.Wipe()
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid setup request: it takes code, username and passphrase, and nothing else"))
 		return
 	}
-	defer req.Code.wipe()
-	defer req.Passphrase.wipe()
+	defer req.Code.Wipe()
+	defer req.Passphrase.Wipe()
 	idemKey := r.Header.Get("Idempotency-Key")
 	if !idempotencyKeyOK(idemKey) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required"))
@@ -779,12 +779,12 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req localLoginRequest
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
-		req.Passphrase.wipe()
+	if err := DecodeSignInBody(w, r, &req); err != nil {
+		req.Passphrase.Wipe()
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid sign-in request"))
 		return
 	}
-	defer req.Passphrase.wipe()
+	defer req.Passphrase.Wipe()
 	username, nameOK := localUsername(req.Username)
 	tenantID, tenantOK, err := a.store.LocalSignInTenant(ctx)
 	if err != nil {

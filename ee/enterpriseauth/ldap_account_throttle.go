@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api
+package enterpriseauth
 
 import (
 	"strings"
@@ -20,6 +20,20 @@ const (
 	ldapAccountMaxEntries    = 20000
 )
 
+// accountFailures counts one account's failed binds until its window ends.
+type accountFailures struct {
+	Count int
+	Reset time.Time
+}
+
+func pruneAccountFailures(m map[string]accountFailures, now time.Time) {
+	for key, counter := range m {
+		if counter.Reset.IsZero() || !now.Before(counter.Reset) {
+			delete(m, key)
+		}
+	}
+}
+
 // ldapAccountThrottle counts failed directory binds per account. It keys on a
 // digest of the lower-cased, trimmed username, so no account name is held, and
 // it is bounded: expired entries are pruned and, when still full, the entry
@@ -27,11 +41,11 @@ const (
 type ldapAccountThrottle struct {
 	mu      sync.Mutex
 	now     func() time.Time
-	entries map[string]abuseCounter
+	entries map[string]accountFailures
 }
 
 func newLDAPAccountThrottle() *ldapAccountThrottle {
-	return &ldapAccountThrottle{now: time.Now, entries: map[string]abuseCounter{}}
+	return &ldapAccountThrottle{now: time.Now, entries: map[string]accountFailures{}}
 }
 
 func ldapAccountKey(username string) string {
@@ -67,11 +81,11 @@ func (t *ldapAccountThrottle) fail(username string) {
 	defer t.mu.Unlock()
 	c := t.entries[key]
 	if c.Reset.IsZero() || !now.Before(c.Reset) {
-		c = abuseCounter{Reset: now.Add(ldapAccountWindow)}
+		c = accountFailures{Reset: now.Add(ldapAccountWindow)}
 	}
 	c.Count++
 	if _, exists := t.entries[key]; !exists && len(t.entries) >= ldapAccountMaxEntries {
-		pruneAbuseCounters(t.entries, now)
+		pruneAccountFailures(t.entries, now)
 		if len(t.entries) >= ldapAccountMaxEntries {
 			evict, low := "", int(^uint(0)>>1)
 			for k, v := range t.entries {

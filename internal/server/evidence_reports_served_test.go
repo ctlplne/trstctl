@@ -154,9 +154,7 @@ func TestServedEvidenceReportTemplatesA252(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if processed, err := h.srv.runComplianceReportDue(ctx, schedule, time.Now().UTC().Add(2*time.Hour)); err != nil || !processed {
-			t.Fatalf("%s: due edge processed %v, %v", kind, processed, err)
-		}
+		produceScheduledReport(t, h.srv, schedule)
 		run, err := h.store.GetComplianceReportRunByDue(ctx, h.tenant, scheduleID, schedule.NextRunAt)
 		if err != nil || run.Status != "completed" {
 			t.Fatalf("%s: run = %+v, %v", kind, run, err)

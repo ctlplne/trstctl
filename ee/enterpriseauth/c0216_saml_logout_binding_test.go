@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package api_test
+package enterpriseauth
 
 import (
 	"errors"
@@ -33,7 +33,7 @@ func TestC0216SAMLLogoutFindsSessionsByTheIdPsNameForThem(t *testing.T) {
 			cfg.ResolveSAMLTenant = resolve
 			logout := auth.SAMLLogoutRequest{ID: "id-1", Issuer: idp, NameID: "nameid-7f3a", IssueInstant: time.Now().UTC().Add(time.Minute)}
 			cfg.VerifySAMLLogoutRequest = func(*http.Request) (auth.SAMLLogoutRequest, error) { return logout, nil }
-			h := api.New(nil, nil, nil, api.WithAuth(cfg))
+			h := api.New(nil, nil, nil, api.WithAuth(cfg.config()))
 			mint := func(subject, tenant, issuer, nameID string) string {
 				t.Helper()
 				tok, err := sessions.IssueSAMLContext(t.Context(), subject, tenant, "u@example.test", []string{"viewer"},

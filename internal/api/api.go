@@ -61,15 +61,7 @@ type API struct {
 	nhiTotals nhiSummaries
 	// verifiedScans keeps recent proofs of native scan rows against the event
 	// log for sealed rotations (see service_account_scan_source_cache.go).
-	verifiedScans verifiedScanSources
-	// kerberosHandler is the SPNEGO login handler, built once from the
-	// configured hook (A79).
-	kerberosOnce    sync.Once
-	kerberosHandler http.Handler
-	// ntlmHandler is the NTLM login handler, built once from the configured
-	// hook (A80).
-	ntlmOnce            sync.Once
-	ntlmHandler         http.Handler
+	verifiedScans       verifiedScanSources
 	guardedPatterns     map[string]bool
 	subjectCSRInspector func([]byte) (crypto.CSRInfo, error)
 	tenantServiceCheck  tenancy.ServiceCheck
@@ -143,7 +135,6 @@ type API struct {
 	deploymentTenantCount func(context.Context) (int, error)
 
 	oidcPreLogin *oidcPreLoginStore
-	samlReplay   *samlReplayCache
 
 	pamRecordingSearch PAMRecordingSearchService
 	supportCatalog     EnterpriseSupportCatalogSource
@@ -161,9 +152,7 @@ type API struct {
 	agentEnrollmentObserver  func(result string)
 	rateLimiter              RateLimiter
 	specialAbuse             *specialRouteAbuseLimiter
-	ldapAccounts             *ldapAccountThrottle
 	roleGrantPendingHook     func(ctx context.Context, tenantID, commonName string) (bool, error) // test seam for agentRoleChangePending
-	samlLogoutSlots          chan struct{}
 	historyReadSlots         *historyReadSlots
 	migrationAssessMu        sync.Mutex
 	migrationAssessActive    map[string]int
@@ -790,8 +779,6 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		agentEnrollmentObserver:     cfg.agentEnrollmentObserver,
 		rateLimiter:                 cfg.rateLimiter,
 		specialAbuse:                newSpecialRouteAbuseLimiter(specialAbuseLimits),
-		ldapAccounts:                newLDAPAccountThrottle(),
-		samlLogoutSlots:             make(chan struct{}, 8),
 		historyReadSlots:            newHistoryReadSlots(2),
 		denialAudit:                 newAuthzDenialAudit(specialAbuseLimits, orch),
 		gate:                        cfg.gate,
@@ -949,7 +936,6 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
 		a.oidcPreLogin = newOIDCPreLoginStore(a.store, a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())
-		a.samlReplay = newSAMLReplayCache()
 	}
 	// The default is the authenticated, fail-closed resolver (bearer token or OIDC
 	// session, else unauthenticated). A custom resolver is honored when given; the
@@ -1084,30 +1070,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if a.auth.VerifyOIDCLogoutToken != nil {
 			mux.HandleFunc("POST /auth/oidc/back-channel-logout", a.authOIDCBackChannelLogout)
 		}
-		if a.auth.SAMLEnabled || a.auth.VerifySAMLResponse != nil {
-			mux.HandleFunc("GET /auth/saml/login", a.authSAMLLogin)
-			mux.HandleFunc("POST /auth/saml/acs", a.authSAMLACS)
-			// The artifact binding delivers an opaque SAMLart by redirect (A76);
-			// the handler resolves it and refuses artifacts when the binding is off.
-			mux.HandleFunc("GET /auth/saml/acs", a.authSAMLACS)
-			mux.HandleFunc("GET /auth/saml/metadata", a.authSAMLMetadata)
-			if a.auth.SAMLSingleLogout {
-				mux.HandleFunc("GET /auth/saml/slo", a.authSAMLSLO)
-				mux.HandleFunc("POST /auth/saml/slo", a.authSAMLSLO)
-			}
-		}
-		if a.auth.LDAPEnabled || a.auth.VerifyLDAPLogin != nil {
-			mux.HandleFunc("POST /auth/ldap/login", a.authLDAPLogin)
-		}
-		if a.auth.ChangeLDAPPassword != nil {
-			mux.HandleFunc("POST /auth/ldap/password", a.authLDAPPasswordChange)
-		}
-		if a.auth.KerberosEnabled || a.auth.KerberosLogin != nil {
-			mux.HandleFunc("GET /auth/kerberos/login", a.authKerberosLogin)
-		}
-		if a.auth.NTLMEnabled || a.auth.NTLMLogin != nil {
-			mux.HandleFunc("GET /auth/ntlm/login", a.authNTLMLogin)
-		}
+		a.mountSignInWays(mux)
 		mux.HandleFunc("GET /auth/me", a.authMe)
 		mux.HandleFunc("POST /auth/logout", a.authLogout)
 	}

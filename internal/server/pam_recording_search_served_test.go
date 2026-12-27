@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/config"
 )
 
 // TestServedRecordingsAreInvestigableWithoutSearch: without the licensed
@@ -66,5 +67,22 @@ func TestServedRecordingsAreInvestigableWithoutSearch(t *testing.T) {
 				t.Fatalf("%s/recording%s = %d %s", id, path, status, body)
 			}
 		}
+	}
+}
+
+// The search route is refused without recordings:read before anything about the
+// license is said, and with it a build without the search says why.
+func TestServedRecordingSearchNeedsRecordingsRead(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	const path = "/api/v1/access/recordings/search?q=needle"
+	outsider := seedScopedToken(t, h.store, h.tenant, "audit:read", "access:read")
+	if status, body := secretsReq(t, h, http.MethodGet, path, outsider, nil); status != http.StatusForbidden ||
+		!strings.Contains(string(body), "recordings:read") || strings.Contains(string(body), api.PAMRecordingSearchUnlicensed) {
+		t.Fatalf("search without recordings:read = %d %s", status, body)
+	}
+	reader := seedScopedToken(t, h.store, h.tenant, "recordings:read")
+	if status, body := secretsReq(t, h, http.MethodGet, path, reader, nil); status != http.StatusForbidden ||
+		!strings.Contains(string(body), api.PAMRecordingSearchUnlicensed) {
+		t.Fatalf("search without a license = %d %s", status, body)
 	}
 }
