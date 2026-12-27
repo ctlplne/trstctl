@@ -449,7 +449,7 @@ func (d *issuanceDispatcher) noteRevocationRefused(ctx context.Context, tenantID
 	}
 	key := "revocation-refused:" + cert.Fingerprint
 	payload, err := json.Marshal(notify.Alert{Kind: notify.KindRevocationRefused, TenantID: tenantID, OperationID: key,
-		CertificateID: cert.ID, CertificateFingerprint: cert.Fingerprint, Subject: cert.Subject, Serial: cert.Serial,
+		CertificateID: cert.ID, CertificateFingerprint: cert.Fingerprint, Subject: notify.CertificateName(cert.Subject, cert.SANs), Serial: cert.Serial,
 		Severity: notify.AlertSeverityWarning,
 		Detail: "The CA refused to revoke the certificate with serial " + cert.Serial + ", which is therefore still trusted: " + answer +
 			". trstctl keeps asking. Give the account that right at the CA, or revoke the certificate there."})

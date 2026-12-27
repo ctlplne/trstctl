@@ -465,7 +465,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// The leader's expiry scheduler asks for one point in time, when the next
 		// unanswered personal request of any tenant runs out. No tenant, person or
 		// certificate leaves the query.
-		"internal/store/expiry_in_service.go": 1,
+		// The lifecycle sweep enumerates tenants with a replacement to settle; each
+		// tenant's rows are read under its own isolation.
+		"internal/store/identity_replacement_end.go": 1,
+		"internal/store/expiry_in_service.go":        1,
 		// The lifecycle sweep asks which tenants have a certificate revoked for key
 		// compromise; tenant ids only, each is then read under RLS.
 		"internal/store/key_compromise_notice.go": 1,

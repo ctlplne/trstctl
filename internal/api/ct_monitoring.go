@@ -33,6 +33,8 @@ type ctMonitoringRequest struct {
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint,omitempty"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs,omitempty"`
 	CABundlePEM          string   `json:"ca_bundle_pem,omitempty"`
+	// PollIntervalSeconds is how often the logs are read; 0 keeps the current interval.
+	PollIntervalSeconds int `json:"poll_interval_seconds,omitempty"`
 }
 
 type ctMonitoringSourceConfig struct {
@@ -60,6 +62,10 @@ type ctMonitoringResponse struct {
 	Run                     *discoveryRunResponse      `json:"run,omitempty"`
 	Findings                []discoveryFindingResponse `json:"findings"`
 	NextCursor              string                     `json:"next_cursor,omitempty"`
+	// PollIntervalSeconds is how often the source shown in Source is read, and 0 when
+	// nothing reads it by itself.
+	PollIntervalSeconds int  `json:"poll_interval_seconds"`
+	PollPaused          bool `json:"poll_paused,omitempty"`
 }
 
 type ctMonitoringLogResponse struct {
@@ -124,6 +130,9 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if err := checkCTPollInterval(req.PollIntervalSeconds); err != nil {
+			return 0, nil, err
+		}
 		cfgJSON, err := json.Marshal(cfg)
 		if err != nil {
 			return 0, nil, err
@@ -158,6 +167,10 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 		})
 		a.observeFeature("discovery", "ct_monitoring_update", start, err)
 		if err != nil {
+			return 0, nil, err
+		}
+
+		if err := a.ensureCTPolling(ctx, tenantID, source, req.PollIntervalSeconds); err != nil {
 			return 0, nil, err
 		}
 
@@ -430,6 +443,18 @@ func (a *API) ctMonitoringStatus(ctx context.Context, tenantID string, primary *
 		}
 		sourceByID[primary.ID] = *primary
 		addCTConfigToStatus(&out, primary.Config)
+	}
+	if out.Source != nil {
+		source, known := sourceByID[out.Source.ID]
+		if known {
+			schedule, err := a.store.GetDiscoveryScheduleByName(ctx, tenantID, ctPollScheduleName(source))
+			switch {
+			case err == nil && schedule.RetiredAt == nil:
+				out.PollIntervalSeconds, out.PollPaused = schedule.IntervalSeconds, !schedule.Enabled
+			case err != nil && !store.IsNotFound(err):
+				return out, err
+			}
+		}
 	}
 	if queued != nil {
 		resp := toDiscoveryRunResponse(*queued)

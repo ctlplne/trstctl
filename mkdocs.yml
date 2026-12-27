@@ -153,6 +153,7 @@ nav:
           - SIEM content packs: guides/siem-content.md
           - Certificate profiles: guides/profile-authoring.md
           - Hand a site over: guides/hand-a-site-over.md
+          - A CA contract ends: guides/end-of-a-ca-contract.md
           - EST enrollment: guides/est-enrollment.md
           - SCEP enrollment: guides/scep-enrollment.md
           - Kubernetes agent (kind E2E): guides/kubernetes-agent.md

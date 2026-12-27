@@ -97,7 +97,7 @@ var evidenceTemplates = map[string]evidenceTemplate{
 		sections: []evidenceSectionSpec{
 			{name: "issued", types: []string{"identity.issued", "issuance.request.issued"}},
 			{name: "renewed", types: []string{"identity.renewed", "agent.cert.renewed"}},
-			{name: "renewal problems", types: []string{"identity.renewal_failed", "identity.renewal_paused", "identity.renewal_resumed", "identity.renewal_recovered"}},
+			{name: "renewal problems", types: []string{"identity.renewal_failed", "identity.renewal_paused", "identity.renewal_resumed", "identity.renewal_recovered", "identity.replacement_ended"}},
 			{name: "deployed and verified", types: []string{"identity.deployed", "identity.undeployed", "endpoint.verification.observed"}},
 			{name: "revoked", types: []string{"identity.revoked", "certificate.revoked", "certificate.revocation.batch.applied"}},
 			{name: "retired or superseded", types: []string{"identity.retired", "certificate.superseded"}},

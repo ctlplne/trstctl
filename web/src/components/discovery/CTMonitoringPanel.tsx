@@ -102,6 +102,7 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
   const [domains, setDomains] = useState<string | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
   const [batch, setBatch] = useState<string | null>(null);
+  const [pollMinutes, setPollMinutes] = useState<string | null>(null);
   const [caBundle, setCABundle] = useState<string | null>(null);
   const [privateCIDRs, setPrivateCIDRs] = useState<string | null>(null);
   const [planPreview, setPlanPreview] = useState<{ key: string; value: DiscoveryPlanPreview } | null>(null);
@@ -150,6 +151,7 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
   const domainsValue = domains ?? (monitoring?.watched_domains ?? []).join("\n");
   const logsValue = logs ?? (monitoring?.logs ?? []).map((log) => log.url).join("\n");
   const batchValue = batch ?? "25";
+  const pollValue = pollMinutes ?? String(Math.round((monitoring?.poll_interval_seconds || 300) / 60));
   const findings = monitoring?.findings ?? [];
 
   const parsedBatch = Number.parseInt(batchValue, 10);
@@ -206,12 +208,14 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
         logs: planConfig.logs,
         max_batch: planConfig.max_batch,
         ...ownLog,
+        ...(pollMinutes !== null && Number(pollMinutes) > 0 ? { poll_interval_seconds: Math.round(Number(pollMinutes) * 60) } : {}),
         run_now: true,
       });
       setResult(next.run?.id ? `run ${next.run.id}` : "saved");
       setDomains(null);
       setLogs(null);
       setBatch(null);
+      setPollMinutes(null);
       setCABundle(null);
       setPrivateCIDRs(null);
       setPlanPreview(null);
@@ -429,6 +433,15 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
               onChange={(event) => setBatch(event.target.value)}
             />
           </label>
+          <label className="grid gap-1 text-sm sm:max-w-64">
+            <span className="font-medium">{t("discovery.ct.pollMinutes")}</span>
+            <input
+              className="rounded-control border border-border bg-transparent p-2 font-mono text-xs"
+              inputMode="numeric"
+              value={pollValue}
+              onChange={(event) => setPollMinutes(event.target.value)}
+            />
+          </label>
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">{t("discovery.ct.ownLog")}</summary>
             <div className="mt-2 grid gap-2">
@@ -448,6 +461,7 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
                   onChange={(event) => setPrivateCIDRs(event.target.value)}
                 />
               </label>
+              <p className="text-xs text-muted-foreground">{t("discovery.ct.ownLogSetting")}</p>
             </div>
           </details>
           {currentPreview ? (

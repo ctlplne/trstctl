@@ -753,7 +753,7 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 					err = errors.Join(err, recordErr)
 				}
 			}
-			safe := preserveOrClassifyExternalIssueError("external_ca_provider_failed", "external CA provider issuance failed", err)
+			safe := preserveOrClassifyExternalIssueError("external_ca_provider_failed", "external CA provider issuance failed", classifyRefusal(err))
 			if errors.Is(err, ErrIssuanceNotSubmitted) {
 				return nil, orchestrator.ConfirmedNoMutation(safe)
 			}

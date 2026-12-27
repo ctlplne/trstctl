@@ -35,6 +35,9 @@ const BuiltInCANamesRefusedClass = "builtin_ca_names_refused"
 // restore from backup undid the control plane's record of it.
 const SignedBeforeRestoreClass = "signed_before_restore"
 
+// NoRenewalCertificateClass ends a renewal that found no certificate to start from.
+const NoRenewalCertificateClass = "renewal_no_certificate"
+
 // OwnOutageClasses returns a fresh copy of the reasons to wait.
 func OwnOutageClasses() []string {
 	return []string{SignerUnavailableClass, EventLogUnavailableClass}

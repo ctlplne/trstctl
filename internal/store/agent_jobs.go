@@ -254,8 +254,9 @@ func replacedIdentityLineageTx(ctx context.Context, tx pgx.Tx, tenantID, identit
 	lineage := []string{identityID}
 	for next := identityID; next != "" && len(lineage) <= maxReplacedIdentities; {
 		var replaced string
-		err := tx.QueryRow(ctx, `SELECT coalesce(attributes->>'endpoint_replaces_identity_id', '') FROM identities
-			WHERE tenant_id = $1 AND id::text = $2`, tenantID, next).Scan(&replaced)
+		// What the host served is history: a replacement that was taken back still replaced it.
+		err := tx.QueryRow(ctx, `SELECT coalesce(attributes->>'endpoint_replaces_identity_id', attributes->>'ended_replaces_identity_id', '')
+			FROM identities WHERE tenant_id = $1 AND id::text = $2`, tenantID, next).Scan(&replaced)
 		if errors.Is(err, pgx.ErrNoRows) {
 			break
 		}

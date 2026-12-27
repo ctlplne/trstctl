@@ -320,6 +320,8 @@ type endpointBindingPreviewResponse struct {
 type connectorTargetActionRequest struct {
 	IdentityID string `json:"identity_id"`
 	Reason     string `json:"reason"`
+	// takesMoveBack is set by a move's way back: its pause ends with the replacement.
+	takesMoveBack bool
 }
 
 type connectorDeliveryResponse struct {
@@ -1213,10 +1215,14 @@ func (a *API) queueTargetRollback(ctx context.Context, tenantID, targetID string
 			"a rollback for this target and predecessor exists and could not be re-queued; "+
 				"inspect the connector delivery receipts for its outcome before retrying")
 	}
+	pauseKind := "operator rollback: "
+	if req.takesMoveBack {
+		pauseKind = orchestrator.MoveTakenBackPause
+	}
 	// B4-8: an operator's rollback holds automatic renewal of this identity on
 	// this target until an operator resumes it; its other targets keep renewing.
 	if pausedIdentity := strings.TrimSpace(req.IdentityID); pausedIdentity != "" {
-		if err := a.orch.PauseIdentityRenewal(ctx, tenantID, pausedIdentity, target.ID, "operator rollback: "+reason); err != nil {
+		if err := a.orch.PauseIdentityRenewal(ctx, tenantID, pausedIdentity, target.ID, pauseKind+reason); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -1288,7 +1294,7 @@ func endpointReplacementGuidance(source store.Identity, name, ownerName, ownerID
 		return change + "The original is already revoked and may still be served until the replacement is verified on a fresh connection. Retire it after confirming issuing-CA revocation and target readback. Never restore a revoked certificate.",
 			"Do not roll back to the revoked predecessor. If replacement deployment fails, stop or disable the destination through its host-owned procedure until a fresh valid certificate is verified."
 	}
-	return change + "Keep the original until the replacement is verified, then revoke and retire it. Renewal of the original is held once replacement issuance is queued.",
+	return change + "Keep the original until the replacement is verified. Nothing revokes it: when you no longer need it, revoke and retire it as a step of its own. Renewal of the original is held once replacement issuance is queued.",
 		"Use the connector delivery receipt and predecessor fingerprint for supported rollback."
 }
 
@@ -1477,7 +1483,13 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		PoolDigest              string                                  `json:"pool_digest,omitempty"`
 		WildcardAcknowledged    bool                                    `json:"wildcard_blast_radius_acknowledged,omitempty"`
 		Certificate             *endpointDestinationCertificate         `json:"destination_certificate,omitempty"`
-	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest, wildcard, certificate}
+		TakenBack               int                                     `json:"replacements_taken_back,omitempty"`
+	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest, wildcard, certificate, 0}
+	if replacedResp != nil {
+		if fingerprintInput.TakenBack, err = a.store.EndedReplacementCount(ctx, tenantID, replaced.ID); err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+	}
 	raw, err := json.Marshal(fingerprintInput)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err

@@ -3482,6 +3482,8 @@ export interface CTMonitoring {
   next_cursor?: string;
   notification_destination: string;
   outbox_backed_alerts: boolean;
+  poll_interval_seconds: number;
+  poll_paused?: boolean;
   retired_logs: CTMonitoringLog[];
   run?: DiscoveryRun;
   runs_path: string;
@@ -3508,6 +3510,7 @@ export interface CTMonitoringRequest {
   logs: string[];
   max_batch?: number;
   name?: string;
+  poll_interval_seconds?: number;
   private_egress_cidrs?: string[];
   run_now?: boolean;
   source_id?: string;
@@ -7856,7 +7859,8 @@ export interface IssuerMove {
   created_by_person?: string;
   id: string;
   issuer_name: string;
-  sites: ({ approval_request_id?: string; can_retry: boolean; can_rollback: boolean; current_key?: string; detail?: string; identity_id?: string; key: string; name: string; new_key?: string; ordinal: number; place: string; rollback_refused?: string; state: "cannot_move" | "not_started" | "waiting_approval" | "issuing" | "installed" | "served" | "failed" | "rolling_back" | "rolled_back"; target_id?: string })[];
+  sites: ({ approval_request_id?: string; can_retry: boolean; can_rollback: boolean; current_key?: string; detail?: string; identity_id?: string; key: string; name: string; new_key?: string; ordinal: number; place: string; rollback_refused?: string; state: "cannot_move" | "not_started" | "waiting_approval" | "issuing" | "installed" | "served" | "failed" | "rolling_back" | "rolled_back"; target_id?: string; unused_certificate?: { identity_id: string; issuer: string; not_after?: string; serial: string } })[];
+  way_back: string;
 }
 
 export interface IssuerMoveActionRequest {
@@ -8320,9 +8324,12 @@ export interface LifecycleAutomationItem {
   identity_status: string;
   latest_run_id?: string;
   latest_run_status?: string;
+  next_attempt_at?: string;
   not_after?: string;
   owner_id: string;
   owner_name: string;
+  planned_renewal_at?: string;
+  planned_renewal_because?: string;
   reason: string;
   renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "delivery_waiting" | "paused_by_operator_rollback";
   rollback_ref?: string;

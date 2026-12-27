@@ -3264,6 +3264,7 @@ func componentSchemas() map[string]*Schema {
 		"allow_private_endpoint": {Type: "boolean"},
 		"private_egress_cidrs":   {Type: "array", Items: str()},
 		"ca_bundle_pem":          {Type: "string", Description: "PEM certificate of the CA that signed a log of your own, trusted beside the system roots."},
+		"poll_interval_seconds":  {Type: "integer", Description: "How often the logs are read, 60 seconds to 7 days. A new source is read every 300 seconds."},
 	}, "logs", "watched_domains")
 	ctMonitoringLog := object(map[string]*Schema{
 		"url":            str(),
@@ -3300,6 +3301,8 @@ func componentSchemas() map[string]*Schema {
 		"findings_path":            str(),
 		"notification_destination": str(),
 		"outbox_backed_alerts":     {Type: "boolean"},
+		"poll_interval_seconds":    {Type: "integer"},
+		"poll_paused":              {Type: "boolean"},
 		"watched_domains":          {Type: "array", Items: str()},
 		"logs":                     {Type: "array", Items: ref("CTMonitoringLog")},
 		"retired_logs":             {Type: "array", Items: ref("CTMonitoringLog")},
@@ -3308,7 +3311,7 @@ func componentSchemas() map[string]*Schema {
 		"run":                      ref("DiscoveryRun"),
 		"findings":                 {Type: "array", Items: ref("DiscoveryFinding")},
 		"next_cursor":              str(),
-	}, "capability", "watchlist_path", "sources_path", "runs_path", "findings_path", "notification_destination", "outbox_backed_alerts", "watched_domains", "logs", "retired_logs", "summary", "findings")
+	}, "capability", "watchlist_path", "sources_path", "runs_path", "findings_path", "notification_destination", "outbox_backed_alerts", "watched_domains", "logs", "retired_logs", "summary", "findings", "poll_interval_seconds")
 	driftRemediationDecisionReq := object(map[string]*Schema{
 		"decision":            {Type: "string", Enum: []string{"investigate", "mark_managed", "dismiss"}},
 		"managed_identity_id": uuid(),
@@ -5089,6 +5092,7 @@ func componentSchemas() map[string]*Schema {
 		"owner_id": uuid(), "owner_name": str(), "certificate_id": uuid(), "not_after": timestamp(),
 		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "revoked", "not_due", "in_flight", "target_conflict", "unverified_delivery", "delivery_waiting", "paused_by_operator_rollback"}},
 		"reason": str(), "rule_name": str(), "rule_ends_at": {Type: "string", Format: "date-time"}, "rule_ends_before_renewal": {Type: "boolean"},
+		"planned_renewal_at": timestamp(), "planned_renewal_because": str(), "next_attempt_at": timestamp(),
 		"latest_run_id": uuid(), "latest_run_status": str(), "rollback_ref": str(),
 		"blockers": {Type: "array", Items: str()},
 	}, "identity_id", "identity_name", "identity_status", "owner_id", "owner_name", "certificate_id", "due", "renewal_source", "reason", "blockers")

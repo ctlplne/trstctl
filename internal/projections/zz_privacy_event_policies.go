@@ -2414,6 +2414,7 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 		{EventAgentUpgradeReported, 1}:                                               privacyPayloadShape[AgentUpgradeReported](),
 		{EventIdentityRenewalPaused, 1}:                                              privacyPayloadShape[IdentityRenewalPaused](),
 		{EventIdentityRenewalResumed, 1}:                                             privacyPayloadShape[IdentityRenewalResumed](),
+		{EventIdentityReplacementEnded, 1}:                                           privacyPayloadShape[IdentityReplacementEnded](),
 		{EventAgentUpgradeRingDispatched, 1}:                                         privacyPayloadShape[AgentUpgradeRingDispatched](),
 		{EventIssuerCreated, 1}:                                                      privacyPayloadShape[IssuerCreated](),
 		{EventCertificateSuperseded, 1}:                                              privacyPayloadShape[CertificateSuperseded](),

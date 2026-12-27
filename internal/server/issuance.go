@@ -1103,6 +1103,18 @@ func (d *issuanceDispatcher) handleRenew(ctx context.Context, m orchestrator.Mes
 	return d.ensureIdentityCRL(ctx, m.TenantID, p.IdentityID)
 }
 
+// endRenewalWithoutCertificate ends a renewal that has no certificate to start from. The
+// identity says that its renewal failed and why, and the command does not run again; a
+// later sweep starts another one if there is a certificate then.
+func (d *issuanceDispatcher) endRenewalWithoutCertificate(ctx context.Context, tenantID string, run rotationRunEvidence, cause error) error {
+	_ = d.recordRotationRun(ctx, tenantID, run, "failed", cause.Error())
+	err := d.orch.Transition(ctx, tenantID, run.IdentityID, orchestrator.StateRenewalFailed, "there is no certificate to renew")
+	if err != nil && !errors.Is(err, orchestrator.ErrInvalidTransition) {
+		return errors.Join(cause, err)
+	}
+	return orchestrator.DefiniteNoEffect(fmt.Errorf("%w: %w", orchestrator.ErrNoRenewalCertificate, cause))
+}
+
 // executeRenewal is the credential-bearing effect inside the durable renewal
 // idempotency boundary. Recovery, host handoff, key lifetime and final evidence
 // keep their original order; handleRenew owns admission and replay protection.
@@ -1157,8 +1169,7 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 	}
 	certs, err = renewalCertificatesForTrigger(certs, p)
 	if err != nil {
-		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
-		return nil, err
+		return nil, d.endRenewalWithoutCertificate(ctx, m.TenantID, run, err)
 	}
 	if run.PredecessorFingerprint == "" && len(certs) > 0 {
 		run.PredecessorFingerprint = certs[0].Fingerprint
@@ -1167,9 +1178,8 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		return nil, err
 	}
 	if len(certs) == 0 {
-		err := fmt.Errorf("server: no active issued certificate to renew for identity %s", p.IdentityID)
-		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
-		return nil, err
+		return nil, d.endRenewalWithoutCertificate(ctx, m.TenantID, run,
+			fmt.Errorf("server: no active issued certificate to renew for identity %s", p.IdentityID))
 	}
 	if err := d.admitIssuance(ctx, m, p, ident, "renew"); err != nil {
 		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())

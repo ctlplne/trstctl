@@ -63,6 +63,7 @@ function move(state: IssuerMove["sites"][number]["state"], installed: boolean): 
     created_by: "me",
     created_at: "2026-12-26T09:00:00Z",
     can_continue: true,
+    way_back: "Taking a site back puts the certificate it had back on the host.",
     sites: [
       {
         ordinal: 0,

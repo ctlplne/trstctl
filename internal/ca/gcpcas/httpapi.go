@@ -103,7 +103,7 @@ func (a *HTTPAPI) CreateCertificate(ctx context.Context, in CreateCertificateInp
 		}
 		var statusErr *cloudhttp.StatusError
 		if errors.As(err, &statusErr) {
-			return Certificate{}, fmt.Errorf("gcpcas: create certificate: status %d", statusErr.StatusCode)
+			return Certificate{}, ca.WithStatus(statusErr.StatusCode, fmt.Errorf("gcpcas: create certificate: status %d", statusErr.StatusCode))
 		}
 		return Certificate{}, errors.New("gcpcas: create certificate request failed")
 	}

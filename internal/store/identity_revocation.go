@@ -9,6 +9,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// deliveredByAnotherSQL holds for a rollback receipt r that put back a certificate which
+// another identity delivered. A replacement's rollback restores the certificate of the
+// identity it replaced; that certificate stays the original's, so revoking the
+// replacement must not revoke it.
+func deliveredByAnotherSQL(identity string) string {
+	return `(EXISTS (SELECT 1 FROM connector_delivery_receipts other
+      WHERE other.tenant_id=$1 AND other.fingerprint=r.fingerprint AND other.identity_id<>` + identity + `
+        AND other.destination='connector.deploy' AND other.status IN ('delivered','verified'))
+    AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts mine
+      WHERE mine.tenant_id=$1 AND mine.fingerprint=r.fingerprint AND mine.identity_id=` + identity + `
+        AND mine.destination='connector.deploy' AND mine.status IN ('delivered','verified')))`
+}
+
 // identityRevocationBinding joins a certificate to an identity by exact issuance
 // or delivery evidence. The agent CSR key matches by whole segment in both its
 // shapes; callers first hand the transaction the identity's job references
@@ -19,7 +32,7 @@ var identityRevocationBinding = `(
       AND COALESCE(certificates.issuance_idempotency_key,'') NOT LIKE 'host-adopted:%'
       AND COALESCE(certificates.source,'') NOT LIKE 'host-adopted:%'
       AND ((r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
-       OR (r.destination='connector.rollback' AND r.status='rolled_back')))
+       OR (r.destination='connector.rollback' AND r.status='rolled_back' AND NOT ` + deliveredByAnotherSQL("$2") + `)))
     OR EXISTS (SELECT 1 FROM identity_transitions t
      WHERE t.tenant_id=$1 AND t.identity_id=$2
       AND ((t.event_type='identity.issued'
@@ -52,7 +65,7 @@ var identityCertificatesSQL = `WITH job AS MATERIALIZED (
       AND COALESCE(c.issuance_idempotency_key,'') NOT LIKE 'host-adopted:%'
       AND COALESCE(c.source,'') NOT LIKE 'host-adopted:%'
       AND ((r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
-       OR (r.destination='connector.rollback' AND r.status='rolled_back'))
+       OR (r.destination='connector.rollback' AND r.status='rolled_back' AND NOT ` + deliveredByAnotherSQL("$2::uuid") + `))
     UNION
     SELECT c.id FROM (
        SELECT CASE t.event_type WHEN 'identity.issued' THEN 'issue:transition:' ELSE 'renew:transition:' END || t.idempotency_key AS key
@@ -84,7 +97,7 @@ func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID,
        WHERE r.tenant_id=$1 AND r.fingerprint=c.fingerprint AND r.identity_id IS NOT NULL
          AND r.identity_id<>$2::uuid
          AND ((r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
-           OR (r.destination='connector.rollback' AND r.status='rolled_back')))
+           OR (r.destination='connector.rollback' AND r.status='rolled_back' AND NOT `+deliveredByAnotherSQL("r.identity_id")+`)))
      OR EXISTS (SELECT 1 FROM identity_transitions t
        WHERE t.tenant_id=$1 AND t.identity_id<>$2::uuid
          AND ((t.event_type='identity.issued'

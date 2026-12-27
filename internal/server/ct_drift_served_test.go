@@ -384,6 +384,7 @@ func TestServedCTMonitoringDashboardConfiguresWatchlistAndFindings(t *testing.T)
 	}
 	var configured struct {
 		Capability string `json:"capability"`
+		Poll       int    `json:"poll_interval_seconds"`
 		Source     struct {
 			ID     string `json:"id"`
 			Kind   string `json:"kind"`
@@ -404,6 +405,11 @@ func TestServedCTMonitoringDashboardConfiguresWatchlistAndFindings(t *testing.T)
 	}
 	if configured.Capability != "F17" || configured.Source.ID == "" || configured.Source.Kind != "ct_log" || configured.Source.Name != "public-ct-watch" || configured.Run.Status != "queued" {
 		t.Fatalf("bad configured CT monitoring response: %+v", configured)
+	}
+	// Saving the watchlist is enough to have the logs read again later.
+	if schedule, err := h.store.GetDiscoveryScheduleByName(t.Context(), h.tenant, "public-ct-watch polling"); configured.Poll != 300 || err != nil ||
+		schedule.SourceID != configured.Source.ID || schedule.IntervalSeconds != 300 || !schedule.Enabled {
+		t.Fatalf("CT source has no schedule of its own: poll=%d schedule=%+v err=%v", configured.Poll, schedule, err)
 	}
 	if len(configured.Source.Config.Logs) != 1 || configured.Source.Config.Logs[0] != logSrv.URL() || len(configured.Source.Config.WatchedDomains) != 1 || configured.Source.Config.WatchedDomains[0] != "example.com" || configured.Source.Config.MaxBatch != 25 {
 		t.Fatalf("CT source config not round-tripped: %+v", configured.Source.Config)

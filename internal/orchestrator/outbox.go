@@ -185,7 +185,8 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	// A refusal of the profile or of the names, proven before any signature,
 	// repeats on every retry of the same command: end the job at once with its
 	// reason (B4-03).
-	if reason == "certificate_profile_refused" || reason == store.BuiltInCANamesRefusedClass || reason == store.SignedBeforeRestoreClass {
+	if reason == "certificate_profile_refused" || reason == store.BuiltInCANamesRefusedClass || reason == store.SignedBeforeRestoreClass ||
+		reason == store.NoRenewalCertificateClass {
 		return true
 	}
 	// A target whose certificate is not trusted, or that refuses the provider's
@@ -1904,6 +1905,9 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 	// fixed class.
 	if errors.Is(err, ErrIssuanceProfileRefused) {
 		return "certificate_profile_refused", true
+	}
+	if errors.Is(err, ErrNoRenewalCertificate) {
+		return store.NoRenewalCertificateClass, true
 	}
 	if errors.Is(err, ErrBuiltInCANamesRefused) {
 		return store.BuiltInCANamesRefusedClass, true

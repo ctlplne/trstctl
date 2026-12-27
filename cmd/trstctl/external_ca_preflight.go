@@ -20,13 +20,11 @@ import (
 // Check only local inputs. Constructing a CA driver here can sign in to a
 // provider, open the signer, or execute a customer program. Report static field
 // names and row indexes, never provider errors, paths, URLs, or credential data.
-func checkExternalCASetup(issuers []config.ExternalCAConfig, expected string) error {
-	found := expected == ""
+func checkExternalCASetup(issuers []config.ExternalCAConfig, expected []string) error {
+	loaded := make(map[string]bool, len(issuers))
 	var problems []error
 	for i, item := range issuers {
-		if item.ID == expected {
-			found = true
-		}
+		loaded[item.ID] = true
 		report := func(field, problem string) {
 			problems = append(problems, fmt.Errorf("external_cas[%d].%s: %s", i, field, problem))
 		}
@@ -90,8 +88,10 @@ func checkExternalCASetup(issuers []config.ExternalCAConfig, expected string) er
 			identity.Destroy()
 		}
 	}
-	if !found {
-		problems = append(problems, errors.New("expected external CA is missing. Set TRSTCTL_CONFIG_FILE to the service configuration and check the exact registry ID"))
+	for _, id := range expected {
+		if !loaded[id] {
+			problems = append(problems, fmt.Errorf("expected external CA %q is missing. Set TRSTCTL_CONFIG_FILE to the service configuration and check the exact registry ID", id))
+		}
 	}
 	return errors.Join(problems...)
 }

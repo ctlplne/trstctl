@@ -233,7 +233,7 @@ type rootFlags struct {
 	showVersion          bool
 	checkConfig          bool
 	checkSettings        bool
-	expectExternalCA     string
+	expectExternalCA     []string
 	healthCheck          bool
 	exportAGIDVerdictKey bool
 	readyCheck           bool
@@ -270,11 +270,11 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.BoolVar(&flags.showVersion, "version", false, "print version information and exit")
 	fs.BoolVar(&flags.checkSettings, "check-settings", false, "load the settings and check their values, then exit. It reads no file but the settings file, so a Helm upgrade can run it before the pod is replaced")
 	fs.BoolVar(&flags.checkConfig, "check-config", false, "resolve and print the effective configuration, then exit. See trstctl prepare-source --help to add a secret source offline")
-	fs.Func("expect-external-ca", "with --check-config, require this exact external CA registry ID in the loaded configuration", func(id string) error {
-		if id == "" || strings.TrimSpace(id) != id || flags.expectExternalCA != "" {
+	fs.Func("expect-external-ca", "with --check-config, require this exact external CA registry ID in the loaded configuration; give it once for each CA", func(id string) error {
+		if id == "" || strings.TrimSpace(id) != id {
 			return errors.New("provide one nonempty external CA registry ID without surrounding spaces")
 		}
-		flags.expectExternalCA = id
+		flags.expectExternalCA = append(flags.expectExternalCA, id)
 		return nil
 	})
 	fs.BoolVar(&flags.healthCheck, "health-check", false, "probe the local control plane's /healthz and exit 0/1 (container health check)")
@@ -317,7 +317,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 			flags.fullRestoreCarry = carry
 		}
 	})
-	if flags.expectExternalCA != "" && (!flags.checkConfig || flags.showVersion) {
+	if len(flags.expectExternalCA) > 0 && (!flags.checkConfig || flags.showVersion) {
 		return flags, false, errors.New("--expect-external-ca requires --check-config and cannot be used with --version")
 	}
 	if fs.NArg() != 0 {

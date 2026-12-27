@@ -22,7 +22,7 @@ func TestEndpointReplacementGuidanceDoesNotSuggestRevokingOrRestoringRevokedSour
 					!strings.Contains(recovery, "Do not roll back") {
 					t.Fatalf("revoked source guidance could restore exposure: change=%q recovery=%q", change, recovery)
 				}
-			} else if !strings.Contains(change, "then revoke and retire") {
+			} else if !strings.Contains(change, "revoke and retire it as a step of its own") || !strings.Contains(change, "Nothing revokes it") {
 				t.Fatalf("planned rotation lost original lifecycle guidance: %q", change)
 			}
 		})

@@ -315,13 +315,16 @@ func explain(result, cause error, dnsNames []string) error {
 	// What stopped trstctl's own proof, such as a CAA record or the DNS
 	// server's refusal, already has its sentence.
 	if answer := ca.AnswerText(cause); answer != "" {
+		if errors.Is(cause, acme.ErrCAAForbids) {
+			return ca.WithStatus(http.StatusForbidden, ca.Answered(result, answer+" Change the CAA record to allow this CA, or issue from a CA that it allows."))
+		}
 		return ca.Answered(result, answer)
 	}
 	if detail := acmekey.ValidationProblem(cause); detail != "" {
 		return ca.Answered(result, "The CA looked for the proof and did not accept it: "+detail)
 	}
 	if status, detail := acmekey.ProblemDetail(cause); detail != "" {
-		return ca.Answered(result, ca.AnswerText(ca.Refusal(status, detail)))
+		return ca.WithStatus(status, ca.Answered(result, ca.AnswerText(ca.Refusal(status, detail))))
 	}
 	return result
 }

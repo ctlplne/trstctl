@@ -5278,6 +5278,10 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 			sweepErrors = append(sweepErrors, fmt.Errorf("stopped identity work tenant %s: %w", tenant, err))
 		}
 	}
+	// Before renewals: a site that was taken back is renewed by its original again.
+	if err := s.settleReplacements(ctx, now); err != nil {
+		sweepErrors = append(sweepErrors, err)
+	}
 	if err := s.failUnfinishedRenewals(ctx, now); err != nil {
 		sweepErrors = append(sweepErrors, err)
 	}

@@ -15,9 +15,14 @@ const (
 // refused to sign. Keep it separate from the Vault recovery allowlist.
 const SignedProfileRefused = "external_ca_profile_refused"
 
-func ExternalSigningClasses() []string { return append(VaultSigningClasses(), SignedProfileRefused) }
+// ExternalRefused is a CA's refusal that does not change by waiting.
+const ExternalRefused = "external_ca_refused"
+
+func ExternalSigningClasses() []string {
+	return append(VaultSigningClasses(), SignedProfileRefused, ExternalRefused)
+}
 func ExternalSigningClass(value string) string {
-	if value == SignedProfileRefused {
+	if value == SignedProfileRefused || value == ExternalRefused {
 		return value
 	}
 	return VaultSigningClass(value)

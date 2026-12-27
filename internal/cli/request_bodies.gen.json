@@ -12597,6 +12597,11 @@
     "type": "string"
    },
    {
+    "name": "poll_interval_seconds",
+    "type": "integer",
+    "description": "How often the logs are read, 60 seconds to 7 days"
+   },
+   {
     "name": "private_egress_cidrs",
     "type": "array of string"
    },

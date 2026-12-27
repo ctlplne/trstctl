@@ -27,7 +27,7 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 	if r.Status != "rolled_back" && r.Status != "rollback_failed" && r.Status != "rollback_refused" {
 		return errors.New("orchestrator: rollback result has an invalid status")
 	}
-	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+	if err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var status, lane string
 		var currentAttempt int
 		var completed, released, claimed bool
@@ -77,5 +77,10 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 			return err
 		}
 		return o.proj.ApplyTx(ctx, tx, ev)
-	})
+	}); err != nil {
+		return err
+	}
+	// A restored original takes its site back at once. The sweep does the same, so a
+	// failure here only delays it.
+	return o.EndRestoredReplacements(ctx, tenantID)
 }

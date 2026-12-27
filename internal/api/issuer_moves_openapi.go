@@ -24,7 +24,7 @@ func (a *API) issuerMoveRoutes() []route {
 		{method: "GET", path: "/api/v1/lifecycle/issuer-moves", opID: "listIssuerMoves", summary: "List moves, newest first: who started each, and how many sites were requested, wait for approval or failed when last run. Read one move for live progress.", handler: a.listIssuerMoves, resSchema: "IssuerMoveList", successCode: "200", perm: authz.ConnectorsRead},
 		{method: "GET", path: "/api/v1/lifecycle/issuer-moves/{id}", opID: "getIssuerMove", summary: "Get one move and each site's progress: waiting for approval, issuing, installed, served, failed or rolled back", handler: a.getIssuerMove, pathParams: idPath, resSchema: "IssuerMove", successCode: "200", perm: authz.ConnectorsRead},
 		{method: "POST", path: "/api/v1/lifecycle/issuer-moves/{id}/continue", opID: "continueIssuerMove", summary: "Continue a move after an approval, or try failed sites again. Only the person who reviewed it can.", handler: a.continueIssuerMove, pathParams: idPath, reqSchema: "IssuerMoveActionRequest", reqOptional: true, resSchema: "IssuerMove", successCode: "200", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: issue},
-		{method: "POST", path: "/api/v1/lifecycle/issuer-moves/{id}/rollback", opID: "rollbackIssuerMove", summary: "Roll back installed sites of a move to the certificate each had before, and hold their automatic renewal", handler: a.rollbackIssuerMove, pathParams: idPath, reqSchema: "IssuerMoveActionRequest", resSchema: "IssuerMove", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
+		{method: "POST", path: "/api/v1/lifecycle/issuer-moves/{id}/rollback", opID: "rollbackIssuerMove", summary: "Take installed sites of a move back: each gets the certificate it had, which is renewed from its CA as before; the new certificate is no longer renewed", handler: a.rollbackIssuerMove, pathParams: idPath, reqSchema: "IssuerMoveActionRequest", resSchema: "IssuerMove", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 	}
 }
 
@@ -72,11 +72,13 @@ func issuerMoveSchemas() map[string]*Schema {
 		"state": {Type: "string", Enum: []string{issuerStateCannotMove, issuerStateNotStarted, issuerStateWaitingApproval, issuerStateIssuing,
 			issuerStateInstalled, issuerStateServed, issuerStateFailed, issuerStateRollingBack, issuerStateRolledBack}},
 		"detail": str(), "current_key": str(), "new_key": str(), "identity_id": str(), "target_id": str(), "approval_request_id": str(),
-		"can_retry": boolean(), "can_rollback": boolean(), "rollback_refused": str()},
+		"can_retry": boolean(), "can_rollback": boolean(), "rollback_refused": str(),
+		"unused_certificate": object(map[string]*Schema{"identity_id": str(), "serial": str(), "issuer": str(),
+			"not_after": {Type: "string", Format: "date-time"}}, "identity_id", "serial", "issuer")},
 		"ordinal", "key", "name", "place", "state", "can_retry", "can_rollback")
 	move := object(map[string]*Schema{"id": str(), "authority": str(), "issuer_name": str(), "created_by": str(),
-		"created_at": {Type: "string", Format: "date-time"}, "can_continue": boolean(), "sites": list(site)},
-		"id", "authority", "issuer_name", "created_by", "created_at", "can_continue", "sites")
+		"created_at": {Type: "string", Format: "date-time"}, "can_continue": boolean(), "sites": list(site), "way_back": str()},
+		"id", "authority", "issuer_name", "created_by", "created_at", "can_continue", "sites", "way_back")
 	return map[string]*Schema{
 		"IssuerSiteList": object(map[string]*Schema{"authority": str(), "issuer_name": str(), "items": list(object(siteProps(), siteRequired...)),
 			"total": integer(), "truncated": boolean()}, "authority", "issuer_name", "items", "total"),

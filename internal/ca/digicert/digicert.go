@@ -334,5 +334,5 @@ func (b *backend) do(ctx context.Context, method, url string, body, out any) err
 
 // apiError deliberately ignores CertCentral's free-form error envelope.
 func apiError(status int, _ []byte) error {
-	return fmt.Errorf("digicert: api error %d", status)
+	return ca.WithStatus(status, fmt.Errorf("digicert: api error %d", status))
 }

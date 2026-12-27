@@ -297,7 +297,7 @@ func (b *backend) postJSON(ctx context.Context, url string, body, out any) error
 	}
 	defer secret.Wipe(data)
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("sectigo: api error %d", resp.StatusCode)
+		return ca.WithStatus(resp.StatusCode, fmt.Errorf("sectigo: api error %d", resp.StatusCode))
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {

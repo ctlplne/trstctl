@@ -429,6 +429,14 @@ function MoveProgress({ id }: { id: string }) {
             {site.new_key && <p>{t("move.keyChange", { current: site.current_key || t("move.keyUnknown"), next: site.new_key })}</p>}
             {site.detail && <p>{site.detail}</p>}
             {refused[site.ordinal] && <p className="text-destructive">{refused[site.ordinal]}</p>}
+            {site.unused_certificate && (
+              <p>
+                {t("move.unused", { serial: site.unused_certificate.serial, issuer: site.unused_certificate.issuer })}{" "}
+                <Link className="text-link underline" to={`/identities/${site.unused_certificate.identity_id}`}>
+                  {t("move.revokeUnused", { name: site.name })}
+                </Link>
+              </p>
+            )}
             {site.state === "waiting_approval" && (
               <Link className="text-link underline" to="/approvals">
                 {t("move.openApprovals")}

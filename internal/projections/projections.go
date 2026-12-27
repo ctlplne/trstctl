@@ -204,6 +204,9 @@ const (
 	// resume (B4-8). The resume event is the audit record of that decision.
 	EventIdentityRenewalPaused  = "identity.renewal_paused"
 	EventIdentityRenewalResumed = "identity.renewal_resumed"
+	// EventIdentityReplacementEnded records that a replacement no longer serves its
+	// site, so the identity it replaced is renewed there again.
+	EventIdentityReplacementEnded = "identity.replacement_ended"
 	// EventIdentityProfileChanged records the reviewed choice of the certificate
 	// profile an identity's issuance and renewals follow.
 	EventIdentityProfileChanged     = "identity.profile_changed"
@@ -812,6 +815,14 @@ type IdentityRenewalPaused struct {
 type IdentityRenewalResumed struct {
 	IdentityID string `json:"identity_id"`
 	TargetID   string `json:"target_id"`
+}
+
+// IdentityReplacementEnded is the payload of identity.replacement_ended.
+type IdentityReplacementEnded struct {
+	IdentityID string `json:"identity_id"`
+	OriginalID string `json:"original_identity_id"`
+	TargetID   string `json:"target_id"`
+	Reason     string `json:"reason"`
 }
 
 // IdentityProfileChanged is the payload of identity.profile_changed: the profile
@@ -6778,6 +6789,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventAgentUpgradeReported:                     {1: true},
 	EventIdentityRenewalPaused:                    {1: true},
 	EventIdentityRenewalResumed:                   {1: true},
+	EventIdentityReplacementEnded:                 {1: true},
 	EventIdentityProfileChanged:                   {1: true},
 	EventAgentUpgradeRingDispatched:               {1: true},
 	EventOwnerDeleted:                             {1: true},
@@ -7674,6 +7686,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyIdentityRenewalPauseTx(ctx, tx, e.TenantID, pl.IdentityID, pl.TargetID, false, "", e.Time)
+	case EventIdentityReplacementEnded:
+		var pl IdentityReplacementEnded
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyIdentityReplacementEndedTx(ctx, tx, e.TenantID, pl.IdentityID, pl.Reason, e.Time)
 	case EventIdentityProfileChanged:
 		var pl IdentityProfileChanged
 		if err := decode(e, &pl); err != nil {

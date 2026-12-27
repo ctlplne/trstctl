@@ -44,9 +44,9 @@ func Answered(cause error, text string, sent ...[]byte) error {
 func Refusal(status int, message string, sent ...[]byte) error {
 	message = CleanAnswer(message, sent...)
 	if message == "" {
-		return &AnsweredError{Text: fmt.Sprintf("the CA answered HTTP %d without a reason", status)}
+		return WithStatus(status, &AnsweredError{Text: fmt.Sprintf("the CA answered HTTP %d without a reason", status)})
 	}
-	return &AnsweredError{Text: fmt.Sprintf("the CA answered HTTP %d: %s", status, message)}
+	return WithStatus(status, &AnsweredError{Text: fmt.Sprintf("the CA answered HTTP %d: %s", status, message)})
 }
 
 // ErrValidationRefused marks an order whose domain validation the CA tried and

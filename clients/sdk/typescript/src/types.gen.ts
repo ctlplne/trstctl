@@ -8624,7 +8624,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Roll back installed sites of a move to the certificate each had before, and hold their automatic renewal */
+        /** Take installed sites of a move back: each gets the certificate it had, which is renewed from its CA as before; the new certificate is no longer renewed */
         post: operations["rollbackIssuerMove"];
         delete?: never;
         options?: never;
@@ -19888,6 +19888,8 @@ export interface components {
             next_cursor?: string;
             notification_destination: string;
             outbox_backed_alerts: boolean;
+            poll_interval_seconds: number;
+            poll_paused?: boolean;
             retired_logs: components["schemas"]["CTMonitoringLog"][];
             run?: components["schemas"]["DiscoveryRun"];
             runs_path: string;
@@ -19916,6 +19918,8 @@ export interface components {
             logs: string[];
             max_batch?: number;
             name?: string;
+            /** @description How often the logs are read, 60 seconds to 7 days. A new source is read every 300 seconds. */
+            poll_interval_seconds?: number;
             private_egress_cidrs?: string[];
             run_now?: boolean;
             /** Format: uuid */
@@ -26617,7 +26621,15 @@ export interface components {
                 /** @enum {string} */
                 state: "cannot_move" | "not_started" | "waiting_approval" | "issuing" | "installed" | "served" | "failed" | "rolling_back" | "rolled_back";
                 target_id?: string;
+                unused_certificate?: {
+                    identity_id: string;
+                    issuer: string;
+                    /** Format: date-time */
+                    not_after?: string;
+                    serial: string;
+                };
             }[];
+            way_back: string;
         };
         IssuerMoveActionRequest: {
             reason?: string;
@@ -27293,10 +27305,15 @@ export interface components {
             latest_run_id?: string;
             latest_run_status?: string;
             /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
             not_after?: string;
             /** Format: uuid */
             owner_id: string;
             owner_name: string;
+            /** Format: date-time */
+            planned_renewal_at?: string;
+            planned_renewal_because?: string;
             reason: string;
             /** @enum {string} */
             renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "delivery_waiting" | "paused_by_operator_rollback";

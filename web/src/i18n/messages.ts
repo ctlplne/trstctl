@@ -291,9 +291,15 @@ export const messages = {
   "move.continue": { defaultMessage: "Continue the move", description: "Moving the certificates of one authority." },
   "move.rollbackReason": { defaultMessage: "Reason for rolling back", description: "Moving the certificates of one authority." },
   "move.rollbackHelp": {
-    defaultMessage: "Rolling back restores the certificate each site had before and stops automatic renewal there.",
+    defaultMessage:
+      "Rolling back puts back the certificate each site had. It is renewed from its CA again, as before the move. The new certificate is no longer renewed and stays valid until you revoke it.",
     description: "Moving the certificates of one authority.",
   },
+  "move.unused": {
+    defaultMessage: "Nothing renews this certificate any more: serial {serial}, issued by {issuer}. It stays valid until it ends or you revoke it.",
+    description: "Moving the certificates of one authority.",
+  },
+  "move.revokeUnused": { defaultMessage: "Revoke it for {name}", description: "Moving the certificates of one authority." },
   "move.rollbackAll": { defaultMessage: "Roll back {count} installed sites", description: "Moving the certificates of one authority." },
   "move.column": { defaultMessage: "Replace", description: "Moving the certificates of one authority." },
   "move.fromAuthority": { defaultMessage: "Move certificates of {name}", description: "Moving the certificates of one authority." },
@@ -10058,6 +10064,15 @@ export const messages = {
   "discovery.ct.ownLogNetworks": {
     defaultMessage: "Private networks your log is in, one range per line (needs permission to reach private addresses)",
     description: "Field for the private address ranges of a CT log.",
+  },
+  "discovery.ct.ownLogSetting": {
+    defaultMessage:
+      "The operator must also list that range in the setting server.tenant_private_egress_cidrs. A loopback address (127.0.0.0/8 or ::1) is always refused.",
+    description: "Which operator setting allows the address of a CT log of one's own.",
+  },
+  "discovery.ct.pollMinutes": {
+    defaultMessage: "Read the logs every (minutes)",
+    description: "Field for how often a certificate transparency source is read.",
   },
   "discovery.ct.serial": {
     defaultMessage: "Serial {serial}",
@@ -43488,7 +43503,7 @@ export const messages = {
   },
   "source.ct.monitoring.watches.public.logs.for.cert.3163770746": {
     defaultMessage:
-      "CT monitoring watches public logs for certificates your tenant did not request. The discovery worker polls configured logs, records tenant-scoped findings, and dispatches unexpected-issuance alerts through the notification outbox.",
+      "CT monitoring watches public logs for certificates your tenant did not request. Saving the watchlist has trstctl read the logs every 5 minutes; you can change that interval. It records tenant-scoped findings, and dispatches unexpected-issuance alerts through the notification outbox.",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Posture.tsx.",
   },
   "source.current.rotation.version.ede128c23f": {

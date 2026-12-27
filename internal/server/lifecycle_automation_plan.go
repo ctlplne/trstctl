@@ -171,13 +171,14 @@ func renewalInFlight(row store.LifecycleAutomationInventory) bool {
 // holds it. shared names the destinations that more than one identity may write to, agents
 // the ones that carry out a renewal which is queued or running (renewingAgents).
 func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, row store.LifecycleAutomationInventory, at time.Time, shared map[string]bool, agents map[string]store.Agent) (api.LifecycleAutomationItem, error) {
-	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenantID, store.Certificate{
+	served := store.Certificate{
 		ID: row.CertificateID, Fingerprint: row.CertificateFingerprint,
 		IssuingExternalCAID: row.CertificateExternalCAID,
 		NotBefore:           row.CertificateStart, NotAfter: row.CertificateEnd, ValidityAnchor: row.CertificateValidityAnchor,
 		CreatedAt: row.CertificateCreatedAt, Source: "issued", IssuanceIdempotencyKey: row.CertificateIssuanceKey,
 		Status: row.CertificateStatus, RevocationReason: row.RevocationReason,
-	}, at, at.Add(s.lifecycleRenewBefore))
+	}
+	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenantID, served, at, at.Add(s.lifecycleRenewBefore))
 	if err != nil {
 		return api.LifecycleAutomationItem{}, err
 	}
@@ -270,7 +271,25 @@ func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, r
 				", before the next renewal of this site. From that date it issues nothing. Move its end date, or give this site another rule.")
 		}
 	}
+	planned, because, err := s.plannedRenewal(ctx, tenantID, served, at)
+	if err != nil {
+		return api.LifecycleAutomationItem{}, err
+	}
+	if source == "not_due" && planned != nil && planned.After(at) {
+		explanation = "Renews on " + planned.UTC().Format("2006-01-02 15:04 UTC") + ": " + because + "."
+	}
+	var nextAttempt *time.Time
+	if row.IdentityStatus == "renewal_failed" {
+		next, err := s.nextFailedRenewalTry(ctx, tenantID, store.Identity{ID: row.IdentityID, TenantID: tenantID, Status: row.IdentityStatus, Attributes: row.Attributes}, served, at)
+		if err != nil {
+			return api.LifecycleAutomationItem{}, err
+		}
+		if next.After(at) && next.Before(at.AddDate(1, 0, 0)) {
+			nextAttempt = &next
+		}
+	}
 	return api.LifecycleAutomationItem{
+		PlannedRenewalAt: planned, PlannedRenewalBecause: because, NextAttemptAt: nextAttempt,
 		IdentityID: row.IdentityID, IdentityName: row.IdentityName, IdentityStatus: row.IdentityStatus,
 		OwnerID: row.OwnerID, OwnerName: row.OwnerName, CertificateID: row.CertificateID,
 		NotAfter: row.CertificateEnd, Due: due, RenewalSource: source, Reason: explanation,

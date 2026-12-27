@@ -78,6 +78,11 @@ type LifecycleAutomationItem struct {
 	LatestRunStatus string     `json:"latest_run_status,omitempty"`
 	RollbackRef     string     `json:"rollback_ref,omitempty"`
 	Blockers        []string   `json:"blockers"`
+	// PlannedRenewalAt is when the scheduler renews, and PlannedRenewalBecause where that
+	// time comes from. NextAttemptAt is the earliest next try after a failed renewal.
+	PlannedRenewalAt      *time.Time `json:"planned_renewal_at,omitempty"`
+	PlannedRenewalBecause string     `json:"planned_renewal_because,omitempty"`
+	NextAttemptAt         *time.Time `json:"next_attempt_at,omitempty"`
 	// RuleName and RuleEndsAt name the identity's certificate rule when it has an end date.
 	// RuleEndsBeforeRenewal is true when that date comes before the next renewal, which the
 	// rule would then refuse.

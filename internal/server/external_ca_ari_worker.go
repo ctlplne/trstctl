@@ -183,7 +183,7 @@ func (d *issuanceDispatcher) queueReplacementNotice(ctx context.Context, cert st
 	}
 	key := fmt.Sprintf("ca-replacement:%s:%d", cert.ID, observed.WindowStart.Unix())
 	alert := notify.Alert{Kind: notify.KindCAReplacement, TenantID: cert.TenantID, OperationID: key, CertificateID: cert.ID,
-		Subject: cert.Subject, Serial: cert.Serial, CertificateFingerprint: cert.Fingerprint, NotAfter: *cert.NotAfter,
+		Subject: notify.CertificateName(cert.Subject, cert.SANs), Serial: cert.Serial, CertificateFingerprint: cert.Fingerprint, NotAfter: *cert.NotAfter,
 		Severity: notify.AlertSeverityWarning, Detail: detail}
 	if cert.OwnerID != nil {
 		alert.OwnerID = *cert.OwnerID

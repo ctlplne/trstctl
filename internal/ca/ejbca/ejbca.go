@@ -275,7 +275,7 @@ func (b *backend) post(ctx context.Context, url string, body, out any) error {
 // gateways have been observed to echo request credentials into error bodies;
 // the bounded HTTP status is the only safe diagnostic allowed to escape.
 func apiError(status int, _ []byte) error {
-	return fmt.Errorf("ejbca: api error %d", status)
+	return ca.WithStatus(status, fmt.Errorf("ejbca: api error %d", status))
 }
 
 var _ catemplate.RevokingBackend = (*backend)(nil)

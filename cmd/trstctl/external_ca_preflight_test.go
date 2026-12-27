@@ -114,3 +114,11 @@ func TestExternalCASelectionForOfflineCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckExternalCASetupNamesEveryMissingCA(t *testing.T) {
+	issuers := []config.ExternalCAConfig{{ID: "present", Type: "shellca"}}
+	err := checkExternalCASetup(issuers, []string{"present", "first-missing", "second-missing"})
+	if err == nil || !strings.Contains(err.Error(), "first-missing") || !strings.Contains(err.Error(), "second-missing") || strings.Contains(err.Error(), `"present"`) {
+		t.Fatalf("missing CAs are not named: %v", err)
+	}
+}

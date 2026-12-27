@@ -7,6 +7,17 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Highlights
 
+- Taking a move to another CA back leaves the site renewed from its old CA. Earlier, a
+  replacement that was rolled back could leave the site with no renewal at all; such sites are
+  repaired at the next lifecycle check, and revoking the replacement no longer revokes the
+  certificate the site serves.
+- A renewal inside a CA's window is planned between half of the certificate's life and its last
+  sixth, and the renewal plan shows when and why.
+- A CA's refusal (CAA, policy, name or account) is answered as a refusal, not as pending.
+- A certificate transparency source is read every 5 minutes without a schedule of its own to
+  create.
+- `--check-config --expect-external-ca` can be given once for each CA.
+- A new guide: [when a contract with a CA ends](docs/guides/end-of-a-ca-contract.md).
 - A whole fleet of agents upgrades from the console, API or command line. Installers take the
   machine owner's consent, a build that does not work is taken back by the machine itself and
   halts the rollout, switched-off machines upgrade when they return, and releases carry signed

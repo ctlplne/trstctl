@@ -18375,6 +18375,12 @@
           "outbox_backed_alerts": {
             "type": "boolean"
           },
+          "poll_interval_seconds": {
+            "type": "integer"
+          },
+          "poll_paused": {
+            "type": "boolean"
+          },
           "retired_logs": {
             "items": {
               "$ref": "#/components/schemas/CTMonitoringLog"
@@ -18418,7 +18424,8 @@
           "logs",
           "retired_logs",
           "summary",
-          "findings"
+          "findings",
+          "poll_interval_seconds"
         ],
         "type": "object"
       },
@@ -18480,6 +18487,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "poll_interval_seconds": {
+            "description": "How often the logs are read, 60 seconds to 7 days. A new source is read every 300 seconds.",
+            "type": "integer"
           },
           "private_egress_cidrs": {
             "items": {
@@ -41734,6 +41745,29 @@
                 },
                 "target_id": {
                   "type": "string"
+                },
+                "unused_certificate": {
+                  "properties": {
+                    "identity_id": {
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "serial": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "identity_id",
+                    "serial",
+                    "issuer"
+                  ],
+                  "type": "object"
                 }
               },
               "required": [
@@ -41748,6 +41782,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "way_back": {
+            "type": "string"
           }
         },
         "required": [
@@ -41757,7 +41794,8 @@
           "created_by",
           "created_at",
           "can_continue",
-          "sites"
+          "sites",
+          "way_back"
         ],
         "type": "object"
       },
@@ -44004,6 +44042,10 @@
           "latest_run_status": {
             "type": "string"
           },
+          "next_attempt_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "not_after": {
             "format": "date-time",
             "type": "string"
@@ -44013,6 +44055,13 @@
             "type": "string"
           },
           "owner_name": {
+            "type": "string"
+          },
+          "planned_renewal_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "planned_renewal_because": {
             "type": "string"
           },
           "reason": {
@@ -120248,7 +120297,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Roll back installed sites of a move to the certificate each had before, and hold their automatic renewal",
+        "summary": "Take installed sites of a move back: each gets the certificate it had, which is renewed from its CA as before; the new certificate is no longer renewed",
         "x-trstctl-permission": "connectors:write"
       }
     },

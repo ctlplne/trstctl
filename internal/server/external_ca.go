@@ -417,7 +417,9 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 		if errors.Is(err, ca.ErrExternalProfileRefused) {
 			return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %s", api.ErrExternalCAInvalid, err)
 		}
-		if observed := ca.ExternalIssueObservation(err); observed != nil {
+		if observed := ca.ExternalIssueObservation(err); observed != nil && ca.IsRefusedIssue(observed) {
+			return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, refusedExternalIssue{observed})
+		} else if observed != nil {
 			return api.ExternalCAIssuedCertificate{}, r.withAnswer(ctx, tenantID, base, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, observed))
 		}
 		if errors.Is(err, ca.ErrExternalIssuePending) {
@@ -441,6 +443,17 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 		Issuer:         cert.Issuer,
 	}, nil
 }
+
+// refusedExternalIssue answers a CA's final refusal as the request's fault. The observed
+// error stays inside, so that a lifecycle job keeps its class from it.
+type refusedExternalIssue struct{ observed error }
+
+func (e refusedExternalIssue) Error() string {
+	return api.ErrExternalCAInvalid.Error() + ": the CA refused the request and will not change its answer by waiting; " +
+		"change what it names, then ask again with a new Idempotency-Key"
+}
+
+func (e refusedExternalIssue) Unwrap() []error { return []error{api.ErrExternalCAInvalid, e.observed} }
 
 func (r *externalCARegistry) DeliverExternalCAIssue(ctx context.Context, m orchestrator.Message) error {
 	var payload ca.ExternalIssuePayload

@@ -119,6 +119,17 @@ type issuerMoveSiteView struct {
 	CanRetry          bool   `json:"can_retry"`
 	CanRollback       bool   `json:"can_rollback"`
 	RollbackRefused   string `json:"rollback_refused,omitempty"`
+	// Unused is the certificate of this site that nothing renews any more and that its
+	// CA still calls valid: the old one after the move, the new one after going back.
+	Unused *issuerMoveUnused `json:"unused_certificate,omitempty"`
+}
+
+// issuerMoveUnused names what is left to revoke, by the identity that revokes it.
+type issuerMoveUnused struct {
+	IdentityID string     `json:"identity_id"`
+	Serial     string     `json:"serial"`
+	Issuer     string     `json:"issuer"`
+	NotAfter   *time.Time `json:"not_after,omitempty"`
 }
 
 type issuerMoveView struct {
@@ -129,6 +140,8 @@ type issuerMoveView struct {
 	CreatedAt   time.Time            `json:"created_at"`
 	CanContinue bool                 `json:"can_continue"`
 	Sites       []issuerMoveSiteView `json:"sites"`
+	// WayBack says what taking a site back does.
+	WayBack string `json:"way_back"`
 }
 
 // issuerMoveSummary is one row of the list, read from the move as it was stored. Where each
@@ -558,6 +571,9 @@ type issuerSiteState struct {
 	canRollback  bool
 	retry        *store.HostDeliveryRetry
 	retryReceipt string
+	// neverInstalled is a replacement whose delivery failed: going back ends it, and
+	// no host has anything to restore.
+	neverInstalled *store.UnfinishedReplacement
 }
 
 // issuerRollbackRefusal says, before anybody presses, why an installed site cannot go back:
@@ -608,6 +624,15 @@ func (a *API) issuerSiteProgress(ctx context.Context, tenantID string, site stor
 	}
 	if identity.Status == string(orchestrator.StateRequested) && site.Outcome != issuerMoveBound {
 		return unbound, nil
+	}
+	if ended := endedReplacement(identity); ended {
+		return issuerSiteState{state: issuerStateRolledBack, detail: issuerTakenBackDetail}, nil
+	}
+	if unfinished, err := a.store.ListUnfinishedReplacements(ctx, tenantID, identity.ID); err != nil {
+		return issuerSiteState{}, err
+	} else if len(unfinished) == 1 && !unfinished[0].Restored {
+		return issuerSiteState{state: issuerStateFailed, canRollback: true, neverInstalled: &unfinished[0],
+			detail: "The new certificate was not installed. Retry the delivery, or take this site back to keep the certificate it has."}, nil
 	}
 	receipts, err := a.store.ListConnectorDeliveryReceiptsNewestPage(ctx, tenantID, identity.ID, "", store.ZeroUUID, nil, 20)
 	if err != nil {
@@ -660,7 +685,7 @@ func (a *API) issuerMoveDetail(ctx context.Context, tenantID, id string) (issuer
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	scope := authz.Scope{TenantID: tenantID}
 	view := issuerMoveView{ID: move.ID, Authority: move.Authority, IssuerName: move.IssuerName, CreatedBy: move.CreatedBy,
-		CreatedAt: move.CreatedAt, Sites: make([]issuerMoveSiteView, 0, len(move.Sites)),
+		CreatedAt: move.CreatedAt, Sites: make([]issuerMoveSiteView, 0, len(move.Sites)), WayBack: issuerWayBack,
 		CanContinue: principal.Subject == move.CreatedBy && principal.Can(authz.ConnectorsWrite, scope) && principal.Can(authz.CertsIssue, scope)}
 	for _, site := range move.Sites {
 		progress, err := a.issuerSiteProgress(ctx, tenantID, site)
@@ -668,13 +693,17 @@ func (a *API) issuerMoveDetail(ctx context.Context, tenantID, id string) (issuer
 			return issuerMoveView{}, err
 		}
 		refusal := ""
-		if progress.canRollback {
+		if progress.canRollback && progress.neverInstalled == nil {
 			if refusal, err = a.issuerRollbackRefusal(ctx, tenantID, site); err != nil {
 				return issuerMoveView{}, err
 			}
 			progress.canRollback = refusal == ""
 		}
-		view.Sites = append(view.Sites, issuerMoveSiteView{RollbackRefused: refusal, Ordinal: site.Ordinal, Key: site.Key, Name: site.Name, Place: site.Place,
+		unused, err := a.issuerSiteUnused(ctx, tenantID, site.IdentityID, progress.state)
+		if err != nil {
+			return issuerMoveView{}, err
+		}
+		view.Sites = append(view.Sites, issuerMoveSiteView{Unused: unused, RollbackRefused: refusal, Ordinal: site.Ordinal, Key: site.Key, Name: site.Name, Place: site.Place,
 			State: progress.state, Detail: progress.detail, CurrentKey: site.CurrentKey, NewKey: site.NewKey,
 			IdentityID: site.IdentityID, TargetID: site.TargetID, ApprovalRequestID: site.ApprovalRequestID,
 			CanRetry: progress.retry != nil || (progress.unbound && progress.state != issuerStateNotStarted), CanRollback: progress.canRollback})
@@ -777,6 +806,10 @@ func (a *API) undoIssuerMove(ctx context.Context, tenantID, id, key string, req 
 			if err != nil || !progress.canRollback {
 				return err
 			}
+			if never := progress.neverInstalled; never != nil {
+				queued++
+				return a.endNeverInstalled(ctx, tenantID, *never, req.Reason)
+			}
 			// The same answer as the page gives before anybody presses.
 			if reason, err := a.issuerRollbackRefusal(ctx, tenantID, site); err != nil || reason != "" {
 				if reason != "" {
@@ -785,7 +818,7 @@ func (a *API) undoIssuerMove(ctx context.Context, tenantID, id, key string, req 
 				return err
 			}
 			_, _, err = a.queueTargetRollback(ctx, tenantID, site.TargetID,
-				connectorTargetActionRequest{IdentityID: site.IdentityID, Reason: req.Reason}, key+":"+strconv.Itoa(site.Ordinal))
+				connectorTargetActionRequest{IdentityID: site.IdentityID, Reason: req.Reason, takesMoveBack: true}, key+":"+strconv.Itoa(site.Ordinal))
 			var refusal *apiError
 			switch {
 			case err == nil:
@@ -823,4 +856,67 @@ func (a *API) undoIssuerMove(ctx context.Context, tenantID, id, key string, req 
 		return 0, nil, errStatus(http.StatusConflict, "nothing was taken back. "+strings.Join(reasons, " "))
 	}
 	return http.StatusOK, view, nil
+}
+
+// issuerWayBack says what taking a site back does, before and after anybody presses.
+const issuerWayBack = "Taking a site back puts the certificate it had back on the host. That certificate is renewed from the CA of before again, as before the move. " +
+	"The certificate from the new CA is no longer renewed and stays valid until you revoke it."
+
+const issuerTakenBackDetail = "Taken back. The certificate of before is renewed from its CA again. The certificate from the new CA is no longer renewed; revoke it when you no longer need it."
+
+func endedReplacement(identity store.Identity) bool {
+	var attrs struct {
+		EndedAt string `json:"replacement_ended_at"`
+	}
+	return json.Unmarshal(identity.Attributes, &attrs) == nil && attrs.EndedAt != ""
+}
+
+// endNeverInstalled stops the delivery of a replacement that no host installed and hands
+// the site back to the original.
+func (a *API) endNeverInstalled(ctx context.Context, tenantID string, row store.UnfinishedReplacement, reason string) error {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if row.TargetID != "" {
+		if _, err := a.orch.CancelConnectorTargetWork(ctx, tenantID, orchestrator.CancelConnectorWorkRequest{
+			TargetID: row.TargetID, IdentityID: row.IdentityID, Reason: reason, RequestedBy: principal.Subject}); err != nil {
+			return err
+		}
+	}
+	row.PauseReason = ""
+	return a.orch.EndReplacement(ctx, tenantID, row)
+}
+
+func (a *API) issuerSiteUnused(ctx context.Context, tenantID, identityID, state string) (*issuerMoveUnused, error) {
+	if identityID == "" || (state != issuerStateInstalled && state != issuerStateServed && state != issuerStateRolledBack) {
+		return nil, nil
+	}
+	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+	if store.IsNotFound(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	// After the move it is the identity that was replaced; after going back the replacement.
+	if state != issuerStateRolledBack {
+		var attrs struct {
+			Replaces string `json:"endpoint_replaces_identity_id"`
+		}
+		if json.Unmarshal(identity.Attributes, &attrs) != nil || attrs.Replaces == "" {
+			return nil, nil
+		}
+		if identity, err = a.store.GetIdentity(ctx, tenantID, attrs.Replaces); store.IsNotFound(err) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+	} else if !endedReplacement(identity) {
+		return nil, nil
+	}
+	if identity.Status == string(orchestrator.StateRevoked) {
+		return nil, nil
+	}
+	certificate, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, identity.ID)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &issuerMoveUnused{IdentityID: identity.ID, Serial: certificate.Serial, Issuer: certificate.Issuer, NotAfter: certificate.NotAfter}, nil
 }

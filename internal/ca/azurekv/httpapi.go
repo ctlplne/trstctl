@@ -174,7 +174,7 @@ func (a *HTTPAPI) doJSON(ctx context.Context, method, vaultBaseURL, path string,
 		}
 		var statusErr *cloudhttp.StatusError
 		if errors.As(err, &statusErr) {
-			return fmt.Errorf("azurekv: %s: status %d", method, statusErr.StatusCode)
+			return ca.WithStatus(statusErr.StatusCode, fmt.Errorf("azurekv: %s: status %d", method, statusErr.StatusCode))
 		}
 		return fmt.Errorf("azurekv: %s request failed", method)
 	}
