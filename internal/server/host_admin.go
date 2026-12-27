@@ -18,11 +18,17 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
+// hostAdminPath is the socket of a running service whose datastores live on
+// this host. With the bundled database and an external event log there is no
+// event store directory here, so the socket is beside the database.
 func hostAdminPath(cfg *config.Config) (string, error) {
-	if cfg.NATS.Mode != config.NATSEmbedded {
-		return "", nil
+	switch {
+	case cfg.NATS.Mode == config.NATSEmbedded:
+		return hostadmin.Path(cfg.NATS.StoreDir)
+	case cfg.Postgres.Mode == config.PostgresBundled:
+		return hostadmin.Path(cfg.Postgres.DataDir)
 	}
-	return hostadmin.Path(cfg.NATS.StoreDir)
+	return "", nil
 }
 
 // CallHostAdmin connects only to the host's running embedded installation.

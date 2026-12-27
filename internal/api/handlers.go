@@ -802,7 +802,7 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
-		failed, err := a.store.IdentityFailedDeliveries(r.Context(), tenantID, undelivered([]string{it.ID}, evidence))
+		open, err := a.store.IdentityOpenDeliveries(r.Context(), tenantID, undelivered([]string{it.ID}, evidence))
 		if err != nil {
 			a.writeError(w, err)
 			return
@@ -813,8 +813,11 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		response.InstallRefusal = refused[it.ID]
+		if refused[it.ID] != nil {
+			open[it.ID] = store.DeliveryFailed
+		}
 		e, found := evidence[it.ID]
-		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID] || refused[it.ID] != nil)
+		response.InventoryState = inventoryState(response.Status, e, found, open[it.ID])
 	}
 	response.TerminalTargetState = pending[it.ID]
 	response.TerminalPending = response.TerminalTargetState != ""
@@ -925,7 +928,7 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	failed, err := a.store.IdentityFailedDeliveries(r.Context(), tenantID, undelivered(ids, evidence))
+	open, err := a.store.IdentityOpenDeliveries(r.Context(), tenantID, undelivered(ids, evidence))
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -973,8 +976,11 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		response.TerminalPending = response.TerminalTargetState != ""
 		response.InstallationCheck = checks[it.ID]
 		response.InstallRefusal = refused[it.ID]
+		if refused[it.ID] != nil {
+			open[it.ID] = store.DeliveryFailed
+		}
 		e, found := evidence[it.ID]
-		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID] || refused[it.ID] != nil)
+		response.InventoryState = inventoryState(response.Status, e, found, open[it.ID])
 		if place, ok := places[it.ID]; ok {
 			if !namesAgents {
 				place.Server = ""

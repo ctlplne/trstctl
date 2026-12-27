@@ -243,6 +243,8 @@ func TestServedSwitchingWaveA265(t *testing.T) {
 	if err := h.srv.Drain(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The nginx targets take their certificates from a host agent.
+	reportServedDelivery(t, h, identities...)
 	if err := json.Unmarshal(call(http.MethodGet, "/api/v1/switching/waves/"+wave.ID, "", nil, http.StatusOK), &wave); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +427,9 @@ func TestServedSwitchingWaveA265(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(recut.Rows) != 1 || recut.Rows[0].IdentityID != identities[0] || recut.Rows[0].RenewalPaused || !recut.Rows[0].Live ||
-		recut.Rows[0].IdentityStatus != "deployed" {
+		recut.Rows[0].IdentityStatus != "renewal_failed" {
+		// The rollback withdrew the renewed certificate before its host took
+		// it, so the row does not read as deployed.
 		t.Fatalf("re-cut row = %+v", recut.Rows)
 	}
 }

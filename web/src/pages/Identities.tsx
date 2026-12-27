@@ -479,7 +479,7 @@ export function Identities() {
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [pageCursors, setPageCursors] = useState<string[]>([""]);
   const agentFilter = searchParams.get("agent") ?? "";
-  const attentionFilter = ["ended", "failed", "held", "unconfirmed", "revoked", "lapsed"].includes(searchParams.get("attention") ?? "")
+  const attentionFilter = ["ended", "failed", "held", "unconfirmed", "undelivered", "revoked", "lapsed"].includes(searchParams.get("attention") ?? "")
     ? (searchParams.get("attention") ?? "")
     : "";
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -2023,7 +2023,7 @@ function IdentityDetailPanel({
   const kind = identity?.kind ? kindCopy[identity.kind] : null;
   const terminal = terminalMessage(state);
   const rows = identity ? attributeRows(identity) : [];
-  const unconfirmed = Boolean(identity?.installation_check);
+  const unconfirmed = Boolean(identity?.installation_check) || (state === "issued" && identity?.inventory_state === "delivery_failed");
   const availableActions = actionsFor(state, unconfirmed);
 
   return (

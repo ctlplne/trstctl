@@ -133,6 +133,9 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 		if err := attachFederation(ctx, cfg, log, deps); err != nil {
 			return err
 		}
+	} else if cfg != nil && cfg.Federation.Enabled {
+		// Starting without the worker would look like a healthy passive region.
+		return errors.New("federation.enabled needs a license with the ha_support feature, and this installation has none: install the license or set federation.enabled=false")
 	}
 	return attachEEProviderPlane(ctx, cfg, log, lic, deps)
 }

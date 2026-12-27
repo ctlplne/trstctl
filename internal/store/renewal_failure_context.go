@@ -24,6 +24,30 @@ type RenewalFailureContext struct {
 	// Cause is the plain account of why the failed host job did not complete
 	// (A36), from the control plane's own records.
 	Cause string
+	// UndeliveredTo names the destination that did not take the signed
+	// certificate, with the cause above, and DeliveryWaits says that trstctl
+	// delivers it again by itself.
+	UndeliveredTo string
+	DeliveryWaits bool
+}
+
+// UndeliveredRenewalTx reads the newest delivery of an identity whose renewal
+// failed, when its destination did not take the certificate. The account of the
+// failure is the one that the delivery's receipt keeps.
+func (s *Store) UndeliveredRenewalTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string, into *RenewalFailureContext) error {
+	var status, reason, target, connector, detail string
+	err := tx.QueryRow(ctx, `SELECT status, reason, target, connector, detail FROM connector_delivery_receipts
+		WHERE tenant_id=$1 AND identity_id=$2 AND destination IN ('connector.deploy','connector.rollback')
+		ORDER BY coalesce(latest_event_sequence, 0) DESC, updated_at DESC, id DESC LIMIT 1`, tenantID, identityID).
+		Scan(&status, &reason, &target, &connector, &detail)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && status != "failed" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	into.UndeliveredTo, into.Cause, into.DeliveryWaits = target+" ("+connector+")", detail, WaitingDeliveryReason(reason)
+	return nil
 }
 
 // RenewalAttempt identifies a report's authenticated host-job claim. A run is

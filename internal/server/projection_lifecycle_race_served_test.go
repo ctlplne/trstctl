@@ -23,7 +23,7 @@ import (
 // must converge without a unique-key poison, a process restart, or a stranded
 // unrelated event behind the burst.
 func TestServedDefaultWindowRenewalBurstConvergesWithLiveTail(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withDeliveringConnector("azure-keyvault"), func(d *Deps) {
 		d.LifecycleRenewBefore = 720 * time.Hour
 	})
 	tok := seedScopedToken(t, h.store, h.tenant,
@@ -69,7 +69,7 @@ func TestServedDefaultWindowRenewalBurstConvergesWithLiveTail(t *testing.T) {
 			"name":     fmt.Sprintf("aud-103-%d.served.test", i),
 			"owner_id": owner.ID,
 			"attributes": map[string]any{
-				"connector": "nginx",
+				"connector": "azure-keyvault",
 				"target":    fmt.Sprintf("edge-%d", i),
 			},
 		})

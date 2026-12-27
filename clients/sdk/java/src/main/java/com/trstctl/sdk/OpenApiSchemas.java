@@ -14,6 +14,7 @@ public final class OpenApiSchemas {
       "ACMEARICertificatePosture",
       "ACMEARIPosture",
       "ACMEARIPostureSummary",
+      "ACMEARIRefresh",
       "ACMEARIWindow",
       "ACMEAccount",
       "ACMEAccountList",

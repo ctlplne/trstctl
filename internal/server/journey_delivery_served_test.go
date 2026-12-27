@@ -403,7 +403,7 @@ func TestServedFailedDeployPublishesReceiptAndBlocksRotation(t *testing.T) {
 func TestServedLifecycleSchedulerUsesARIWindowForRenewal(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{
 		ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
-	}, func(d *Deps) {
+	}, withDeliveringConnector("azure-keyvault"), func(d *Deps) {
 		d.LifecycleRenewBefore = time.Hour
 	})
 	tok := seedScopedToken(t, h.store, h.tenant,
@@ -431,7 +431,7 @@ func TestServedLifecycleSchedulerUsesARIWindowForRenewal(t *testing.T) {
 		"name":     "clm-01-ari-renew.served.test",
 		"owner_id": owner.ID,
 		"attributes": map[string]any{
-			"connector": "nginx",
+			"connector": "azure-keyvault",
 			"target":    "edge-ari",
 		},
 	})

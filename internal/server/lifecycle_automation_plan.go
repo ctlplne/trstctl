@@ -105,6 +105,9 @@ func (s *Server) LifecycleAutomationPlan(ctx context.Context, tenantID string, a
 		return api.LifecycleAutomationPlan{}, err
 	}
 	plan.Summary.InstallationsUnconfirmed += len(stuck)
+	if plan.Summary.DeliveriesFailed, err = s.store.CountUndeliveredSites(ctx, tenantID); err != nil {
+		return api.LifecycleAutomationPlan{}, err
+	}
 	plan.Summary.OutboxPending = outbox.Pending
 	plan.Summary.OutboxProcessing = outbox.Processing
 	plan.Summary.OutboxFailed = outbox.Failed

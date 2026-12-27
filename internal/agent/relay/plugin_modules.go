@@ -108,6 +108,9 @@ const (
 	FailureGrantDenied = "grant-denied"
 	// FailureStatus: the module returned a non-zero status.
 	FailureStatus = "status"
+	// FailureRefused: a host call inside the grant did not happen, and the
+	// module reported success anyway.
+	FailureRefused = "refused"
 )
 
 // ModuleFailure is a third-party module's failed call, in terms the control
@@ -124,10 +127,19 @@ type ModuleFailure struct {
 	Class  string
 	Denied int64
 	Status uint64
+	// Cause is the last host call that was refused, in the host's words.
+	Cause string
 }
 
 // Error is the closed phrase the relay reports.
 func (f *ModuleFailure) Error() string {
+	if f.Cause != "" {
+		return f.summary() + ": " + f.Cause
+	}
+	return f.summary()
+}
+
+func (f *ModuleFailure) summary() string {
 	id := fmt.Sprintf("connector module %s %s (%s)", f.Module, f.Version, f.Digest)
 	switch f.Class {
 	case FailureGrantDenied:
@@ -138,6 +150,8 @@ func (f *ModuleFailure) Error() string {
 		return id + " awaits its operator's approval on this relay"
 	case ModuleIncompatible:
 		return id + " cannot run on this relay"
+	case FailureRefused:
+		return fmt.Sprintf("%s %s could not complete", id, f.Entry)
 	default:
 		return fmt.Sprintf("%s %s failed: %s", id, f.Entry, f.Class)
 	}

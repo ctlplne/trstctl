@@ -23,7 +23,12 @@ var waitingDeliveryReasons = []string{DeliveryReasonNotContacted, DeliveryReason
 
 // WaitingDelivery reports a receipt of a delivery that is tried again by itself.
 func WaitingDelivery(r ConnectorDeliveryReceipt) bool {
-	return r.Destination == "connector.deploy" && r.Status == "failed" && slices.Contains(waitingDeliveryReasons, r.Reason)
+	return r.Destination == "connector.deploy" && r.Status == "failed" && WaitingDeliveryReason(r.Reason)
+}
+
+// WaitingDeliveryReason reports the reason of a failed delivery that is tried again by itself.
+func WaitingDeliveryReason(reason string) bool {
+	return slices.Contains(waitingDeliveryReasons, reason)
 }
 
 // waitingDeliverySQL holds for a receipt alias of a delivery that is tried again by itself.

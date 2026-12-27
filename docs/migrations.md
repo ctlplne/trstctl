@@ -759,6 +759,9 @@ cannot take a step of a run whose record it does not read.
 Migration 0710 adds `tenant_provider_work_changes`: every change that was made in a work session
 of the provider, one row each, for the customer to read. It fills from the event history.
 
+Migration 0711 adds `acme_upstream_ari.explanation_url`: the page where a CA says why it asks for a
+renewal at a certain time.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

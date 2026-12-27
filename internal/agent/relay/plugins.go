@@ -589,7 +589,10 @@ func (r *PluginRuntime) module(name string) (*pluginModule, error) {
 
 func (r *PluginRuntime) invoke(ctx context.Context, m *pluginModule, name, fn string, call PluginCall, readOnly bool) (uint64, error) {
 	before := m.plugin.Stats()
-	rc, invErr := m.host.InvokeWith(ctx, m.plugin, fn, pluginInvocation(call.Client, call.Intent, call.Material, readOnly))
+	inv := pluginInvocation(call.Client, call.Intent, call.Material, readOnly)
+	refusals := &refusalLog{}
+	inv.Refused = refusals.add
+	rc, invErr := m.host.InvokeWith(ctx, m.plugin, fn, inv)
 	denied := m.plugin.Stats().Denied - before.Denied
 
 	failure := &ModuleFailure{Module: name, Version: m.manifest.Version, Digest: m.provenance.Digest, Entry: fn}
@@ -598,13 +601,16 @@ func (r *PluginRuntime) invoke(ctx context.Context, m *pluginModule, name, fn st
 		// The error can carry text the module chose. It is not forwarded: the
 		// failure names only what the host observed.
 		failure.Class = pluginhost.FailureClass(invErr)
-	case denied > 0:
+		failure.Cause = callFailureCause(failure.Class)
+	case refusals.notGranted > 0:
 		// The sandbox refused something the module tried. A deploy that
 		// continued past this would be reporting success for a connector that
 		// was reaching outside what its operator authorized.
-		failure.Class, failure.Denied = FailureGrantDenied, denied
+		failure.Class, failure.Denied, failure.Cause = FailureGrantDenied, refusals.notGranted, refusals.last(true)
 	case rc != 0:
-		failure.Class, failure.Status = FailureStatus, rc
+		failure.Class, failure.Status, failure.Cause = FailureStatus, rc, refusals.last(false)
+	case denied > 0:
+		failure.Class, failure.Cause = FailureRefused, refusals.last(false)
 	default:
 		m.health.record("")
 		return rc, nil
@@ -692,4 +698,45 @@ func censusModule(st ModuleStatus, health ModuleHealth) *plugincensus.Module {
 			LastFailure: health.LastFailure,
 		},
 	}
+}
+
+// refusalLog keeps what one call was refused. The guest runs on one goroutine
+// at a time; the lock covers a call the caller gave up on.
+type refusalLog struct {
+	mu         sync.Mutex
+	notGranted int64
+	latest     string
+	latestDeny string
+}
+
+func (l *refusalLog) add(r pluginhost.Refusal) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.latest = r.Sentence()
+	if r.NotGranted {
+		l.notGranted++
+		l.latestDeny = l.latest
+	}
+}
+
+func (l *refusalLog) last(denial bool) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if denial {
+		return l.latestDeny
+	}
+	return l.latest
+}
+
+// callFailureCause says what to make of a call that did not return.
+func callFailureCause(class string) string {
+	switch class {
+	case pluginhost.FailureTimeout:
+		return "limit reached: the module ran longer than one call may"
+	case pluginhost.FailureRejected:
+		return "limit reached: the relay already runs as many module calls as it may"
+	case pluginhost.FailureTrap:
+		return "the module stopped on a fault of its own; build it as the authoring guide describes"
+	}
+	return ""
 }

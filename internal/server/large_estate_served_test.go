@@ -20,7 +20,7 @@ import (
 func TestServedRenewalReachesEveryIdentityOfALargeEstate(t *testing.T) {
 	const others = 600
 	const allowAll = "package trstctl.policy\ndefault allow := false\nallow if { true }\n"
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withDeliveringConnector("azure-keyvault"), func(d *Deps) {
 		d.EnablePolicyGate = true
 		d.PolicyModule = allowAll
 		d.LifecycleRenewBefore = 24 * time.Hour
@@ -45,7 +45,7 @@ func TestServedRenewalReachesEveryIdentityOfALargeEstate(t *testing.T) {
 	call(http.MethodPost, "/api/v1/owners", map[string]any{"kind": "workload", "name": "estate"}, http.StatusCreated, &owner)
 	call(http.MethodPost, "/api/v1/identities", map[string]any{
 		"kind": "x509_certificate", "name": "last.estate.test", "owner_id": owner.ID,
-		"attributes": map[string]any{"connector": "nginx", "target": "edge-last"},
+		"attributes": map[string]any{"connector": "azure-keyvault", "target": "edge-last"},
 	}, http.StatusCreated, &last)
 	for _, to := range []string{"issued", "deployed"} {
 		transitionBurstIdentity(t, h, tok, last.ID, to, "large estate")

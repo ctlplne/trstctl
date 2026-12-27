@@ -571,6 +571,37 @@ imported. Set `TRSTCTL_FEDERATION_PEER_TENANTS` to the tenant ids the peer is
 the source for; an event for any other tenant is then passed over and logged,
 and never reaches this cluster's log.
 
+#### What the passive region gets, and what it does not
+
+Federation needs a license with the `ha_support` feature on the importing cluster.
+Start the passive cluster empty: while federation is on, it creates no default
+organization of its own, holds automatic renewal, and queues none of the peer's
+deliveries or signing work. It reports how far it is behind in the
+`trstctl_federation_events_behind` metric, and `/readyz` marks
+`federation_import` degraded when a backlog lasts or a peer cannot be read.
+
+It carries organizations, owners, identities, certificates, revocations, rules,
+destinations and the audit history. It does not carry:
+
+- private keys, including the issuing CA keys in the source signer, the source
+  secrets KEK and event-field protection keys. After promotion the passive region
+  issues from its own issuing CA, so relying parties must trust that CA too, and
+  it cannot sign a new revocation list for certificates the source CA issued.
+  Keep the source's last CRL published.
+- access tokens. Create one on the promoted host with
+  `trstctl token create --tenant <organization id>`.
+- organizations with event-field protection. The worker names each in the log
+  before the import starts, with the reason.
+- agents' connections. Point them at the promoted region.
+
+To promote the passive region after the source is lost, stop it, set
+`federation.enabled=false`, start it again, create a token and move clients or
+ingress to it. Automatic renewal starts again with that restart. Do not promote
+while the source still writes: there is no active-active merge.
+
+`scripts/ci/federation-rehearsal.sh` walks this with two installations and two
+NATS servers in containers, and runs in continuous integration.
+
 The RPO target is the maximum import polling gap plus the health of the peer's
 replicated JetStream stream. The RTO target is the time for the passive region to finish
 local projection and accept traffic after you move clients or ingress. See

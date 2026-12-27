@@ -144,11 +144,17 @@ func identityInventoryEvidenceTx(ctx context.Context, tx pgx.Tx, tenantID string
 	return out, rows.Err()
 }
 
-// IdentityFailedDeliveries returns which of ids have an active certificate
-// whose newest delivery to the identity's bound destination failed. A delivery
-// that can retry still does; this is the last attempt's outcome.
-func (s *Store) IdentityFailedDeliveries(ctx context.Context, tenantID string, ids []string) (map[string]bool, error) {
-	out := map[string]bool{}
+// Where a delivery stands whose certificate no target has taken yet.
+const (
+	DeliveryFailed  = "delivery_failed"
+	DeliveryPending = "delivering"
+)
+
+// IdentityOpenDeliveries returns, for the ids whose certificate is not on its
+// destination yet, DeliveryFailed when the newest attempt there failed (also
+// while it is retried), and otherwise DeliveryPending while a delivery waits.
+func (s *Store) IdentityOpenDeliveries(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -158,10 +164,12 @@ func (s *Store) IdentityFailedDeliveries(ctx context.Context, tenantID string, i
 			  SELECT DISTINCT ON (r.identity_id) r.identity_id::text AS identity_id, r.status
 			    FROM connector_delivery_receipts r
 			    JOIN identities i ON i.tenant_id = r.tenant_id AND i.id = r.identity_id
-			    JOIN certificates c ON c.tenant_id = r.tenant_id AND c.fingerprint = r.fingerprint AND c.status = 'active'
+			    LEFT JOIN certificates c ON c.tenant_id = r.tenant_id AND c.fingerprint = r.fingerprint
 			    LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
 			    CROSS JOIN LATERAL (SELECT `+deliveryReceiptTargetID+` AS target_id) binding
-			   WHERE r.tenant_id = $1 AND r.identity_id = ANY($2::uuid[]) AND r.fingerprint <> ''
+			   WHERE r.tenant_id = $1 AND r.identity_id = ANY($2::uuid[])
+			     -- A host or relay reports a failed attempt without a fingerprint.
+			     AND (c.status = 'active' OR (r.fingerprint = '' AND r.status = 'failed'))
 			     AND r.destination IN ('connector.deploy', 'endpoint.renew')
 			     AND (nullif(i.attributes->>'deployment_target_id', '') IS NULL OR i.attributes->>'deployment_target_id' = binding.target_id)
 			   ORDER BY r.identity_id, coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC) newest
@@ -170,8 +178,26 @@ func (s *Store) IdentityFailedDeliveries(ctx context.Context, tenantID string, i
 			return err
 		}
 		failed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
 		for _, id := range failed {
-			out[id] = true
+			out[id] = DeliveryFailed
+		}
+		rows, err = tx.Query(ctx, `
+			SELECT DISTINCT convert_from(payload, 'UTF8')::jsonb ->> 'identity_id'
+			  FROM outbox
+			 WHERE tenant_id = $1 AND destination IN ('connector.deploy', 'endpoint.renew')
+			   AND status IN ('pending', 'processing')
+			   AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = ANY($2::text[])`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		pending, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		for _, id := range pending {
+			if out[id] == "" {
+				out[id] = DeliveryPending
+			}
 		}
 		return err
 	})

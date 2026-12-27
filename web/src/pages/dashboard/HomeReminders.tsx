@@ -157,6 +157,14 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
   if (lines.includes("renewals")) {
     if ((data.renewals_failed ?? 0) > 0)
       rows.push({ key: "failed", to: "/identities?attention=failed", text: t("home.attention.failed", { count: data.renewals_failed ?? 0 }) });
+    // The lines below name the first refused installations; the count is for the others.
+    const named = (data.installations_refused ?? []).slice(0, 3).filter((site) => !site.renewal).length;
+    if ((data.deliveries_failed ?? 0) > named)
+      rows.push({
+        key: "undelivered",
+        to: "/identities?attention=undelivered",
+        text: t("home.attention.undelivered", { count: data.deliveries_failed ?? 0 }),
+      });
     if ((data.installations_unconfirmed ?? 0) > 0)
       rows.push({
         key: "unconfirmed",

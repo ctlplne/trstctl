@@ -51,6 +51,7 @@ import { CertificateSelectionExport } from "./certificates/CertificateSelectionE
 import { ClientRenewalNote } from "./certificates/ClientRenewalNote";
 import { renewalWaitText } from "@/components/certs/renewalWaits";
 import { PublicCertificateDownload } from "./certificates/PublicCertificateDownload";
+import { AskCANow } from "./certificates/AskCANow";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
@@ -1896,6 +1897,7 @@ function CertificateWorkspace() {
               )}
             </nav>
             <PublicCertificateDownload key={detail.id} certificate={detail} />
+            {detail.issuing_external_ca_id && detail.status !== "revoked" ? <AskCANow key={`ari:${detail.id}`} certificateID={detail.id} /> : null}
             <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere md:grid-cols-2 [&>div]:min-w-0 [&_dd]:min-w-0">
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.subject.6897128384")}</dt>

@@ -115,6 +115,9 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return 0, nil, errStatus(http.StatusConflict, refusal)
 		}
 	}
+	if refusal := deliveryReceiptRefusal(identity, state); refusal != "" {
+		return 0, nil, errStatus(http.StatusConflict, refusal)
+	}
 	if state == orchestrator.StateRenewing && req.SelectedCertificateID == "" {
 		refusal, err := a.nothingToRenew(ctx, tenantID, identity)
 		if err != nil {

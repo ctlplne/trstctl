@@ -108,8 +108,8 @@ func TestFirstLeafRetryFinishesDeploymentAfterRecording(t *testing.T) {
 		t.Fatalf("recovery signed %d times, want one", signCalls)
 	}
 	state, err := h.orch.State(ctx, h.tenant, ident.ID)
-	if err != nil || state != orchestrator.StateDeployed {
-		t.Fatalf("recorded certificate recovered but deployment state=%s err=%v", state, err)
+	if err != nil || state != orchestrator.StateIssued {
+		t.Fatalf("recorded certificate recovered but state=%s err=%v, want issued until its delivery reports", state, err)
 	}
 	deploy := pendingOutboxByDestination(t, h, "connector.deploy")
 	if len(deploy.Payload) == 0 {

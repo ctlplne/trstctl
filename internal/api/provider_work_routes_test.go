@@ -36,7 +36,8 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"revokeCAAuthority disableCodeSigningKey pauseComplianceReportSchedule containEndpoint purgeEndpoint " +
 			"deleteNotificationChannel deleteNotificationRoutingPolicy deleteTicketIntakeSchedule " +
 			"cancelIssuanceRequest pauseAgentUpgradeCampaign cancelAgentUpgradeCampaign removeSlackLink " +
-			"uninstallSlackApp revokeSPIFFEUpstreamJWTKey ",
+			"uninstallSlackApp revokeSPIFFEUpstreamJWTKey revokeOwnAPIKey removeFleetReissuanceAnchors " +
+			"revokeReplacedFleetReissuance ",
 		"works on the organization's inventory, certificates, keys, secrets and hosts; it leaves the operator " +
 			"no sign-in of their own, and is listed with the session": "adoptSSHKRL issueEphemeralCredential moveDiscoveryFindingSecret requestInstallationCheck " +
 			"unblockOAuthAppAtProvider replaceCloudAccessKey annotateFindingAtProvider reviewApplicationCatalog " +
@@ -110,7 +111,8 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"unsealTenantKeyDomain rotateDeploymentKEK modernizeADCSTemplate ingestADCSDatabase " +
 			"collectADCSDatabase provisionManagedTenant openPAMServiceDependentReview publishSPIFFEUpstreamJWTKey " +
 			"applySwitchingImport watchSwitchingImport cutOverSwitchingWave resumeSwitchingWave " +
-			"rollbackSwitchingWave confirmVerificationAddress rotateWorkloadJWTKey ",
+			"rollbackSwitchingWave confirmVerificationAddress rotateWorkloadJWTKey takeBackIdentities " +
+			"takeBackFleetReissuance refreshACMEARI ",
 		"is refused where the token is stored, and one made before ends with the session": "createEnrollmentToken",
 	} {
 		for _, operation := range strings.Fields(operations) {

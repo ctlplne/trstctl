@@ -78,6 +78,10 @@
             ],
             "type": "string"
           },
+          "upstream_explanation_url": {
+            "description": "The CA's own page about this window.",
+            "type": "string"
+          },
           "upstream_fetched_at": {
             "format": "date-time",
             "type": "string"
@@ -198,6 +202,18 @@
           "scheduler_pending",
           "scheduler_consumed",
           "scheduler_failed"
+        ],
+        "type": "object"
+      },
+      "ACMEARIRefresh": {
+        "properties": {
+          "certificate_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificate_id"
         ],
         "type": "object"
       },
@@ -18298,6 +18314,10 @@
           "issuer": {
             "type": "string"
           },
+          "issuing_external_ca_id": {
+            "description": "The configured external CA that issued this certificate, when one did.",
+            "type": "string"
+          },
           "key_algorithm": {
             "type": "string"
           },
@@ -35169,6 +35189,10 @@
             },
             "type": "array"
           },
+          "deliveries_failed": {
+            "description": "Sites whose first delivery to their destination failed, so nothing is installed.",
+            "type": "integer"
+          },
           "ended_served": {
             "$ref": "#/components/schemas/HomeCount"
           },
@@ -35741,6 +35765,7 @@
               "issuance_failed",
               "issuance_unconfirmed",
               "issued",
+              "delivering",
               "delivery_failed",
               "delivered",
               "verify_failed",
@@ -36384,6 +36409,7 @@
               "issuance_failed",
               "issuance_unconfirmed",
               "issued",
+              "delivering",
               "delivery_failed",
               "delivered",
               "verify_failed",
@@ -41263,6 +41289,10 @@
       },
       "LifecycleAutomationSummary": {
         "properties": {
+          "deliveries_failed": {
+            "description": "Sites whose first delivery to their destination failed, so nothing is installed.",
+            "type": "integer"
+          },
           "due_now": {
             "type": "integer"
           },
@@ -41291,6 +41321,7 @@
           "due_now",
           "renewal_failed",
           "installations_unconfirmed",
+          "deliveries_failed",
           "outbox_pending",
           "outbox_processing",
           "outbox_failed"
@@ -87441,6 +87472,73 @@
         ],
         "summary": "List one ACME account's orders with their authorizations, challenges and issued certificate record",
         "x-trstctl-permission": "issuers:read"
+      }
+    },
+    "/api/v1/acme/ari/certificates/{id}/refresh": {
+      "post": {
+        "operationId": "refreshACMEARI",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ACMEARIRefresh"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Ask the certificate's CA for its renewal window now",
+        "x-trstctl-permission": "certs:write"
       }
     },
     "/api/v1/acme/ari/posture": {

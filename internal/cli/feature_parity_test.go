@@ -531,9 +531,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// refusing a proposed rule make 1035. Taking a handed-over site back makes 1036. A person's
 	// own access keys and the rule for them make 1041. Taking services of a compromise run
 	// back, revoking what it replaced and removing the anchors of that CA make 1044. Reading
-	// every change of a provider's work session makes 1045.
-	if len(out) != 1045 {
-		t.Fatalf("CLI commands = %d, want 1045", len(out))
+	// every change of a provider's work session makes 1045. Asking a CA for a renewal window
+	// now makes 1046.
+	if len(out) != 1046 {
+		t.Fatalf("CLI commands = %d, want 1046", len(out))
 	}
 	return out
 }

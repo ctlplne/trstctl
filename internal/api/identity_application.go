@@ -34,7 +34,8 @@ import (
 const (
 	inventoryRequested      = "requested"
 	inventoryIssued         = "issued"
-	inventoryDeliveryFailed = "delivery_failed"
+	inventoryDelivering     = store.DeliveryPending
+	inventoryDeliveryFailed = store.DeliveryFailed
 	inventoryDelivered      = "delivered"
 	inventoryVerifyFailed   = "verify_failed"
 	inventoryServed         = "served"
@@ -43,16 +44,16 @@ const (
 )
 
 func inventoryStates() []string {
-	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDeliveryFailed, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired, "handed_over"}
+	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDelivering, inventoryDeliveryFailed, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired, "handed_over"}
 }
 
 // inventoryState is what the inventory says an identity's certificate is:
 // requested; issued (its active certificate has not been delivered);
-// delivery_failed (the last attempt to deliver it failed); delivered (a target
+// delivering (a delivery waits for its receipt); delivery_failed (the last attempt to deliver it failed); delivered (a target
 // took the active certificate); served (it was seen served — read back by the
 // delivering connector, or observed by an endpoint verification); revoked;
 // retired.
-func inventoryState(status string, e store.InventoryEvidence, found, deliveryFailed bool) string {
+func inventoryState(status string, e store.InventoryEvidence, found bool, openDelivery string) string {
 	switch status {
 	case store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed:
 		return status
@@ -69,8 +70,8 @@ func inventoryState(status string, e store.InventoryEvidence, found, deliveryFai
 	case status == "requested":
 		return inventoryRequested
 	case !found || !e.Active:
-		if deliveryFailed {
-			return inventoryDeliveryFailed
+		if openDelivery != "" {
+			return openDelivery
 		}
 		return inventoryIssued
 	case e.ConnectorVerified() || e.ObservedVantage != "":
@@ -504,7 +505,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		}
 		shown, shownFound = installed[id]
 	}
-	failed, err := a.store.IdentityFailedDeliveries(ctx, tenantID, undelivered([]string{id}, evidence))
+	open, err := a.store.IdentityOpenDeliveries(ctx, tenantID, undelivered([]string{id}, evidence))
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
 	}
@@ -513,7 +514,10 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		return identityApplicationView{}, store.Identity{}, err
 	}
 	view.Identity.InstallRefusal = refused[id]
-	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound, failed[id] || refused[id] != nil)
+	if refused[id] != nil {
+		open[id] = store.DeliveryFailed
+	}
+	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound, open[id])
 	view.Identity.InventoryState = view.InventoryState
 	if !found && shownFound && !shown.VerificationFailed() && shown.ObservedVantage != "" {
 		current := view.Certificate != nil && strings.EqualFold(view.Certificate.Fingerprint, shown.Fingerprint)
@@ -535,7 +539,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: "connector", At: &at, MatchesCurrent: current}
 		}
 	}
-	view.placeCertificate(failed[id] || refused[id] != nil)
+	view.placeCertificate(open[id] == store.DeliveryFailed)
 	return view, identity, nil
 }
 
@@ -898,7 +902,7 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 		return "blocked"
 	case status == "revoked" || status == "retired" || status == "handed_over":
 		return "none"
-	case status == "renewal_failed" && renewal.Source != "unconfirmed_installation":
+	case status == "renewal_failed" && renewal.Source != "unconfirmed_installation" && renewal.Source != "delivery_waiting":
 		return "renewal retry"
 	case renewal.Source == "delivery_waiting":
 		return "delivery retry"

@@ -62,6 +62,107 @@ with HTTP limited to `GET` and `HEAD`. Start from
 `plugins/connectors/reference/reference-http-connector.wat`; the full contract is
 in [Extensibility and plugins](../features/extensibility-plugins.md).
 
+## A relay connector module, from the first line to a delivery
+
+The standalone release archive carries an example in `connector-example/` (in the source
+tree, `examples/connector-module/`):
+
+| File | What it is |
+| --- | --- |
+| `main.go` | The source of a module that installs a certificate on a small HTTPS API. |
+| `example-appliance.wasm` | That source, built. |
+| `example-appliance.manifest.json` | Its manifest. |
+| `manifest.schema.json` | Every field a manifest may have, as a JSON Schema. |
+| `stand-in.py` | A target to deploy to while you write. |
+
+### 1. Build
+
+The host runs plain WebAssembly. It provides no WASI: no files, clocks, sockets,
+random numbers or process exit. A module that imports
+`wasi_snapshot_preview1` does not load, so Go's own `GOOS=wasip1` builds do not
+work.
+
+| Toolchain | Build |
+| --- | --- |
+| TinyGo | `tinygo build -o example-appliance.wasm -target=wasm-unknown -buildmode=c-shared -no-debug main.go` |
+| Rust | `cargo build --release --target wasm32-unknown-unknown` with `crate-type = ["cdylib"]` |
+| WebAssembly text or C without a libc | any `wasm32` output without imports other than the ones below |
+
+The host calls `_initialize` (a reactor module) before an entry point, so a
+TinyGo or Rust heap works. Each call gets fresh memory, at most 64 MiB, and at
+most 30 seconds.
+
+### 2. The calls between host and module
+
+Every address and length is a 32-bit offset into the module's own memory. A
+call is importable only when the grant has its capability; a module that imports
+one without it does not load.
+
+| Import (module `env`) | Arguments | Capability |
+| --- | --- | --- |
+| `input_read` | name, name length, buffer, buffer size, result length address | `input.read` |
+| `cap_http` | request, request length, buffer, buffer size, result length address | `net.http` |
+| `cap_read` | path, path length, buffer, buffer size, result length address | `fs.read` |
+| `cap_write` | path, path length, data, data length | `fs.write` |
+| `cap_dial` | `host:port`, length | `net.dial` |
+
+Each returns `0` (done), `1` (not granted) or `2` (failed). The relay's delivery
+report names the refused operation, its address and the reason.
+
+The module exports the entry points its manifest lists as `actions`, each with no
+arguments and one `i32` result: `0` is success, any other value fails the
+delivery and is shown as the status. `readback` answers `0` (this certificate is
+serving), `1` (another one is), `2` (nothing is installed) or `3` (installed but
+not bound).
+
+### 3. Sign and check
+
+Set your target's `host:port` under `net.http` in the manifest, and the module's
+SHA-256 in `module_sha256`. Then, with the shipped agent:
+
+```sh
+trstctl-agent module keygen --out .
+trstctl-agent module sign --wasm example-appliance.wasm \
+  --manifest example-appliance.manifest.json --key plugin-signing.key
+trstctl-agent --check-connector-modules --connector-plugin-dir . \
+  --connector-plugin-key plugin-signing.pub.pem \
+  --connector-plugin-capability input.read,net.http \
+  --connector-plugin-capability-prefix net.http=127.0.0.1:9443 \
+  --connector-plugin-credential bearer
+```
+
+The check names the rule that a module breaks.
+
+### 4. A target to deploy to
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+  -subj /CN=stand-in -addext subjectAltName=IP:127.0.0.1 \
+  -keyout stand-in.key -out stand-in.pem
+openssl rand -hex 16 > token
+python3 stand-in.py --cert stand-in.pem --key stand-in.key --token-file token
+```
+
+### 5. Approve and run it on a relay
+
+Run `trstctl-agent` with the same `--connector-plugin-*` options and
+`--approve-connector-module example-appliance`, then start the relay with them.
+Two things a relay module needs that the built-in connectors may not:
+
+- **A private CA on the target.** The relay trusts the operating system's roots.
+  For a target with a private CA, such as the stand-in, start the relay with
+  `--relay-ca-bundle stand-in.pem`.
+- **A key made by the control plane.** A module cannot make a key on the target,
+  and the relay only splices the delivered key into the module's request. So
+  turn control-plane key generation on for the organization before you deploy
+  with a module. A host agent with a built-in connector keeps the key on the host
+  instead.
+
+Store the token as a secret, create a destination with the connector
+`example-appliance` and the configuration
+`{"endpoint": "https://127.0.0.1:9443", "certificate_name": "shop", "token_ref": "secret://connectors/example/token"}`,
+and bind a certificate to it.
+
 ## Conformance
 
 Run the host's **conformance suite** in an explicit author-test build. It checks

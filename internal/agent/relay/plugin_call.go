@@ -12,13 +12,17 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
 	"strings"
+	"syscall"
 
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
 
@@ -82,7 +86,7 @@ func pluginInvocation(client *http.Client, intent DeployIntent, material Materia
 func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material) pluginhost.HTTPDoer {
 	return func(ctx context.Context, req pluginhost.HTTPRequest) (pluginhost.HTTPResponse, error) {
 		if m := strings.ToUpper(strings.TrimSpace(req.Method)); m == http.MethodTrace || m == http.MethodConnect {
-			return pluginhost.HTTPResponse{}, fmt.Errorf("relay: a plugin may not use the %s method", m)
+			return pluginhost.HTTPResponse{}, refused("a plugin may not use the %s method", m)
 		}
 		body, err := pluginRequestBody(req, material)
 		if err != nil {
@@ -90,13 +94,13 @@ func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material)
 		}
 		r, err := http.NewRequestWithContext(ctx, req.Method, req.URL, bytes.NewReader(body))
 		if err != nil {
-			return pluginhost.HTTPResponse{}, fmt.Errorf("relay: plugin request: %w", err)
+			return pluginhost.HTTPResponse{}, refused("the request could not be built")
 		}
 		for name, value := range req.Headers {
 			canonical := textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(name))
 			if canonical == "Authorization" || canonical == "Proxy-Authorization" || canonical == "Cookie" ||
 				(req.Auth == "header" && strings.EqualFold(canonical, req.AuthHeader)) {
-				return pluginhost.HTTPResponse{}, fmt.Errorf("relay: a plugin may not set the %s header; the relay adds the credential", canonical)
+				return pluginhost.HTTPResponse{}, refused("a plugin may not set the %s header; the relay adds the credential", canonical)
 			}
 			r.Header.Set(canonical, value)
 		}
@@ -108,12 +112,14 @@ func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material)
 		}
 		resp, err := client.Do(r)
 		if err != nil {
-			return pluginhost.HTTPResponse{}, fmt.Errorf("relay: plugin request to %s failed", r.URL.Host)
+			// The reason is the relay's own sentence; the transport's error can
+			// quote what the other side sent.
+			return pluginhost.HTTPResponse{}, refusedRequest{reason: requestFailureReason(err)}
 		}
 		defer func() { _ = resp.Body.Close() }()
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxPluginResponseBody+1))
 		if err != nil {
-			return pluginhost.HTTPResponse{}, fmt.Errorf("relay: read plugin response: %w", err)
+			return pluginhost.HTTPResponse{}, refused("the answer could not be read")
 		}
 		// C0261: redact the sent credential and every re-encoding of a redeemed
 		// value, and do it before the body is cut so a value straddling the
@@ -134,6 +140,38 @@ func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material)
 		out.Body = scrubbed
 		return out, nil
 	}
+}
+
+// refusedRequest is a request that did not happen, with the relay's own words
+// for why. They hold no credential and nothing the module chose beyond a header
+// or input name.
+type refusedRequest struct{ reason string }
+
+func (e refusedRequest) Error() string         { return "relay: " + e.reason }
+func (e refusedRequest) RefusalReason() string { return e.reason }
+
+func refused(format string, args ...any) error {
+	return refusedRequest{reason: fmt.Sprintf(format, args...)}
+}
+
+// requestFailureReason names why the relay could not reach the other side.
+func requestFailureReason(err error) string {
+	var dns *net.DNSError
+	var network net.Error
+	if reason := crypto.CertificateTrustReason(err); reason != "" {
+		return reason + "; add the CA that issued it with --relay-ca-bundle on this relay"
+	}
+	switch {
+	case errors.As(err, &dns):
+		return "the host name does not resolve on this relay"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "the connection was refused; nothing listens there or a firewall answered"
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout():
+		return "limit reached: no answer in time"
+	case errors.Is(err, netsec.ErrRelayEgressBlocked) || errors.Is(err, netsec.ErrHTTPPolicyBlocked) || errors.Is(err, netsec.ErrSSRFBlocked):
+		return "the relay's egress policy does not allow this address"
+	}
+	return "the connection failed before an answer"
 }
 
 // pluginRedaction is the redeemed material plus the derived forms a server can
@@ -208,24 +246,24 @@ func checkCredentialedDestination(u *url.URL, req pluginhost.HTTPRequest, intent
 		return nil
 	}
 	if u.Scheme != "https" {
-		return errors.New("relay: a plugin request that carries the target's credential or the private key must use https")
+		return refused("a plugin request that carries the target's credential or the private key must use https")
 	}
 	var cfg pluginTargetConfig
 	if len(intent.TargetConfig) > 0 {
 		if err := json.Unmarshal(intent.TargetConfig, &cfg); err != nil {
-			return errors.New("relay: target configuration is not JSON")
+			return refused("target configuration is not JSON")
 		}
 	}
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
-		return errors.New("relay: a plugin request that carries the target's credential or the private key needs the target's endpoint in its configuration")
+		return refused("a plugin request that carries the target's credential or the private key needs the target's endpoint in its configuration")
 	}
 	if !strings.Contains(endpoint, "://") {
 		endpoint = "https://" + endpoint
 	}
 	e, err := url.Parse(endpoint)
 	if err != nil || e.Hostname() == "" || e.Scheme != "https" {
-		return errors.New("relay: the target's endpoint is not an https host")
+		return refused("the target's endpoint is not an https host")
 	}
 	port := func(x *url.URL) string {
 		if p := x.Port(); p != "" {
@@ -234,7 +272,7 @@ func checkCredentialedDestination(u *url.URL, req pluginhost.HTTPRequest, intent
 		return "443"
 	}
 	if !strings.EqualFold(e.Hostname(), u.Hostname()) || port(e) != port(u) {
-		return fmt.Errorf("relay: a plugin request that carries the target's credential or the private key may go only to the target's endpoint, not %s", u.Host)
+		return refused("a plugin request that carries the target's credential or the private key may go only to the target's endpoint, not %s", u.Host)
 	}
 	return nil
 }
@@ -249,7 +287,7 @@ func pluginRequestBody(req pluginhost.HTTPRequest, material Material) ([]byte, e
 		}
 	}
 	if set > 1 {
-		return nil, errors.New("relay: a plugin request names more than one body")
+		return nil, refused("a plugin request names more than one body")
 	}
 	switch {
 	case req.BodyInput != "":
@@ -257,7 +295,7 @@ func pluginRequestBody(req pluginhost.HTTPRequest, material Material) ([]byte, e
 	case len(req.JSON) > 0:
 		var doc any
 		if err := json.Unmarshal(req.JSON, &doc); err != nil {
-			return nil, fmt.Errorf("relay: plugin JSON body: %w", err)
+			return nil, refused("plugin JSON body: %v", err)
 		}
 		resolved, err := spliceJSONInputs(doc, material)
 		if err != nil {
@@ -272,11 +310,11 @@ func pluginRequestBody(req pluginhost.HTTPRequest, material Material) ([]byte, e
 func splicedInput(name string, material Material) ([]byte, error) {
 	key, ok := pluginSplicedInputs[name]
 	if !ok {
-		return nil, fmt.Errorf("relay: a plugin request names unknown input %q", name)
+		return nil, refused("a plugin request names unknown input %q", name)
 	}
 	value := material[key]
 	if len(value) == 0 {
-		return nil, fmt.Errorf("relay: input %q is not available for this deploy", name)
+		return nil, refused("input %q is not available for this deploy", name)
 	}
 	return value, nil
 }
@@ -323,13 +361,13 @@ func addPluginAuth(r *http.Request, req pluginhost.HTTPRequest, intent DeployInt
 	var cfg pluginTargetConfig
 	if len(intent.TargetConfig) > 0 {
 		if err := json.Unmarshal(intent.TargetConfig, &cfg); err != nil {
-			return errors.New("relay: target configuration is not JSON")
+			return refused("target configuration is not JSON")
 		}
 	}
 	redeemed := func(ref string) ([]byte, error) {
 		value := material[strings.TrimSpace(ref)]
 		if strings.TrimSpace(ref) == "" || len(value) == 0 {
-			return nil, fmt.Errorf("relay: %s auth needs a credential reference this deploy redeemed", req.Auth)
+			return nil, refused("%s auth needs a credential reference this deploy redeemed", req.Auth)
 		}
 		return value, nil
 	}
@@ -351,7 +389,7 @@ func addPluginAuth(r *http.Request, req pluginhost.HTTPRequest, intent DeployInt
 	case "header":
 		name := textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(req.AuthHeader))
 		if name == "" || name == "Host" {
-			return errors.New("relay: header auth needs a header name")
+			return refused("header auth needs a header name")
 		}
 		token, err := redeemed(cfg.TokenRef)
 		if err != nil {
@@ -359,7 +397,7 @@ func addPluginAuth(r *http.Request, req pluginhost.HTTPRequest, intent DeployInt
 		}
 		r.Header.Set(name, string(token))
 	default:
-		return fmt.Errorf("relay: unknown plugin auth %q; expected basic, bearer or header", req.Auth)
+		return refused("unknown plugin auth %q; expected basic, bearer or header", req.Auth)
 	}
 	return nil
 }

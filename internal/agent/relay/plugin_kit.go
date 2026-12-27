@@ -4,6 +4,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -137,23 +138,54 @@ func checkModule(ctx context.Context, trust *pluginhost.TrustPolicy, cfg PluginC
 // timeout or an operation outside its grant is not.
 func standInTest(ctx context.Context, m *pluginModule) error {
 	before := m.plugin.Stats()
-	_, err := m.host.InvokeWith(ctx, m.plugin, "test", pluginhost.Invocation{
+	config, err := standInConfig(m)
+	if err != nil {
+		return err
+	}
+	refusals := &refusalLog{}
+	_, err = m.host.InvokeWith(ctx, m.plugin, "test", pluginhost.Invocation{
 		Inputs: map[string][]byte{
-			"fingerprint": []byte("00"), "target": []byte("stand-in"), "target_config": []byte("{}"),
+			"fingerprint": []byte("00"), "target": []byte("stand-in"), "target_config": config,
 			"certificate_pem": []byte("stand-in certificate"),
 		},
 		ReadOnly: true,
+		Refused:  refusals.add,
 		HTTP: func(context.Context, pluginhost.HTTPRequest) (pluginhost.HTTPResponse, error) {
 			return pluginhost.HTTPResponse{Status: 200, Body: "{}", Headers: map[string]string{"Content-Type": "application/json"}}, nil
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("the test call failed: %s", pluginhost.FailureClass(err))
+		class := pluginhost.FailureClass(err)
+		return fmt.Errorf("the test call failed: %s. %s", class, callFailureCause(class))
 	}
 	if denied := m.plugin.Stats().Denied - before.Denied; denied > 0 {
-		return fmt.Errorf("the test attempted %d operation(s) outside its grant or its read-only mode", denied)
+		return fmt.Errorf("the test attempted %d operation(s) the host refused, outside its grant, its read-only mode or its limits; the last one was %s",
+			denied, refusals.last(false))
 	}
 	return nil
+}
+
+// standInConfig is a target configuration a module can work with: every input
+// the manifest declares has a value, and an address is one the module's own
+// grant allows, so its test can build the request it would build for real.
+func standInConfig(m *pluginModule) ([]byte, error) {
+	address := "https://stand-in.invalid"
+	if granted := m.manifest.Permissions.Resources[string(pluginhost.CapHTTP)]; len(granted) > 0 {
+		address = "https://" + granted[0]
+	}
+	config := map[string]string{"endpoint": address}
+	for _, input := range m.manifest.Inputs {
+		name := strings.ToLower(input.Name)
+		switch {
+		case input.Secret:
+			config[input.Name] = "secret://stand-in"
+		case strings.Contains(name, "url") || strings.Contains(name, "endpoint"):
+			config[input.Name] = address
+		default:
+			config[input.Name] = "stand-in"
+		}
+	}
+	return json.Marshal(config)
 }
 
 func boolErr(ok bool, detail string) error {

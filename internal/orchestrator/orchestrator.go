@@ -327,6 +327,20 @@ func (o *Orchestrator) TakeBack(ctx context.Context, tenantID, identityID string
 		transitionOptions{takeBack: true})
 }
 
+// RequireDeploymentReadiness refuses a first deployment whose owner is not
+// ready, before anything is queued. The deployed edge is checked again when the
+// delivery's receipt records it.
+func (o *Orchestrator) RequireDeploymentReadiness(ctx context.Context, tenantID, identityID string) error {
+	if o.ownershipAttestationCadence <= 0 {
+		return nil
+	}
+	return o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := o.store.ResolveOwnershipReadinessTx(ctx, tx, tenantID, identityID,
+			time.Now().UTC(), o.ownershipAttestationCadence)
+		return err
+	})
+}
+
 // TransitionAfterCompletedSideEffect records the lifecycle edge after a trusted
 // receiver has already performed and evidenced the edge's external effect. It
 // validates the named destination against the lifecycle registry and suppresses
@@ -474,10 +488,12 @@ type transitionOptions struct {
 	// handOver admits the edges to handed_over, which the generic mutation does not take.
 	handOver bool
 	// takeBack admits the edges out of handed_over.
-	takeBack         bool
-	selectedRenewal  *store.ReviewedCertificateRenewal
-	reviewed         []*store.Identity
-	renewalAttempt   *store.RenewalAttempt
+	takeBack        bool
+	selectedRenewal *store.ReviewedCertificateRenewal
+	reviewed        []*store.Identity
+	renewalAttempt  *store.RenewalAttempt
+	// undelivered marks a failed renewal whose certificate its destination did not take.
+	undelivered      bool
 	compromise       *EndpointContainmentRequest
 	verifiedRollback bool
 	// verifiedPurge is the host's signed statement that the deployed material was
@@ -494,6 +510,14 @@ type transitionOptions struct {
 // failure warning. SQL recovery must preserve this binding and its first snapshot.
 func (o *Orchestrator) FailRenewalAttempt(ctx context.Context, tenantID, identityID, reason string, attempt store.RenewalAttempt) error {
 	return o.transition(ctx, tenantID, identityID, StateRenewalFailed, reason, nil, "", "", nil, nil, nil, nil, "", transitionOptions{renewalAttempt: &attempt})
+}
+
+// FailRenewalDelivery ends a renewal whose certificate its destination did not take. The words
+// stay the same for every attempt, so that a repeated one records the same event; the notice
+// takes the destination and the reason from the delivery's receipt.
+func (o *Orchestrator) FailRenewalDelivery(ctx context.Context, tenantID, identityID string) error {
+	return o.transition(ctx, tenantID, identityID, StateRenewalFailed, "the renewed certificate did not reach its destination; its delivery receipt says why",
+		nil, "", "", nil, nil, nil, nil, "", transitionOptions{undelivered: true})
 }
 
 func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID string, to State, reason string, sideEffectPayload []byte, idempotencyKey, subjectCSRPEM string, transform SideEffectPayloadTransform, approval *store.OperationApprovalUse, issuance *store.OperationApprovalIssuanceBinding, expectedVersion *uint64, completedDestination string, options ...transitionOptions) error {
@@ -688,13 +712,19 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 		evType, ok = transitionEvents[edge{from, to}]
 	}
 	if from == StateIssued && to == StateRenewing {
-		// Only a certificate that is on its host and that no check has found may be
-		// renewed before it counts as deployed. Waiting could let the site run out.
+		// Only a certificate that is on its host and that no check has found, or one
+		// whose delivery failed, may be renewed before it counts as deployed. The
+		// first could let the site run out, and a new certificate is how the second
+		// reaches its destination once the key of the old one cannot be sent again.
 		unconfirmed, err := o.store.ListUnconfirmedInstallations(ctx, tenantID, []string{identityID}, 1)
 		if err != nil {
 			return err
 		}
-		if len(unconfirmed) == 1 {
+		undelivered, err := o.store.DeliveryFailedSite(ctx, tenantID, identityID)
+		if err != nil {
+			return err
+		}
+		if len(unconfirmed) == 1 || undelivered {
 			evType, ok = transitionEvents[edge{from, to}]
 		}
 	}
@@ -1106,6 +1136,11 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 					evidence.RenewalJobID = execution.RenewalJobID
 					evidence.RenewalAttempt = execution.RenewalAttempt
 					evidence.Cause = execution.Cause
+				}
+				if option.undelivered {
+					if err := o.store.UndeliveredRenewalTx(ctx, tx, tenantID, identityID, &evidence); err != nil {
+						return err
+					}
 				}
 				alertBody, err := renewalFailureNotification(locked, eventID, evidence)
 				if err != nil {

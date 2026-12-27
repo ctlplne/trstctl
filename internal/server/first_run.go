@@ -568,7 +568,9 @@ func pemFingerprint(chain []byte) (string, error) {
 
 // firstRunSettingsForRun derives first-run settings without opening key files.
 func firstRunSettingsForRun(cfg *config.Config) *FirstRunSettings {
-	if !cfg.Setup.FirstRunEnabled() {
+	// A cluster that imports from a peer takes the peer's organizations; one of
+	// its own would stand beside them.
+	if !cfg.Setup.FirstRunEnabled() || cfg.Federation.Enabled {
 		return nil
 	}
 	s := FirstRunSettingsFromConfig(cfg)

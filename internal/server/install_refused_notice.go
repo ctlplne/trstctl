@@ -83,6 +83,16 @@ func (a *agentService) refusalIsDue(ctx context.Context, tenantID, identityID, k
 		_, installed, err := a.store.LatestServedCertificateReceipt(ctx, tenantID, identityID)
 		return err == nil && !installed, err
 	}
+	if kind == "connector.deploy" {
+		// A renewal whose certificate does not arrive tells its owners as a failed renewal.
+		identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+		if err != nil {
+			return false, err
+		}
+		if state := orchestrator.State(identity.Status); state == orchestrator.StateRenewing || state == orchestrator.StateRenewalFailed {
+			return false, nil
+		}
+	}
 	prior, err := a.store.GetConnectorDeliveryReceiptForOutbox(ctx, tenantID, req.JobID)
 	if store.IsNotFound(err) {
 		return false, nil

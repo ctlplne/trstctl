@@ -1072,6 +1072,14 @@ func (a *agentService) recordAgentConnectorDelivery(
 	if warn {
 		a.warnRefusedInstallation(ctx, info.TenantID, *identityID, intent.Target, req.JobID, detail)
 	}
+	// A host's own renewal job moves the lifecycle itself (completeHostRenewal).
+	if claim.Destination == "connector.deploy" && identityID != nil {
+		if err := followDelivery(ctx, a.orch, a.store, a.outbox, info.TenantID, deliveryOutcome{identityID: *identityID,
+			fingerprint: fingerprint, delivered: !failed, unverified: req.Outcome == transport.JobOutcomeVerifyFailed,
+			told: true, detail: detail}); err != nil {
+			return err
+		}
+	}
 	if (req.Outcome != transport.JobOutcomeVerified && req.Outcome != transport.JobOutcomeVerifyFailed) || req.EvidenceDigest == "" {
 		return nil
 	}

@@ -2712,6 +2712,8 @@ export interface Api {
   autoAssignAgentUpgradeRings(input: AgentRingAutoAssignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentRingAutoAssignment>;
   updateCTMonitoring(input: CTMonitoringRequest): Promise<CTMonitoring>;
   acmeARIPosture(options?: { limit?: number; cursor?: string }): Promise<ACMEARIPosture>;
+  /** Ask the certificate's CA for its renewal window now. */
+  refreshACMEARI(certificateID: string): Promise<{ certificate_id: string }>;
   /** F5: server-owned, effect-free ACME readiness, next action, and recovery plan. */
   acmeOperatorPlan(): Promise<ACMEOperatorPlan>;
   /** A52: the served ACME server's accounts, secret-free. */
@@ -3931,6 +3933,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   acmeOperatorPlan: () => req<ACMEOperatorPlan>("/api/v1/acme/operator-plan"),
   acmeAccounts: () => req<ACMEAccountList>("/api/v1/acme/accounts"),
   acmeAccountOrders: (accountID) => req<ACMEOrderList>(`/api/v1/acme/accounts/${encodeURIComponent(accountID)}/orders`),
+  refreshACMEARI: (certificateID) =>
+    mutate<{ certificate_id: string }>("POST", `/api/v1/acme/ari/certificates/${encodeURIComponent(certificateID)}/refresh`, {}),
   deactivateACMEAccount: (accountID) => mutate<ACMEAccount>("POST", `/api/v1/acme/accounts/${encodeURIComponent(accountID)}/deactivate`, {}),
   acmeEABCredentials: () => req<ACMEEABPosture>("/api/v1/acme/eab-credentials"),
   setACMEEABCredentialDisabled: (kid, disabled) =>

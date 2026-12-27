@@ -233,6 +233,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"acme", "accounts", "deactivate"}, Method: "POST", Path: "/api/v1/acme/accounts/{id}/deactivate", Body: bodyNone, Summary: "Deactivate an ACME account and cancel its pending orders"},
 	{Name: []string{"acme", "readiness"}, Method: "GET", Path: "/api/v1/acme/operator-plan", Summary: "Show whether this tenant's ACME server is ready, the one safe next step, and recovery guidance"},
 	{Name: []string{"acme", "ari", "posture"}, Method: "GET", Path: "/api/v1/acme/ari/posture", Query: []string{"limit", "cursor"}, Summary: "Show ARI publication and lifecycle scheduler-consumption posture"},
+	{Name: []string{"acme", "ari", "refresh"}, Method: "POST", Path: "/api/v1/acme/ari/certificates/{id}/refresh", Body: bodyNone, Summary: "Ask the certificate's CA for its renewal window now"},
 	{Name: []string{"mdm", "scep", "status"}, Method: "GET", Path: "/api/v1/mdm/scep/status", Summary: "Show MDM SCEP policy and challenge telemetry status"},
 	{Name: []string{"mdm", "scep", "policies", "preview-create"}, Method: "POST", Path: "/api/v1/mdm/scep/policies/preview", Body: bodyFile, ReadOnly: true, Summary: "Review an exact MDM SCEP policy without writing state or contacting the MDM"},
 	{Name: []string{"mdm", "scep", "policies", "create"}, Method: "POST", Path: "/api/v1/mdm/scep/policies", Body: bodyFile, Summary: "Create an MDM SCEP enrollment policy"},

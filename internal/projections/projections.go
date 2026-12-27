@@ -6493,6 +6493,23 @@ func (p *Projector) replayRetainedTenantLifecycleEventProjections(
 	})
 }
 
+// ApplyImported projects one event taken from another cluster's log. An
+// organization's creation and removal commit with every extension in one
+// transaction, as they do when recorded here. A repeated registration of an
+// organization that is already here, as older histories hold, only updates it.
+func (p *Projector) ApplyImported(ctx context.Context, event events.Event) error {
+	if !isTenantLifecycleEventType(event.Type) || len(p.eventProjections) == 0 {
+		return p.Apply(ctx, event)
+	}
+	err := p.ApplyRetainedTenantLifecycle(ctx, event)
+	if !errors.Is(err, store.ErrTenantRegistrationConflict) {
+		return err
+	}
+	return p.store.WithGlobalKeyStateAdmission(ctx, store.KeyStateShared, func(admitted context.Context) error {
+		return p.applyCore(admitted, event)
+	})
+}
+
 // ApplyRetainedTenantLifecycle is the replay/tail entry point for a lifecycle
 // event already fixed by a history read. It opens one short tenant transaction;
 // core and explicitly opted-in extensions commit or roll back together while the
@@ -9668,7 +9685,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Fingerprint: pl.Fingerprint, Status: pl.Status,
 			WindowStart: pl.WindowStart, WindowEnd: pl.WindowEnd,
 			UpdatedAt: e.Time, FetchedAt: fetchedAt, NextPollAt: pl.NextPollAt,
-			FailureCount: pl.FailureCount, ErrorClass: pl.ErrorClass, Provenance: pl.Provenance,
+			FailureCount: pl.FailureCount, ExplanationURL: pl.ExplanationURL, ErrorClass: pl.ErrorClass, Provenance: pl.Provenance,
 			EventID: e.ID, EventSequence: e.Sequence,
 		})
 	case EventACMEDNS01Preflighted:

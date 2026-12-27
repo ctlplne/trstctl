@@ -330,9 +330,14 @@ cmp -s computed-sums "${prefix}_SHA256SUMS" || fail "The archive or software inv
 programs=(trstctl trstctl-signer trstctl-agent trstctl-cli)
 target_pair="${platform%_*}/${platform#*_}"
 printf '%s\n' "${programs[@]}" > expected-files
+# Releases that carry the connector module example list it after the programs.
+printf 'connector-example/%s\n' example-appliance.manifest.json example-appliance.wasm main.go \
+  manifest.schema.json stand-in.py > example-files
+cat expected-files example-files > expected-files-with-example
 tar -tzf "$prefix.tar.gz" > archive-files
-cmp -s expected-files archive-files || fail "Unexpected standalone archive contents."
-tar -tvzf "$prefix.tar.gz" | awk 'substr($0,1,1)!="-" {exit 1}' || fail "The archive must contain four regular files."
+cmp -s expected-files archive-files || cmp -s expected-files-with-example archive-files ||
+  fail "Unexpected standalone archive contents."
+tar -tvzf "$prefix.tar.gz" | awk 'substr($0,1,1)!="-" {exit 1}' || fail "The archive must contain regular files only."
 release_dir="$(mktemp -d "$root/versions/$tag.XXXXXXXX")"
 tar -xzf "$prefix.tar.gz" -C "$release_dir"
 for p in "${programs[@]}"; do

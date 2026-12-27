@@ -73,7 +73,9 @@ func renewalPairsSQL(tenant, fixed, ari string) string {
 func renewalPairHoldsSQL(fixed, ari string) string {
 	return `i.kind = 'x509_certificate'
 			    AND (i.status IN ('deployed', 'renewal_failed')
-			      OR (i.status = 'issued' AND c.fingerprint = ` + unconfirmedFingerprintSQL + `))
+			      OR (i.status = 'issued' AND (c.fingerprint = ` + unconfirmedFingerprintSQL + `
+			        OR EXISTS (SELECT 1 FROM connector_delivery_receipts r -- never delivered and still owed
+			           WHERE r.tenant_id = i.tenant_id AND r.identity_id = i.id AND r.fingerprint = c.fingerprint AND ` + waitingDeliverySQL("r") + `))))
 			    AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
 			    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
 			    AND (c.status = 'active' OR (c.status = 'superseded' AND EXISTS (

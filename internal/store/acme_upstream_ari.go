@@ -32,6 +32,7 @@ type ACMEUpstreamARI struct {
 	NextPollAt       time.Time
 	FailureCount     int
 	ErrorClass       string
+	ExplanationURL   string
 	EventID          string
 	EventSequence    uint64
 	// Provenance is how the leaf was tied to the authority: an authenticated
@@ -321,6 +322,12 @@ func (s *Store) ApplyACMEUpstreamARIRequestedTx(ctx context.Context, tx pgx.Tx, 
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
+	// A request replaces the poll that was waiting, so asking now does not start
+	// a second schedule beside the first.
+	if _, err := tx.Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND destination=$2 AND status='pending'
+		AND convert_from(payload,'UTF8')::jsonb->>'certificate_id'=$3`, a.TenantID, ACMEUpstreamARIFetchDestination, a.CertificateID); err != nil {
+		return err
+	}
 	return enqueueUpstreamARIFetchTx(ctx, tx, a, a.UpdatedAt, a.EventID)
 }
 
@@ -343,8 +350,8 @@ func (s *Store) ApplyACMEUpstreamARIObservedTx(ctx context.Context, tx pgx.Tx, a
 	tag, err := tx.Exec(ctx, `INSERT INTO acme_upstream_ari
 		(tenant_id, certificate_id, authority_id, certificate_id_ari, fingerprint,
 		 status, window_start, window_end, updated_at, fetched_at, next_poll_at,
-		 failure_count, error_class, event_sequence, provenance)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		 failure_count, error_class, event_sequence, provenance, explanation_url)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (tenant_id, certificate_id) DO UPDATE SET
 		 status=EXCLUDED.status,
 		 window_start=CASE WHEN EXCLUDED.status='ready' THEN EXCLUDED.window_start ELSE acme_upstream_ari.window_start END,
@@ -354,6 +361,7 @@ func (s *Store) ApplyACMEUpstreamARIObservedTx(ctx context.Context, tx pgx.Tx, a
 		 next_poll_at=EXCLUDED.next_poll_at,
 		 failure_count=EXCLUDED.failure_count,
 		 error_class=EXCLUDED.error_class,
+		 explanation_url=CASE WHEN EXCLUDED.status='ready' THEN EXCLUDED.explanation_url ELSE acme_upstream_ari.explanation_url END,
 		 event_sequence=EXCLUDED.event_sequence
 		WHERE acme_upstream_ari.authority_id=EXCLUDED.authority_id
 		 AND acme_upstream_ari.fingerprint=EXCLUDED.fingerprint
@@ -363,7 +371,7 @@ func (s *Store) ApplyACMEUpstreamARIObservedTx(ctx context.Context, tx pgx.Tx, a
 		a.TenantID, a.CertificateID, a.AuthorityID, a.ARICertificateID,
 		a.Fingerprint, a.Status, a.WindowStart, a.WindowEnd, a.UpdatedAt,
 		a.FetchedAt, a.NextPollAt, a.FailureCount, a.ErrorClass,
-		int64(a.EventSequence), provenance) // #nosec G115 -- JetStream sequence is bounded by PostgreSQL bigint (CWE-190)
+		int64(a.EventSequence), provenance, a.ExplanationURL) // #nosec G115 -- JetStream sequence is bounded by PostgreSQL bigint (CWE-190)
 	if err != nil {
 		return err
 	}
@@ -381,11 +389,11 @@ func (s *Store) GetACMEUpstreamARI(ctx context.Context, tenantID, certificateID 
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT tenant_id::text, certificate_id::text, authority_id,
 		 certificate_id_ari, fingerprint, status, window_start, window_end,
-		 updated_at, fetched_at, next_poll_at, failure_count, error_class, event_sequence, provenance
+		 updated_at, fetched_at, next_poll_at, failure_count, error_class, event_sequence, provenance, explanation_url
 		 FROM acme_upstream_ari WHERE tenant_id=$1 AND certificate_id=$2`, tenantID, certificateID).
 			Scan(&a.TenantID, &a.CertificateID, &a.AuthorityID, &a.ARICertificateID,
 				&a.Fingerprint, &a.Status, &a.WindowStart, &a.WindowEnd, &a.UpdatedAt,
-				&a.FetchedAt, &a.NextPollAt, &a.FailureCount, &a.ErrorClass, &seq, &a.Provenance)
+				&a.FetchedAt, &a.NextPollAt, &a.FailureCount, &a.ErrorClass, &seq, &a.Provenance, &a.ExplanationURL)
 	})
 	if err != nil {
 		return ACMEUpstreamARI{}, err

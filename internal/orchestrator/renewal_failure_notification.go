@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -57,6 +58,14 @@ func renewalFailureNotification(identity store.Identity, eventID string, evidenc
 		alert.Detail = "A renewal attempt failed. Why: " + evidence.Cause +
 			" The endpoint keeps serving its current certificate until a renewal succeeds; Retry renewal on /identities?identity=" +
 			identity.ID + " starts a new attempt. Verify the current listener certificate and its expiry."
+	}
+	if evidence.UndeliveredTo != "" {
+		again := "Retry renewal on /identities?identity=" + identity.ID + " starts a new attempt."
+		if evidence.DeliveryWaits {
+			again = "trstctl tries again by itself; Retry delivery on /identities?identity=" + identity.ID + " tries now."
+		}
+		alert.Detail = "The new certificate for " + identity.Name + " did not reach " + evidence.UndeliveredTo + ": " +
+			strings.TrimSuffix(strings.TrimSpace(evidence.Cause), ".") + ". The endpoint keeps serving its current certificate. " + again
 	}
 	if evidence.RenewalJobID != 0 {
 		alert.Detail += notify.RenewalJobDetail(evidence.RenewalJobID, evidence.RenewalAttempt)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
@@ -90,6 +91,30 @@ func ValidatorsFor(n ValidationNetwork) Validators {
 		v.DNS01, v.DNSPersist01.Resolver = DNS01Validator{Resolver: dns}, dns
 	}
 	return v
+}
+
+// alias is the name that name is a CNAME of, asked of the resolver that dns-01
+// validation uses, or "" when it is none or cannot be read.
+func (m Validators) alias(ctx context.Context, name string) string {
+	validator, ok := m.DNS01.(DNS01Validator)
+	if !ok {
+		return ""
+	}
+	var resolver any = validator.Resolver
+	if validator.Resolver == nil {
+		resolver = netsec.ExactResolver{}
+	}
+	lookup, ok := resolver.(interface {
+		LookupCNAME(context.Context, string) (string, error)
+	})
+	if !ok {
+		return ""
+	}
+	target, err := lookup.LookupCNAME(ctx, name)
+	if target = strings.TrimSuffix(target, "."); err != nil || strings.EqualFold(target, strings.TrimSuffix(name, ".")) {
+		return ""
+	}
+	return target
 }
 
 // Validate dispatches to the per-type validator. An unknown type, or a type

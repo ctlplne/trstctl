@@ -207,6 +207,10 @@ const (
 	KindRevocationRefused = "certificate.revocation_refused"
 	// KindCertificateEnded means certificates in service ended without a warning before.
 	KindCertificateEnded = "certificate.ended"
+	// KindDeliveryFailed means a new certificate did not reach its destination.
+	KindDeliveryFailed = "identity.delivery_failed"
+	// KindCAReplacement means a CA moved a renewal window forward.
+	KindCAReplacement = "certificate.ca_replacement"
 	// KindScopedSyncDeliveryFailed (A237-L4): a scoped secret sync could not
 	// write or delete a destination key it manages.
 	KindScopedSyncDeliveryFailed = "secret.scoped_sync.delivery_failed" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)

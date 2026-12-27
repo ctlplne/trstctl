@@ -282,6 +282,7 @@ type API struct {
 	acmeTXTResolver         acmesrv.Resolver
 	acmeCNAMEResolver       acmesrv.CNAMEResolver
 	acmeARIPosture          ACMEARIPostureProvider
+	acmeARIRefresh          ACMEARIRefresher
 	acmeEAB                 ACMEEABProvider
 	acmeOperatorPlan        ACMEOperatorPlanProvider
 	lifecycleAutomationPlan LifecycleAutomationPlanProvider
@@ -498,6 +499,7 @@ type config struct {
 	acmeTXTResolver            acmesrv.Resolver
 	acmeCNAMEResolver          acmesrv.CNAMEResolver
 	acmeARIPosture             ACMEARIPostureProvider
+	acmeARIRefresh             ACMEARIRefresher
 	acmeEAB                    ACMEEABProvider
 	acmeOperatorPlan           ACMEOperatorPlanProvider
 	lifecycleAutomationPlan    LifecycleAutomationPlanProvider
@@ -874,6 +876,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		acmeTXTResolver:             cfg.acmeTXTResolver,
 		acmeCNAMEResolver:           cfg.acmeCNAMEResolver,
 		acmeARIPosture:              cfg.acmeARIPosture,
+		acmeARIRefresh:              cfg.acmeARIRefresh,
 		acmeEAB:                     cfg.acmeEAB,
 		acmeOperatorPlan:            cfg.acmeOperatorPlan,
 		lifecycleAutomationPlan:     cfg.lifecycleAutomationPlan,

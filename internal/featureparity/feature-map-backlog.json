@@ -4811,11 +4811,13 @@
             "status": "closed",
             "notes": "F46 is closed by literal operator surfaces, not route-only inference: authenticated lifecycle:read callers use GET /api/v1/acme/ari/posture, trstctl-cli acme ari posture, or the Protocols ARI posture panel. TestServedLifecycleSchedulerUsesARIWindowForRenewal proves the returned suggested window is the one consumed by the durable scheduler run and proves a tenant-B token cannot read tenant-A certificate identifiers or rotation evidence.",
             "api_surface": [
-                "getACMEARIPosture"
+                "getACMEARIPosture",
+                "refreshACMEARI"
             ],
             "api_na": "",
             "cli_surface": [
-                "acme ari posture"
+                "acme ari posture",
+                "acme ari refresh"
             ],
             "cli_na": "",
             "facet_evidence": {

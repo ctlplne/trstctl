@@ -13,6 +13,11 @@ import tempfile
 
 
 PROGRAMS = ("trstctl", "trstctl-signer", "trstctl-agent", "trstctl-cli")
+# What a connector module author starts from, beside the programs.
+EXAMPLE_SOURCE = Path(__file__).resolve().parents[2] / "examples" / "connector-module"
+EXAMPLE = tuple(f"connector-example/{name}" for name in (
+    "example-appliance.manifest.json", "example-appliance.wasm", "main.go",
+    "manifest.schema.json", "stand-in.py"))
 
 
 def main():
@@ -49,9 +54,15 @@ def main():
                     entry.mode, entry.size = 0o755, exe.stat().st_size
                     with exe.open("rb") as binary:
                         tar.addfile(entry, binary)
+                for name in EXAMPLE:
+                    source = EXAMPLE_SOURCE / Path(name).name
+                    entry = tarfile.TarInfo(name)
+                    entry.mode, entry.size = 0o644, source.stat().st_size
+                    with source.open("rb") as handle:
+                        tar.addfile(entry, handle)
         extracted = Path(tmp, "install")
         with tarfile.open(archive) as tar:
-            if tar.getnames() != list(PROGRAMS):
+            if tar.getnames() != list(PROGRAMS + EXAMPLE):
                 raise ValueError("unexpected standalone archive contents")
         extracted.mkdir()
         subprocess.run(["tar", "-xzf", archive, "-C", extracted], check=True)

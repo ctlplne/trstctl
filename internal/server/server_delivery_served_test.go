@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/acm"
 	"trstctl.com/trstctl/internal/connector/acm/acmtest"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -209,12 +210,15 @@ func TestServedServerDeliveryComesBackAfterAnOutage(t *testing.T) {
 	if view := get("/api/v1/identities/" + identityID + "/application"); !bytes.Contains(view, []byte(`"delivery_waiting"`)) || bytes.Contains(view, []byte("nothing to recover: renewal has not failed")) {
 		t.Fatalf("application view: %s", view)
 	}
+	// Fifteen attempts are one message, with the store's own words and what happens next.
 	var notices int
+	var said string
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2`, h.tenant,
-			"delivery-waiting:"+identityID+":"+waiting.Fingerprint).Scan(&notices)
-	}); err != nil || notices != 1 {
-		t.Fatalf("alerts=%d %v", notices, err)
+		return tx.QueryRow(ctx, `SELECT count(*), coalesce(max(convert_from(payload, 'UTF8')::jsonb ->> 'detail'), '') FROM outbox
+			WHERE tenant_id=$1 AND destination=$2 AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $3`, h.tenant,
+			notify.DestinationRenewalFailure, identityID).Scan(&notices, &said)
+	}); err != nil || notices != 1 || !strings.Contains(said, "AccessDeniedException") || !strings.Contains(said, "tries again by itself") {
+		t.Fatalf("alerts=%d %q %v", notices, said, err)
 	}
 	// Renewal goes on by itself, and only when the waiting certificate is due.
 	if n, err := h.srv.RunLifecycleOnce(ctx); err != nil || n != 0 {

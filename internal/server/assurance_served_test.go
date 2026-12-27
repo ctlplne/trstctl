@@ -27,7 +27,7 @@ func TestServedCredentialAssuranceRecordA179(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withDeliveringConnector("azure-keyvault"), func(d *Deps) {
 		d.LifecycleRenewBefore = time.Hour
 		d.AuditSigningKey = auditKey
 	})
@@ -47,7 +47,7 @@ func TestServedCredentialAssuranceRecordA179(t *testing.T) {
 	const name = "assurance.served.test"
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/identities", tok, map[string]any{
 		"kind": "x509_certificate", "name": name, "owner_id": owner.ID,
-		"attributes": map[string]any{"connector": "nginx", "target": "edge-assurance"},
+		"attributes": map[string]any{"connector": "azure-keyvault", "target": "edge-assurance"},
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create identity: %d %s", status, body)
@@ -89,9 +89,9 @@ func TestServedCredentialAssuranceRecordA179(t *testing.T) {
 	}
 	// The successor's delivery and its verification, and a scan that found it.
 	for _, receipt := range []store.ConnectorDeliveryReceipt{
-		{IdentityID: &ident.ID, Destination: "connector.deploy", Connector: "nginx", Target: "edge-assurance",
+		{IdentityID: &ident.ID, Destination: "connector.deploy", Connector: "azure-keyvault", Target: "edge-assurance",
 			Fingerprint: successor.Fingerprint, Status: "delivered", IdempotencyKey: "assurance-served"},
-		{IdentityID: &ident.ID, Destination: "connector.deploy", Connector: "nginx", Target: "edge-assurance",
+		{IdentityID: &ident.ID, Destination: "connector.deploy", Connector: "azure-keyvault", Target: "edge-assurance",
 			Fingerprint: successor.Fingerprint, Status: "verified", IdempotencyKey: "assurance-served:verified"},
 	} {
 		if _, err := h.srv.orch.RecordConnectorDelivery(ctx, h.tenant, receipt); err != nil {

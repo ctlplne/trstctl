@@ -130,6 +130,14 @@ type FederationCheckpointStore interface {
 	HoldFederationTenant(ctx context.Context, peerID, tenantID string, resumeSeq uint64, cause string) error
 	AdvanceFederationTenantHold(ctx context.Context, peerID, tenantID string, resumeSeq uint64) error
 	ReleaseFederationTenantHold(ctx context.Context, peerID, tenantID string) error
+	// An imported event's external work is never queued on this cluster.
+	AdvanceOutboxReconciliationCheckpoint(ctx context.Context, seq uint64) error
+}
+
+// FederationLagReporter is implemented by a federation worker that can say how
+// far this cluster is behind its peers.
+type FederationLagReporter interface {
+	Behind() (events uint64, lasting time.Duration)
 }
 
 // FederationFactory constructs the licensed federation worker from the server
@@ -2436,6 +2444,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithACMEDNS01TXTResolver(validationDNSFor(d.Protocols.ACMEValidation).net),
 		api.WithACMEDNS01CNAMEResolver(validationDNSFor(d.Protocols.ACMEValidation).net),
 		api.WithACMEARIPosture(s.ACMEARIPosture),
+		api.WithACMEARIRefresher(s.RefreshExternalARI),
 		api.WithLifecycleAutomationPlan(s),
 		api.WithPlatformIssuingCAID(IssuingCAID()),
 		api.WithOperationsHealth(s),
@@ -4675,6 +4684,9 @@ func (s *Server) sampleFederationStalls(ctx context.Context, reporter Federation
 	held := s.registry.Gauge("trstctl_federation_tenants_held",
 		"Source tenants a federation import is passing over because their events cannot be read on this cluster.")
 	holds, _ := reporter.(FederationHoldReporter)
+	lag, _ := reporter.(FederationLagReporter)
+	behind := s.registry.Gauge("trstctl_federation_events_behind",
+		"Events that federation peers hold and this cluster has not imported yet.")
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -4683,6 +4695,10 @@ func (s *Server) sampleFederationStalls(ctx context.Context, reporter Federation
 		breached.Set(float64(late))
 		if holds != nil {
 			held.Set(float64(holds.HeldTenantCount()))
+		}
+		if lag != nil {
+			events, _ := lag.Behind()
+			behind.Set(float64(events))
 		}
 		select {
 		case <-ctx.Done():
@@ -5164,6 +5180,12 @@ func (s *Server) lifecycleSweepInterval() time.Duration {
 // and the next tick retries.
 func (s *Server) RunLifecycleScheduler(ctx context.Context) {
 	if s.orch == nil || s.store == nil {
+		return
+	}
+	if s.federation != nil {
+		// A cluster that imports from a peer is passive: the peer renews and
+		// delivers. Turning federation off promotes it.
+		s.logger.Warn("automatic renewal is held while this cluster imports from a federation peer; to promote this cluster, set federation.enabled=false and restart")
 		return
 	}
 	for {

@@ -355,7 +355,7 @@ func (a *API) aiQuery(w http.ResponseWriter, r *http.Request) {
 	for _, row := range res.Rows {
 		ev.Items = append(ev.Items, rca.EvidenceItem{
 			Citation: string(row.Surface) + "#" + recordID(row),
-			Summary:  aimodel.DefaultRedactor(rowSummary(row)),
+			Summary:  aimodel.LocalRedactor(rowSummary(row)),
 		})
 	}
 	var ans aiAnswer
@@ -420,7 +420,7 @@ func plannedAnswer(plan query.Plan, ev rca.Evidence, res *query.Result, owners m
 			ownerID := res.Rows[i].Columns["owner_id"]
 			if name, ok := owners[ownerID]; ok && ownerID != "" {
 				cites = append(cites, "owners#"+ownerID)
-				fmt.Fprintf(&b, " owner=[owners#%s] %s", ownerID, aimodel.DefaultRedactor(quotedName(name)))
+				fmt.Fprintf(&b, " owner=[owners#%s] %s", ownerID, aimodel.LocalRedactor(quotedName(name)))
 			} else {
 				b.WriteString(" owner=none recorded")
 			}
@@ -490,7 +490,15 @@ func (a *API) aiRCA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pipeline := rca.NewPipeline(engineQuery{engine: a.ai.be.Query, principal: principal, gate: a.aiSurfaceGate(r, principal)}, a.ai.be.Audit)
+	if answer, answered, err := a.deliveryFailureAnswer(r, principal, req); err != nil {
+		a.writeError(w, err)
+		return
+	} else if answered {
+		a.writeJSON(w, http.StatusOK, answer)
+		return
+	}
+
+	pipeline := rca.NewPipeline(engineQuery{engine: a.ai.be.Query, principal: principal, gate: a.aiSurfaceGate(r, principal)}, a.ai.be.Audit).Local()
 	synth := rca.NewSynthesizer(a.ai.be.Model)
 
 	ev, err := pipeline.Gather(r.Context(), principal.TenantID, req.Subject, req.Question)

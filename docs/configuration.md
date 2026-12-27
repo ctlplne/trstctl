@@ -312,9 +312,28 @@ PostgreSQL tables.
 | `TRSTCTL_FEDERATION_RPO` | `5s` | Operator target for maximum accepted replication lag. Use this in runbooks and monitoring. |
 | `TRSTCTL_FEDERATION_RTO` | `30s` | Operator target for passive-region promotion after traffic moves. |
 
-JSON config can declare multiple peers under `federation.peers`; the environment
-overlay above configures one common peer. Keep `ha.leader_election` on so one replica
-owns imports while all replicas serve the replicated read state.
+Federation needs the Enterprise build and a license with the `ha_support`
+feature. With `federation.enabled=true` and no such license the control plane
+does not start.
+
+The environment variables above configure one peer. JSON configuration can list
+several under `federation.peers`. These are all the keys of a peer:
+
+| Key | Variable | Meaning |
+| --- | --- | --- |
+| `id` | `TRSTCTL_FEDERATION_PEER_ID` | Stable name of the source cluster. Required. Not this cluster's `cluster_id`. |
+| `region` | `TRSTCTL_FEDERATION_PEER_REGION` | Label shown in the log. |
+| `nats_url` | `TRSTCTL_FEDERATION_PEER_NATS_URL` | The source cluster's external NATS, `tls://host:port`. Required. |
+| `nats_tls_ca_file` | `TRSTCTL_FEDERATION_PEER_NATS_TLS_CA_FILE` | CA that signed the source server certificate. |
+| `nats_credentials_file` | `TRSTCTL_FEDERATION_PEER_NATS_CREDENTIALS_FILE` | NATS credentials file. Use one of this, the NKey seed, or the client certificate. |
+| `nats_nkey_seed_file` | `TRSTCTL_FEDERATION_PEER_NATS_NKEY_SEED_FILE` | NKey seed file. |
+| `nats_tls_cert_file`, `nats_tls_key_file` | `TRSTCTL_FEDERATION_PEER_NATS_TLS_CERT_FILE`, `..._KEY_FILE` | Client certificate and key, together. |
+| `nats_event_auth_key_file` | `TRSTCTL_FEDERATION_PEER_NATS_EVENT_AUTH_KEY_FILE` | The source cluster's event authentication key. Required outside evaluation. |
+| `allow_plaintext_dev` | `TRSTCTL_FEDERATION_PEER_ALLOW_PLAINTEXT_DEV` | Evaluation only: accept `nats://` without identity or event key. |
+| `tenants` | `TRSTCTL_FEDERATION_PEER_TENANTS` | Organizations this peer may supply. Empty means all. |
+
+Keep `ha.leader_election` on so one replica owns imports while all replicas serve
+the replicated read state.
 
 A tenant that turns on event-field protection seals its events under a key only its
 own cluster holds. The importing cluster cannot open them. It does not stop: it
@@ -708,6 +727,50 @@ Check the settings, restart the control plane, and test the connection:
 TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config --expect-external-ca step-ca
 trstctl-cli external-cas check step-ca
 ```
+
+#### An ACME CA with a private root on a private address
+
+An internal ACME server (your own CA, or a lab) needs its root and its address
+named, and a DNS zone trstctl can write for validation:
+
+```json
+{"external_cas": [{
+  "id": "corp-acme",
+  "type": "letsencrypt",
+  "name": "Corporate ACME CA",
+  "tenant_id": "YOUR TENANT ID",
+  "directory_url": "https://acme.corp.example:14000/dir",
+  "upstream_dns01": true,
+  "caa_issuer_domain": "corp.example",
+  "acme_profile": "server",
+  "network": {
+    "root_ca_file": "/etc/trstctl/corp-acme-root.pem",
+    "allow_private_endpoint": true,
+    "private_egress_cidrs": ["10.20.0.16/32"]
+  }
+}]}
+```
+
+- `network.root_ca_file` is the root that signed the ACME server's own HTTPS
+  certificate.
+- `upstream_dns01` publishes the challenge record through a DNS-01 provider
+  configuration that has `allow_upstream_dv`. Upstream HTTP-01 is not served.
+- `caa_issuer_domain` is the CA's CAA identifier. trstctl refuses an order when
+  the domain's CAA records name another issuer.
+- `acme_profile` chooses a certificate profile. Without it the CA picks one for
+  every order, which can give a very short lifetime. `trstctl-cli external-cas
+  check corp-acme` lists the profiles the CA offers.
+- A private DNS server for validation goes in
+  `protocols.acme_validation.resolver`. It must be recursive: it follows a CNAME
+  delegation and returns the TXT record at the target.
+
+**When trstctl reads the renewal window (ARI).** It asks the CA's renewal
+information for each certificate it issued and again after the time the CA's
+`Retry-After` names, at most 24 hours later, and at most a twenty-fourth of the
+certificate's lifetime later when that is shorter. A CA can move a window at any
+time. To read it now, use **Ask the CA now** on the certificate, or
+`trstctl-cli acme ari refresh <certificate id>`. A window that moves to now is
+notified, with the CA's explanation link.
 
 ### Vault PKI: keep the existing signing authority
 

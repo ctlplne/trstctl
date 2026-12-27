@@ -363,6 +363,9 @@ func rowSummary(row query.Row) string {
 		if issuer := row.Columns["issuer"]; issuer != "" {
 			summary += " issuer=" + quotedName(issuer)
 		}
+		if names := row.Columns["names"]; names != "" {
+			summary += " names=" + quotedName(names)
+		}
 		if alg := row.Columns["key_algorithm"]; alg != "" {
 			summary += " key=" + alg
 		}

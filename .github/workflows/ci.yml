@@ -2125,6 +2125,43 @@ jobs:
       - name: Full backup -> fresh restore -> boot -> issue (+ corrupted control)
         run: bash scripts/ci/restore-rehearsal.sh
 
+  # Two installations with external NATS: the passive one takes over the whole
+  # history, goes on after a stop, is promoted and issues.
+  federation-rehearsal:
+    name: federation rehearsal / two installations
+    if: ${{ !inputs.release_gates_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local # see the note at the top of this workflow
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: true
+      - name: Prefetch dependencies (retries a transient module-proxy failure)
+        run: scripts/ci/go-mod-download.sh
+
+      # The pinned embedded PostgreSQL archive (checksum-verified on use) is
+      # restored instead of fetched: each Go test job downloading it from the
+      # Maven mirror at once drew HTTP 429 for minutes (CI 41439816582).
+      - name: Restore the pinned embedded PostgreSQL archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            /tmp/trstctl-pg-archives
+          key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/server/bundled_pg_pins.go', 'third_party/embedded-postgres/version_strategy.go') }}
+      - name: Offer the restored PostgreSQL archive to the bundled server
+        run: scripts/ci/seed-bundled-pg-archive.sh
+
+      - name: Import, restart, promote and issue
+        run: bash scripts/ci/federation-rehearsal.sh
+
   # OPS-CI-102: the shipped binaries and image layers must rebuild
   # byte/layer-identical on every PR, not only when someone remembers to run it.
   reproducible:

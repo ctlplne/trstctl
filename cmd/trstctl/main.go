@@ -753,7 +753,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		if addr, answering := serviceAnswering(cfg); answering {
 			return fmt.Errorf("token create: a service is answering on %s, but this configuration's data directory (%s) has no running trstctl host socket. "+
 				"Run the command with the running service's working directory, configuration and operating-system account, so the token is created in that installation, "+
-				"or stop the service first", addr, cfg.NATS.StoreDir)
+				"or stop the service first", addr, localStateDir(cfg))
 		}
 	}
 	raw, err := server.RunTokenCreate(ctx, cfg, options)
@@ -763,6 +763,14 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	defer secret.Wipe(raw)
 
 	return writeToken(hostadmin.Metadata{}, raw)
+}
+
+// localStateDir is where a running service's host socket would be.
+func localStateDir(cfg *config.Config) string {
+	if cfg.NATS.Mode == config.NATSExternal {
+		return cfg.Postgres.DataDir
+	}
+	return cfg.NATS.StoreDir
 }
 
 // hostCommandIdentity names who runs the command on this host: the operating-system user, or the

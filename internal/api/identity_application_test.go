@@ -46,7 +46,7 @@ func TestInventoryStateTellsTheSixStatesApartA244(t *testing.T) {
 		{"revoked", served, true, "revoked"},
 		{"retired", served, true, "retired"},
 	} {
-		if got := inventoryState(tc.status, tc.e, tc.found, false); got != tc.want {
+		if got := inventoryState(tc.status, tc.e, tc.found, ""); got != tc.want {
 			t.Errorf("%s %+v: %s, want %s", tc.status, tc.e, got, tc.want)
 		}
 	}
@@ -63,7 +63,7 @@ func TestInventoryStateTellsTheSixStatesApartA244(t *testing.T) {
 		{"requested", store.InventoryEvidence{}, false, "requested"},
 		{"revoked", store.InventoryEvidence{}, false, "revoked"},
 	} {
-		if got := inventoryState(tc.status, tc.e, tc.found, true); got != tc.want {
+		if got := inventoryState(tc.status, tc.e, tc.found, store.DeliveryFailed); got != tc.want {
 			t.Errorf("%s %+v after a failed delivery: %s, want %s", tc.status, tc.e, got, tc.want)
 		}
 	}

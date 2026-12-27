@@ -961,6 +961,11 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 			if err := requireEndpointIssuancePermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
+			// Refuse before the binding is written, not after it.
+			if err := a.endpointIssuanceRefusal(ctx, tenantID, endpointBindingTargetSummary{Connector: target.Type, Config: target.Config},
+				&identityResponse{ID: identity.ID, Status: identity.Status, Attributes: identity.Attributes}); err != nil {
+				return 0, nil, err
+			}
 			// Keep a retry on its existing destination. The full identity snapshot
 			// participates in approval evidence and is checked again at issuance.
 			if identityDeploymentTargetID(identity) != target.ID {
@@ -1420,6 +1425,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		return endpointBindingPreviewResponse{}, err
 	}
 	if err := a.validateEndpointProfileMetadata(ctx, tenantID, []string{req.IdentityName}, issuer, profileRequirement, subjectAlgorithm); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
+	if err := a.endpointIssuanceRefusal(ctx, tenantID, target, existingResp); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
 	fingerprintInput := struct {

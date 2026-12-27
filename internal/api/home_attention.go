@@ -35,6 +35,8 @@ type homeAttentionResponse struct {
 	RenewalsHeld   *int               `json:"renewals_held,omitempty"`
 	// InstallationsUnconfirmed counts sites whose installed certificate no check has found.
 	InstallationsUnconfirmed *int `json:"installations_unconfirmed,omitempty"`
+	// DeliveriesFailed counts sites whose first delivery to their destination failed.
+	DeliveriesFailed *int `json:"deliveries_failed,omitempty"`
 	// RenewalsWaiting lists the sites whose renewal waits for an agent that does not answer.
 	RenewalsWaiting []renewalWait `json:"renewals_waiting,omitempty"`
 	// AgentsToReplace lists the sites whose renewal fails until the host's old agent is replaced.
@@ -164,6 +166,7 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 		RenewalsFailed:             &counts.RenewalsFailed,
 		RenewalsHeld:               &counts.RenewalsHeld,
 		InstallationsUnconfirmed:   &counts.Unconfirmed,
+		DeliveriesFailed:           &counts.Undelivered,
 		RevokedServed:              &counts.RevokedServed,
 		RevocationListsFailed:      &counts.RevocationListsFailed,
 		OwnershipLapseStopsRenewal: a.ownershipLapseStopsRenewal,

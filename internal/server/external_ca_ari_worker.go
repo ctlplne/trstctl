@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,9 +17,11 @@ import (
 	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/ari"
+	"trstctl.com/trstctl/internal/store"
 )
 
 const (
@@ -132,7 +136,8 @@ func (d *issuanceDispatcher) deliverExternalCAARI(ctx context.Context, m orchest
 		observed.FailureCount = 0
 		observed.WindowStart = &info.SuggestedWindow.Start
 		observed.WindowEnd = &info.SuggestedWindow.End
-		observed.NextPollAt = now.Add(boundedARIPoll(retryAfter))
+		observed.ExplanationURL = explanationLink(info.ExplanationURL)
+		observed.NextPollAt = now.Add(boundedARIPoll(retryAfter, certificateLifetime(cert)))
 	case errors.Is(fetchErr, ari.ErrNotAdvertised):
 		observed.Status = "unavailable"
 		observed.ErrorClass = "not_advertised"
@@ -154,7 +159,67 @@ func (d *issuanceDispatcher) deliverExternalCAARI(ctx context.Context, m orchest
 	if err != nil {
 		return err
 	}
-	return d.projectExternalARICanonical(ctx, canonical, m.TenantID, command)
+	if err := d.projectExternalARICanonical(ctx, canonical, m.TenantID, command); err != nil {
+		return err
+	}
+	return d.queueReplacementNotice(ctx, cert, prior, observed, now)
+}
+
+// queueReplacementNotice tells the owner when the CA moved a certificate's
+// window to now or earlier than it was: it has to be replaced, and the CA's own
+// page says why.
+func (d *issuanceDispatcher) queueReplacementNotice(ctx context.Context, cert store.Certificate, prior store.ACMEUpstreamARI,
+	observed projections.ACMEUpstreamARIObserved, now time.Time) error {
+	if d.outbox == nil || observed.Status != "ready" || observed.WindowStart.After(now) {
+		return nil
+	}
+	moved := prior.WindowStart != nil && observed.WindowStart.Before(*prior.WindowStart)
+	if !moved && (prior.WindowStart != nil || observed.ExplanationURL == "") {
+		return nil
+	}
+	detail := "The CA moved the renewal window of the certificate for " + cert.Subject + " forward: it asks for it to be replaced now."
+	if observed.ExplanationURL != "" {
+		detail += " The CA explains why at " + observed.ExplanationURL + "."
+	}
+	key := fmt.Sprintf("ca-replacement:%s:%d", cert.ID, observed.WindowStart.Unix())
+	alert := notify.Alert{Kind: notify.KindCAReplacement, TenantID: cert.TenantID, OperationID: key, CertificateID: cert.ID,
+		Subject: cert.Subject, Serial: cert.Serial, CertificateFingerprint: cert.Fingerprint, NotAfter: *cert.NotAfter,
+		Severity: notify.AlertSeverityWarning, Detail: detail}
+	if cert.OwnerID != nil {
+		alert.OwnerID = *cert.OwnerID
+		if owner, err := d.store.GetOwner(ctx, cert.TenantID, *cert.OwnerID); err == nil {
+			alert.OwnerName, alert.OwnerEmail = owner.Name, owner.Email
+		} else if !store.IsNotFound(err) {
+			return err
+		}
+	}
+	payload, err := json.Marshal(alert)
+	if err != nil {
+		return err
+	}
+	return d.store.WithTenant(ctx, cert.TenantID, func(tx pgx.Tx) error {
+		_, err := d.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
+			TenantID: cert.TenantID, Destination: notify.DestinationRenewalFailure, IdempotencyKey: key, Payload: payload,
+		})
+		return err
+	})
+}
+
+// explanationLink keeps the CA's explanation page only when it is a plain web
+// address an operator can safely be shown.
+func explanationLink(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || len(raw) > 512 || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return u.String()
+}
+
+func certificateLifetime(cert store.Certificate) time.Duration {
+	if cert.NotBefore == nil || cert.NotAfter == nil {
+		return 0
+	}
+	return cert.NotAfter.Sub(*cert.NotBefore)
 }
 
 func (d *issuanceDispatcher) projectExternalARICanonical(
@@ -179,17 +244,18 @@ func (d *issuanceDispatcher) projectExternalARICanonical(
 	return projections.New(d.store).Apply(ctx, event)
 }
 
-func boundedARIPoll(hint time.Duration) time.Duration {
+// boundedARIPoll keeps the CA's Retry-After within bounds. A short-lived
+// certificate is asked about at least every twenty-fourth of its life, so a
+// window the CA moves is seen while it can still be acted on.
+func boundedARIPoll(hint, lifetime time.Duration) time.Duration {
 	if hint <= 0 {
-		return defaultARIPollInterval
+		hint = defaultARIPollInterval
 	}
-	if hint < minimumARIPollInterval {
-		return minimumARIPollInterval
+	ceiling := maximumARIPollInterval
+	if lifetime > 0 {
+		ceiling = max(min(lifetime/24, maximumARIPollInterval), minimumARIPollInterval)
 	}
-	if hint > maximumARIPollInterval {
-		return maximumARIPollInterval
-	}
-	return hint
+	return max(min(hint, ceiling), minimumARIPollInterval)
 }
 
 func ariErrorRetry(failureCount int) time.Duration {

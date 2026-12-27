@@ -58,6 +58,8 @@ type certificateResponse struct {
 	NotAfter           *time.Time `json:"not_after"`
 	DeploymentLocation string     `json:"deployment_location"`
 	Source             string     `json:"source"`
+	// IssuingExternalCAID names the configured external CA that issued it.
+	IssuingExternalCAID string `json:"issuing_external_ca_id,omitempty"`
 	// ReplacedAtAddress and ReplacedAt say that a scan read another certificate where this one was
 	// served, so it is not served there any more. ProposedOwnerID is the owner of the certificate
 	// that this one replaced, for a person to accept.
@@ -329,7 +331,8 @@ func toCertificateResponseAt(c store.Certificate, at time.Time) certificateRespo
 		KeyBits: c.KeyBits, SignatureAlgorithm: c.SignatureAlgorithm,
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
 		ReplacedAtAddress: c.ReplacedAtAddress, ReplacedAt: c.ReplacedAt, ProposedOwnerID: c.ProposedOwnerID, ReplacedNote: replacedNote(c),
-		Source: c.Source, EnrollmentProtocol: c.EnrollmentProtocol, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
+		IssuingExternalCAID: c.IssuingExternalCAID,
+		Source:              c.Source, EnrollmentProtocol: c.EnrollmentProtocol, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
 		ProfileName: c.IssuanceProfile, IssuedByTrstctl: c.IssuedByTrstctl(), ReplacesID: c.ReplacesID,
 		CASignedForOutsideKey:   c.Source == store.CertificateSourceCASigned,
 		ExpectedEphemeralExpiry: store.CertificateExpectedEphemeralExpiry(c),

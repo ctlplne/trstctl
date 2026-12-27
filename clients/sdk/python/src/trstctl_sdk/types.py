@@ -20,6 +20,7 @@ ACMEARICertificatePosture = TypedDict(
         'suggested_window': dict[str, Any],
         'upstream_authority_id': str,
         'upstream_error_class': str,
+        'upstream_explanation_url': str,
         'upstream_fetched_at': str,
         'upstream_next_poll_at': str,
         'upstream_provenance': str,
@@ -52,6 +53,14 @@ ACMEARIPostureSummary = TypedDict(
         'scheduler_consumed': int,
         'scheduler_failed': int,
         'scheduler_pending': int,
+    },
+    total=False,
+)
+
+ACMEARIRefresh = TypedDict(
+    'ACMEARIRefresh',
+    {
+        'certificate_id': str,
     },
     total=False,
 )
@@ -4924,6 +4933,7 @@ Certificate = TypedDict(
         'identity_ids': list[str],
         'issued_by_trstctl': bool,
         'issuer': str,
+        'issuing_external_ca_id': str,
         'key_algorithm': str,
         'key_bits': int,
         'key_exportable': str,
@@ -9247,6 +9257,7 @@ HomeAttention = TypedDict(
     'HomeAttention',
     {
         'agents_to_replace': list[dict[str, Any]],
+        'deliveries_failed': int,
         'ended_served': dict[str, Any],
         'installations_refused': list[dict[str, Any]],
         'installations_unconfirmed': int,
@@ -10767,6 +10778,7 @@ LifecycleAutomationScheduler = TypedDict(
 LifecycleAutomationSummary = TypedDict(
     'LifecycleAutomationSummary',
     {
+        'deliveries_failed': int,
         'due_now': int,
         'installations_unconfirmed': int,
         'monitored': int,

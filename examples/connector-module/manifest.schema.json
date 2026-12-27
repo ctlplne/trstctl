@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "trstctl connector module manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "version", "module_sha256", "host_api", "permissions", "actions", "idempotency", "revocation"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$", "description": "The .wasm file name without its extension."},
+    "version": {"type": "string", "description": "MAJOR.MINOR.PATCH"},
+    "module_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "host_api": {
+      "type": "object", "additionalProperties": false, "required": ["min", "max"],
+      "properties": {"min": {"type": "integer", "minimum": 1}, "max": {"type": "integer", "minimum": 1}}
+    },
+    "permissions": {
+      "type": "object", "additionalProperties": false, "required": ["capabilities"],
+      "properties": {
+        "capabilities": {"type": "array", "maxItems": 32, "items": {"enum": ["fs.read", "fs.write", "net.dial", "input.read", "net.http"]}},
+        "resources": {"type": "object", "description": "Per capability: path prefixes, or host:port for net.dial and net.http.", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+        "credentials": {"type": "array", "maxItems": 32, "items": {"type": "string"}, "description": "basic, bearer or header:<Name>"}
+      }
+    },
+    "actions": {"type": "array", "maxItems": 32, "uniqueItems": true, "contains": {"const": "deploy"}, "items": {"enum": ["deploy", "test", "rollback", "readback", "revoke"]}},
+    "idempotency": {"enum": ["replace-by-name", "create-new", "read-before-write"]},
+    "revocation": {"enum": ["delete", "unbind", "none"]},
+    "inputs": {
+      "type": "array", "maxItems": 32,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "type"],
+        "properties": {"name": {"type": "string"}, "type": {"enum": ["string", "integer", "boolean"]}, "required": {"type": "boolean"}, "secret": {"type": "boolean"}, "description": {"type": "string"}}
+      }
+    },
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"memory_pages": {"type": "integer"}, "timeout_ms": {"type": "integer"}}
+    }
+  }
+}

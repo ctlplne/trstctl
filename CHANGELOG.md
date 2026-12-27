@@ -298,6 +298,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **The upgrade preflight restores your backup into a throwaway database** and says when a restore
   would fail. It takes as long as a restore and needs the space for one. Where it could check only
   signatures and digests, it says so.
+- **A certificate reads *deployed* only when its destination took it.** Until then it is
+  *Delivering* or *Delivery failed*, with the reason, and a renewal whose certificate does not
+  arrive reads as a failed renewal until it does. The states *Delivered* and *Seen in use* of the
+  inventory are now called *Installed* and *Confirmed*. A script that waits for `deployed` waits
+  for the delivery now, and `deployed` cannot be set by hand where the site has a destination.
+- **Federation: a cluster that imports from a peer renews nothing by itself** until you promote it
+  by turning federation off. It refuses to start without the license, and names organizations with
+  field protection before it starts.
 
 ### Certificates and renewals
 
@@ -545,7 +553,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   seconds at first and then up to every 5 minutes, more often as the certificate in service runs
   out. The target is read before anything is sent again. The receipt has the target's own answer,
   the responsible people get one alert, a corrected target takes effect at once, and **Retry
-  delivery** tries now. Until then the renewal reads `waiting`, not `succeeded`.
+  delivery** tries now. Until then the renewal's run reads `waiting`, not `succeeded`.
 - Handing sites over to somebody else asks what closing them asks: the right `certs:revoke`, your
   deny rules and policy, and a second person where two people decide. The owner and the deputy of
   each site are told, and a handed-over site can be **taken back** while its certificate is valid.
@@ -553,6 +561,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   organization, whatever way it is asked for: an identity, an endpoint binding, a managed or an
   external CA. With several rules and no default one, one has to be named. Leaving the name out
   was a way past every rule. Certificates that exist go on renewing as they were issued.
+- Home, the identities page and the alerts count certificates that could not be delivered, with
+  one message for each failure.
+- **Ask the CA now** (`trstctl-cli acme ari refresh <certificate id>`) reads the renewal window of
+  a certificate at once. The CA's page with its reason is linked, a window that moved to now is
+  told to the owner, and short-lived certificates are asked about more often.
 
 ### Certificate authorities
 
@@ -710,6 +723,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Fleet re-issuance takes the ID of a CA of your own.
 - A rollback of a move gives a managed site the certificate that it had before, a move that names
   sites moves only those, and a rollback that takes nothing back ends with an error that says why.
+- A refused CAA check answers with the ACME error `caa`, and a missing validation record says who
+  has to publish it, with the alias where the name is delegated.
 
 ### Hosts and agents
 
@@ -1701,6 +1716,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   before, from the delivery receipts. A new secret holds text in `SecretString`, which
   applications read, and a secret that exists keeps its kind.
 - The rights that trstctl needs in an AWS account stand in one table with a policy to paste.
+- A destination that the issuance would refuse, for example because the control plane may not make
+  keys, is refused by the preview, and nothing is created.
+- A connector module's failure names the operation that was refused, the address and the reason.
+  Modules that need to be initialized, as TinyGo and Rust build them, work. The archive has an
+  example module, the schema of its manifest and a stand-in target, and `trstctl-agent module
+  keygen` and `module sign` sign a module without the source tree.
 
 ### Privileged access, SSH and code signing
 
@@ -1907,6 +1928,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The alert of an AWS decoy key says when, from where, which call, region, key and account, and
   what to do. A trail that cannot be read is an alert of its own, and the lookup goes on.
 - The plan of a change set shows each field that differs, with both values.
+- The question why a delivery failed is answered from the receipts of that certificate. Answers
+  that stay in the installation name certificates and serial numbers; what goes to a model has
+  neither.
 
 ### Assistant interface (MCP)
 
@@ -2461,6 +2485,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   when a replica was stopped in the middle.
 - A site that its host verified and that stayed at Issued becomes Deployed. The report of a host
   that meets a busy organization is taken when it is sent again.
+- Federation imports an installation from its first event and says how far it is behind
+  (`trstctl_federation_events_behind`).
+- `trstctl token create` works with the bundled database and an external event log.
 
 ### Fixes that fit nowhere else
 

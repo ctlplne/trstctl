@@ -157,6 +157,13 @@ export const inventoryStatus: Record<string, StatusDescriptor> = {
     tone: "operate",
     order: 2,
   },
+  delivering: {
+    get label() {
+      return translateNow("identities.inventory.delivering");
+    },
+    tone: "observe",
+    order: 2,
+  },
   delivery_failed: {
     get label() {
       return translateNow("identities.inventory.deliveryFailed");

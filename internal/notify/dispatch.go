@@ -858,7 +858,7 @@ func (d *Dispatcher) ownerChannelsOnTop(ctx context.Context, alert Alert, names 
 func routingSelectorForAlert(alert Alert) RoutingSelector {
 	selector := RoutingSelector{}
 	switch alert.Kind {
-	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered, KindRevokedInService, KindAgentOffline, KindCertificateEnded:
+	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered, KindRevokedInService, KindAgentOffline, KindCertificateEnded, KindDeliveryFailed, KindCAReplacement:
 		selector.Workspace = "certificate-lifecycle"
 	default:
 		selector.Workspace = "trust-operations"
@@ -1076,6 +1076,10 @@ func FormatMessage(a Alert) string {
 		b.WriteString("A validation record is still in DNS")
 	case KindRevocationRefused:
 		b.WriteString("A CA refused to revoke a certificate")
+	case KindCAReplacement:
+		b.WriteString("The CA asks to replace a certificate")
+	case KindDeliveryFailed:
+		b.WriteString("Certificate delivery failed")
 	case KindCertificateEnded:
 		b.WriteString("Certificates ended while nobody was warned")
 	case KindApprovalRequest:

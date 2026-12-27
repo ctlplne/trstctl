@@ -35484,6 +35484,12 @@ export const messages = {
     defaultMessage: "CA did not advertise ARI",
     description: "The external CA returned no ARI support for this certificate.",
   },
+  "protocols.ari.askNow": { defaultMessage: "Ask the CA now", description: "Button that reads the CA's renewal window at once." },
+  "protocols.ari.asked": {
+    defaultMessage: "Asked. The answer appears here and under Protocols in a moment.",
+    description: "Result of asking the CA now.",
+  },
+  "protocols.ari.explanation": { defaultMessage: "Why the CA says so", description: "Link to the CA's explanation of a renewal window." },
   "protocols.ari.nextPollAt": {
     defaultMessage: "Next CA poll {at}",
     description: "Scheduled next upstream ARI poll.",
@@ -50709,11 +50715,15 @@ export const messages = {
     defaultMessage: "Delivery failed",
     description: "Inventory badge: the newest delivery attempt of the active certificate failed.",
   },
-  "identities.inventory.delivered": {
-    defaultMessage: "Delivered",
-    description: "Inventory state: a destination accepted the active certificate and nothing has seen an endpoint present it yet.",
+  "identities.inventory.delivering": {
+    defaultMessage: "Delivering",
+    description: "Inventory state: a delivery waits for the receipt of its destination.",
   },
-  "identities.inventory.served": { defaultMessage: "Seen in use", description: "Inventory state: an endpoint was seen presenting the active certificate." },
+  "identities.inventory.delivered": {
+    defaultMessage: "Installed",
+    description: "Inventory state: the receipt says a destination took the active certificate and nothing has seen an endpoint present it yet.",
+  },
+  "identities.inventory.served": { defaultMessage: "Confirmed", description: "Inventory state: a check saw an endpoint presenting the active certificate." },
   "identities.backends.heading": {
     defaultMessage: "Backend verification",
     description: "Independent certificate readings for the reviewed application backends.",
@@ -51307,6 +51317,10 @@ export const messages = {
   "identities.application.state.issued": {
     defaultMessage: "Issued, but no completed delivery carries the active certificate yet.",
     description: "Application view of one certificate in identity detail.",
+  },
+  "identities.application.state.delivering": {
+    defaultMessage: "A delivery waits for the receipt of its destination. Nothing says yet that the certificate is installed.",
+    description: "Application view of a certificate whose delivery is under way.",
   },
   "identities.application.state.deliveryFailed": {
     defaultMessage: "The last attempt to deliver the active certificate failed. The delivery receipt says why; an attempt that can retry does.",
@@ -54346,6 +54360,10 @@ export const messages = {
     defaultMessage: "Showing the sites whose new certificate is installed but not confirmed.",
     description: "Home line.",
   },
+  "identities.attentionFilter.undelivered": {
+    defaultMessage: "Showing the sites whose certificate could not be delivered. Nothing is installed there.",
+    description: "Home line.",
+  },
   "identities.installationCheck.row": {
     defaultMessage: "Installed, not confirmed. Renewals go on.",
     description: "Warning in the identity list.",
@@ -54387,6 +54405,10 @@ export const messages = {
   "home.attention.unconfirmed": {
     defaultMessage:
       "{count, plural, one {# site has a new certificate that no check has confirmed} other {# sites have a new certificate that no check has confirmed}}.",
+    description: "Home line.",
+  },
+  "home.attention.undelivered": {
+    defaultMessage: "{count, plural, one {# certificate could not be delivered to its site} other {# certificates could not be delivered to their sites}}.",
     description: "Home line.",
   },
   "home.attention.revoked": {

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -126,10 +127,31 @@ func (p *Plugin) Check(ctx context.Context) []ca.CheckStep {
 		}
 		return []ca.CheckStep{{Name: "ACME account", Detail: detail}}
 	}
+	account := ca.CheckStep{Name: "ACME account", OK: true, Detail: "The directory answers and the CA knows the account."}
 	if !registered {
-		return []ca.CheckStep{{Name: "ACME account", OK: true, Detail: "The directory answers. The CA has no account for trstctl yet; the first order registers it."}}
+		account.Detail = "The directory answers. The CA has no account for trstctl yet; the first order registers it."
 	}
-	return []ca.CheckStep{{Name: "ACME account", OK: true, Detail: "The directory answers and the CA knows the account."}}
+	return append([]ca.CheckStep{account}, p.profileStep(ctx)...)
+}
+
+// profileStep says which certificate profile orders get, when the CA offers
+// profiles at all.
+func (p *Plugin) profileStep(ctx context.Context) []ca.CheckStep {
+	offered, err := p.driver.OfferedProfiles(ctx)
+	if err != nil {
+		return nil // the account step already says the directory cannot be read
+	}
+	chosen := p.driver.Profile()
+	switch {
+	case len(offered) == 0 && chosen == "":
+		return nil
+	case chosen == "":
+		return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "No profile is set, so the CA picks one itself for every order, and its choice can set a short lifetime. It offers: " +
+			strings.Join(offered, ", ") + ". Set acme_profile to choose one."}}
+	case slices.Contains(offered, chosen):
+		return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "Orders ask for the profile " + chosen + "."}}
+	}
+	return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "Orders ask for the profile " + chosen + ", which the CA does not list: it is refused unless the CA allows it for this account."}}
 }
 
 // Destroy releases the ACME client. Local/test constructors also zero their

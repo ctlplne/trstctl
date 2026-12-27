@@ -24,6 +24,7 @@ export interface ACMEARICertificatePosture {
   suggested_window?: ACMEARIWindow;
   upstream_authority_id?: string;
   upstream_error_class?: "not_advertised" | "upstream_timeout" | "upstream_unavailable";
+  upstream_explanation_url?: string;
   upstream_fetched_at?: string;
   upstream_next_poll_at?: string;
   upstream_provenance?: "authenticated_issuer" | "issuer_key_id";
@@ -48,6 +49,10 @@ export interface ACMEARIPostureSummary {
   scheduler_consumed: number;
   scheduler_failed: number;
   scheduler_pending: number;
+}
+
+export interface ACMEARIRefresh {
+  certificate_id: string;
 }
 
 export interface ACMEARIWindow {
@@ -3508,6 +3513,7 @@ export interface Certificate {
   identity_ids?: string[];
   issued_by_trstctl?: boolean;
   issuer?: string;
+  issuing_external_ca_id?: string;
   key_algorithm?: string;
   key_bits?: number;
   key_exportable?: "" | "exportable" | "non_exportable";
@@ -6687,6 +6693,7 @@ export interface HandedOverList {
 
 export interface HomeAttention {
   agents_to_replace?: { agent_name: string; agent_release: string; ends_at: string; identity_id: string; name: string }[];
+  deliveries_failed?: number;
   ended_served?: HomeCount;
   installations_refused?: { at: string; destination: string; detail: string; identity_id: string; name: string; renewal: boolean }[];
   installations_unconfirmed?: number;
@@ -6793,7 +6800,7 @@ export interface Identity {
   install_refusal?: { at: string; destination: string; detail: string; renewal: boolean };
   installation_check?: { address?: string; checked_at?: string; destination?: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
   installed_on?: { address?: string; destination: string; server?: string };
-  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
+  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
   issuance_failure_code?: string;
   issuance_failure_detail?: string;
   issuer_id?: string;
@@ -6836,7 +6843,7 @@ export interface IdentityApplicationView {
   enrollment?: { current_method?: string; first_certificate_id?: string; first_method?: string };
   host_pool?: { can_renew: boolean; id: string; members: ({ address?: string; certificate_id?: string; checked_at?: string; fingerprint?: string; identity_id: string; observed_fingerprint?: string; receipt_id?: string; revision?: string; state: "verified" | "unconfirmed" | "blocked" | "pending" | "failed"; target_id: string; target_name: string })[]; truncated?: boolean; verified: number };
   identity: Identity;
-  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
+  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
   issuer: { certificate_issuer?: string; id?: string; name?: string; source: "platform" | "private" | "external" };
   owner?: { application?: string; environment?: string; id: string; kind: string; name: string; service?: string };
   profile?: { enrollment_methods: string[]; name: string; requires_approval: boolean; spec_digest: string; version: number };
@@ -7787,6 +7794,7 @@ export interface LifecycleAutomationScheduler {
 }
 
 export interface LifecycleAutomationSummary {
+  deliveries_failed: number;
   due_now: number;
   installations_unconfirmed: number;
   monitored: number;

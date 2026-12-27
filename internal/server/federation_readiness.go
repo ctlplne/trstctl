@@ -6,9 +6,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/observ"
 )
+
+// federationLagTolerance is how long a backlog may last before readiness says so.
+const federationLagTolerance = 30 * time.Second
 
 // federationImportCheck reports, in /readyz, a federation import that is not
 // keeping this cluster current (C0428): a peer that cannot move past an event,
@@ -27,6 +31,12 @@ func federationImportCheck(current func() FederationWorker) observ.Check {
 		if reporter, ok := worker.(FederationStallReporter); ok {
 			if stalled, late := reporter.StallCounts(); stalled > 0 {
 				parts = append(parts, fmt.Sprintf("%d peer(s) stalled, %d past the recovery point objective", stalled, late))
+			}
+		}
+		if reporter, ok := worker.(FederationLagReporter); ok {
+			// A passing backlog is how import works; a lasting one is not.
+			if events, lasting := reporter.Behind(); events > 0 && lasting > federationLagTolerance {
+				parts = append(parts, fmt.Sprintf("%d peer event(s) not imported for %s", events, lasting.Round(time.Second)))
 			}
 		}
 		if reporter, ok := worker.(FederationHoldReporter); ok {

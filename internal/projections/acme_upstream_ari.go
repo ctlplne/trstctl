@@ -43,7 +43,8 @@ type ACMEUpstreamARIRequested struct {
 }
 
 // ACMEUpstreamARIObserved records either the CA window or a closed error class.
-// Arbitrary upstream response text and URLs are never retained in this event.
+// Arbitrary upstream response text is never retained; the one URL kept is the
+// CA's explanation page, held only when it is a plain web address.
 type ACMEUpstreamARIObserved struct {
 	CertificateID    string     `json:"certificate_id"`
 	AuthorityID      string     `json:"authority_id"`
@@ -55,5 +56,6 @@ type ACMEUpstreamARIObserved struct {
 	NextPollAt       time.Time  `json:"next_poll_at"`
 	FailureCount     int        `json:"failure_count"`
 	ErrorClass       string     `json:"error_class,omitempty"`
+	ExplanationURL   string     `json:"explanation_url,omitempty"`
 	Provenance       string     `json:"provenance,omitempty"`
 }

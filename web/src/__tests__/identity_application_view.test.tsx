@@ -422,8 +422,8 @@ describe("certificate application view (A244)", () => {
     const section = within(await screen.findByRole("region", { name: "Application view" }));
     expect(await section.findByText(/Check the certificate the endpoint serves/)).toBeVisible();
     expect(section.getAllByText("Verification failed")).toHaveLength(2);
-    expect(section.queryByText("Seen in use")).not.toBeInTheDocument();
-    expect(section.queryByText("Delivered")).not.toBeInTheDocument();
+    expect(section.queryByText("Confirmed")).not.toBeInTheDocument();
+    expect(section.queryByText("Installed")).not.toBeInTheDocument();
   });
 
   it("keeps an unverified backend visible even when the inventory says served", async () => {
@@ -787,7 +787,7 @@ describe("certificate application view (A244)", () => {
         </IntlProvider>
       </MemoryRouter>,
     );
-    await screen.findByText("Seen in use");
+    await screen.findByText("Confirmed");
     if (grant === "certs:read") {
       expect(screen.getByText("CN=DigiCert Test Issuing CA")).toBeVisible();
       expect(screen.getByText("Viewing the selected CA requires issuers:read.")).toBeVisible();
@@ -804,7 +804,7 @@ describe("certificate application view (A244)", () => {
     read.mockResolvedValue(fixture());
     show();
     const section = within(await screen.findByRole("region", { name: "Application view" }));
-    await section.findByText("Seen in use");
+    await section.findByText("Confirmed");
     expect(read).toHaveBeenCalledWith("app-1");
     expect(section.getByText("An endpoint was seen presenting the active certificate.")).toBeInTheDocument();
     expect(section.getByText("External CA: Corporate DigiCert")).toBeInTheDocument();
@@ -844,7 +844,7 @@ describe("certificate application view (A244)", () => {
     read.mockResolvedValue(view);
     show();
     const section = within(await screen.findByRole("region", { name: "Application view" }));
-    await section.findByText("Seen in use");
+    await section.findByText("Confirmed");
     expect(section.getByText(active)).toBeVisible();
     expect(section.getByText(restored)).toBeVisible();
     expect(section.getByRole("button", { name: /copy inventory SHA-256 fingerprint/i })).toBeEnabled();
@@ -884,7 +884,7 @@ describe("certificate application view (A244)", () => {
     read.mockResolvedValue(view);
     show();
     const section = within(await screen.findByRole("region", { name: "Application view" }));
-    await section.findByText("Delivered");
+    await section.findByText("Installed");
     expect(section.getByText("The destination accepted the active certificate. Nothing has seen an endpoint present it yet.")).toBeInTheDocument();
     expect(section.getByText("That sighting is of an earlier certificate, not the active one.")).toBeInTheDocument();
     expect(section.getByText(/Changed since it was asked: destination, issuing CA\./)).toBeInTheDocument();
@@ -1118,7 +1118,7 @@ describe("certificate application view (A244)", () => {
     read.mockResolvedValue(view);
     show();
     expect(await screen.findByText("Couldn't load the application view.")).toBeInTheDocument();
-    expect(screen.queryByText("Seen in use")).not.toBeInTheDocument();
+    expect(screen.queryByText("Confirmed")).not.toBeInTheDocument();
   });
 });
 

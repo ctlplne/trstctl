@@ -7392,6 +7392,15 @@ func validateHAConfig(c *Config) []error {
 	return errs
 }
 
+// federationPeerError names the peer's own settings in a NATS security error.
+func federationPeerError(i int, err error) string {
+	peer := fmt.Sprintf("federation.peers[%d].", i)
+	return strings.NewReplacer("external nats.url", peer+"nats_url", "nats.url", peer+"nats_url",
+		"nats.allow_plaintext_dev", peer+"allow_plaintext_dev", "nats.event_auth_key_file", peer+"nats_event_auth_key_file",
+		"nats.tls_cert_file", peer+"nats_tls_cert_file", "nats.tls_key_file", peer+"nats_tls_key_file",
+		"external NATS", peer[:len(peer)-1]+":").Replace(err.Error())
+}
+
 func validateFederationConfig(c *Config) []error {
 	var errs []error
 	if _, err := c.Federation.IntervalDuration(); err != nil {
@@ -7433,7 +7442,8 @@ func validateFederationConfig(c *Config) []error {
 			TLSCAFile: peer.NATSTLSCAFile, CredentialsFile: peer.NATSCredentialsFile,
 			NKeySeedFile: peer.NATSNKeySeedFile, EventAuthKeyFile: peer.NATSEventAuthKeyFile, TLSCertFile: peer.NATSTLSCertFile,
 			TLSKeyFile: peer.NATSTLSKeyFile, AllowPlaintextDev: peer.AllowPlaintextDev}).ValidateExternalSecurity(); err != nil {
-			errs = append(errs, fmt.Errorf("federation.peers[%d]: %w", i, err))
+			// The shared NATS check names the server's own settings.
+			errs = append(errs, errors.New(federationPeerError(i, err)))
 		}
 	}
 	for _, d := range []struct {

@@ -198,6 +198,7 @@ func (s *Server) applyUpstreamARIObservation(ctx context.Context, tenantID strin
 	item.UpstreamStatus = observed.Status
 	item.UpstreamErrorClass = observed.ErrorClass
 	item.UpstreamFetchedAt = observed.FetchedAt
+	item.UpstreamExplanationURL = observed.ExplanationURL
 	if row.CertificateStatus == "active" && row.NotAfter.After(observed.NextPollAt) {
 		next := observed.NextPollAt.UTC()
 		item.UpstreamNextPollAt = &next

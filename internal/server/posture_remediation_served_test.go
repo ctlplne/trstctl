@@ -21,7 +21,7 @@ import (
 // and a rule without a remediation is reported but never acted on.
 func TestServedPostureRemediationRenewsTheViolatingIdentity(t *testing.T) {
 	const allowAll = "package trstctl.policy\ndefault allow := false\nallow if { true }\n"
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withDeliveringConnector("azure-keyvault"), func(d *Deps) {
 		d.EnablePolicyGate = true
 		d.PolicyModule = allowAll
 		d.LifecycleRenewBefore = 24 * time.Hour
@@ -42,7 +42,7 @@ func TestServedPostureRemediationRenewsTheViolatingIdentity(t *testing.T) {
 		t.Helper()
 		status, body := secretsReq(t, h, http.MethodPost, "/api/v1/identities", tok, map[string]any{
 			"kind": "x509_certificate", "name": name, "owner_id": owner.ID,
-			"attributes": map[string]any{"connector": "nginx", "target": "edge-" + name},
+			"attributes": map[string]any{"connector": "azure-keyvault", "target": "edge-" + name},
 		})
 		if status != http.StatusCreated {
 			t.Fatalf("create identity %s = %d %s", name, status, body)

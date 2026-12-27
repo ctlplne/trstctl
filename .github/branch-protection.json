@@ -28,6 +28,7 @@
       "vault compat (real openbao client)",
       "ee / unit tests + vdec gates",
       "restore rehearsal / full DR loop",
+      "federation rehearsal / two installations",
       "reproducible build (byte-identical rebuild)",
       "windows cross-build",
       "fips-capable build (GOFIPS140)",

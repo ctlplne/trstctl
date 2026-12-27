@@ -67,6 +67,12 @@ func ClassifyACME(step Step, problemType string, err error) Diagnosis {
 	if errors.As(err, &failure) {
 		return failure.diagnose(step)
 	}
+	var clientRecord *ClientRecordFailure
+	if errors.As(err, &clientRecord) {
+		d := Diagnose(ProtocolACME, orDefault(step, StepValidation), CauseChallengeNotVisible)
+		d.Summary, d.Remediation = clientRecord.words()
+		return d
+	}
 	switch normalizeProblem(problemType) {
 	case "dns", "connection":
 		// The authority could not reach or resolve the challenge. It is NOT

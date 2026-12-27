@@ -816,6 +816,17 @@ func (s *Server) challengeAllowed(ctx context.Context, domain, challengeType, pr
 	return fmt.Errorf("%w: %s for %q", errDVMethodNotAllowed, challengeType, domain)
 }
 
+// writeValidationRefusal answers a challenge that was refused before anything
+// was checked at the client's own end: by CAA with RFC 8555's "caa" error,
+// otherwise as not authorized.
+func (s *Server) writeValidationRefusal(w http.ResponseWriter, r *http.Request, err error) {
+	status, problemType := http.StatusBadRequest, "unauthorized"
+	if errors.Is(err, ErrCAAForbids) {
+		status, problemType = http.StatusForbidden, "caa"
+	}
+	s.problem(w, r, status, problemType, "challenge validation failed: "+err.Error())
+}
+
 func (s *Server) writeDVPolicyProblem(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errDVMethodNotAllowed) {
 		s.problem(w, r, http.StatusBadRequest, "unauthorized", err.Error())
@@ -1722,11 +1733,11 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 		}
 	case ChallengeDNSPersist01:
 		if err := s.checkManagedCAA(r.Context(), az.domain); err != nil {
-			s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+			s.writeValidationRefusal(w, r, err)
 			return
 		}
 		if err := s.validateDNSPersist(r.Context(), az.domain, acct); err != nil {
-			s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+			s.writeValidationRefusal(w, r, err)
 			return
 		}
 	default:
@@ -1735,7 +1746,7 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 			// M0084: the tenant CAA policy applies to every validation method
 			// for a managed domain, not only DNS-01.
 			if err := s.checkManagedCAA(r.Context(), az.domain); err != nil {
-				s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+				s.writeValidationRefusal(w, r, err)
 				return
 			}
 		}
@@ -1747,7 +1758,7 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 				err = policy.CheckDNS01CAA(r.Context(), s.stateTenantID, az.domain)
 			}
 			if err != nil {
-				s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+				s.writeValidationRefusal(w, r, err)
 				return
 			}
 		}
@@ -1773,6 +1784,12 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 				cause = fmt.Errorf("%w: %w", enrollmentdiag.ErrChallengeNotVisible, validateErr)
 				problemType = "dns"
 				detail = "The server could not read the TXT record at " + DNS01RecordName(az.domain) + "."
+				if cleanup == nil {
+					// The client publishes this record; this server did not.
+					record := DNS01RecordName(az.domain)
+					cause = &enrollmentdiag.ClientRecordFailure{Record: record, Target: validators.alias(r.Context(), record), Err: validateErr}
+					detail += " Your ACME client publishes that record. If the name is an alias (CNAME), publish it at the alias target."
+				}
 			}
 			s.problemWithError(w, r, http.StatusBadRequest, problemType, detail, cause)
 			return

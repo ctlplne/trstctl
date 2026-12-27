@@ -60,6 +60,7 @@ func TestOneSiteThatCannotRenewDoesNotStopTheOthers(t *testing.T) {
 				break
 			}
 		}
+		reportFirstDelivery(t, h, ident.ID)
 		if current, err := h.store.GetIdentity(ctx, h.tenant, ident.ID); err != nil || current.Status != string(orchestrator.StateDeployed) {
 			t.Fatalf("%s did not reach its host: %q %v", ident.Name, current.Status, err)
 		}

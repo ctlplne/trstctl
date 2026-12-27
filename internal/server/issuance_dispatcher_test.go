@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -476,6 +477,7 @@ func TestIssuanceDispatcherMissingFirstPartyHandlersLeaveOutboxRowsPending(t *te
 }
 
 type connectorReplayProbe struct {
+	mu     sync.Mutex
 	name   string
 	calls  int
 	deploy func(call int) error
@@ -486,6 +488,8 @@ func (p *connectorReplayProbe) Name() string { return p.name }
 func (p *connectorReplayProbe) Capabilities() pluginhost.Grant { return pluginhost.NewGrant() }
 
 func (p *connectorReplayProbe) Deploy(context.Context, connector.Sandbox, connector.Deployment) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.calls++
 	if p.deploy != nil {
 		return p.deploy(p.calls)

@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 
@@ -26,6 +27,9 @@ func eeLocalCommand(context.Context, []string, func(string) string, io.Writer, i
 // attachEE is the core-only no-op twin. The trstctl_core build links this file
 // instead of ee_attach.go, proving core stands alone with zero ee/ packages.
 func attachEE(_ context.Context, cfg *config.Config, _ *slog.Logger, _ *license.Manager, deps *server.Deps) error {
+	if cfg != nil && cfg.Federation.Enabled {
+		return errors.New("federation.enabled needs the Enterprise build and a license with the ha_support feature; this is the community build: set federation.enabled=false")
+	}
 	return requireTenantAuthAttachment(cfg, deps)
 }
 

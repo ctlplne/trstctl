@@ -56,6 +56,11 @@ func (p Peer) reader() peerSource {
 // again.
 const DefaultHoldRetry = 30 * time.Second
 
+// peerHead is a peer log that can say how far it goes.
+type peerHead interface {
+	LastSequence(ctx context.Context) (uint64, error)
+}
+
 // Config is the resolved federation configuration. Server.Run fills SourceLog for
 // URL-configured peers before constructing the worker; tests may inject SourceLog
 // directly.
@@ -83,6 +88,9 @@ type CheckpointStore interface {
 	HoldFederationTenant(ctx context.Context, peerID, tenantID string, resumeSeq uint64, cause string) error
 	AdvanceFederationTenantHold(ctx context.Context, peerID, tenantID string, resumeSeq uint64) error
 	ReleaseFederationTenantHold(ctx context.Context, peerID, tenantID string) error
+	// An imported event's external work belongs to the cluster that recorded
+	// it: boot recovery here must never queue it again.
+	AdvanceOutboxReconciliationCheckpoint(ctx context.Context, seq uint64) error
 }
 
 // Worker continuously imports source events from configured peers.
@@ -101,6 +109,100 @@ type Worker struct {
 	// when a held tenant's catch-up was last attempted.
 	holds     map[string][]store.FederationTenantHold
 	holdTried map[string]time.Time
+	// behind is how many source events each peer had beyond the cursor at its
+	// last pass, and since when it has had any; checked is the preflight.
+	behind map[string]peerLag
+	seen   map[string]bool
+}
+
+type peerLag struct {
+	events uint64
+	since  time.Time
+}
+
+// Behind reports how many source events are not on this cluster yet, summed
+// over the peers, and for how long the oldest such backlog has lasted.
+func (w *Worker) Behind() (uint64, time.Duration) {
+	if w == nil {
+		return 0, 0
+	}
+	w.statusMu.Lock()
+	defer w.statusMu.Unlock()
+	var total uint64
+	var longest time.Duration
+	for _, lag := range w.behind {
+		total += lag.events
+		if lag.events > 0 {
+			longest = max(longest, time.Since(lag.since))
+		}
+	}
+	return total, longest
+}
+
+func (w *Worker) noteLag(ctx context.Context, peer Peer) {
+	head, ok := peer.reader().(peerHead)
+	if !ok {
+		return
+	}
+	last, err := head.LastSequence(ctx)
+	if err != nil {
+		return // the stall says why the peer cannot be read
+	}
+	at, err := w.checkpoints.FederationCheckpoint(ctx, peer.ID)
+	if err != nil {
+		return
+	}
+	w.statusMu.Lock()
+	defer w.statusMu.Unlock()
+	if w.behind == nil {
+		w.behind = map[string]peerLag{}
+	}
+	lag := w.behind[peer.ID]
+	if lag.events == 0 {
+		lag.since = time.Now()
+	}
+	lag.events = 0
+	if last > at {
+		lag.events = last - at
+	}
+	w.behind[peer.ID] = lag
+}
+
+// nameProtectedTenants reads what waits at the peer before the first import of
+// this process and names every organization whose events cannot be opened
+// here, so an operator learns it before relying on this cluster.
+func (w *Worker) nameProtectedTenants(ctx context.Context, peer Peer, checkpoint uint64) error {
+	w.statusMu.Lock()
+	done := w.seen[peer.ID]
+	w.statusMu.Unlock()
+	if done {
+		return nil
+	}
+	protected := map[string]uint64{}
+	err := peer.reader().ReplayPassingSealed(ctx, checkpoint+1, 0, func(events.Event) error { return nil },
+		func(sealed events.SealedEvent) error {
+			if _, found := protected[sealed.TenantID]; !found {
+				protected[sealed.TenantID] = sealed.Sequence
+			}
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	for tenantID, seq := range protected {
+		if w.logger != nil {
+			w.logger.Warn("federation cannot carry an organization with field protection",
+				slog.String("peer_id", peer.ID), slog.String("tenant_id", tenantID), slog.Uint64("from_source_sequence", seq),
+				slog.String("reason", "its events are sealed with a key that only the source cluster holds; nothing of it from that sequence on will be imported"))
+		}
+	}
+	w.statusMu.Lock()
+	if w.seen == nil {
+		w.seen = map[string]bool{}
+	}
+	w.seen[peer.ID] = true
+	w.statusMu.Unlock()
+	return nil
 }
 
 // PeerStall describes a peer whose import cannot move past one source event
@@ -322,6 +424,14 @@ func (w *Worker) replicatePeer(ctx context.Context, peer Peer) error {
 	if err != nil {
 		return err
 	}
+	w.noteLag(ctx, peer)
+	defer w.noteLag(ctx, peer)
+	if err := w.nameProtectedTenants(ctx, peer, checkpoint); err != nil {
+		if ctx.Err() == nil {
+			w.noteStall(peer, checkpoint, err)
+		}
+		return err
+	}
 	held, err := w.resumeHeldTenants(ctx, peer, checkpoint)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -437,10 +547,10 @@ func (w *Worker) importAndProject(ctx context.Context, peer Peer, source events.
 	if err != nil {
 		return fmt.Errorf("federation: import peer %q seq %d: %w", peer.ID, source.Sequence, err)
 	}
-	if err := w.projector.Apply(ctx, local); err != nil {
+	if err := w.projector.ApplyImported(ctx, local); err != nil {
 		return fmt.Errorf("federation: project peer %q seq %d: %w", peer.ID, source.Sequence, err)
 	}
-	return nil
+	return w.checkpoints.AdvanceOutboxReconciliationCheckpoint(ctx, local.Sequence)
 }
 
 // resumeHeldTenants returns the tenants the coming pass must pass over. A held

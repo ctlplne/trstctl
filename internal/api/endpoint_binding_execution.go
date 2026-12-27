@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/ca/sectigo"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
@@ -116,6 +117,32 @@ func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID stri
 		return err
 	}
 	return validateUnattendedRenewalLifetime(record.Name, request.TTL, issuer.Source)
+}
+
+// endpointIssuanceRefusal asks, before anything is created, what the issuance
+// of this binding would refuse: the caller's authority to issue, and a subject
+// key that the control plane may not make for this organization. A refusal
+// after the identity and destination were written would leave both behind.
+func (a *API) endpointIssuanceRefusal(ctx context.Context, tenantID string, target endpointBindingTargetSummary, existing *identityResponse) error {
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if refusal := separationRefusal(p, orchestrator.StateIssued, authz.Scope{TenantID: tenantID}); refusal != nil {
+		return errStatus(refusal.status, refusal.detail)
+	}
+	if custody.TargetGeneratesKeyOnHost(target.Connector, target.Config) ||
+		existing != nil && existing.Status != string(orchestrator.StateRequested) {
+		return nil
+	}
+	probe := store.Identity{Status: string(orchestrator.StateRequested)}
+	if existing != nil {
+		probe.ID, probe.Attributes = existing.ID, existing.Attributes
+	}
+	if err := a.orch.ControlPlaneKeygenRefusal(ctx, tenantID, probe, ""); err != nil {
+		if errors.Is(err, orchestrator.ErrControlPlaneKeygenOff) {
+			return errWithStatus(http.StatusConflict, err)
+		}
+		return err
+	}
+	return nil
 }
 
 func requireEndpointIssuancePermission(ctx context.Context, tenantID string) error {
@@ -283,6 +310,9 @@ func (a *API) validateEndpointEnrollmentSnapshot(ctx context.Context, tenantID s
 	if !reflect.DeepEqual(profile.IssuanceBinding(), snapshot.Preview.Issuance) ||
 		(a.gate.RequireApproval || profile.RequiresApproval) != snapshot.Preview.ApprovalRequired {
 		return errStatus(http.StatusConflict, "endpoint certificate profile or approval policy changed after review; build a fresh preview with a new request key")
+	}
+	if err := a.endpointIssuanceRefusal(ctx, tenantID, snapshot.Preview.Target, snapshot.Preview.ExistingIdentity); err != nil {
+		return err
 	}
 	if req.TargetID != "" {
 		target, err := a.endpointBindingPreviewTarget(ctx, tenantID, req)

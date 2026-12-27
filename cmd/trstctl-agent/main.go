@@ -64,6 +64,15 @@ const exitSettings = 78
 func main() {
 	// The runtime distrust list guards the process default transport too (eMudhra, Part 2).
 	netsec.HardenProcessDefaults()
+	// The connector module author's commands need no enrollment and no flags of
+	// the running agent.
+	if len(os.Args) > 1 && os.Args[1] == "module" {
+		if err := moduleCommand(os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	showVersion := flag.Bool("version", false, "print version information and exit")
 	taskExecutionAction := flag.String("task-execution", "", "one-shot with the agent stopped: inspect retained native task fences, or reconcile one exact terminal instance without starting, stopping or updating a task; uses the existing registration and private report state")
 	taskExecutionJob := flag.Int64("task-job", 0, "exact retained job ID for --task-execution=reconcile")

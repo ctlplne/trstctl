@@ -1875,11 +1875,19 @@ whose relay agent or required role is not set) stays queued under
 | `issuance_failed` | The worker exhausted its attempts. Check `issuance_failure_code`, the original request and the issuer before retrying. |
 | `issuance_unconfirmed` | The retained evidence cannot establish the outcome. Check the original job and issuer before starting another request. |
 | `issued` | The identity has an issued certificate. Check its validity and deployment separately. |
+| `delivering` | A delivery waits for the receipt of its destination. The console shows *Delivering*. |
 | `delivery_failed` | The last attempt to deliver the active certificate failed. The delivery receipt says why; an attempt that can retry does, and the state clears when one succeeds. |
-| `delivered` | A destination accepted the active certificate. Confirm what the listener serves. |
+| `delivered` | The receipt says a destination took the active certificate. The console shows *Installed*. Confirm what the listener serves. |
 | `verify_failed` | The destination failed verification. Open connector health and check the endpoint and the delivery receipt before renewing. |
-| `served` | A readback or endpoint check observed the active certificate. The console shows *Seen in use*. |
+| `served` | A readback or endpoint check observed the active certificate. The console shows *Confirmed*. |
 | `revoked` or `retired` | The identity reached a terminal state. Review the revocation and target receipts. |
+
+The lifecycle status follows the receipt. An identity becomes `deployed` only
+when its destination took the certificate; until then it stays `issued`, and a
+renewal stays `renewing`. A renewal whose delivery failed reads
+`renewal_failed` until an attempt succeeds. A first delivery that failed is
+counted on Home and on the identities page, and its owner is alerted. You cannot
+mark a certificate that has a destination as deployed by hand.
 
 The application, identity details, list, search and tenant counts use the same
 first-issuance checks. An accepted `identity.issued` event starts work. A signing

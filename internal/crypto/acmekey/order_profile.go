@@ -18,6 +18,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,21 @@ func (d *Driver) Profile() string {
 		return ""
 	}
 	return d.profile
+}
+
+// OfferedProfiles lists the profile names the authority's directory advertises,
+// each with its description, sorted by name.
+func (d *Driver) OfferedProfiles(ctx context.Context) ([]string, error) {
+	metadata, err := d.directoryProfileMetadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(metadata.Meta.Profiles))
+	for name := range metadata.Meta.Profiles {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // ErrProfileNotOffered means the directory authorizes neither public nor

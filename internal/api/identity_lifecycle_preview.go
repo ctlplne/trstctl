@@ -413,9 +413,14 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
 		}
+		if refusal == "" {
+			refusal = deliveryReceiptRefusal(identity, to)
+		}
 		if refusal != "" {
 			plan.refuse(refusal)
 		}
+	} else if refusal := deliveryReceiptRefusal(identity, to); refusal != "" {
+		plan.refuse(refusal)
 	}
 	if to == orchestrator.StateRevoked && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
 		gate, err := a.revocationGate(ctx, tenantID, identity)
@@ -523,6 +528,33 @@ func needsDeploymentCertificate(identity store.Identity, to orchestrator.State) 
 		(identity.Kind == store.KindX509Certificate || identity.Kind == "x509")
 }
 
+// deliveryReceiptRefusal refuses to mark a certificate deployed by hand when it
+// has a destination: the receipt of its delivery records that, so an operator
+// cannot make a delivery that failed or is still waiting read as installed.
+func deliveryReceiptRefusal(identity store.Identity, to orchestrator.State) string {
+	from := orchestrator.State(identity.Status)
+	if to != orchestrator.StateDeployed || identityDeploymentTargetID(identity) == "" && !hasConnectorRoute(identity) ||
+		from != orchestrator.StateIssued && from != orchestrator.StateRenewing && from != orchestrator.StateRenewalFailed {
+		return ""
+	}
+	return "This certificate has a destination, and only the receipt of a delivery there marks it deployed. Read the newest delivery receipt for the reason, then use Retry delivery or renew the certificate. Nothing was changed."
+}
+
+// hasConnectorRoute reports whether the identity names a connector its
+// certificate is delivered by, with or without a saved destination.
+func hasConnectorRoute(identity store.Identity) bool {
+	var attributes map[string]any
+	if json.Unmarshal(identity.Attributes, &attributes) != nil {
+		return false
+	}
+	for _, key := range []string{"connector", "deployment_connector", "connector_name"} {
+		if name, ok := attributes[key].(string); ok && strings.TrimSpace(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // renewsUnconfirmed reports whether this asks to renew a certificate that is installed
 // and that no check has confirmed, which is allowed at any time although the identity
 // still reads issued.
@@ -531,7 +563,11 @@ func (a *API) renewsUnconfirmed(ctx context.Context, tenantID string, identity s
 		return false, nil
 	}
 	sites, err := a.store.ListUnconfirmedInstallations(ctx, tenantID, []string{identity.ID}, 1)
-	return len(sites) == 1, err
+	if err != nil || len(sites) == 1 {
+		return len(sites) == 1, err
+	}
+	// A certificate whose delivery failed reaches its destination by a renewal.
+	return a.store.DeliveryFailedSite(ctx, tenantID, identity.ID)
 }
 
 // The issued transition records acceptance of a command. Signing can still

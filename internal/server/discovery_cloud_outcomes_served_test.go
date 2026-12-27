@@ -17,8 +17,9 @@ import (
 // both the run's error text and its per-provider outcomes name the provider
 // that failed and why. Secret values never appear.
 func TestServedPartialCloudSecretRunNamesTheFailedProvider(t *testing.T) {
+	// The provider's name for the refusal and its sentence are shown; nothing else of its answer is.
 	const providerMessage = "fixture-provider-handshake-detail"
-	const providerStatus = "HTTP 403 Forbidden"
+	const providerStatus = "HTTP 403 PERMISSION_DENIED: the caller lacks secretmanager.secrets.list"
 	var awsSeen []string
 	awsDiscovery := servedAWSSecretsManagerDouble(map[string]string{
 		"demo/edge-gateway/tls": servedCloudCertPEM(t, "edge-gateway.demo.trstctl.local", "edge-gateway.demo.trstctl.local"),
@@ -29,7 +30,7 @@ func TestServedPartialCloudSecretRunNamesTheFailedProvider(t *testing.T) {
 	// The GCP endpoint answers every request with a permission failure, which the
 	// collector does not retry.
 	gcpDiscovery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, `{"error":{"status":"PERMISSION_DENIED","message":"`+providerMessage+`"}}`, http.StatusForbidden)
+		http.Error(w, `{"error":{"status":"PERMISSION_DENIED","message":"the caller lacks secretmanager.secrets.list","details":["`+providerMessage+`"]},"trace":"`+providerMessage+`"}`, http.StatusForbidden)
 	}))
 	t.Cleanup(gcpDiscovery.Close)
 
@@ -128,7 +129,7 @@ func TestServedPartialCloudSecretRunNamesTheFailedProvider(t *testing.T) {
 		t.Fatalf("run detail leaked secret material: %s", body)
 	}
 	if strings.Contains(string(body), providerMessage) {
-		t.Error("run detail carried an untrusted provider response body")
+		t.Error("run detail carried more of the provider's answer than its reason")
 	}
 
 	findings := discoveryFindingsForRun(t, h, tok, queued.ID)

@@ -96,6 +96,7 @@ func (a *Adapter) Reason(ctx context.Context, prompt string) (string, error) {
 		return "", ErrNoModel
 	}
 	redacted := a.redact(prompt)
+	redacted = serialNumber.ReplaceAllString(redacted, "serial=[REDACTED-SERIAL]")
 	if ResidualSecret(redacted) {
 		return "", ErrResidualSecret
 	}
@@ -112,7 +113,7 @@ func (a *Adapter) Reason(ctx context.Context, prompt string) (string, error) {
 // for callers that build prompts elsewhere. PII is redacted unless the policy
 // consents (AllowPII); block mode is enforced only on the Reason egress path.
 func (a *Adapter) Redact(prompt string) string {
-	out := a.redact(prompt)
+	out := serialNumber.ReplaceAllString(a.redact(prompt), "serial=[REDACTED-SERIAL]")
 	if a.pii.piiActive() {
 		out = RedactPII(out)
 	}
@@ -231,6 +232,28 @@ func DefaultRedactor(prompt string) string {
 	out = longHex.ReplaceAllString(out, "[REDACTED]")
 	return out
 }
+
+// LocalRedactor is the boundary for an answer that stays in the installation:
+// it strips every structured secret but keeps the operator's own serial numbers,
+// fingerprints and identifiers, which the high-entropy sweeps of
+// DefaultRedactor would remove.
+func LocalRedactor(text string) string {
+	out := pemBlock.ReplaceAllString(text, "[REDACTED-PEM]")
+	out = jwt.ReplaceAllString(out, "[REDACTED-JWT]")
+	out = trstToken.ReplaceAllString(out, "[REDACTED-TOKEN]")
+	out = vendorOpaqueToken.ReplaceAllString(out, "[REDACTED-TOKEN]")
+	out = bearer.ReplaceAllString(out, "[REDACTED-BEARER]")
+	out = awsSecret.ReplaceAllString(out, "[REDACTED-SECRET]")
+	out = awsKeyID.ReplaceAllString(out, "[REDACTED-AWS-KEY]")
+	out = connString.ReplaceAllString(out, "[REDACTED-URI]")
+	out = basicAuth.ReplaceAllString(out, "[REDACTED-SECRET]")
+	out = flagSecret.ReplaceAllString(out, " [REDACTED-SECRET]")
+	return secretKV.ReplaceAllString(out, "[REDACTED-SECRET]")
+}
+
+// serialNumber is a certificate serial written beside its name. It identifies a
+// certificate of the operator's estate, so it stays in the installation.
+var serialNumber = regexp.MustCompile(`(?i)\bserial([ _-]?number)?["']?[ \t]*[=:#]?[ \t]*["']?[0-9a-f]{2}(:?[0-9a-f]{2}){3,}`)
 
 // privatePEM is a PEM block holding a private key, of any algorithm.
 var privatePEM = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)

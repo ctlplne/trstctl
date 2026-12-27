@@ -2022,6 +2022,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/acme/ari/certificates/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the certificate's CA for its renewal window now */
+        post: operations["refreshACMEARI"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/acme/ari/posture": {
         parameters: {
             query?: never;
@@ -14196,6 +14213,8 @@ export interface components {
             upstream_authority_id?: string;
             /** @enum {string} */
             upstream_error_class?: "not_advertised" | "upstream_timeout" | "upstream_unavailable";
+            /** @description The CA's own page about this window. */
+            upstream_explanation_url?: string;
             /** Format: date-time */
             upstream_fetched_at?: string;
             /** Format: date-time */
@@ -14226,6 +14245,10 @@ export interface components {
             scheduler_consumed: number;
             scheduler_failed: number;
             scheduler_pending: number;
+        };
+        ACMEARIRefresh: {
+            /** Format: uuid */
+            certificate_id: string;
         };
         ACMEARIWindow: {
             /** Format: date-time */
@@ -19190,6 +19213,8 @@ export interface components {
             /** @description True when trstctl issued the certificate, over a protocol or by request, and not only found it */
             issued_by_trstctl?: boolean;
             issuer?: string;
+            /** @description The configured external CA that issued this certificate, when one did. */
+            issuing_external_ca_id?: string;
             key_algorithm?: string;
             /** @description Public key size in bits; omitted when unknown. */
             key_bits?: number;
@@ -23967,6 +23992,8 @@ export interface components {
                 identity_id: string;
                 name: string;
             }[];
+            /** @description Sites whose first delivery to their destination failed, so nothing is installed. */
+            deliveries_failed?: number;
             ended_served?: components["schemas"]["HomeCount"];
             /** @description Sites whose certificate an agent could not install, the longest waiting first. */
             installations_refused?: {
@@ -24159,7 +24186,7 @@ export interface components {
              * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.
              * @enum {string}
              */
-            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
+            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
             /** @description Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery. */
             issuance_failure_code?: string;
             /** @description The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes. */
@@ -24358,7 +24385,7 @@ export interface components {
             };
             identity: components["schemas"]["Identity"];
             /** @enum {string} */
-            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
+            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
             issuer: {
                 certificate_issuer?: string;
                 id?: string;
@@ -25789,6 +25816,8 @@ export interface components {
             status: "running" | "deferred" | "disabled";
         };
         LifecycleAutomationSummary: {
+            /** @description Sites whose first delivery to their destination failed, so nothing is installed. */
+            deliveries_failed: number;
             due_now: number;
             /** @description Sites whose installed certificate no check has found, other than failed renewals. */
             installations_unconfirmed: number;
@@ -42394,6 +42423,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ACMEOrderList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refreshACMEARI: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ACMEARIRefresh"];
                 };
             };
             /** @description client error */

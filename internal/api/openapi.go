@@ -2506,10 +2506,11 @@ func componentSchemas() map[string]*Schema {
 		"revocation_reason": str(),
 		// B5: per-certificate key custody. Empty means UNRECORDED, which is a
 		// distinct answer from any observation.
-		"key_origin":       {Type: "string", Enum: []string{"", "requester", "host_agent", "device", "appliance", "control_plane", "signer"}},
-		"key_storage":      {Type: "string", Enum: []string{"", "locked_memory", "sealed_store", "file", "os_store", "pkcs11", "device_bound", "service", "kubernetes_secret", "appliance"}},
-		"key_exportable":   {Type: "string", Enum: []string{"", "exportable", "non_exportable"}},
-		"key_generated_by": str(),
+		"key_origin":             {Type: "string", Enum: []string{"", "requester", "host_agent", "device", "appliance", "control_plane", "signer"}},
+		"key_storage":            {Type: "string", Enum: []string{"", "locked_memory", "sealed_store", "file", "os_store", "pkcs11", "device_bound", "service", "kubernetes_secret", "appliance"}},
+		"key_exportable":         {Type: "string", Enum: []string{"", "exportable", "non_exportable"}},
+		"key_generated_by":       str(),
+		"issuing_external_ca_id": {Type: "string", Description: "The configured external CA that issued this certificate, when one did."},
 		"key_origin_derivation": {Type: "string", Enum: []string{"protocol_enrollment", "pqc_migration_reissue", "identity_issuance", "identity_renewal", "kubernetes_auto_issuance", "ephemeral_credential", "attested_svid", "agent_broker", "external_ca_order"},
 			Description: "Set only when key_origin was derived from this certificate's retained issuance event because it was issued before its path recorded custody: the rule that proves it. Absent when the origin was recorded at issuance or is unrecorded."},
 		"key_origin_proof_event_id": {Type: "string", Description: "The retained issuance event that proves a derived key_origin."},
@@ -4164,9 +4165,10 @@ func componentSchemas() map[string]*Schema {
 			ACMEARIUpstreamNotRequested, ACMEARIUpstreamQueued, ACMEARIUpstreamReady,
 			ACMEARIUpstreamError, ACMEARIUpstreamUnavailable,
 		}},
-		"upstream_error_class":  {Type: "string", Enum: []string{"not_advertised", "upstream_timeout", "upstream_unavailable"}},
-		"upstream_fetched_at":   timestamp(),
-		"upstream_next_poll_at": timestamp(),
+		"upstream_error_class":     {Type: "string", Enum: []string{"not_advertised", "upstream_timeout", "upstream_unavailable"}},
+		"upstream_fetched_at":      timestamp(),
+		"upstream_next_poll_at":    timestamp(),
+		"upstream_explanation_url": {Type: "string", Description: "The CA's own page about this window."},
 		"scheduler_status": {Type: "string", Enum: []string{
 			ACMEARIRunPending,
 			ACMEARIRunRunning,
@@ -4624,6 +4626,7 @@ func componentSchemas() map[string]*Schema {
 			"identity_id": uuid(), "name": str(), "destination": str(), "renewal": {Type: "boolean"}, "detail": str(), "at": timestamp(),
 		}, "identity_id", "name", "destination", "renewal", "detail", "at")},
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
+		"deliveries_failed":         {Type: "integer", Description: "Sites whose first delivery to their destination failed, so nothing is installed."},
 		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
 		"renewals_waiting":          {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
 		"agents_to_replace": {Type: "array", Description: "Sites whose renewal keeps failing until the old agent on their host is replaced, the certificate that ends first before the others.", Items: object(map[string]*Schema{
@@ -5034,8 +5037,9 @@ func componentSchemas() map[string]*Schema {
 	lifecycleAutomationSummary := object(map[string]*Schema{
 		"monitored": {Type: "integer"}, "due_now": {Type: "integer"}, "renewal_failed": {Type: "integer"},
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found, other than failed renewals."},
+		"deliveries_failed":         {Type: "integer", Description: "Sites whose first delivery to their destination failed, so nothing is installed."},
 		"outbox_pending":            {Type: "integer"}, "outbox_processing": {Type: "integer"}, "outbox_failed": {Type: "integer"},
-	}, "monitored", "due_now", "renewal_failed", "installations_unconfirmed", "outbox_pending", "outbox_processing", "outbox_failed")
+	}, "monitored", "due_now", "renewal_failed", "installations_unconfirmed", "deliveries_failed", "outbox_pending", "outbox_processing", "outbox_failed")
 	lifecycleAutomationItem := object(map[string]*Schema{
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"owner_id": uuid(), "owner_name": str(), "certificate_id": uuid(), "not_after": timestamp(),
@@ -10203,6 +10207,7 @@ func componentSchemas() map[string]*Schema {
 		"ACMEARIPostureSummary":                acmeARIPostureSummary,
 		"ACMEARICertificatePosture":            acmeARICertificatePosture,
 		"ACMEARIPosture":                       acmeARIPosture,
+		"ACMEARIRefresh":                       object(map[string]*Schema{"certificate_id": uuid()}, "certificate_id"),
 		"MDMSCEPPolicyRequest":                 mdmSCEPPolicyReq,
 		"MDMSCEPPolicy":                        mdmSCEPPolicy,
 		"MDMSCEPPolicyList":                    mdmSCEPPolicyList,

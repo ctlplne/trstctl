@@ -113,7 +113,11 @@ func (d *issuanceDispatcher) settleFromTarget(ctx context.Context, m orchestrato
 	if installed.Bound && strings.EqualFold(installed.Fingerprint, p.Fingerprint) {
 		receipt.Detail = "the target already has this certificate, read back from it"
 		receipt.RollbackRef = "restore previous certificate for " + p.Target
-		return true, d.recordConnectorDelivery(ctx, m.TenantID, receipt, "delivered", "native_delivered")
+		if err := d.recordConnectorDelivery(ctx, m.TenantID, receipt, "delivered", "native_delivered"); err != nil {
+			return true, err
+		}
+		return true, followDelivery(ctx, d.orch, d.store, d.outbox, m.TenantID,
+			deliveryOutcome{identityID: *receipt.IdentityID, fingerprint: receipt.Fingerprint, delivered: true})
 	}
 	if safety == connector.ReplaySafetyAtMostOnce {
 		if err := d.idem.ReleaseSettledEffect(ctx, m.TenantID, "deploy:"+m.IdempotencyKey); err != nil {
@@ -165,6 +169,9 @@ func (d *issuanceDispatcher) noticeWaitingDelivery(ctx context.Context, tenantID
 	ident, err := d.store.GetIdentity(ctx, tenantID, identityID)
 	if err != nil {
 		return err
+	}
+	if orchestrator.State(ident.Status) == orchestrator.StateRenewalFailed {
+		return nil // the notice of the failed renewal says it
 	}
 	target, err := d.store.GetDeploymentTarget(ctx, tenantID, p.TargetID)
 	if err != nil {

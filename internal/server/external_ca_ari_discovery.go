@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -194,4 +196,52 @@ func (s *Server) requestExternalARI(ctx context.Context, tenantID string, candid
 		return errors.New("server: retained external ACME ARI request differs from exact certificate")
 	}
 	return s.proj.Apply(ctx, canonical)
+}
+
+// RefreshExternalARI queues a read of one certificate's renewal window from the
+// CA that issued it now, in place of the poll that was waiting.
+func (s *Server) RefreshExternalARI(ctx context.Context, tenantID, certificateID, requestKey string) error {
+	cert, err := s.store.GetCertificate(ctx, tenantID, certificateID)
+	if err != nil {
+		return err
+	}
+	authorityID, provenance := cert.IssuingExternalCAID, projections.ACMEUpstreamARIProvenanceAuthenticatedIssuer
+	observed, err := s.store.GetACMEUpstreamARI(ctx, tenantID, certificateID)
+	switch {
+	case err == nil:
+		authorityID = observed.AuthorityID
+		provenance, _ = projections.NormalizeACMEUpstreamARIProvenance(observed.Provenance)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+	entry, found := externalCAEntry{}, false
+	if s.externalCAs != nil {
+		entry, found = s.externalCAs.byID[authorityID]
+	}
+	if !found || entry.ariFetch == nil || !entry.boundTo(tenantID) || cert.Status != "active" || cert.NotAfter == nil {
+		return api.ErrACMEARIUnavailable
+	}
+	ariID, err := certinfo.ARICertID(cert.CertificateDER)
+	if err != nil {
+		return api.ErrACMEARIUnavailable
+	}
+	payload := projections.ACMEUpstreamARIRequested{CertificateID: cert.ID, AuthorityID: authorityID, ARICertificateID: ariID, Fingerprint: cert.Fingerprint}
+	if provenance == projections.ACMEUpstreamARIProvenanceIssuerKeyID {
+		payload.Provenance = provenance
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	eventID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("external-ari-asked\x00"+tenantID+"\x00"+certificateID+"\x00"+requestKey)).String()
+	event, found, err := s.log.EventByID(ctx, eventID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		if event, err = s.log.Append(ctx, events.Event{ID: eventID, Type: projections.EventACMEUpstreamARIRequested, TenantID: tenantID, Data: data}); err != nil {
+			return err
+		}
+	}
+	return s.proj.Apply(ctx, event)
 }

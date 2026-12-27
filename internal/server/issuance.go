@@ -1015,7 +1015,35 @@ func (d *issuanceDispatcher) completeRecoveredRenewal(ctx context.Context, tenan
 	if reason == "" {
 		reason = "renewal completed"
 	}
-	return d.orch.Transition(ctx, tenantID, identityID, orchestrator.StateDeployed, reason)
+	ident, err := d.store.GetIdentity(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	connName, _ := deploymentRoutingAttrs(ident.Attributes)
+	if connName == "" {
+		return d.orch.Transition(ctx, tenantID, identityID, orchestrator.StateDeployed, reason)
+	}
+	// The successor's key is gone. A queued delivery still carries it and its
+	// receipt ends the renewal; without one, only a new renewal can deliver.
+	cert, found, err := d.store.LatestActiveIdentityCertificate(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	queued := false
+	if found {
+		if err := d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			var err error
+			queued, err = d.store.OutboxKeyQueuedTx(ctx, tx, tenantID, "credential-deploy:"+identityID+":"+cert.Fingerprint)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	if queued {
+		return nil
+	}
+	return d.orch.Transition(ctx, tenantID, identityID, orchestrator.StateRenewalFailed,
+		"the renewed certificate was signed but its delivery was not queued; renew again")
 }
 
 // mintServedLeaf builds a fresh subject key through the crypto boundary, signs the
@@ -1600,20 +1628,14 @@ func (d *issuanceDispatcher) deployCredential(ctx context.Context, tenantID stri
 	}
 	defer secret.Wipe(payload)
 	switch state {
-	case orchestrator.StateIssued, orchestrator.StateRenewing:
-		if state == orchestrator.StateIssued {
-			// A credential-rotate replacement is delivered now but marked
-			// deployed only by its run, after a signed verification.
-			awaiting, err := rotationAwaitingVerification(ctx, d.store, tenantID, ident.Attributes)
-			if err != nil {
-				return err
-			}
-			if awaiting {
-				return d.enqueueCredentialDeploy(ctx, tenantID, ident.ID, fingerprint, payload)
-			}
+	case orchestrator.StateIssued:
+		// The receipt marks it deployed (followDelivery). Refuse an unattested
+		// owner before the delivery, not after the target has the certificate.
+		if err := d.orch.RequireDeploymentReadiness(ctx, tenantID, ident.ID); err != nil {
+			return err
 		}
-		return d.orch.TransitionWithSideEffectPayloadTransform(ctx, tenantID, ident.ID, orchestrator.StateDeployed, reason, payload, d.sealConnectorDeploySideEffect)
-	case orchestrator.StateDeployed:
+		return d.enqueueCredentialDeploy(ctx, tenantID, ident.ID, fingerprint, payload)
+	case orchestrator.StateRenewing, orchestrator.StateDeployed:
 		return d.enqueueCredentialDeploy(ctx, tenantID, ident.ID, fingerprint, payload)
 	default:
 		return nil
@@ -1642,6 +1664,16 @@ func (d *issuanceDispatcher) enqueueCredentialDeployKeyed(ctx context.Context, t
 		if err != nil {
 			return err
 		}
+	}
+	// A retried issuance finds its delivery queued. Sealing again would make a
+	// different payload under the same key.
+	queued := false
+	if err := d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		queued, err = d.store.OutboxKeyQueuedTx(ctx, tx, tenantID, idemKey)
+		return err
+	}); err != nil || queued {
+		return err
 	}
 	sealedPayload, err := d.sealConnectorDeployBytes(ctx, tenantID, "connector.deploy", idemKey, payload)
 	if err != nil {
@@ -1752,7 +1784,7 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 			}
 			return []byte("deployed:" + p.Connector), nil
 		}
-		err := d.runConnectorEffect(ctx, m, receipt, safety, effect)
+		err := d.deliverEffect(ctx, m, receipt, safety, effect)
 		if err != nil && tracked && reason != "" && reason != "native_delivery_failed" {
 			return d.holdDelivery(ctx, m, p, receipt, why, err)
 		}
@@ -1807,7 +1839,21 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 		}
 		return []byte("deployed:" + p.Connector), nil
 	}
-	return d.runConnectorEffect(ctx, m, receipt, connector.ReplaySafetyAtMostOnce, effect)
+	return d.deliverEffect(ctx, m, receipt, connector.ReplaySafetyAtMostOnce, effect)
+}
+
+// deliverEffect runs one delivery and moves the identity once its receipt says the
+// target took the certificate. A redelivery of a finished effect moves it too,
+// so an interruption between the receipt and the lifecycle converges.
+func (d *issuanceDispatcher) deliverEffect(ctx context.Context, m orchestrator.Message, receipt connectorDeliveryEvidence, safety connector.ReplaySafety, effect func(context.Context) ([]byte, error)) error {
+	if err := d.runConnectorEffect(ctx, m, receipt, safety, effect); err != nil {
+		return err
+	}
+	if receipt.IdentityID == nil || receipt.Destination != "connector.deploy" {
+		return nil
+	}
+	return followDelivery(ctx, d.orch, d.store, d.outbox, m.TenantID,
+		deliveryOutcome{identityID: *receipt.IdentityID, fingerprint: receipt.Fingerprint, delivered: true})
 }
 
 // deferDeployToEnrolledRelay is the E1 stage of handleDeploy: a family through
@@ -1965,6 +2011,15 @@ func (d *issuanceDispatcher) failConnectorDelivery(ctx context.Context, tenantID
 	recordErr := d.recordConnectorDelivery(ctx, tenantID, receipt, "failed", reason)
 	if recordErr != nil {
 		return errors.Join(cause, fmt.Errorf("server: record connector delivery failure: %w", recordErr))
+	}
+	if receipt.IdentityID != nil && (receipt.Destination == "" || receipt.Destination == "connector.deploy") {
+		// A delivery to a saved target that is tried again by itself has a notice of its own.
+		if err := followDelivery(ctx, d.orch, d.store, d.outbox, tenantID,
+			deliveryOutcome{identityID: *receipt.IdentityID, fingerprint: receipt.Fingerprint, detail: detail,
+				told: receipt.BoundTargetID != "" && store.WaitingDeliveryReason(reason)}); err != nil {
+			// The cause keeps its delivery class; the next attempt moves the lifecycle.
+			return errors.Join(cause, err)
+		}
 	}
 	return cause
 }

@@ -148,7 +148,9 @@ export function LifecycleAutomationPanel({
             <Metric label={t("identities.automation.dueNow")} value={plan.summary.due_now} to="#lifecycle-pending" />
             <Metric
               label={t("identities.automation.failed")}
-              value={plan.summary.renewal_failed + (plan.summary.installations_unconfirmed ?? 0) + plan.summary.outbox_failed}
+              value={
+                plan.summary.renewal_failed + (plan.summary.installations_unconfirmed ?? 0) + (plan.summary.deliveries_failed ?? 0) + plan.summary.outbox_failed
+              }
               to="#lifecycle-pending"
             />
           </div>
@@ -168,6 +170,13 @@ export function LifecycleAutomationPanel({
               {t("identities.application.state.failed")}{" "}
               <Link className="font-medium underline" to={failedIssuance ? "?identity=" + encodeURIComponent(failedIssuance.id) : "/operations"}>
                 {failedIssuance ? t("source.view.details.d1bf045bb5") : t("identities.automation.openRuns")}
+              </Link>
+            </p>
+          )}
+          {(plan.summary.deliveries_failed ?? 0) > 0 && (
+            <p role="status" className="text-sm text-risk-critical">
+              <Link className="font-medium underline" to="?attention=undelivered">
+                {t("home.attention.undelivered", { count: plan.summary.deliveries_failed ?? 0 })}
               </Link>
             </p>
           )}

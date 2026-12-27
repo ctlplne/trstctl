@@ -50,6 +50,7 @@ func TestLifecycleSchedulerDoesNotOverlapHostRenewalRetry(t *testing.T) {
 	}
 	dispatchOutbox(t, h, 1)
 	cert := dispatcherCertificates(t, h)[0]
+	reportFirstDelivery(t, h, ident.ID)
 	if current, err := h.store.GetIdentity(ctx, h.tenant, ident.ID); err != nil || current.Status != string(orchestrator.StateDeployed) {
 		t.Fatalf("initial issuance did not reach deployed: status=%s err=%v", current.Status, err)
 	}

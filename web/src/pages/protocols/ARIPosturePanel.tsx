@@ -5,6 +5,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, ApiError, type ACMEARIPosture } from "@/lib/api";
+import { AskCANow } from "@/pages/certificates/AskCANow";
 
 type ARIPostureItem = ACMEARIPosture["items"][number];
 type ARIPostureRead = { kind: "ready"; posture: ACMEARIPosture } | { kind: "permission-denied" } | { kind: "unavailable" };
@@ -121,6 +122,12 @@ export function ARIPosturePanel() {
           {item.upstream_next_poll_at ? (
             <span className="text-xs text-muted-foreground">{t("protocols.ari.nextPollAt", { at: formatDateTime(item.upstream_next_poll_at) })}</span>
           ) : null}
+          {item.upstream_explanation_url ? (
+            <a className="text-xs underline" href={item.upstream_explanation_url} target="_blank" rel="noreferrer noopener">
+              {t("protocols.ari.explanation")}
+            </a>
+          ) : null}
+          {item.upstream_status && item.certificate_status === "active" ? <AskCANow certificateID={item.certificate_id} /> : null}
           {item.upstream_provenance === "issuer_key_id" && item.upstream_authority_id ? (
             <span className="text-xs text-muted-foreground">{t("protocols.ari.upstreamByIssuerKeyID", { authority: item.upstream_authority_id })}</span>
           ) : null}

@@ -27,6 +27,8 @@ type HomeAttention struct {
 	RenewalsHeld   int
 	// Unconfirmed counts sites whose installed certificate no check has found yet.
 	Unconfirmed int
+	// Undelivered counts sites whose first delivery to their destination failed.
+	Undelivered int
 	// RevokedServed counts sites that still serve a revoked certificate that needs replacing.
 	RevokedServed int
 	// OwnersLapsed counts owner records whose confirmation ended, and LapsedSites the sites in
@@ -56,7 +58,15 @@ const (
 	HomeLapsed  = "lapsed"
 
 	HomeUnconfirmed = "unconfirmed"
+	HomeUndelivered = "undelivered"
 )
+
+// undeliveredSQL holds for a site i that was never deployed and whose newest
+// delivery to its destination failed. A failed renewal reads renewal_failed.
+const undeliveredSQL = `(i.status = 'issued' AND coalesce((SELECT r.status = 'failed' FROM connector_delivery_receipts r
+	 WHERE r.tenant_id = i.tenant_id AND r.identity_id = i.id AND r.destination IN ('connector.deploy', 'endpoint.renew')
+	   AND (r.bound_target_id IS NULL OR r.bound_target_id::text = i.attributes->>'deployment_target_id')
+	 ORDER BY coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC LIMIT 1), false))`
 
 const homeSiteSQL = servedEndpointSQL + ` AND ` + notHandedOverSQL
 
@@ -67,6 +77,7 @@ var homeAttentionClauses = map[string]string{
 	HomeFailed:      homeSiteSQL + ` AND i.status = 'renewal_failed'`,
 	HomeHeld:        homeSiteSQL + ` AND i.status <> 'renewal_failed' AND coalesce(i.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb`,
 	HomeUnconfirmed: homeSiteSQL + ` AND ` + unconfirmedFingerprintSQL + ` IS NOT NULL`,
+	HomeUndelivered: homeSiteSQL + ` AND ` + undeliveredSQL,
 	HomeRevoked:     homeSiteSQL + ` AND EXISTS (SELECT 1 FROM certificates c WHERE c.tenant_id = i.tenant_id AND ` + revokedButServedSQL + `)`,
 	HomeLapsed: `i.status IN ('deployed', 'renewing', 'renewal_failed') AND EXISTS (SELECT 1 FROM owners o
 		 WHERE o.tenant_id = i.tenant_id AND o.id = i.owner_id AND o.ownership_verified_at IS NOT NULL
@@ -119,17 +130,18 @@ func (s *Store) ListIdentitiesPageForAttention(ctx context.Context, tenantID, ki
 // which TestHomeAttentionCountsWhatItsListShows holds together.
 var homeAttentionSQL = `WITH site AS MATERIALIZED (
 	  SELECT i.status, i.attributes, ` + lastServedFingerprintSQL + ` AS fingerprint,
-	         ` + unconfirmedFingerprintSQL + ` IS NOT NULL AS unconfirmed
+	         ` + unconfirmedFingerprintSQL + ` IS NOT NULL AS unconfirmed, ` + undeliveredSQL + ` AS undelivered
 	    FROM identities i WHERE i.tenant_id = $1 AND ` + homeSiteSQL + `),
 	seen AS (
 	  SELECT site.status, coalesce(site.attributes->'renewal_paused', '{}'::jsonb) <> '{}'::jsonb AS held, c.not_after,
-	         site.unconfirmed, c.status <> 'revoked' AND c.not_after < $2 AND ` + lastingSQL("c") + ` AS ended, ` + replacedWhenRevokedSQL + ` AS revoked
+	         site.unconfirmed, site.undelivered, c.status <> 'revoked' AND c.not_after < $2 AND ` + lastingSQL("c") + ` AS ended, ` + replacedWhenRevokedSQL + ` AS revoked
 	    FROM site LEFT JOIN certificates c ON c.tenant_id = $1 AND c.fingerprint = site.fingerprint)
 	SELECT count(*) FILTER (WHERE ended), min(not_after) FILTER (WHERE ended),
 	       count(*) FILTER (WHERE status = 'renewal_failed'),
 	       count(*) FILTER (WHERE status <> 'renewal_failed' AND held),
 	       count(*) FILTER (WHERE revoked),
-	       count(*) FILTER (WHERE unconfirmed)
+	       count(*) FILTER (WHERE unconfirmed),
+	       count(*) FILTER (WHERE undelivered)
 	  FROM seen`
 
 // HomeAttention reads the counts in one tenant transaction. cadence is how long a confirmation
@@ -139,7 +151,7 @@ func (s *Store) HomeAttention(ctx context.Context, tenantID string, now time.Tim
 	now = now.UTC()
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, homeAttentionSQL, tenantID, now).Scan(&out.EndedServed.Count, &out.EndedServed.FirstEndsAt,
-			&out.RenewalsFailed, &out.RenewalsHeld, &out.RevokedServed, &out.Unconfirmed); err != nil {
+			&out.RenewalsFailed, &out.RenewalsHeld, &out.RevokedServed, &out.Unconfirmed, &out.Undelivered); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, revocationListsFailedSQL, tenantID, CertificateCRLPublicationDestination).Scan(&out.RevocationListsFailed); err != nil {
@@ -152,4 +164,25 @@ func (s *Store) HomeAttention(ctx context.Context, tenantID string, now time.Tim
 			tenantID, now, int(cadence/time.Second)).Scan(&out.LapsedSites, &out.OwnersLapsed)
 	})
 	return out, err
+}
+
+// CountUndeliveredSites counts the sites of HomeUndelivered.
+func (s *Store) CountUndeliveredSites(ctx context.Context, tenantID string) (int, error) {
+	var count int
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM identities i WHERE i.tenant_id = $1 AND `+
+			homeAttentionClauses[HomeUndelivered], tenantID).Scan(&count)
+	})
+	return count, err
+}
+
+// DeliveryFailedSite reports whether the identity is one of HomeUndelivered: its
+// certificate never reached the destination.
+func (s *Store) DeliveryFailedSite(ctx context.Context, tenantID, identityID string) (bool, error) {
+	var failed bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identities i WHERE i.tenant_id = $1 AND i.id = $2 AND `+
+			undeliveredSQL+`)`, tenantID, identityID).Scan(&failed)
+	})
+	return failed, err
 }
