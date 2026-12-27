@@ -78,10 +78,16 @@ export function PAMEmergencyRespondersPanel({ canManage }: { canManage: boolean 
       {canManage ? (
         draft === null ? (
           <div>
-            <Button type="button" size="sm" variant="outline" disabled={busy || !!responders.error} onClick={() => {
-              setDraft(subjects.join("\n"));
-              opened.current = responders.data?.edit_revision;
-            }}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !!responders.error}
+              onClick={() => {
+                setDraft(subjects.join("\n"));
+                opened.current = responders.data?.edit_revision;
+              }}
+            >
               {t("admin.access.responders.edit")}
             </Button>
           </div>

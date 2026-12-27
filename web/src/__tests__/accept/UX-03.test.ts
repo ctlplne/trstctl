@@ -31,9 +31,9 @@ describe("UX-03 task-based navigation", () => {
     // belongs to none of those pages alone. Ceiling: 43. A251 spends one row
     // on agent access (bundles, grants, runs, activity) beside Access. Ceiling: 44.
     // One more row lists every identity that is no person, whatever kind it is,
-      // beside the certificates' own page. Ceiling: 45. The Enterprise picture of
-      // several installations is one more row of the paid console. Ceiling: 46.
-      // Privileged access has its own row. Ceiling: 47.
+    // beside the certificates' own page. Ceiling: 45. The Enterprise picture of
+    // several installations is one more row of the paid console. Ceiling: 46.
+    // Privileged access has its own row. Ceiling: 47.
     expect(allSidebarItems.length).toBeLessThanOrEqual(47);
     expect(navGroups.map((group) => everyMessage[group.labelKey].defaultMessage)).toEqual([
       "Overview",
