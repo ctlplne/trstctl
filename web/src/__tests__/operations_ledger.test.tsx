@@ -280,7 +280,7 @@ describe("operations ledger (A245)", () => {
     show(<OperationsDashboardPanel />);
     const region = within(await screen.findByRole("region", { name: "Deployment health" }));
     await region.findByText("4 waiting, 1 running, 1 stranded, 0 failed");
-    expect(region.getByText("Log head 120; read model at 118 (2 behind)")).toBeInTheDocument();
+    expect(region.getByText("Log head 120; read model complete up to record 118 (2 behind)")).toBeInTheDocument();
     expect(region.getByText("nats: event log unreachable")).toBeInTheDocument();
     expect(region.getByText("db: healthy")).toBeInTheDocument();
     expect(region.getByText(/^Newest backup taken /)).toBeInTheDocument();

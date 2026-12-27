@@ -43,6 +43,7 @@ type secretSyncTenantLifecycle struct {
 type secretSyncLifecycleAuthority struct {
 	head           uint64
 	quarantinePlan *retainedLifecycleQuarantinePlan
+	classifier     *retainedLifecycleClassifier
 	skipSequences  map[uint64]struct{}
 	lifecycles     map[string]secretSyncTenantLifecycle
 	erasedJobs     map[string]struct{}
@@ -97,29 +98,37 @@ func classifySecretSyncLifecycleThrough(
 	if len(quarantine) != 0 {
 		q = quarantine[0]
 	}
-	plan, err := classifyRetainedTenantLifecycle(ctx, log, head, q, authority.observe)
+	classifier, err := classifyRetainedTenantLifecycle(ctx, log, head, q, authority.observe)
 	if err != nil {
 		return nil, err
 	}
-	authority.quarantinePlan = plan
+	authority.classifier, authority.quarantinePlan = classifier, classifier.plan
+	if err := authority.confineTargetOrder(ctx, q); err != nil {
+		return nil, err
+	}
+	return authority, nil
+}
+
+// confineTargetOrder quarantines each tenant whose retained commands ran out of
+// order, or refuses the history when there is no quarantine to record it in.
+func (a *secretSyncLifecycleAuthority) confineTargetOrder(ctx context.Context, q *tenantPoisonQuarantine) error {
 	for {
-		event, err := authority.validateTargetOrder()
+		event, err := a.validateTargetOrder()
 		if err == nil {
-			break
+			return nil
 		}
 		if q == nil {
-			return nil, err
+			return err
 		}
 		confined, quarantineErr := q.confineApplyFailure(ctx, nil, event, errors.Join(ErrTenantProjectionData, err))
 		if quarantineErr != nil {
-			return nil, errors.Join(err, quarantineErr)
+			return errors.Join(err, quarantineErr)
 		}
 		if !confined {
-			return nil, err
+			return err
 		}
-		delete(authority.lifecycles, event.TenantID)
+		delete(a.lifecycles, event.TenantID)
 	}
-	return authority, nil
 }
 
 func (a *secretSyncLifecycleAuthority) skip(event events.Event) (bool, error) {

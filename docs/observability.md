@@ -93,6 +93,12 @@ The control plane emits, at minimum:
   event, and trstctl changes nothing once it is full; two shipped alerts warn long before
   ([what to do](operations.md#room-for-the-event-log)). The limit is absent when an external
   NATS server names none.
+- `trstctl_projection_history_rereads_total` — how often a catch-up of the read model
+  read the whole event log again. A catch-up reads only newer events, unless the history
+  was replaced (`history_replaced`), the database went back (`read_model_older`), or a
+  stopped organization changed (`quarantine_changed`, `quarantine_resolved`). A counter
+  that rises all the time means that each scheduled list of revocations costs a read of
+  the whole history.
 - `trstctl_projection_lag_events` — how many events the read model is behind (the
   "API/UI might be old" gauge).
 - `trstctl_outbox_reconciliation_lag_events` — how far boot reconciliation is

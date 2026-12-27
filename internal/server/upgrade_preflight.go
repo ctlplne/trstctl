@@ -83,10 +83,13 @@ type UpgradePreflight struct {
 	NewerThanBinary    []int64                   `json:"newer_than_binary"`
 	InvalidIndexes     []string                  `json:"invalid_indexes"`
 	LockHeld           bool                      `json:"lock_held"`
-	Backup             UpgradeBackup             `json:"backup"`
-	Blockers           []UpgradeFinding          `json:"blockers"`
-	Warnings           []UpgradeFinding          `json:"warnings"`
-	Rollback           UpgradeRollback           `json:"rollback"`
+	// ReadModelThrough is the number that a stopping server logs. Before going
+	// back to an older release, the two must agree.
+	ReadModelThrough uint64           `json:"read_model_complete_through_record,omitempty"`
+	Backup           UpgradeBackup    `json:"backup"`
+	Blockers         []UpgradeFinding `json:"blockers"`
+	Warnings         []UpgradeFinding `json:"warnings"`
+	Rollback         UpgradeRollback  `json:"rollback"`
 }
 
 // A schema check on the live database cannot authenticate an offline
@@ -143,7 +146,8 @@ func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 		NewerThanBinary:    append([]int64{}, plan.NewerThanBinary...),
 		InvalidIndexes:     append([]string{}, plan.InvalidIndexes...),
 		LockHeld:           plan.LockHeld, Backup: bk,
-		Blockers: []UpgradeFinding{}, Warnings: []UpgradeFinding{},
+		ReadModelThrough: plan.ReadModelThrough,
+		Blockers:         []UpgradeFinding{}, Warnings: []UpgradeFinding{},
 	}
 	var destructive, outside []string
 	for _, m := range plan.Pending {
@@ -345,6 +349,9 @@ func (p UpgradePreflight) WriteText(w io.Writer) {
 		} else {
 			_, _ = fmt.Fprintf(w, "  %s\n", m.Name)
 		}
+	}
+	if p.ReadModelThrough > 0 {
+		_, _ = fmt.Fprintf(w, "read model: complete up to record %d of the event log\n", p.ReadModelThrough)
 	}
 	switch {
 	case p.Backup.Fresh:

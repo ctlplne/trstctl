@@ -4930,8 +4930,13 @@ type Projector struct {
 	// whatever waited on it (a first issuance's CRL step, in CI).
 	// extensionsFoldedThrough is the highest sequence the last replay folded;
 	// the tail skips events at or below it, which the replay already holds.
-	extensionRebuildMu                       sync.RWMutex
-	extensionsFoldedThrough                  atomic.Uint64
+	extensionRebuildMu      sync.RWMutex
+	extensionsFoldedThrough atomic.Uint64
+	// catchUpKept is what the last catch-up learned of the retained history. catchUpMu
+	// guards it: the projection lock lives in the database, where Go does not see it.
+	catchUpMu                                sync.Mutex
+	catchUpKept                              *catchUpMemory
+	catchUpReread                            func(reason string)
 	allowSecretSyncRecoveryBootstrap         bool
 	ownershipAttestationCadence              time.Duration
 	restoreDrillVerificationKeys             *jose.JWKSet
@@ -13179,6 +13184,13 @@ func (p *Projector) projectCatchUpAdmitted(ctx context.Context, log *events.Log)
 
 func (p *Projector) projectCatchUpWithPrivacyBarrier(ctx context.Context, log *events.Log) error {
 	return p.store.WithProjectionLock(ctx, func(locked context.Context) error {
+		p.catchUpMu.Lock()
+		defer p.catchUpMu.Unlock()
+		// The erasure plan and the checks of retained history are only needed
+		// for events that are read.
+		if done, err := p.catchUpNothingNew(locked, log); err != nil || done {
+			return err
+		}
 		for {
 			err := p.withErasedHistory(locked, log, func(read context.Context) error {
 				// The tail can advance PostgreSQL while the finite privacy plan is
@@ -13225,8 +13237,11 @@ func requireCatchUpHead(ctx context.Context, log *events.Log, from, plannedHead 
 
 func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *events.Log) error {
 	quarantine := newTenantPoisonQuarantine(p.store)
-	if err := p.validateSecretSyncRetainedHistory(ctx, log, true, true); err != nil {
-		return err
+	var kept *catchUpMemory
+	rebuilt := false
+	rebuild := func(ctx context.Context) error {
+		rebuilt, p.catchUpKept = true, nil
+		return p.rebuildWithPrivacyBarrier(ctx, log)
 	}
 	// The caller already owns the projection advisory lock and one finite
 	// current-custody verified history view. Preflights, optional projections,
@@ -13237,7 +13252,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			return fmt.Errorf("projections: inspect external issuer provenance: %w", err)
 		}
 		if externalIssuer {
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild external issuer provenance from retained history: %w", err)
 			}
 			return nil
@@ -13247,7 +13262,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			return fmt.Errorf("projections: inspect derivable key origins: %w", err)
 		}
 		if derivedOrigin {
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild derived key origins from retained history: %w", err)
 			}
 			return nil
@@ -13257,7 +13272,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			return fmt.Errorf("projections: inspect legacy managed CA inventory: %w", err)
 		}
 		if legacyManagedLeaf {
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild legacy managed CA inventory from retained history: %w", err)
 			}
 			return nil
@@ -13271,7 +13286,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			// Rebuild atomically from retained authority before a lagging durable tail
 			// can consume old successes over them. A crash/error leaves the old model
 			// intact, so the next boot still takes this recovery path.
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild legacy rollback receipt order from retained history: %w", err)
 			}
 			return nil
@@ -13293,6 +13308,12 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			if err := requireCatchUpHead(readCtx, log, from, replayHead); err != nil {
 				return err
 			}
+			if kept, err = p.lifecyclesThrough(readCtx, log, replayHead, from, quarantine); err != nil {
+				return err
+			}
+			if err := p.checkSecretSyncTerminalRows(readCtx, kept.secret, quarantine, true, true); err != nil {
+				return err
+			}
 			if err := p.backfillBreakglassIssueReceipts(readCtx, log, replayHead); err != nil {
 				return fmt.Errorf("projections: backfill online break-glass issue receipts: %w", err)
 			}
@@ -13308,14 +13329,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			if err := p.completeRotationSchedules(readCtx, log); err != nil {
 				return fmt.Errorf("projections: complete rotation schedules: %w", err)
 			}
-			secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
-			if err != nil {
-				return fmt.Errorf("projections: classify catch-up secret-sync lifecycle: %w", err)
-			}
-			dynamicSecretAuthority, err := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead, quarantine)
-			if err != nil {
-				return fmt.Errorf("projections: classify catch-up dynamic-secret lifecycle: %w", err)
-			}
+			secretAuthority, dynamicSecretAuthority := kept.secret, kept.dynamic
 			if err := p.rebuildEventProjectionsThrough(readCtx, log, replayHead, quarantine,
 				secretAuthority.quarantinePlan, dynamicSecretAuthority.quarantinePlan); err != nil {
 				return err
@@ -13373,13 +13387,24 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 				if err := p.store.AdvanceProjectionCheckpoint(readCtx, replayHead); err != nil {
 					return fmt.Errorf("projections: advance checkpoint: %w", err)
 				}
+				// This program projected these events itself, so the recovery
+				// passes for older programs need not look at them.
+				if err := p.store.AdvanceProjectionRecoveryCursors(readCtx, from, replayHead); err != nil {
+					return err
+				}
 			}
+			kept.checkpoint = replayHead
 			return nil
 		})
 	}); err != nil {
 		return err
 	}
-	return p.validateSecretSyncRetainedHistory(ctx, log, true, false)
+	if rebuilt || kept == nil {
+		return nil // the rebuild checked the retained history itself
+	}
+	return log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		return p.checkSecretSyncTerminalRows(readCtx, kept.secret, quarantine, true, false)
+	})
 }
 
 // checkpointEvery is how many events ProjectCatchUp applies between watermark

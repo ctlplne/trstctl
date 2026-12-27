@@ -430,6 +430,10 @@ resources:
       memory: 256Mi
 
 podAnnotations: {}
+
+# How long Kubernetes waits for a pod to stop before it kills it. A stop finishes requests and
+# deliveries and then completes the read model, which an older release relies on when you go back.
+terminationGracePeriodSeconds: 45
 nodeSelector: {}
 tolerations: []
 

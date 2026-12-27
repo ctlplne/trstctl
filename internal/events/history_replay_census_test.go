@@ -28,6 +28,7 @@ var replayFromStart = func() map[string]string {
 			internal/orchestrator/orchestrator.go:rewriteLifecycleOutboxFromCanonicalHistory
 			internal/projections/certificate_issuance_receipt.go:backfillCertificateIssuanceReceipts
 			internal/projections/full_restore_partial.go:RebuildFullRestorePartial
+			internal/projections/lifecycle_classification_quarantine.go:classifyRetainedTenantLifecycle
 			internal/projections/extension_fold.go:replaceExtensionViews
 			internal/projections/projections.go:rebuildFromPlannedHistory
 			internal/projections/rewrap_recovery_history.go:StageTenantKeyRecoveryArtifactHistory
@@ -72,8 +73,6 @@ var replayFromStart = func() map[string]string {
 			internal/server/pkisecret_inventory_recovery.go:pkiSecretMintForSerial`,
 		"Once for each tenant.": `
 			internal/server/control_plane_keygen_upgrade.go:controlPlaneKeygenDeprecationEvents`,
-		"Part of the projection catch-up, which a start runs and also a scheduled or requested CRL: grows with the history.": `
-			internal/projections/lifecycle_classification_quarantine.go:classifyRetainedTenantLifecycle`,
 		"Not indexed yet: grows with one tenant's records of these types.": `
 			internal/agentid/revoke/cascade.go:tenantPrefix
 			internal/pqcmigration/cutover.go:tenantAcks

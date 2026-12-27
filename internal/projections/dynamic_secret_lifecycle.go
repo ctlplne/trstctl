@@ -84,6 +84,7 @@ type dynamicSecretTenantLifecycle struct {
 type dynamicSecretLifecycleAuthority struct {
 	head                 uint64
 	quarantinePlan       *retainedLifecycleQuarantinePlan
+	classifier           *retainedLifecycleClassifier
 	skipSequences        map[uint64]struct{}
 	lifecycles           map[string]dynamicSecretTenantLifecycle
 	erasedLeaseIDs       map[string]struct{}
@@ -139,11 +140,11 @@ func classifyDynamicSecretLifecycleThrough(
 	if len(quarantine) != 0 {
 		q = quarantine[0]
 	}
-	plan, err := classifyRetainedTenantLifecycle(ctx, log, head, q, authority.observe)
+	classifier, err := classifyRetainedTenantLifecycle(ctx, log, head, q, authority.observe)
 	if err != nil {
 		return nil, err
 	}
-	authority.quarantinePlan = plan
+	authority.classifier, authority.quarantinePlan = classifier, classifier.plan
 	return authority, nil
 }
 

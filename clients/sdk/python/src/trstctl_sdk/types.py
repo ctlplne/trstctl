@@ -21037,6 +21037,7 @@ UpgradePreflight = TypedDict(
         'lock_held': bool,
         'newer_than_binary': list[int],
         'pending': list[dict[str, Any]],
+        'read_model_complete_through_record': int,
         'ready': bool,
         'recovery_mode': str,
         'rollback': dict[str, Any],

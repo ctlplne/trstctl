@@ -2399,6 +2399,15 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the owners and sessions that they name, and stopped with `secret_store owner does not exist`.
   Backups that 0.7.5 made have the same problem when 0.7.5 restores them; this release restores
   them.
+- A catch-up of the read model with nothing new reads nothing, and one with news reads only the
+  news. A list of revocations or a question about one certificate read the whole event log for it,
+  four times. `trstctl_projection_history_rereads_total` says when the whole log had to be read
+  again, and why.
+- **A stop completes the read model** and logs the last record that it holds. An older release
+  that is started afterwards then has no newer record to read again, some of which stop an
+  organization. `--upgrade-preflight` and the Operations page show the same number, and the three
+  guides for going back say to check it. Compose and the Helm chart give a stop 45 seconds
+  (`terminationGracePeriodSeconds`).
 
 ### Fixes that fit nowhere else
 

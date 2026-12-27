@@ -124,7 +124,20 @@ for an agent of 0.7.5 or earlier: it cannot finish a renewal that was interrupte
 
 ## Roll back
 
-Put the previous file back and start it, with the same `-f` files as before:
+First stop the newer release and check that it completed the read model:
+
+```bash
+docker compose stop trstctl
+docker compose logs trstctl | grep 'read model'
+```
+
+The last line must say `the read model is complete up to the last record of the event log`
+with `complete_through_record`. `trstctl --upgrade-preflight` of the newer release shows the
+same number. If it says that the read model did not reach the end, start the newer release
+again and stop it. Otherwise the previous release reads newer records once more, and some
+of them stop an organization.
+
+Then put the previous file back and start it, with the same `-f` files as before:
 
 ```bash
 mv compose.yaml compose.rejected.yaml

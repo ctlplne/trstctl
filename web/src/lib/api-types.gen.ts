@@ -15137,6 +15137,7 @@ export interface UpgradePreflight {
   lock_held: boolean;
   newer_than_binary: number[];
   pending: { destructive: boolean; name: string; transactional: boolean; version: number }[];
+  read_model_complete_through_record?: number;
   ready: boolean;
   recovery_mode?: "standalone" | "external" | "custom";
   rollback: { detail: string; method: "none" | "rerun" | "redeploy_previous_binary" | "restore_backup" };

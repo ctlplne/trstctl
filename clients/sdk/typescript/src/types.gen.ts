@@ -35517,6 +35517,11 @@ export interface components {
                 /** Format: int64 */
                 version: number;
             }[];
+            /**
+             * Format: int64
+             * @description The last record of the event log that the read model holds completely.
+             */
+            read_model_complete_through_record?: number;
             ready: boolean;
             /**
              * @description Recovery procedure for the running installation. A live schema check does not verify an offline archive or the target binary.

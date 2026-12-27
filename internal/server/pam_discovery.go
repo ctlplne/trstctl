@@ -198,7 +198,9 @@ func (s *pamService) scan(ctx context.Context, tenantID, providerID, requestedBy
 	var id string
 	err := s.store.WithPAMCatalogLock(ctx, tenantID, func() error {
 		// A previously appended request must become visible before another admission.
-		if err := s.projector.ProjectCatchUp(ctx, s.log); err != nil {
+		if err := s.projector.ApplyUnprojected(ctx, s.log, tenantID,
+			projections.EventPAMDiscoverySourceSaved, projections.EventPAMDiscoverySourceDeleted,
+			projections.EventPAMDiscoveryScanQueued, projections.EventPAMDiscoveryRunCompleted); err != nil {
 			return err
 		}
 		source, err := s.store.GetPAMDiscoverySource(ctx, tenantID, providerID)

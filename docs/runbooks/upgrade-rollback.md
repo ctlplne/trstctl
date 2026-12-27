@@ -649,6 +649,21 @@ Rollback immediately when:
 
 ## Rollback commands
 
+Stop the newer control plane first, so that it completes the read model. A rolling rollback
+would let the older pods start while the newer ones still write. Follow the log in a second
+terminal, because it goes away with the pod:
+
+```sh
+kubectl -n trstctl logs -f deployment/trstctl   # with several replicas, follow each pod by name
+kubectl -n trstctl scale deployment/trstctl --replicas=0
+```
+
+Each pod must end with `the read model is complete up to the last record of the event log`
+and `complete_through_record`. If one says that the read model did not reach the end, scale
+the newer release up again and stop it once more. Otherwise the older release reads newer
+records again, and some of them stop an organization. The rollback sets the number of
+replicas back.
+
 ```sh
 helm history trstctl -n trstctl
 helm rollback trstctl <last-good-revision> -n trstctl --wait --timeout=10m

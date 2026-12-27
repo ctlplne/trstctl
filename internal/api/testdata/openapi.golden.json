@@ -75943,6 +75943,11 @@
             },
             "type": "array"
           },
+          "read_model_complete_through_record": {
+            "description": "The last record of the event log that the read model holds completely.",
+            "format": "int64",
+            "type": "integer"
+          },
           "ready": {
             "type": "boolean"
           },

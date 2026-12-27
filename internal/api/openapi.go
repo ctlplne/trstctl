@@ -8624,8 +8624,10 @@ func componentSchemas() map[string]*Schema {
 		}, "version", "name", "destructive", "transactional")},
 		"checksum_mismatches": {Type: "array", Items: str()},
 		"newer_than_binary":   {Type: "array", Items: &Schema{Type: "integer", Format: "int64"}},
-		"invalid_indexes":     {Type: "array", Items: str()},
-		"lock_held":           {Type: "boolean"},
+		"read_model_complete_through_record": {Type: "integer", Format: "int64",
+			Description: "The last record of the event log that the read model holds completely."},
+		"invalid_indexes": {Type: "array", Items: str()},
+		"lock_held":       {Type: "boolean"},
 		"backup": object(map[string]*Schema{
 			"configured": {Type: "boolean"}, "verified": {Type: "boolean"}, "taken_at": str(), "fresh": {Type: "boolean"}, "detail": str(),
 		}, "configured", "verified", "fresh"),

@@ -374,33 +374,10 @@ func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID st
 // an OCSP client waits.
 func (s *revocationService) applyUnprojectedResponder(ctx context.Context, tenantID string) error {
 	st, ok := s.store.(*store.Store)
-	if !ok || s.log == nil || s.proj == nil {
+	if !ok || st == nil || s.log == nil || s.proj == nil {
 		return nil
 	}
-	return s.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		from, err := st.ProjectionCheckpoint(readCtx)
-		if err != nil {
-			return err
-		}
-		head, err := s.log.LastSequence(readCtx)
-		if err != nil || from >= head {
-			return err
-		}
-		var rotations []events.Event
-		if err := s.log.ReplayTenantTailThrough(readCtx, tenantID, from+1, head,
-			[]string{projections.EventOCSPResponderRotated}, func(e events.Event) error {
-				rotations = append(rotations, e)
-				return nil
-			}); err != nil {
-			return err
-		}
-		for _, rotation := range rotations {
-			if err := s.proj.Apply(readCtx, rotation); err != nil {
-				return fmt.Errorf("server: project OCSP responder rotation: %w", err)
-			}
-		}
-		return nil
-	})
+	return s.proj.ApplyUnprojected(ctx, s.log, tenantID, projections.EventOCSPResponderRotated)
 }
 
 func (s *revocationService) ocspResponderCurrent(active store.OCSPResponder, now time.Time) bool {

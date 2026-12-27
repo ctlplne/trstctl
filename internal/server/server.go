@@ -3419,6 +3419,12 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 		s.logger.Warn("agent fleet-health metrics sample failed", slog.String("error", err.Error()))
 	}
 	s.proj = proj
+	if proj != nil {
+		rereads := s.registry.CounterVec("trstctl_projection_history_rereads_total",
+			"Catch-ups of the read model that read the whole event log again, because what the process had kept of it could not be trusted.",
+			[]string{"reason"})
+		proj.OnCatchUpReread(func(reason string) { rereads.WithLabelValues(reason).Inc() })
+	}
 	s.mSnapshots = s.registry.CounterVec("trstctl_read_model_snapshots_written_total", "Read-model snapshots written by the periodic snapshot worker.", nil).WithLabelValues()
 	s.mSnapshotLastOK = s.registry.Gauge("trstctl_read_model_snapshot_last_success_timestamp_seconds", "Unix timestamp of the last successful read-model snapshot.")
 	s.mSnapshotTooLarge = s.registry.Gauge("trstctl_read_model_snapshot_too_large", "1 while the read model is too large for a snapshot, so that a rebuild replays the whole event log.")
@@ -6257,6 +6263,8 @@ func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	if err := s.Drain(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("drain outbox: %w", err))
 	}
+	// After the drain, which records what it delivered.
+	s.completeReadModel(ctx)
 	if s.bulk != nil {
 		s.bulk.Close()
 	}

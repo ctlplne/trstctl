@@ -50406,7 +50406,7 @@ export const messages = {
     description: "Operations dashboard on the Operations page (A246).",
   },
   "operations.dashboard.freshnessNumbers": {
-    defaultMessage: "Log head {head}; read model at {applied} ({lag} behind)",
+    defaultMessage: "Log head {head}; read model complete up to record {applied} ({lag} behind)",
     description: "Operations dashboard on the Operations page (A246).",
   },
   "operations.dashboard.backupTaken": {

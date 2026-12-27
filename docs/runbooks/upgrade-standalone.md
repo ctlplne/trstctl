@@ -113,6 +113,14 @@ where the agent shows its version and a recent heartbeat.
 
 ## Go back
 
+Stop the service with its usual command, not with `kill -9`. A stop completes the read
+model, and the log says `the read model is complete up to the last record of the event
+log` with `complete_through_record`. `trstctl --upgrade-preflight` of the new release
+shows the same number as `read model: complete up to record N`. While the server runs, the
+Operations page shows the number too. If the log says instead that the read model did not reach the end,
+start the new release again and stop it. Otherwise the older release reads newer records
+once more, and some of them stop an organization.
+
 When the preflight said `redeploy_previous_binary`, stop the service, point `bin` at the
 previous programs and start them the same way on the same folder:
 

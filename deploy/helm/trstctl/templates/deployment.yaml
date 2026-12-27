@@ -61,6 +61,7 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ include "trstctl.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       automountServiceAccountToken: false
       # A Service called trstctl would add variables that look like settings, TRSTCTL_PORT for one.
       enableServiceLinks: false

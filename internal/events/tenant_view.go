@@ -418,3 +418,25 @@ func (l *Log) borrowEventKey(ctx context.Context, ref eventprotect.KeyRef, use f
 		}
 	}
 }
+
+// HistoryStamp identifies the retained history that a reader of the whole
+// installation remembered facts from.
+type HistoryStamp struct {
+	state schedulerSafetyState
+}
+
+// HistoryStamp names the history as it stands now. Take it before reading what
+// is to be remembered.
+func (l *Log) HistoryStamp(ctx context.Context) (HistoryStamp, error) {
+	state, err := l.schedulerSafetySnapshot(ctx)
+	if err != nil {
+		return HistoryStamp{}, err
+	}
+	return HistoryStamp{state: state}, nil
+}
+
+// Extends reports whether everything read under old is still there unchanged: the
+// same generation, only appended to.
+func (s HistoryStamp) Extends(old HistoryStamp) bool {
+	return appendOnlySince(old.state, s.state) && eventIDSourceEpoch(old.state) == eventIDSourceEpoch(s.state)
+}
