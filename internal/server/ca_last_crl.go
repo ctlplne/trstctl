@@ -119,7 +119,7 @@ func (s *Server) recordLastCRL(ctx context.Context, tenantID, ceremonyID, purpos
 		if err != nil {
 			return err
 		}
-		return projections.New(s.store).ApplyTx(ctx, tx, event)
+		return s.proj.ApplyTx(ctx, tx, event)
 	})
 }
 
