@@ -49,10 +49,10 @@ const (
 	// the observation rather than yield a partial inventory.
 	awsKMSSourceMaxKeys = 10000
 	// awsKMSManagedTag is the tag trstctl stamps on every key it creates
-	// (internal/kms/awskms operationTagKey).
+	// (ee/kms/awskms operationTagKey).
 	awsKMSManagedTag = "trstctl-managed-key-operation"
 	// awsKMSTenantTag names the tenant a key trstctl created belongs to
-	// (internal/kms/awskms tenantTagKey, A168-L2).
+	// (ee/kms/awskms tenantTagKey, A168-L2).
 	awsKMSTenantTag = "trstctl-tenant"
 )
 

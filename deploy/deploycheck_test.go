@@ -853,13 +853,13 @@ func keys(m map[string]bool) []string {
 // e.g. a TRSTCTL_KMS_* contract no Go code reads) is caught. It also recognizes
 // TRSTCTL_CONFIG_FILE (consulted by Load before applyEnv runs) and direct
 // getenv calls in the control-plane entrypoint (for example its FIPS assertion).
-// wrapAdapterEnvKeys are the TRSTCTL_* keys internal/kms/wrapadapter declares
+// wrapAdapterEnvKeys are the TRSTCTL_* keys ee/kms/wrapadapter declares
 // as string constants it reads (ConfigEnv).
 func wrapAdapterEnvKeys(t *testing.T, root string) map[string]bool {
 	t.Helper()
-	src, err := os.ReadFile(filepath.Join(root, "internal", "kms", "wrapadapter", "adapter.go")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
+	src, err := os.ReadFile(filepath.Join(root, "ee", "kms", "wrapadapter", "adapter.go")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
 	if err != nil {
-		t.Fatalf("read internal/kms/wrapadapter/adapter.go: %v", err)
+		t.Fatalf("read ee/kms/wrapadapter/adapter.go: %v", err)
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), "adapter.go", src, 0)
 	if err != nil {
@@ -879,7 +879,7 @@ func wrapAdapterEnvKeys(t *testing.T, root string) map[string]bool {
 		return true
 	})
 	if len(keys) == 0 {
-		t.Fatal("internal/kms/wrapadapter declares no ConfigEnv key — the extractor is broken")
+		t.Fatal("ee/kms/wrapadapter declares no ConfigEnv key — the extractor is broken")
 	}
 	return keys
 }

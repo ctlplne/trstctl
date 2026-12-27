@@ -15,7 +15,7 @@ import (
 func TestDockerBackedAcceptanceHarnessesHaveCommandDeadlines(t *testing.T) {
 	root := filepath.Clean("..")
 	for _, rel := range []string{
-		"internal/kms/pkcs11/softhsm_container_test.go",
+		"ee/kms/pkcs11/softhsm_container_test.go",
 		"internal/kms/tpm/swtpm_container_test.go",
 		"internal/server/docker_fixture_command_test.go",
 	} {

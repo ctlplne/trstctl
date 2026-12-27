@@ -229,6 +229,8 @@ func mapDeploymentKEKError(err error) error {
 		return errStatus(http.StatusConflict, "a rotation to another wrapper is not complete; resume it with its own wrapper first")
 	case errors.Is(err, tenantseal.ErrInvalidWrapperConfig):
 		return errStatus(http.StatusBadRequest, "wrapper_kind must be local_file or pkcs11, with the wrapper_id of a configured wrapper")
+	case errors.Is(err, tenantseal.ErrHeldKeyNotLicensed):
+		return errStatus(http.StatusForbidden, heldKeyLicenseRefusal)
 	case errors.Is(err, tenantseal.ErrWrapperNotConfigured):
 		return errStatus(http.StatusServiceUnavailable, "the requested wrapper is not configured")
 	case errors.Is(err, tenantwrap.ErrUnavailable), errors.Is(err, tenantwrap.ErrInvalidWrapperKey):

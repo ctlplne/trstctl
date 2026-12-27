@@ -79,7 +79,7 @@ func PrepareImage(t *testing.T, repoRoot, fixture string) *ImageBuild {
 		Args: []string{
 			"build", "--load", "--progress=plain", "--build-arg", "BUILD_IMAGE=" + base,
 			"--iidfile", filepath.Join(output.Name(), "image-id"),
-			filepath.Join(repoRoot, "internal", "kms", "pkcs11", "testdata", fixture),
+			filepath.Join(repoRoot, "ee", "kms", "pkcs11", "testdata", fixture),
 		},
 		t: t, output: output,
 	}

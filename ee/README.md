@@ -4,10 +4,11 @@ Commercial trstctl code lives under `ee/`.
 
 Boundary rules:
 
-- Core must not import `trstctl.com/trstctl/ee`, except from the two tagged attach seams:
-  `cmd/trstctl/ee_attach.go` and `cmd/trstctl-signer/ee_attach.go`.
+- Core must not import `trstctl.com/trstctl/ee`, except from the tagged attach seams:
+  `cmd/trstctl/ee_attach.go`, `cmd/trstctl-signer/ee_attach.go` and
+  `cmd/trstctl-agent/ee_attach_hsm.go` (only in the agent image with a hardware token).
 - Each seam must carry `//go:build !trstctl_core` and pair with a `*_core.go` twin under
-  `//go:build trstctl_core`; the `licenseboundary` linter allowlists exactly these two.
+  `//go:build trstctl_core`; the `licenseboundary` linter allowlists exactly these.
 - The `trstctl_core` build uses the `*_core.go` twins and links zero `ee/` packages.
 
 Multi-tenancy, the event spine, the crypto boundary, audit/export rights, and the license verifier stay in core.
@@ -59,6 +60,11 @@ What a customer needs to see, approve and end its provider's access stays in `we
 - `ee/federation`: cross-cluster DR import worker. Core keeps the checkpoint
   store interface and leader election; the tagged attach seam supplies the
   worker factory only when `FeatureHASupport` is licensed.
+- `ee/kms`: the PKCS#11, YubiHSM, AWS KMS, Azure Key Vault and Google Cloud KMS
+  drivers, and the signer key store's KMS wrap adapter. Core has no driver; the
+  TPM stays in `internal/kms/tpm`.
+- `ee/agenthsm`: an offline site's CA key in an HSM, linked only by the
+  `trstctl-agent-pkcs11` image (build tag `trstctl_agent_hsm`).
 - `ee/managedkeys`: BYOK/HSM managed-key lifecycle. Core keeps only the API and
   server interfaces; the tagged attach seam supplies the implementation only
   when `FeatureBYOK` is licensed.

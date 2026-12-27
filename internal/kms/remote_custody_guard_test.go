@@ -42,147 +42,12 @@ func TestRemoteKeyLifecycleInterfaceStaysProviderHeldAndContextBound(t *testing.
 		"ZeroizeKey schedules/performs destruction of ref's key material in the backend")
 }
 
-func TestAWSKMSRemoteLifecycleStaysProviderOwned(t *testing.T) {
-	src := readSource(t, "awskms/awskms_lifecycle.go")
-	file := parseSource(t, "awskms/awskms_lifecycle.go")
-
-	assertContains(t, "aws remote lifecycle implementation", src,
-		"var _ crypto.RemoteKeyLifecycle = (*Backend)(nil)",
-		"const pendingDeletionWindowDays = 7",
-		"signer, err := b.GenerateKeyContext(ctx, alg)",
-		"crypto.KeyRef{ID: ks.keyID, Algorithm: alg}",
-		"return b.GenerateManagedKey(ctx, ref.Algorithm)",
-		"b.opContext(ctx)",
-		"b.client.DisableKey(ctx, &awskmssdk.DisableKeyInput",
-		"b.client.ScheduleKeyDeletion(ctx, &awskmssdk.ScheduleKeyDeletionInput",
-		"private material never leaves KMS")
-
-	assertMethodSignature(t, file, "Backend", "GenerateManagedKey",
-		[]string{"context.Context", "crypto.Algorithm"},
-		[]string{"crypto.Signer", "crypto.KeyRef", "error"})
-	assertMethodSignature(t, file, "Backend", "RotateKey",
-		[]string{"context.Context", "crypto.KeyRef"},
-		[]string{"crypto.Signer", "crypto.KeyRef", "error"})
-	assertMethodSignature(t, file, "Backend", "RevokeKey",
-		[]string{"context.Context", "crypto.KeyRef"},
-		[]string{"error"})
-	assertMethodSignature(t, file, "Backend", "ZeroizeKey",
-		[]string{"context.Context", "crypto.KeyRef"},
-		[]string{"error"})
-
-	testSrc := readSource(t, "awskms/awskms_lifecycle_test.go")
-	assertContains(t, "aws remote lifecycle regression test", testSrc,
-		"TestAWSKMSRemoteKeyLifecycle",
-		"var lc crypto.RemoteKeyLifecycle = b",
-		"lc.GenerateManagedKey",
-		"lc.RotateKey",
-		"lc.RevokeKey",
-		"lc.ZeroizeKey",
-		"a revoked (disabled) KMS key still signed",
-		"a zeroized (pending-deletion) KMS key still signed",
-		"successor key broke after retiring the predecessor")
-}
-
-func TestCloudKMSProviderCallsStayContextBound(t *testing.T) {
-	cases := []struct {
-		name              string
-		rel               string
-		credentialBuffers int
-		snippets          []string
-	}{
-		{
-			name:              "aws-kms",
-			rel:               "awskms/awskms.go",
-			credentialBuffers: 3,
-			snippets: []string{
-				"secretAccessKey *secret.Buffer",
-				"sessionToken    *secret.Buffer",
-				"_ crypto.ContextKeyGenerator = (*Backend)(nil)",
-				"_ crypto.ContextSigner       = (*kmsSigner)(nil)",
-				"return b.GenerateKeyContext(context.Background(), alg)",
-				"func (b *Backend) GenerateKeyContext(ctx context.Context, alg crypto.Algorithm) (crypto.Signer, error)",
-				"ctx, cancel := b.opContext(ctx)",
-				"func (s *kmsSigner) Sign(message []byte, opts crypto.SignOptions) ([]byte, error)",
-				"return s.SignContext(context.Background(), message, opts)",
-				"func (s *kmsSigner) SignContext(ctx context.Context, message []byte, opts crypto.SignOptions) ([]byte, error)",
-				"s.b.client.Sign(ctx, &awskmssdk.SignInput",
-				"KeyId:            awssdk.String(s.keyID)",
-				"the private key never leaves KMS",
-			},
-		},
-		{
-			name:              "azure-key-vault",
-			rel:               "azurekv/azurekv.go",
-			credentialBuffers: 1,
-			snippets: []string{
-				"token     *secret.Buffer",
-				"_ crypto.ContextKeyGenerator = (*Backend)(nil)",
-				"_ crypto.ContextSigner       = (*kvSigner)(nil)",
-				"return b.GenerateKeyContext(context.Background(), alg)",
-				"func (b *Backend) GenerateKeyContext(ctx context.Context, alg crypto.Algorithm) (crypto.Signer, error)",
-				"ctx, cancel := b.opContext(ctx)",
-				"func (s *kvSigner) Sign(message []byte, opts crypto.SignOptions) ([]byte, error)",
-				"return s.SignContext(context.Background(), message, opts)",
-				"func (s *kvSigner) SignContext(ctx context.Context, message []byte, opts crypto.SignOptions) ([]byte, error)",
-				"path := keyPath(s.name, s.version) + \"/sign\"",
-				"the private key never leaves the vault",
-			},
-		},
-		{
-			name:              "gcp-kms",
-			rel:               "gcpkms/gcpkms.go",
-			credentialBuffers: 1,
-			snippets: []string{
-				"token     *secret.Buffer",
-				"_ crypto.ContextKeyGenerator = (*Backend)(nil)",
-				"_ crypto.ContextSigner       = (*kmsSigner)(nil)",
-				"return b.GenerateKeyContext(context.Background(), alg)",
-				"func (b *Backend) GenerateKeyContext(ctx context.Context, alg crypto.Algorithm) (crypto.Signer, error)",
-				"ctx, cancel := b.opContext(ctx)",
-				"func (s *kmsSigner) Sign(message []byte, opts crypto.SignOptions) ([]byte, error)",
-				"return s.SignContext(context.Background(), message, opts)",
-				"func (s *kmsSigner) SignContext(ctx context.Context, message []byte, opts crypto.SignOptions) ([]byte, error)",
-				"s.versionName+\":asymmetricSign\"",
-				"the private key never leaves KMS",
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			src := readSource(t, tc.rel)
-			assertContains(t, tc.name, src, tc.snippets...)
-			if got := strings.Count(src, "secret.Buffer"); got != tc.credentialBuffers {
-				t.Fatalf("%s: secret.Buffer occurrences = %d, want exactly %d credential buffers", tc.name, got, tc.credentialBuffers)
-			}
-			assertNotContains(t, tc.name, src,
-				"GenerateLockedKey(",
-				"NewLockedSigner",
-				"privateDER",
-				"privateKey")
-		})
-	}
-}
-
 func TestDeviceBackendsKeepOnlyOpaqueSignerHandles(t *testing.T) {
 	cases := []struct {
 		name     string
 		rel      string
 		snippets []string
 	}{
-		{
-			name: "pkcs11",
-			rel:  "pkcs11/pkcs11.go",
-			snippets: []string{
-				"type Session interface",
-				"GenerateKey(alg crypto.Algorithm) (handle string, publicDER []byte, err error)",
-				"SignDigest(handle string, digest []byte, opts crypto.SignOptions) (sig []byte, err error)",
-				"handle, publicDER, err := b.session.GenerateKey(alg)",
-				"handle  string",
-				"s.session.SignDigest(s.handle, digest, opts)",
-				"the private key never leaves the HSM",
-			},
-		},
 		{
 			name: "tpm",
 			rel:  "tpm/tpm.go",
@@ -194,19 +59,6 @@ func TestDeviceBackendsKeepOnlyOpaqueSignerHandles(t *testing.T) {
 				"handle string",
 				"s.dev.Sign(s.handle, digest, opts)",
 				"the private key never leaves the device",
-			},
-		},
-		{
-			name: "yubihsm",
-			rel:  "yubihsm/yubihsm.go",
-			snippets: []string{
-				"type Connector interface",
-				"GenerateKey(alg crypto.Algorithm) (handle string, publicDER []byte, err error)",
-				"SignDigest(handle string, digest []byte, opts crypto.SignOptions) (sig []byte, err error)",
-				"handle, publicDER, err := b.conn.GenerateKey(alg)",
-				"handle string",
-				"s.conn.SignDigest(s.handle, digest, opts)",
-				"private key never leaves the YubiHSM",
 			},
 		},
 	}
@@ -292,22 +144,6 @@ func assertInterfaceMethod(t *testing.T, iface *ast.InterfaceType, method string
 	t.Fatalf("method %s not found", method)
 }
 
-func assertMethodSignature(t *testing.T, file *ast.File, recvName, method string, params, results []string) {
-	t.Helper()
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv == nil || fn.Name.Name != method {
-			continue
-		}
-		if receiverName(fn.Recv.List[0].Type) != recvName {
-			continue
-		}
-		assertSignature(t, method, fn.Type, params, results)
-		return
-	}
-	t.Fatalf("method %s.%s not found", recvName, method)
-}
-
 func assertSignature(t *testing.T, label string, fn *ast.FuncType, wantParams, wantResults []string) {
 	t.Helper()
 	if got := fieldTypes(fn.Params); !sameStrings(got, wantParams) {
@@ -333,17 +169,6 @@ func fieldTypes(fields *ast.FieldList) []string {
 		}
 	}
 	return out
-}
-
-func receiverName(expr ast.Expr) string {
-	switch v := expr.(type) {
-	case *ast.Ident:
-		return v.Name
-	case *ast.StarExpr:
-		return receiverName(v.X)
-	default:
-		return exprString(expr)
-	}
 }
 
 func exprString(expr ast.Expr) string {

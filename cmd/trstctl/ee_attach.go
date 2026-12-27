@@ -168,6 +168,7 @@ func attachEEProviderBYOK(cfg *config.Config, log *slog.Logger, lic *license.Man
 		return
 	}
 	deps.CommercialWriteGates = append(deps.CommercialWriteGates, byokWriteGates(lic)...)
+	deps.OfflineHSMCustody = featureWritable(lic, license.FeatureBYOK)
 	managedKeysConfig := attachConfig(cfg).ManagedKeys
 	if managedKeysConfig.Enabled {
 		// Provider constructors and credentials live in trstctl-signer; the

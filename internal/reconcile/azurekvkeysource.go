@@ -32,7 +32,7 @@ import (
 // record names it relative to the vault), its key type, whether it is enabled,
 // and a deleted key awaiting purge. By default it asserts only the keys
 // trstctl created: their names carry trstctl's operation prefix
-// (internal/kms/azurekv azureOperationKeyName). A key tagged as another
+// (ee/kms/azurekv azureOperationKeyName). A key tagged as another
 // tenant's is never asserted. It pairs with the managed-key authority for
 // provider azure-kv.
 //
@@ -48,12 +48,12 @@ const (
 	// AzureKVSourceAPIVersion is the Key Vault data-plane API version.
 	AzureKVSourceAPIVersion = "7.4"
 	// azureKVTenantTag names the tenant a key trstctl created belongs to
-	// (internal/kms/azurekv tenantTagKey).
+	// (ee/kms/azurekv tenantTagKey).
 	azureKVTenantTag = "trstctl-tenant"
 )
 
 // azureKVManagedPrefixes are the prefixes of the key names trstctl creates
-// (internal/kms/azurekv azureOperationKeyName).
+// (ee/kms/azurekv azureOperationKeyName).
 var azureKVManagedPrefixes = []string{"trstctl-generate-", "trstctl-rotate-"}
 
 // AzureKVKeySourceConfig is the core-owned shape operator config maps onto.

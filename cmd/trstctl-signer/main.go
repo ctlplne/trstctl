@@ -49,7 +49,7 @@ func main() {
 	socket := flag.String("socket", "", "path to the Unix domain socket to listen on (single-node/sidecar transport)")
 	keystore := flag.String("keystore", "", "directory for sealed key persistence; keys survive a restart (R3.2)")
 	kekFile := flag.String("kek", "", "path to the key-encryption key file that seals persisted keys (required with --keystore)")
-	kmsProvider := flag.String("kms-provider", "", "external KMS/HSM provider for signer keystore DEK wrapping (awskms|gcpkms|azurekv|pkcs11)")
+	kmsProvider := flag.String("kms-provider", "", "Enterprise: external KMS/HSM provider for signer keystore DEK wrapping (awskms|gcpkms|azurekv|pkcs11); needs --license. After a license lapses a store already wrapped keeps working")
 	kmsKeyRef := flag.String("kms-key-ref", "", "external KMS/HSM key identifier used by the signer keystore wrapper")
 	kmsWrapCommand := flag.String("kms-wrap-command", "", "optional absolute path to a custom signer-local KMS/HSM wrapper command; receives wrap|unwrap provider keyRef and DEK bytes on stdin. Empty (the default) runs this executable again as 'trstctl-signer kms-wrap', a separate child process. A path to the retired trstctl-kms-wrap helper is honored while it exists, with a warning")
 	kmsTimeout := flag.Duration("kms-timeout", 10*time.Second, "deadline for each external KMS/HSM wrap/unwrap operation")
@@ -64,8 +64,8 @@ func main() {
 	verdictPEM := flag.String("agid-provision-verdict-pem", "", "one-shot: install the control plane's exported public AGID verdict key (a PEM file, typically a read-only mount of the control plane's public export, or - for standard input) as this signer's reachability trust, under --agid-verdict-key-id; the signer builds and validates the binding itself")
 	verdictKeyID := flag.String("agid-verdict-key-id", "", "with --agid-provision-verdict-pem: the verdict key ID to bind (the control plane uses agentid-reach-verdict)")
 	verdictWait := flag.Duration("agid-provision-wait", 0, "with --agid-provision-verdict-pem: wait up to this long for the PEM file to appear (a control plane that has not exported it yet); 0 does not wait")
-	managedKeysConfig := flag.String("managed-keys-config", "", "path to signer-local managed-key provider JSON (credentials must be file references, never argv/env)")
-	tenantKEKConfig := flag.String("tenant-kek-config", "", "path to signer-local tenant KEK custody JSON: the PKCS#11 token and the HSM AES keys that wrap tenant domain KEKs, and the wrapper keys a cloud KMS key wraps through the KMS wrap adapter with an optional cache time limit (credentials must be file references)")
+	managedKeysConfig := flag.String("managed-keys-config", "", "Enterprise: path to signer-local managed-key provider JSON (credentials must be file references, never argv/env); needs --license. After a license lapses existing keys keep signing and no new key is made")
+	tenantKEKConfig := flag.String("tenant-kek-config", "", "Enterprise, needs --license: path to signer-local tenant KEK custody JSON: the PKCS#11 token and the HSM AES keys that wrap tenant domain KEKs, and the wrapper keys a cloud KMS key wraps through the KMS wrap adapter with an optional cache time limit (credentials must be file references)")
 	authSecret := flag.String("auth-secret", "", "path to the signer content-authorization secret (required for dual-control CA handles)")
 	tenantApprovers := flag.String("tenant-approvers", "", "signer-local directory of <tenant-id>.pem files, each the ECDSA public keys of that tenant's own sign approver; a CA key sealed to a listed tenant signs only with a fresh approval made by one of them")
 	legacyAuditKey := flag.String("legacy-audit-key", "", "signer-local path to a historical audit PKCS#8 PEM; migrated once into the sealed audit-export handle, then deleted")
@@ -118,7 +118,7 @@ func main() {
 
 	// The tagged Enterprise seam uses the license for managed-key providers.
 	// Core family mechanisms, including PCAS succession, attach independently.
-	licenseFile := flag.String("license", "", "path to the signed license file for Enterprise managed-key providers (BYOK); PCAS succession is included in core")
+	licenseFile := flag.String("license", "", "path to the signed license file for Enterprise managed-key providers (BYOK) and HSM or KMS key custody; PCAS succession is included in core")
 	licenseInstallID := flag.String("license-install-id", "", "this installation's ID, as `trstctl license install-id` prints it; a control plane that starts the signer passes it; an evaluation image has one built in")
 	licenseEnvironment := flag.String("license-environment", "", "optional: the environment the operator expects (production or non_production); the license slot decides")
 	licenseClockFloor := flag.String("license-clock-floor", "", "RFC 3339 time the installation has already recorded seeing; the license clock never reads earlier")
@@ -170,7 +170,7 @@ func main() {
 		!rewrapFromKMSOnly(*rewrapKeystore, *kekFile, *rewrapToKEK, *kmsProvider, *kmsKeyRef) {
 		gateLicense, err := loadLicense()
 		if err == nil {
-			err = requireKeystoreWrapLicense(gateLicense)
+			err = requireKeystoreWrapLicense(gateLicense, newExternalCustody(*rewrapKeystore, *keystore))
 		} else {
 			err = fmt.Errorf("load license: %w", err)
 		}
@@ -423,6 +423,21 @@ func main() {
 		fmt.Fprintf(os.Stderr, "trstctl-signer: %v\n", serveErr)
 		os.Exit(1)
 	}
+}
+
+// newExternalCustody reports whether a run under --kms-* would newly put a key
+// store under a KMS or HSM key: a --rewrap-keystore onto it, or a key store
+// that holds nothing yet. A store that cannot be read counts as existing, so
+// the run goes on to report why.
+func newExternalCustody(rewrap bool, keystore string) bool {
+	if rewrap {
+		return true
+	}
+	if keystore == "" {
+		return false
+	}
+	holds, err := keystoreHoldsFiles(keystore)
+	return err == nil && !holds
 }
 
 func signerFIPSEnvRequired(raw string) bool {

@@ -285,6 +285,9 @@ func (s *edgeDelegationService) RenewDelegation(ctx context.Context, tenantID st
 				api.ErrEdgeDelegationRefused, current.SegmentID, current.ID)
 		}
 	}
+	if err := s.checkHSMCustody(ctx, tenantID, provider, edgeRecordedCSRKey(*current)); err != nil {
+		return api.EdgeDelegation{}, err
+	}
 	lifetime := current.NotAfter.Sub(current.NotBefore)
 	if lifetime > time.Hour {
 		lifetime = lifetime.Truncate(time.Hour)

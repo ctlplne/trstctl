@@ -333,6 +333,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **A one-time secret sync stops at a value that trstctl did not write**, unless you say
   `overwrite`. It wrote over it before. A script that relied on that adds `overwrite`.
 - **A discovery source for a cloud takes no plain HTTP address** outside this computer.
+- **Keys in an HSM, a cloud KMS or under your own master key are Enterprise**, also the CA key of
+  an offline site in an HSM. A TPM and a local key-encryption key stay free. After a license
+  lapses, keys that exist go on working and new ones are refused. Moving a signer's key store back
+  to a local key never needs a license: `trstctl-signer --rewrap-keystore`.
 
 ### Certificates and renewals
 
@@ -1910,6 +1914,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A token can be bound to one signing key (`keys:sign:<key_id>`) and then reads only the records
   of that key. Signing records name the artifact, the certificate's serial, who asked and who
   approved.
+- The image of the signer with HSM support takes the public key for licenses, which it needs to
+  accept one.
 
 ### Risk, compliance and audit
 

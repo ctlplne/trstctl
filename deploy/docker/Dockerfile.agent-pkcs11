@@ -33,7 +33,10 @@ ARG COMMIT=none
 ARG DATE=1970-01-01T00:00:00Z
 ENV CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOFLAGS=-mod=readonly
 ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${VERSION} -X trstctl.com/trstctl/internal/buildinfo.commit=${COMMIT} -X trstctl.com/trstctl/internal/buildinfo.date=${DATE}"
-RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-agent ./cmd/trstctl-agent
+# trstctl_agent_hsm adds the Enterprise option of keeping an offline site's CA
+# key in an HSM. This image alone sets it. The agent holds no license key: the
+# control plane checks the license.
+RUN go build -trimpath -buildvcs=false -tags=trstctl_agent_hsm -ldflags "${LDFLAGS}" -o /out/trstctl-agent ./cmd/trstctl-agent
 
 # Every image uses the same checksum-pinned Alpine bundle after the shipped
 # exclusions are applied. The expected count makes any bundle change fail the

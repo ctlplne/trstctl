@@ -64,7 +64,7 @@ mediating all use) with the key factory backed by a **module-resident** backend,
 private material never exists outside the module. This plugs in at the existing
 `signing.WithKeyFactory` seam — the same seam the core signer uses for post-quantum
 algorithms — with no change to the mint path. The PKCS#11 primitives already exist
-in-tree (`internal/kms/pkcs11`, `github.com/miekg/pkcs11`), and
+in-tree (`ee/kms/pkcs11`, `github.com/miekg/pkcs11`), and
 `internal/succession/minter.SoftHSM` is the software double used to exercise the module
 semantics in unit tests.
 

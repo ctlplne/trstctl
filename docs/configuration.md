@@ -3971,6 +3971,9 @@ tenants continue. This local mode makes no outbound call and works air-gapped.
 
 ### Tenant domain keys under an HSM
 
+Tenant KEKs under an HSM or cloud KMS key are [Enterprise](editions.md#keys-in-an-hsm-a-cloud-kms-or-under-your-own-master-key);
+after a license lapses existing ones keep working and no new one is made.
+
 A tenant can instead keep its domain KEK under an HSM key the isolated signer
 holds (`wrapper_kind: "pkcs11"`). The signer creates the tenant's domain KEK,
 keeps it wrapped by an AES-256 key the operator provisions on the HSM and

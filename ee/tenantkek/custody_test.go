@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"trstctl.com/trstctl/ee/kms/pkcs11"
 	"trstctl.com/trstctl/ee/tenantkek"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/tenantwrap"
-	"trstctl.com/trstctl/internal/kms/pkcs11"
 	"trstctl.com/trstctl/internal/signing"
 )
 

@@ -50,6 +50,8 @@ type Server struct {
 	// authenticated signer transport; provider credentials and key operations
 	// therefore never enter the HTTP/control-plane address space (AN-4).
 	managedKeys *managedKeyRuntime
+	// heldKeyGate refuses new keys held outside the signer (WithHeldKeyCreationGate).
+	heldKeyGate func() error
 	// readiness reports managed-key providers' workload identity exchanges
 	// (A169-L2).
 	readiness *managedKeyReadiness

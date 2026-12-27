@@ -173,6 +173,18 @@ func TestKeystoreWrapUnderKMSRequiresBYOKLicense(t *testing.T) {
 		}
 	})
 
+	t.Run("a lapsed license puts nothing new under KMS", func(t *testing.T) {
+		for name, args := range map[string][]string{
+			"an empty key store": {"--init-import-offer-identity", "--keystore", filepath.Join(short, "ks-new")},
+			"a rewrap onto KMS":  {"--rewrap-keystore", "--keystore", filepath.Join(short, "ks-rw"), "--kek", filepath.Join(short, "kek-rw")},
+		} {
+			out, err := runGate(t, bin, append(append(args, "--license", expired), kms...)...)
+			if err == nil || !strings.Contains(out, "license has lapsed") {
+				t.Fatalf("%s under a lapsed license = %v, want the refusal\n%s", name, err, out)
+			}
+		}
+	})
+
 	t.Run("one-shots succeed with the license", func(t *testing.T) {
 		keystore := filepath.Join(short, "ks-oneshot")
 		if err := os.Mkdir(keystore, 0o700); err != nil {
@@ -201,6 +213,17 @@ func TestKeystoreWrapUnderKMSRequiresBYOKLicense(t *testing.T) {
 			if err == nil || !strings.Contains(out, "require an active license") {
 				t.Fatalf("%s = %v, want the license refusal\n%s", name, err, out)
 			}
+		}
+		lapsedStore := filepath.Join(short, "ks-out-lapsed")
+		if err := os.Mkdir(lapsedStore, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runGate(t, bin, append([]string{"--init-import-offer-identity", "--keystore", lapsedStore, "--license", active}, kms...)...); err != nil {
+			t.Fatalf("seed the second store: %v\n%s", err, out)
+		}
+		if out, err := runGate(t, bin, append([]string{"--rewrap-keystore", "--keystore", lapsedStore, "--license", expired,
+			"--rewrap-to-kek", filepath.Join(short, "dst-lapsed")}, kms...)...); err != nil {
+			t.Fatalf("lapsed KMS -> KEK rewrap = %v\n%s", err, out)
 		}
 		dst := filepath.Join(short, "dst-kek")
 		out, err := runGate(t, bin, append([]string{"--rewrap-keystore", "--keystore", keystore, "--rewrap-to-kek", dst}, kms...)...)

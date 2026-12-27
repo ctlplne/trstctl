@@ -29,6 +29,9 @@ var (
 	// exactly match an operator-provisioned registry entry. The registry never
 	// chooses a default or tries another wrapper.
 	ErrWrapperNotConfigured = errors.New("tenantseal: wrapper is not configured")
+	// ErrHeldKeyNotLicensed refuses a new tenant or deployment KEK under an
+	// HSM or cloud KMS key without an active Enterprise license.
+	ErrHeldKeyNotLicensed = errors.New("tenantseal: a new HSM or KMS key needs an Enterprise license")
 	// ErrInvalidWrapperConfig means the operator registry itself is ambiguous or
 	// incomplete. It is returned at construction, before any tenant access.
 	ErrInvalidWrapperConfig = errors.New("tenantseal: invalid local wrapper configuration")

@@ -210,7 +210,7 @@ func (s *Server) ManageKey(ctx context.Context, req *signerpb.ManageKeyRequest) 
 	if err := s.authorizeManagedLifecycle(ctx, req); err != nil {
 		return nil, err
 	}
-	result, replayed, err := s.managedKeys.execute(ctx, req)
+	result, replayed, err := s.managedKeys.execute(ctx, req, s.heldKeyRefusal)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +442,7 @@ func (r *managedKeyRuntime) saveSignRecord(record managedKeySignRecord) error {
 	return atomicJSONFile(r.signRecordPath(record.OperationID), record)
 }
 
-func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKeyRequest) (managedKeyJournalResult, bool, error) {
+func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKeyRequest, refuseNew func() error) (managedKeyJournalResult, bool, error) {
 	jr, err := validateManagedKeyRequest(req)
 	if err != nil {
 		return managedKeyJournalResult{}, false, err
@@ -491,6 +491,13 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 		}
 	}
 
+	// Only a command not yet journaled is refused: one accepted before a
+	// license lapsed is finished, and replays its result, above.
+	if jr.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE) || jr.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE) {
+		if err := refuseNew(); err != nil {
+			return managedKeyJournalResult{}, false, err
+		}
+	}
 	op := managedKeyOperation{Version: managedKeyJournalVersion, Request: jr, Status: "executing"}
 	if err := r.saveOperation(op); err != nil {
 		return managedKeyJournalResult{}, false, status.Errorf(codes.Internal, "persist managed-key intent: %v", err)

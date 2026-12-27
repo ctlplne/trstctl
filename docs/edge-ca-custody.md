@@ -174,6 +174,13 @@ itself still only grows, and the CLI and console reconcile keep working.
 
 ## PKCS#11 alternative
 
+Keeping an offline site's CA key in an HSM is
+[Enterprise](editions.md#keys-in-an-hsm-a-cloud-kms-or-under-your-own-master-key).
+Only the `trstctl-agent-pkcs11` image can do it; other agents refuse and say so.
+The control plane checks the license when it delegates a CA to such a site.
+After a license lapses, sites already delegated keep issuing and renewing, and
+no new site is set up. A TPM or a protected file needs no license.
+
 Set `--edge-key-provider pkcs11` and configure
 `--edge-pkcs11-module`, `--edge-pkcs11-token`, and
 `--edge-pkcs11-pin-file` for both CSR creation and issuance. The shipping module
@@ -182,8 +189,8 @@ creates persistent RSA-2048 private objects with `CKA_SENSITIVE=true` and
 `allowed_key_providers`.
 
 The default static artifact has CGO disabled and therefore refuses this lane.
-Build the agent with CGO enabled on the token host so it can load the vendor's
-native PKCS#11 module; a static artifact never substitutes software custody.
+Use the `trstctl-agent-pkcs11` image on the token host, which loads the vendor's
+native PKCS#11 module; no agent substitutes software custody for it.
 
 The host TPM attestation still authenticates the host and binds the request to
 the CSR, but it cannot attest a different PKCS#11 object. Without more, evidence

@@ -2784,7 +2784,7 @@ key. The returned short-lived bearer goes through the existing hand-written
 `internal/secretsync` Azure Key Vault pusher. It replaces this sync target's
 static `token_ref`; the similarly named
 `TRSTCTL_MANAGED_KEYS_AZURE_BEARER_TOKEN(_FILE)` settings and
-`internal/kms/azurekv` are a separate managed-key child-signer path.
+`ee/kms/azurekv` are a separate managed-key child-signer path.
 
 Like the other two providers, Azure exchanges only during a bounded secret-sync
 outbox delivery. The request handler merely journals the work. Air-gapped mode records

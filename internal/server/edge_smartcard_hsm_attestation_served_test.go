@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +27,10 @@ import (
 // together with an X.509 chain is refused; a malformed CV root is refused
 // when the segment is saved.
 func TestServedSmartCardHSMEdgeKeyAttestedByItsDeviceA175L3(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	var lapsed atomic.Bool
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.OfflineHSMCustody = func() bool { return !lapsed.Load() }
+	})
 	ctx := context.Background()
 	operator := seedServedAPIToken(t, ctx, h.store, h.tenant, "edge-operator", []string{"issuers:write", "issuers:read", "certs:issue"})
 	approverOne := seedServedAPIToken(t, ctx, h.store, h.tenant, "custodian-one", []string{"issuers:write", "issuers:read"})
@@ -153,5 +157,20 @@ func TestServedSmartCardHSMEdgeKeyAttestedByItsDeviceA175L3(t *testing.T) {
 	// The X.509 vendor root pinned beside the CV root still works.
 	if code, body := mint("a175l3-mint-x509", csr, nil, chain); code != http.StatusCreated || !strings.Contains(string(body), `"custody_assurance":"hardware_key_attested"`) {
 		t.Fatalf("X.509 token chain beside a CV root = %d %s", code, body)
+	}
+
+	// A lapsed license: the site whose key is in the card already is delegated
+	// again, and no new key is.
+	lapsed.Store(true)
+	if code, body := mint("a175l3-lapsed-same-key", csr, evidence(card, request), nil); code != http.StatusCreated {
+		t.Fatalf("delegating the known HSM key after the license lapsed = %d %s", code, body)
+	}
+	newCSR, newRequest, err := card.GenerateKey("a key made after the lapse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := mint("a175l3-lapsed-new-key", newCSR, evidence(card, newRequest), nil); code != http.StatusForbidden ||
+		!strings.Contains(string(body), "license has lapsed") {
+		t.Fatalf("delegating a new HSM key after the license lapsed = %d %s", code, body)
 	}
 }

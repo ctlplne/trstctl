@@ -9,7 +9,6 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/kms/pkcs11"
 	"trstctl.com/trstctl/internal/kms/tpm"
 )
 
@@ -47,14 +46,7 @@ func openProductionEdgeCAKeyProvider(opts edgeCAOptions) (crypto.EdgeCAKeyProvid
 			return nil, nil, fmt.Errorf("read PKCS#11 user PIN: %w", err)
 		}
 		defer secret.Wipe(pin)
-		session, err := pkcs11.OpenModuleSession(pkcs11.ModuleConfig{
-			ModulePath: opts.pkcs11Module, TokenLabel: opts.pkcs11Token,
-			UserPIN: pin, KeyLabelPrefix: opts.pkcs11KeyLabelPrefix,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		return pkcs11.New(session), session.Close, nil
+		return openHSMEdgeCAKeyProvider(opts, pin)
 	default:
 		return nil, nil, fmt.Errorf("provider %q is not a hardware edge CA provider", opts.keyProvider)
 	}

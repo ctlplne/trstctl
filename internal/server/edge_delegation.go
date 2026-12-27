@@ -44,6 +44,8 @@ type edgeDelegationService struct {
 	orch      *orchestrator.Orchestrator
 	signer    SignerProvider
 	signAuthz signing.SignTokenProvider
+	// hsmCustody is Deps.OfflineHSMCustody.
+	hsmCustody func() bool
 
 	mu      sync.Mutex
 	signers map[string]*signing.RemoteSigner
@@ -55,7 +57,8 @@ func (s *Server) buildEdgeDelegationService(d Deps, orch *orchestrator.Orchestra
 	}
 	return &edgeDelegationService{
 		store: d.Store, orch: orch, signer: d.Signer, signAuthz: s.signAuthz,
-		signers: map[string]*signing.RemoteSigner{},
+		hsmCustody: d.OfflineHSMCustody,
+		signers:    map[string]*signing.RemoteSigner{},
 	}
 }
 
@@ -175,6 +178,9 @@ func (s *edgeDelegationService) MintDelegation(ctx context.Context, tenantID str
 	if err != nil {
 		return api.EdgeDelegation{}, edgeAttestationRefusal(err)
 	}
+	if err := s.checkHSMCustody(ctx, tenantID, provider, crypto.SHA256Hex(attestation.CSRKeySHA256)); err != nil {
+		return api.EdgeDelegation{}, err
+	}
 	token, custody, err := edgeTokenCustody(provider, custody, policy, req.PKCS11AttestationChainDER, req.SmartCardHSMAttestation, req.CSRDER, time.Now().UTC())
 	if err != nil {
 		return api.EdgeDelegation{}, err
@@ -188,6 +194,34 @@ func (s *edgeDelegationService) MintDelegation(ctx context.Context, tenantID str
 		return api.EdgeDelegation{}, err
 	}
 	return edgeDelegationView(delegation, time.Now().UTC()), nil
+}
+
+// checkHSMCustody is the license check for an offline site that keeps its CA
+// key in an HSM, which is Enterprise. The agent on that site holds no license,
+// so the check is here. keySHA256 is the CA key asked about: after a license
+// lapses, a key that was delegated before is delegated again, and no new one.
+func (s *edgeDelegationService) checkHSMCustody(ctx context.Context, tenantID, provider, keySHA256 string) error {
+	if provider != "pkcs11" {
+		return nil
+	}
+	if s.hsmCustody == nil {
+		return fmt.Errorf("%w: keeping an offline site's CA key in an HSM needs an Enterprise license; use tpm2 or software custody",
+			api.ErrEdgeDelegationRefused)
+	}
+	if s.hsmCustody() {
+		return nil
+	}
+	rows, err := s.store.ListEdgeDelegations(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	for _, d := range rows {
+		if d.KeyProvider == provider && d.RevokedAt == nil && edgeRecordedCSRKey(d) == keySHA256 {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: the Enterprise license has lapsed: sites whose CA key is already in an HSM keep renewing, but no new one can be set up; renew the license, or use tpm2 or software custody",
+		api.ErrEdgeDelegationRefused)
 }
 
 func (s *edgeDelegationService) ListDelegations(ctx context.Context, tenantID string) ([]api.EdgeDelegation, error) {

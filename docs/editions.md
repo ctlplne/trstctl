@@ -256,6 +256,41 @@ features in `internal/license`.
 | SSH CA | Free | SSH certificate authority endpoints and KRL publication. |
 | TSA | Free | Timestamping authority surface. |
 
+## Keys in an HSM, a cloud KMS or under your own master key
+
+Keeping one of trstctl's own keys outside the server's files is Enterprise
+(`byok`): a CA, signing or code-signing key held in an HSM or a cloud KMS,
+managed keys, tenant KEKs under an HSM or a KMS key, the signer's key store
+wrapped by one, and an offline site's CA key in an HSM. The PKCS#11, YubiHSM and
+cloud KMS drivers ship in the official programs and images, switched off until a
+license turns them on. A build from source without `ee/` cannot switch them on.
+
+Keeping keys under a local KEK file, a TPM, or a file for an offline site's CA
+is free. So are key discovery for the inventory, delivery of certificates and
+secrets to cloud stores, listing certificates on a server's own hardware token,
+and certificates for a key that the requester holds.
+
+- **Without a license** each of these is refused, and the message says that it
+  needs a license.
+- **After a license lapses** keys that are already held there keep signing,
+  renewing and revoking. New ones are refused: no new or rotated managed key, no
+  new tenant KEK, no key store newly put under a KMS or HSM key, and no new
+  offline site with its CA key in an HSM.
+- **Going back never needs a license.** Stop the signer and move its key store
+  onto a local KEK file, then start it with `--kek` and without `--kms-*`:
+
+  ```sh
+  trstctl-signer --rewrap-keystore --keystore /var/lib/trstctl/signer-keys \
+    --kms-provider awskms --kms-key-ref <key> --rewrap-to-kek /etc/trstctl/kek/kek.bin
+  ```
+
+  Use the official signer program; it includes the KMS calls that this needs.
+  Migrate a tenant or deployment KEK back to a `local_file` wrapper while the
+  signer still holds its custody (a lapsed license allows that).
+
+The offline agent holds no license: the control plane checks the license when
+an offline site is delegated a CA with its key in an HSM.
+
 ## License-Gated Features
 
 This table mirrors `internal/license` exactly. A feature absent from this table is

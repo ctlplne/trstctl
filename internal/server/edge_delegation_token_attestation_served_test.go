@@ -25,7 +25,7 @@ import (
 // a request without one; without the requirement a request without one keeps
 // the operator-claim label.
 func TestServedPKCS11EdgeKeyAttestedByItsToken(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	h := newOperatingServedHarness(t, config.Protocols{}, withLicensedHSMCustody)
 	ctx := context.Background()
 	operator := seedServedAPIToken(t, ctx, h.store, h.tenant, "edge-operator", []string{"issuers:write", "issuers:read", "certs:issue"})
 	approverOne := seedServedAPIToken(t, ctx, h.store, h.tenant, "custodian-one", []string{"issuers:write", "issuers:read"})

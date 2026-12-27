@@ -280,6 +280,10 @@ type Deps struct {
 	// refuses mutating HTTP requests for a licensed feature that is read-only
 	// at request time (C0431).
 	CommercialWriteGates []CommercialWriteGate
+	// OfflineHSMCustody is supplied only by the tagged EE attach seam when the
+	// license grants keys held in an HSM, and answers whether a new one may be
+	// set up. Nil refuses an offline site that keeps its CA key in an HSM.
+	OfflineHSMCustody func() bool
 	// CodeSigning enables the served code-signing surface (CLM-06/F50): key-backed
 	// artifact signing through a compile-time key resolver (PKCS#11/HSM when supplied,
 	// software keys otherwise), keyless/Sigstore signing through configured Fulcio-style

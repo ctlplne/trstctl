@@ -25,11 +25,11 @@ import (
 	"sort"
 	"strings"
 
+	"trstctl.com/trstctl/ee/kms/pkcs11"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/kmswrap"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/tenantwrap"
-	"trstctl.com/trstctl/internal/kms/pkcs11"
 	"trstctl.com/trstctl/internal/signing"
 )
 

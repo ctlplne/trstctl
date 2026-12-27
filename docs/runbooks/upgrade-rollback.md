@@ -51,6 +51,9 @@ pipelines on a test installation first.
 - **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of
   `codesign_approval_required`, and a key's `state` can be `revoked`, `retired`, `ended` or `not_yet_valid`. Keys made
   through the API are not there after a return to 0.7.5, and an exchanged key from the configuration signs again there.
+- **An offline site's CA key in an HSM needs an Enterprise license**, like the other keys that an
+  HSM or a cloud KMS holds. Without one the control plane refuses the site's next delegation and
+  says so; a TPM or software custody stays free.
 - **An agent ID belongs to one workload, and a shared issuer needs a bound.** See the
   "Before you upgrade" list in the changelog: register the agent IDs that wait, add
   `bound_subjects`, or `bound_claims` on a claim that names you (such as `repository_owner`),

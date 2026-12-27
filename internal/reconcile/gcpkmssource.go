@@ -31,7 +31,7 @@ import (
 // identity (its resource name, which is how trstctl's managed-key record names
 // it), algorithm, state and whether the key rotates on a schedule. By default
 // it asserts only the keys trstctl created: their IDs carry trstctl's
-// operation prefix (internal/kms/gcpkms gcpOperationKeyID). A key labelled as
+// operation prefix (ee/kms/gcpkms gcpOperationKeyID). A key labelled as
 // another tenant's is never asserted, so a tenant's round over a key ring
 // several tenants share reads only its own keys and unlabelled keys created
 // before the tenant label existed. It pairs with the managed-key authority for
@@ -48,12 +48,12 @@ const (
 	gcpKMSSourceMaxVersions = 10000
 	gcpKMSSourceMaxPages    = 200
 	// gcpKMSTenantLabel names the tenant a key trstctl created belongs to
-	// (internal/kms/gcpkms tenantLabelKey).
+	// (ee/kms/gcpkms tenantLabelKey).
 	gcpKMSTenantLabel = "trstctl-tenant"
 )
 
 // gcpKMSManagedPrefixes are the prefixes of the crypto key IDs trstctl
-// creates (internal/kms/gcpkms gcpOperationKeyID).
+// creates (ee/kms/gcpkms gcpOperationKeyID).
 var gcpKMSManagedPrefixes = []string{"trstctl-g-", "trstctl-r-"}
 
 // GCPKMSSourceConfig is the core-owned shape operator config maps onto.
@@ -272,7 +272,7 @@ func gcpKMSVersionStatus(state string) (string, bool) {
 }
 
 // gcpKMSAlgorithm spells a Cloud KMS version algorithm the way trstctl's
-// managed-key record does (internal/kms/gcpkms versionAlgorithm in reverse);
+// managed-key record does (ee/kms/gcpkms versionAlgorithm in reverse);
 // an algorithm trstctl does not manage keeps Cloud KMS's own name.
 func gcpKMSAlgorithm(algorithm string) string {
 	switch {

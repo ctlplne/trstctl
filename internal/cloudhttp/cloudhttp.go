@@ -29,8 +29,8 @@
 //
 // Adoption (CODE-006): every cloud provider family now routes its JSON/REST
 // round-trip through cloudhttp.JSON —
-//   - the bearer/API-key KMS backends internal/kms/gcpkms and internal/kms/azurekv;
-//   - internal/kms/awskms, which passes a SigV4 Signer (its keyed MAC stays in the
+//   - the bearer/API-key KMS backends ee/kms/gcpkms and ee/kms/azurekv;
+//   - ee/kms/awskms, which passes a SigV4 Signer (its keyed MAC stays in the
 //     awskms package, behind the crypto boundary) so AWS keeps its request signing
 //     while sharing the bounded-read / timeout-floor / error-normalization core;
 //   - the eight internal/dns/* DNS-01 providers (cloudflare, ns1, azuredns, googledns,

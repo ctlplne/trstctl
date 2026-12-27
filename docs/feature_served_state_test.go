@@ -246,17 +246,20 @@ func TestReadmeCapabilityInventoryCountsMatchCode(t *testing.T) {
 		t.Fatalf("secret-sync provider catalog inventory=%d, want 47", got)
 	}
 
-	kmsEntries, err := os.ReadDir(filepath.FromSlash("../internal/kms"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Shared client plumbing (kmsconn) and the signer key store's wrap adapter
-	// (wrapadapter) sit beside the backends but are not backends.
+	// (wrapadapter) sit beside the backends but are not backends. The HSM and
+	// cloud KMS backends live under ee/; the TPM stays in the core.
 	notBackends := map[string]bool{"kmsconn": true, "wrapadapter": true}
 	kms := 0
-	for _, entry := range kmsEntries {
-		if entry.IsDir() && !notBackends[entry.Name()] {
-			kms++
+	for _, dir := range []string{"../internal/kms", "../ee/kms"} {
+		kmsEntries, err := os.ReadDir(filepath.FromSlash(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range kmsEntries {
+			if entry.IsDir() && !notBackends[entry.Name()] {
+				kms++
+			}
 		}
 	}
 	if kms != 6 {
