@@ -173,9 +173,13 @@ func TestRecordWaitFollowsAliasesDelegationsAndCutAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	validation.mu.Lock()
 	validation.cuts["child.val.test."] = []dns.RR{cut}
+	validation.mu.Unlock()
 	child := startFakeDNS(t, false, `x.child.val.test. 1 IN TXT "val" "ue"`)
+	child.mu.Lock()
 	child.truncate = true
+	child.mu.Unlock()
 	zones := lab(resolver, map[string]*fakeDNS{"10.0.0.1": parent, "10.0.0.2": validation, "10.0.0.3": child})
 
 	seen := wait(t, RecordWait{DNS: zones, Name: "_acme-challenge.example.test", Value: "value", Budget: 5 * time.Second})

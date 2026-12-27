@@ -34,6 +34,8 @@ const { apiMock } = vi.hoisted(() => ({
     applySelectedRenewal: vi.fn(),
     bulkRevokeIdentities: vi.fn(),
     closeIdentities: vi.fn(),
+    handOverIdentities: vi.fn(),
+    profiles: vi.fn(),
   },
 }));
 
@@ -1580,6 +1582,56 @@ describe("lifecycle actions from the UI", () => {
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+  });
+
+  it("hands selected sites over in one request, reads the list again and lets go of the selection", async () => {
+    apiMock.identities.mockResolvedValue([
+      { id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+      { id: "site-2", name: "two.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+    ]);
+    const answer = (preview: boolean, result: string) => ({
+      preview,
+      items: ["one", "two"].map((name, at) => ({ identity_id: `site-${at + 1}`, name: `${name}.example.test`, state: "deployed", result })),
+    });
+    apiMock.handOverIdentities.mockResolvedValueOnce(answer(true, "would_hand_over"));
+    const user = userEvent.setup();
+    renderIdentities();
+
+    await user.click(await screen.findByLabelText("Select one.example.test"));
+    await user.click(screen.getByLabelText("Select two.example.test"));
+    await user.click(screen.getByRole("button", { name: "Hand over" }));
+    const dialog = await screen.findByRole("dialog", { name: "Hand over 2 sites" });
+    await user.type(within(dialog).getByLabelText("Who takes them"), "Web hosting team");
+    await user.click(within(dialog).getByRole("button", { name: "Review" }));
+
+    const reads = apiMock.identities.mock.calls.length;
+    apiMock.handOverIdentities.mockResolvedValueOnce(answer(false, "handed_over"));
+    await user.click(await within(dialog).findByRole("button", { name: "Hand over 2" }));
+    expect(await within(dialog).findAllByText("Handed over")).toHaveLength(2);
+    expect(apiMock.handOverIdentities).toHaveBeenLastCalledWith(
+      { identity_ids: ["site-1", "site-2"], handed_to: "Web hosting team", preview: false },
+      expect.any(String),
+    );
+    await waitFor(() => expect(apiMock.identities.mock.calls.length).toBeGreaterThan(reads));
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+  });
+
+  it("offers the hand-over and another certificate profile from the details of a site", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" }]);
+    apiMock.profiles.mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderIdentities();
+    const details = await openIdentityDetails(user, "one.example.test");
+    await user.click(await within(details).findByRole("button", { name: "Hand over to somebody else" }));
+    const handOver = await screen.findByRole("dialog", { name: /one\.example\.test/ });
+    await user.click(within(handOver).getByRole("button", { name: "Cancel" }));
+    await user.click(await within(details).findByRole("button", { name: "Change certificate profile" }));
+    const profile = await screen.findByRole("dialog", { name: "Change the certificate profile of one.example.test" });
+    await user.click(within(profile).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: /certificate profile of/ })).not.toBeInTheDocument();
+    expect(apiMock.handOverIdentities).not.toHaveBeenCalled();
   });
 
   it("opens the same review for one site from its details and changes nothing when it is cancelled", async () => {
