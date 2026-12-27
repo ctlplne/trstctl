@@ -57,6 +57,11 @@ REPOSITORY_GUARDS = {
 }
 
 
+# Tests build and run the programs themselves, with a plain "go build". The tag has to reach
+# those commands too, so it is in the environment and not only on our own command lines.
+os.environ["GOFLAGS"] = " ".join([os.environ.get("GOFLAGS", ""), "-tags=trstctl_core"]).strip()
+
+
 def run(cwd: Path, *command: str, **env: str) -> None:
     print("+", " ".join(command[:8]), flush=True)
     subprocess.run(command, cwd=cwd, check=True, env=dict(os.environ, **env))
@@ -71,7 +76,7 @@ def build_console(tree: Path) -> None:
 
 def build(tree: Path, out: Path) -> None:
     for name in PROGRAMS:
-        run(tree, "go", "build", "-tags", "trstctl_core", "-trimpath", "-buildvcs=false",
+        run(tree, "go", "build", "-trimpath", "-buildvcs=false",
             "-o", str(out / name), f"./cmd/{name}", CGO_ENABLED="0")
 
 
@@ -98,15 +103,15 @@ def index(tree: Path) -> None:
 def test(tree: Path) -> None:
     skipped = "^(" + "|".join(guard_names(tree)) + ")$"
     index(tree)
-    run(tree, "go", "vet", "-tags", "trstctl_core", "./...")
-    listed = subprocess.run(["go", "list", "-tags", "trstctl_core", "./..."], cwd=tree, check=True,
+    run(tree, "go", "vet", "./...")
+    listed = subprocess.run(["go", "list", "./..."], cwd=tree, check=True,
                             capture_output=True, text=True).stdout.split()
-    run(tree, "go", "test", "-tags", "trstctl_core", "-count=1", "-timeout", "40m",
+    run(tree, "go", "test", "-count=1", "-timeout", "40m",
         "-skip", skipped, *[p for p in listed if p not in UNTESTED])
 
 
 def linked_paid_packages(tree: Path) -> list[str]:
-    out = subprocess.run(["go", "list", "-tags", "trstctl_core", "-deps", *(f"./cmd/{n}" for n in PROGRAMS)],
+    out = subprocess.run(["go", "list", "-deps", *(f"./cmd/{n}" for n in PROGRAMS)],
                          cwd=tree, check=True, capture_output=True, text=True).stdout.split()
     return [p for p in out if p == "trstctl.com/trstctl/ee" or p.startswith("trstctl.com/trstctl/ee/")]
 

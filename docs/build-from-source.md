@@ -33,9 +33,12 @@ commercial feature then answers that it needs a license.
 
 ## Test
 
+Tests build the programs themselves, so set the tag for every Go command:
+
 ```bash
-go vet -tags trstctl_core ./...
-go test -tags trstctl_core ./cmd/...
+export GOFLAGS=-tags=trstctl_core
+go vet ./...
+go test ./cmd/...
 ```
 
 To repeat what continuous integration does, on a copy that has no `ee/`:
