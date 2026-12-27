@@ -20,7 +20,7 @@ func TestPurgeLooksAtEveryPlaceOfADestination(t *testing.T) {
 	writeFixtureFile(t, key, []byte("-----BEGIN PRIVATE KEY-----\ncompromised\n-----END PRIVATE KEY-----\n"))
 
 	got := executePurge(f.profile, f.intent, f.ledger, nil)
-	left, err := os.ReadFile(key)
+	left, err := os.ReadFile(key) // #nosec G304 -- a file that this test made in its own folder (CWE-22)
 	if err != nil && os.IsNotExist(err) {
 		return
 	}

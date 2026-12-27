@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-trstctl-Commercial
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
 package provider
 
@@ -75,8 +75,8 @@ func (s *Service) leave(ctx context.Context, actor Operator, operatorID, reason 
 		return result, err
 	}
 	leaver := api.ProviderLeaver{OperatorID: identity.ID, By: firstNonEmptyString(actor.Email, actor.ID),
-		Names: []api.ProviderName{{Kind: "directory ID", Value: identity.ID}, {Kind: "identity provider subject", Value: identity.ExternalID},
-			{Kind: "user name", Value: identity.UserName}, {Kind: api.ProviderMailName, Value: identity.Email}}}
+		Names: []api.ProviderName{{Kind: "directory ID", Name: identity.ID}, {Kind: "identity provider subject", Name: identity.ExternalID},
+			{Kind: "user name", Name: identity.UserName}, {Kind: api.ProviderMailName, Name: identity.Email}}}
 	keys := slices.Compact([]string{identity.ID, identity.ExternalID})
 	for _, customer := range customers {
 		if customer.Status == TenantOffboarded {

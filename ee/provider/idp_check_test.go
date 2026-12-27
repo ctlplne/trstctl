@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-trstctl-Commercial
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
 package provider
 

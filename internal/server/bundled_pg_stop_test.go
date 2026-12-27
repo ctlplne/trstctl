@@ -176,7 +176,7 @@ func removePostmasterFiles(t *testing.T, dataDir string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = os.RemoveAll(owner.socketDir)
+		_ = os.RemoveAll(owner.socketDir) // #nosec G703 -- the private folder of the server that this test started (CWE-22)
 		for dir := strings.Fields(string(command))[0]; len(dir) > 1; dir = filepath.Dir(dir) {
 			if strings.HasPrefix(filepath.Base(dir), "trstctl-pg-verified-") {
 				_ = os.RemoveAll(dir)

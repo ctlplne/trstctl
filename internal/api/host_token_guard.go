@@ -14,7 +14,7 @@ import (
 // settings that hostTokenGuarded already lists: give a decision on a request,
 // change who gets in, or make another credential. Every operation that records
 // an approval is refused too.
-var hostTokenRouteRefusals = map[string]string{
+var hostTokenRouteRefusals = map[string]string{ // #nosec G101 -- names of operations and plain words, no credential (CWE-798)
 	"upsertMember":                      "who is a member",
 	"offboardMember":                    "who is a member",
 	"defineTenantCustomRole":            "what a role allows",

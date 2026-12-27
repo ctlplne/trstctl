@@ -23,7 +23,7 @@ type ProviderLeaver struct {
 
 // ProviderName is one name a person goes by, and what kind of name it is.
 type ProviderName struct {
-	Kind, Value string
+	Kind, Name string
 }
 
 // ProviderMailName is the kind of name that is compared without regard to case.
@@ -33,7 +33,7 @@ const ProviderMailName = "email address"
 // never a part of it.
 func matchProviderName(names []ProviderName, subject string) string {
 	for _, name := range names {
-		if name.Value != "" && (name.Value == subject || name.Kind == ProviderMailName && strings.EqualFold(name.Value, subject)) {
+		if name.Name != "" && (name.Name == subject || name.Kind == ProviderMailName && strings.EqualFold(name.Name, subject)) {
 			return name.Kind
 		}
 	}

@@ -51,7 +51,7 @@ func TestMigrationFactsReadTheMembersOfTheEvidence(t *testing.T) {
 
 // A token is revoked for a leaver only when its subject is one of their whole names.
 func TestMatchProviderNameIsNeverAPart(t *testing.T) {
-	names := []ProviderName{{Kind: "user name", Value: "omar"}, {Kind: ProviderMailName, Value: "omar@msp.example"}}
+	names := []ProviderName{{Kind: "user name", Name: "omar"}, {Kind: ProviderMailName, Name: "omar@msp.example"}}
 	for subject, want := range map[string]string{"omar": "user name", "OMAR@msp.example": ProviderMailName,
 		"Omar": "", "omar2": "", "omar@msp.example.org": "", "": ""} {
 		if got := matchProviderName(names, subject); got != want {
