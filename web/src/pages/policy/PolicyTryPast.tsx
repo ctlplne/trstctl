@@ -36,6 +36,7 @@ export function PolicyTryPast({ module }: { module: string }) {
           {result.incomplete || result.not_evaluated ? (
             <p>{t("governance.try.incomplete", { incomplete: result.incomplete, notEvaluated: result.not_evaluated })}</p>
           ) : null}
+          {result.details_withheld ? <p>{t("governance.try.withheld")}</p> : null}
           <ul className="list-disc ps-5">
             {result.changed.map((item, index) => (
               <li key={`${item.at}:${item.subject}:${index}`} className="wrap-anywhere">

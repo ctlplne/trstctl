@@ -475,7 +475,9 @@ import (
 // Version 178 keeps the incidents of compromise, open and closed. An earlier snapshot would
 // restore an installation that no longer knows of an incident nobody has closed. It also keeps
 // the reconciled offline emergency certificates.
-const SnapshotFormatVersion = 178
+// Version 179 keeps who took the right to decide from whom. Without it a restored read
+// model would let a person who removed the others stand alone.
+const SnapshotFormatVersion = 179
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -595,6 +597,8 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"compromise_incidents",
 	"compromise_incident_covers",
 	"breakglass_offline_receipts",
+	// Format 179: who took the right to decide from whom.
+	"tenant_removed_deciders",
 	// Format 87: P12's factory batches and their birth certificates.
 	"factory_batches", "factory_birth_certificates",
 	// Format 88: P13's incident closures.
@@ -1122,7 +1126,8 @@ SELECT jsonb_build_object(
   -- The fifth object is full: the incidents of compromise start a sixth.
   'compromise_incidents', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incidents t),
   'compromise_incident_covers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incident_covers t),
-  'breakglass_offline_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM breakglass_offline_receipts t)
+  'breakglass_offline_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM breakglass_offline_receipts t),
+  'tenant_removed_deciders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_removed_deciders t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

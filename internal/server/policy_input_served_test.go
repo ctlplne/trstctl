@@ -43,7 +43,7 @@ reason := sprintf("input was %v", [input.request]) if refused
 		d.EnablePolicyGate = true
 		d.PolicyModule = module
 	})
-	tok := seedScopedToken(t, h.store, h.tenant, "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue", "policy:write", "policy:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue", "policy:write", "policy:read", "audit:read")
 	create := func(path, key string, body any, want int) string {
 		t.Helper()
 		status, raw := secretsReqKey(t, h, http.MethodPost, path, tok, key, body)

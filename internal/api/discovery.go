@@ -36,6 +36,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/discovery/serviceaccount"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pamsignin"
@@ -1922,6 +1923,9 @@ func validateDiscoverySourceRequest(req discoverySourceRequest) (json.RawMessage
 	}
 	if len(cfg) > 64*1024 {
 		return nil, errStatus(http.StatusRequestEntityTooLarge, "discovery source config exceeds 64 KiB")
+	}
+	if err := inputtext.OneSpelling(cfg); err != nil {
+		return nil, errStatusFrom(http.StatusBadRequest, err)
 	}
 	if err := sourcecatalog.ValidateControlFieldCase(cfg); err != nil {
 		return nil, errStatusFrom(http.StatusBadRequest, err)

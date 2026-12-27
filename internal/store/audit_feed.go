@@ -22,6 +22,10 @@ func (s *Store) EnsureAuditFeedNameAvailable(ctx context.Context, tenantID, id, 
 	return s.EnsureTenantNameAvailable(ctx, "audit_feed_destinations", tenantID, id, name)
 }
 
+// MaxAuditFeedInterval is the longest time, in seconds, between two sendings of a feed. A
+// feed that an earlier release stored with a longer one is sent once a day.
+const MaxAuditFeedInterval = 86400
+
 // AuditFeed is one tenant-owned standing collector instruction plus its latest
 // durable delivery posture. TokenRef is a pointer only; credential bytes never
 // enter this read model.
@@ -154,7 +158,7 @@ func (s *Store) ApplyAuditFeedScheduleCheckedTx(
 ) error {
 	command, err := tx.Exec(ctx,
 		`UPDATE audit_feed_destinations
-		    SET next_run_at = $6::timestamptz + ($5::integer * interval '1 second'),
+		    SET next_run_at = $6::timestamptz + (LEAST($5::integer, 86400) * interval '1 second'),
 		        lag_records = 0,
 		        updated_at = $6::timestamptz
 		  WHERE tenant_id = $1 AND id = $2 AND config_event_sequence = $3
@@ -212,7 +216,7 @@ func (s *Store) ApplyAuditFeedBatchQueuedTx(ctx context.Context, tx pgx.Tx, batc
 		        lag_records = $8,
 		        last_attempt_at = $6::timestamptz,
 		        last_error_code = '',
-		        next_run_at = $6::timestamptz + ($7::integer * interval '1 second'),
+		        next_run_at = $6::timestamptz + (LEAST($7::integer, 86400) * interval '1 second'),
 		        updated_at = $6::timestamptz
 		  WHERE tenant_id = $1 AND id = $2
 		    AND last_delivered_sequence < $3
@@ -455,7 +459,7 @@ func (s *Store) AuditFeedsDue(ctx context.Context, tenantID string, now time.Tim
 			// records rather than skipping them, and next_run_at was already
 			// advanced by one interval when the batch was queued, so this resumes
 			// at the feed's configured cadence instead of spinning.
-			` WHERE f.tenant_id = $1 AND f.enabled AND f.next_run_at <= $2
+			` WHERE f.tenant_id = $1 AND f.enabled AND (f.next_run_at <= $2 OR f.next_run_at > $2::timestamptz + interval '1 day')
 			    AND f.last_status <> 'queued'
 			  ORDER BY f.next_run_at, f.id LIMIT $3`, tenantID, now, limit)
 		if err != nil {

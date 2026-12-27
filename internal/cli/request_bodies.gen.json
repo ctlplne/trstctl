@@ -2066,7 +2066,8 @@
    {
     "name": "interval_seconds",
     "type": "integer",
-    "required": true
+    "required": true,
+    "description": "60 to 86400 (one day)"
    },
    {
     "name": "name",
@@ -2091,7 +2092,7 @@
    {
     "name": "reason",
     "type": "string",
-    "description": "Why the feed stops or goes to another address, where a second person decides that"
+    "description": "Why a feed that is on changes, where a second person decides that: every change except its name and a shorter interval"
    },
    {
     "name": "token_ref",
@@ -12410,7 +12411,8 @@
    {
     "name": "interval_seconds",
     "type": "integer",
-    "required": true
+    "required": true,
+    "description": "60 to 86400 (one day)"
    },
    {
     "name": "name",
@@ -12435,7 +12437,7 @@
    {
     "name": "reason",
     "type": "string",
-    "description": "Why the feed stops or goes to another address, where a second person decides that"
+    "description": "Why a feed that is on changes, where a second person decides that: every change except its name and a shorter interval"
    },
    {
     "name": "token_ref",

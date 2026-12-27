@@ -373,7 +373,8 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 				held = existing.Roles
 			}
 		}
-		if err := a.decideRoleGrant(ctx, tenantID, principal.Subject, idempotencyKey, subject, held, req.Roles, req.Reason); err != nil {
+		ctx, err = a.decideRoleGrant(ctx, tenantID, principal.Subject, idempotencyKey, subject, held, req.Roles, req.Reason)
+		if err != nil {
 			return 0, nil, err
 		}
 		member, err := a.orch.UpsertTenantMemberWithAdmission(ctx, tenantID, store.TenantMember{

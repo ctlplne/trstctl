@@ -124,6 +124,8 @@ type Orchestrator struct {
 	// twoPersonRules is set where the installation asks a second person for privileged
 	// actions; a new certificate rule that grants more than the others then waits too.
 	twoPersonRules bool
+	// authority says which changes of rights need a decision of two people.
+	authority AuthorityRules
 	// claimableAgentJobKinds is the server-owned dispatch allowlist. The
 	// configured bit distinguishes legacy embedded orchestrators (which did not
 	// supply this production concern) from a served agent channel whose explicit

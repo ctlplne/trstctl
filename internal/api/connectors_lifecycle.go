@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/heldkey"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/plugincensus"
@@ -1881,6 +1882,10 @@ func parseDeploymentTargetRequestIn(ctx context.Context, raw json.RawMessage) (d
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "request body must be a JSON object")
+	}
+	// The body and its config are stored: one spelling of each field.
+	if err := inputtext.OneSpelling(raw); err != nil {
+		return deploymentTargetRequest{}, errStatusFrom(http.StatusBadRequest, err)
 	}
 	if containsInlineSecret(obj) {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "connector targets accept credential references, not inline secret values")

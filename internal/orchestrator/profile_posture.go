@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -51,6 +52,10 @@ func (o *Orchestrator) ReconcileProfileRSAFloorPosture(ctx context.Context, tena
 		var spec profile.CertificateProfile
 		if err := json.Unmarshal(rec.Spec, &spec); err != nil {
 			return changed, fmt.Errorf("orchestrator: decode profile %s v%d: %w", rec.Name, rec.Version, err)
+		}
+		if _, _, err := profile.Decode(rec.Spec); err != nil {
+			slog.Default().Warn("a stored certificate rule has a field that is refused today; it is read as before. Save it again with each field once",
+				slog.String("tenant_id", tenantID), slog.String("profile", rec.Name), slog.Int("version", rec.Version), slog.String("reason", err.Error()))
 		}
 		n, err := o.reconcileProfileRSAFloor(ctx, tenantID, rec, spec)
 		changed += n

@@ -201,3 +201,20 @@ func BuiltinRolesLacking(right Permission) []string {
 	}
 	return out
 }
+
+// GoverningRights returns, of permissions, what lets a holder decide a request or
+// administer who may do what: the rights that a second person has to agree to.
+func GoverningRights(permissions []Permission) []Permission {
+	role := Role{Permissions: permissions}
+	rights := []Permission{AccessWrite, AccessRoleAssign}
+	for _, kind := range ApprovalKinds() {
+		rights = append(rights, kind.Right())
+	}
+	var out []Permission
+	for _, right := range rights {
+		if role.Allows(right) && !slices.Contains(out, right) {
+			out = append(out, right)
+		}
+	}
+	return out
+}

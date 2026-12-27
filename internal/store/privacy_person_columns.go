@@ -167,6 +167,8 @@ var privacyPersonNameColumns = []string{
 	"tenant_personal_keys.set_by",
 	"tenant_key_domains.last_transition_actor",
 	"tenant_provider_permissions.set_by",
+	"tenant_removed_deciders.removed_by",
+	"tenant_removed_deciders.subject",
 	"tenant_single_operator.set_by",
 	"ticket_intake_schedules.configured_by",
 	"windows_local_account_scans.queued_by",

@@ -3,6 +3,7 @@
 package profile
 
 import (
+	"math"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -19,14 +20,30 @@ func (p CertificateProfile) GrantsWithin(e CertificateProfile, now time.Time) bo
 		p.ManagedCAID == e.ManagedCAID && p.UpstreamExternalCA == e.UpstreamExternalCA &&
 		p.keysWithin(e) &&
 		subsetOf(p.EffectiveEKUs(), e.EffectiveEKUs()) &&
-		(e.MaxValidity == 0 || p.MaxValidity != 0 && p.MaxValidity <= e.MaxValidity) &&
+		p.lifetimeWithin(e) &&
 		listWithin(p.AllowedProtocols, e.AllowedProtocols) &&
 		(e.AllowWildcards || !p.AllowWildcards) &&
-		(e.ACMEAuthMode == ACMEAuthModeTrustAuthenticated || p.ACMEAuthMode != ACMEAuthModeTrustAuthenticated) &&
+		(e.provesNoName() || !p.provesNoName()) &&
 		p.namesWithin(e) &&
 		(!p.ACMEDeviceAttestation.Enabled || reflect.DeepEqual(p.ACMEDeviceAttestation, e.ACMEDeviceAttestation)) &&
 		(!e.HostKeyAttestation.Required || reflect.DeepEqual(p.HostKeyAttestation, e.HostKeyAttestation)) &&
 		(e.EndsAt == nil || p.EndsAt != nil && !p.EndsAt.After(*e.EndsAt))
+}
+
+// lifetimeWithin compares the ceilings, and what a request really gets when it names no
+// lifetime and when it names the longest one.
+func (p CertificateProfile) lifetimeWithin(e CertificateProfile) bool {
+	const longest = time.Duration(math.MaxInt64)
+	return (e.MaxValidity == 0 || p.MaxValidity != 0 && p.MaxValidity <= e.MaxValidity) &&
+		p.LifetimeFor(0).Effective <= e.LifetimeFor(0).Effective &&
+		p.LifetimeFor(longest).Effective <= e.LifetimeFor(longest).Effective
+}
+
+// provesNoName reports a rule whose ACME orders need no proof of control, read as the ACME
+// server reads it.
+func (p CertificateProfile) provesNoName() bool {
+	mode, err := NormalizeACMEAuthMode(p.ACMEAuthMode)
+	return err == nil && mode == ACMEAuthModeTrustAuthenticated
 }
 
 func (p CertificateProfile) keysWithin(e CertificateProfile) bool {

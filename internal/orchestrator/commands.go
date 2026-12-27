@@ -490,7 +490,11 @@ func (o *Orchestrator) CreateProfile(ctx context.Context, tenantID, name string,
 // CreateProfileAtVersion binds an edit to the active version read by its author.
 // Zero preserves the existing behavior for new rules and callers without a base.
 func (o *Orchestrator) CreateProfileAtVersion(ctx context.Context, tenantID, name string, spec json.RawMessage, expected int) (store.ProfileRecord, error) {
-	if err := profile.ValidateSpec(spec); err != nil {
+	rule, spec, err := profile.Decode(spec)
+	if err != nil {
+		return store.ProfileRecord{}, err
+	}
+	if err := rule.ValidateDefinition(); err != nil {
 		return store.ProfileRecord{}, err
 	}
 	return o.createProfileVersionWithOptions(ctx, tenantID, name, spec, profileVersionOptions{ExpectedActiveVersion: expected})
@@ -620,7 +624,7 @@ func (o *Orchestrator) PlanProfileRestore(ctx context.Context, tenantID, name st
 	if err != nil {
 		return ProfileRestorePlan{}, err
 	}
-	if err := profile.ValidateSpec(source.Spec); err != nil {
+	if err := profile.ValidateStoredSpec(source.Spec); err != nil {
 		return ProfileRestorePlan{}, fmt.Errorf("orchestrator: historical profile spec is invalid: %w", err)
 	}
 	active, err := o.store.GetActiveProfile(ctx, tenantID, name)
@@ -2903,8 +2907,8 @@ func (o *Orchestrator) upsertTenantMember(ctx context.Context, tenantID string, 
 	requireActive, _ := ctx.Value(requireActiveMemberUpsertKey{}).(bool)
 	var command store.TenantMemberUpsertCommand
 	if scimOnly {
-		command, _, err = o.store.ClaimSCIMTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive)
-	} else if admit != nil {
+		command, _, err = o.store.ClaimSCIMTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive, o.decidedMember(nil, member.Roles))
+	} else if admit = o.decidedMember(admit, member.Roles); admit != nil {
 		command, _, err = o.store.ClaimAuthorizedTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive, admit)
 	} else {
 		command, _, err = o.store.ClaimTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive)

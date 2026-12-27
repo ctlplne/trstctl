@@ -80,6 +80,9 @@ type SCIMHandlerDeps struct {
 	Idempotency  *orchestrator.Idempotency
 	Roles        *authz.Registry
 	AllowRequest func(http.ResponseWriter, *http.Request, string, string) bool
+	// DecideDirectoryRole is asked before a directory group gives a member a role. The
+	// context it returns carries the decision to the write.
+	DecideDirectoryRole func(ctx context.Context, tenantID, token, group, subject, role string) (context.Context, error)
 }
 
 func WithSCIM(cfg SCIMConfig) Option { return func(c *config) { c.scim = &cfg } }
@@ -90,6 +93,7 @@ func (a *API) buildSCIMHandler() http.Handler {
 	}
 	return a.scim.NewHandler(*a.scim, SCIMHandlerDeps{
 		Store: a.store, Orchestrator: a.orch, Idempotency: a.idem, Roles: a.roles,
+		DecideDirectoryRole: a.decideDirectoryRole,
 		AllowRequest: func(w http.ResponseWriter, r *http.Request, tenantID, tokenKey string) bool {
 			return a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{TenantID: tenantID, TokenKey: tokenKey})
 		},

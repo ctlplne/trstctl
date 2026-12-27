@@ -40,7 +40,7 @@ function buildSchema(t: (key: ValidationMessage) => string) {
         .string()
         .trim()
         .regex(/^(env:[A-Z][A-Z0-9_]*)?$/, t("audit.feeds.validation.tokenRef")),
-      intervalSeconds: z.number().int().min(60, t("audit.feeds.validation.interval")),
+      intervalSeconds: z.number().int().min(60, t("audit.feeds.validation.interval")).max(86400, t("audit.feeds.validation.interval")),
       batchSize: z.number().int().min(1, t("audit.feeds.validation.batch")).max(500, t("audit.feeds.validation.batch")),
       enabled: z.boolean(),
       allowPrivateEndpoint: z.boolean(),
@@ -333,7 +333,7 @@ export function AuditFeedPanel() {
               </Field>
             ) : null}
             <Field label={t("audit.feeds.interval")} error={form.formState.errors.intervalSeconds?.message} required>
-              {(control) => <Input {...control} type="number" min={60} {...form.register("intervalSeconds", { valueAsNumber: true })} />}
+              {(control) => <Input {...control} type="number" min={60} max={86400} {...form.register("intervalSeconds", { valueAsNumber: true })} />}
             </Field>
             <Field label={t("audit.feeds.batch")} error={form.formState.errors.batchSize?.message} required>
               {(control) => <Input {...control} type="number" min={1} max={500} {...form.register("batchSize", { valueAsNumber: true })} />}

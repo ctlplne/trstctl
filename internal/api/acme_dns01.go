@@ -17,6 +17,7 @@ import (
 
 	"trstctl.com/trstctl/internal/dns/egress"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/projections"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
@@ -588,6 +589,9 @@ func validateDNS01PropagationBudget(raw json.RawMessage) error {
 func normalizeDNS01JSONObject(raw json.RawMessage, field string) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		return json.RawMessage(`{}`), nil
+	}
+	if err := inputtext.OneSpelling(raw); err != nil {
+		return nil, errStatusFrom(http.StatusBadRequest, err)
 	}
 	var obj map[string]any
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {

@@ -89,11 +89,12 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 	}
 	// An invitation gives its role, so it is decided as a role grant is.
 	decided := events.ContextWithActor(r.Context(), events.Actor{Subject: sess.Subject})
-	if err := a.decideRoleGrant(decided, sess.TenantID, sess.Subject, r.Header.Get("Idempotency-Key"), subject, nil, []string{role}, req.Reason); err != nil {
+	decided, err := a.decideRoleGrant(decided, sess.TenantID, sess.Subject, r.Header.Get("Idempotency-Key"), subject, nil, []string{role}, req.Reason)
+	if err != nil {
 		a.writeError(w, err)
 		return
 	}
-	grant, err := a.orch.IssueAdministratorInvitation(r.Context(), orchestrator.IssueAdministratorInvitationInput{
+	grant, err := a.orch.IssueAdministratorInvitation(decided, orchestrator.IssueAdministratorInvitationInput{
 		Tenant: sess.TenantID, Issuer: sess.Subject, Subject: subject, Role: role, Email: req.Email, IdempotencyKey: r.Header.Get("Idempotency-Key"), SessionHash: crypto.SHA256Hex([]byte(sess.ID)),
 		SessionRegistrationID: sess.LocalPasskeyID, PolicyID: sess.LocalPolicyID, FreshUntil: time.Unix(sess.AuthTime, 0).Add(localStepUpWindow), LinkKey: a.localSignIn.cfg.DeviceKey,
 	})

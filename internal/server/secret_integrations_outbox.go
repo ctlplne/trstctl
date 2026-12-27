@@ -1336,7 +1336,7 @@ func (d *secretIntegrationOutboxDispatcher) deliverSecretSync(ctx context.Contex
 			return err
 		}
 	}
-	if stopped, err := d.stopAtForeignValue(ctx, m, projected, target, locked.Bytes()); stopped || err != nil {
+	if stopped, err := d.stopAtForeignValue(ctx, m, projected, target); stopped || err != nil {
 		return err
 	}
 	if err := d.deliverSecretSyncReceiver(ctx, m, projected, payload, targetID, target, locked.Bytes()); err != nil {

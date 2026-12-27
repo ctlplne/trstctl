@@ -191,7 +191,7 @@ func TestServedOneTimeSyncStopsAtSomebodyElsesValue(t *testing.T) {
 	h := newOutsideHarness(t, []config.SecretSyncTargetConfig{awsAccountTarget(t, server.URL)})
 	h.request(http.MethodPost, "/api/v1/secrets/store", "value", map[string]any{"name": "shop/db", "value": "from-trstctl"}, http.StatusCreated)
 	command := map[string]any{"name": "shop/db", "target": "aws", "remote_key": "app/db"}
-	if preview := string(h.request(http.MethodPost, "/api/v1/secrets/syncs/preview", "", command, http.StatusOK)); !strings.Contains(preview, `"at_target":"changed"`) || !strings.Contains(preview, `"value_kind":"text"`) {
+	if preview := string(h.request(http.MethodPost, "/api/v1/secrets/syncs/preview", "", command, http.StatusOK)); !strings.Contains(preview, `"at_target":"foreign"`) || !strings.Contains(preview, `"value_kind":"text"`) {
 		t.Fatalf("preview = %s", preview)
 	}
 	run := func(key string) (status, lastError string) {
@@ -211,7 +211,7 @@ func TestServedOneTimeSyncStopsAtSomebodyElsesValue(t *testing.T) {
 		}
 		return job.Status, job.LastError
 	}
-	if status, why := run("first"); status != "failed" || !strings.Contains(why, "not the one trstctl last delivered") {
+	if status, why := run("first"); status != "failed" || !strings.Contains(why, "a value that trstctl did not write") {
 		t.Fatalf("job = %s %q", status, why)
 	}
 	if got := account.get("app/db")["SecretString"]; got != "set by the team" {

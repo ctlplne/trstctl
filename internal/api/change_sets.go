@@ -440,7 +440,7 @@ func (a *API) changeSteps(tenantID string, cs ChangeSet) []changeStep {
 		steps = append(steps, a.changeChannelStep(tenantID, x))
 	}
 	for _, x := range cs.Members {
-		steps = append(steps, a.changeMemberStep(tenantID, x))
+		steps = append(steps, a.changeMemberStep(tenantID, cs.Name, x))
 	}
 	for _, x := range cs.Owners {
 		steps = append(steps, a.changeOwnerStep(tenantID, x))
@@ -620,7 +620,7 @@ func credentialReferences(config json.RawMessage) []string {
 
 // changeMemberStep grants a member's roles with the checks and the recorded
 // decision of the operator's own member request.
-func (a *API) changeMemberStep(tenantID string, x BaselineMember) changeStep {
+func (a *API) changeMemberStep(tenantID, name string, x BaselineMember) changeStep {
 	subject := strings.TrimSpace(x.Subject)
 	base := a.baselineMemberStep(tenantID, baselineOrigin{}, x)
 	base.apply = func(ctx context.Context, current any) (string, string, error) {
@@ -633,6 +633,10 @@ func (a *API) changeMemberStep(tenantID string, x BaselineMember) changeStep {
 		principal, err := requestAuthzPrincipal(ctx)
 		if err != nil {
 			return "", "", err
+		}
+		ctx, err = a.decideMemberStep(ctx, tenantID, "change set "+name, subject, x.Roles, current)
+		if err != nil {
+			return pendingStep(err)
 		}
 		if _, err := a.orch.UpsertTenantMemberWithAdmission(ctx, tenantID, store.TenantMember{
 			Subject: subject, DisplayName: x.DisplayName, Email: x.Email, Roles: x.Roles, Source: "change_set",

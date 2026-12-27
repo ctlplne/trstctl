@@ -5965,7 +5965,7 @@ export const messages = {
     description: "Audit feed credential-reference validation.",
   },
   "audit.feeds.validation.interval": {
-    defaultMessage: "Use an interval of at least 60 seconds.",
+    defaultMessage: "Use an interval of 60 to 86400 seconds (one day).",
     description: "Audit feed interval validation.",
   },
   "audit.feeds.validation.batch": {
@@ -9818,6 +9818,14 @@ export const messages = {
   "secrets.sync.atTarget.changed": {
     defaultMessage: "The target holds another value. If trstctl did not write it, the job stops.",
     description: "Preview: a different value exists.",
+  },
+  "secrets.sync.atTarget.foreign": {
+    defaultMessage: "The target holds a value that trstctl did not write. Look at it there, then sync with overwrite to replace it.",
+    description: "Preview: the value there is not compared.",
+  },
+  "secrets.sync.atTarget.foreignReplaced": {
+    defaultMessage: "The target holds a value that trstctl did not write. It will be replaced.",
+    description: "Preview with overwrite of a value that is not compared.",
   },
   "secrets.sync.atTarget.replaced": { defaultMessage: "The target holds another value. It will be replaced.", description: "Preview with overwrite." },
   "secrets.sync.atTarget.same": { defaultMessage: "The target already holds this value.", description: "Preview: same value." },
@@ -51414,6 +51422,10 @@ export const messages = {
     description: "Told before the request is approved.",
   },
   "governance.issue.ask": { defaultMessage: "Ask for the issuing approvals for {subject}", description: "Button that opens the signing approval." },
+  "governance.try.withheld": {
+    defaultMessage: "Names, people and reasons are left out, because your role cannot read the audit record.",
+    description: "Trying a rule without the right to read what it shows.",
+  },
   "governance.try.action": { defaultMessage: "Try on the last 30 days", description: "Try a rule on past requests." },
   "governance.try.result": {
     defaultMessage: "{evaluated} past requests: {refused} would now be refused, {allowed} now allowed. Nothing was stored.",
@@ -51455,7 +51467,7 @@ export const messages = {
     defaultMessage: "The legal hold is released. Retention may then remove the report.",
     description: "What releasing a hold does.",
   },
-  "governance.feed.reason": { defaultMessage: "Why the feed stops or moves (recorded)", description: "Reason for a feed change." },
+  "governance.feed.reason": { defaultMessage: "Why the feed changes (recorded)", description: "Reason for a feed change." },
   "privacy.person.names": { defaultMessage: "Names of this person", description: "Every name an export or erasure covers, with where it was found." },
   "privacy.person.shared": {
     defaultMessage: "Left alone, because somebody else has them too",

@@ -1934,8 +1934,10 @@ shows the expected collector host, non-secret credential reference, permission,
 durable writes, later external effect, proof, and recovery steps. Saving uses `PUT
 /api/v1/audit/feeds/{id}`, `trstctl-cli audit feeds set`, or the Audit console.
 Each request chooses `splunk-hec` or `sentinel`, an absolute endpoint URL, an
-interval of at least 60 seconds, and an exact maximum batch size from 1 through
-500.
+interval of 60 to 86400 seconds (one day), and an exact maximum batch size from 1
+through 500. A feed that an earlier release saved with a longer interval is sent once
+a day. Where a second person decides, every change of a feed that is on, except its name
+and a shorter interval, waits for that person.
 
 The request stores only an `env:NAME` pointer. Bind that pointer to the tenant, the
 `audit_feed` integration and the collector's origin in
@@ -3481,6 +3483,13 @@ or a [custom role](#custom-roles); a group with no entry is refused and grants
 nothing, and a group mapped to a custom role the tenant has not defined is refused
 with that role's name. Each role takes at most one group, and a mapped role is listed
 under its group's name.
+
+Where a second person decides (`require_approval`), a group that gives a role which
+decides requests or administers gives it only after two people approved that mapping.
+The first time the directory sends such a group, trstctl records a request and answers
+`403` with its number. After two people approved it, the directory sends the group again,
+and the mapping stands for later members too. See
+[changes of how the organization is governed](features/policy-and-governance.md#changes-of-how-the-organization-is-governed).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

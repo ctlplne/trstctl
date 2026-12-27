@@ -12925,6 +12925,7 @@
             "type": "string"
           },
           "interval_seconds": {
+            "description": "60 to 86400 (one day).",
             "type": "integer"
           },
           "name": {
@@ -12946,7 +12947,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why the feed stops or goes to another address, where a second person decides that.",
+            "description": "Why a feed that is on changes, where a second person decides that: every change except its name and a shorter interval.",
             "type": "string"
           },
           "token_ref": {
@@ -62668,6 +62669,10 @@
             },
             "type": "array"
           },
+          "details_withheld": {
+            "description": "Names, people and reasons are left out, because the caller lacks audit:read.",
+            "type": "boolean"
+          },
           "evaluated": {
             "type": "integer"
           },
@@ -62710,7 +62715,8 @@
           "incomplete",
           "not_evaluated",
           "truncated",
-          "changed"
+          "changed",
+          "details_withheld"
         ],
         "type": "object"
       },
@@ -74273,11 +74279,12 @@
       "SecretSyncPreview": {
         "properties": {
           "at_target": {
-            "description": "The key at the target: new, holding another value, holding this one, or not readable.",
+            "description": "The key at the target: new; holding another value that trstctl delivered; holding this one; holding a value that trstctl did not write, which is not compared; or not readable.",
             "enum": [
               "new",
               "changed",
               "same",
+              "foreign",
               "unknown"
             ],
             "type": "string"
@@ -127925,7 +127932,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything",
+        "summary": "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything. Names, people and reasons are shown only to a caller with audit:read",
         "x-trstctl-permission": "policy:write"
       }
     },
@@ -140585,7 +140592,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Review an exact secret-sync plan without opening the value, writing, enqueueing, or contacting the target",
+        "summary": "Review an exact secret-sync plan without writing or enqueueing. It reads the key at a readable target and compares the value only with what trstctl delivered there from a secret that the caller may read",
         "x-trstctl-permission": "secrets:write"
       }
     },

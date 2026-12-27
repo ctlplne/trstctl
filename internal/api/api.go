@@ -1092,6 +1092,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 
 	mux.HandleFunc("/", a.notFound)
 	a.mux = mux
+	if a.orch != nil {
+		a.orch.GovernAuthority(orchestrator.AuthorityRules{TwoPeople: a.governsChanges(), Roles: a.roles})
+	}
 	return a
 }
 
@@ -1715,7 +1718,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/policy/versions", opID: "listPolicyVersions", summary: "List authored and active lifecycle policy versions", handler: a.listPolicyVersions, resSchema: "PolicyVersionList", successCode: "200", perm: authz.PolicyRead},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/activate", opID: "activatePolicyVersion", summary: "Activate a lifecycle policy version for the served mutation gate", handler: a.activatePolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/rollback", opID: "rollbackPolicyVersion", summary: "Rollback the active lifecycle policy version to its prior module", handler: a.rollbackPolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
-		{method: "POST", path: "/api/v1/policy/try-past", opID: "tryPolicyOnPastRequests", summary: "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything", handler: a.tryPolicyOnPastRequests, reqSchema: "PolicyTryRequest", resSchema: "PolicyTry", successCode: "200", perm: authz.PolicyWrite},
+		{method: "POST", path: "/api/v1/policy/try-past", opID: "tryPolicyOnPastRequests", summary: "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything. Names, people and reasons are shown only to a caller with audit:read", handler: a.tryPolicyOnPastRequests, reqSchema: "PolicyTryRequest", resSchema: "PolicyTry", successCode: "200", perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/dry-run", opID: "dryRunPolicy", summary: "Validate and dry-run a candidate policy module with a bounded decision trace", handler: a.dryRunPolicy, reqSchema: "PolicyDryRunRequest", resSchema: "PolicyDryRun", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 
 		{method: "POST", path: "/api/v1/certificates", opID: "ingestCertificate", summary: "Ingest a certificate into the inventory", handler: a.ingestCertificate, reqSchema: "CertificateIngest", resSchema: "Certificate", successCode: "201", mutation: true, perm: authz.CertsWrite},
@@ -2045,7 +2048,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/secrets/workload-injection", opID: "getSecretWorkloadInjection", summary: "Report no-code workload secret-injection coverage", handler: a.secretWorkloadInjection, resSchema: "SecretWorkloadInjection", successCode: "200", perm: authz.SecretsRead},
 		{method: "GET", path: "/api/v1/secrets/unvaulted", opID: "getUnvaultedSecretPosture", summary: "Report unvaulted-secret detection and multi-vault visibility", handler: a.unvaultedSecrets, resSchema: "UnvaultedSecretPosture", successCode: "200", perm: authz.SecretsRead},
 		{method: "GET", path: "/api/v1/secrets/syncs/targets", opID: "listSecretSyncTargets", summary: "List built-in and configured secret-sync targets", handler: a.secretSyncTargets, resSchema: "SecretSyncTargetCatalog", successCode: "200", perm: authz.SecretsRead},
-		{method: "POST", path: "/api/v1/secrets/syncs/preview", opID: "previewSecretSync", summary: "Review an exact secret-sync plan without opening the value, writing, enqueueing, or contacting the target", handler: a.previewSecretSync, reqSchema: "SecretSyncRequest", resSchema: "SecretSyncPreview", successCode: "200", perm: authz.SecretsWrite},
+		{method: "POST", path: "/api/v1/secrets/syncs/preview", opID: "previewSecretSync", summary: "Review an exact secret-sync plan without writing or enqueueing. It reads the key at a readable target and compares the value only with what trstctl delivered there from a secret that the caller may read", handler: a.previewSecretSync, reqSchema: "SecretSyncRequest", resSchema: "SecretSyncPreview", successCode: "200", perm: authz.SecretsWrite},
 		{method: "POST", path: "/api/v1/secrets/syncs/workload-identity-sources", opID: "createSecretSyncWorkloadIdentitySource", summary: "Create a cloud workload-identity source for bounded secret-sync delivery", handler: a.createSecretSyncWorkloadIdentitySource, reqSchema: "SecretSyncWorkloadIdentitySourceRequest", resSchema: "SecretSyncWorkloadIdentitySource", successCode: "201", mutation: true, perm: authz.SecretsWrite},
 		{method: "GET", path: "/api/v1/secrets/syncs/workload-identity-sources", opID: "listSecretSyncWorkloadIdentitySources", summary: "List tenant secret-sync workload-identity sources and honest runtime status", handler: a.listSecretSyncWorkloadIdentitySources, resSchema: "SecretSyncWorkloadIdentitySourceList", successCode: "200", perm: authz.SecretsRead},
 		{method: "GET", path: "/api/v1/secrets/syncs/workload-identity-sources/{id}", opID: "getSecretSyncWorkloadIdentitySource", summary: "Get a tenant secret-sync workload-identity source", handler: a.getSecretSyncWorkloadIdentitySource, pathParams: idPath, resSchema: "SecretSyncWorkloadIdentitySource", successCode: "200", perm: authz.SecretsRead},

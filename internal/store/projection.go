@@ -1035,6 +1035,8 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	"compromise_incidents", "compromise_incident_covers",
 	// Projected from breakglass.offline.recorded.
 	"breakglass_offline_receipts",
+	// Projected from the member and custom role events.
+	"tenant_removed_deciders",
 	"code_signing_transparency_entries",
 	// P12: projected from edge.factory_batch.created, edge.factory_birth.recorded
 	// and edge.factory_device.enrolled.

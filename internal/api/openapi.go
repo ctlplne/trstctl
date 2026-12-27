@@ -5907,10 +5907,10 @@ func componentSchemas() map[string]*Schema {
 		"name":         str(),
 		"provider":     {Type: "string", Enum: []string{"splunk-hec", "sentinel", "syslog", "elastic"}},
 		"endpoint_url": str(), "token_ref": str(),
-		"interval_seconds": {Type: "integer"}, "batch_size": {Type: "integer"},
+		"interval_seconds": {Type: "integer", Description: "60 to 86400 (one day)."}, "batch_size": {Type: "integer"},
 		"enabled": {Type: "boolean"}, "allow_private_endpoint": {Type: "boolean"},
 		"private_egress_cidrs": {Type: "array", Items: str()},
-		"reason":               {Type: "string", Description: "Why the feed stops or goes to another address, where a second person decides that."},
+		"reason":               {Type: "string", Description: "Why a feed that is on changes, where a second person decides that: every change except its name and a shorter interval."},
 		"auth_scheme": {Type: "string", Enum: []string{"api_key", "basic", "bearer"},
 			Description: "elastic only (P5-L4): present token_ref's credential as an API key (default), with basic auth (the credential is user:password) or as a bearer token"},
 		"client_cert_ref": {Type: "string",
@@ -6236,15 +6236,16 @@ func componentSchemas() map[string]*Schema {
 	policyTry := object(map[string]*Schema{
 		"module_sha256": str(), "from": timestamp(), "through": timestamp(),
 		"evaluated": {Type: "integer"}, "now_refused": {Type: "integer"}, "now_allowed": {Type: "integer"},
-		"incomplete":    {Type: "integer", Description: "Requests for which some fact was not recorded."},
-		"not_evaluated": {Type: "integer", Description: "Decisions recorded without their input, which no rule can read again."},
-		"truncated":     {Type: "boolean"},
+		"incomplete":       {Type: "integer", Description: "Requests for which some fact was not recorded."},
+		"not_evaluated":    {Type: "integer", Description: "Decisions recorded without their input, which no rule can read again."},
+		"truncated":        {Type: "boolean"},
+		"details_withheld": {Type: "boolean", Description: "Names, people and reasons are left out, because the caller lacks audit:read."},
 		"changed": {Type: "array", Items: object(map[string]*Schema{
 			"at": timestamp(), "action": str(), "actor": str(), "subject": str(), "names": {Type: "array", Items: str()},
 			"was_allowed": {Type: "boolean"}, "would_allow": {Type: "boolean"}, "reason": str(),
 			"missing": {Type: "array", Items: str()},
 		}, "at", "action", "names", "was_allowed", "would_allow", "missing")},
-	}, "module_sha256", "from", "through", "evaluated", "now_refused", "now_allowed", "incomplete", "not_evaluated", "truncated", "changed")
+	}, "module_sha256", "from", "through", "evaluated", "now_refused", "now_allowed", "incomplete", "not_evaluated", "truncated", "changed", "details_withheld")
 	privacyErasureReq := object(map[string]*Schema{
 		"subject":              str(),
 		"reason":               str(),
@@ -9011,7 +9012,7 @@ func componentSchemas() map[string]*Schema {
 		"name": str(), "secret_version": {Type: "integer"}, "target": str(), "remote_key": str(),
 		"required_permission": str(), "request_fingerprint": str(),
 		"value_kind": {Type: "string", Enum: []string{"text", "binary"}, Description: "Whether the value to be written is a text or bytes."},
-		"at_target":  {Type: "string", Enum: []string{writeNew, writeChanged, writeSame, writeUnknown}, Description: "The key at the target: new, holding another value, holding this one, or not readable."},
+		"at_target":  {Type: "string", Enum: []string{writeNew, writeChanged, writeSame, writeForeign, writeUnknown}, Description: "The key at the target: new; holding another value that trstctl delivered; holding this one; holding a value that trstctl did not write, which is not compared; or not readable."},
 		"blockers":   {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
 		"preview_writes": {Type: "array", Items: str()}, "preview_external_effects": {Type: "array", Items: str()},
 		"execute_writes": {Type: "array", Items: str()}, "execute_external_effects": {Type: "array", Items: str()},

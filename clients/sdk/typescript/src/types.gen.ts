@@ -10412,7 +10412,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say which past certificate requests a candidate rule would have decided otherwise, without storing anything */
+        /** Say which past certificate requests a candidate rule would have decided otherwise, without storing anything. Names, people and reasons are shown only to a caller with audit:read */
         post: operations["tryPolicyOnPastRequests"];
         delete?: never;
         options?: never;
@@ -13266,7 +13266,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Review an exact secret-sync plan without opening the value, writing, enqueueing, or contacting the target */
+        /** Review an exact secret-sync plan without writing or enqueueing. It reads the key at a readable target and compares the value only with what trstctl delivered there from a secret that the caller may read */
         post: operations["previewSecretSync"];
         delete?: never;
         options?: never;
@@ -18242,12 +18242,13 @@ export interface components {
             client_cert_ref?: string;
             enabled: boolean;
             endpoint_url: string;
+            /** @description 60 to 86400 (one day). */
             interval_seconds: number;
             name: string;
             private_egress_cidrs?: string[];
             /** @enum {string} */
             provider: "splunk-hec" | "sentinel" | "syslog" | "elastic";
-            /** @description Why the feed stops or goes to another address, where a second person decides that. */
+            /** @description Why a feed that is on changes, where a second person decides that: every change except its name and a shorter interval. */
             reason?: string;
             token_ref: string;
         };
@@ -32510,6 +32511,8 @@ export interface components {
                 was_allowed: boolean;
                 would_allow: boolean;
             }[];
+            /** @description Names, people and reasons are left out, because the caller lacks audit:read. */
+            details_withheld: boolean;
             evaluated: number;
             /** Format: date-time */
             from: string;
@@ -35808,10 +35811,10 @@ export interface components {
         };
         SecretSyncPreview: {
             /**
-             * @description The key at the target: new, holding another value, holding this one, or not readable.
+             * @description The key at the target: new; holding another value that trstctl delivered; holding this one; holding a value that trstctl did not write, which is not compared; or not readable.
              * @enum {string}
              */
-            at_target?: "new" | "changed" | "same" | "unknown";
+            at_target?: "new" | "changed" | "same" | "foreign" | "unknown";
             blockers: string[];
             capability: string;
             cli_argv: string[];

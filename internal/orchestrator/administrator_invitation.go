@@ -58,6 +58,9 @@ func (o *Orchestrator) IssueAdministratorInvitation(ctx context.Context, in Issu
 		in.IdempotencyKey == "" || len(in.IdempotencyKey) > 200 || in.SessionHash == "" || len(in.LinkKey) < 32 {
 		return result, store.ErrInvitationUnavailable
 	}
+	if err := o.requireDecidedInvitation(ctx, in.Tenant, in.Subject, in.Role); err != nil {
+		return result, err
+	}
 	issuer := privacy.SubjectRef(in.Tenant, in.Issuer)
 	subject := privacy.SubjectRef(in.Tenant, in.Subject)
 	digest := crypto.SHA256Sum([]byte("trstctl/invite-issue/v1\x00" + in.Tenant + "\x00" + issuer + "\x00" + in.IdempotencyKey))

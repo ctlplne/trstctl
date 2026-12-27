@@ -451,9 +451,15 @@ func (a *scimHandler) scimDeleteGroup(w http.ResponseWriter, r *http.Request) {
 // addRoleToMember runs under the same projection lock as removeRoleFromMember,
 // so a concurrent removal for the same member cannot be undone by this
 // read-modify-write of the whole role list (C0212).
-func (a *scimHandler) addRoleToMember(ctx context.Context, tok scimToken, subject, roleName string) error {
+func (a *scimHandler) addRoleToMember(ctx context.Context, tok scimToken, group, subject, roleName string) error {
 	if strings.TrimSpace(subject) == "" {
 		return nil
+	}
+	// Where two people decide, a group gives a role that decides or administers only after
+	// two people approved that mapping.
+	ctx, err := a.decideRole(ctx, tok.TenantID, tok.Name, strings.TrimSpace(group), strings.TrimSpace(subject), roleName)
+	if err != nil {
+		return err
 	}
 	return a.store.WithProjectionLock(ctx, func(locked context.Context) error {
 		return a.addRoleToMemberLocked(locked, tok, subject, roleName)
@@ -817,6 +823,9 @@ func scimMappedError(err error) (int, string, string) {
 	if errors.Is(err, store.ErrTenantMemberOffboarded) {
 		return http.StatusConflict, "invalidValue", "member offboarding is in progress; retry explicit activation after recovery"
 	}
+	if errors.Is(err, orchestrator.ErrDecisionRequired) {
+		return http.StatusForbidden, "", err.Error()
+	}
 	if errors.As(err, &scimErr) {
 		return scimErr.status, scimErr.scimType, scimErr.detail
 	}
@@ -1005,7 +1014,7 @@ func NewSCIMHandler(cfg api.SCIMConfig, d api.SCIMHandlerDeps) http.Handler {
 }
 
 func newSCIMHandler(tokens *scimTokenSet, d api.SCIMHandlerDeps) http.Handler {
-	h := &scimHandler{store: d.Store, orch: d.Orchestrator, idem: d.Idempotency, roles: d.Roles, scimTokens: tokens, allowRequest: d.AllowRequest}
+	h := &scimHandler{store: d.Store, orch: d.Orchestrator, idem: d.Idempotency, roles: d.Roles, scimTokens: tokens, allowRequest: d.AllowRequest, decideRole: d.DecideDirectoryRole}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /scim/v2/ServiceProviderConfig", h.scimServiceProviderConfig)
 	mux.HandleFunc("POST /scim/v2/Bulk", h.scimBulk)
@@ -1030,6 +1039,7 @@ type scimHandler struct {
 	roles        *authz.Registry
 	scimTokens   *scimTokenSet
 	allowRequest func(http.ResponseWriter, *http.Request, string, string) bool
+	decideRole   func(ctx context.Context, tenantID, token, group, subject, role string) (context.Context, error)
 }
 
 // Preserve the persisted idempotency wire envelope across the package move.
@@ -1192,7 +1202,7 @@ func (a *scimHandler) opCreateGroup(ctx context.Context, tok scimToken, base str
 		if strings.TrimSpace(m.Value) == "" {
 			continue
 		}
-		if err := a.addRoleToMember(ctx, tok, m.Value, roleName); err != nil {
+		if err := a.addRoleToMember(ctx, tok, group, m.Value, roleName); err != nil {
 			return 0, nil, "", err
 		}
 	}
@@ -1234,13 +1244,13 @@ func (a *scimHandler) opPatchGroup(ctx context.Context, tok scimToken, base, gro
 			}
 		}
 		for m := range want {
-			if err := a.addRoleToMember(ctx, tok, m, roleName); err != nil {
+			if err := a.addRoleToMember(ctx, tok, group, m, roleName); err != nil {
 				return 0, nil, err
 			}
 		}
 	}
 	for _, m := range gp.Add {
-		if err := a.addRoleToMember(ctx, tok, m, roleName); err != nil {
+		if err := a.addRoleToMember(ctx, tok, group, m, roleName); err != nil {
 			return 0, nil, err
 		}
 	}

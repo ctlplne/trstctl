@@ -91,6 +91,9 @@ func (p *Projector) applyTenantCustomRoleTx(ctx context.Context, tx pgx.Tx, e ev
 		if err := ValidateTenantCustomRole(pl); err != nil {
 			return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 		}
+		if err := p.store.NoteRemovedRolePermissionsTx(ctx, tx, e.TenantID, pl.Name, pl.Permissions, actorSubject(e), e.Time, e.Sequence); err != nil {
+			return true, err
+		}
 		return true, p.store.ApplyTenantCustomRoleUpsertedTx(ctx, tx, store.TenantCustomRole{
 			TenantID: e.TenantID, Name: pl.Name, Description: pl.Description, Permissions: pl.Permissions,
 			UpdatedAt: e.Time, EventSequence: e.Sequence,
@@ -102,6 +105,9 @@ func (p *Projector) applyTenantCustomRoleTx(ctx context.Context, tx pgx.Tx, e ev
 		}
 		if err := ValidateTenantCustomRoleName(pl.Name); err != nil {
 			return true, fmt.Errorf("projections: %s: %w", e.Type, err)
+		}
+		if err := p.store.NoteRemovedRolePermissionsTx(ctx, tx, e.TenantID, pl.Name, nil, actorSubject(e), e.Time, e.Sequence); err != nil {
+			return true, err
 		}
 		return true, p.store.ApplyTenantCustomRoleDeletedTx(ctx, tx, e.TenantID, pl.Name, e.Time, e.Sequence)
 	}

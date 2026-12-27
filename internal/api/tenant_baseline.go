@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	guuid "github.com/google/uuid"
 
@@ -594,11 +595,34 @@ func (a *API) baselinePolicyStep(tenantID, scope string, origin baselineOrigin, 
 				return a.authorAndActivateBaselinePolicy(ctx, tenantID, scope, origin, module, p.Description)
 			})
 			if err != nil {
-				return "", "", err
+				return pendingStep(err)
 			}
 			return createdOrUpdated(current), "", nil
 		},
 	}
+}
+
+// decideMemberStep decides the roles that a baseline or change set gives one member, as the
+// member route does. The member's last change makes a later grant its own request.
+func (a *API) decideMemberStep(ctx context.Context, tenantID, label, subject string, roles []string, current any) (context.Context, error) {
+	var held []string
+	since := "new"
+	if member, ok := current.(*store.TenantMember); ok && member != nil {
+		since = member.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		if member.Status == "active" {
+			held = member.Roles
+		}
+	}
+	return a.decideRoleGrant(ctx, tenantID, changeRequester(ctx), label+" at "+since, subject, held, roles, "applied by "+label)
+}
+
+// pendingStep reports a change that waits for a second person as the step's outcome.
+func pendingStep(err error) (string, string, error) {
+	var pending *decisionPendingError
+	if errors.As(err, &pending) {
+		return BaselinePendingApproval, pending.requestID, nil
+	}
+	return "", "", err
 }
 
 // authorAndActivateBaselinePolicy records the module as a lifecycle policy
@@ -646,6 +670,11 @@ func (a *API) authorAndActivateBaselinePolicy(ctx context.Context, tenantID, sco
 	if previousID == "" {
 		previousID = policyVersionBootID
 	}
+	decision, err := a.decidePolicyChange(ctx, tenantID, "activate", id, state.activeByKind[kind], state, origin.label,
+		"applied by "+origin.label, info, previousInfo)
+	if err != nil {
+		return err
+	}
 	payload, err := json.Marshal(policyVersionActivatedEvent{
 		ID: id, Kind: kind, Reason: "applied by " + origin.label, ActivatedBy: actor,
 		PreviousID: previousID, PreviousModule: previousModule, PreviousModuleSHA256: previousInfo.ModuleSHA256,
@@ -654,7 +683,7 @@ func (a *API) authorAndActivateBaselinePolicy(ctx context.Context, tenantID, sco
 	if err != nil {
 		return err
 	}
-	_, err = a.appendPolicyVersionEvent(ctx, tenantID, policyVersionActivatedEventType, payload)
+	_, err = a.appendRuleChange(ctx, tenantID, policyVersionActivatedEventType, payload, decision)
 	return err
 }
 
@@ -858,6 +887,14 @@ func (a *API) baselineCustomRoleStep(tenantID string, origin baselineOrigin, x B
 			return stateOf(BaselineKindCustomRole, want.Name, "", expected, customRoleDigest(got.Description, got.Permissions), false), &got, nil
 		},
 		apply: func(ctx context.Context, current any) (string, string, error) {
+			since := "new"
+			if role, ok := current.(*store.TenantCustomRole); ok && role != nil {
+				since = role.UpdatedAt.UTC().Format(time.RFC3339Nano)
+			}
+			ctx, err := a.decideRoleRedefinition(ctx, tenantID, changeRequester(ctx), origin.label+" at "+since, want.Name, want.Permissions, "applied by "+origin.label)
+			if err != nil {
+				return pendingStep(err)
+			}
 			if _, err := a.defineBaselineCustomRole(ctx, tenantID, origin, want); err != nil {
 				return "", "", mapTenantCustomRoleError(err)
 			}
@@ -897,6 +934,10 @@ func (a *API) baselineMemberStep(tenantID string, origin baselineOrigin, x Basel
 		apply: func(ctx context.Context, current any) (string, string, error) {
 			if err := a.validateRoleNames(ctx, tenantID, x.Roles); err != nil {
 				return "", "", err
+			}
+			ctx, err := a.decideMemberStep(ctx, tenantID, origin.label, subject, x.Roles, current)
+			if err != nil {
+				return pendingStep(err)
 			}
 			if _, err := a.orch.UpsertTenantMember(ctx, tenantID, store.TenantMember{
 				Subject: subject, DisplayName: x.DisplayName, Email: x.Email, Roles: x.Roles, Source: origin.memberSource,

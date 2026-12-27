@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -716,9 +717,17 @@ func validateIdentityRequest(req identityRequest) error {
 		if len(raw) > maxIdentityAttributesBytes {
 			return errStatus(http.StatusRequestEntityTooLarge, "identity attributes are limited to 64 KiB")
 		}
-		var attributes map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
+		// The attributes are stored, and later readers match a field in any letter case.
+		if err := inputtext.OneSpelling(raw); err != nil {
+			return errStatusFrom(http.StatusBadRequest, err)
+		}
+		var sent map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &sent); err != nil || sent == nil {
 			return errStatus(http.StatusBadRequest, "identity attributes must be an object")
+		}
+		attributes := make(map[string]json.RawMessage, len(sent))
+		for key, value := range sent {
+			attributes[inputtext.FoldKey(key)] = value
 		}
 		// C0368: replacement lineage is written only by the reviewed endpoint
 		// replacement flow, never by a caller-supplied attribute.
@@ -745,7 +754,8 @@ func identityCreateRequiresRoutingAuthority(raw json.RawMessage) (bool, error) {
 	if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
 		return false, errStatus(http.StatusBadRequest, "attributes must be an object")
 	}
-	for key := range attributes {
+	for sent := range attributes {
+		key := inputtext.FoldKey(sent)
 		if strings.HasPrefix(key, "deployment_") || strings.HasPrefix(key, "issuing_authority_") ||
 			strings.HasPrefix(key, "endpoint_") || key == "connector" || key == "connector_name" ||
 			key == "target" || key == "renewal_paused" {

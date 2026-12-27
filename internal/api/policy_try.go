@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/policy"
 )
@@ -57,6 +58,9 @@ type policyTryResponse struct {
 	NotEvaluated int             `json:"not_evaluated"`
 	Truncated    bool            `json:"truncated"`
 	Changed      []policyTryItem `json:"changed"`
+	// DetailsWithheld says that names, people and reasons were left out, because the
+	// caller may not read the audit record.
+	DetailsWithheld bool `json:"details_withheld"`
 }
 
 type pastRequest struct {
@@ -100,6 +104,11 @@ func (a *API) tryPolicyOnPastRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	out := policyTryResponse{ModuleSHA256: info.ModuleSHA256, From: now.AddDate(0, 0, -req.Days), Through: now, Changed: []policyTryItem{}}
+	// The rule under trial reads the recorded input of past requests and can give any of it
+	// as its reason, so showing that is reading the audit record.
+	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenantID}
+	out.DetailsWithheld = !principal.Can(authz.AuditRead, scope) || a.checkABAC(r.Context(), r, principal, authz.AuditRead, scope) != nil
 	past, err := a.pastPolicyRequests(r.Context(), live, tenantID, &out)
 	if err != nil {
 		a.writeError(w, err)
@@ -136,9 +145,12 @@ func (a *API) tryPolicyOnPastRequests(w http.ResponseWriter, r *http.Request) {
 				names = append(names, record.Request.CommonName)
 			}
 		}
-		out.Changed = append(out.Changed, policyTryItem{At: request.at, Action: string(record.Action), Actor: record.Actor,
-			Subject: record.Subject, Names: names, WasAllowed: record.Allow, WouldAllow: decision.Allow, Reason: decision.Reason,
-			Missing: request.missing})
+		item := policyTryItem{At: request.at, Action: string(record.Action), Names: []string{},
+			WasAllowed: record.Allow, WouldAllow: decision.Allow, Missing: request.missing}
+		if !out.DetailsWithheld {
+			item.Actor, item.Subject, item.Names, item.Reason = record.Actor, record.Subject, names, decision.Reason
+		}
+		out.Changed = append(out.Changed, item)
 	}
 	a.writeJSON(w, http.StatusOK, out)
 }

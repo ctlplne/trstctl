@@ -387,7 +387,7 @@ func (a *API) previewSecretSync(w http.ResponseWriter, r *http.Request) {
 		RequiredPermission: "secrets:write", Blockers: []string{},
 		PreviewReads: []string{
 			"read one tenant-scoped application-secret row and open its value only to compare it",
-			"read the key at the target where the target can be read, and compare digests",
+			"read the key at the target where the target can be read, and compare digests only where trstctl wrote its value",
 			"read this tenant's in-memory configured target registry",
 		},
 		PreviewWrites:          []string{},
@@ -413,7 +413,7 @@ func (a *API) previewSecretSync(w http.ResponseWriter, r *http.Request) {
 			"Confirm audit and event evidence contain metadata only.",
 		},
 		CLIArgv:      []string{"trstctl-cli", "secrets", "syncs", "preview", "-f", "secret-sync.json"},
-		DataHandling: "Preview opens the value in memory only to say whether it is a text and whether the target holds it, then wipes it; it never returns, logs, sends, or enqueues it. Execution opens it only long enough to seal the outbox payload, then wipes the plaintext buffer.",
+		DataHandling: "Preview opens the value in memory only to say whether it is a text and, where trstctl wrote what the target holds, whether that is this value, then wipes it; it never returns, logs, sends, or enqueues it. Execution opens it only long enough to seal the outbox payload, then wipes the plaintext buffer.",
 	}
 	if a.secrets.be.QueueSecretSync == nil {
 		plan.Blockers = append(plan.Blockers, "event-backed secret sync queue is not configured")

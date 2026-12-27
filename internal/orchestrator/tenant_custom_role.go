@@ -31,6 +31,9 @@ func (o *Orchestrator) DefineTenantCustomRole(ctx context.Context, tenantID stri
 	if err := projections.ValidateTenantCustomRole(def); err != nil {
 		return store.TenantCustomRole{}, &InvalidTenantCustomRoleError{Reason: err.Error()}
 	}
+	if err := o.requireDecidedRole(ctx, tenantID, def); err != nil {
+		return store.TenantCustomRole{}, err
+	}
 	eventType, recorded := projections.RecordedTenantCustomRole(def)
 	data, err := json.Marshal(recorded)
 	if err != nil {

@@ -233,6 +233,7 @@ var TenantScopedTables = []string{
 	"compromise_incident_covers",
 	"compromise_incidents",
 	"breakglass_offline_receipts",
+	"tenant_removed_deciders",
 	"ownership_readiness_exceptions",
 	"identities",
 	"ca_ceremony_approvals",

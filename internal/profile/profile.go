@@ -246,6 +246,16 @@ var upstreamExternalCAPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0
 // the event log. Served profile selection must reject unknown algorithm labels
 // here, before an unsupported policy can be listed or selected later.
 func ValidateSpec(spec json.RawMessage) error {
+	p, _, err := Decode(spec)
+	if err != nil {
+		return err
+	}
+	return p.ValidateDefinition()
+}
+
+// ValidateStoredSpec checks a rule that an earlier release stored. It reads the rule as
+// issuance does, also when the rule has a second spelling that Decode refuses today.
+func ValidateStoredSpec(spec json.RawMessage) error {
 	var p CertificateProfile
 	if err := json.Unmarshal(spec, &p); err != nil {
 		return fmt.Errorf("profile: decode certificate profile: %w", err)

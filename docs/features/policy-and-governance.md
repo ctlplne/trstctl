@@ -1609,7 +1609,13 @@ too when it asks for approval itself, or when two people decide in this organiza
 installation asks for approval, or one of its rules does) and the new rule allows more than
 every rule that exists: no approval where they ask for one, other names, a longer life, another
 CA, another usage, a weaker key or more protocols. A rule that fits within an existing one takes
-effect at once, as does the first rule.
+effect at once, as does the first rule. The lifetimes compared are the ones a request really
+gets, when it names none and when it names the longest.
+
+Write each field of a rule once, spelled as documented. A field that trstctl does not know, a
+field in other letter case and a repeated field are refused. A rule that an earlier release
+stored with two spellings keeps working as before; the server log names it, so that you can save
+it again.
 
 #### Who counts as a person
 
@@ -1747,18 +1753,33 @@ for a `reason`, and both are recorded (`governance.change.authorized`) with the
 approval it spends. Send the same request again after the approval. A lone
 operator in single-operator mode approves their own with a reason.
 
+It does not matter which way the change comes: the member and role pages, a
+change set, a tenant baseline, a provider template, an invitation or a directory.
+A change set or baseline reports such a step as waiting for approval; apply it
+again after the approval. A person whom you took the right to decide from in the
+last 30 days still counts as somebody who could decide.
+
 | Change | Second person |
 | --- | --- |
 | Activate or roll back a lifecycle rule | Yes |
 | Give a member, or a custom role that members hold, the right to decide requests or administer | Yes. While too few people could ever approve it, the grant goes through and its record says so |
 | Erase a person | Yes |
 | Release a report or archive legal hold (`?reason=`) | Yes |
-| Stop an audit feed, or send it to another address | Yes |
+| Change an audit feed that is on | Yes, every change except its name and a shorter interval |
 | Change a certificate profile that requires approval | Yes, as before |
 | Privileged-access templates and standing approvals | As before; regulated governance refuses a self-approval |
 | Retention periods | Set only in the server's configuration |
 | Single-operator mode | Not available in regulated governance |
 | Turn local sign-in off or on | No: it is the way back when the identity provider fails, and needs a fresh administrator sign-in in the console |
+
+An identity provider that provisions by SCIM decides its people and their groups
+itself, and each change is recorded with the directory as the actor. A group that
+gives a role which decides or administers does so only after two people approved
+that this group gives this role. Until then the directory gets `403` with the
+number of the request; it can send the group again after the approval.
+
+Trying a rule on past requests (`policy try-past`) shows their names, people and
+reasons only to a caller who also holds `audit:read`.
 
 ### ABAC deny overlay
 

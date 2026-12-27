@@ -17,6 +17,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   (see [One CBOM across several installations](docs/features/several-installations.md)). The free
   CycloneDX export now also says when and how each asset was observed, and, for readers of owners,
   who answers for a certificate.
+- **Where two people decide, the second person can no longer be left out.** Change sets, tenant
+  baselines, invitations, custom roles and directory groups ask for the same approval as the
+  member and rule pages. A role that gets more rights to decide or administer asks again, and a
+  person whom you took the right from in the last 30 days still counts. A directory group that
+  gives such a role needs two people to approve the mapping once.
+- A certificate rule with a misspelled or repeated field is now refused, and a longer default or
+  longest lifetime counts as granting more.
+- An audit feed is sent at least once a day, and each change that could keep records from the
+  collector asks a second person.
+- The preview of a one-time secret sync no longer confirms a guess: it compares only what trstctl
+  delivered from a secret that you may read. A sync without overwrite stops at any other value.
+- Trying a lifecycle rule on past requests shows names, people and reasons only with `audit:read`.
 - A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
   run is no longer `partial` for that site, and the new algorithm and key exchange group show in
   the list of cryptography and on the readiness page.

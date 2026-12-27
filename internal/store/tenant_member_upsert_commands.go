@@ -104,8 +104,8 @@ func (s *Store) ClaimAuthorizedTenantMemberUpsertCommand(ctx context.Context, te
 // ClaimSCIMTenantMemberUpsertCommand checks source ownership in the same
 // tenant+subject transaction that commits the pending event. A handler read can
 // race a local account change; this fence cannot.
-func (s *Store) ClaimSCIMTenantMemberUpsertCommand(ctx context.Context, tenantID, subject string, ev events.Event, requireActive bool) (TenantMemberUpsertCommand, bool, error) {
-	return s.claimTenantMemberUpsertCommand(ctx, tenantID, subject, ev, requireActive, true, nil)
+func (s *Store) ClaimSCIMTenantMemberUpsertCommand(ctx context.Context, tenantID, subject string, ev events.Event, requireActive bool, admit TenantMemberAdmission) (TenantMemberUpsertCommand, bool, error) {
+	return s.claimTenantMemberUpsertCommand(ctx, tenantID, subject, ev, requireActive, true, admit)
 }
 
 func (s *Store) claimTenantMemberUpsertCommand(ctx context.Context, tenantID, subject string, ev events.Event, requireActive, scimOnly bool, admit TenantMemberAdmission) (TenantMemberUpsertCommand, bool, error) {

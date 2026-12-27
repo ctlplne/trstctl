@@ -15,6 +15,8 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -33,6 +35,9 @@ type governedChange struct {
 	From, Reason string
 	// Statement says what changes, one sentence each.
 	Statement []string
+	// Approvals is how many people decide it where the requester is no person; zero means
+	// the installation's number.
+	Approvals int
 }
 
 // governsChanges reports whether such a change needs a second person here.
@@ -68,7 +73,8 @@ func (a *API) decideGovernanceChange(ctx context.Context, tenantID, requester, c
 	digest := "statement_sha256:" + crypto.SHA256Hex(statement)
 	intent := ApprovalIntent{TenantID: tenantID, ResourceKind: change.ResourceKind, ResourceID: change.ResourceID,
 		ResourceName: change.Name, Action: change.Action, Requester: requester, FromState: change.From, ToState: digest,
-		TargetVersion: 1, Reason: record.Reason, EvidenceRefs: []string{digest}, Facts: change.Statement}
+		TargetVersion: 1, Reason: record.Reason, EvidenceRefs: []string{digest}, Facts: change.Statement,
+		RequiredApprovals: change.Approvals}
 	authority, approved, why := exact.AuthorizeApproval(ctx, intent)
 	if authority.Failure != nil {
 		return approvalAPIError(authority.Failure)
@@ -84,8 +90,9 @@ func (a *API) decideGovernanceChange(ctx context.Context, tenantID, requester, c
 		if why == "" {
 			why = "another person must approve this change"
 		}
-		return errStatus(http.StatusForbidden, fmt.Sprintf("dual control: approval_required:%s request_id=%s intent_digest=%s: %s",
-			change.ResourceID, authority.RequestID, authority.IntentDigest, why))
+		return &decisionPendingError{requestID: authority.RequestID, apiError: errStatus(http.StatusForbidden,
+			fmt.Sprintf("dual control: approval_required:%s request_id=%s intent_digest=%s: %s",
+				change.ResourceID, authority.RequestID, authority.IntentDigest, why))}
 	}
 	return a.orch.RecordGovernanceChange(ctx, tenantID, record)
 }
@@ -99,6 +106,14 @@ func (a *API) sameCommandSpent(ctx context.Context, tenantID string, record proj
 	return json.Unmarshal(event.Data, &spent) == nil && spent.CommandDigest == record.CommandDigest
 }
 
+// decisionPendingError is the refusal of a change that now waits for a second person.
+type decisionPendingError struct {
+	*apiError
+	requestID string
+}
+
+func (e *decisionPendingError) Unwrap() error { return e.apiError }
+
 // rolesThatGovern returns which of the roles can decide a request or administer the tenant.
 func (a *API) rolesThatGovern(ctx context.Context, tenantID string, roles []string) ([]string, error) {
 	resolved, err := a.resolveRoles(ctx, tenantID, roles)
@@ -108,45 +123,78 @@ func (a *API) rolesThatGovern(ctx context.Context, tenantID string, roles []stri
 	var out []string
 	for _, name := range roles {
 		role, ok := resolved[strings.TrimSpace(name)]
-		if !ok {
-			continue
-		}
-		if governingPermissions(permissionNames(role.Permissions)) {
-			out = append(out, role.Name)
+		if ok && len(authz.GoverningRights(role.Permissions)) > 0 {
+			out = append(out, name)
 		}
 	}
 	return out, nil
 }
 
 // decideRoleGrant holds the grant of a role that decides or administers to a second person.
+// The context it returns carries the decision to the write, which refuses without one.
 // While too few people could ever give that approval, the grant goes through and says so:
-// otherwise a new installation could never get its second person.
-func (a *API) decideRoleGrant(ctx context.Context, tenantID, requester, command, subject string, held, roles []string, reason string) error {
+// otherwise a new installation could never get its second person. A person from whom the
+// requester took the right within the last thirty days still counts.
+func (a *API) decideRoleGrant(ctx context.Context, tenantID, requester, command, subject string, held, roles []string, reason string) (context.Context, error) {
 	granted := slices.DeleteFunc(slices.Clone(roles), func(role string) bool { return slices.Contains(held, role) })
 	if len(granted) == 0 {
-		return nil
+		return ctx, nil
 	}
 	governing, err := a.rolesThatGovern(ctx, tenantID, granted)
 	if err != nil || len(governing) == 0 {
-		return err
+		return ctx, err
 	}
+	decided := orchestrator.WithAuthorityDecision(ctx, orchestrator.MemberDecision(subject), governing...)
 	change := governedChange{Change: "role.grant", ResourceKind: "member_role", Action: "assign", ResourceID: subject,
 		Name: subject, From: "roles:" + strings.Join(held, ",") + " " + command, Reason: reason,
 		Statement: []string{fmt.Sprintf("%s gets the %s role, which decides requests or administers.", subject, strings.Join(governing, ", "))}}
 	if a.governsChanges() && a.store != nil {
 		required := a.requiredApprovals()
-		others, err := a.store.OthersWhoDecide(ctx, tenantID, requester, authz.ApprovalAccessChanges, required)
+		others, err := a.store.OthersWhoCouldDecide(ctx, tenantID, requester, authz.ApprovalAccessChanges, required)
 		if err != nil {
-			return err
+			return ctx, err
 		}
 		if len(others) < required {
 			change.Statement = append(change.Statement, fmt.Sprintf("Nobody could approve it yet: %d other people can decide access changes and %d are needed.", len(others), required))
-			return a.orch.RecordGovernanceChange(ctx, tenantID, projections.GovernanceChangeAuthorized{Change: change.Change,
+			return decided, a.orch.RecordGovernanceChange(ctx, tenantID, projections.GovernanceChangeAuthorized{Change: change.Change,
 				ResourceID: subject, Reason: strings.TrimSpace(reason), Statement: change.Statement,
 				CommandDigest: crypto.SHA256Hex([]byte(tenantID + "\x00" + requester + "\x00" + command))})
 		}
 	}
-	return a.decideGovernanceChange(ctx, tenantID, requester, command, change)
+	return decided, a.decideGovernanceChange(ctx, tenantID, requester, command, change)
+}
+
+// decideDirectoryRole holds a role that decides or administers, which an identity provider
+// gives through a group, to two people: they approve once that this group gives this role.
+// The directory decides every other role by itself; the member event names it as the actor.
+func (a *API) decideDirectoryRole(ctx context.Context, tenantID, token, group, subject, role string) (context.Context, error) {
+	if !a.governsChanges() {
+		return ctx, nil
+	}
+	resolved, err := a.resolveRoles(ctx, tenantID, []string{role})
+	if err != nil {
+		return ctx, err
+	}
+	rights := authz.GoverningRights(resolved[role].Permissions)
+	if len(rights) == 0 {
+		return ctx, nil
+	}
+	requester := "scim:" + token
+	err = a.decideGovernanceChange(ctx, tenantID, requester, "directory-mapping\x00"+group+"\x00"+role, governedChange{
+		Change: "directory.role_mapping", ResourceKind: "member_role", Action: "assign", ResourceID: "directory:" + token + "/" + group,
+		Name: group, From: "group " + group, Approvals: a.requiredApprovals() + 1,
+		Reason:    fmt.Sprintf("the identity provider gives the members of the group %s the %s role", group, role),
+		Statement: []string{fmt.Sprintf("The members of the group %s, which the identity provider manages with the token %s, get the %s role, which decides requests or administers.", group, token, role)},
+	})
+	var pending *decisionPendingError
+	if errors.As(err, &pending) {
+		return ctx, fmt.Errorf("%w: two people have to approve that the group %s gives the %s role (request %s). The directory can send it again after that",
+			orchestrator.ErrDecisionRequired, group, role, pending.requestID)
+	}
+	if err != nil {
+		return ctx, err
+	}
+	return orchestrator.WithAuthorityDecision(ctx, orchestrator.MemberDecision(subject), role), nil
 }
 
 // requiredApprovals is how many people besides the requester decide a request.
@@ -168,68 +216,79 @@ func (a *API) decideHoldRelease(ctx context.Context, tenantID string, r *http.Re
 	})
 }
 
-// decideFeedRedirect holds a change that stops the audit feed to a collector, or sends it
-// somewhere else, to a second person.
-func (a *API) decideFeedRedirect(ctx context.Context, tenantID, command, id, endpoint string, enabled bool, reason string) error {
+// decideFeedChange holds every change of an audit feed that is on to a second person, except
+// its name and a shorter interval: each of the others can keep records from the collector.
+func (a *API) decideFeedChange(ctx context.Context, tenantID, command string, to projections.AuditFeedDestinationConfigured, reason string) error {
 	if a.store == nil {
 		return nil
 	}
-	feed, found, err := a.store.GetAuditFeed(ctx, tenantID, id)
-	if err != nil || !found || !feed.Enabled || (enabled && feed.EndpointURL == endpoint) {
+	feed, found, err := a.store.GetAuditFeed(ctx, tenantID, to.ID)
+	if err != nil || !found || !feed.Enabled {
 		return err
 	}
-	statement := fmt.Sprintf("Stop sending audit records to the collector %s.", feed.Name)
-	if enabled {
-		statement = fmt.Sprintf("Send the audit records of the collector %s to %s instead of %s.", feed.Name, endpoint, feed.EndpointURL)
+	statement := feedChangeStatement(feed, to)
+	if len(statement) == 0 {
+		return nil
 	}
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	return a.decideGovernanceChange(ctx, tenantID, principal.Subject, command, governedChange{
-		Change: "audit_feed.redirect", ResourceKind: "audit_feed", Action: "redirect", ResourceID: id, Name: feed.Name,
-		From: feed.EndpointURL + " " + command, Reason: reason, Statement: []string{statement},
+		Change: "audit_feed.redirect", ResourceKind: "audit_feed", Action: "redirect", ResourceID: to.ID, Name: feed.Name,
+		From: feed.EndpointURL + " " + command, Reason: reason, Statement: statement,
 	})
 }
 
-// decideRoleRedefinition holds a change that lets the holders of a custom role decide or
-// administer to a second person: it gives them that role.
-func (a *API) decideRoleRedefinition(ctx context.Context, tenantID, command, name string, permissions []string, reason string) error {
-	if a.store == nil || !a.governsChanges() || !governingPermissions(permissions) {
-		return nil
+// feedChangeStatement says what a change of a feed that is on does to what the collector gets.
+func feedChangeStatement(feed store.AuditFeed, to projections.AuditFeedDestinationConfigured) []string {
+	if !to.Enabled {
+		return []string{fmt.Sprintf("Stop sending audit records to the collector %s.", feed.Name)}
+	}
+	var statement []string
+	if feed.EndpointURL != to.EndpointURL || feed.Provider != to.Provider {
+		statement = append(statement, fmt.Sprintf("Send the audit records of the collector %s to %s (%s) instead of %s (%s).",
+			feed.Name, to.EndpointURL, to.Provider, feed.EndpointURL, feed.Provider))
+	}
+	change := func(changed bool, format string, args ...any) {
+		if changed {
+			statement = append(statement, fmt.Sprintf("Collector "+feed.Name+": "+format, args...))
+		}
+	}
+	change(to.IntervalSeconds > feed.IntervalSeconds, "send every %d seconds instead of every %d.", to.IntervalSeconds, feed.IntervalSeconds)
+	change(to.BatchSize != feed.BatchSize, "send %d records at a time instead of %d.", to.BatchSize, feed.BatchSize)
+	change(to.TokenRef != feed.TokenRef, "use the credential %q instead of %q.", to.TokenRef, feed.TokenRef)
+	change(to.AuthScheme != feed.AuthScheme, "change how the credential is presented.")
+	change(to.ClientCertRef != feed.ClientCertRef, "use the client certificate %q instead of %q.", to.ClientCertRef, feed.ClientCertRef)
+	change(to.AllowPrivateEndpoint != feed.AllowPrivateEndpoint || !sameStringSet(to.PrivateEgressCIDRs, feed.PrivateEgressCIDRs),
+		"change the private network addresses it may reach to %q.", strings.Join(to.PrivateEgressCIDRs, ", "))
+	return statement
+}
+
+// decideRoleRedefinition holds a change that gives the holders of a custom role a right to
+// decide or to administer which the role did not have to a second person.
+func (a *API) decideRoleRedefinition(ctx context.Context, tenantID, requester, command, name string, permissions []string, reason string) (context.Context, error) {
+	if a.store == nil || a.orch == nil || !a.governsChanges() {
+		return ctx, nil
+	}
+	gained, holders, err := a.orch.RoleGain(ctx, tenantID, name, permissions)
+	if err != nil || len(gained) == 0 || holders == 0 {
+		return ctx, err
 	}
 	existing, err := a.store.GetTenantCustomRole(ctx, tenantID, name)
-	if errors.Is(err, pgx.ErrNoRows) || store.IsNotFound(err) || (err == nil && governingPermissions(existing.Permissions)) {
-		return nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !store.IsNotFound(err) {
+		return ctx, err
 	}
-	if err != nil {
-		return err
-	}
-	holders, err := a.store.TenantCustomRoleHolders(ctx, tenantID, name)
-	if err != nil || holders == 0 {
-		return err
-	}
-	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-	return a.decideGovernanceChange(ctx, tenantID, principal.Subject, command, governedChange{
+	return orchestrator.WithAuthorityDecision(ctx, orchestrator.RoleDecision(name), gained...), a.decideGovernanceChange(ctx, tenantID, requester, command, governedChange{
 		Change: "role.redefine", ResourceKind: "member_role", Action: "assign", ResourceID: "custom-role:" + name, Name: name,
 		From: strings.Join(existing.Permissions, ",") + " " + command, Reason: reason,
-		Statement: []string{fmt.Sprintf("The role %s, which %d people hold, can then decide requests or administer: %s.", name, holders, strings.Join(permissions, ", "))},
+		Statement: []string{fmt.Sprintf("The role %s, which %d people hold, gets the rights to decide or administer %s.", name, holders, strings.Join(gained, ", "))},
 	})
 }
 
-func governingPermissions(permissions []string) bool {
-	role := authz.Role{}
-	for _, p := range permissions {
-		role.Permissions = append(role.Permissions, authz.Permission(p))
+// changeRequester is who asks for a change that no route names: the signed-in caller, or the
+// actor of the plane that applies it.
+func changeRequester(ctx context.Context) string {
+	if principal, ok := ctx.Value(principalCtxKey).(authz.Principal); ok && principal.Subject != "" {
+		return principal.Subject
 	}
-	governs := role.Allows(authz.AccessWrite) || role.Allows(authz.AccessRoleAssign)
-	for _, kind := range authz.ApprovalKinds() {
-		governs = governs || role.Allows(kind.Right())
-	}
-	return governs
-}
-
-func permissionNames(permissions []authz.Permission) []string {
-	out := make([]string, 0, len(permissions))
-	for _, p := range permissions {
-		out = append(out, string(p))
-	}
-	return out
+	actor, _ := events.ActorFromContext(ctx)
+	return actor.Subject
 }

@@ -10824,6 +10824,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if source == "" {
 			source = "manual"
 		}
+		if err := p.store.NoteRemovedRolesTx(ctx, tx, e.TenantID, pl.Subject, pl.Roles, actorSubject(e), e.Time, e.Sequence); err != nil {
+			return err
+		}
 		return p.store.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{
 			TenantID: e.TenantID, Subject: pl.Subject, DisplayName: pl.DisplayName, SCIM: normalizedSCIMIdentity(pl.SCIM),
 			Email: pl.Email, Roles: pl.Roles, Source: source, Status: "active",
@@ -10863,6 +10866,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				return p.store.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, privacyref.SubjectRef(e.TenantID, pl.Subject), e.Sequence)
 			}
 			return nil
+		}
+		if err := p.store.NoteRemovedRolesTx(ctx, tx, e.TenantID, pl.Subject, nil, actorSubject(e), e.Time, e.Sequence); err != nil {
+			return err
 		}
 		if err := p.store.ApplyTenantMemberOffboardedTx(ctx, tx, store.TenantMember{
 			TenantID: e.TenantID, Subject: pl.Subject, Status: "offboarded", SCIM: normalizedSCIMIdentity(pl.SCIM),

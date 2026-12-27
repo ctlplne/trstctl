@@ -41,6 +41,11 @@ func newA207Deployment(t *testing.T, scimToken string, groupRoles map[string]str
 // newSCIMDeployment serves one directory token with the given settings.
 func newSCIMDeployment(t *testing.T, scimToken string, directory config.SCIMToken, extraAdminScopes ...authz.Permission) *a207Deployment {
 	t.Helper()
+	return newSCIMDeploymentWith(t, scimToken, directory, func(*server.Deps) {}, extraAdminScopes...)
+}
+
+func newSCIMDeploymentWith(t *testing.T, scimToken string, directory config.SCIMToken, change func(*server.Deps), extraAdminScopes ...authz.Permission) *a207Deployment {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts an embedded PostgreSQL and embedded NATS; skipped in -short")
 	}
@@ -67,6 +72,7 @@ func newSCIMDeployment(t *testing.T, scimToken string, directory config.SCIMToke
 		SCIM:       config.SCIM{Enabled: true, Tokens: []config.SCIMToken{directory}},
 		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true, Sessions: d.sessions})},
 	}
+	change(&deps)
 	openAuthEventSource(t, &deps)
 	d.log = deps.Log
 	srv, err := server.Build(ctx, deps)

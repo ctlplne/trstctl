@@ -2563,8 +2563,12 @@ not a conformance claim: use a stock KMIP client to prove the complete mTLS wire
 
 trstctl pushes secrets _outward_ via the durable outbox (journaled first, at-least-once,
 no half-writes). Operators first call `POST /api/v1/secrets/syncs/preview`. Preview
-checks only the tenant-scoped secret metadata and configured target catalog. It does
-not open the secret value, emit an event, write an outbox row, or contact the target.
+emits no event and writes no outbox row. Where the target can be read, it reads the key
+there and says whether it is `new`. It compares your value only when trstctl itself
+delivered what is there, from a secret that you may read, and then says `same` or
+`changed`. Otherwise it says `foreign`: the target holds a value that trstctl did not
+write, the same for an equal value and a different one. A sync without `overwrite` stops
+at such a value, also when it equals yours.
 For a ready plan it returns the exact secret version, destination, effects, recovery
 steps, verification steps, and a caller-bound request fingerprint.
 

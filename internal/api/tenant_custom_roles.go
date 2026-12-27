@@ -103,7 +103,8 @@ func (a *API) defineTenantCustomRole(w http.ResponseWriter, r *http.Request) {
 		if err := requireHeldPermissions(ctx, tenantID, req.Permissions, "define"); err != nil {
 			return 0, nil, err
 		}
-		if err := a.decideRoleRedefinition(ctx, tenantID, r.Header.Get("Idempotency-Key"), name, req.Permissions, req.Reason); err != nil {
+		ctx, err := a.decideRoleRedefinition(ctx, tenantID, changeRequester(ctx), r.Header.Get("Idempotency-Key"), name, req.Permissions, req.Reason)
+		if err != nil {
 			return 0, nil, err
 		}
 		role, err := a.defineTenantCustomRoleGuarded(ctx, tenantID, projections.TenantCustomRoleUpserted{

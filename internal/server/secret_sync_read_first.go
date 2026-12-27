@@ -16,15 +16,16 @@ import (
 )
 
 // foreignValueStop is what a job that stopped at a value of somebody else says.
-const foreignValueStop = "the value at the target is not the one trstctl last delivered; " +
+const foreignValueStop = "the target holds a value that trstctl did not write; " +
 	"look at it there, then sync again with overwrite to replace it"
 
 // stopAtForeignValue reads the target before a job that a person asked for without
-// overwrite. A value there that is neither this one nor the last one delivered ends the
-// job: somebody else put it there. A target that can't be read, or a role that may only
+// overwrite. A value there that is not the last one delivered ends the job: somebody else
+// put it there. It ends so also where that value equals this one, or the outcome of a job
+// would confirm a guess. A target that can't be read, or a role that may only
 // write, takes the job as before.
 func (d *secretIntegrationOutboxDispatcher) stopAtForeignValue(ctx context.Context, m orchestrator.Message,
-	job store.SecretSyncJob, target *secretsync.Target, value []byte) (bool, error) {
+	job store.SecretSyncJob, target *secretsync.Target) (bool, error) {
 	scoped, ok := target.Scoped()
 	if !ok || !secretsync.ScopedReadsBack(scoped) || d.store == nil || d.log == nil {
 		return false, nil
@@ -46,7 +47,7 @@ func (d *secretIntegrationOutboxDispatcher) stopAtForeignValue(ctx context.Conte
 		return false, nil
 	case err != nil:
 		return false, refusedByTarget(ctx, d.store, m, "reading "+job.RemoteKey+" at the target "+job.Target, err)
-	case !exists || held == secretsync.ScopedDigestOf(scoped, value):
+	case !exists:
 		return false, nil
 	}
 	last, err := d.lastDeliveredDigest(ctx, job, scoped)

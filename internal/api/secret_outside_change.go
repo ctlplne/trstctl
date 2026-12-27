@@ -96,12 +96,15 @@ const (
 	writeNew     = "new"
 	writeChanged = "changed"
 	writeSame    = "same"
+	writeForeign = "foreign"
 	writeUnknown = "unknown"
 )
 
 // describeSecretWrite says what one delivery would write: whether the value is a text or
-// bytes, and whether the key at the target is new, holds this value or holds another. The
-// value is opened only to compare it and is wiped.
+// bytes, and what the key at the target holds. The value is compared with the target only
+// where trstctl wrote what is there, from a secret that the caller may read. Otherwise a
+// preview would confirm a guess of somebody else's value, so it says the same for a value
+// that is equal and one that is not. The value is opened only for this and is wiped.
 func (a *API) describeSecretWrite(ctx context.Context, tenantID, targetID, remoteKey string, record store.Secret) (kind, atTarget string, err error) {
 	value, err := a.secrets.open(ctx, tenantID, record.Sealed, sealAAD(tenantID, record.Name))
 	if err != nil {
@@ -126,8 +129,37 @@ func (a *API) describeSecretWrite(ctx context.Context, tenantID, targetID, remot
 		return kind, writeUnknown, nil
 	case !exists:
 		return kind, writeNew, nil
+	}
+	delivered, err := a.readableDeliveredDigest(ctx, tenantID, targetID, remoteKey, scoped)
+	switch {
+	case err != nil:
+		return "", "", err
+	case delivered == "" || delivered != held:
+		return kind, writeForeign, nil
 	case held == secretsync.ScopedDigestOf(scoped, value):
 		return kind, writeSame, nil
 	}
 	return kind, writeChanged, nil
+}
+
+// readableDeliveredDigest is the digest of the value that trstctl delivered last under the
+// key, or "" when it delivered none there or the caller may not read the secret it came from.
+func (a *API) readableDeliveredDigest(ctx context.Context, tenantID, targetID, remoteKey string, scoped secretsync.ScopedTarget) (string, error) {
+	name, version, found, err := a.secrets.be.Store.LatestDeliveredSecretSync(ctx, tenantID, targetID, remoteKey)
+	if err != nil || !found || a.requireSecretRead(ctx, tenantID, name) != nil {
+		return "", err
+	}
+	delivered, err := a.secrets.be.Store.GetSecretVersion(ctx, tenantID, name, version)
+	if store.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	plain, err := a.secrets.open(ctx, tenantID, delivered.Sealed, sealAAD(tenantID, name))
+	if err != nil {
+		return "", err
+	}
+	defer clear(plain)
+	return secretsync.ScopedDigestOf(scoped, plain), nil
 }

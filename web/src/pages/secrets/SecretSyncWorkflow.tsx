@@ -327,6 +327,7 @@ export function SecretSyncWorkflow({
     new: t("secrets.sync.atTarget.new"),
     changed: currentReview?.request.overwrite ? t("secrets.sync.atTarget.replaced") : t("secrets.sync.atTarget.changed"),
     same: t("secrets.sync.atTarget.same"),
+    foreign: currentReview?.request.overwrite ? t("secrets.sync.atTarget.foreignReplaced") : t("secrets.sync.atTarget.foreign"),
     unknown: t("secrets.sync.atTarget.unknown"),
   };
   const configureReady = Boolean(name.trim() && target.trim());

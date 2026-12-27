@@ -97,7 +97,7 @@ func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantI
 	if err != nil || !on {
 		return false, err
 	}
-	return onlyDeciderTx(ctx, tx, tenantID, subject, kind)
+	return s.onlyDeciderTx(ctx, tx, tenantID, subject, kind)
 }
 
 // RequestSingleOperatorStandingTx is SingleOperatorStandingTx for one request.
@@ -176,14 +176,18 @@ func (s *Store) removedWritersTx(ctx context.Context, tx pgx.Tx, tenantID, proje
 	return removed, nil
 }
 
-// onlyDeciderTx reports whether nobody else holds the right that decides kind, whatever the
-// tenant's setting says. Nobody is the only one for a kind that has no right.
-func onlyDeciderTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, kind authz.ApprovalKind) (bool, error) {
+// onlyDeciderTx reports whether nobody else holds the right that decides kind, or lost it by
+// subject's hand (formerDecidersTx), whatever the tenant's setting says. Nobody is the only one for a kind that has no right.
+func (s *Store) onlyDeciderTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, kind authz.ApprovalKind) (bool, error) {
 	if kind.Right() == "" {
 		return false, nil
 	}
 	others, err := othersWhoHoldTx(ctx, tx, tenantID, subject, kind.Right(), 1)
-	return err == nil && len(others) == 0, err
+	if err != nil || len(others) > 0 {
+		return false, err
+	}
+	former, err := s.formerDecidersTx(ctx, tx, tenantID, subject, kind)
+	return err == nil && len(former) == 0, err
 }
 
 // OnlyOperator reports whether subject is the only one who can decide requests of this kind.
@@ -196,7 +200,7 @@ func (s *Store) OnlyOperator(ctx context.Context, tenantID, subject string, kind
 	var only bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
-		only, err = onlyDeciderTx(ctx, tx, tenantID, subject, kind)
+		only, err = s.onlyDeciderTx(ctx, tx, tenantID, subject, kind)
 		return err
 	})
 	return only, err
@@ -253,7 +257,11 @@ func (s *Store) SingleOperatorStandings(ctx context.Context, tenantID, subject s
 				}
 				byRight[kind.Right()] = others
 			}
-			out = append(out, KindStanding{Kind: kind, Alone: on && subject != "" && len(others) == 0, Others: others})
+			former, err := s.formerDecidersTx(ctx, tx, tenantID, subject, kind)
+			if err != nil {
+				return err
+			}
+			out = append(out, KindStanding{Kind: kind, Alone: on && subject != "" && len(others) == 0 && len(former) == 0, Others: others})
 		}
 		return nil
 	})

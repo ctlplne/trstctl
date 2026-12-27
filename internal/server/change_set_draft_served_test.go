@@ -66,7 +66,7 @@ func TestServedChangeSetDraftsA248(t *testing.T) {
 		"profiles:write", "owners:write", "access:role.assign", "access:write", "connectors:write")
 	// Names the catalog shows, next to values it must never send.
 	if code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", author, "a248-existing-profile",
-		map[string]any{"name": "existing-web", "spec": map[string]any{"allowed_protocols": []string{"acme"}, "max_validity": "1h", "description": "canary-spec-value"}}); code != http.StatusCreated {
+		map[string]any{"name": "existing-web", "spec": map[string]any{"allowed_protocols": []string{"acme"}, "max_validity": "1h", "allowed_dns_suffixes": []string{"canary-spec-value.test"}}}); code != http.StatusCreated {
 		t.Fatalf("seed profile = %d %s", code, body)
 	}
 	if code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/owners", author, "a248-existing-owner",

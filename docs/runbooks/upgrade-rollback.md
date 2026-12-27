@@ -45,7 +45,9 @@ pipelines on a test installation first.
   [who counts as a person](../features/policy-and-governance.md#who-counts-as-a-person).
 - **Changes of how you are governed wait for a second person** where two people decide about
   certificates: policy rules, roles that decide or administer, erasures, legal holds and the audit
-  feed. Such a call answers with the request that it opened.
+  feed. Such a call answers with the request that it opened. This holds for change sets, tenant
+  baselines, invitations and directory groups too: a SCIM group that gives such a role gets `403`
+  until two people approved that mapping.
 - **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, with
   or without a certificate rule. See [PKI engine roles](#pki-engine-roles).
 - **A lifecycle rule on the key now sees it on your own CAs.** Issuing from a managed CA gave
@@ -60,6 +62,9 @@ pipelines on a test installation first.
   people decide. Send it with a new `Idempotency-Key` to ask for a new approval.
 - **Microsoft's `appid` no longer counts as a bound** of a `common`, `organizations` or
   `consumers` issuer. A method that had only `appid` stops the start: add `tid` or `oid`.
+- **A certificate rule with an unknown field, a field in other letter case or a repeated field is
+  refused.** Fix scripts that send such fields. Rules that are already stored keep working.
+- **An audit feed is sent at least once a day,** and `interval_seconds` above 86400 is refused.
 - **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
   rules; a script that creates rules has to handle the `202` answer.
 - **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of

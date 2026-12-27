@@ -17100,6 +17100,7 @@ PolicyTry = TypedDict(
     'PolicyTry',
     {
         'changed': list[dict[str, Any]],
+        'details_withheld': bool,
         'evaluated': int,
         'from': str,
         'incomplete': int,

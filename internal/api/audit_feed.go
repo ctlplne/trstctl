@@ -22,6 +22,7 @@ import (
 
 const (
 	minAuditFeedInterval = 60
+	maxAuditFeedInterval = store.MaxAuditFeedInterval
 	maxAuditFeedBatch    = 500
 )
 
@@ -43,7 +44,7 @@ type auditFeedRequest struct {
 	// it presents to a receiver that requires RFC 5425 mutual TLS (P5-L2):
 	// an operator-approved env:NAME reference holding one PEM bundle.
 	ClientCertRef string `json:"client_cert_ref,omitempty"`
-	// Reason says why the feed stops or goes elsewhere, where a second person decides that.
+	// Reason says why a feed that is on changes, where a second person decides that.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -206,7 +207,7 @@ func (a *API) putAuditFeed(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := a.decideFeedRedirect(ctx, tenantID, idempotencyKey, configuration.Destination.ID, configuration.Destination.EndpointURL, configuration.Destination.Enabled, body.Reason); err != nil {
+		if err := a.decideFeedChange(ctx, tenantID, idempotencyKey, configuration.Destination, body.Reason); err != nil {
 			return 0, nil, err
 		}
 		// A233-L3: a name another feed holds is a refusal, not an event. The
@@ -281,8 +282,8 @@ func (a *API) normalizeAuditFeedConfiguration(ctx context.Context, tenantID, raw
 			return normalizedAuditFeedConfiguration{}, err
 		}
 	}
-	if body.IntervalSeconds < minAuditFeedInterval {
-		return normalizedAuditFeedConfiguration{}, errStatus(http.StatusBadRequest, "interval_seconds must be at least 60")
+	if body.IntervalSeconds < minAuditFeedInterval || body.IntervalSeconds > maxAuditFeedInterval {
+		return normalizedAuditFeedConfiguration{}, errStatus(http.StatusBadRequest, "interval_seconds must be 60 to 86400 (one day)")
 	}
 	if body.BatchSize < 1 || body.BatchSize > maxAuditFeedBatch {
 		return normalizedAuditFeedConfiguration{}, errStatus(http.StatusBadRequest, "batch_size must be between 1 and 500")

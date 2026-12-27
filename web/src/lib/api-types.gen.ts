@@ -12352,6 +12352,7 @@ export interface PolicyDryRunTrace {
 
 export interface PolicyTry {
   changed: { action: string; actor?: string; actor_person?: string; at: string; missing: string[]; names: string[]; reason?: string; subject?: string; subject_person?: string; was_allowed: boolean; would_allow: boolean }[];
+  details_withheld: boolean;
   evaluated: number;
   from: string;
   incomplete: number;
@@ -14728,7 +14729,7 @@ export interface SecretSyncJob {
 }
 
 export interface SecretSyncPreview {
-  at_target?: "new" | "changed" | "same" | "unknown";
+  at_target?: "new" | "changed" | "same" | "foreign" | "unknown";
   blockers: string[];
   capability: string;
   cli_argv: string[];
