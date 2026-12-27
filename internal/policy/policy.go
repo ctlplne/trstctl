@@ -377,6 +377,20 @@ func (l *LiveEngine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 	return active.engine.Evaluate(ctx, in)
 }
 
+// Preview is Evaluate without a record of the decision: the same input and the
+// tenant's active rules, for a page that says beforehand what would be refused.
+func (l *LiveEngine) Preview(ctx context.Context, in Input) (Decision, error) {
+	in, err := l.Complete(ctx, in)
+	if err != nil {
+		return Decision{Reason: "active tenant policy unavailable"}, err
+	}
+	active, err := l.active(ctx, in.TenantID)
+	if err != nil {
+		return Decision{Reason: "active tenant policy unavailable"}, err
+	}
+	return active.engine.Preview(ctx, in)
+}
+
 // PrepareModule validates authoring and activation without changing authority.
 // EvaluatePosture evaluates the tenant's active module's certificate_posture
 // rules over in.Certificate (A42). Unlike Evaluate it is not a gate decision

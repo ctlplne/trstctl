@@ -127,10 +127,14 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 		asked := policy.RequestFrom(ctx)
 		asked.SetCSR(csrInfo)
 		asked.Issuer = &policy.IssuerFacts{Source: store.PlatformIssuerSource, ID: issuerID}
-		if route.external != "" {
+		switch {
+		case route.external != "":
 			asked.Issuer.Source = "external"
-		} else if route.managed != "" {
+		case route.managed != "":
 			asked.Issuer.Source = "private"
+		default:
+			// The name an identity of the platform CA has in the lifecycle rule's input.
+			asked.Issuer.ID = store.PlatformIssuerID
 		}
 		if err := s.protocolGate.CheckProtocolIssue(policy.WithRequest(ctx, asked), principal, tenantID, subject, issuerID,
 			selectedProfile, requirement.RequiresApproval); err != nil {

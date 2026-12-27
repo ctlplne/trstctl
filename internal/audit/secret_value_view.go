@@ -22,6 +22,8 @@ func withoutSecretValueDigest(eventType string, data []byte) ([]byte, error) {
 		return withoutLocalCredentialMaterial(data, "hash", "sealed_hash")
 	case "auth.local.passkey.registered", "auth.local.passkey.used":
 		return withoutLocalCredentialMaterial(data, "sealed_verifier", "user_handle", "credential_id")
+	case "secret.copy.removal_requested":
+		return withoutLocalCredentialMaterial(data, "seen")
 	}
 	if eventType != "secret.sync.queued" && eventType != "secret.rotated" {
 		return data, nil

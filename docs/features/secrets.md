@@ -3188,7 +3188,10 @@ certificates, decoy users and retired access keys that trstctl wrote. To remove 
 preview it (`cloud-footprint preview`, with `target` and `name`), then remove it with the preview's
 digest (`cloud-footprint remove`); where two people decide, the removal waits for one approval. A
 value somebody else changed is not deleted. Removing deletes the key at the target, also if it
-existed there before trstctl.
+existed there before trstctl. A removal can wait, for example for the right to delete. Before
+it deletes, trstctl reads the key again. It ends the removal, leaves the value and warns you if
+the value is not the one the preview saw, if trstctl delivered the key again, or if the account
+does not let it read the value.
 
 **To stop using trstctl for an account:** remove its scoped syncs, then list the footprint and
 remove each secret copy; retire decoys under **Decoys**; turn off and delete the deployment
@@ -3336,13 +3339,15 @@ out your own name up to its separator, or `bound_claims` must limit the method t
 
 For these issuers only a claim that names you counts as a bound, such as `repository_owner`,
 `repository` or `enterprise` (GitHub Actions), `namespace_path` or `project_path` (GitLab.com),
-`terraform_organization_name` or `organization_slug`, with the same rule for `*`. A claim such
-as `ref` or `event_name` limits further, and every other customer carries it too.
+`terraform_organization_name` or `organization_slug`, or `tid` or `oid` (Microsoft's common
+endpoints), with the same rule for `*`. A claim such as `ref` or `event_name` limits further,
+and every other customer carries it too.
 
 Some claims look like your own and are not. `job_workflow_ref` names a workflow, and a public
 reusable workflow runs for every repository that calls it. `azp` names an OAuth client, and
-every Google account that signs in to it carries it. Neither counts alone; keep it beside a
-claim that names the caller. An `email` of `gmail.com`, `googlemail.com`,
+every Google account that signs in to it carries it. Microsoft's `appid` (and `azp`) name the
+program that asks, and every organization that uses the program carries it. None of these
+counts alone; keep it beside a claim that names the caller. An `email` of `gmail.com`, `googlemail.com`,
 `developer.gserviceaccount.com`, `appspot.gserviceaccount.com` or
 `cloudservices.gserviceaccount.com` counts only written out in full, because those domains
 are everybody's or every project's.

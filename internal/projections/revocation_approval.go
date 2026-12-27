@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -116,6 +117,17 @@ func ValidateRevocationSetUse(use store.OperationApprovalUse, action, reason str
 		}
 	}
 	return nil
+}
+
+// RevocationSetMembersUnchanged reports whether each of these members is still in
+// the state that the approval names.
+func RevocationSetMembersUnchanged(use store.OperationApprovalUse, members []RevocationSetMember) bool {
+	for _, member := range members {
+		if !slices.Contains(use.EvidenceRefs, revocationSetMemberPrefix+member.ID+":"+member.State) {
+			return false
+		}
+	}
+	return true
 }
 
 // consumeRevocationSetApproval spends the approval of a set in the projector's

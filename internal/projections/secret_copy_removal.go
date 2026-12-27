@@ -16,6 +16,10 @@ type SecretCopyRemovalRequested struct {
 	RemoteKey   string `json:"remote_key"`
 	SecretName  string `json:"secret_name"`
 	RequestedBy string `json:"requested_by"`
+	// Seen is what the reviewed preview read at the target: store.RemovalSawNothing, or
+	// store.RemovalSawPrefix and keyed evidence of the value. The queued delete leaves
+	// anything else in place.
+	Seen string `json:"seen,omitempty"`
 	// Approval is the exact single-use approval where two people decide.
 	Approval *store.OperationApprovalUse `json:"approval,omitempty"`
 }

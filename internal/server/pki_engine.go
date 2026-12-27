@@ -63,15 +63,15 @@ func (e servedPKIEngine) JudgePKIRequest(ctx context.Context, tenantID string, r
 	if err != nil {
 		return api.PKIRuleJudgement{}, pkiEngineRefusal(err)
 	}
-	issuerID := IssuingCAID()
+	issuerID, issuerSource := IssuingCAID(), ""
 	switch {
 	case route.external != "":
-		issuerID = route.external
+		issuerID, issuerSource = route.external, "external"
 	case route.managed != "":
 		if _, err := issuer.enrollmentAuthority(ctx, tenantID, route.managed); err != nil {
 			return api.PKIRuleJudgement{}, pkiEngineRefusal(err)
 		}
-		issuerID = route.managed
+		issuerID, issuerSource = route.managed, "private"
 	default:
 		shared, err := e.server.builtInCAShared(ctx)
 		if err != nil {
@@ -89,7 +89,7 @@ func (e servedPKIEngine) JudgePKIRequest(ctx context.Context, tenantID string, r
 		}
 	}
 	return api.PKIRuleJudgement{
-		TTL: ttl, IssuerID: issuerID, DNSNames: names,
+		TTL: ttl, IssuerID: issuerID, IssuerSource: issuerSource, DNSNames: names,
 		KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits,
 	}, nil
 }

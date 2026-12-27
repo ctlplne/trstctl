@@ -14,8 +14,16 @@ import (
 // A copy that a sync wrote at a target is removed by the same queued delete as a scoped
 // sync's key, under no sync.
 
+// RemovalSawNothing and RemovalSawPrefix say what the preview of a removal read. Behind the
+// prefix stands evidence under the server's own key (secretsync.ValueDigest), never the
+// target's digest itself: a short secret could be guessed from that in the history.
+const (
+	RemovalSawNothing = "missing"
+	RemovalSawPrefix  = "holds:"
+)
+
 // ApplySecretCopyRemovalTx records a requested removal and queues its delete.
-func (s *Store) ApplySecretCopyRemovalTx(ctx context.Context, tx pgx.Tx, tenantID, tenantEpoch, id, target, remoteKey string,
+func (s *Store) ApplySecretCopyRemovalTx(ctx context.Context, tx pgx.Tx, tenantID, tenantEpoch, id, target, remoteKey, seen string,
 	at time.Time, sequence uint64) error {
 	seq, err := secretProjectSequence(sequence)
 	if err != nil {
@@ -24,7 +32,8 @@ func (s *Store) ApplySecretCopyRemovalTx(ctx context.Context, tx pgx.Tx, tenantI
 	payload, err := json.Marshal(struct {
 		TenantEpoch string `json:"tenant_epoch"`
 		ID          string `json:"id"`
-	}{tenantEpoch, id})
+		Seen        string `json:"seen,omitempty"`
+	}{tenantEpoch, id, seen})
 	if err != nil {
 		return err
 	}
@@ -100,6 +109,19 @@ func (s *Store) ListSyncedCopies(ctx context.Context, tenantID, target, remoteKe
 		return rows.Err()
 	})
 	return out, err
+}
+
+// SecretSyncWrittenSince reports whether a sync has delivered to this key after at, or
+// was asked to after at and may still do so.
+func (s *Store) SecretSyncWrittenSince(ctx context.Context, tenantID, target, remoteKey string, at time.Time) (bool, error) {
+	var written bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM secret_sync_jobs
+			 WHERE tenant_id = $1 AND target = $2 AND remote_key = $3
+			   AND (delivered_at > $4 OR (requested_at > $4 AND status = 'pending')))`,
+			tenantID, target, remoteKey, at.UTC()).Scan(&written)
+	})
+	return written, err
 }
 
 // DeliveredCertificate is a certificate that a deployment target took last.

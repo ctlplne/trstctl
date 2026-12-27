@@ -182,20 +182,28 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	plan, err := a.pkiSecretPlan(r.Context(), tenantID, role, provider, req, csrDER)
+	plan, judged, err := a.pkiSecretPlan(r.Context(), tenantID, role, provider, req, csrDER)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	var warnings []string
-	roleName, roleVersion, approvalRequired, policyRefusal := "", 0, false, ""
+	roleName, roleVersion := "", 0
 	if role == nil {
 		warnings = []string{noCertificateRuleNote}
 	} else {
 		roleName, roleVersion = role.name, role.version
-		approvalRequired = a.gate.RequireApproval || role.requiresApproval
-		policyRefusal = a.previewPKIPolicy(r.Context(), tenantID, principal, role, req.CommonName)
 		warnings = pkiLifetimeNote(role, pkiSecondsTTL(req.TTLSeconds), plan.EffectiveTTL)
+	}
+	approvalRequired, err := a.pkiNeedsSecondPerson(r.Context(), tenantID, role)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	policyRefusal, err := a.previewPKIPolicy(r.Context(), tenantID, principal, role, plan, judged, csrDER)
+	if err != nil {
+		a.writeError(w, err)
+		return
 	}
 
 	prerequisites := []pkiSecretPrerequisite{
@@ -260,21 +268,42 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 }
 
 // previewPKIPolicy says why the policy would refuse, without recording a decision.
-func (a *API) previewPKIPolicy(ctx context.Context, tenantID, principal string, role *pkiRole, commonName string) string {
+// It reads the same input as the request itself.
+func (a *API) previewPKIPolicy(ctx context.Context, tenantID, principal string, role *pkiRole, plan pkisecret.IssuancePlan, judged PKIRuleJudgement, csrDER []byte) (string, error) {
 	engine, ok := a.gate.Policy.(interface {
 		Preview(context.Context, policy.Input) (policy.Decision, error)
 	})
 	if !ok {
-		return ""
+		return "", nil
 	}
-	decision, err := engine.Preview(ctx, policy.Input{Action: policy.ActionIssue, TenantID: tenantID, Profile: role.name, Subject: commonName, Actor: principal})
+	ask := pkiAsk{lifetime: plan.EffectiveTTL, issuer: pkiIssuerFacts(judged),
+		info: pkiGeneratedSubject(plan.CommonName, crypto.ECDSAP256)}
+	profileName := ""
+	if role != nil {
+		profileName = role.name
+		ask.info = pkiGeneratedSubject(plan.CommonName, pkiSubjectKey(role.spec))
+	}
+	if len(csrDER) > 0 {
+		info, err := crypto.InspectOpaqueCSR(csrDER)
+		if err != nil {
+			return "", errStatus(http.StatusBadRequest, "the certificate request does not parse")
+		}
+		ask.info = csrFacts(csrDER, info.Info)
+		if len(ask.info.DNSNames) == 0 {
+			ask.info.DNSNames = judged.DNSNames
+		}
+	}
+	decision, err := engine.Preview(pkiPolicyContext(ctx, ask), policy.Input{Action: policy.ActionIssue, TenantID: tenantID,
+		Profile: profileName, Subject: ask.issuer.ID, Actor: principal})
 	switch {
 	case err != nil:
-		return "The policy could not be evaluated, so the request would be refused."
+		return "The policy could not be evaluated, so the request would be refused.", nil
+	case !decision.Allow && role == nil && decision.Reason != "":
+		return "The policy refuses it: " + decision.Reason + noRuleForPolicyGuidance, nil
 	case !decision.Allow && decision.Reason != "":
-		return "The policy refuses it: " + decision.Reason
+		return "The policy refuses it: " + decision.Reason, nil
 	case !decision.Allow:
-		return "The policy refuses it."
+		return "The policy refuses it.", nil
 	}
-	return ""
+	return "", nil
 }

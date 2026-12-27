@@ -227,6 +227,18 @@ func (a *API) authorizeHandOver(ctx context.Context, tenantID, commandKey string
 			return a.handOverRefusal(err, len(set.named))
 		}
 	}
+	if recorded != nil && set.approvalRequired {
+		// The approval was for the sites as they were. A site that was taken back since
+		// is another site to decide about, however long ago the command first ran.
+		members, err := a.orch.IdentityRevocationMembers(ctx, tenantID, set.eligible)
+		if err != nil {
+			return err
+		}
+		if !projections.RevocationSetMembersUnchanged(*recorded, members) {
+			return errStatus(http.StatusConflict, "a site of this command changed since it was approved, for example because it was taken back. "+
+				"Nothing was handed over. To ask for a new approval, send the command with a new Idempotency-Key")
+		}
+	}
 	if recorded == nil {
 		if !set.approvalRequired {
 			return nil

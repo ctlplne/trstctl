@@ -69,8 +69,8 @@ func customerEmail(pattern string) bool {
 
 // customerClaims are the claims of each shared issuer that name the customer, or one of
 // the customer's own objects, as the platforms document them. A claim that names a public
-// thing which anybody may use, such as a reusable workflow (job_workflow_ref) or an OAuth
-// client (azp), is not among them: it limits only beside one of these.
+// thing which anybody may use, such as a reusable workflow (job_workflow_ref) or the program
+// that asks (azp, appid), is not among them: it limits only beside one of these.
 var customerClaims = map[string]map[string]func(string) bool{
 	"GitHub Actions": {"repository_owner": wholeName.MatchString, "repository_owner_id": wholeName.MatchString,
 		"repository": firstOfPath.MatchString, "repository_id": wholeName.MatchString, "workflow_ref": firstOfPath.MatchString,
@@ -78,7 +78,7 @@ var customerClaims = map[string]map[string]func(string) bool{
 	"GitLab.com": {"namespace_path": regexp.MustCompile(`^[^*]+(/.*)?$`).MatchString, "namespace_id": wholeName.MatchString,
 		"project_path": firstOfPath.MatchString, "project_id": wholeName.MatchString},
 	"Google":                      {"email": customerEmail, "hd": wholeName.MatchString},
-	"a common Microsoft endpoint": {"tid": wholeName.MatchString, "oid": wholeName.MatchString, "appid": wholeName.MatchString},
+	"a common Microsoft endpoint": {"tid": wholeName.MatchString, "oid": wholeName.MatchString},
 	"HCP Terraform": {"terraform_organization_name": wholeName.MatchString, "terraform_organization_id": wholeName.MatchString,
 		"terraform_workspace_id": wholeName.MatchString, "terraform_project_id": wholeName.MatchString},
 	"Buildkite": {"organization_slug": wholeName.MatchString, "organization_id": wholeName.MatchString, "pipeline_id": wholeName.MatchString},

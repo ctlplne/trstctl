@@ -401,6 +401,16 @@ func contextWithCSR(ctx context.Context, csr []byte) context.Context {
 	return policy.WithRequest(ctx, facts)
 }
 
+// csrFacts names the key of a request that was read without regard to its algorithm, which
+// that reading leaves unknown: a rule on the key has to see it on every way in. A key that
+// cannot be read stays unknown.
+func csrFacts(der []byte, opaque crypto.CSRInfo) crypto.CSRInfo {
+	if info, err := crypto.InspectCSR(der); err == nil {
+		opaque.KeyAlgorithm, opaque.KeyBits = info.KeyAlgorithm, info.KeyBits
+	}
+	return opaque
+}
+
 // separationRefusal is the RA separation check: certs:issue is required to issue and
 // certs:revoke (which certs:issue includes) to revoke. The requester scope (certs:request) is
 // deliberately insufficient — a requester cannot self-issue (SEC-002, RED-004).
@@ -435,7 +445,7 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 	// that decision, never widen it.
 	if g.ABAC != nil {
 		in := g.abacInput(p, tenantID, identityID, action, permission, resource)
-		d, err := g.ABAC.EvaluateDeny(ctx, in)
+		d, err := evaluateDeny(ctx, g.ABAC, in, permission)
 		switch {
 		case errors.Is(err, bulkhead.ErrRejected), errors.Is(err, policy.ErrPolicyEvaluationBusy), errors.Is(err, context.DeadlineExceeded):
 			return nil, &gateError{status: http.StatusServiceUnavailable, detail: "ABAC engine busy; retry"}
@@ -543,17 +553,13 @@ func privilegedPermission(action policy.Action) authz.Permission {
 	return authz.CertsIssue
 }
 
-// permissionForPolicyAction is the permission named in ABAC input. Revocation
-// keeps certs:issue there so deny rules written for it still apply.
+// permissionForPolicyAction is the permission that the deny rules are asked
+// about for a lifecycle action; evaluateDeny adds those that include it.
 func permissionForPolicyAction(action policy.Action) authz.Permission {
-	switch action {
-	case policy.ActionIssue, policy.ActionRevoke:
-		return authz.CertsIssue
-	case policy.ActionDeploy:
+	if action == policy.ActionDeploy {
 		return authz.IdentitiesWrite
-	default:
-		return ""
 	}
+	return privilegedPermission(action)
 }
 
 func (g MutationGate) abacInput(p authz.Principal, tenantID, identityID string, action policy.Action, perm authz.Permission, resource map[string]string) policy.ABACInput {

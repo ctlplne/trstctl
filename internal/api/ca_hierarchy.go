@@ -1044,6 +1044,7 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	if err != nil {
 		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, "csr_pem must contain a valid certificate request")
 	}
+	csr.Info = csrFacts(block.Bytes, csr.Info)
 	if err := a.refuseOutsideTokenLimit(ctx, tenantID, id, req.ProfileName); err != nil {
 		return CAIssuedLeaf{}, err
 	}

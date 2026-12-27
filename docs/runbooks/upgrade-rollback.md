@@ -46,6 +46,20 @@ pipelines on a test installation first.
 - **Changes of how you are governed wait for a second person** where two people decide about
   certificates: policy rules, roles that decide or administer, erasures, legal holds and the audit
   feed. Such a call answers with the request that it opened.
+- **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, with
+  or without a certificate rule. See [PKI engine roles](#pki-engine-roles).
+- **A lifecycle rule on the key now sees it on your own CAs.** Issuing from a managed CA gave
+  the rule `unknown`, so a rule on `key.algorithm` or `key.bits` may newly refuse or allow there.
+- **A deny rule for `certs:issue` also stops what needs only `certs:revoke` or `certs:attest`.**
+  The same holds for every narrower permission and the wider one that includes it. A rule that
+  denies everything except the wider permission now denies these too: name both.
+- **A removal that waits can end without deleting.** Before the delete, trstctl reads the target
+  again. It leaves the value and warns you if the value is another one, if trstctl delivered the
+  key again, or if the account does not let it read the value. Preview the removal again.
+- **A hand-over command that is sent again after a take-back is refused** (`409`) where two
+  people decide. Send it with a new `Idempotency-Key` to ask for a new approval.
+- **Microsoft's `appid` no longer counts as a bound** of a `common`, `organizations` or
+  `consumers` issuer. A method that had only `appid` stops the start: add `tid` or `oid`.
 - **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
   rules; a script that creates rules has to handle the `202` answer.
 - **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of
@@ -201,8 +215,8 @@ The [changelog](https://github.com/ctlplne/trstctl/blob/main/CHANGELOG.md) has t
 The secret store's PKI engine (`POST /api/v1/secrets/pki`, `pki/sign/<role>` and
 `pki/issue/<role>`) now issues under the certificate rule named like the role: its
 names, lifetime, key, usages, issuing CA, default owner and approval apply. An
-organization that has no certificate rule goes on as before. An organization that
-has rules is refused for a role without one. `trstctl --upgrade-preflight` and the
+organization that has no certificate rule keeps the built-in limits on names and
+lifetime. An organization that has rules is refused for a role without one. `trstctl --upgrade-preflight` and the
 first start name the organizations and the certificates the engine issued in the
 last 90 days; earlier releases did not record the role, so check what your clients
 call. Make a rule for a role in three lines:
@@ -215,6 +229,20 @@ vault write pki/sign/web csr=@web.csr
 
 Scripts that sent no role to `/api/v1/secrets/pki` get the default rule
 (`ca.default_profile`) or the only rule; with several rules, add `"role"`.
+
+The engine also asks what issuing an identity asks, also in an organization without
+a certificate rule:
+
+- **Your lifecycle rule** reads the names, key, lifetime and issuer of each request.
+  The built-in rule wants a certificate rule, so with it an organization without one
+  is refused.
+- **A second person**, where `ca.policy.require_approval` or the rule asks for one.
+  The first call answers `403` with `approval_required` in the text and, on
+  `/api/v1/secrets/pki`, the code `certificate_approval_required` and
+  `approval_request_id`. A pipeline waits for the decision, then sends the same
+  request with the same CSR and the same `Idempotency-Key` again (a `vault` client
+  repeats the same command with the same token). It stops on `approval_denied`.
+  Each further certificate, a renewal too, needs a new key and a new approval.
 
 ### Attested jobs, device renewal and personal keys
 

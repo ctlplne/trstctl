@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -344,6 +345,12 @@ func (s *Store) ApplySecretScopedSyncDeleteFailedTx(ctx context.Context, tx pgx.
 		tenantID, deleteID).Scan(&syncID, &target, &remoteKey); err != nil {
 		return err
 	}
+	if syncID == uuid.Nil.String() {
+		// A removal that a person asked for belongs to no sync.
+		return enqueueSecretSyncAlertTx(ctx, tx, tenantID, "delete:"+deleteID, remoteKey, at,
+			"The removal of "+remoteKey+" from target "+target+" ended without deleting it ("+reason+
+				"). Look at the key in the account, then preview the removal again.")
+	}
 	return alertSecretScopedSyncDeliveryFailedTx(ctx, tx, tenantID, "delete:"+deleteID, syncID, at,
 		func(name string) string {
 			return "Scoped sync " + name + " could not delete " + remoteKey + " from target " + target + " (" + reason +
@@ -408,11 +415,6 @@ const secretScopedSyncAlertWindow = 24 * time.Hour
 // records it (AN-6). It names the definition, the destination key, the target
 // and the closed reason, never a value.
 func alertSecretScopedSyncDeliveryFailedTx(ctx context.Context, tx pgx.Tx, tenantID, failure, syncID string, at time.Time, detail func(name string) string) error {
-	// A237L4-L2: as for every projection-queued effect, a rebuild queues none
-	// for an event projected before; the window also covers an older failure.
-	if effectsAlreadyQueued(ctx) || time.Since(at) > secretScopedSyncAlertWindow {
-		return nil
-	}
 	var name string
 	err := tx.QueryRow(ctx, `SELECT name FROM secret_scoped_syncs WHERE tenant_id = $1 AND id = $2`, tenantID, syncID).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -421,10 +423,20 @@ func alertSecretScopedSyncDeliveryFailedTx(ctx context.Context, tx pgx.Tx, tenan
 	if err != nil {
 		return err
 	}
+	return enqueueSecretSyncAlertTx(ctx, tx, tenantID, failure, name, at, detail(name))
+}
+
+// enqueueSecretSyncAlertTx enqueues one warning about a failed delivery or removal.
+func enqueueSecretSyncAlertTx(ctx context.Context, tx pgx.Tx, tenantID, failure, subject string, at time.Time, detail string) error {
+	// A237L4-L2: as for every projection-queued effect, a rebuild queues none
+	// for an event projected before; the window also covers an older failure.
+	if effectsAlreadyQueued(ctx) || time.Since(at) > secretScopedSyncAlertWindow {
+		return nil
+	}
 	key := "secret.scoped_sync.delivery_failed:" + failure
 	alert, err := json.Marshal(map[string]any{
 		"kind": "secret.scoped_sync.delivery_failed", "tenant_id": tenantID, "operation_id": key,
-		"subject": name, "severity": "warning", "detail": detail(name),
+		"subject": subject, "severity": "warning", "detail": detail,
 	})
 	if err != nil {
 		return err

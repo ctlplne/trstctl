@@ -58,6 +58,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Before you upgrade
 
+- **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, also
+  in an organization without a certificate rule. The second person reads every name that is asked
+  for. See [PKI engine roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- **A deny rule for a wide permission also stops what was split off it**: a rule for
+  `certs:issue` again stops attested X.509 and SSH certificates.
+- **A removal of a delivered copy that waits reads the target again before it deletes.** A newer
+  value, a newer delivery or a value it cannot read is left in place, and you are warned.
+- **A hand-over approval counts only for the sites as they were approved.** The old command sent
+  again after a take-back is refused.
+- **A lifecycle rule on the key now works on your own CAs**: issuing from a managed CA gave the
+  rule an `unknown` key, so a rule on `key.algorithm` or `key.bits` did not see it. The preview
+  of a PKI engine request now says when your lifecycle rule refuses it.
+- **Microsoft's `appid` alone no longer bounds a shared issuer.** Add `tid` or `oid`.
 - **The API refuses a field it does not know** (`400`, with the field and the ones that the
   operation takes). It ignored the field, so a misspelled option had no effect and no
   warning. A `PUT` still takes back what the matching read returned, and a step that starts

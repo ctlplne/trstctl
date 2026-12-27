@@ -7,6 +7,8 @@ import "testing"
 // On a shared issuer a bound counts only when other customers cannot carry it.
 func TestClaimsThatOtherCustomersCarryAreNoBound(t *testing.T) {
 	const google, github = "https://accounts.google.com", "https://token.actions.githubusercontent.com"
+	const microsoft = "https://login.microsoftonline.com/common/v2.0"
+	const app = "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
 	for _, tc := range []struct {
 		issuer, claim, pattern string
 		bounded                bool
@@ -24,6 +26,10 @@ func TestClaimsThatOtherCustomersCarryAreNoBound(t *testing.T) {
 		{github, "job_workflow_ref", "acme/workflows/.github/workflows/deploy.yml@refs/heads/main", false},
 		{github, "sub", "job_workflow_ref:acme/*", false},
 		{github, "repository_owner", "acme", true},
+		{microsoft, "appid", app, false},
+		{microsoft, "azp", app, false},
+		{microsoft, "tid", "72f988bf-86f1-41af-91ab-2d7cd011db47", true},
+		{microsoft, "oid", "0f8fad5b-d9cb-469f-a165-70867728950e", true},
 	} {
 		method := MachineAuthMethod{Name: "oidc", Issuer: tc.issuer, Audience: "trstctl", BoundClaims: map[string][]string{tc.claim: {tc.pattern}}}
 		if got := method.Bounded(); got != tc.bounded {

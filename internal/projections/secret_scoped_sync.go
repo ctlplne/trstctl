@@ -231,7 +231,7 @@ func (p *Projector) applySecretScopedSyncTx(ctx context.Context, tx pgx.Tx, e ev
 			return incomplete()
 		}
 		if err := p.store.ApplySecretCopyRemovalTx(ctx, tx, e.TenantID, pl.TenantEpoch, pl.ID, pl.Target,
-			pl.RemoteKey, e.Time, e.Sequence); err != nil || pl.Approval == nil {
+			pl.RemoteKey, pl.Seen, e.Time, e.Sequence); err != nil || pl.Approval == nil {
 			return true, err
 		}
 		return true, p.store.ConsumeOperationApprovalTx(ctx, tx, e.TenantID, *pl.Approval, e.ID, e.Time)
@@ -306,6 +306,7 @@ func addSecretScopedSyncPrivacyPolicies(policies map[privacyEventPolicyKey]event
 	policies[privacyEventPolicyKey{EventSecretCopyRemovalRequested, 1}] = privacyRules(
 		privacyRule("/tenant_epoch", opaque), privacyRule("/id", opaque), privacyRule("/target", opaque),
 		privacyRule("/remote_key", token), privacyRule("/secret_name", token), privacyRule("/requested_by", exact),
+		privacyRule("/seen", opaque),
 		privacyRule("/approval/request_id", opaque), privacyRule("/approval/intent_digest", opaque),
 		privacyRule("/approval/requester", exact), privacyRule("/approval/resource_kind", opaque),
 		privacyRule("/approval/resource_id", opaque), privacyRule("/approval/action", opaque),

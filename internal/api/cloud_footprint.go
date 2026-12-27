@@ -71,6 +71,8 @@ type cloudRemovalPlan struct {
 	Reason           string `json:"reason"`
 	ApprovalRequired bool   `json:"approval_required"`
 	PlanDigest       string `json:"plan_digest"`
+	// held is the target's digest of the value that the preview read; empty is none there.
+	held string
 }
 
 type cloudRemovalReceipt struct {
@@ -290,6 +292,7 @@ func (a *API) planCloudRemoval(ctx context.Context, tenantID string, req cloudRe
 			plan.AtTarget, plan.Reason = "changed", "The value there is not the one trstctl delivered. Look at it in the account."
 		default:
 			plan.Action, plan.AtTarget = removalDelete, "holds_delivered"
+			plan.held = held
 			plan.Reason = "The value trstctl delivered is deleted from the target. If the key existed there before trstctl, it is gone too. " +
 				"The secret stored in trstctl stays."
 		}
@@ -342,7 +345,14 @@ func (a *API) removeCloudCopy(w http.ResponseWriter, r *http.Request) {
 		}
 		id := googleuuid.NewSHA1(secretCopyRemovalNamespace, []byte(tenantID+"\x00"+epoch+"\x00"+key)).String()
 		requested := projections.SecretCopyRemovalRequested{TenantEpoch: epoch, ID: id, Target: plan.Target,
-			RemoteKey: plan.Name, SecretName: plan.Source, RequestedBy: subject}
+			RemoteKey: plan.Name, SecretName: plan.Source, RequestedBy: subject, Seen: store.RemovalSawNothing}
+		if plan.held != "" {
+			evidence, err := secretsync.ValueDigest(a.secrets.be.CommandMAC, tenantID, id, []byte(plan.held))
+			if err != nil {
+				return 0, nil, err
+			}
+			requested.Seen = store.RemovalSawPrefix + evidence
+		}
 		if a.gate.RequireApproval {
 			if requested.Approval, err = a.authorizeCloudRemoval(ctx, tenantID, subject, plan); err != nil {
 				return 0, nil, err

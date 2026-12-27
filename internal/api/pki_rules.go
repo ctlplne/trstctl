@@ -26,7 +26,8 @@ import (
 
 // The PKI engine of the secret store under certificate rules. The role a caller
 // names is the certificate rule of that name. An organization that has no rule
-// yet keeps the built-in limits, since there is nothing it could go around.
+// yet keeps the built-in limits on the certificate. The lifecycle rule and the
+// second person are asked in both cases.
 
 // PKIRuleEngine judges and signs a request under one certificate rule. The
 // control plane implements it with the issuer of the enrollment protocols.
@@ -50,8 +51,10 @@ type PKIRuleRequest struct {
 
 // PKIRuleJudgement is what the certificate would be.
 type PKIRuleJudgement struct {
-	TTL          time.Duration
-	IssuerID     string
+	TTL      time.Duration
+	IssuerID string
+	// IssuerSource is "private" or "external"; empty is the platform's own CA.
+	IssuerSource string
 	DNSNames     []string
 	KeyAlgorithm string
 	KeyBits      int
@@ -198,20 +201,7 @@ func pkiRuleRequestFor(role *pkiRole, commonName string, csrDER []byte, ttl time
 		return req
 	}
 	req.KeyOrigin = custody.OriginControlPlane
-	info := crypto.CSRInfo{CommonName: commonName, KeyAlgorithm: "ECDSA", KeyBits: 256}
-	switch pkiSubjectKey(role.spec) {
-	case crypto.ECDSAP384:
-		info.KeyBits = 384
-	case crypto.RSA2048:
-		info.KeyAlgorithm, info.KeyBits = "RSA", 2048
-	case crypto.RSA3072:
-		info.KeyAlgorithm, info.KeyBits = "RSA", 3072
-	case crypto.RSA4096:
-		info.KeyAlgorithm, info.KeyBits = "RSA", 4096
-	}
-	if crypto.HostnameSyntaxOK(commonName) {
-		info.DNSNames = []string{commonName}
-	}
+	info := pkiGeneratedSubject(commonName, pkiSubjectKey(role.spec))
 	req.Subject = &info
 	return req
 }
@@ -239,7 +229,11 @@ func (a *API) issuePKIUnderRule(ctx context.Context, tenantID string, role *pkiR
 	if err != nil {
 		return PKIRuleLeaf{}, judged, err
 	}
-	approved, err := a.authorizePKIRequest(ctx, tenantID, role, judged, req)
+	ask, err := pkiRuleAsk(req, judged)
+	if err != nil {
+		return PKIRuleLeaf{}, judged, err
+	}
+	approved, err := a.authorizePKIRequest(ctx, tenantID, role, ask)
 	if err != nil {
 		return PKIRuleLeaf{}, judged, err
 	}
@@ -249,25 +243,133 @@ func (a *API) issuePKIUnderRule(ctx context.Context, tenantID string, role *pkiR
 	return leaf, judged, err
 }
 
+// pkiAsk is one request of the engine as the lifecycle rule and a second person
+// read it, with or without a certificate rule.
+type pkiAsk struct {
+	commonName     string
+	csrDER         []byte // the request that is signed; empty before a key exists
+	ownKey         bool   // the requester holds the key, so an approval binds it
+	info           crypto.CSRInfo
+	ttl, lifetime  time.Duration // what was asked for, and what would be issued
+	issuer         policy.IssuerFacts
+	scopeIssuer    string
+	idempotencyKey string
+}
+
+// pkiRuleAsk is what a request under a certificate rule asks for.
+func pkiRuleAsk(req pkiRuleRequest, judged PKIRuleJudgement) (pkiAsk, error) {
+	ask := pkiAsk{commonName: req.commonName, csrDER: req.CSRDER, ownKey: req.KeyOrigin == custody.OriginRequester,
+		ttl: req.TTL, lifetime: judged.TTL, issuer: pkiIssuerFacts(judged), scopeIssuer: judged.IssuerID,
+		idempotencyKey: req.idempotencyKey}
+	if req.Subject != nil {
+		ask.info = *req.Subject
+	} else {
+		info, err := crypto.InspectOpaqueCSR(req.CSRDER)
+		if err != nil {
+			return ask, errStatus(http.StatusBadRequest, "the certificate request does not parse")
+		}
+		ask.info = csrFacts(req.CSRDER, info.Info)
+	}
+	if len(ask.info.DNSNames) == 0 {
+		ask.info.DNSNames = judged.DNSNames // the certificate gets the common name as its name
+	}
+	return ask, nil
+}
+
+// pkiIssuerFacts names the signing CA as an identity of the same CA does.
+func pkiIssuerFacts(judged PKIRuleJudgement) policy.IssuerFacts {
+	if judged.IssuerSource == "" {
+		return policy.IssuerFacts{Source: store.PlatformIssuerSource, ID: store.PlatformIssuerID}
+	}
+	return policy.IssuerFacts{Source: judged.IssuerSource, ID: judged.IssuerID}
+}
+
+// pkiGeneratedSubject is the subject of a request whose key the control plane
+// has yet to generate.
+func pkiGeneratedSubject(commonName string, alg crypto.Algorithm) crypto.CSRInfo {
+	info := crypto.CSRInfo{CommonName: commonName, KeyAlgorithm: "ECDSA", KeyBits: 256}
+	switch alg {
+	case crypto.ECDSAP384:
+		info.KeyBits = 384
+	case crypto.RSA2048:
+		info.KeyAlgorithm, info.KeyBits = "RSA", 2048
+	case crypto.RSA3072:
+		info.KeyAlgorithm, info.KeyBits = "RSA", 3072
+	case crypto.RSA4096:
+		info.KeyAlgorithm, info.KeyBits = "RSA", 4096
+	}
+	if crypto.HostnameSyntaxOK(commonName) {
+		info.DNSNames = []string{commonName}
+	}
+	return info
+}
+
+// pkiPolicyContext puts the request into the lifecycle rule's input, as issuing
+// from a managed CA does.
+func pkiPolicyContext(ctx context.Context, ask pkiAsk) context.Context {
+	asked := policy.RequestFrom(ctx)
+	asked.SetCSR(ask.info)
+	asked.LifetimeHours = int((ask.lifetime + time.Hour - 1) / time.Hour)
+	issuer := ask.issuer
+	asked.Issuer = &issuer
+	if asked.Source == "" {
+		asked.Source, _ = ctx.Value(requestSourceKey).(string)
+	}
+	return policy.WithRequest(ctx, asked)
+}
+
+// pkiNeedsSecondPerson reports whether the installation, the rule of the request
+// or the installation's default rule asks for one.
+func (a *API) pkiNeedsSecondPerson(ctx context.Context, tenantID string, role *pkiRole) (bool, error) {
+	if a.gate.RequireApproval || (role != nil && role.requiresApproval) {
+		return true, nil
+	}
+	if a.orch == nil || a.gate.Profile == "" || (role != nil && role.name == a.gate.Profile) {
+		return false, nil
+	}
+	standing, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
+	var inactive *orchestrator.ProfileNotActiveError
+	if err != nil && !errors.As(err, &inactive) {
+		return false, err
+	}
+	return standing.RequiresApproval, nil
+}
+
+const noRuleForPolicyGuidance = ". This organization has no certificate rule: ask an administrator to create one, then name it in the request"
+
 // authorizePKIRequest runs the checks that every issuance over the API runs. It
 // reports whether a second person approved this request.
-func (a *API) authorizePKIRequest(ctx context.Context, tenantID string, role *pkiRole, judged PKIRuleJudgement, req pkiRuleRequest) (bool, error) {
+func (a *API) authorizePKIRequest(ctx context.Context, tenantID string, role *pkiRole, ask pkiAsk) (bool, error) {
 	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
 	if !ok {
 		return false, errStatus(http.StatusForbidden, "permission denied")
 	}
-	gate := a.gate
-	gate.Profile, gate.RequireApproval = role.name, false
-	_, err := gate.checkWithApprovalScope(ctx, principal, tenantID, req.commonName, orchestrator.StateIssued,
-		map[string]string{"issuer": judged.IssuerID, "profile": role.name, "protocol": "api"}, nil,
-		authz.Scope{TenantID: tenantID, Issuer: judged.IssuerID, Profile: role.name})
+	needsSecond, err := a.pkiNeedsSecondPerson(ctx, tenantID, role)
 	if err != nil {
+		return false, err
+	}
+	gate := a.gate
+	gate.Profile, gate.RequireApproval = "", false
+	if role != nil {
+		gate.Profile = role.name
+	}
+	_, err = gate.checkWithApprovalScopeAttrs(pkiPolicyContext(ctx, ask), principal, tenantID, ask.issuer.ID, orchestrator.StateIssued,
+		map[string]string{"issuer": ask.scopeIssuer, "profile": gate.Profile, "protocol": "api"}, nil,
+		authz.Scope{TenantID: tenantID, Issuer: ask.scopeIssuer, Profile: gate.Profile},
+		map[string]any{"issuer_id": ask.issuer.ID, "csr_sha256": pkiCSRDigest(ask), "ttl_seconds": int64(ask.lifetime / time.Second),
+			"dns_names": ask.info.DNSNames, "ip_addresses": ask.info.IPAddresses,
+			"email_addresses": ask.info.EmailAddresses, "uris": ask.info.URIs,
+			"requested_ekus": ask.info.RequestedEKUs})
+	if err != nil {
+		if role == nil {
+			err = pkiWithoutRuleRefusal(err)
+		}
 		return false, pkiGateError(err)
 	}
-	if !a.gate.RequireApproval && !role.requiresApproval {
+	if !needsSecond {
 		return false, nil
 	}
-	intent, err := pkiApprovalIntent(role, req)
+	intent, err := a.pkiApprovalIntent(ctx, tenantID, role, ask)
 	if err != nil {
 		return false, err
 	}
@@ -276,7 +378,7 @@ func (a *API) authorizePKIRequest(ctx context.Context, tenantID string, role *pk
 	if errors.As(err, &denial) && denial.approval != nil {
 		// Only this request, under this key, can have spent it.
 		if denial.approval.Disposition == ApprovalDispositionConsumed {
-			return true, nil
+			return true, a.pkiSpentApproval(ctx, tenantID, role, denial.approval.RequestID)
 		}
 		refusal := errStatus(denial.status, denial.detail)
 		if denial.approval.Disposition == ApprovalDispositionPending {
@@ -291,6 +393,45 @@ func (a *API) authorizePKIRequest(ctx context.Context, tenantID string, role *pk
 	return true, a.orch.AuthorizePKIEngineRequest(ctx, tenantID, authority.RequestID, authority.IntentDigest)
 }
 
+// pkiRetryAfterApproval is how long a request without a certificate rule may be
+// repeated on its spent approval, to get past a signer that did not answer. It is
+// far shorter than the time the answer of a request is kept.
+const pkiRetryAfterApproval = time.Hour
+
+// pkiSpentApproval accepts an approval that this request already used. Under a
+// certificate rule the issuer keeps one certificate per request for good. Without
+// one nothing does, so a later repeat would sign another certificate.
+func (a *API) pkiSpentApproval(ctx context.Context, tenantID string, role *pkiRole, requestID string) error {
+	if role != nil {
+		return nil
+	}
+	spent, err := a.store.GetOperationApproval(ctx, tenantID, requestID)
+	if err != nil {
+		return err
+	}
+	if spent.ConsumedAt == nil || time.Since(*spent.ConsumedAt) > pkiRetryAfterApproval {
+		return errStatus(http.StatusForbidden, "dual control: this approval was already used. To ask for another certificate, send the request with a new Idempotency-Key")
+	}
+	return nil
+}
+
+// pkiWithoutRuleRefusal replaces the advice about identity attributes, which
+// means nothing to a caller of the engine.
+func pkiWithoutRuleRefusal(err error) error {
+	var denial *gateError
+	if errors.As(err, &denial) {
+		denial.detail = strings.Replace(denial.detail, missingProfileGuidance, noRuleForPolicyGuidance, 1)
+	}
+	return err
+}
+
+func pkiCSRDigest(ask pkiAsk) string {
+	if len(ask.csrDER) == 0 {
+		return ""
+	}
+	return crypto.SHA256Hex(ask.csrDER)
+}
+
 func pkiGateError(err error) error {
 	var denial *gateError
 	if errors.As(err, &denial) {
@@ -301,25 +442,42 @@ func pkiGateError(err error) error {
 
 // pkiApprovalIntent binds an approval to the rule version, the subject, the
 // lifetime, the caller's key and, when the caller holds it, the request's key.
-func pkiApprovalIntent(role *pkiRole, req pkiRuleRequest) (ApprovalIntent, error) {
-	csr := ""
-	if req.KeyOrigin == custody.OriginRequester {
-		csr = crypto.SHA256Hex(req.CSRDER)
+// The reviewer reads every name that is asked for.
+func (a *API) pkiApprovalIntent(ctx context.Context, tenantID string, role *pkiRole, ask pkiAsk) (ApprovalIntent, error) {
+	ruleName, ruleLabel, ruleDigest, ruleVersion := "", "none", "", 0
+	if role != nil {
+		ruleName, ruleLabel, ruleDigest, ruleVersion = role.name, role.name, role.specDigest, role.version
 	}
-	encoded, err := json.Marshal([]any{"trstctl.api.pki-engine-approval.v1", role.name, role.version,
-		role.specDigest, req.commonName, csr, int64(req.TTL), req.idempotencyKey})
+	csr := ""
+	if ask.ownKey {
+		csr = pkiCSRDigest(ask)
+	}
+	encoded, err := json.Marshal([]any{"trstctl.api.pki-engine-approval.v1", ruleName, ruleVersion,
+		ruleDigest, ask.commonName, csr, int64(ask.ttl), ask.idempotencyKey})
 	if err != nil {
 		return ApprovalIntent{}, err
 	}
 	digest := crypto.SHA256Hex(encoded)
-	version := fmt.Sprintf("rule-version:%d", role.version)
-	return ApprovalIntent{
+	authority := ask.issuer.ID
+	if ask.issuer.Source == store.PlatformIssuerSource {
+		authority = "the built-in issuing CA"
+	}
+	seconds := int64(ask.lifetime / time.Second)
+	intent := ApprovalIntent{
 		ResourceKind: store.PKIEngineApprovalKind, ResourceID: "pki:" + digest,
-		ResourceName: role.name + ": " + req.commonName,
-		FromState:    version, ToState: "request-sha256:" + digest, TargetVersion: uint64(role.version), // #nosec G115 -- a stored rule version is positive (CWE-190)
-		Reason:       "Certificate for " + req.commonName + " from the secret store under rule " + role.name,
-		EvidenceRefs: []string{fmt.Sprintf("profile:%s:%d", role.name, role.version), "request-sha256:" + digest},
-	}, nil
+		ResourceName: managedLeafReview(authority, ask.info, seconds, ruleLabel),
+		FromState:    "no-certificate-rule", ToState: "request-sha256:" + digest, TargetVersion: 1,
+		Reason:       "Certificate for " + ask.commonName + " from the secret store without a certificate rule",
+		EvidenceRefs: []string{"request-sha256:" + digest},
+		Facts:        a.leafAsked(ctx, tenantID, authority, seconds, ruleName, ask.info),
+	}
+	if role != nil {
+		intent.FromState = fmt.Sprintf("rule-version:%d", ruleVersion)
+		intent.TargetVersion = uint64(ruleVersion) // #nosec G115 -- a stored rule version is positive (CWE-190)
+		intent.Reason = "Certificate for " + ask.commonName + " from the secret store under rule " + ruleName
+		intent.EvidenceRefs = append([]string{fmt.Sprintf("profile:%s:%d", ruleName, ruleVersion)}, intent.EvidenceRefs...)
+	}
+	return intent, nil
 }
 
 // pkiSecondsTTL turns a request's seconds into a duration without overflow. Every

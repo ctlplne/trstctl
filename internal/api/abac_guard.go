@@ -53,7 +53,7 @@ func (a *API) checkABAC(ctx context.Context, r *http.Request, principal authz.Pr
 		NowHourUTC: now.Hour(),
 		NowWeekday: now.Weekday().String(),
 	}
-	d, err := a.abac.EvaluateDeny(ctx, in)
+	d, err := evaluateDeny(ctx, a.abac, in, perm)
 	switch {
 	case errors.Is(err, bulkhead.ErrRejected), errors.Is(err, policy.ErrPolicyEvaluationBusy), errors.Is(err, context.DeadlineExceeded):
 		return errStatus(http.StatusServiceUnavailable, "ABAC engine busy; retry")
@@ -70,4 +70,25 @@ func (a *API) checkABAC(ctx context.Context, r *http.Request, principal authz.Pr
 	default:
 		return nil
 	}
+}
+
+// evaluateDeny asks the deny rules about perm and about every broader permission
+// that includes it, and one denial is enough. A rule written for a wide
+// permission thereby keeps stopping what was later split off it.
+func evaluateDeny(ctx context.Context, rules ABACDenyEvaluator, in policy.ABACInput, perm authz.Permission) (policy.ABACDecision, error) {
+	words := []authz.Permission{perm}
+	for _, name := range authz.PermissionsGranting(perm) {
+		if broader := authz.Permission(name); broader != perm && broader != authz.Wildcard {
+			words = append(words, broader)
+		}
+	}
+	var decision policy.ABACDecision
+	var err error
+	for _, word := range words {
+		in.Permission = string(word)
+		if decision, err = rules.EvaluateDeny(ctx, in); err != nil || decision.Deny {
+			break
+		}
+	}
+	return decision, err
 }

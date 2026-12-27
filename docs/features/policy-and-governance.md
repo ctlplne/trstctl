@@ -1767,6 +1767,11 @@ one-way: ABAC can deny, but never grants a route or certificate action the calle
 didn't hold through RBAC. RBAC answers "is this caller allowed in principle?";
 ABAC answers "is this exact request allowed right now?"
 
+Some permissions include a narrower one: `certs:issue` includes `certs:revoke` and
+`certs:attest`. A route that asks for the narrower one asks the module once for each, and one
+denial is enough. So a rule that denies `certs:issue` also stops attested certificates. A rule
+that denies everything except one permission has to name the wider ones too.
+
 Enable it with `auth.abac.enabled` and a Rego module that declares
 `package trstctl.abac`. The module evaluates after RBAC on every guarded API route with
 request attributes (`input.permission`, `input.resource.request.method`,

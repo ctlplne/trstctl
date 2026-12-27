@@ -351,7 +351,7 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
-		plan, planErr := a.pkiSecretPlan(ctx, tenantID, role, provider, req, csrDER)
+		plan, _, planErr := a.pkiSecretPlan(ctx, tenantID, role, provider, req, csrDER)
 		if planErr != nil {
 			return 0, nil, planErr
 		}
@@ -407,22 +407,22 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 }
 
 // pkiSecretPlan says what execution would issue and refuses what it would refuse.
-func (a *API) pkiSecretPlan(ctx context.Context, tenantID string, role *pkiRole, provider *pkisecret.PKIProvider, req pkiSecretRequest, csrDER []byte) (pkisecret.IssuancePlan, error) {
+func (a *API) pkiSecretPlan(ctx context.Context, tenantID string, role *pkiRole, provider *pkisecret.PKIProvider, req pkiSecretRequest, csrDER []byte) (pkisecret.IssuancePlan, PKIRuleJudgement, error) {
 	if role == nil {
 		plan, err := pkiSecretIssuancePlan(provider, req, csrDER)
 		if err != nil {
-			return plan, errStatusFrom(http.StatusUnprocessableEntity, err)
+			return plan, PKIRuleJudgement{}, errStatusFrom(http.StatusUnprocessableEntity, err)
 		}
-		return plan, nil
+		return plan, PKIRuleJudgement{}, nil
 	}
 	judged, err := a.judgePKIRole(ctx, tenantID, pkiRuleRequestFor(role, req.CommonName, csrDER, pkiSecondsTTL(req.TTLSeconds), ""))
 	if err != nil {
-		return pkisecret.IssuancePlan{}, pkiRuleError(http.StatusUnprocessableEntity, err)
+		return pkisecret.IssuancePlan{}, judged, pkiRuleError(http.StatusUnprocessableEntity, err)
 	}
 	return pkisecret.IssuancePlan{
 		Profile: role.name, CommonName: req.CommonName, DNSNames: append([]string{}, judged.DNSNames...),
 		EffectiveTTL: judged.TTL, KeyAlgorithm: judged.KeyAlgorithm, KeyBits: judged.KeyBits,
-	}, nil
+	}, judged, nil
 }
 
 // pkiSignRequest is one signature of the engine. Without a CSR the control plane
@@ -443,12 +443,40 @@ type pkiIssued struct {
 	warnings                  []string
 }
 
+// pkiBuiltInAsk is what a request without a certificate rule asks for under the
+// built-in limits.
+func (a *API) pkiBuiltInAsk(provider *pkisecret.PKIProvider, req pkiSignRequest) (pkiAsk, error) {
+	ask := pkiAsk{commonName: req.commonName, csrDER: req.csrDER, ownKey: len(req.csrDER) > 0, ttl: req.ttl,
+		issuer: pkiIssuerFacts(PKIRuleJudgement{}), scopeIssuer: a.secrets.be.CAID, idempotencyKey: req.idempotencyKey}
+	if !ask.ownKey {
+		plan, err := provider.PlanGenerated(req.commonName, req.planned)
+		if err != nil {
+			return ask, err
+		}
+		ask.info, ask.lifetime = pkiGeneratedSubject(req.commonName, crypto.ECDSAP256), plan.EffectiveTTL
+		return ask, nil
+	}
+	plan, err := provider.PlanFromCSR(req.csrDER, req.planned)
+	if err != nil {
+		return ask, err
+	}
+	ask.info, err = crypto.InspectCSR(req.csrDER)
+	ask.lifetime = plan.EffectiveTTL
+	return ask, err
+}
+
 // signPKISecret issues under the rule, or under the built-in limits when the
 // organization has no rule. The caller wipes keyPEM.
 func (a *API) signPKISecret(ctx context.Context, tenantID string, role *pkiRole, provider *pkisecret.PKIProvider, req pkiSignRequest) (pkiIssued, error) {
 	if role == nil {
+		ask, err := a.pkiBuiltInAsk(provider, req)
+		if err != nil {
+			return pkiIssued{}, errStatusFrom(http.StatusUnprocessableEntity, err)
+		}
+		if _, err := a.authorizePKIRequest(ctx, tenantID, nil, ask); err != nil {
+			return pkiIssued{}, err
+		}
 		var cred dynsecret.Credential
-		var err error
 		if len(req.csrDER) > 0 {
 			cred, err = provider.GenerateFromCSR(ctx, req.csrDER, req.planned)
 		} else {
