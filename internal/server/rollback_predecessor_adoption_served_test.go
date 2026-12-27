@@ -29,7 +29,7 @@ import (
 // itself if it did not retain it.
 func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) {
 	ctx := context.Background()
-	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "endpoint.contain", "endpoint.purge")
+	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "connector.rollback", "endpoint.contain", "endpoint.purge")
 	token := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "owners:write", "identities:write")
 	currentAgent := agentRowID(h.tenant, h.agent)
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "test-1.0", Status: "active"}); err != nil {
@@ -205,7 +205,7 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 // report whose public leaf does not match the signed fingerprint is refused.
 func TestServedFirstHostDeployReportsAdoptedPredecessorAndRollsBackToIt(t *testing.T) {
 	ctx := context.Background()
-	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy")
+	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "connector.rollback")
 	token := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "owners:write", "identities:write", "certs:read")
 	agentID := agentRowID(h.tenant, h.agent)
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "test-1.0", Status: "active"}); err != nil {
@@ -354,7 +354,7 @@ func TestServedFirstHostDeployReportsAdoptedPredecessorAndRollsBackToIt(t *testi
 // accepted as the adopted predecessor; the known leaf is not recorded twice.
 func TestServedAdoptionAcceptsSelfSignedAndAlreadyKnownPredecessors(t *testing.T) {
 	ctx := context.Background()
-	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy")
+	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "connector.rollback")
 	token := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "owners:write", "identities:write")
 	agentID := agentRowID(h.tenant, h.agent)
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "test-1.0", Status: "active"}); err != nil {

@@ -48,6 +48,8 @@ type rollbackReadinessInputs struct {
 	HostIdentityID             string
 	HostFingerprint            string
 	HostPredecessorFingerprint string
+	// HostJobRefused is why no agent may carry out a rollback now, or empty.
+	HostJobRefused string
 
 	BoundIdentityID string
 
@@ -79,6 +81,10 @@ func rollbackReadinessFrom(in rollbackReadinessInputs) rollbackReadiness {
 		}
 		if in.PredecessorRevoked {
 			out.Reason = "the retained predecessor is revoked; a rollback would be refused rather than restore a revoked certificate"
+			return out
+		}
+		if in.HostJobRefused != "" {
+			out.Reason = in.HostJobRefused
 			return out
 		}
 		out.Ready = true
@@ -151,6 +157,9 @@ func (a *API) rollbackReadiness(ctx context.Context, tenantID string, target sto
 		}
 		in.HostEvidenceFound, in.HostIdentityID, in.HostFingerprint, in.HostPredecessorFingerprint =
 			found, evidence.IdentityID, evidence.Fingerprint, evidence.PredecessorFingerprint
+		if err := a.requireAgentJobKind("connector.rollback", "a rollback on this host"); err != nil {
+			in.HostJobRefused = err.Error()
+		}
 		if in.HostPredecessorFingerprint != "" {
 			if previous, err := a.store.GetCertificateByFingerprint(ctx, tenantID, in.HostPredecessorFingerprint); err == nil {
 				in.PredecessorKnown, in.PredecessorSerial, in.PredecessorRevoked = true, previous.Serial, previous.Status == "revoked"

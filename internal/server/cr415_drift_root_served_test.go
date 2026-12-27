@@ -90,8 +90,9 @@ func TestCR415ServedDriftRunRechecksSymlinkAfterSourceCreation(t *testing.T) {
 	}
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/discovery/runs/"+queued.ID, token, nil)
 	if status != http.StatusOK || !strings.Contains(string(body), `"status":"failed"`) ||
-		strings.Contains(string(body), canary) || strings.Contains(string(body), "outside") {
-		t.Fatalf("swapped path run = HTTP %d %s, want failed without host detail", status, body)
+		!strings.Contains(string(body), `"error":"drift plan is outside operator-approved roots"`) ||
+		strings.Contains(string(body), path) || strings.Contains(string(body), outside) {
+		t.Fatalf("swapped path run = HTTP %d %s, want failed with the reason and without host detail", status, body)
 	}
 	findings := discoveryFindingsForRun(t, h, token, queued.ID)
 	if len(findings.Items) != 0 {

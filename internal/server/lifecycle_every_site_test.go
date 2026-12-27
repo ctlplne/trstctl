@@ -91,7 +91,7 @@ func TestOneSiteThatCannotRenewDoesNotStopTheOthers(t *testing.T) {
 	if n != 1 || err == nil || !strings.Contains(err.Error(), "identity "+revoked.ID) || strings.Contains(err.Error(), healthy.ID) {
 		t.Fatalf("queued = %d, report = %v", n, err)
 	}
-	if text := logged.String(); !strings.Contains(text, homeless.ID) || !strings.Contains(text, "no longer exists") {
+	if text := logged.String(); !strings.Contains(text, homeless.ID) || !strings.Contains(text, "destination_removed") {
 		t.Fatalf("nothing says why the site without a destination waits: %s", text)
 	}
 	for id, want := range map[string]orchestrator.State{
