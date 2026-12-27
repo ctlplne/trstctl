@@ -1,8 +1,7 @@
-/// <reference types="vitest/config" />
-import { defineConfig, normalizePath } from "vite";
+import { normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
-import { configDefaults } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { internMessageKeys } from "./src/i18n/internMessageKeys.ts";
 import { consoleAliases, consoleEdition, isPaidSource, paidSourceRoot, resolvePaidDependencies, scanPaidStyles } from "./edition.mjs";
 import { buildReport } from "./scripts/build-report.mjs";
