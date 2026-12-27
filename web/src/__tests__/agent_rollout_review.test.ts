@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, AgentUpgradeCampaign } from "@/lib/api";
-import { controlAction, reviewTag, resumeRing, assignmentReadback, autoReadback, rolloutInput } from "@/pages/agentRolloutReview";
+import { controlAction, reviewTag, resumeRing, assignmentReadback, autoReadback, rolloutInput, startRequest } from "@/pages/agentRolloutReview";
 const active = {
   active: true,
   id: "original",
@@ -15,6 +15,9 @@ const active = {
   versions: {},
   guidance: "",
 } as const;
+// What the form holds when nobody touched the pace of the rollout.
+const unpaced = { release: "", batch_size: 0, window_day: "", window_start: "", window_minutes: 240 } as const;
+
 describe("campaign operator evidence", () => {
   it("distinguishes a pause from a historical halt and uses canary before first dispatch", () => {
     expect(resumeRing({ ...active, status: "paused" })).toBe("early");
@@ -63,7 +66,7 @@ describe("campaign operator evidence", () => {
   });
   it("requires a pinned signed build for every named platform in dispatch mode", () => {
     const artifact = { os: "linux", arch: "amd64", sha256: "a".repeat(64), signature: "b".repeat(86) + "==", url: "https://example.test/agent" };
-    const input = { mode: "dispatch", target_version: "v2", soak_seconds: 10, artifacts: [artifact] };
+    const input = { ...unpaced, mode: "dispatch", target_version: "v2", soak_seconds: 10, artifacts: [artifact] };
     expect(rolloutInput.safeParse(input).success).toBe(true);
     for (const artifacts of [
       [],
@@ -76,5 +79,30 @@ describe("campaign operator evidence", () => {
       expect(rolloutInput.safeParse({ ...input, artifacts }).success).toBe(false);
     expect(rolloutInput.safeParse({ ...input, mode: "observe", artifacts: [] }).success).toBe(true);
     expect(rolloutInput.safeParse({ ...input, mode: "observe" }).success).toBe(false);
+  });
+  it("delivers an official release by its name alone", () => {
+    const input = { ...unpaced, mode: "release", target_version: "", release: "v0.8.0", soak_seconds: 0, artifacts: [] } as const;
+    expect(rolloutInput.safeParse({ ...input, release: "" }).success).toBe(false);
+    expect(startRequest(rolloutInput.parse(input))).toEqual({ release: "v0.8.0", soak_seconds: 0 });
+  });
+  it("sends the pace and the maintenance window that the reviewer read, and refuses one it cannot keep", () => {
+    const input = {
+      ...unpaced,
+      mode: "observe",
+      target_version: "v2",
+      soak_seconds: 0,
+      artifacts: [],
+      batch_size: 25,
+      window_day: "sun",
+      window_start: "02:30",
+    } as const;
+    expect(startRequest(rolloutInput.parse(input))).toEqual({
+      target_version: "v2",
+      soak_seconds: 0,
+      batch_size: 25,
+      maintenance_windows: [{ days: ["sun"], start: "02:30", minutes: 240 }],
+    });
+    for (const wrong of [{ window_start: "" }, { window_start: "24:00" }, { window_minutes: 5 }, { batch_size: 1001 }, { batch_size: -1 }])
+      expect(rolloutInput.safeParse({ ...input, ...wrong }).success).toBe(false);
   });
 });
