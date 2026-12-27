@@ -330,6 +330,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   administers, an erasure, the release of a legal hold, and a change that stops or moves the audit
   feed. The activation of a rule asks for a reason. While too few people could ever approve the
   grant of a role, it goes through and says so.
+- **A one-time secret sync stops at a value that trstctl did not write**, unless you say
+  `overwrite`. It wrote over it before. A script that relied on that adds `overwrite`.
+- **A discovery source for a cloud takes no plain HTTP address** outside this computer.
 
 ### Certificates and renewals
 
@@ -1087,6 +1090,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The alarm about a certificate that nobody ordered always reaches those who watch, and on top of
   them every owner of a name in it.
 - An incomplete inventory of a host names the first entries that the agent could not read.
+- A discovery source can be deleted, with what it found or without. The same object that two
+  sources find is listed once, and a cloud source that cannot connect is not shown as ready.
+- The pages about AWS, Azure and Google list the rights that each task needs, with roles to paste.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -1763,6 +1769,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   Modules that need to be initialized, as TinyGo and Rust build them, work. The archive has an
   example module, the schema of its manifest and a stand-in target, and `trstctl-agent module
   keygen` and `module sign` sign a module without the source tree.
+- **A sync, a lease and the retirement of a key say why a cloud refuses them**, in its own words,
+  and when they are tried again, with one alert after three refusals. A refused role is asked for
+  again.
+- **A value that somebody changed in the account raises an alert**, and a sync can hold it until a
+  person decides. Azure Key Vault and Google Secret Manager are read back, as AWS Secrets Manager
+  is. The preview says which values are new, changed or the same.
+- **What trstctl put into your accounts** is one list (`trstctl-cli cloud-footprint list`),
+  with a preview and the removal of secret copies.
 
 ### Privileged access, SSH and code signing
 

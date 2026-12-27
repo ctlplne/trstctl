@@ -339,7 +339,7 @@ func validateConnectorEndpoint(raw string, cfg config.Connectors) error {
 		return fmt.Errorf("connector: endpoint must be an absolute URL without userinfo")
 	}
 	if parsed.Scheme != "https" && (!cfg.AllowInsecureHTTP || parsed.Scheme != "http" || !connectorLoopbackHost(parsed.Hostname())) {
-		return fmt.Errorf("connector: endpoint must use https (explicit insecure HTTP is allowed only for a loopback emulator)")
+		return fmt.Errorf("connector: endpoint must use https; a loopback laboratory may set connectors.allow_insecure_http (TRSTCTL_CONNECTORS_ALLOW_INSECURE_HTTP)")
 	}
 	prefixes := make([]netip.Prefix, 0, len(cfg.AllowPrivateCIDRs))
 	for _, value := range cfg.AllowPrivateCIDRs {

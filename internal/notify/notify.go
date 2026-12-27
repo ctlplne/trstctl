@@ -221,6 +221,12 @@ const (
 	// KindScopedSyncDeliveryFailed (A237-L4): a scoped secret sync could not
 	// write or delete a destination key it manages.
 	KindScopedSyncDeliveryFailed = "secret.scoped_sync.delivery_failed" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	// KindSecretChangedOutside means somebody changed, at its target, a secret that a
+	// scoped sync keeps there.
+	KindSecretChangedOutside = "secret.changed_outside" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	// KindTargetRefuses means a cloud account or another target has refused the same
+	// work three times; trstctl goes on trying.
+	KindTargetRefuses = "target.refused"
 	// KindBillingSyncHeld and KindBillingSyncFailed (MSP-2): a customer's
 	// usage period was not sent to a billing target because it cannot be
 	// signed, or its delivery failed for good.

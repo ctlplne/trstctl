@@ -1693,6 +1693,59 @@ rows you need, and narrow `Resource` where AWS lets you):
 }
 ```
 
+**Rights in Azure.** Key Vault needs data actions (assign them with a custom role on the vault).
+Microsoft Graph needs application permissions with admin consent.
+
+| What trstctl does | What the identity needs |
+| --- | --- |
+| Find certificates in Key Vault | `Microsoft.KeyVault/vaults/certificates/read` |
+| Deliver a certificate, with the target test, read back and roll back | `Microsoft.KeyVault/vaults/certificates/read`, `Microsoft.KeyVault/vaults/certificates/import/action`, `Microsoft.KeyVault/vaults/secrets/getSecret/action` |
+| Disable a certificate version | `Microsoft.KeyVault/vaults/certificates/update/action` |
+| Find certificates kept as secrets | `Microsoft.KeyVault/vaults/secrets/readMetadata/action`, `Microsoft.KeyVault/vaults/secrets/getSecret/action` |
+| Keep secrets in step, with read back | `Microsoft.KeyVault/vaults/secrets/readMetadata/action`, `Microsoft.KeyVault/vaults/secrets/getSecret/action`, `Microsoft.KeyVault/vaults/secrets/setSecret/action`, and `Microsoft.KeyVault/vaults/secrets/delete` for a sync or a removal that deletes |
+| Find application secrets and their last use | `Application.Read.All`, `AuditLog.Read.All` |
+
+A role definition that you can paste for secrets that trstctl keeps in step (set your
+subscription, and change the data actions to the rows you need):
+
+```json
+{
+  "Name": "trstctl secret sync",
+  "IsCustom": true,
+  "Actions": [],
+  "DataActions": [
+    "Microsoft.KeyVault/vaults/secrets/readMetadata/action",
+    "Microsoft.KeyVault/vaults/secrets/getSecret/action",
+    "Microsoft.KeyVault/vaults/secrets/setSecret/action"
+  ],
+  "AssignableScopes": ["/subscriptions/00000000-0000-0000-0000-000000000000"]
+}
+```
+
+**Rights in Google Cloud.**
+
+| What trstctl does | Permissions the service account needs |
+| --- | --- |
+| Find certificates in Certificate Manager | `certificatemanager.certs.list` |
+| Deliver a certificate, with the target test | `certificatemanager.certs.get`, `certificatemanager.certs.list`, `certificatemanager.certs.create`, `certificatemanager.certs.update`, `certificatemanager.operations.get` |
+| Deliver through a certificate map entry | the row above, `certificatemanager.certmapentries.get`, `certificatemanager.certmapentries.update` |
+| Find certificates kept in Secret Manager | `secretmanager.secrets.list`, `secretmanager.versions.access` |
+| Keep secrets in step, with read back | `secretmanager.secrets.list`, `secretmanager.versions.access`, `secretmanager.versions.add`, `secretmanager.secrets.create`, and `secretmanager.secrets.delete` for a sync or a removal that deletes |
+| Find service account keys and their last use | `iam.serviceAccounts.list`, `iam.serviceAccountKeys.list`, `policyanalyzer.serviceAccountKeyLastAuthenticationActivities.query` |
+
+A custom role that you can paste (`gcloud iam roles create trstctlSecretSync --project=PROJECT
+--file=role.yaml`):
+
+```yaml
+title: trstctl secret sync
+stage: GA
+includedPermissions:
+  - secretmanager.secrets.list
+  - secretmanager.versions.access
+  - secretmanager.versions.add
+  - secretmanager.secrets.create
+```
+
 **When a delivery fails.** A target that trstctl reaches itself (Certificate Manager, Key Vault,
 Google Certificate Manager, and the appliances without a network relay) keeps its delivery for as
 long as the certificate is wanted there. The pauses grow from 10 seconds to 5 minutes and get
@@ -1702,6 +1755,9 @@ the renewal reads `waiting`, one alert names the target and the end of the certi
 and renewal goes on at its usual time. After a lost answer trstctl reads the target before it
 writes again. An F5, NetScaler, A10, Cisco or Palo Alto target that cannot be read after a lost
 answer still waits for a person.
+
+**The certificate authority in a binding.** Where a binding preview asks for the issuer of the
+built-in CA, the value is `platform` with the issuer id `trstctl-issuing-ca`.
 
 **AWS Certificate Manager targets.** The access key needs `acm:ImportCertificate` and, for the target test, `acm:ListCertificates`.
 A `listener_arn` target also needs `acm:AddTagsToCertificate`,

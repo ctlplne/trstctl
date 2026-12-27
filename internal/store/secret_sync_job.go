@@ -1064,3 +1064,19 @@ func (s *Store) SecretSyncHasOlderNonterminal(ctx context.Context, tenantID, tar
 	}
 	return blocked, err
 }
+
+// LatestDeliveredSecretSync is the secret and version that trstctl last delivered under one
+// key of a target.
+func (s *Store) LatestDeliveredSecretSync(ctx context.Context, tenantID, target, remoteKey string) (name string, version int, found bool, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		scanErr := tx.QueryRow(ctx, `SELECT secret_name, secret_version FROM secret_sync_jobs
+			WHERE tenant_id = $1 AND target = $2 AND remote_key = $3 AND status = 'delivered'
+			ORDER BY delivered_at DESC, target_order DESC LIMIT 1`, tenantID, target, remoteKey).Scan(&name, &version)
+		if errors.Is(scanErr, pgx.ErrNoRows) {
+			return nil
+		}
+		found = scanErr == nil
+		return scanErr
+	})
+	return name, version, found, err
+}

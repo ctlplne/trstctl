@@ -1355,6 +1355,10 @@ type discoveryTenantPrivateEgressCeilingKey struct{}
 // learned from a provider response can still be refused by the pin, but
 // that refusal carries no authority to display the remote hostname.
 func discoveryCloudHTTPClient(ctx context.Context, endpoint string, allowPrivate bool, privateCIDRs []string) (*http.Client, error) {
+	// Signed requests and tokens must not cross a network in the clear.
+	if err := api.RefuseCloudPlainHTTP(endpoint); err != nil {
+		return nil, err
+	}
 	ceiling, _ := ctx.Value(discoveryTenantPrivateEgressCeilingKey{}).([]string)
 	client, err := tenantCloudHTTPClient(endpoint, allowPrivate, privateCIDRs, ceiling)
 	if err == nil {

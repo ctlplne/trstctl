@@ -44,6 +44,23 @@ func (s *Store) DynamicLeaseIssueFailureCause(ctx context.Context, tenantID, lea
 	return StaticRotationCauseOfClass(class), err
 }
 
+// DynamicLeaseIssueRefusal is what the provider answered to a lease that it has not issued.
+func (s *Store) DynamicLeaseIssueRefusal(ctx context.Context, tenantID, leaseID string) (OutboxRefusal, error) {
+	var outboxID int64
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT issue_outbox_id FROM dynamic_secret_leases
+			WHERE tenant_id = $1 AND id = $2 AND issue_outbox_id IS NOT NULL`, tenantID, leaseID).Scan(&outboxID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil || outboxID == 0 {
+		return OutboxRefusal{}, err
+	}
+	return s.OutboxRefusalByID(ctx, tenantID, outboxID)
+}
+
 // DynamicLeaseRevocationProgress says how a lease whose revocation has not
 // finished stands: how often the provider was tried, the closed cause of the
 // last failure and when the next try is. It reports nothing for a lease whose

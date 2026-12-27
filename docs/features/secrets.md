@@ -2737,6 +2737,13 @@ targets by their provider type. A custom target ID appears as the actual sync
 target in the coverage response; the built-in ID remains the example when that
 provider has no configured target.
 
+The source's `trust_source_id` names a workload trust source. Its `issuer` is the exact `iss`
+claim of the proof file, character for character: `https://token.actions.githubusercontent.com`
+for GitHub Actions, the cluster's `--service-account-issuer` (often
+`https://kubernetes.default.svc.cluster.local`) for a Kubernetes service account token. The
+cloud's own identity provider or federated credential has to name the same issuer, audience and
+subject. Read them from the token's claims rather than guessing.
+
 Only the bounded secret-sync outbox worker resolves the proof, validates its signature
 and exact issuer/audience/subject/expiry against the tenant's JWT/JWKS trust source,
 and performs `AssumeRoleWithWebIdentity`. The shared `internal/cloudauth` minter
@@ -3151,6 +3158,42 @@ source and destination prefixes, each managed key and its source name, each queu
 delete — to the subject's placeholder, in the scoped-sync events and in the sync's
 records alike, so a rebuild reaches the same names (A237-L5). The definition's name, a
 slug, stays as written, and the subject's export lists each sync that names them.
+
+**A value somebody changed at the target.** When an automatic sync (`auto` or `approved`) finds a
+value that it did not write, it raises the alert `secret.changed_outside` with the target, the key
+and the time it was seen. For AWS targets the alert also says who wrote it, read from CloudTrail
+with the accounts under `secret_integrations.honey_aws_accounts` (CloudTrail can be some minutes
+late, and then the alert has no name). By default the sync then writes the source's value over it.
+Set `outside_change` to `hold` to keep the changed value: the plan shows the key as `held` to the
+control plane, the sync reads `blocked`, and it is written over only when a person applies the
+plan.
+
+Azure Key Vault and Google Secret Manager are read back as AWS Secrets Manager is. Their names
+are flat, so the destination prefix is a name prefix (`app-`), and a source name with a `/` below
+the source prefix is blocked. Key Vault names take letters, digits and `-`; Secret Manager names
+also take `_`. Hosted targets marked `receipt-only` cannot show a change.
+
+**A target that refuses.** A job, a sync key, a lease of AWS STS credentials and a retirement of
+an AWS access key that a target refuses stay waiting and show what the target answered, without
+any value, and when trstctl tries again. After the third refusal one `target.refused` alert goes
+out.
+
+**One-time sync and values of others.** Where the target can be read, a job stops if the key holds
+a value that is not the one trstctl delivered last; look at it there, then run it again with
+`overwrite`. The preview says whether the value is written as text or binary, and whether the key
+is new, the same or holds another value.
+
+**What trstctl put there.** `trstctl-cli cloud-footprint list` and **Secrets** list the secrets,
+certificates, decoy users and retired access keys that trstctl wrote. To remove a secret copy,
+preview it (`cloud-footprint preview`, with `target` and `name`), then remove it with the preview's
+digest (`cloud-footprint remove`); where two people decide, the removal waits for one approval. A
+value somebody else changed is not deleted. Removing deletes the key at the target, also if it
+existed there before trstctl.
+
+**To stop using trstctl for an account:** remove its scoped syncs, then list the footprint and
+remove each secret copy; retire decoys under **Decoys**; turn off and delete the deployment
+targets; activate or delete the access keys that trstctl set inactive. Certificates that trstctl
+delivered stay until you replace them, and they are not renewed once the target is gone.
 
 A definition is `manual` (it waits for a reviewed apply) or `auto`
 (`trstctl-cli secrets scoped-syncs mode <id> -f mode.json` with `{"mode":"auto"}`, or
@@ -3772,6 +3815,10 @@ Example attachment (substitute owned values and private file paths):
   }
 }
 ```
+
+The settings that change where the two credentials are sent, each by name: `iam_endpoint`,
+`cloudtrail_endpoints` (a map from Region to URL), `allow_private_endpoint`,
+`allow_insecure_loopback` and `private_egress_cidrs`. Leave them out for AWS itself.
 
 The IAM writer needs narrowly scoped create/get/tag/policy/key/delete permissions
 under `/trstctl/honeytokens/`; the reader needs `cloudtrail:LookupEvents` in each
@@ -4481,10 +4528,11 @@ A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowl
 - **Transit/KMIP boundaries:** appliance-specific templates are not shipped; tenants
   manage their own KMIP clients with client registrations — see
   [Current limitations](../limitations.md).
-- **Sync is push + drift-detect**, not a two-way merge — trstctl is the source of truth.
-  Only a scoped sync to a target that can be read back detects drift. The target list marks each
-  one `value`, `digest` or `receipt-only`; a `receipt-only` target never shows its value, so a
-  change made there is not seen. A one-time sync job does not look again.
+- **Sync pushes one way**; trstctl is the source of truth. A scoped sync to a target that can be
+  read back detects a change made there. The target list marks each one `value`, `digest` or
+  `receipt-only`; a `receipt-only` target never shows its value, so a change made there is not
+  seen. A one-time sync job reads before it writes where it can, and does not look again after
+  it has delivered.
 
 ## Reference
 

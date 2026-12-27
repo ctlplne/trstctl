@@ -171,6 +171,7 @@ func queueSecretSyncEvent(ctx context.Context, st *store.Store, log *events.Log,
 			TenantEpoch: tenantEpoch, ID: jobID, SecretName: secretName, SecretVersion: int64(secretVersion),
 			Target: target, RemoteKey: remoteKey, ValueDigest: command.ValueDigest,
 			IdempotencyKey: command.IdempotencyKey, RequestBinding: requestBinding, Sealed: sealed,
+			ReadFirst: secretsync.ReadsBeforeWrite(ctx),
 		}
 		data, marshalErr := json.Marshal(payload)
 		if marshalErr != nil {
@@ -683,7 +684,7 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 	}
 	credential, err := d.generateDynamicSecretCredential(ctx, m, command, record, provider, request)
 	if err != nil {
-		return err
+		return refusedByTarget(ctx, d.store, m, "issuing credentials from "+command.Provider+" for the role "+command.Role, err)
 	}
 	if credential.BackendRef == "" || len(credential.Secret) == 0 {
 		secret.Wipe(credential.Secret)
@@ -820,12 +821,19 @@ func (d *secretIntegrationOutboxDispatcher) generateDynamicSecretCredential(
 					key = "dynsecret-tailscale:" + command.ID
 				}
 			}
+			var refusal error
 			result, err := d.idem.DoAtMostOnceEffect(ctx, m.TenantID, key, func(callCtx context.Context) ([]byte, error) {
 				traced, sent := netsec.TraceSend(callCtx)
 				credential, generateErr := provider.Generate(traced, request)
 				if sent.BeforeSend(generateErr) {
 					// The provider never got the request, so it minted nothing and
 					// the lease's next attempt may ask again.
+					return nil, orchestrator.ConfirmedNoMutation(generateErr)
+				}
+				if key == "dynsecret-sts:"+command.ID && turnedDown(generateErr) {
+					// STS turned the request down, so it minted nothing: a right
+					// that is granted later lets the next attempt ask again.
+					refusal = generateErr
 					return nil, orchestrator.ConfirmedNoMutation(generateErr)
 				}
 				if generateErr != nil {
@@ -835,7 +843,9 @@ func (d *secretIntegrationOutboxDispatcher) generateDynamicSecretCredential(
 				return json.Marshal(credential) // #nosec G117 -- the result is sealed by DoAtMostOnceEffect and plaintext is wiped after issue (CWE-200)
 			})
 			if err != nil {
-				return dynsecret.Credential{}, fmt.Errorf("server: at-most-once dynamic-secret lease %s: %w", command.ID, err)
+				// The released claim keeps only a closed class; the provider's
+				// reason is for the person who waits for the lease.
+				return dynsecret.Credential{}, fmt.Errorf("server: at-most-once dynamic-secret lease %s: %w", command.ID, errors.Join(err, refusal))
 			}
 			defer secret.Wipe(result)
 			var credential dynsecret.Credential
@@ -1326,11 +1336,14 @@ func (d *secretIntegrationOutboxDispatcher) deliverSecretSync(ctx context.Contex
 			return err
 		}
 	}
+	if stopped, err := d.stopAtForeignValue(ctx, m, projected, target, locked.Bytes()); stopped || err != nil {
+		return err
+	}
 	if err := d.deliverSecretSyncReceiver(ctx, m, projected, payload, targetID, target, locked.Bytes()); err != nil {
 		if errors.Is(err, errSecretSyncReceiverNoDelivery) {
 			return nil
 		}
-		return err
+		return refusedByTarget(ctx, d.store, m, "writing "+payload.Key+" to the target "+targetID, err)
 	}
 	if d.afterSecretSyncDelivery != nil {
 		if err := d.afterSecretSyncDelivery(ctx, payload); err != nil {

@@ -70,7 +70,7 @@ func (d *secretIntegrationOutboxDispatcher) deleteScopedSyncKey(ctx context.Cont
 		return errors.New("server: the scoped sync's target does not support deletes")
 	}
 	if err := scoped.Delete(ctx, rec.RemoteKey); err != nil {
-		return err
+		return refusedByTarget(ctx, d.store, m, "deleting "+rec.RemoteKey+" from the target "+rec.Target, err)
 	}
 	return d.appendScopedSyncEvent(ctx, scopedSyncEventID(m.TenantID, cmd.TenantEpoch, "key-deleted", cmd.ID), m.TenantID,
 		projections.EventSecretScopedSyncKeyDeleted, projections.SecretScopedSyncKeyDeleted{TenantEpoch: cmd.TenantEpoch, DeleteID: cmd.ID})

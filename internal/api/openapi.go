@@ -211,6 +211,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range secretRestoreSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range cloudFootprintSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range secretScopedSyncSchemas() {
 		schemas[name] = schema
 	}
@@ -3353,24 +3356,26 @@ func componentSchemas() map[string]*Schema {
 		"finding":       ref("DriftRemediationFinding"),
 	}, "decision", "evidence_refs", "finding")
 	nhiInventoryItem := object(map[string]*Schema{
-		"id":            str(),
-		"tenant_id":     uuid(),
-		"kind":          str(),
-		"source":        str(),
-		"display_name":  str(),
-		"owner_id":      uuid(),
-		"status":        str(),
-		"ref":           str(),
-		"provenance":    str(),
-		"fingerprint":   str(),
-		"risk_score":    {Type: "integer"},
-		"metadata":      {Type: "object"},
-		"not_before":    timestamp(),
-		"not_after":     timestamp(),
-		"may":           {Type: "array", Items: str()},
-		"last_used":     str(),
-		"last_used_at":  timestamp(),
-		"ends_by":       str(),
+		"id":           str(),
+		"tenant_id":    uuid(),
+		"kind":         str(),
+		"source":       str(),
+		"display_name": str(),
+		"owner_id":     uuid(),
+		"status":       str(),
+		"ref":          str(),
+		"provenance":   str(),
+		"fingerprint":  str(),
+		"risk_score":   {Type: "integer"},
+		"metadata":     {Type: "object"},
+		"not_before":   timestamp(),
+		"not_after":    timestamp(),
+		"may":          {Type: "array", Items: str()},
+		"last_used":    str(),
+		"last_used_at": timestamp(),
+		"ends_by":      str(),
+		"also_found": {Type: "array", Description: "The other records of this same object, found again by discovery.",
+			Items: object(map[string]*Schema{"id": str(), "source": str(), "provenance": str()}, "id", "source")},
 		"discovered_at": timestamp(),
 		"created_at":    timestamp(),
 	}, "id", "tenant_id", "kind", "source", "display_name", "status", "metadata", "created_at")
@@ -8950,12 +8955,15 @@ func componentSchemas() map[string]*Schema {
 	}, "ran", "scanned", "runs", "deferred", "run_limit_reached", "scan_limit_reached", "complete", "partial")
 	secretSyncReq := object(map[string]*Schema{
 		"name": str(), "target": str(), "remote_key": str(), "preview_fingerprint": str(),
+		"overwrite": {Type: "boolean", Description: "Replace a value at the target that trstctl did not deliver. Without it, a job to a target that can be read stops at such a value."},
 	}, "name", "target")
 	secretSyncPreview := object(map[string]*Schema{
 		"capability": str(), "operation": str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"name": str(), "secret_version": {Type: "integer"}, "target": str(), "remote_key": str(),
 		"required_permission": str(), "request_fingerprint": str(),
-		"blockers": {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
+		"value_kind": {Type: "string", Enum: []string{"text", "binary"}, Description: "Whether the value to be written is a text or bytes."},
+		"at_target":  {Type: "string", Enum: []string{writeNew, writeChanged, writeSame, writeUnknown}, Description: "The key at the target: new, holding another value, holding this one, or not readable."},
+		"blockers":   {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
 		"preview_writes": {Type: "array", Items: str()}, "preview_external_effects": {Type: "array", Items: str()},
 		"execute_writes": {Type: "array", Items: str()}, "execute_external_effects": {Type: "array", Items: str()},
 		"recovery_steps": {Type: "array", Items: str()}, "verification_steps": {Type: "array", Items: str()},
@@ -8967,7 +8975,7 @@ func componentSchemas() map[string]*Schema {
 		"job_id": str(), "name": str(), "target": str(), "remote_key": str(),
 		"enqueued": {Type: "boolean"}, "delivered": {Type: "boolean"},
 	}, "job_id", "name", "target", "remote_key", "enqueued", "delivered")
-	secretSyncJob := object(map[string]*Schema{
+	secretSyncJob := object(refusalSchema(map[string]*Schema{
 		"job_id": str(), "name": str(), "secret_version": {Type: "integer"},
 		"target": str(), "remote_key": str(),
 		"status":   {Type: "string", Enum: []string{"pending", "delivered", "failed"}},
@@ -8978,7 +8986,7 @@ func componentSchemas() map[string]*Schema {
 		"blocked_by_job_id":     {Type: "string", Description: "The older command on the same target lane that still holds the FIFO barrier in front of this pending job."},
 		"reconcilable":          {Type: "boolean", Description: "Whether this job's target can read its receiver back for reconciliation."},
 		"last_error":            str(),
-	}, "job_id", "name", "secret_version", "target", "remote_key", "status", "attempts", "requested_at", "updated_at", "receiver_io_starts", "reconcilable")
+	}), "job_id", "name", "secret_version", "target", "remote_key", "status", "attempts", "requested_at", "updated_at", "receiver_io_starts", "reconcilable")
 	secretSyncReconcileRequest := object(map[string]*Schema{
 		"operator_verified": {Type: "boolean", Description: "True only when a person checked the destination; it must come with observed."},
 		"observed":          {Type: "string", Enum: []string{"value_present", "value_absent"}, Description: "What the operator saw at the destination for this exact command's version."},
@@ -9430,7 +9438,7 @@ func componentSchemas() map[string]*Schema {
 		"extend_seconds": {Type: "integer"},
 	}, "extend_seconds")
 	leaseFailureCause := &Schema{Type: "string", Enum: []string{"target_unreachable", "target_certificate_untrusted", "target_refused_sign_in", "target_refused_change"}, Description: "Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text."}
-	dynamicLease := object(map[string]*Schema{
+	dynamicLease := object(refusalSchema(map[string]*Schema{
 		"id": str(), "provider": str(), "role": str(), "state": str(), "last_failure_cause": leaseFailureCause,
 		"credential": {Type: "string", Description: "Reveal-once provider credential on issue. A Kubernetes renewal returns a replacement bound token with a new lease ID after predecessor revocation completes. Metadata reads omit this field."}, "issued_at": timestamp(), "expires_at": timestamp(),
 		"hard_expires_at":    {Type: "string", Format: "date-time", Description: "Original lease renewal ceiling. Not proof of native credential expiry."},
@@ -9444,7 +9452,7 @@ func componentSchemas() map[string]*Schema {
 		"revocation_attempts":        {Type: "integer", Description: "While revocation_status is pending: how often the provider was tried."},
 		"revocation_last_cause":      leaseFailureCause,
 		"revocation_next_attempt_at": {Type: "string", Format: "date-time", Description: "While revocation_status is pending: when the next try is."},
-	}, "id", "provider", "role", "state", "issued_at", "expires_at")
+	}), "id", "provider", "role", "state", "issued_at", "expires_at")
 	transitKeyReq := object(map[string]*Schema{
 		"name": str(), "kind": {Type: "string", Enum: []string{"aead", "hmac", "sign"}, Description: "aead encrypts and decrypts, hmac computes and checks a MAC, sign signs and verifies."},
 	}, "name", "kind")

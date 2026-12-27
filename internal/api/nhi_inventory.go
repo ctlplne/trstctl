@@ -105,6 +105,8 @@ type nhiInventoryItem struct {
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	// EndsBy says what ends it.
 	EndsBy string `json:"ends_by"`
+	// AlsoFound lists the other records of this same object.
+	AlsoFound []nhiAlsoFound `json:"also_found,omitempty"`
 }
 
 func (a *API) listNHIInventory(w http.ResponseWriter, r *http.Request) {
@@ -493,6 +495,7 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 	if err := a.shareIdentityOwners(ctx, tenantID, out.Items); err != nil {
 		return out, err
 	}
+	out.mergeSameObject()
 	for i := range out.Items {
 		describeNHIRecord(&out.Items[i])
 		if out.Items[i].OwnerID == "" {

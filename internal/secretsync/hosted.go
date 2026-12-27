@@ -331,7 +331,7 @@ func (p *HostedSyncPusher) sendForHeader(ctx context.Context, req *http.Request,
 	}
 	defer secret.Wipe(raw)
 	if resp.StatusCode/100 != 2 {
-		return "", &responseStatusError{code: resp.StatusCode}
+		return "", &responseStatusError{code: resp.StatusCode, reason: refusalReason(req, resp, raw)}
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {

@@ -187,6 +187,9 @@ type SecretsBackend struct {
 	// write. Nil makes the served mutation fail closed: every HTTP command must
 	// create the event-backed job/order pair enforced by migration 0153.
 	QueueSecretSync func(ctx context.Context, tenantID, secretName string, secretVersion int, target, remoteKey, idempotencyKey, requestBinding string, value []byte) error
+	// WhoChangedSecret says who last wrote a key at a target since a time, from
+	// the account's trail where one is read, or "".
+	WhoChangedSecret func(ctx context.Context, tenantID, target, remoteKey string, since time.Time) string
 	// ReconcileSecretSync resolves one sync command whose receiver outcome is
 	// unproven: it reads the receiver back where the target can, or records an
 	// operator's attestation where it cannot. It never sends the value again.
@@ -403,6 +406,9 @@ const secretStoreScope = "secret-store"
 func sealAAD(tenantID, name string) []byte {
 	return []byte(tenantID + "/" + secretStoreScope + "/" + name)
 }
+
+// SecretStoreAAD binds a stored secret's sealed value to its tenant and name.
+func SecretStoreAAD(tenantID, name string) []byte { return sealAAD(tenantID, name) }
 
 // ---- secret store: CRUD + rotation -----------------------------------------
 

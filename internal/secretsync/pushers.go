@@ -406,33 +406,12 @@ func (p *GCPSecretManagerPusher) Push(ctx context.Context, key string, value []b
 }
 
 func (p *GCPSecretManagerPusher) latestMatches(ctx context.Context, key string, value []byte) (bool, error) {
-	path := "/v1/projects/" + pathEscape(p.project) + "/secrets/" + pathEscape(key) + "/versions/latest:access"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+path, nil)
-	if err != nil {
+	held, found, err := p.readValue(ctx, key)
+	if err != nil || !found {
 		return false, err
 	}
-	setBearer(req, secretBufferBytes(p.token))
-	var out struct {
-		Payload struct {
-			Data secret.JSONBytes `json:"data"`
-		} `json:"payload"`
-	}
-	err = readJSON2xx(p.doer, req, &out)
-	if statusCode(err) == http.StatusNotFound {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	// Closure: the field is nil until the response is decoded below, so a bare
-	// defer would capture that nil and wipe nothing (AN-8).
-	defer func() { secret.Wipe(out.Payload.Data) }()
-	decoded, err := decodeBase64Secret(out.Payload.Data)
-	if err != nil {
-		return false, fmt.Errorf("secretsync: decode GCP latest secret: %w", err)
-	}
-	defer secret.Wipe(decoded)
-	return crypto.ConstantTimeEqual(decoded, value), nil
+	defer secret.Wipe(held)
+	return crypto.ConstantTimeEqual(held, value), nil
 }
 
 func (p *GCPSecretManagerPusher) send(ctx context.Context, method, path string, body []byte) error {
@@ -515,31 +494,12 @@ func (p *AzureKeyVaultPusher) Push(ctx context.Context, key string, value []byte
 }
 
 func (p *AzureKeyVaultPusher) latestMatches(ctx context.Context, key string, value []byte) (bool, error) {
-	path := "/secrets/" + pathEscape(key) + "?api-version=" + url.QueryEscape(p.apiVersion)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+path, nil)
-	if err != nil {
+	held, found, err := p.readValue(ctx, key)
+	if err != nil || !found {
 		return false, err
 	}
-	setBearer(req, secretBufferBytes(p.token))
-	var out struct {
-		Value secret.JSONBytes `json:"value"`
-	}
-	err = readJSON2xx(p.doer, req, &out)
-	if statusCode(err) == http.StatusNotFound {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	// Closure: the field is nil until the response is decoded below, so a bare
-	// defer would capture that nil and wipe nothing (AN-8).
-	defer func() { secret.Wipe(out.Value) }()
-	decoded, err := decodeBase64Secret(out.Value)
-	if err != nil {
-		return false, fmt.Errorf("secretsync: decode Azure latest secret: %w", err)
-	}
-	defer secret.Wipe(decoded)
-	return crypto.ConstantTimeEqual(decoded, value), nil
+	defer secret.Wipe(held)
+	return crypto.ConstantTimeEqual(held, value), nil
 }
 
 func (p *AzureKeyVaultPusher) Close() { destroySecretBuffer(&p.token) }
@@ -1030,8 +990,9 @@ func setBearer(req *http.Request, token []byte) {
 }
 
 type responseStatusError struct {
-	code int
-	kind responseStatusKind
+	code   int
+	kind   responseStatusKind
+	reason string
 }
 
 type responseStatusKind uint8
@@ -1046,6 +1007,9 @@ const (
 func (e *responseStatusError) Error() string {
 	return fmt.Sprintf("returned HTTP %d", e.code)
 }
+
+// ProviderReason is what the destination said, without what was sent to it.
+func (e *responseStatusError) ProviderReason() string { return e.reason }
 
 func statusCode(err error) int {
 	var status *responseStatusError
@@ -1096,10 +1060,12 @@ func readJSON2xx(doer HTTPDoer, req *http.Request, out any) error {
 		} else if bytes.Contains(raw, []byte("AccessDeniedException")) {
 			kind = responseStatusAWSDenied
 		}
+		// A receiver may echo the submitted secret. Retain a closed status
+		// classification and the named reason without what was sent, and destroy
+		// the response bytes before returning (AN-8).
+		reason := refusalReason(req, resp, raw)
 		secret.Wipe(raw)
-		// A receiver may echo the submitted secret. Retain only a closed status
-		// classification and destroy the response bytes before returning (AN-8).
-		return &responseStatusError{code: resp.StatusCode, kind: kind}
+		return &responseStatusError{code: resp.StatusCode, kind: kind, reason: reason}
 	}
 	defer secret.Wipe(raw)
 	if out != nil && len(raw) > 0 {

@@ -113,7 +113,8 @@ func (t *Target) ScopedFromReceipts() ScopedTarget { return receiptScoped{pusher
 // before must not stop for it.
 func (t *Target) ReceiptsSuffice(err error) bool {
 	since, ok := t.pusher.(interface{ WorkedFromReceipts() bool })
-	return ok && since.WorkedFromReceipts() && (RightMissing(err) || errors.Is(err, ErrScopedListLimit))
+	// Azure and Google say a missing right with 403.
+	return ok && since.WorkedFromReceipts() && (RightMissing(err) || statusCode(err) == http.StatusForbidden || errors.Is(err, ErrScopedListLimit))
 }
 
 // ScopedListsKeys reports whether t lists its keys; false is a receipt-only

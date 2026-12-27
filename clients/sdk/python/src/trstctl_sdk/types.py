@@ -5392,6 +5392,14 @@ ChangeSet = TypedDict(
     total=False,
 )
 
+CloudFootprint = TypedDict(
+    'CloudFootprint',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 CloudKeyActionResult = TypedDict(
     'CloudKeyActionResult',
     {
@@ -5537,6 +5545,41 @@ CloudMachineChangeResult = TypedDict(
         'replacement_lease_id': str,
         'replacement_native_role_id': str,
         'replacement_version': int,
+    },
+    total=False,
+)
+
+CloudRemovalPlan = TypedDict(
+    'CloudRemovalPlan',
+    {
+        'action': str,
+        'approval_required': bool,
+        'at_target': str,
+        'name': str,
+        'plan_digest': str,
+        'reason': str,
+        'source': str,
+        'target': str,
+    },
+    total=False,
+)
+
+CloudRemovalReceipt = TypedDict(
+    'CloudRemovalReceipt',
+    {
+        'name': str,
+        'removal_id': str,
+        'target': str,
+    },
+    total=False,
+)
+
+CloudRemovalRequest = TypedDict(
+    'CloudRemovalRequest',
+    {
+        'name': str,
+        'plan_digest': str,
+        'target': str,
     },
     total=False,
 )
@@ -7483,7 +7526,10 @@ DynamicLease = TypedDict(
         'last_failure_cause': str,
         'native_expires_at': str,
         'native_expiry_kind': str,
+        'next_attempt_at': str,
         'provider': str,
+        'refusal': str,
+        'refusals': int,
         'requested_by': str,
         'revocation_attempts': int,
         'revocation_completed_at': str,
@@ -12432,6 +12478,7 @@ NHIInventory = TypedDict(
 NHIInventoryItem = TypedDict(
     'NHIInventoryItem',
     {
+        'also_found': list[dict[str, Any]],
         'created_at': str,
         'discovered_at': str,
         'display_name': str,
@@ -19502,6 +19549,7 @@ SecretScopedSync = TypedDict(
         'last_reconcile_at': str,
         'mode': str,
         'name': str,
+        'outside_change': str,
         'reconcile_interval': str,
         'reconcile_reason': str,
         'reconcile_status': str,
@@ -19571,6 +19619,7 @@ SecretScopedSyncRequest = TypedDict(
         'key_transform': str,
         'mode': str,
         'name': str,
+        'outside_change': str,
         'reconcile_interval': str,
         'source_prefix': str,
         'target': str,
@@ -19671,9 +19720,12 @@ SecretSyncJob = TypedDict(
         'job_id': str,
         'last_error': str,
         'name': str,
+        'next_attempt_at': str,
         'receiver_effect_state': str,
         'receiver_io_starts': int,
         'reconcilable': bool,
+        'refusal': str,
+        'refusals': int,
         'remote_key': str,
         'requested_at': str,
         'secret_version': int,
@@ -19687,6 +19739,7 @@ SecretSyncJob = TypedDict(
 SecretSyncPreview = TypedDict(
     'SecretSyncPreview',
     {
+        'at_target': str,
         'blockers': list[str],
         'capability': str,
         'cli_argv': list[str],
@@ -19706,6 +19759,7 @@ SecretSyncPreview = TypedDict(
         'secret_data_handling': str,
         'secret_version': int,
         'target': str,
+        'value_kind': str,
         'verification_steps': list[str],
     },
     total=False,
@@ -19734,6 +19788,7 @@ SecretSyncRequest = TypedDict(
     'SecretSyncRequest',
     {
         'name': str,
+        'overwrite': bool,
         'preview_fingerprint': str,
         'remote_key': str,
         'target': str,

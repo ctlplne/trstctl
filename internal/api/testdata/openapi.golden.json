@@ -21736,6 +21736,64 @@
         ],
         "type": "object"
       },
+      "CloudFootprint": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "first_written_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "how_to_remove": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "secret",
+                    "certificate",
+                    "decoy_user",
+                    "retired_access_key"
+                  ],
+                  "type": "string"
+                },
+                "last_written_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "removable": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "system": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "system",
+                "name",
+                "removable",
+                "how_to_remove"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CloudKeyActionResult": {
         "properties": {
           "access_key_id": {
@@ -22170,6 +22228,94 @@
         },
         "required": [
           "checked_at"
+        ],
+        "type": "object"
+      },
+      "CloudRemovalPlan": {
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "blocked",
+              "queued"
+            ],
+            "type": "string"
+          },
+          "approval_required": {
+            "type": "boolean"
+          },
+          "at_target": {
+            "enum": [
+              "holds_delivered",
+              "changed",
+              "missing",
+              "unreadable"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan_digest": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "name",
+          "source",
+          "action",
+          "at_target",
+          "reason",
+          "approval_required",
+          "plan_digest"
+        ],
+        "type": "object"
+      },
+      "CloudRemovalReceipt": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "removal_id": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "name",
+          "removal_id"
+        ],
+        "type": "object"
+      },
+      "CloudRemovalRequest": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "plan_digest": {
+            "description": "The digest of the preview, required to remove.",
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "name"
         ],
         "type": "object"
       },
@@ -28971,8 +29117,21 @@
             ],
             "type": "string"
           },
+          "next_attempt_at": {
+            "description": "When trstctl tries again; absent when it does not.",
+            "format": "date-time",
+            "type": "string"
+          },
           "provider": {
             "type": "string"
+          },
+          "refusal": {
+            "description": "What the target answered when it last refused this, without any value that was sent.",
+            "type": "string"
+          },
+          "refusals": {
+            "description": "How often the target has refused it or could not be reached.",
+            "type": "integer"
           },
           "requested_by": {
             "description": "The subject whose request opened the lease; absent for a lease from before it was recorded.",
@@ -46822,6 +46981,28 @@
       },
       "NHIInventoryItem": {
         "properties": {
+          "also_found": {
+            "description": "The other records of this same object, found again by discovery.",
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "provenance": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "source"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -70998,6 +71179,19 @@
                   "description": "the source's newest version, when state is not_delivered",
                   "type": "integer"
                 },
+                "next_attempt_at": {
+                  "description": "When trstctl tries again; absent when it does not.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "refusal": {
+                  "description": "What the target answered when it last refused this, without any value that was sent.",
+                  "type": "string"
+                },
+                "refusals": {
+                  "description": "How often the target has refused it or could not be reached.",
+                  "type": "integer"
+                },
                 "source_name": {
                   "type": "string"
                 },
@@ -71044,6 +71238,13 @@
           "name": {
             "type": "string"
           },
+          "outside_change": {
+            "enum": [
+              "overwrite",
+              "hold"
+            ],
+            "type": "string"
+          },
           "reconcile_interval": {
             "description": "A237-L7: the definition's own drift-check interval; absent is the 15-minute default",
             "type": "string"
@@ -71081,6 +71282,7 @@
           "delete_scope",
           "adopt_existing",
           "mode",
+          "outside_change",
           "created_at",
           "updated_at"
         ],
@@ -71150,7 +71352,8 @@
                     "orphaned",
                     "unmanaged",
                     "deleting",
-                    "blocked"
+                    "blocked",
+                    "held"
                   ],
                   "type": "string"
                 },
@@ -71288,6 +71491,14 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "outside_change": {
+            "description": "What happens to a value somebody changed at the target: overwrite (default) writes the source again, hold keeps it until a person applies the plan. Both send an alert.",
+            "enum": [
+              "overwrite",
+              "hold"
+            ],
             "type": "string"
           },
           "reconcile_interval": {
@@ -71655,6 +71866,11 @@
           "name": {
             "type": "string"
           },
+          "next_attempt_at": {
+            "description": "When trstctl tries again; absent when it does not.",
+            "format": "date-time",
+            "type": "string"
+          },
           "receiver_effect_state": {
             "description": "Durable receiver authority behind the status. effect_possible after a delivery with more than one receiver start keeps the target lane closed until the receiver is read back or an operator settles it.",
             "enum": [
@@ -71672,6 +71888,14 @@
           "reconcilable": {
             "description": "Whether this job's target can read its receiver back for reconciliation.",
             "type": "boolean"
+          },
+          "refusal": {
+            "description": "What the target answered when it last refused this, without any value that was sent.",
+            "type": "string"
+          },
+          "refusals": {
+            "description": "How often the target has refused it or could not be reached.",
+            "type": "integer"
           },
           "remote_key": {
             "type": "string"
@@ -71716,6 +71940,16 @@
       },
       "SecretSyncPreview": {
         "properties": {
+          "at_target": {
+            "description": "The key at the target: new, holding another value, holding this one, or not readable.",
+            "enum": [
+              "new",
+              "changed",
+              "same",
+              "unknown"
+            ],
+            "type": "string"
+          },
           "blockers": {
             "items": {
               "type": "string"
@@ -71797,6 +72031,14 @@
           "target": {
             "type": "string"
           },
+          "value_kind": {
+            "description": "Whether the value to be written is a text or bytes.",
+            "enum": [
+              "text",
+              "binary"
+            ],
+            "type": "string"
+          },
           "verification_steps": {
             "items": {
               "type": "string"
@@ -71874,6 +72116,10 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "overwrite": {
+            "description": "Replace a value at the target that trstctl did not deliver. Without it, a job to a target that can be read stops at such a value.",
+            "type": "boolean"
           },
           "preview_fingerprint": {
             "type": "string"
@@ -99000,6 +99246,178 @@
         "x-trstctl-permission": "access:write"
       }
     },
+    "/api/v1/cloud-footprint": {
+      "get": {
+        "operationId": "listCloudFootprint",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudFootprint"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List what trstctl wrote into cloud accounts and other targets: secrets, certificates, decoy users and retired access keys",
+        "x-trstctl-permission": "secrets:read"
+      }
+    },
+    "/api/v1/cloud-footprint/removals": {
+      "post": {
+        "operationId": "removeCloudCopy",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudRemovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudRemovalReceipt"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Remove one copy of a secret from its target by the digest of its preview",
+        "x-trstctl-permission": "secrets:write"
+      }
+    },
+    "/api/v1/cloud-footprint/removals/preview": {
+      "post": {
+        "operationId": "previewCloudRemoval",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudRemovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudRemovalPlan"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Preview removing one copy of a secret from its target: it reads the target and changes nothing",
+        "x-trstctl-permission": "secrets:read"
+      }
+    },
     "/api/v1/code-signing/identities": {
       "get": {
         "operationId": "listCodeSigningIdentities",
@@ -105024,6 +105442,72 @@
       }
     },
     "/api/v1/discovery/sources/{id}": {
+      "delete": {
+        "operationId": "deleteDiscoverySource",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "keep or delete: what happens to what the source found",
+            "in": "query",
+            "name": "findings",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Delete a discovery source and its schedules; what it found stays with a note or is deleted with it",
+        "x-trstctl-permission": "discovery:write"
+      },
       "put": {
         "operationId": "updateDiscoverySource",
         "parameters": [

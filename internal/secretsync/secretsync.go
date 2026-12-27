@@ -141,7 +141,7 @@ func (t *Target) Deliver(ctx context.Context, key string, value []byte) error {
 	if t == nil || t.pusher == nil {
 		return errors.New("secretsync: target is not configured")
 	}
-	return t.pusher.Push(ctx, key, value)
+	return t.pusher.Push(withSent(ctx, value), key, value)
 }
 
 // DeliverOperation is the production/outbox path. The stable operation id must
@@ -174,7 +174,7 @@ func (t *Target) DeliverOperationAtReceiverBoundary(ctx context.Context, operati
 	if !ok {
 		return errors.New("secretsync: target cannot place receiver authority at the transport boundary")
 	}
-	return pusher.PushWithReceiverBoundary(WithOperationID(ctx, operationID), key, value, begin)
+	return pusher.PushWithReceiverBoundary(withSent(WithOperationID(ctx, operationID), value), key, value, begin)
 }
 
 // ProviderCatalogEntry describes one built-in sync integration. It is metadata only:
@@ -383,21 +383,25 @@ func ProviderCatalog() []ProviderCatalogEntry {
 			ID:           "gcp-secret-manager",
 			Name:         "GCP Secret Manager",
 			Platform:     "gcp",
-			DeliveryMode: "projects.secrets.addVersion over HTTPS",
+			DeliveryMode: "projects.secrets.addVersion over HTTPS; versions.access and secrets.list read it back",
 			AuthMode:     "Bearer token or workload-federated access token supplied by operator config",
 			WireFormat:   "payload.data base64 secret bytes",
-			Capabilities: []string{"cloud-secret-manager", "versioned-secret", CapabilityReceiverReconcile, "outbox-delivery"},
+			Capabilities: []string{"cloud-secret-manager", "versioned-secret", "scoped-sync", CapabilityReceiverReconcile, "outbox-delivery"},
 			Proof:        ProofStandIn,
+			ScopedSync:   true,
+			ReadBack:     ReadBackValue,
 		},
 		{
 			ID:           "azure-key-vault",
 			Name:         "Azure Key Vault",
 			Platform:     "azure",
-			DeliveryMode: "secrets set over HTTPS",
+			DeliveryMode: "secrets set over HTTPS; get and list read it back",
 			AuthMode:     "Bearer token supplied by operator config",
 			WireFormat:   "base64 value with contentType application/octet-stream;base64",
-			Capabilities: []string{"cloud-secret-manager", "versioned-secret", CapabilityReceiverReconcile, "outbox-delivery"},
+			Capabilities: []string{"cloud-secret-manager", "versioned-secret", "scoped-sync", CapabilityReceiverReconcile, "outbox-delivery"},
 			Proof:        ProofStandIn,
+			ScopedSync:   true,
+			ReadBack:     ReadBackValue,
 		},
 		{
 			ID:           "github-actions",

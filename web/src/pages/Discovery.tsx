@@ -44,6 +44,7 @@ import { DataGrid, type DataGridColumn, type DataGridSort, type DataGridToolbarC
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DiscoveryHero, CTMonitoringPanel, DriftPanel } from "@/components/discovery";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { apiProblemMessage } from "@/lib/apiProblem";
 import {
   api,
   ApiError,
@@ -693,6 +694,7 @@ function DiscoveryWorkspace() {
   const [tab, setTab] = useState<DiscoveryTab>(() => discoveryTabFromSearchParam(searchParams.get("tab")));
   const [pendingFocus, setPendingFocus] = useState<"source" | "schedule" | "run" | null>(null);
   const [sources, setSources] = useState<DiscoverySource[]>([]);
+  const [deletingSource, setDeletingSource] = useState<DiscoverySource | null>(null);
   const [editingSource, setEditingSource] = useState<DiscoverySource | null>(null);
   const [schedules, setSchedules] = useState<DiscoverySchedule[]>([]);
   const [runs, setRuns] = useState<DiscoveryRun[]>([]);
@@ -1551,8 +1553,20 @@ function DiscoveryWorkspace() {
               activity={sourceActivity}
               firstRunButtonRef={firstRunButtonRef}
               onEdit={hasPermission(user, "discovery:write") ? setEditingSource : undefined}
+              onDelete={hasPermission(user, "discovery:write") ? setDeletingSource : undefined}
             />
           )}
+          {deletingSource ? (
+            <SourceDelete
+              key={deletingSource.id}
+              source={deletingSource}
+              onCancel={() => setDeletingSource(null)}
+              onDeleted={async () => {
+                setDeletingSource(null);
+                await load();
+              }}
+            />
+          ) : null}
           {editingSource ? (
             <SourceEdit
               key={editingSource.id}
@@ -2230,6 +2244,41 @@ function MonitoringMetric({ label, value }: { label: string; value: number }) {
   );
 }
 
+function SourceDelete({ source, onCancel, onDeleted }: { source: DiscoverySource; onCancel: () => void; onDeleted: () => unknown }) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function remove(findings: "keep" | "delete") {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteDiscoverySource(source.id, findings);
+      await onDeleted();
+    } catch (cause) {
+      setError(apiProblemMessage(cause, t("discovery.sources.deleteFailed")));
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="ui-panel grid gap-2 p-comfortable text-sm" aria-label={source.name}>
+      <p className="font-medium">{source.name}</p>
+      <p>{t("discovery.sources.deleteHelp")}</p>
+      {error ? <p role="alert">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void remove("keep")}>
+          {t("discovery.sources.deleteKeep")}
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void remove("delete")}>
+          {t("discovery.sources.deleteAll")}
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          {t("discovery.sources.cancel")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 function SourceTable({
   sources,
   busy,
@@ -2237,8 +2286,10 @@ function SourceTable({
   activity,
   firstRunButtonRef,
   onEdit,
+  onDelete,
 }: {
   onEdit?: (source: DiscoverySource) => void;
+  onDelete?: (source: DiscoverySource) => void;
   sources: DiscoverySource[];
   busy: string | null;
   onStart: (sourceID: string, dryRun?: boolean) => void;
@@ -2330,6 +2381,11 @@ function SourceTable({
           {onEdit && editableSource(source) ? (
             <Button type="button" size="sm" variant="outline" onClick={() => onEdit(source)}>
               {translateNow("discovery.sourceEdit.open")}
+            </Button>
+          ) : null}
+          {onDelete ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => onDelete(source)}>
+              {translateNow("discovery.sources.delete")}
             </Button>
           ) : null}
         </div>

@@ -23,6 +23,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 
 type DeleteScope = "none" | "managed" | "prefix";
 type Mode = "manual" | "auto" | "approved";
+type OutsideChange = "overwrite" | "hold";
 
 // approvalRequestOf is the approval request an approval-gated plan waits for,
 // as the apply's refusal or the reconciler's reason names it.
@@ -58,9 +59,11 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
     destination: string;
     deleteScope: DeleteScope;
     interval: string;
+    outsideChange: OutsideChange;
   } | null>(null);
   // A237-L7: a sync's own drift-check interval; "" is the 15-minute default.
   const [driftInterval, setDriftInterval] = useState("");
+  const [outsideChange, setOutsideChange] = useState<OutsideChange>("overwrite");
 
   const refresh = useCallback(async () => {
     try {
@@ -107,12 +110,14 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
         adopt_existing: adoptExisting || undefined,
         mode,
         reconcile_interval: driftInterval || undefined,
+        outside_change: outsideChange === "hold" ? outsideChange : undefined,
       });
       setName("");
       setSource("");
       setDestination("");
       setAdoptExisting(false);
       setDriftInterval("");
+      setOutsideChange("overwrite");
       setSelected(created);
       setNextMode(created.mode as Mode);
       setPlan(null);
@@ -189,6 +194,7 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
       destination: selected.destination_prefix ?? "",
       deleteScope: selected.delete_scope as DeleteScope,
       interval: selected.reconcile_interval ?? "",
+      outsideChange: selected.outside_change as OutsideChange,
     });
   }
 
@@ -207,6 +213,7 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
         adopt_existing: selected.adopt_existing,
         // A237-L7: the chosen interval, or 0s back to the default.
         reconcile_interval: editing.interval || "0s",
+        outside_change: editing.outsideChange,
       });
       setSelected(replaced);
       setEditing(null);
@@ -229,7 +236,14 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
     orphaned: t("secrets.scopedSyncs.action.orphaned"),
     unmanaged: t("secrets.scopedSyncs.action.unmanaged"),
     blocked: t("secrets.scopedSyncs.action.blocked"),
+    held: t("secrets.scopedSyncs.action.held"),
   };
+  const outsideOptions = (
+    <>
+      <option value="overwrite">{t("secrets.scopedSyncs.outside.overwrite")}</option>
+      <option value="hold">{t("secrets.scopedSyncs.outside.hold")}</option>
+    </>
+  );
   const modeLabel = (value: string) =>
     value === "auto"
       ? t("secrets.scopedSyncs.mode.auto")
@@ -322,6 +336,12 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
                 <li key={key.key} className="flex flex-wrap gap-2">
                   <span className="font-mono text-xs">{key.key}</span>
                   <span className="text-muted-foreground">{key.job_status ?? key.state}</span>
+                  {key.refusal ? (
+                    <span className="text-status-warning">
+                      {key.refusal}
+                      {key.next_attempt_at ? <span className="block">{t("secrets.sync.nextAttempt", { at: formatDateTime(key.next_attempt_at) })}</span> : null}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -394,6 +414,17 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
                 {(control) => (
                   <Select {...control} value={editing.interval} onChange={(event) => setEditing({ ...editing, interval: event.target.value })}>
                     {intervalOptions}
+                  </Select>
+                )}
+              </Field>
+              <Field label={t("secrets.scopedSyncs.outside")} description={t("secrets.scopedSyncs.outsideHelp")}>
+                {(control) => (
+                  <Select
+                    {...control}
+                    value={editing.outsideChange}
+                    onChange={(event) => setEditing({ ...editing, outsideChange: event.target.value as OutsideChange })}
+                  >
+                    {outsideOptions}
                   </Select>
                 )}
               </Field>
@@ -478,6 +509,13 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
             {(control) => (
               <Select {...control} value={driftInterval} onChange={(event) => setDriftInterval(event.target.value)}>
                 {intervalOptions}
+              </Select>
+            )}
+          </Field>
+          <Field label={t("secrets.scopedSyncs.outside")} description={t("secrets.scopedSyncs.outsideHelp")}>
+            {(control) => (
+              <Select {...control} value={outsideChange} onChange={(event) => setOutsideChange(event.target.value as OutsideChange)}>
+                {outsideOptions}
               </Select>
             )}
           </Field>

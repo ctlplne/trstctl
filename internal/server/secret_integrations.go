@@ -1406,11 +1406,11 @@ func (p *configuredSyncPusher) ReconcileOperation(ctx context.Context, key strin
 }
 
 // ScopedKeys reports whether this target's receiver lists, reads back and
-// deletes keys for a scoped sync (A237): KV v2, the two AWS stores and the hosted
-// targets (A241).
+// deletes keys for a scoped sync (A237): KV v2, the stores of the three clouds
+// and the hosted targets (A241).
 func (p *configuredSyncPusher) ScopedKeys() bool {
 	switch p.cfg.Type {
-	case "vault-kv-v2", "aws-parameter-store", "aws-secrets-manager":
+	case "vault-kv-v2", "aws-parameter-store", "aws-secrets-manager", "gcp-secret-manager", "azure-key-vault":
 		return true
 	}
 	_, hosted := synctarget.Lookup(p.cfg.Type)
@@ -1420,6 +1420,10 @@ func (p *configuredSyncPusher) ScopedKeys() bool {
 // FlatKeys, ValidKey, ReadsBack and DigestOf answer a scoped sync's questions
 // from the configured type, without a credential (A241).
 func (p *configuredSyncPusher) FlatKeys() bool {
+	switch p.cfg.Type {
+	case "gcp-secret-manager", "azure-key-vault":
+		return true
+	}
 	t, hosted := synctarget.Lookup(p.cfg.Type)
 	return hosted && t.Keys == synctarget.FlatKeys
 }
@@ -1438,12 +1442,22 @@ func (p *configuredSyncPusher) ValidKey(key string) error {
 		return (&secretsync.KubernetesPusher{}).ValidKey(key)
 	case "aws-secrets-manager":
 		return (&secretsync.AWSSecretsManagerPusher{}).ValidKey(key)
+	case "gcp-secret-manager":
+		return (&secretsync.GCPSecretManagerPusher{}).ValidKey(key)
+	case "azure-key-vault":
+		return (&secretsync.AzureKeyVaultPusher{}).ValidKey(key)
 	}
 	return nil
 }
 
-// WorkedFromReceipts names the type that a scoped sync only wrote to up to 0.7.5.
-func (p *configuredSyncPusher) WorkedFromReceipts() bool { return p.cfg.Type == "aws-secrets-manager" }
+// WorkedFromReceipts names the types that a scoped sync only wrote to up to 0.7.5.
+func (p *configuredSyncPusher) WorkedFromReceipts() bool {
+	switch p.cfg.Type {
+	case "aws-secrets-manager", "gcp-secret-manager", "azure-key-vault":
+		return true
+	}
+	return false
+}
 
 func (p *configuredSyncPusher) ReadsBack() bool {
 	return secretsync.HostedReadBack(p.cfg.Type) != secretsync.ReadBackReceiptOnly

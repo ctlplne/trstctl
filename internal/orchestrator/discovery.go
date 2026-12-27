@@ -1777,3 +1777,15 @@ func (o *Orchestrator) claimOwnCertificateFile(ctx context.Context, tenantID, ag
 	_, err = o.ClaimDiscoveryFinding(actor, tenantID, finding.ID, identity, reason, nil)
 	return err
 }
+
+// DeleteDiscoverySource records that a source is out of use, and whether what it found
+// stays.
+func (o *Orchestrator) DeleteDiscoverySource(ctx context.Context, tenantID string, deleted projections.DiscoverySourceDeleted) error {
+	data, err := json.Marshal(deleted)
+	if err != nil {
+		return err
+	}
+	_, err = o.emitPrepared(ctx, events.Event{ID: DiscoveryRelayEventID(tenantID, deleted.ID, "source-deleted"),
+		Type: projections.EventDiscoverySourceDeleted, TenantID: tenantID, Data: data})
+	return err
+}

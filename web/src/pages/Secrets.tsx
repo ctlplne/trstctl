@@ -100,6 +100,7 @@ const DecoyFileWorkflow = lazy(() => import("./secrets/DecoyFileWorkflow").then(
 const DecoyKubernetesWorkflow = lazy(() => import("./secrets/DecoyKubernetesWorkflow").then((module) => ({ default: module.DecoyKubernetesWorkflow })));
 const TransitOperations = lazy(() => import("./secrets/TransitOperations").then((module) => ({ default: module.TransitOperations })));
 const SecretSyncWorkflow = lazy(() => import("./secrets/SecretSyncWorkflow").then((module) => ({ default: module.SecretSyncWorkflow })));
+const CloudFootprintPanel = lazy(() => import("./secrets/CloudFootprintPanel").then((module) => ({ default: module.CloudFootprintPanel })));
 const ScopedSyncsWorkflow = lazy(() => import("./secrets/ScopedSyncsWorkflow").then((module) => ({ default: module.ScopedSyncsWorkflow })));
 
 function SecretsWorkflowFallback() {
@@ -3392,6 +3393,7 @@ function SecretsWorkspace() {
             </Suspense>
             <Suspense fallback={<SecretsWorkflowFallback />}>
               <ScopedSyncsWorkflow targets={syncCatalog?.configured_targets ?? []} />
+              <CloudFootprintPanel />
             </Suspense>
           </section>
         </div>

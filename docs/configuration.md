@@ -4036,6 +4036,10 @@ tenant's KEK is itself an HSM object and data-key wraps run inside the HSM.
 
 ### Tenant domain keys under a cloud KMS key
 
+A cloud KMS key here wraps the signer's own wrapper key and nothing else. It does not wrap your
+application secrets one by one, and it is not a cloud key that trstctl signs with. This needs an
+Enterprise license (`byok`); a local key-encryption key file (`--kek`) works without one.
+
 A tenant's domain key (and the deployment KEK, below) can instead be kept by the
 isolated signer under a wrapper key that a cloud KMS key wraps (OD-10): AWS KMS,
 Google Cloud KMS or Azure Key Vault, reached through the same KMS wrap adapter
@@ -4571,6 +4575,25 @@ Dynamic `type` values are `postgresql`, `mysql`, `mongodb`, `aws-sts` (`aws-iam`
 bindings, endpoint scheme, private-egress CIDRs, and credential-reference form before
 accepting traffic. An absent tenant target or provider fails its served mutation
 closed; it never falls back to another tenant or to a test registry.
+
+An `aws-sts` provider that works (the role named in `role_bindings` must trust the identity
+whose key this is):
+
+```json
+{"secret_integrations": {"dynamic_providers": [{
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "id": "app-sts", "type": "aws-sts", "region": "us-east-1",
+  "endpoint": "https://sts.us-east-1.amazonaws.com",
+  "access_key_id": "AKIAEXAMPLE",
+  "secret_access_key_ref": "file:/run/secrets/sts-signing-key",
+  "allowed_roles": ["app"],
+  "role_bindings": {"app": "arn:aws:iam::123456789012:role/app-lease"},
+  "max_ttl": "1h"
+}]}}
+```
+
+Ask for a lease with `trstctl-cli secrets leases issue`, or use `app-sts` and role `app` to replace
+an old access key (`trstctl-cli discovery findings replace-cloud-key`).
 
 The access graph (G2) reads what each lease reaches through the provider's own
 credentials. A `postgresql` provider's admin login reads each lease role's grants

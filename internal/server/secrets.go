@@ -370,6 +370,7 @@ func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 	be.QueueSecretSync = func(ctx context.Context, tenantID, secretName string, secretVersion int, target, remoteKey, idempotencyKey, requestBinding string, value []byte) error {
 		return queueSecretSyncEvent(ctx, d.Store, d.Log, d.KEK, tenantID, secretName, secretVersion, target, remoteKey, idempotencyKey, requestBinding, value, d.TenantCrypto)
 	}
+	be.WhoChangedSecret = whoChangedSecret(d.TenantSecretSyncTargets, d.TenantAWSHoneyAccounts)
 	be.ReconcileSecretSync = func(ctx context.Context, tenantID, jobID string, operatorVerified bool, observed, actor string) (api.SecretSyncReconcileOutcome, error) {
 		if s.secretIntegrations == nil {
 			return api.SecretSyncReconcileOutcome{}, errors.New("server: secret-sync reconciliation is unavailable before the outbox receiver is assembled")

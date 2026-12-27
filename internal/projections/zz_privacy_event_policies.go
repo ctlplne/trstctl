@@ -1986,6 +1986,7 @@ type privacySecretSyncQueuedV2 struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	RequestBinding string `json:"request_binding,omitempty"`
 	Sealed         []byte `json:"sealed"`
+	ReadFirst      bool   `json:"read_first,omitempty"`
 }
 
 type privacySecretSyncDeliveredV1 struct {

@@ -2287,6 +2287,19 @@ When you find a credential you didn't expect, follow it into the
 [credential graph](graph-query-ai.md) to see what it can reach, or into
 [risk scoring](observability-and-risk.md) to see why it matters.
 
+### Delete a discovery source
+
+`trstctl-cli discovery sources delete <id> --findings keep|delete`, or **Delete source** under
+**Discovery**, stops a source and its schedules. `keep` leaves what it found, marked with the time
+the source was deleted; `delete` removes it. The name is free again for a new source.
+
+A thing that two sources find, or that discovery finds and trstctl already holds, is one row under
+**Identities**, which lists where else it was found.
+
+A cloud source is not ready when its endpoint is plain `http://` to anything but a loopback
+laboratory address, or an address the private-address guard blocks. Such a laboratory needs
+`allow_private_endpoint`, `private_egress_cidrs` and the tenant's private egress ceiling.
+
 ## Pitfalls & limits
 
 Certificate Transparency monitoring raises one alert for a certificate, however many logs hold it and whether it is the precertificate or the certificate; the alert names the logs. It passes over a log entry it cannot parse instead of stopping that log, matches a watched hostname against a parent wildcard certificate, reads only the requested window of entries from a log, and shows a closed failure reason (unreachable, dns_failed, blocked_by_egress_policy, tls_failed, timeout, http_status_N, malformed_response) rather than transport text. Cloud certificate, secret-store, access-key, KMS and load-balancer readers stop at fixed page, item and tree-depth bounds and at a repeated page token, and network and SSH sweeps judge the address a hostname resolves to by the same reserved-range rules as a literal address.

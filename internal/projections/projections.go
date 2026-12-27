@@ -6823,6 +6823,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventProfileEditApprovalRefused:               {1: true},
 	EventProfileEditApprovalDenied:                {1: true},
 	EventDiscoverySegmentUpserted:                 {1: true},
+	EventDiscoverySourceDeleted:                   {1: true},
 	EventDiscoverySourceUpserted:                  {1: true},
 	EventDiscoveryScheduleUpserted:                {1: true},
 	EventDiscoverySchedulePaused:                  {1: true, 2: true},
@@ -9118,6 +9119,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			ProjectionEventID: e.ID, ProjectionEventSequence: e.Sequence,
 		})
 		return err
+	case EventDiscoverySourceDeleted:
+		return p.applyDiscoverySourceDeletedTx(ctx, tx, e)
 	case EventDiscoverySourceUpserted:
 		var pl DiscoverySourceUpserted
 		if err := decode(e, &pl); err != nil {

@@ -39,6 +39,7 @@ import (
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pamsignin"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -205,6 +206,18 @@ func (a *API) discoveryPlanPreview(ctx context.Context, tenantID string, req dis
 		}
 	} else if !store.IsNotFound(err) {
 		return discoveryPlanPreviewResponse{}, err
+	}
+
+	if cloudSourceKinds[req.Kind] {
+		var declared struct {
+			Providers []cloudSourceEndpoints `json:"providers"`
+		}
+		if json.Unmarshal(cfg, &declared) == nil {
+			if blockers := cloudEndpointBlockers(declared.Providers); len(blockers) > 0 {
+				preview.Ready = false
+				preview.BlockedReasons = append(preview.BlockedReasons, blockers...)
+			}
+		}
 	}
 
 	if req.Kind == azureiam.SourceKind {
@@ -1039,6 +1052,33 @@ func (a *API) updateDiscoverySource(w http.ResponseWriter, r *http.Request) {
 		}
 		src.CreatedAt = stored.CreatedAt
 		return http.StatusOK, toDiscoverySourceResponse(src), nil
+	})
+}
+
+//trstctl:mutation
+func (a *API) deleteDiscoverySource(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.discoveryUUIDPathID(w, r)
+	if !ok {
+		return
+	}
+	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		findings := r.URL.Query().Get("findings")
+		if findings != "keep" && findings != "delete" {
+			return 0, nil, errStatus(http.StatusBadRequest, "say what happens to what the source found: findings=keep or findings=delete")
+		}
+		if _, err := a.store.GetDiscoverySource(ctx, tenantID, id); err != nil {
+			return 0, nil, err
+		}
+		subject, err := requestPrincipalSubject(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.orch.DeleteDiscoverySource(ctx, tenantID, projections.DiscoverySourceDeleted{
+			ID: id, KeepFindings: findings == "keep", DeletedBy: subject,
+		}); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, nil
 	})
 }
 

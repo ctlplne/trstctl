@@ -21,6 +21,7 @@ import (
 var outboxEffectReplayExemptions = map[string]string{
 	"ApplyRestoreDrillAttestationTx": "the restore-drill attestation is kept across a rebuild (preserveIndependentAttestationsTx) and its alert is skipped for a preserved attestation (preservedRestoreDrillAttestationTx)",
 	"EnqueueDecoyUnwatched":          "the trail scan queues it while it runs, under a key for the decoy, the region and the scan cycle; no projection calls it",
+	"EnqueueNoticeOnce":              "a delivery worker or a request queues it once under its key while it runs; no projection calls it",
 	"ApplySecretSyncIntentTx":        "a retained row is reattached; a reclaimed one is re-created pending (the secret-sync outbox trigger admits no other state), and the dispatcher settles it without receiver I/O because the receiver-start CAS takes only a pending job, whose completion the rebuild replays (TestSecretSyncPurgedTerminalRebuildUsesProductionDispatcherWithoutOldIOAUD109)",
 }
 

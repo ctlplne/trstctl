@@ -34,6 +34,7 @@ import * as decoy from "./decoyApi";
 import * as slack from "./slackApi";
 import * as secretProjects from "./secretProjectsApi";
 import * as scopedSyncs from "./scopedSyncsApi";
+import * as cloud from "./cloudApi";
 import * as secretMigrations from "./secretMigrationsApi";
 import * as agentIdentity from "./agentIdentityApi";
 import * as accessReview from "./accessReviewApi";
@@ -2888,6 +2889,10 @@ export interface Api {
   discoveryCapabilities(): Promise<DiscoveryCapabilityCatalog>;
   previewDiscoveryPlan(input: DiscoverySourceRequest): Promise<DiscoveryPlanPreview>;
   preflightDiscoverySource(id: string): Promise<DiscoveryPlanPreview>;
+  deleteDiscoverySource: typeof cloud.deleteDiscoverySource;
+  cloudFootprint: typeof cloud.cloudFootprint;
+  previewCloudRemoval: typeof cloud.previewCloudRemoval;
+  removeCloudCopy: typeof cloud.removeCloudCopy;
   createDiscoverySegment(input: DiscoverySegmentRequest, idempotencyKey?: string): Promise<DiscoverySegment>;
   discoverySources(options?: { limit?: number; cursor?: string }): Promise<DiscoverySourceList>;
   createDiscoverySource(input: DiscoverySourceRequest): Promise<DiscoverySource>;
@@ -5146,6 +5151,10 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   previewSecretScopedSync: (id) => postRead<SecretScopedSyncPlan>(`/api/v1/secrets/scoped-syncs/${encodeURIComponent(id)}/preview`),
   applySecretScopedSync: scopedSyncs.applySecretScopedSync,
   listDecoySecrets: decoy.listDecoySecrets,
+  deleteDiscoverySource: cloud.deleteDiscoverySource,
+  cloudFootprint: cloud.cloudFootprint,
+  previewCloudRemoval: cloud.previewCloudRemoval,
+  removeCloudCopy: cloud.removeCloudCopy,
   retireDecoySecret: decoy.retireDecoySecret,
   createDatabaseDecoy: decoy.createDatabaseDecoy,
   listDatabaseDecoys: decoy.listDatabaseDecoys,

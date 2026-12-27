@@ -82,6 +82,9 @@ type secretScopedSyncRequest struct {
 	// ReconcileInterval is the definition's own drift-check interval, a Go
 	// duration from 1m to 24h (A237-L7); empty or 0s keeps the default.
 	ReconcileInterval string `json:"reconcile_interval,omitempty"`
+	// OutsideChange says what happens to a value somebody changed at the
+	// target: overwrite (the default) or hold until a person applies the plan.
+	OutsideChange string `json:"outside_change,omitempty"`
 }
 
 type secretScopedSyncModeRequest struct {
@@ -102,6 +105,7 @@ type secretScopedSyncKeyResponse struct {
 	State         string `json:"state"`
 	JobID         string `json:"job_id,omitempty"`
 	JobStatus     string `json:"job_status,omitempty"`
+	targetRefusal
 }
 
 // scopedSyncKeyNotDelivered is the state of a key whose source has a newer
@@ -128,6 +132,7 @@ type secretScopedSyncResponse struct {
 	ReconcileStatus   string                        `json:"reconcile_status,omitempty"`
 	ReconcileReason   string                        `json:"reconcile_reason,omitempty"`
 	ReconcileInterval string                        `json:"reconcile_interval,omitempty"`
+	OutsideChange     string                        `json:"outside_change"`
 	Keys              []secretScopedSyncKeyResponse `json:"keys,omitempty"`
 }
 
@@ -147,6 +152,11 @@ type secretScopedSyncPlan struct {
 	Items      []secretScopedSyncItem `json:"items"`
 	Changes    int                    `json:"changes"`
 	Blocked    int                    `json:"blocked"`
+	// outside are the keys whose value somebody changed at the target, with
+	// what identifies each such value.
+	outside []scopedSyncOutsideChange
+	// held counts the items an automatic pass leaves for a person.
+	held int
 }
 
 type secretScopedSyncWork struct {
@@ -199,13 +209,13 @@ func (a *API) secretScopedSyncRoutes() []route {
 }
 
 func secretScopedSyncSchemas() map[string]*Schema {
-	key := object(map[string]*Schema{
+	key := object(refusalSchema(map[string]*Schema{
 		"key": str(), "source_name": str(), "source_version": {Type: "integer"},
 		"state": {Type: "string", Enum: []string{store.SecretScopedSyncKeySynced, store.SecretScopedSyncKeyDeleteQueued, scopedSyncKeyNotDelivered},
 			Description: "synced: the destination holds the source's newest version; not_delivered: the source has a newer version than the one delivered, or the delivery failed"},
 		"newest_version": {Type: "integer", Description: "the source's newest version, when state is not_delivered"},
 		"job_id":         str(), "job_status": str(),
-	}, "key", "state")
+	}), "key", "state")
 	work := object(map[string]*Schema{"key": str(), "job_id": str(), "delete_id": str()}, "key")
 	return map[string]*Schema{
 		"SecretScopedSyncRequest": object(map[string]*Schema{
@@ -214,6 +224,7 @@ func secretScopedSyncSchemas() map[string]*Schema {
 			"delete_scope":       {Type: "string", Enum: []string{"none", "managed", "prefix"}},
 			"adopt_existing":     {Type: "boolean"},
 			"mode":               {Type: "string", Enum: []string{"manual", "auto", scopedSyncModeApproved}},
+			"outside_change":     {Type: "string", Enum: []string{outsideChangeOverwrite, outsideChangeHold}, Description: "What happens to a value somebody changed at the target: overwrite (default) writes the source again, hold keeps it until a person applies the plan. Both send an alert."},
 			"reconcile_interval": {Type: "string", Description: "A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it"},
 		}, "name", "source_prefix", "target"),
 		"SecretScopedSyncModeRequest": object(map[string]*Schema{
@@ -225,9 +236,10 @@ func secretScopedSyncSchemas() map[string]*Schema {
 			"created_at": timestamp(), "updated_at": timestamp(), "last_plan_digest": str(), "last_applied_at": timestamp(),
 			"mode": {Type: "string", Enum: []string{"manual", "auto", scopedSyncModeApproved}}, "last_reconcile_at": timestamp(),
 			"reconcile_status": {Type: "string", Enum: []string{"applied", "unchanged", "blocked", "failed", scopedSyncAwaitingApproval}}, "reconcile_reason": str(),
+			"outside_change":     {Type: "string", Enum: []string{outsideChangeOverwrite, outsideChangeHold}},
 			"reconcile_interval": {Type: "string", Description: "A237-L7: the definition's own drift-check interval; absent is the 15-minute default"},
 			"keys":               {Type: "array", Items: key},
-		}, "id", "name", "source_prefix", "target", "key_transform", "delete_scope", "adopt_existing", "mode", "created_at", "updated_at"),
+		}, "id", "name", "source_prefix", "target", "key_transform", "delete_scope", "adopt_existing", "mode", "outside_change", "created_at", "updated_at"),
 		"SecretScopedSyncList": object(map[string]*Schema{
 			"items": {Type: "array", Items: ref("SecretScopedSync")}, "next_cursor": str(),
 		}, "items"),
@@ -235,7 +247,7 @@ func secretScopedSyncSchemas() map[string]*Schema {
 			"sync_id": str(), "name": str(), "target": str(), "plan_digest": str(),
 			"items": {Type: "array", Items: object(map[string]*Schema{
 				"key": str(), "source_name": str(), "source_version": {Type: "integer"},
-				"action": {Type: "string", Enum: []string{"create", "update", "unchanged", "delete", "orphaned", "unmanaged", "deleting", "blocked"}},
+				"action": {Type: "string", Enum: []string{"create", "update", "unchanged", "delete", "orphaned", "unmanaged", "deleting", "blocked", scopedSyncHeld}},
 				"reason": str(),
 			}, "key", "action")},
 			"changes": {Type: "integer"}, "blocked": {Type: "integer"},
@@ -255,6 +267,7 @@ func scopedSyncView(d store.SecretScopedSync) secretScopedSyncResponse {
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, LastPlanDigest: d.LastPlanDigest, LastAppliedAt: d.LastAppliedAt,
 		Mode: d.Mode, LastReconcileAt: d.LastReconcileAt, ReconcileStatus: d.LastReconcileStatus, ReconcileReason: d.LastReconcileReason,
 		ReconcileInterval: scopedSyncIntervalText(d.ReconcileIntervalSeconds),
+		OutsideChange:     outsideChangeText(d.HoldOutsideChange),
 	}
 }
 
@@ -332,7 +345,7 @@ func (a *API) defineSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 		if err := a.orch.DefineSecretScopedSync(ctx, tenantID, projections.SecretScopedSyncDefined{
 			ID: id, Name: def.Name, SourcePrefix: def.SourcePrefix, Target: def.Target, DestinationPrefix: def.DestinationPrefix,
 			KeyTransform: def.KeyTransform, DeleteScope: def.DeleteScope, AdoptExisting: def.AdoptExisting, DefinedBy: subject, Mode: req.Mode,
-			ReconcileIntervalSeconds: def.ReconcileIntervalSeconds,
+			ReconcileIntervalSeconds: def.ReconcileIntervalSeconds, HoldOutsideChange: def.HoldOutsideChange,
 		}); err != nil {
 			return 0, nil, err
 		}
@@ -358,6 +371,11 @@ func (a *API) checkScopedSyncDefinition(ctx context.Context, tenantID string, re
 	}
 	if scope == "" {
 		scope = "none"
+	}
+	switch req.OutsideChange {
+	case "", outsideChangeOverwrite, outsideChangeHold:
+	default:
+		return store.SecretScopedSync{}, errStatus(http.StatusBadRequest, "outside_change is overwrite or hold")
 	}
 	switch {
 	case !secretProjectSlug.MatchString(req.Name):
@@ -414,7 +432,7 @@ func (a *API) checkScopedSyncDefinition(ctx context.Context, tenantID string, re
 	return store.SecretScopedSync{
 		Name: req.Name, SourcePrefix: source + "/", Target: req.Target, DestinationPrefix: dest,
 		KeyTransform: transform, DeleteScope: scope, AdoptExisting: req.AdoptExisting, Mode: req.Mode,
-		ReconcileIntervalSeconds: interval,
+		ReconcileIntervalSeconds: interval, HoldOutsideChange: req.OutsideChange == outsideChangeHold,
 	}, nil
 }
 
@@ -455,6 +473,9 @@ func (a *API) replaceSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 			// A237-L7: an interval left out stays, as a mode does.
 			next.ReconcileIntervalSeconds = current.ReconcileIntervalSeconds
 		}
+		if req.OutsideChange == "" {
+			next.HoldOutsideChange = current.HoldOutsideChange
+		}
 		if current.Mode == scopedSyncModeApproved && next.Mode != scopedSyncModeApproved {
 			if err := requireScopedSyncGateAuthority(ctx, tenantID, "leaving approval-gated convergence"); err != nil {
 				return 0, nil, err
@@ -463,7 +484,7 @@ func (a *API) replaceSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 		if next.Name == current.Name && next.SourcePrefix == current.SourcePrefix && next.Target == current.Target &&
 			next.DestinationPrefix == current.DestinationPrefix && next.KeyTransform == current.KeyTransform &&
 			next.DeleteScope == current.DeleteScope && next.AdoptExisting == current.AdoptExisting && next.Mode == current.Mode &&
-			next.ReconcileIntervalSeconds == current.ReconcileIntervalSeconds {
+			next.ReconcileIntervalSeconds == current.ReconcileIntervalSeconds && next.HoldOutsideChange == current.HoldOutsideChange {
 			view, err := a.scopedSyncViewWithKeys(ctx, tenantID, current)
 			return http.StatusOK, view, err
 		}
@@ -477,7 +498,7 @@ func (a *API) replaceSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 			AdoptExisting: next.AdoptExisting, Mode: next.Mode, ReplacedBy: subject,
 			ReleaseKeys: next.Target != current.Target || next.DestinationPrefix != current.DestinationPrefix ||
 				next.KeyTransform != current.KeyTransform,
-			ReconcileIntervalSeconds: next.ReconcileIntervalSeconds,
+			ReconcileIntervalSeconds: next.ReconcileIntervalSeconds, HoldOutsideChange: next.HoldOutsideChange,
 		}); err != nil {
 			return 0, nil, err
 		}
@@ -607,6 +628,7 @@ func (a *API) scopedSyncViewWithKeys(ctx context.Context, tenantID string, d sto
 		if k.JobID != "" {
 			if job, err := a.secrets.be.Store.GetSecretSyncJob(ctx, tenantID, k.JobID); err == nil {
 				item.JobStatus = string(job.Status)
+				item.targetRefusal = a.jobRefusal(ctx, tenantID, job)
 			} else if store.IsNotFound(err) {
 				item.JobStatus = "not_queued"
 			}
@@ -834,11 +856,14 @@ func (a *API) planScopedSyncAt(ctx context.Context, tenantID string, d store.Sec
 		case onDestination[key] && managed[key].RemoteKey == "" && !d.AdoptExisting:
 			item.Action, item.Reason = "blocked", "the destination already holds "+key+", which this sync didn't write; set adopt_existing to take it over"
 		default:
-			action, err := a.scopedSyncWriteAction(ctx, tenantID, scoped, srcs[0], key, onDestination[key], managed[key], digests)
+			action, outside, err := a.scopedSyncWriteAction(ctx, tenantID, scoped, d.Target, srcs[0], key, onDestination[key], managed[key], digests)
 			if err != nil {
 				return plan, err
 			}
 			item.Action = action
+			if outside {
+				plan.outside = append(plan.outside, scopedSyncOutsideChange{key: key, seen: digests[key], since: managed[key].UpdatedAt})
+			}
 			switch {
 			case action == "create" && receiptOnly:
 				item.Reason = "receipt-only: the target can't list its keys, so a key of this name this sync didn't write would be replaced (adopt_existing)"
@@ -846,10 +871,16 @@ func (a *API) planScopedSyncAt(ctx context.Context, tenantID string, d store.Sec
 				item.Reason = "adopted: the destination key was not written by this sync"
 			case action == "update" && !secretsync.ScopedReadsBack(scoped):
 				item.Reason = "receipt-only: the source changed since its last delivery; the destination's value can't be read back"
-			case action == "update" && managed[key].SourceVersion == srcs[0].Version:
+			case outside:
 				item.Reason = "drift: the destination changed outside this sync"
 			case action == scopedSyncUnchanged && !secretsync.ScopedReadsBack(scoped):
 				item.Reason = "receipt-only: this version was delivered; the destination's value can't be read back, so a change made outside this sync can't be seen"
+			}
+			// An automatic pass leaves a held value alone; a person who applies
+			// the plan writes it over.
+			if _, person := requestPrincipalSubject(ctx); outside && d.HoldOutsideChange && person != nil {
+				item.Action, item.Reason = scopedSyncHeld, "drift: the destination changed outside this sync; the value is held until a person applies the plan"
+				plan.held++
 			}
 		}
 		plan.Items = append(plan.Items, item)
@@ -907,7 +938,8 @@ func (a *API) planScopedSyncAt(ctx context.Context, tenantID string, d store.Sec
 		AdoptExisting     bool   `json:"adopt_existing"`
 		DefinedBy         string `json:"defined_by"`
 		Mode              string `json:"mode"`
-	}{d.ID, d.Name, d.SourcePrefix, d.Target, d.DestinationPrefix, d.KeyTransform, d.DeleteScope, d.AdoptExisting, d.DefinedBy, d.Mode}
+		HoldOutsideChange bool   `json:"hold_outside_change,omitempty"`
+	}{d.ID, d.Name, d.SourcePrefix, d.Target, d.DestinationPrefix, d.KeyTransform, d.DeleteScope, d.AdoptExisting, d.DefinedBy, d.Mode, d.HoldOutsideChange}
 	material, err := json.Marshal(struct {
 		Domain     string                 `json:"domain"`
 		Definition any                    `json:"definition"`
@@ -1017,12 +1049,13 @@ func (a *API) scopedSyncDestinationBinding(tenantID, syncID, key, current string
 }
 
 // scopedSyncWriteAction compares the source value with the destination by
-// digest: create, update or unchanged. The destination digest joins the plan
+// digest: create, update or unchanged, and whether the destination holds a
+// value that this sync did not write. The destination digest joins the plan
 // digest so a destination change makes a reviewed plan stale.
 func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped secretsync.ScopedTarget,
-	src store.Secret, key string, exists bool, managed store.SecretScopedSyncKey, digests map[string]string) (string, error) {
+	target string, src store.Secret, key string, exists bool, managed store.SecretScopedSyncKey, digests map[string]string) (string, bool, error) {
 	if !exists {
-		return "create", nil
+		return "create", false, nil
 	}
 	if !secretsync.ScopedReadsBack(scoped) {
 		// A receipt-only destination: this source version's delivered job is
@@ -1030,22 +1063,22 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 		if managed.RemoteKey != "" && managed.SourceVersion == src.Version && managed.JobID != "" {
 			job, err := a.secrets.be.Store.GetSecretSyncJob(ctx, tenantID, managed.JobID)
 			if err != nil && !store.IsNotFound(err) {
-				return "", err
+				return "", false, err
 			}
 			if err == nil && job.Status == store.SecretSyncJobDelivered {
-				return scopedSyncUnchanged, nil
+				return scopedSyncUnchanged, false, nil
 			}
 		}
-		return "update", nil
+		return "update", false, nil
 	}
 	if managed.RemoteKey == "" {
 		// C0352: a key this sync never wrote is adopted by overwriting it; its
 		// stored value is not read back, so the answer cannot confirm a guess.
-		return "update", nil
+		return "update", false, nil
 	}
 	_, current, err := scoped.ReadDigest(ctx, key)
 	if err != nil {
-		return "", scopedSyncTargetError("the target's key "+key+" could not be read back", err)
+		return "", false, scopedSyncTargetError("the target's key "+key+" could not be read back", err)
 	}
 	// C0352: the destination joins the plan digest only as a tenant- and
 	// definition-bound keyed MAC of what the target returned, so a published
@@ -1053,22 +1086,29 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 	// offline test for a guessed value.
 	bound, err := a.scopedSyncDestinationBinding(tenantID, managed.SyncID, key, current)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	digests[key] = bound
 	rec, err := a.secrets.be.Store.GetSecret(ctx, tenantID, src.Name)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	plain, err := a.secrets.open(ctx, tenantID, rec.Sealed, sealAAD(tenantID, src.Name))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer secret.Wipe(plain)
 	if current != "" && crypto.ConstantTimeEqual([]byte(current), []byte(secretsync.ScopedDigestOf(scoped, plain))) {
-		return scopedSyncUnchanged, nil
+		return scopedSyncUnchanged, false, nil
 	}
-	return "update", nil
+	outside, err := a.writtenByAnother(ctx, tenantID, scoped, target, key, current)
+	if err != nil || !outside {
+		return "update", false, err
+	}
+	// The job that wrote last is part of the plan, so that the same value
+	// put back again is written over again.
+	digests[key] = bound + ":" + managed.JobID
+	return "update", true, nil
 }
 
 //trstctl:mutation
@@ -1320,7 +1360,7 @@ func (a *API) ReconcileScopedSecretSyncs(ctx context.Context, tenants []string, 
 }
 
 // reconcileScopedSync plans one auto definition and applies the plan when it
-// has changes and nothing blocked. Reasons are a closed set (no target text).
+// has changes and nothing blocked. A reason names what the target answered, without any value.
 func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.SecretScopedSync) (status, reason, planDigest string) {
 	// C0507: restricted-environment membership is not the only authority. An
 	// author who was offboarded, lost the role or has no live token no longer
@@ -1333,6 +1373,11 @@ func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.
 		return "blocked", "its author no longer reads the source's restricted environment; redefine it or remove it", ""
 	}
 	plan, err := a.planSecretScopedSync(ctx, tenantID, d)
+	if err == nil {
+		if noticeErr := a.noticeOutsideChanges(ctx, tenantID, d, plan); noticeErr != nil {
+			return "failed", "the alert about a changed value could not be queued; nothing was written", ""
+		}
+	}
 	switch {
 	case err != nil:
 		if text := scopedSyncCauseText(err); text != "" {
@@ -1341,6 +1386,8 @@ func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.
 		return "failed", "the plan could not be made; preview it to see why", ""
 	case plan.Blocked > 0:
 		return "blocked", strconv.Itoa(plan.Blocked) + " blocked items; review the plan and apply it yourself", plan.PlanDigest
+	case plan.Changes == 0 && plan.held > 0:
+		return "blocked", "changed values held at the target: " + strconv.Itoa(plan.held) + "; review the plan and apply it yourself", plan.PlanDigest
 	case plan.Changes == 0:
 		return scopedSyncUnchanged, "", plan.PlanDigest
 	}
@@ -1354,7 +1401,11 @@ func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.
 		}
 		return "failed", "the plan could not be applied; preview it to see why", plan.PlanDigest
 	}
-	return "applied", strconv.Itoa(plan.Changes) + " changes applied", plan.PlanDigest
+	reason = strconv.Itoa(plan.Changes) + " changes applied"
+	if plan.held > 0 {
+		reason += "; changed values held at the target: " + strconv.Itoa(plan.held)
+	}
+	return "applied", reason, plan.PlanDigest
 }
 
 // authorHoldsSecretsRead reports whether subject still has standing secrets:read
@@ -1515,7 +1566,13 @@ func scopedSyncTargetError(what string, err error) error {
 		return errStatus(http.StatusBadGateway, what)
 	}
 	refusal := &apiError{status: http.StatusBadGateway, detail: what + ": " + text, ext: map[string]any{"cause": cause}}
-	if cause == secretsync.CauseRightMissing {
+	// What the target answered, without what was sent. A network error has no
+	// answer, and its own text can name more than a person may see.
+	if words := secretsync.RefusalText(err); words != "" && cause != secretsync.CauseUnreachable {
+		refusal.detail += "; " + words
+		refusal.ext["refusal"] = words
+	}
+	if cause == secretsync.CauseRightMissing || cause == secretsync.CauseCredentialRefused {
 		refusal.cause = err
 	}
 	return refusal
@@ -1533,6 +1590,9 @@ func scopedSyncCauseText(err error) string {
 	var api *apiError
 	if errors.As(err, &api) {
 		if cause, ok := api.ext["cause"].(string); ok {
+			if words, _ := api.ext["refusal"].(string); words != "" {
+				return scopedSyncCauseTexts[cause] + "; " + words
+			}
 			return scopedSyncCauseTexts[cause]
 		}
 	}

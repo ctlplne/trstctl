@@ -83,3 +83,14 @@ func (o *Orchestrator) RecordSecretScopedSyncApplied(ctx context.Context, tenant
 	}
 	return applied, nil
 }
+
+// RequestSecretCopyRemoval records, under a stable event ID, that one copy at a target is
+// to be deleted; its projection queues the delete.
+func (o *Orchestrator) RequestSecretCopyRemoval(ctx context.Context, tenantID, eventID string, requested projections.SecretCopyRemovalRequested) error {
+	data, err := json.Marshal(requested)
+	if err != nil {
+		return err
+	}
+	_, err = o.emitPrepared(ctx, events.Event{ID: eventID, Type: projections.EventSecretCopyRemovalRequested, TenantID: tenantID, Data: data})
+	return err
+}

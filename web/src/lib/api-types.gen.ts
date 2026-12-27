@@ -3854,6 +3854,10 @@ export interface ChangeSet {
   secret_projects?: ({ environments: { name?: string; restricted?: boolean; slug: string }[]; members?: ({ environments?: string[]; role: "viewer" | "developer" | "admin" | "none"; subject: string })[]; name?: string; owner_id?: string; slug: string })[];
 }
 
+export interface CloudFootprint {
+  items: ({ first_written_at?: string; how_to_remove: string; kind: "secret" | "certificate" | "decoy_user" | "retired_access_key"; last_written_at?: string; name: string; removable: boolean; source?: string; state?: string; system: string })[];
+}
+
 export interface CloudKeyActionResult {
   access_key_id: string;
   action: "deactivate_key";
@@ -3969,6 +3973,29 @@ export interface CloudMachineChangeResult {
   replacement_lease_id?: string;
   replacement_native_role_id?: string;
   replacement_version?: number;
+}
+
+export interface CloudRemovalPlan {
+  action: "delete" | "blocked" | "queued";
+  approval_required: boolean;
+  at_target: "holds_delivered" | "changed" | "missing" | "unreadable";
+  name: string;
+  plan_digest: string;
+  reason: string;
+  source: string;
+  target: string;
+}
+
+export interface CloudRemovalReceipt {
+  name: string;
+  removal_id: string;
+  target: string;
+}
+
+export interface CloudRemovalRequest {
+  name: string;
+  plan_digest?: string;
+  target: string;
 }
 
 export interface CloudSecretManagerIntegration {
@@ -5399,7 +5426,10 @@ export interface DynamicLease {
   last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
   native_expires_at?: string;
   native_expiry_kind?: "aws_session" | "oauth_token" | "github_app_token";
+  next_attempt_at?: string;
   provider: string;
+  refusal?: string;
+  refusals?: number;
   requested_by?: string;
   revocation_attempts?: number;
   revocation_completed_at?: string;
@@ -8996,6 +9026,7 @@ export interface NHIInventory {
 }
 
 export interface NHIInventoryItem {
+  also_found?: { id: string; provenance?: string; source: string }[];
   created_at: string;
   discovered_at?: string;
   display_name: string;
@@ -14068,12 +14099,13 @@ export interface SecretScopedSync {
   destination_prefix?: string;
   id: string;
   key_transform: string;
-  keys?: ({ job_id?: string; job_status?: string; key: string; newest_version?: number; source_name?: string; source_version?: number; state: "synced" | "delete_queued" | "not_delivered" })[];
+  keys?: ({ job_id?: string; job_status?: string; key: string; newest_version?: number; next_attempt_at?: string; refusal?: string; refusals?: number; source_name?: string; source_version?: number; state: "synced" | "delete_queued" | "not_delivered" })[];
   last_applied_at?: string;
   last_plan_digest?: string;
   last_reconcile_at?: string;
   mode: "manual" | "auto" | "approved";
   name: string;
+  outside_change: "overwrite" | "hold";
   reconcile_interval?: string;
   reconcile_reason?: string;
   reconcile_status?: "applied" | "unchanged" | "blocked" | "failed" | "awaiting_approval";
@@ -14098,7 +14130,7 @@ export interface SecretScopedSyncModeRequest {
 export interface SecretScopedSyncPlan {
   blocked: number;
   changes: number;
-  items: ({ action: "create" | "update" | "unchanged" | "delete" | "orphaned" | "unmanaged" | "deleting" | "blocked"; key: string; reason?: string; source_name?: string; source_version?: number })[];
+  items: ({ action: "create" | "update" | "unchanged" | "delete" | "orphaned" | "unmanaged" | "deleting" | "blocked" | "held"; key: string; reason?: string; source_name?: string; source_version?: number })[];
   name: string;
   plan_digest: string;
   sync_id: string;
@@ -14119,6 +14151,7 @@ export interface SecretScopedSyncRequest {
   key_transform?: "path" | "env";
   mode?: "manual" | "auto" | "approved";
   name: string;
+  outside_change?: "overwrite" | "hold";
   reconcile_interval?: string;
   source_prefix: string;
   target: string;
@@ -14199,9 +14232,12 @@ export interface SecretSyncJob {
   job_id: string;
   last_error?: string;
   name: string;
+  next_attempt_at?: string;
   receiver_effect_state?: "none" | "effect_possible" | "effect_settled" | "failure_authorized" | "failure_reconciled";
   receiver_io_starts: number;
   reconcilable: boolean;
+  refusal?: string;
+  refusals?: number;
   remote_key: string;
   requested_at: string;
   secret_version: number;
@@ -14211,6 +14247,7 @@ export interface SecretSyncJob {
 }
 
 export interface SecretSyncPreview {
+  at_target?: "new" | "changed" | "same" | "unknown";
   blockers: string[];
   capability: string;
   cli_argv: string[];
@@ -14230,6 +14267,7 @@ export interface SecretSyncPreview {
   secret_data_handling: string;
   secret_version: number;
   target: string;
+  value_kind?: "text" | "binary";
   verification_steps: string[];
 }
 
@@ -14246,6 +14284,7 @@ export interface SecretSyncReconcileResult {
 
 export interface SecretSyncRequest {
   name: string;
+  overwrite?: boolean;
   preview_fingerprint?: string;
   remote_key?: string;
   target: string;

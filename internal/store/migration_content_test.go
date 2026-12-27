@@ -1253,6 +1253,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	701: true, // TestMigration0701KeepsAgentIDs
 	711: true, // TestMigration0711KeepsRenewalWindows
 	714: true, // TestMigration0714KeepsTokensAndNamesNoOwner
+	715: true, // TestMigration0715KeepsCommandsAndSyncs
 	454: true, // TestMigration0454KeepsPilotsAndRequiresNoObservedTraffic
 	456: true, // TestMigration0456KeepsCryptoAssetsAndNamesNoImportSource
 	453: true, // TestMigration0453KeepsFeedsAndStartsWithNoClientCertificate

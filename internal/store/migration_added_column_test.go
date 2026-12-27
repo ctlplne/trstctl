@@ -223,3 +223,14 @@ func TestMigration0714KeepsTokensAndNamesNoOwner(t *testing.T) {
 		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, scopes)
 		 VALUES ('66690000-0000-4000-8000-0000000000f3', $1, 'pre-714', 'cluster-issuer', ARRAY['certs:read'])`)
 }
+
+// 0715 keeps what a receiver answered when it refused a command, and lets a sync hold a value that
+// somebody changed at the target. Earlier commands were refused by nobody, and an earlier sync goes
+// on writing its value.
+func TestMigration0715KeepsCommandsAndSyncs(t *testing.T) {
+	addedColumnsKeepRows(t, 715, "outbox", map[string]string{"refusals": "0", "refusal_reason": ""},
+		`INSERT INTO outbox (tenant_id, destination, payload, idempotency_key) VALUES ($1, 'secret.sync', '\x7b7d', 'pre-715')`)
+	addedColumnKeepsRows(t, 715, "secret_scoped_syncs", "hold_outside_change", "false",
+		`INSERT INTO secret_scoped_syncs (tenant_id, id, name, source_prefix, target, created_at, updated_at, event_sequence)
+		 VALUES ($1, '66690000-0000-4000-8000-0000000000f4', 'shop', 'shop/', 'aws', '2026-12-01T08:00:00Z', '2026-12-01T08:00:00Z', 9)`)
+}

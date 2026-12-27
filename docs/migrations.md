@@ -771,6 +771,13 @@ the ones that were exchanged. It fills from the event history.
 Migration 0714 adds `owner_id` to `api_tokens`: the owner record that answers for a key for an
 assistant. Every earlier token names none.
 
+Migration 0715 adds `refusals` and `refusal_reason` to `outbox`: what a receiver answered when it
+refused a command, and how often. It adds `hold_outside_change` to `secret_scoped_syncs`: whether a
+value that somebody changed at the target waits for a person. An earlier sync goes on writing.
+
+Migration 0716 adds `deleted_at` to `discovery_sources`, so that what a deleted source found can
+stay beside it.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

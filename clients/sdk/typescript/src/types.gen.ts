@@ -4466,6 +4466,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cloud-footprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what trstctl wrote into cloud accounts and other targets: secrets, certificates, decoy users and retired access keys */
+        get: operations["listCloudFootprint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-footprint/removals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove one copy of a secret from its target by the digest of its preview */
+        post: operations["removeCloudCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-footprint/removals/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview removing one copy of a secret from its target: it reads the target and changes nothing */
+        post: operations["previewCloudRemoval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/code-signing/identities": {
         parameters: {
             query?: never;
@@ -5766,7 +5817,8 @@ export interface paths {
         /** Change a saved discovery source's name or configuration */
         put: operations["updateDiscoverySource"];
         post?: never;
-        delete?: never;
+        /** Delete a discovery source and its schedules; what it found stays with a note or is deleted with it */
+        delete: operations["deleteDiscoverySource"];
         options?: never;
         head?: never;
         patch?: never;
@@ -20326,6 +20378,22 @@ export interface components {
                 slug: string;
             }[];
         };
+        CloudFootprint: {
+            items: {
+                /** Format: date-time */
+                first_written_at?: string;
+                how_to_remove: string;
+                /** @enum {string} */
+                kind: "secret" | "certificate" | "decoy_user" | "retired_access_key";
+                /** Format: date-time */
+                last_written_at?: string;
+                name: string;
+                removable: boolean;
+                source?: string;
+                state?: string;
+                system: string;
+            }[];
+        };
         CloudKeyActionResult: {
             access_key_id: string;
             /** @enum {string} */
@@ -20463,6 +20531,29 @@ export interface components {
             replacement_lease_id?: string;
             replacement_native_role_id?: string;
             replacement_version?: number;
+        };
+        CloudRemovalPlan: {
+            /** @enum {string} */
+            action: "delete" | "blocked" | "queued";
+            approval_required: boolean;
+            /** @enum {string} */
+            at_target: "holds_delivered" | "changed" | "missing" | "unreadable";
+            name: string;
+            plan_digest: string;
+            reason: string;
+            source: string;
+            target: string;
+        };
+        CloudRemovalReceipt: {
+            name: string;
+            removal_id: string;
+            target: string;
+        };
+        CloudRemovalRequest: {
+            name: string;
+            /** @description The digest of the preview, required to remove. */
+            plan_digest?: string;
+            target: string;
         };
         CloudSecretManagerIntegration: {
             architecture_controls: string[];
@@ -22404,7 +22495,16 @@ export interface components {
              * @enum {string}
              */
             native_expiry_kind?: "aws_session" | "oauth_token" | "github_app_token";
+            /**
+             * Format: date-time
+             * @description When trstctl tries again; absent when it does not.
+             */
+            next_attempt_at?: string;
             provider: string;
+            /** @description What the target answered when it last refused this, without any value that was sent. */
+            refusal?: string;
+            /** @description How often the target has refused it or could not be reached. */
+            refusals?: number;
             /** @description The subject whose request opened the lease; absent for a lease from before it was recorded. */
             requested_by?: string;
             /** @description While revocation_status is pending: how often the provider was tried. */
@@ -27505,6 +27605,12 @@ export interface components {
             without_owner_scope?: string;
         };
         NHIInventoryItem: {
+            /** @description The other records of this same object, found again by discovery. */
+            also_found?: {
+                id: string;
+                provenance?: string;
+                source: string;
+            }[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -34234,6 +34340,15 @@ export interface components {
                 key: string;
                 /** @description the source's newest version, when state is not_delivered */
                 newest_version?: number;
+                /**
+                 * Format: date-time
+                 * @description When trstctl tries again; absent when it does not.
+                 */
+                next_attempt_at?: string;
+                /** @description What the target answered when it last refused this, without any value that was sent. */
+                refusal?: string;
+                /** @description How often the target has refused it or could not be reached. */
+                refusals?: number;
                 source_name?: string;
                 source_version?: number;
                 /**
@@ -34250,6 +34365,8 @@ export interface components {
             /** @enum {string} */
             mode: "manual" | "auto" | "approved";
             name: string;
+            /** @enum {string} */
+            outside_change: "overwrite" | "hold";
             /** @description A237-L7: the definition's own drift-check interval; absent is the 15-minute default */
             reconcile_interval?: string;
             reconcile_reason?: string;
@@ -34276,7 +34393,7 @@ export interface components {
             changes: number;
             items: {
                 /** @enum {string} */
-                action: "create" | "update" | "unchanged" | "delete" | "orphaned" | "unmanaged" | "deleting" | "blocked";
+                action: "create" | "update" | "unchanged" | "delete" | "orphaned" | "unmanaged" | "deleting" | "blocked" | "held";
                 key: string;
                 reason?: string;
                 source_name?: string;
@@ -34311,6 +34428,11 @@ export interface components {
             /** @enum {string} */
             mode?: "manual" | "auto" | "approved";
             name: string;
+            /**
+             * @description What happens to a value somebody changed at the target: overwrite (default) writes the source again, hold keeps it until a person applies the plan. Both send an alert.
+             * @enum {string}
+             */
+            outside_change?: "overwrite" | "hold";
             /** @description A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it */
             reconcile_interval?: string;
             source_prefix: string;
@@ -34421,6 +34543,11 @@ export interface components {
             last_error?: string;
             name: string;
             /**
+             * Format: date-time
+             * @description When trstctl tries again; absent when it does not.
+             */
+            next_attempt_at?: string;
+            /**
              * @description Durable receiver authority behind the status. effect_possible after a delivery with more than one receiver start keeps the target lane closed until the receiver is read back or an operator settles it.
              * @enum {string}
              */
@@ -34428,6 +34555,10 @@ export interface components {
             receiver_io_starts: number;
             /** @description Whether this job's target can read its receiver back for reconciliation. */
             reconcilable: boolean;
+            /** @description What the target answered when it last refused this, without any value that was sent. */
+            refusal?: string;
+            /** @description How often the target has refused it or could not be reached. */
+            refusals?: number;
             remote_key: string;
             /** Format: date-time */
             requested_at: string;
@@ -34439,6 +34570,11 @@ export interface components {
             updated_at: string;
         };
         SecretSyncPreview: {
+            /**
+             * @description The key at the target: new, holding another value, holding this one, or not readable.
+             * @enum {string}
+             */
+            at_target?: "new" | "changed" | "same" | "unknown";
             blockers: string[];
             capability: string;
             cli_argv: string[];
@@ -34458,6 +34594,11 @@ export interface components {
             secret_data_handling: string;
             secret_version: number;
             target: string;
+            /**
+             * @description Whether the value to be written is a text or bytes.
+             * @enum {string}
+             */
+            value_kind?: "text" | "binary";
             verification_steps: string[];
         };
         SecretSyncReconcileRequest: {
@@ -34480,6 +34621,8 @@ export interface components {
         };
         SecretSyncRequest: {
             name: string;
+            /** @description Replace a value at the target that trstctl did not deliver. Without it, a job to a target that can be read stops at such a value. */
+            overwrite?: boolean;
             preview_fingerprint?: string;
             remote_key?: string;
             target: string;
@@ -49662,6 +49805,131 @@ export interface operations {
             };
         };
     };
+    listCloudFootprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudFootprint"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeCloudCopy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudRemovalRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudRemovalReceipt"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewCloudRemoval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudRemovalRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudRemovalPlan"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listCodeSigningIdentities: {
         parameters: {
             query?: never;
@@ -53606,6 +53874,50 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DiscoverySource"];
                 };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteDiscoverySource: {
+        parameters: {
+            query?: {
+                /** @description keep or delete: what happens to what the source found */
+                findings?: string;
+            };
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description client error */
             "4XX": {

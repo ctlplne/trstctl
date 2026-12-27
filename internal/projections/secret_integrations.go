@@ -522,6 +522,9 @@ type SecretSyncQueued struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	RequestBinding string `json:"request_binding,omitempty"`
 	Sealed         []byte `json:"sealed"`
+	// ReadFirst says that the delivery stops instead of replacing a value at the
+	// target that trstctl did not deliver.
+	ReadFirst bool `json:"read_first,omitempty"`
 }
 
 type SecretSyncDelivered struct {

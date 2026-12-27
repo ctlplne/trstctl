@@ -58,6 +58,9 @@ type dynamicLeaseResponse struct {
 	// closed set target_unreachable, target_certificate_untrusted,
 	// target_refused_sign_in and target_refused_change.
 	LastFailureCause string `json:"last_failure_cause,omitempty"`
+	// A waiting lease says what the provider answered; a waiting revocation
+	// keeps its own fields below.
+	targetRefusal
 	// While a revocation waits for the provider: how often it was tried, why
 	// the last try failed (the same closed set) and when the next try is.
 	RevocationAttempts      int        `json:"revocation_attempts,omitempty"`
@@ -289,6 +292,9 @@ func (a *API) getDynamicLease(w http.ResponseWriter, r *http.Request) {
 			view.LastFailureCause = cause
 		}
 	}
+	if lease.State != dynsecret.LeaseActive {
+		view.targetRefusal = refusalView(a.store.DynamicLeaseIssueRefusal(r.Context(), tenantID, lease.ID))
+	}
 	if lease.RevocationStatus == string(store.DynamicSecretRevocationPending) {
 		if progress, err := a.store.DynamicLeaseRevocationProgressOf(r.Context(), tenantID, lease.ID); err == nil && progress.NextAttemptAt != nil {
 			view.RevocationAttempts, view.RevocationLastCause, view.RevocationNextAttemptAt = progress.Attempts, progress.LastCause, progress.NextAttemptAt
@@ -308,6 +314,10 @@ func (a *API) dynamicLeaseIssueError(ctx context.Context, tenantID string, err e
 	}
 	if cause, lookupErr := a.store.DynamicLeaseIssueFailureCause(ctx, tenantID, pending.LeaseID); lookupErr == nil && cause != "" {
 		public.ext["last_failure_cause"] = cause
+	}
+	if refused := refusalView(a.store.DynamicLeaseIssueRefusal(ctx, tenantID, pending.LeaseID)); refused.Refusal != "" {
+		public.ext["refusal"], public.ext["next_attempt_at"] = refused.Refusal, refused.NextAttemptAt
+		public.detail += " The provider refused it: " + refused.Refusal
 	}
 	return answer
 }

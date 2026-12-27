@@ -1626,6 +1626,8 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			          ELSE $4
 			        END,
 			        last_error_facts = $10::jsonb,
+			        refusals = refusals + CASE WHEN $11 = '' THEN 0 ELSE 1 END,
+			        refusal_reason = CASE WHEN $11 = '' THEN refusal_reason ELSE $11 END,
 			        next_attempt_at = $5,
 			        status = $6,
 			        worker_id = NULL,
@@ -1635,7 +1637,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			    AND status = 'processing'
 			    AND worker_id = $3`,
 			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits || forTarget,
-				failureFactsJSON(deliverErr)},
+				failureFactsJSON(deliverErr), refusalOf(deliverErr)},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1682,6 +1684,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 		    SET status = 'delivered',
 		        delivered_at = now(),
 		        last_error = NULL,
+		        refusal_reason = '',
 		        worker_id = NULL,
 		        lease_until = NULL,
 		        receiver_pending_ids = array_remove(receiver_pending_ids, nullif($4, '')::uuid)

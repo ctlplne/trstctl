@@ -26,9 +26,9 @@ func (*c0352Target) Delete(context.Context, string) error { return nil }
 func TestC0352AdoptedKeyIsNotReadBack(t *testing.T) {
 	target := &c0352Target{}
 	digests := map[string]string{}
-	got, err := New(nil, nil, nil).scopedSyncWriteAction(context.Background(), "t", target,
+	got, outside, err := New(nil, nil, nil).scopedSyncWriteAction(context.Background(), "t", target, "kv",
 		store.Secret{Name: "shop/dev/db", Version: 1}, "db", true, store.SecretScopedSyncKey{}, digests)
-	if err != nil || got != "update" {
+	if err != nil || got != "update" || outside {
 		t.Fatalf("action = %q, %v, want update", got, err)
 	}
 	if target.reads != 0 || len(digests) != 0 {

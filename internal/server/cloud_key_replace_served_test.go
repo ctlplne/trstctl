@@ -199,16 +199,37 @@ func TestServedStaleCloudKeyIsReplacedByADynamicRoleM3L4(t *testing.T) {
 		t.Fatalf("replacing an Inactive key = %d %s; want 409", status, body)
 	}
 
-	// A key IAM no longer has: recorded already absent, still remediated.
+	// A refused retirement says what IAM said and when it is tried again, and it
+	// happens once the right is there.
+	iam.deny(true)
+	if status, body := replace(fresh.ID, operator, "m3l4-replace-denied", map[string]any{"provider": "m3l4-aws", "role": "build"}); status != http.StatusAccepted {
+		t.Fatalf("replace under a refusal = %d %s", status, body)
+	}
+	for range refusalsBeforeNotice {
+		driveSecretOutbox(t, h)
+		time.Sleep(time.Second)
+	}
+	waiting := read("id=" + fresh.ID)
+	if len(waiting) != 1 || action(waiting[0])["status"] != "queued" ||
+		!strings.Contains(fmt.Sprint(action(waiting[0])["detail"]), "not authorized to perform: iam:UpdateAccessKey") ||
+		!strings.Contains(fmt.Sprint(action(waiting[0])["detail"]), "tries again at") {
+		t.Fatalf("the refused retirement = %+v", waiting)
+	}
+	// The key is removed in the account while the request waits, and IAM answers
+	// again: the next try records it already absent and remediated.
 	iam.forget("m3l4-key-fresh")
-	if status, body := replace(fresh.ID, operator, "m3l4-replace-fresh", map[string]any{"provider": "m3l4-aws", "role": "build"}); status != http.StatusAccepted {
-		t.Fatalf("replace the deleted key = %d %s", status, body)
-	}
-	if err := h.srv.Drain(ctx); err != nil {
-		t.Fatalf("drain the deleted key: %v", err)
-	}
-	if got := read("id=" + fresh.ID); len(got) != 1 || action(got[0])["status"] != "already_absent" || got[0].TriageStatus != "remediated" {
-		t.Fatalf("the deleted key's finding = %+v", got)
+	iam.deny(false)
+	// The lane may rest after its failures; wait for the next try.
+	for deadline := time.Now().Add(3 * time.Minute); ; {
+		got := read("id=" + fresh.ID)
+		if len(got) == 1 && action(got[0])["status"] == "already_absent" && got[0].TriageStatus == "remediated" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the deleted key's finding = %+v", got)
+		}
+		driveSecretOutbox(t, h)
+		time.Sleep(time.Second)
 	}
 	t.Logf("M3L4_CLOUD_KEY_REPLACED_OK request=%s replacement=%s updates=%d", queued.RequestID, queued.Replacement, iam.updateCount())
 }
@@ -247,7 +268,10 @@ type m3l4IAMStandIn struct {
 	updates  int
 	unsigned int
 	failures int
+	denied   bool
 }
+
+func (s *m3l4IAMStandIn) deny(on bool) { s.mu.Lock(); s.denied = on; s.mu.Unlock() }
 
 func newM3L4IAMStandIn(now time.Time) *m3l4IAMStandIn {
 	return &m3l4IAMStandIn{now: now,
@@ -316,6 +340,11 @@ func (s *m3l4IAMStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, `<GetAccessKeyLastUsedResponse><GetAccessKeyLastUsedResult><AccessKeyLastUsed><LastUsedDate>`+used+`</LastUsedDate><ServiceName>s3</ServiceName><Region>us-east-1</Region></AccessKeyLastUsed></GetAccessKeyLastUsedResult></GetAccessKeyLastUsedResponse>`)
 	case "UpdateAccessKey":
+		if s.denied {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `<ErrorResponse><Error><Code>AccessDenied</Code><Message>User reader is not authorized to perform: iam:UpdateAccessKey</Message></Error></ErrorResponse>`)
+			return
+		}
 		if s.failures > 0 {
 			s.failures--
 			http.Error(w, "ServiceFailure", http.StatusServiceUnavailable)

@@ -77,6 +77,12 @@ func (a *secretsManagerAccount) ServeHTTP(w http.ResponseWriter, r *http.Request
 		a.stored[in.SecretId] = value
 	case "CreateSecret":
 		a.stored[in.Name] = value
+	case "DeleteSecret":
+		if a.stored[in.SecretId] == nil {
+			fail("ResourceNotFoundException")
+			return
+		}
+		delete(a.stored, in.SecretId)
 	default:
 		fail("UnknownOperationException")
 		return

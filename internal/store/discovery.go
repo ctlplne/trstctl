@@ -766,7 +766,7 @@ func (s *Store) GetDiscoverySource(ctx context.Context, tenantID, id string) (Di
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return scanDiscoverySource(tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
-			   FROM discovery_sources WHERE tenant_id = $1 AND id = $2`, tenantID, id), &out)
+			   FROM discovery_sources WHERE deleted_at IS NULL AND tenant_id = $1 AND id = $2`, tenantID, id), &out)
 	})
 	return out, err
 }
@@ -792,7 +792,7 @@ func (s *Store) GetDiscoverySourceByName(ctx context.Context, tenantID, name str
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return scanDiscoverySource(tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
-			   FROM discovery_sources WHERE tenant_id = $1 AND name = $2`, tenantID, name), &out)
+			   FROM discovery_sources WHERE deleted_at IS NULL AND tenant_id = $1 AND name = $2`, tenantID, name), &out)
 	})
 	return out, err
 }
@@ -802,7 +802,7 @@ func (s *Store) GetDiscoverySourceByName(ctx context.Context, tenantID, name str
 func (s *Store) CountDiscoverySources(ctx context.Context, tenantID string) (int, error) {
 	var count int
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*)::integer FROM discovery_sources WHERE tenant_id = $1`, tenantID).Scan(&count)
+		return tx.QueryRow(ctx, `SELECT count(*)::integer FROM discovery_sources WHERE deleted_at IS NULL AND tenant_id = $1`, tenantID).Scan(&count)
 	})
 	return count, err
 }
@@ -814,7 +814,7 @@ func (s *Store) ListDiscoverySourcesPage(ctx context.Context, tenantID, afterID 
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
 			   FROM discovery_sources
-			  WHERE tenant_id = $1 AND id > $2
+			  WHERE tenant_id = $1 AND id > $2 AND deleted_at IS NULL
 			  ORDER BY discovery_sources.id LIMIT $3`, tenantID, afterID, limit)
 		if err != nil {
 			return err
@@ -1286,4 +1286,30 @@ func scanDiscoveryFinding(row rowScanner, f *DiscoveryFinding) error {
 	}
 	f.Metadata = json.RawMessage(meta)
 	return nil
+}
+
+// ApplyDiscoverySourceDeletedTx takes a source out of use. Its row stays, under a name that
+// frees the old one, so that kept findings still say where they came from.
+func (s *Store) ApplyDiscoverySourceDeletedTx(ctx context.Context, tx pgx.Tx, tenantID, id string, keepFindings bool, at time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE discovery_sources
+		    SET deleted_at = $3, updated_at = $3, name = name || ' [deleted ' || left(id::text, 8) || ']'
+		  WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`, tenantID, id, at.UTC()); err != nil {
+		return err
+	}
+	for _, statement := range []string{
+		`DELETE FROM discovery_schedules WHERE tenant_id = $1 AND source_id = $2`,
+		`DELETE FROM discovery_coverage WHERE tenant_id = $1 AND source_id = $2`,
+	} {
+		if _, err := tx.Exec(ctx, statement, tenantID, id); err != nil {
+			return err
+		}
+	}
+	if !keepFindings {
+		_, err := tx.Exec(ctx, `DELETE FROM discovery_findings WHERE tenant_id = $1 AND source_id = $2`, tenantID, id)
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE discovery_findings
+		    SET metadata = metadata || jsonb_build_object('source_deleted_at', $3::text)
+		  WHERE tenant_id = $1 AND source_id = $2`, tenantID, id, at.UTC().Format(time.RFC3339))
+	return err
 }

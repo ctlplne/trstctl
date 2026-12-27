@@ -1067,6 +1067,10 @@ func FormatMessage(a Alert) string {
 		b.WriteString("A decoy credential is not being watched")
 	case KindScopedSyncDeliveryFailed:
 		b.WriteString("A scoped secret sync could not deliver a key")
+	case KindSecretChangedOutside:
+		b.WriteString("A secret was changed outside trstctl")
+	case KindTargetRefuses:
+		b.WriteString("A target keeps refusing trstctl")
 	case KindEndpointContainmentFailed:
 		b.WriteString("Emergency endpoint containment failed")
 	case KindAgentResultNotRecorded:

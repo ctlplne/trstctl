@@ -535,8 +535,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// now makes 1046. Listing, putting back and handing over changed host files make 1049.
 	// Making and exchanging a code-signing key make 1051. Trying a rule on past requests,
 	// reading how the installation is governed and verifying a saved review result make 1054.
-	if len(out) != 1054 {
-		t.Fatalf("CLI commands = %d, want 1054", len(out))
+	// Deleting a discovery source, and listing and removing what was written into accounts,
+	// make 1058.
+	if len(out) != 1058 {
+		t.Fatalf("CLI commands = %d, want 1058", len(out))
 	}
 	return out
 }

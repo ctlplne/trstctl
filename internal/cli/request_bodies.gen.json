@@ -3921,6 +3921,46 @@
    }
   ]
  },
+ "POST /api/v1/cloud-footprint/removals": {
+  "schema": "CloudRemovalRequest",
+  "fields": [
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "plan_digest",
+    "type": "string",
+    "description": "The digest of the preview, required to remove"
+   },
+   {
+    "name": "target",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/cloud-footprint/removals/preview": {
+  "schema": "CloudRemovalRequest",
+  "fields": [
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "plan_digest",
+    "type": "string",
+    "description": "The digest of the preview, required to remove"
+   },
+   {
+    "name": "target",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/code-signing/keyless": {
   "schema": "CodeSigningKeylessRequest",
   "fields": [
@@ -10037,6 +10077,15 @@
     "required": true
    },
    {
+    "name": "outside_change",
+    "type": "string",
+    "enum": [
+     "overwrite",
+     "hold"
+    ],
+    "description": "What happens to a value somebody changed at the target: overwrite (default) writes the source again, hold keeps it until a person applies the plan"
+   },
+   {
     "name": "reconcile_interval",
     "type": "string",
     "description": "A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out ke…"
@@ -10209,6 +10258,11 @@
     "required": true
    },
    {
+    "name": "overwrite",
+    "type": "boolean",
+    "description": "Replace a value at the target that trstctl did not deliver"
+   },
+   {
     "name": "preview_fingerprint",
     "type": "string"
    },
@@ -10230,6 +10284,11 @@
     "name": "name",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "overwrite",
+    "type": "boolean",
+    "description": "Replace a value at the target that trstctl did not deliver"
    },
    {
     "name": "preview_fingerprint",
@@ -13044,6 +13103,15 @@
     "name": "name",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "outside_change",
+    "type": "string",
+    "enum": [
+     "overwrite",
+     "hold"
+    ],
+    "description": "What happens to a value somebody changed at the target: overwrite (default) writes the source again, hold keeps it until a person applies the plan"
    },
    {
     "name": "reconcile_interval",

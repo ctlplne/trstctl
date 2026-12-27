@@ -43,6 +43,9 @@ type SecretScopedSyncDefined struct {
 	// ReconcileIntervalSeconds is the definition's drift-check interval
 	// (A237-L7); absent keeps the deployment's default.
 	ReconcileIntervalSeconds int `json:"reconcile_interval_seconds,omitempty"`
+	// HoldOutsideChange keeps a value somebody changed at the target until a
+	// person applies the plan; absent writes it over.
+	HoldOutsideChange bool `json:"hold_outside_change,omitempty"`
 }
 
 // SecretScopedSyncReplaced is the payload of secret.scoped_sync.replaced
@@ -65,7 +68,8 @@ type SecretScopedSyncReplaced struct {
 	ReleaseKeys       bool   `json:"release_keys,omitempty"`
 	// ReconcileIntervalSeconds is the replaced definition's drift-check
 	// interval (A237-L7); absent keeps the deployment's default.
-	ReconcileIntervalSeconds int `json:"reconcile_interval_seconds,omitempty"`
+	ReconcileIntervalSeconds int  `json:"reconcile_interval_seconds,omitempty"`
+	HoldOutsideChange        bool `json:"hold_outside_change,omitempty"`
 }
 
 // SecretScopedSyncRemoved is the payload of secret.scoped_sync.removed.
@@ -133,7 +137,7 @@ type SecretScopedSyncDeleteFailed struct {
 func init() {
 	for _, typ := range []string{EventSecretScopedSyncDefined, EventSecretScopedSyncRemoved, EventSecretScopedSyncApplied,
 		EventSecretScopedSyncKeyDeleted, EventSecretScopedSyncDeleteFailed, EventSecretScopedSyncModeSet,
-		EventSecretScopedSyncReconciled, EventSecretScopedSyncReplaced} {
+		EventSecretScopedSyncReconciled, EventSecretScopedSyncReplaced, EventSecretCopyRemovalRequested} {
 		knownSchemaVersions[typ] = map[int]bool{1: true}
 	}
 }
@@ -153,7 +157,7 @@ func (p *Projector) applySecretScopedSyncTx(ctx context.Context, tx pgx.Tx, e ev
 			ID: pl.ID, Name: pl.Name, SourcePrefix: pl.SourcePrefix, Target: pl.Target,
 			DestinationPrefix: pl.DestinationPrefix, KeyTransform: pl.KeyTransform, DeleteScope: pl.DeleteScope,
 			AdoptExisting: pl.AdoptExisting, DefinedBy: pl.DefinedBy, UpdatedAt: e.Time, Mode: pl.Mode,
-			ReconcileIntervalSeconds: pl.ReconcileIntervalSeconds,
+			HoldOutsideChange: pl.HoldOutsideChange, ReconcileIntervalSeconds: pl.ReconcileIntervalSeconds,
 		}, e.Sequence)
 	case EventSecretScopedSyncReplaced:
 		var pl SecretScopedSyncReplaced
@@ -167,7 +171,7 @@ func (p *Projector) applySecretScopedSyncTx(ctx context.Context, tx pgx.Tx, e ev
 			ID: pl.ID, Name: pl.Name, SourcePrefix: pl.SourcePrefix, Target: pl.Target,
 			DestinationPrefix: pl.DestinationPrefix, KeyTransform: pl.KeyTransform, DeleteScope: pl.DeleteScope,
 			AdoptExisting: pl.AdoptExisting, DefinedBy: pl.ReplacedBy, UpdatedAt: e.Time, Mode: pl.Mode,
-			ReconcileIntervalSeconds: pl.ReconcileIntervalSeconds,
+			HoldOutsideChange: pl.HoldOutsideChange, ReconcileIntervalSeconds: pl.ReconcileIntervalSeconds,
 		}, pl.ReleaseKeys, e.Sequence)
 	case EventSecretScopedSyncModeSet:
 		var pl SecretScopedSyncModeSet
@@ -217,6 +221,19 @@ func (p *Projector) applySecretScopedSyncTx(ctx context.Context, tx pgx.Tx, e ev
 		}
 		// A237-L1: the apply consumes its exact single-use approval; a
 		// replay of this event finds it consumed by this same event.
+		return true, p.store.ConsumeOperationApprovalTx(ctx, tx, e.TenantID, *pl.Approval, e.ID, e.Time)
+	case EventSecretCopyRemovalRequested:
+		var pl SecretCopyRemovalRequested
+		if err := decode(e, &pl); err != nil {
+			return true, err
+		}
+		if pl.ID == "" || pl.TenantEpoch == "" || pl.Target == "" || pl.RemoteKey == "" || e.Time.IsZero() {
+			return incomplete()
+		}
+		if err := p.store.ApplySecretCopyRemovalTx(ctx, tx, e.TenantID, pl.TenantEpoch, pl.ID, pl.Target,
+			pl.RemoteKey, e.Time, e.Sequence); err != nil || pl.Approval == nil {
+			return true, err
+		}
 		return true, p.store.ConsumeOperationApprovalTx(ctx, tx, e.TenantID, *pl.Approval, e.ID, e.Time)
 	case EventSecretScopedSyncKeyDeleted:
 		var pl SecretScopedSyncKeyDeleted
@@ -286,6 +303,17 @@ func addSecretScopedSyncPrivacyPolicies(policies map[privacyEventPolicyKey]event
 		privacyRule("/approval/reason", events.PrivacyFieldFreeTextClear),
 		privacyRule("/approval/evidence_refs", events.PrivacyFieldFreeTextClear),
 		privacyRule("/approval/issuance", opaque))
+	policies[privacyEventPolicyKey{EventSecretCopyRemovalRequested, 1}] = privacyRules(
+		privacyRule("/tenant_epoch", opaque), privacyRule("/id", opaque), privacyRule("/target", opaque),
+		privacyRule("/remote_key", token), privacyRule("/secret_name", token), privacyRule("/requested_by", exact),
+		privacyRule("/approval/request_id", opaque), privacyRule("/approval/intent_digest", opaque),
+		privacyRule("/approval/requester", exact), privacyRule("/approval/resource_kind", opaque),
+		privacyRule("/approval/resource_id", opaque), privacyRule("/approval/action", opaque),
+		privacyRule("/approval/from_state", opaque), privacyRule("/approval/to_state", opaque),
+		privacyRule("/approval/target_version", opaque), privacyRule("/approval/required_approvals", opaque),
+		privacyRule("/approval/reason", events.PrivacyFieldFreeTextClear),
+		privacyRule("/approval/evidence_refs", events.PrivacyFieldFreeTextClear),
+		privacyRule("/approval/issuance", opaque))
 	policies[privacyEventPolicyKey{EventSecretScopedSyncKeyDeleted, 1}] = privacyRules(
 		privacyRule("/tenant_epoch", opaque), privacyRule("/delete_id", opaque))
 	policies[privacyEventPolicyKey{EventSecretScopedSyncDeleteFailed, 1}] = privacyRules(
@@ -298,6 +326,7 @@ func addSecretScopedSyncPrivacyShapes(shapes map[privacyEventPolicyKey]events.Pr
 	shapes[privacyEventPolicyKey{EventSecretScopedSyncReplaced, 1}] = privacyPayloadShape[SecretScopedSyncReplaced]()
 	shapes[privacyEventPolicyKey{EventSecretScopedSyncRemoved, 1}] = privacyPayloadShape[SecretScopedSyncRemoved]()
 	shapes[privacyEventPolicyKey{EventSecretScopedSyncApplied, 1}] = privacyPayloadShape[SecretScopedSyncApplied]()
+	shapes[privacyEventPolicyKey{EventSecretCopyRemovalRequested, 1}] = privacyPayloadShape[SecretCopyRemovalRequested]()
 	shapes[privacyEventPolicyKey{EventSecretScopedSyncKeyDeleted, 1}] = privacyPayloadShape[SecretScopedSyncKeyDeleted]()
 	shapes[privacyEventPolicyKey{EventSecretScopedSyncDeleteFailed, 1}] = privacyPayloadShape[SecretScopedSyncDeleteFailed]()
 	shapes[privacyEventPolicyKey{EventSecretScopedSyncModeSet, 1}] = privacyPayloadShape[SecretScopedSyncModeSet]()

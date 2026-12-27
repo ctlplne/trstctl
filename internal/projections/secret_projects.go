@@ -199,6 +199,7 @@ func addSecretProjectPrivacyPolicies(policies map[privacyEventPolicyKey]events.P
 	policies[privacyEventPolicyKey{EventSecretProjectEnvironmentRenamed, 1}] = privacyRules(
 		privacyRule("/project", opaque), privacyRule("/environment", opaque), privacyRule("/name", opaque), privacyRule("/renamed_by", exact))
 	addSecretScopedSyncPrivacyPolicies(policies)
+	addDiscoverySourceDeletedPrivacy(policies)
 }
 
 // addSecretProjectPrivacyShapes registers the workspace events' payload shapes.
@@ -210,4 +211,5 @@ func addSecretProjectPrivacyShapes(shapes map[privacyEventPolicyKey]events.Priva
 	shapes[privacyEventPolicyKey{EventSecretProjectRenamed, 1}] = privacyPayloadShape[SecretProjectRenamed]()
 	shapes[privacyEventPolicyKey{EventSecretProjectEnvironmentRenamed, 1}] = privacyPayloadShape[SecretProjectEnvironmentRenamed]()
 	addSecretScopedSyncPrivacyShapes(shapes)
+	shapes[privacyEventPolicyKey{EventDiscoverySourceDeleted, 1}] = privacyPayloadShape[DiscoverySourceDeleted]()
 }

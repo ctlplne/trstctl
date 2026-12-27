@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/dbdsn"
@@ -3024,7 +3025,8 @@ func (b *AWSIAMBackend) callService(ctx context.Context, params map[string]strin
 			// limit for the one that falls back.
 			return nil, fmt.Errorf("%w: %w", errAWSIAMLimitExceeded, &cloudhttp.StatusError{StatusCode: resp.StatusCode})
 		default:
-			return nil, &cloudhttp.StatusError{StatusCode: resp.StatusCode}
+			return nil, &cloudhttp.StatusError{StatusCode: resp.StatusCode, Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, raw,
+				[]byte(req.Header.Get("Authorization")), []byte(req.Header.Get("X-Amz-Security-Token")))}
 		}
 	}
 	return raw, nil

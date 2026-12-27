@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -137,4 +138,19 @@ func (o *Orchestrator) RecordCloudKeyAction(ctx context.Context, tenantID string
 		return err
 	}
 	return nil
+}
+
+// RecordCloudKeyWait records why a queued action has not happened yet. The action stays
+// queued; each attempt has its own record.
+func (o *Orchestrator) RecordCloudKeyWait(ctx context.Context, tenantID string, in CloudKeyActionIntent, attempt int, detail string) error {
+	payload, err := json.Marshal(projections.DiscoveryFindingProviderAction{
+		FindingID: in.FindingID, Action: in.Action, Status: OAuthActionQueued, Provider: in.Provider,
+		Detail: detail, RequestID: in.RequestID,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = o.emitPrepared(ctx, events.Event{ID: DiscoveryRelayEventID(tenantID, in.RequestID, fmt.Sprintf("cloud-key-action-wait-%d-%s", attempt, crypto.SHA256Hex(payload)[:16])),
+		Type: projections.EventDiscoveryFindingProviderAction, TenantID: tenantID, Data: payload})
+	return err
 }
