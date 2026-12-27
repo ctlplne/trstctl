@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +34,10 @@ const (
 	maxProviderWorkMinutes     = 8 * 60
 	maxProviderWorkReason      = 500
 	maxProviderWorkRoles       = 10
+	// maxProviderWorkSignIn bounds one sign-in to a work session. Entering again takes a
+	// sign-in of the provider that its identity provider confirmed in the last 15 minutes, so
+	// a person it refuses is out within an hour, with or without a connected directory.
+	maxProviderWorkSignIn = 45 * time.Minute
 )
 
 var (
@@ -66,9 +71,6 @@ func WithProviderWorkGate(gate ProviderWorkGate) Option {
 	return func(c *config) { c.providerWorkGate = gate }
 }
 
-// providerSubject is how a provider's person is named in a customer's history.
-func providerSubject(operator string) string { return operator + " (provider)" }
-
 // OpenProviderWork records a work session if the customer allows the role.
 func (a *API) OpenProviderWork(ctx context.Context, tenantID string, req ProviderWorkRequest) (store.ProviderWork, error) {
 	req.Operator, req.Role, req.Reason = strings.TrimSpace(req.Operator), strings.TrimSpace(req.Role), strings.TrimSpace(req.Reason)
@@ -94,7 +96,7 @@ func (a *API) OpenProviderWork(ctx context.Context, tenantID string, req Provide
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	change := projections.ProviderWorkChanged{ID: guuid.NewString(), OperatorID: req.OperatorID, Operator: req.Operator,
 		Role: req.Role, Reason: req.Reason, At: now, ExpiresAt: now.Add(time.Duration(req.Minutes) * time.Minute)}
-	ctx = events.ContextWithActor(ctx, events.Actor{Subject: providerSubject(req.Operator)})
+	ctx = events.ContextWithActor(ctx, events.Actor{Subject: authz.ProviderSubject(req.Operator)})
 	if err := a.orch.OpenProviderWork(ctx, tenantID, change); err != nil {
 		return store.ProviderWork{}, err
 	}
@@ -161,9 +163,13 @@ func (a *API) EnterProviderWork(w http.ResponseWriter, r *http.Request, tenantID
 	if !open || work.OperatorID != operatorID {
 		return ErrProviderWorkClosed
 	}
+	until := work.ExpiresAt
+	if next := time.Now().Add(maxProviderWorkSignIn); next.Before(until) {
+		until = next
+	}
 	token, err := a.auth.Sessions.IssueSignIn(r.Context(), auth.SignIn{
-		Subject: providerSubject(work.Operator), TenantID: tenantID, Roles: []string{work.Role},
-		Source: providerWorkSource, ProviderWorkID: work.ID, ExpiresAt: work.ExpiresAt,
+		Subject: authz.ProviderSubject(work.Operator), TenantID: tenantID, Roles: []string{work.Role},
+		Source: providerWorkSource, ProviderWorkID: work.ID, ExpiresAt: until,
 	})
 	if err != nil {
 		return err
@@ -200,12 +206,81 @@ func (a *API) endProviderWork(w http.ResponseWriter, r *http.Request) {
 				if err := a.store.ExpireProviderWorkBootstrapTokens(ctx, tenantID, id); err != nil {
 					return 0, nil, err
 				}
+				if err := a.endProviderAccess(ctx, tenantID, work, principalSubject(ctx), r.Header.Get("Idempotency-Key")); err != nil {
+					return 0, nil, err
+				}
 				work.EndedAt, work.EndedBy = &now, principalSubject(ctx)
 			}
 			return http.StatusOK, work, nil
 		}
 		return 0, nil, errStatus(http.StatusNotFound, "no work session of your provider has this ID")
 	})
+}
+
+// endProviderAccess ends what the operator of an ended work session still holds in the
+// tenant outside the browser session: privileged sessions, SSH certificates, waiting requests
+// and project memberships. The session's list says what was ended.
+func (a *API) endProviderAccess(ctx context.Context, tenantID string, work store.ProviderWork, actor, idempotencyKey string) error {
+	ender, ok := a.pam.(MemberAccessEnder)
+	if !ok {
+		return nil
+	}
+	ended, err := ender.EndMemberAccess(ctx, tenantID, authz.ProviderSubject(work.Operator), actor, "the work session ended", idempotencyKey)
+	if err != nil {
+		return err
+	}
+	if ended.PAMSessions+ended.SSHCertificates+ended.ApprovalRequests+ended.SecretProjects == 0 {
+		return nil
+	}
+	return a.orch.RecordProviderWorkAction(ctx, tenantID, projections.ProviderWorkChanged{ID: work.ID, At: time.Now().UTC().Truncate(time.Microsecond),
+		Action: fmt.Sprintf("Ended with the session: %d privileged sessions, %d SSH certificates, %d waiting requests, %d project memberships",
+			ended.PAMSessions, ended.SSHCertificates, ended.ApprovalRequests, ended.SecretProjects),
+		Path: "/api/v1/tenant/provider-work/" + work.ID + "/end"})
+}
+
+// providerWorkChangeList is one page of what a work session changed.
+type providerWorkChangeList struct {
+	Items      []store.ProviderWorkAction `json:"items"`
+	NextCursor string                     `json:"next_cursor,omitempty"`
+}
+
+// listProviderWorkChanges pages through every change of one work session, open or ended.
+func (a *API) listProviderWorkChanges(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	limit, err := pageLimit(r)
+	if err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	var after uint64
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		text, err := decodeStringCursor(cursor)
+		if err == nil {
+			after, err = strconv.ParseUint(text, 10, 63)
+		}
+		if err != nil {
+			a.writeError(w, errStatus(http.StatusBadRequest, "invalid cursor"))
+			return
+		}
+	}
+	changes, err := a.store.ListProviderWorkChanges(r.Context(), tenantID, r.PathValue("id"), after, limit+1)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	page := providerWorkChangeList{Items: []store.ProviderWorkAction{}}
+	for i, change := range changes {
+		if i == limit {
+			page.NextCursor = encodeStringCursor(strconv.FormatUint(changes[i-1].Sequence, 10))
+			break
+		}
+		page.Items = append(page.Items, change.ProviderWorkAction)
+	}
+	a.writeJSON(w, http.StatusOK, page)
 }
 
 // providerWorkRefusedPermissions are the rights a work session never uses to change anything:
@@ -215,6 +290,9 @@ var providerWorkRefusedPermissions = []authz.Permission{
 	// A change set writes members and roles, and so do a secrets project's members.
 	authz.ChangesWrite, authz.SecretsMembersManage,
 }
+
+const providerWorkRefusal = "a provider's work session cannot approve requests, change who gets in, " +
+	"make credentials or change what the provider may do; ask one of the customer's administrators"
 
 // providerWorkRoute applies the two rules of a work session to a mutation: what stays with the
 // customer is refused, and everything else that the session changes is recorded.
@@ -232,23 +310,28 @@ func (a *API) providerWorkRoute(rt route, next http.HandlerFunc) http.HandlerFun
 			return
 		}
 		if refused {
-			a.writeError(w, errStatus(http.StatusForbidden, "a provider's work session cannot approve requests, change who gets in, "+
-				"make credentials or change what the provider may do; ask one of the customer's administrators"))
+			a.writeError(w, errStatus(http.StatusForbidden, providerWorkRefusal))
 			return
 		}
-		r = r.WithContext(store.WithProviderWorkBound(r.Context(),
-			store.ProviderWorkBound{ID: principal.ProviderWorkID, Until: principal.ProviderWorkEnds}))
-		answered := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		next(answered, r)
-		if preview || answered.status >= http.StatusMultipleChoices || a.orch == nil {
-			return
-		}
-		change := projections.ProviderWorkChanged{ID: principal.ProviderWorkID, At: time.Now().UTC().Truncate(time.Microsecond),
-			Action: rt.summary, Path: r.URL.Path}
-		if err := a.orch.RecordProviderWorkAction(context.WithoutCancel(r.Context()), principal.TenantID, change); err != nil {
-			slog.Error("api: a change made in a provider's work session was not listed with the session",
-				slog.String("work", principal.ProviderWorkID), slog.String("operation", rt.opID), slog.Any("error", err))
-		}
+		a.listProviderWorkChange(w, r, principal, rt.summary, preview, next)
+	}
+}
+
+// listProviderWorkChange runs a change made in a work session and, when it succeeded, lists it
+// with the session.
+func (a *API) listProviderWorkChange(w http.ResponseWriter, r *http.Request, principal authz.Principal, action string, preview bool, next http.HandlerFunc) {
+	r = r.WithContext(store.WithProviderWorkBound(r.Context(),
+		store.ProviderWorkBound{ID: principal.ProviderWorkID, Until: principal.ProviderWorkEnds}))
+	answered := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	next(answered, r)
+	if preview || answered.status >= http.StatusMultipleChoices || a.orch == nil {
+		return
+	}
+	change := projections.ProviderWorkChanged{ID: principal.ProviderWorkID, At: time.Now().UTC().Truncate(time.Microsecond),
+		Action: action, Path: r.URL.Path}
+	if err := a.orch.RecordProviderWorkAction(context.WithoutCancel(r.Context()), principal.TenantID, change); err != nil {
+		slog.Error("api: a change made in a provider's work session was not listed with the session",
+			slog.String("work", principal.ProviderWorkID), slog.String("path", r.URL.Path), slog.Any("error", err))
 	}
 }
 

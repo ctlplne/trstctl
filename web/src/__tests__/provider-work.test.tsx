@@ -12,7 +12,8 @@ import type { ProviderPermissions } from "@/lib/api-types.gen";
 const auth = vi.hoisted(() => ({ user: null as unknown }));
 vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: auth.user, preview: false }) }));
 const sent = vi.hoisted(() => vi.fn(async () => ({})));
-vi.mock("@/lib/apiTransport", async (original) => ({ ...(await original<object>()), mutate: sent }));
+const read = vi.hoisted(() => vi.fn(async () => ({ items: [{ at: "2026-10-01T10:00:00Z", action: "The fifty-first change", path: "/y" }] })));
+vi.mock("@/lib/apiTransport", async (original) => ({ ...(await original<object>()), mutate: sent, req: read }));
 
 const actor = { subject: "alice", tenant_id: "t1" } as Me;
 const soon = new Date(Date.now() + 3_600_000).toISOString();
@@ -66,6 +67,17 @@ describe("provider work screens", () => {
     expect(screen.getByText(/Mint an agent enrollment token/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "End now" }));
     await waitFor(() => expect(sent).toHaveBeenCalledWith("POST", "/api/v1/tenant/provider-work/w1/end", undefined, undefined, actor));
+  });
+
+  it("keeps an ended session with every one of its changes", async () => {
+    const made = Array.from({ length: 50 }, (_, index) => ({ at: soon, action: `change ${index}`, path: "/x" }));
+    const ended = { ...settings, work: [{ ...settings.work![0], ended_at: soon, made }] } as ProviderPermissions;
+    show(<ProviderWorkSettings actor={actor} settings={ended} admin onChanged={() => {}} />);
+    expect(screen.getByText("Ended sessions")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "End now" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show all changes" }));
+    await waitFor(() => expect(screen.getByText(/The fifty-first change/)).toBeInTheDocument());
+    expect(read).toHaveBeenCalledWith("/api/v1/tenant/provider-work/w1/changes?limit=100");
   });
 
   it("shows whose workspace a work session is in, and nothing otherwise", () => {

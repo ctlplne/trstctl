@@ -225,6 +225,8 @@ var privacyFreeTextColumns = []string{
 	"switching_import_rows.reason",
 	"switching_waves.rollback_reason",
 	"tenant_control_plane_keygen.reason",
+	"tenant_provider_work_changes.action",
+	"tenant_provider_work_changes.path",
 	"workload_attester_trust_sources.revoked_reason",
 	"workload_identities.reason",
 }

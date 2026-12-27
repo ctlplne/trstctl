@@ -468,7 +468,8 @@ import (
 // request, which certificates a person imported, and which trust source each agent ID is bound to.
 // Version 177 keeps who was taken out of the writers of a secrets project, and by whom. An
 // earlier snapshot would let the remover approve alone again. It also keeps what an organization
-// decided about the access keys that its people make for themselves.
+// decided about the access keys that its people make for themselves. It also keeps every
+// change of a provider's work session.
 const SnapshotFormatVersion = 177
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
@@ -653,6 +654,8 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	// Format 149: the tenant's provider permissions; same pairing with
 	// ReadModelTables.
 	"tenant_provider_permissions",
+	// Format 177: every change of a provider's work session; same pairing with ReadModelTables.
+	"tenant_provider_work_changes",
 	// Format 150: the install state and setup secret hashes; same pairing with
 	// ReadModelTables.
 	"install_state", "setup_secrets",
@@ -1100,7 +1103,8 @@ SELECT jsonb_build_object(
   'administrator_invitations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM administrator_invitations t),
   'local_passkey_revocations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_passkey_revocations t),
   'sso_people', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM sso_people t),
-  'tenant_setup_preferences', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_setup_preferences t)
+  'tenant_setup_preferences', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_setup_preferences t),
+  'tenant_provider_work_changes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_provider_work_changes t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

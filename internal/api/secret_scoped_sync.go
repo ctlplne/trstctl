@@ -1425,7 +1425,7 @@ func requireScopedSyncGateAuthority(ctx context.Context, tenantID, what string) 
 	if !principal.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID}) {
 		return errStatus(http.StatusForbidden, what+" needs access:write")
 	}
-	return nil
+	return authz.MayWrite(ctx, tenantID, "which approvals a sync asks for")
 }
 
 // authorizeScopedSyncApply asks for, or finds, the exact approval of an

@@ -2547,6 +2547,10 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 				a.writeProblem(w, limitedDenial(principal))
 				return
 			}
+			if principal.ProviderWork && slices.Contains(providerWorkRefusedPermissions, perm) {
+				a.writeError(w, errStatus(http.StatusForbidden, providerWorkRefusal))
+				return
+			}
 			a.writeProblem(w, deniedRoutePermission(perm))
 			return
 		}

@@ -1238,6 +1238,10 @@ func (s *Service) authorizeClass(ctx context.Context, actor Operator, customerID
 }
 
 func (s *Service) authorizeDelegation(ctx context.Context, actor Operator, customerID string, op Operation) error {
+	// A grant says which customer; it never stands in for the strength of the sign-in.
+	if err := s.requireOperator(actor); err != nil {
+		return err
+	}
 	if s.delegations == nil {
 		return fmt.Errorf("%w: no delegation source is configured, so no operator may act on any "+
 			"customer. Reading an absent delegation source as \"everything is permitted\" is how one "+

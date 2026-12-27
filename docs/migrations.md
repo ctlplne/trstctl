@@ -734,6 +734,9 @@ Migrations 0708 and 0709 let a host job carry the role `host_led`, for the steps
 person leads, and index such jobs. An older control plane gives that role to no agent, so it
 cannot take a step of a run whose record it does not read.
 
+Migration 0710 adds `tenant_provider_work_changes`: every change that was made in a work session
+of the provider, one row each, for the customer to read. It fills from the event history.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

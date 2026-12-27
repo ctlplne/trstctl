@@ -16885,6 +16885,15 @@ ProviderPermissionsInput = TypedDict(
     total=False,
 )
 
+ProviderWorkChangeList = TypedDict(
+    'ProviderWorkChangeList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
 ProviderWorkSession = TypedDict(
     'ProviderWorkSession',
     {

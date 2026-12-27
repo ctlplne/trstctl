@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -228,6 +229,11 @@ func foldVaultCompatEvent(state *vaultCompatSnapshot, tenantID string, ev events
 func (s *vaultCompatState) append(ctx context.Context, tenantID, eventType string, payload any) (events.Event, error) {
 	if s == nil || s.log == nil {
 		return events.Event{}, errors.New("vault compatibility event log is not configured")
+	}
+	if eventType == vaultPolicyPutEventType || eventType == vaultPolicyDeletedEventType {
+		if err := authz.MayWrite(ctx, tenantID, "the policy"); err != nil {
+			return events.Event{}, err
+		}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

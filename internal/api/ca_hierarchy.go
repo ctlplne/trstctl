@@ -410,7 +410,9 @@ type CAKeyCeremony struct {
 	Notice string `json:"notice,omitempty"`
 }
 
-// CACeremonyReview is what the person who opened a key ceremony asked for.
+// CACeremonyReview is what a key ceremony's approval covers, read from the settings and the
+// certificates that it binds. Only Reason is in the words of the person who opened it. An empty
+// list is no limit, and so is a MaxPathLen of -1.
 type CACeremonyReview struct {
 	Operation           string   `json:"operation"`
 	CommonName          string   `json:"common_name,omitempty"`
@@ -421,7 +423,18 @@ type CACeremonyReview struct {
 	PermittedDNSDomains []string `json:"permitted_dns_domains"`
 	MaxPathLen          *int     `json:"max_path_len,omitempty"`
 	ExtendedKeyUsages   []string `json:"extended_key_usages"`
-	Reason              string   `json:"reason,omitempty"`
+	OtherPermittedNames []string `json:"other_permitted_names"`
+	ExcludedNames       []string `json:"excluded_names"`
+	CertificateSHA256   string   `json:"certificate_sha256,omitempty"`
+	PublicKeySHA256     string   `json:"public_key_sha256,omitempty"`
+	NotAfter            string   `json:"not_after,omitempty"`
+	// OutsideKey says that the certificate to be signed holds a key none of the
+	// organization's authorities signs with.
+	OutsideKey      bool   `json:"outside_key,omitempty"`
+	Principal       string `json:"principal,omitempty"`
+	TrustDomain     string `json:"trust_domain,omitempty"`
+	ValidForSeconds int64  `json:"valid_for_seconds,omitempty"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 type caCeremonyCancelJSON struct {

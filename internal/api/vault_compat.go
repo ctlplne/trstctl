@@ -388,13 +388,20 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 			h(w, request.WithContext(bounded))
 			return
 		}
+		serve := h
+		if principal.ProviderWork && vaultMutatingRequest(r, requestPath) {
+			// The same list as the other routes keep: the customer reads every change.
+			serve = func(w http.ResponseWriter, r *http.Request) {
+				a.listProviderWorkChange(w, r, principal, "Vault-compatible "+r.Method, false, h)
+			}
+		}
 		if a.secrets == nil || a.secrets.be.TenantCrypto == nil {
-			h(w, request)
+			serve(w, request)
 			return
 		}
 		err = a.secrets.withTenantCipher(ctx, principal.TenantID, func(cipher tenantseal.Cipher) error {
 			requestCtx := context.WithValue(ctx, tenantCipherCtxKey, cipher)
-			h(w, request.WithContext(requestCtx))
+			serve(w, request.WithContext(requestCtx))
 			return nil
 		})
 		if err == nil {

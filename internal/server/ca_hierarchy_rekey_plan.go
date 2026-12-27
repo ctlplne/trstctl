@@ -18,6 +18,11 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+func emptyCASpec(spec api.CASpec) bool {
+	return spec.CommonName == "" && len(spec.PermittedDNSDomains) == 0 && spec.MaxPathLen == 0 &&
+		len(spec.ExtendedKeyUsages) == 0 && spec.TTLSeconds == 0 && spec.SignatureAlgorithm == ""
+}
+
 func rekeyAuthoritySpec(ca store.CAAuthority, ttlSeconds int64) api.CASpec {
 	return api.CASpec{
 		CommonName: ca.CommonName, PermittedDNSDomains: append([]string(nil), ca.PermittedDNSNames...),
@@ -30,6 +35,13 @@ func rekeyAuthoritySpec(ca store.CAAuthority, ttlSeconds int64) api.CASpec {
 // profile, the requested lifetime, and the operator's reason. Preview and
 // start share this validation so the displayed plan is the executed plan.
 func (h *caHierarchyService) ceremonyPurposeAndSpec(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (string, api.CASpec, error) {
+	// Settings that the approval does not bind must not travel beside it.
+	switch req.Operation {
+	case "revoke_ca", "cross_sign_ca", "import_offline_cross_sign", "release_managed_ca_leaf":
+		if !emptyCASpec(req.Spec) {
+			return "", api.CASpec{}, fmt.Errorf("%w: %s takes no spec: what it signs or ends is named by the authority and the certificate", api.ErrCAHierarchyInvalid, req.Operation)
+		}
+	}
 	if req.Operation == "revoke_ca" {
 		if strings.TrimSpace(req.AuthorityID) == "" {
 			return "", api.CASpec{}, fmt.Errorf("%w: authority_id is required for revoke_ca", api.ErrCAHierarchyInvalid)

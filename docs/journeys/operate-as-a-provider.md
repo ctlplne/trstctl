@@ -853,11 +853,31 @@ A provider's staff can work inside a customer under their own names, for a limit
 2. A provider administrator grants the operator the `work` operation on that customer.
 3. The operator opens **Work in a customer** in the Provider console, chooses the role, gives a
    reason and a time of at most eight hours, and lands in the customer's console. A bar says
-   whose workspace it is and until when.
+   whose workspace it is and until when. Opening and entering take a sign-in with a second
+   factor.
 
-Events in the customer's history name the person, followed by `(provider)`. A work session
-cannot approve requests, change who is a member or what a role allows, make credentials, or
-change what the provider may do. The customer ends it at once on the same page.
+Events in the customer's history name the person, followed by `(provider)`. Where two people
+are asked for, that name and the person's own account in the customer are one person.
+
+A work session cannot approve requests, change who is a member or what a role allows, erase a
+person, make credentials, or change what the provider may do. It also sets up no new way in: no
+trust source, machine sign-in method, KMIP client, EAB or enrollment credential, edge
+delegation or Slack app, and no change to how privileged access is approved and recorded. A
+token made on the provider's host is refused the same things once the customer's own people
+hold the workspace. Ask one of the customer's administrators to do them.
+
+The customer ends a session at once on the same page. That also ends the operator's own
+privileged sessions, SSH certificates and project memberships in the workspace. The page keeps
+ended sessions with everything that was changed in them; so does
+`trstctl-cli tenant provider-work changes <session ID>`.
+
+**When the identity provider says no.** One sign-in to a work session lasts 45 minutes. To go
+on, the operator enters again from the Provider console, whose own sign-in the identity
+provider confirmed within the last 15 minutes, so a person it refuses is out within an hour,
+with or without SCIM. To end sessions at once, register
+`https://<your host>/provider/v1/auth/oidc/back-channel-logout` as the OpenID Connect
+back-channel logout URL of the Provider's client. It works with the browser sign-in
+(`provider.oidc.login`) and needs a logout token that names the subject (`sub`).
 
 ### Before you switch on the directory (SCIM)
 

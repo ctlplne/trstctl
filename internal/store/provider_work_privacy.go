@@ -9,10 +9,12 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // ProviderActorSuffix follows a provider's person in a name that says whose they are.
-const ProviderActorSuffix = " (provider)"
+const ProviderActorSuffix = authz.ProviderMark
 
 // eraseProviderWorkPeople takes a person out of the work sessions that the tenant's row of
 // provider permissions keeps: who worked, under which identifier, who ended it, and what the
@@ -44,8 +46,14 @@ func eraseProviderWorkPeople(ctx context.Context, tx pgx.Tx, tenantID, subjectRe
 	}
 	for i := range work {
 		work[i].Operator, work[i].OperatorID, work[i].EndedBy = redact(work[i].Operator), redact(work[i].OperatorID), redact(work[i].EndedBy)
-		if next := redactSubjectTokens(tenantID, subjectRef, placeholder, work[i].Reason); next != work[i].Reason {
-			work[i].Reason, changed = next, true
+		texts := []*string{&work[i].Reason}
+		for k := range work[i].Made {
+			texts = append(texts, &work[i].Made[k].Action, &work[i].Made[k].Path)
+		}
+		for _, text := range texts {
+			if next := redactSubjectTokens(tenantID, subjectRef, placeholder, *text); next != *text {
+				*text, changed = next, true
+			}
 		}
 	}
 	if !changed {

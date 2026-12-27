@@ -60,6 +60,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.serveIdentityRoute(w, r) {
 		return
 	}
+	// Every other route is an act of the Provider plane. It is asked here once, before a
+	// stored receipt can answer, so that no route can leave the second factor out. Ending
+	// one's own session is the exception.
+	if op, ok := h.operatorFromRequest(r); ok && r.URL.Path != "/provider/v1/auth/logout" {
+		if err := h.svc.requireOperator(op); err != nil {
+			writeProviderError(w, err)
+			return
+		}
+	}
 	if h.isMutation(r) {
 		// Entering a work session sets cookies, which a stored receipt cannot replay.
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/enter") && strings.Contains(r.URL.Path, "/work-sessions/") &&
@@ -126,6 +135,13 @@ func (h *handler) serveIdentityRoute(w http.ResponseWriter, r *http.Request) boo
 			h.oidcLogin.ServeLogin(w, r)
 		default:
 			h.oidcLogin.ServeCallback(w, r)
+		}
+		return true
+	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/auth/oidc/back-channel-logout":
+		if h.oidcLogin == nil {
+			http.NotFound(w, r)
+		} else {
+			h.backChannelLogout(w, r)
 		}
 		return true
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/auth/saml/login":

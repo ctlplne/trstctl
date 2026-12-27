@@ -17,6 +17,7 @@ import (
 var hostTokenRouteRefusals = map[string]string{ // #nosec G101 -- names of operations and plain words, no credential (CWE-798)
 	"upsertMember":                      "who is a member",
 	"offboardMember":                    "who is a member",
+	"erasePrivacySubject":               "who is a member and what the history says of them",
 	"defineTenantCustomRole":            "what a role allows",
 	"deleteTenantCustomRole":            "what a role allows",
 	"createAccessBundle":                "what an access bundle grants",
@@ -60,6 +61,31 @@ var hostTokenRouteRefusals = map[string]string{ // #nosec G101 -- names of opera
 	"applySecretMigrationPermissions": "who reads a secret project",
 	"startSSHTrustFleet":              "which authorities your hosts trust",
 	"recordSSHTrustRollout":           "which authorities your hosts trust",
+
+	// What lets somebody sign in, or obtain certificates, after the one who set it up has left.
+	"createWorkloadAttesterTrustSource": "who may sign in as a workload",
+	"updateWorkloadAttesterTrustSource": "who may sign in as a workload",
+	"rotateWorkloadAttesterTrustSource": "who may sign in as a workload",
+	"releaseWorkloadIdentity":           "which workload an identity belongs to",
+	"enableMachineAuthMethod":           "how machines sign in",
+	"registerKMIPClient":                "which KMIP clients get in",
+	"issueKMIPClientEnrollment":         "which KMIP clients get in",
+	"rotateACMEEABCredential":           "who may order certificates",
+	"enableACMEEABCredential":           "who may order certificates",
+	"updateACMEEABPolicy":               "who may order certificates",
+	"createMDMSCEPPolicy":               "which devices may enroll",
+	"updateMDMSCEPPolicy":               "which devices may enroll",
+	"rotateMDMSCEPChallenge":            "which devices may enroll",
+	"mintEdgeDelegation":                "which edge issuers can sign",
+	"startSlackInstall":                 "who can approve from chat",
+
+	// What a privileged access asks before it opens, and whether it is recorded.
+	"createPAMTemplate":  "how privileged access is approved and recorded",
+	"updatePAMTemplate":  "how privileged access is approved and recorded",
+	"deletePAMTemplate":  "how privileged access is approved and recorded",
+	"savePAMFolder":      "how privileged access is approved and recorded",
+	"deletePAMFolder":    "how privileged access is approved and recorded",
+	"setPAMTargetFolder": "how privileged access is approved and recorded",
 }
 
 // refuseHostTokenRoute applies hostTokenRouteRefusals to one route. approval

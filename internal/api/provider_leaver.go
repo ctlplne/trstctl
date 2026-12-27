@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -19,6 +20,9 @@ type ProviderLeaver struct {
 	OperatorID string
 	Names      []ProviderName
 	By         string
+	// SignedOutOnly ends the work sessions and leaves the host tokens: the identity provider
+	// signed the person out, and they have not left.
+	SignedOutOnly bool
 }
 
 // ProviderName is one name a person goes by, and what kind of name it is.
@@ -67,7 +71,7 @@ func (a *API) EndProviderOperator(ctx context.Context, tenantID string, leaver P
 	if a.store == nil || a.orch == nil || leaver.OperatorID == "" {
 		return out, errors.New("api: ending a provider operator's access is not configured")
 	}
-	ctx = events.ContextWithActor(ctx, events.Actor{Subject: providerSubject(leaver.By)})
+	ctx = events.ContextWithActor(ctx, events.Actor{Subject: authz.ProviderSubject(leaver.By)})
 	own, _, err := a.store.ProviderPermissionsFor(ctx, tenantID)
 	if err != nil {
 		return out, err
@@ -78,13 +82,19 @@ func (a *API) EndProviderOperator(ctx context.Context, tenantID string, leaver P
 			continue
 		}
 		if err := a.orch.EndProviderWork(ctx, tenantID, projections.ProviderWorkChanged{ID: work.ID, OperatorID: work.OperatorID,
-			Operator: work.Operator, At: now, ExpiresAt: work.ExpiresAt, EndedBy: providerSubject(leaver.By)}); err != nil {
+			Operator: work.Operator, At: now, ExpiresAt: work.ExpiresAt, EndedBy: authz.ProviderSubject(leaver.By)}); err != nil {
 			return out, err
 		}
 		if err := a.store.ExpireProviderWorkBootstrapTokens(ctx, tenantID, work.ID); err != nil {
 			return out, err
 		}
+		if err := a.endProviderAccess(ctx, tenantID, work, authz.ProviderSubject(leaver.By), "provider-leaver:"+work.ID); err != nil {
+			return out, err
+		}
 		out.WorkEnded++
+	}
+	if leaver.SignedOutOnly {
+		return out, nil
 	}
 	after := store.ZeroUUID
 	for {

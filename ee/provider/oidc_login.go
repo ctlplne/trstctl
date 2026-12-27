@@ -63,6 +63,7 @@ type OIDCLogin struct {
 	cfg      OIDCLoginConfig
 	verifier *OIDCAuthenticator
 	sessions *auth.SessionIssuer
+	replay   *auth.LogoutReplayCache
 }
 
 // NewOIDCLogin is nil unless the code flow is fully configured.
@@ -84,7 +85,8 @@ func NewOIDCLogin(cfg OIDCLoginConfig) *OIDCLogin {
 	if strings.TrimSpace(cfg.LoginRedirect) == "" {
 		cfg.LoginRedirect = "/provider"
 	}
-	return &OIDCLogin{cfg: cfg, verifier: verifier, sessions: auth.NewSessionIssuer(cfg.SessionSecret, cfg.SessionTTL)}
+	return &OIDCLogin{cfg: cfg, verifier: verifier, sessions: auth.NewSessionIssuer(cfg.SessionSecret, cfg.SessionTTL),
+		replay: auth.NewLogoutReplayCache()}
 }
 
 // ServeLogin redirects to the IdP's authorization endpoint.
@@ -151,7 +153,8 @@ func (l *OIDCLogin) ServeCallback(w http.ResponseWriter, r *http.Request) {
 	if len(refresh) > maxCheckedRefreshToken {
 		refresh = refresh[:0]
 	}
-	signIn := auth.SignIn{Subject: operator.ID, TenantID: providerAuthorityTenant, Email: operator.Email, Roles: roles}
+	signIn := auth.SignIn{Subject: operator.ID, TenantID: providerAuthorityTenant, Email: operator.Email, Roles: roles,
+		OIDC: l.sessionBinding(idToken)}
 	if len(refresh) > 0 {
 		signIn.Roles = append(roles, idpCheckedSession)
 	} else {

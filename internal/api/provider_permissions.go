@@ -27,6 +27,10 @@ func (a *API) providerPermissionsRoutes() []route {
 		{method: "GET", path: "/api/v1/tenant/provider-permissions", opID: "getProviderPermissions", summary: "Read what a managed-service provider may do to this tenant", handler: a.getProviderPermissions, resSchema: "ProviderPermissions", successCode: "200", perm: authz.AccessRead},
 		{method: "PUT", path: "/api/v1/tenant/provider-permissions", opID: "putProviderPermissions", summary: "Allow or refuse classes of managed-service provider action on this tenant (administrator only)", handler: a.putProviderPermissions, reqSchema: "ProviderPermissionsInput", resSchema: "ProviderPermissions", successCode: "200", mutation: true, perm: authz.ProviderPermissionsWrite},
 		{method: "POST", path: "/api/v1/tenant/provider-work/{id}/end", opID: "endProviderWork", summary: "End a provider's work session in this tenant at once", handler: a.endProviderWork, pathParams: []param{pathUUID("id")}, resSchema: "ProviderWorkSession", successCode: "200", mutation: true, perm: authz.ProviderPermissionsWrite},
+		{method: "GET", path: "/api/v1/tenant/provider-work/{id}/changes", opID: "listProviderWorkChanges", summary: "List everything that was changed in one work session of the provider, also after it ended", handler: a.listProviderWorkChanges, pathParams: []param{pathUUID("id")}, query: []param{
+			{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
+			{name: "cursor", typ: "string", desc: "opaque cursor from a prior page"},
+		}, resSchema: "ProviderWorkChangeList", successCode: "200", perm: authz.AccessRead},
 	}
 }
 

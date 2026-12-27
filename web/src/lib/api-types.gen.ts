@@ -2885,7 +2885,7 @@ export interface CAKeyCeremony {
   purpose: string;
   quorum_met: boolean;
   release_review?: CAReleaseCeremonyReview;
-  review?: { authority?: string; common_name?: string; extended_key_usages: string[]; key_algorithm?: string; max_path_len?: number; operation: string; parent?: string; permitted_dns_domains: string[]; reason?: string; ttl_seconds?: number };
+  review?: { authority?: string; certificate_sha256?: string; common_name?: string; excluded_names: string[]; extended_key_usages: string[]; key_algorithm?: string; max_path_len?: number; not_after?: string; operation: string; other_permitted_names: string[]; outside_key?: boolean; parent?: string; permitted_dns_domains: string[]; principal?: string; public_key_sha256?: string; reason?: string; trust_domain?: string; ttl_seconds?: number; valid_for_seconds?: number };
   status: string;
   tenant_id: string;
   threshold: number;
@@ -12165,6 +12165,11 @@ export interface ProviderPermissionsInput {
   max_host_token_hours?: number;
   operations?: Record<string, unknown>;
   work_roles?: string[];
+}
+
+export interface ProviderWorkChangeList {
+  items: { action: string; at: string; path: string }[];
+  next_cursor?: string;
 }
 
 export interface ProviderWorkSession {

@@ -282,6 +282,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **Terraform:** `trstctl_pki_certificate` takes `csr_pem` for a key that you make yourself. Set
   `server_side_key = true` to keep the old behavior. A revoked or ended certificate is now a
   difference, and `owner_id` and `role` are new.
+- **Key ceremonies: a cross-signing or revocation ceremony takes no settings of its own**, and
+  settings that are too long to show in full are refused. What a custodian reads beside the
+  request is now computed from what the approval covers; only the reason is in the requester's
+  words.
+- **Provider edition: a token of the provider's host in a customer that its own people hold can no
+  longer erase a person or set up a way to sign in**, such as a trust source, a KMIP client or an
+  enrollment credential. The customer's administrators do that.
 
 ### Certificates and renewals
 
@@ -1559,6 +1566,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   nothing without one.
 - Asking twice for the same change of a certificate rule leaves one request for the reviewers, not
   two.
+- What a custodian reads about a key ceremony comes from what the approval covers: the certificate
+  to be signed or imported with its fingerprint, names, limits and end. Where there is no limit it
+  says so.
+- A work session of a provider's operator asks for the second factor, lasts 45 minutes for one
+  sign-in, can make no other way in, and ends the operator's privileged sessions, SSH certificates
+  and project memberships with it. The customer reads every change of a session page by page, also
+  after it ended (`trstctl-cli tenant provider-work changes`). The provider's identity provider
+  can end it by back-channel sign-out.
+- A provider's operator in a work session and the same person's own account count as one person
+  where two people are asked for.
 
 ### Secrets and connectors
 

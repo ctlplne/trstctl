@@ -59,6 +59,22 @@ func (s *Store) DelegatedTokenMinterMatchesTx(ctx context.Context, tx pgx.Tx, te
 			return true, nil
 		}
 	}
+	// What a provider's person asked for in a work session is that person's own, under
+	// their account here, its mail address and the tokens made with it.
+	if person, ok := authz.ProviderPerson(requester); ok {
+		requester = person
+		for _, reviewer := range reviewers {
+			var email string
+			err := tx.QueryRow(ctx, `SELECT email FROM tenant_members WHERE tenant_id=$1 AND subject_ref=$2`,
+				tenantID, privacy.SubjectRef(tenantID, reviewer)).Scan(&email)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return false, fmt.Errorf("store: read the approver's mail address: %w", err)
+			}
+			if strings.EqualFold(email, person) {
+				return true, nil
+			}
+		}
+	}
 	requesterRef := privacy.SubjectRef(tenantID, requester)
 	ownerRef := requesterRef
 	if owner, ok := authz.BundleRunPrincipal(requester); ok {

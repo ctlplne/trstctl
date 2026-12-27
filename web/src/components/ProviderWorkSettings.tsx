@@ -6,8 +6,8 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { formatDateTime } from "@/i18n/format";
 import type { Me } from "@/lib/api";
-import type { ProviderPermissions } from "@/lib/api-types.gen";
-import { mutate } from "@/lib/apiTransport";
+import type { ProviderPermissions, ProviderWorkChangeList, ProviderWorkSession } from "@/lib/api-types.gen";
+import { mutate, req } from "@/lib/apiTransport";
 import { apiProblemMessage } from "@/lib/apiProblem";
 
 const capabilities = [
@@ -29,6 +29,46 @@ const capabilities = [
 function capabilityKey(name: string): MessageKey {
   const known = capabilities.find((item) => item === name);
   return known ? `providerWork.can.${known}` : "providerWork.can.other";
+}
+
+const endedShown = 10;
+
+/** What one work session changed: the first changes it carries, and every one of them page by
+ * page when it made more than it carries. */
+function SessionChanges({ work }: { work: ProviderWorkSession }) {
+  const { t } = useTranslation();
+  const [all, setAll] = useState<ProviderWorkChangeList | null>(null);
+  const [failed, setFailed] = useState(false);
+  const shown = all?.items ?? work.made ?? [];
+  // A session carries its first 50 changes; the list of its changes has the rest.
+  const more = all ? Boolean(all.next_cursor) : shown.length >= 50;
+  async function load() {
+    setFailed(false);
+    try {
+      const cursor = all?.next_cursor ? `&cursor=${encodeURIComponent(all.next_cursor)}` : "";
+      const page = await req<ProviderWorkChangeList>(`/api/v1/tenant/provider-work/${encodeURIComponent(work.id)}/changes?limit=100${cursor}`);
+      setAll({ items: [...(all?.items ?? []), ...page.items], next_cursor: page.next_cursor });
+    } catch {
+      setFailed(true);
+    }
+  }
+  if (shown.length === 0) return <span className="block text-caption text-muted-foreground">{t("providerWork.madeNothing")}</span>;
+  return (
+    <span className="block text-caption">
+      {t("providerWork.made")}
+      {shown.map((made, index) => (
+        <span key={index} className="block text-muted-foreground">
+          {formatDateTime(made.at)} · {made.action}
+        </span>
+      ))}
+      {more ? (
+        <Button type="button" size="sm" variant="outline" onClick={() => void load()}>
+          {t("providerWork.moreChanges")}
+        </Button>
+      ) : null}
+      {failed ? <span role="alert">{t("providerWork.failed")}</span> : null}
+    </span>
+  );
 }
 
 /** Which roles the provider's staff may work with, how long its host may make tokens for, and who
@@ -65,7 +105,18 @@ export function ProviderWorkSettings({
   const save = () =>
     run(() => mutate("PUT", "/api/v1/tenant/provider-permissions", { work_roles: roles, max_host_token_hours: Number(hours) || 0 }, undefined, actor));
   const choose = (name: string, allowed: boolean) => setRoles((current) => (allowed ? [...current, name] : current.filter((role) => role !== name)));
-  const open = (settings.work ?? []).filter((work) => !work.ended_at && Date.parse(work.expires_at) > now);
+  const isOpen = (work: ProviderWorkSession) => !work.ended_at && Date.parse(work.expires_at) > now;
+  const open = (settings.work ?? []).filter(isOpen);
+  const ended = (settings.work ?? [])
+    .filter((work) => !isOpen(work))
+    .reverse()
+    .slice(0, endedShown);
+  const row = (work: ProviderWorkSession) => (
+    <span className="min-w-0 wrap-anywhere">
+      {t("providerWork.row", { operator: work.operator, role: work.role, until: formatDateTime(work.ended_at ?? work.expires_at), reason: work.reason })}
+      <SessionChanges work={work} />
+    </span>
+  );
   return (
     <div className="grid gap-3 border-t border-border pt-3">
       <h3 className="font-semibold">{t("providerWork.heading")}</h3>
@@ -102,21 +153,7 @@ export function ProviderWorkSettings({
       <ul className="grid gap-2">
         {open.map((work) => (
           <li key={work.id} className="flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 wrap-anywhere">
-              {t("providerWork.row", { operator: work.operator, role: work.role, until: formatDateTime(work.expires_at), reason: work.reason })}
-              {(work.made ?? []).length === 0 ? (
-                <span className="block text-caption text-muted-foreground">{t("providerWork.madeNothing")}</span>
-              ) : (
-                <span className="block text-caption">
-                  {t("providerWork.made")}
-                  {(work.made ?? []).map((made, index) => (
-                    <span key={index} className="block text-muted-foreground">
-                      {formatDateTime(made.at)} · {made.action}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </span>
+            {row(work)}
             {admin ? (
               <Button
                 type="button"
@@ -131,6 +168,16 @@ export function ProviderWorkSettings({
           </li>
         ))}
       </ul>
+      {ended.length > 0 ? (
+        <>
+          <h4 className="font-medium">{t("providerWork.ended")}</h4>
+          <ul className="grid gap-2">
+            {ended.map((work) => (
+              <li key={work.id}>{row(work)}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </div>
   );

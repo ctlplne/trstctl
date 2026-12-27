@@ -275,8 +275,14 @@ func ResolveProviderPermissions(claimed bool, explicit map[string]string) map[st
 	return out
 }
 
-// ApplyProviderWorkActionTx projects tenant.provider_work.action onto its session.
-func (s *Store) ApplyProviderWorkActionTx(ctx context.Context, tx pgx.Tx, tenantID, id string, action ProviderWorkAction) error {
+// ApplyProviderWorkActionTx projects tenant.provider_work.action onto its session and into the
+// list of every change. sequence is the event's position, which orders the list.
+func (s *Store) ApplyProviderWorkActionTx(ctx context.Context, tx pgx.Tx, tenantID, id string, sequence uint64, action ProviderWorkAction) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO tenant_provider_work_changes (tenant_id, work_id, sequence, at, action, path)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (tenant_id, work_id, sequence) DO NOTHING`,
+		tenantID, id, int64(sequence), action.At.UTC(), action.Action, action.Path); err != nil { // #nosec G115 -- a log sequence fits a bigint (CWE-190)
+		return err
+	}
 	raw, err := json.Marshal(action)
 	if err != nil {
 		return err
@@ -290,4 +296,36 @@ func (s *Store) ApplyProviderWorkActionTx(ctx context.Context, tx pgx.Tx, tenant
 			FROM jsonb_array_elements(work) WITH ORDINALITY AS t(entry, n))
 		WHERE tenant_id = $1`, tenantID, id, string(raw), maxProviderWorkActionsKept)
 	return err
+}
+
+// ProviderWorkChange is one change of a work session with its place in the list.
+type ProviderWorkChange struct {
+	Sequence uint64
+	ProviderWorkAction
+}
+
+// ListProviderWorkChanges reads the changes of one work session that follow the given place,
+// oldest first.
+func (s *Store) ListProviderWorkChanges(ctx context.Context, tenantID, workID string, after uint64, limit int) ([]ProviderWorkChange, error) {
+	out := []ProviderWorkChange{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT sequence, at, action, path FROM tenant_provider_work_changes
+			WHERE tenant_id = $1 AND work_id = $2 AND sequence > $3 ORDER BY sequence LIMIT $4`,
+			tenantID, workID, int64(after), limit) // #nosec G115 -- a log sequence fits a bigint (CWE-190)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var change ProviderWorkChange
+			var sequence int64
+			if err := rows.Scan(&sequence, &change.At, &change.Action, &change.Path); err != nil {
+				return err
+			}
+			change.Sequence = uint64(sequence) // #nosec G115 -- written from an unsigned sequence (CWE-190)
+			out = append(out, change)
+		}
+		return rows.Err()
+	})
+	return out, err
 }

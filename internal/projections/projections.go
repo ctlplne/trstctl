@@ -7713,7 +7713,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		return p.store.ApplyProviderWorkActionTx(ctx, tx, e.TenantID, pl.ID, store.ProviderWorkAction{At: pl.At, Action: pl.Action, Path: pl.Path})
+		return p.store.ApplyProviderWorkActionTx(ctx, tx, e.TenantID, pl.ID, e.Sequence, store.ProviderWorkAction{At: pl.At, Action: pl.Action, Path: pl.Path})
 	case EventProviderAccessPolicySet:
 		var pl ProviderAccessPolicySet
 		if err := decode(e, &pl); err != nil {

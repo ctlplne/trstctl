@@ -438,31 +438,45 @@ func BundleRunPrincipal(subject string) (string, bool) {
 	return principal, ok && principal != ""
 }
 
+// ProviderMark ends the name under which a provider's person works in a customer's workspace.
+const ProviderMark = " (provider)"
+
+// ProviderSubject is how a provider's person is named in a customer's history.
+func ProviderSubject(operator string) string { return operator + ProviderMark }
+
+// ProviderPerson returns the person behind a work session's subject, and whether subject is one.
+func ProviderPerson(subject string) (string, bool) {
+	at := len(subject) - len(ProviderMark)
+	if at <= 0 || !strings.EqualFold(subject[at:], ProviderMark) {
+		return subject, false
+	}
+	return subject[:at], true
+}
+
+// approvalPerson is the person a subject stands for where two people are asked for: the owner
+// of a bundle run, and the person behind a provider's work session, who is nobody else when
+// they sign in with their own account of the organization.
+func approvalPerson(subject string) string {
+	if principal, ok := BundleRunPrincipal(subject); ok {
+		subject = principal
+	}
+	person, _ := ProviderPerson(subject)
+	return person
+}
+
 // SameApprovalPrincipal compares requester and reviewer subjects for separation
-// of duties. It unwraps one valid bundle-run prefix and compares with Unicode
-// case folding (C0525), so a case-variant spelling of one account cannot
-// fill a second approval seat. Surrounding whitespace is still significant.
+// of duties. It unwraps one valid bundle-run prefix and a work session's mark and
+// compares with Unicode case folding (C0525), so a case-variant spelling of one
+// account cannot fill a second approval seat. Surrounding whitespace is still significant.
 func SameApprovalPrincipal(requester, reviewer string) bool {
-	if principal, ok := BundleRunPrincipal(requester); ok {
-		requester = principal
-	}
-	if principal, ok := BundleRunPrincipal(reviewer); ok {
-		reviewer = principal
-	}
-	return strings.EqualFold(requester, reviewer)
+	return strings.EqualFold(approvalPerson(requester), approvalPerson(reviewer))
 }
 
 // SameEmergencyPrincipal is deliberately conservative for a quorum-free
 // grant: identity casing and surrounding whitespace cannot let a list author
 // name themselves. Existing bundle-run aliases are unwrapped as well.
 func SameEmergencyPrincipal(author, responder string) bool {
-	if principal, ok := BundleRunPrincipal(strings.TrimSpace(author)); ok {
-		author = principal
-	}
-	if principal, ok := BundleRunPrincipal(strings.TrimSpace(responder)); ok {
-		responder = principal
-	}
-	return strings.EqualFold(strings.TrimSpace(author), strings.TrimSpace(responder))
+	return SameApprovalPrincipal(strings.TrimSpace(author), strings.TrimSpace(responder))
 }
 
 // TokenLimit names the one certificate authority and the one certificate rule that an API
@@ -518,11 +532,25 @@ type Principal struct {
 	ProviderWorkEnds time.Time
 }
 
+// keptFromProviderWork reports the rights that decide who gets in, what a person asked for
+// is approved, and what a provider may do. They stay with the customer: a provider's work
+// session never holds them, whatever its role lists.
+func keptFromProviderWork(perm Permission) bool {
+	switch perm {
+	case Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, ProviderPermissionsWrite:
+		return true
+	}
+	return false
+}
+
 // Can reports whether the principal may perform perm on a target scope. It
 // requires the principal's tenant to match the target's, then a grant whose
 // scope covers the target and whose role allows the permission.
 func (p Principal) Can(perm Permission, target Scope) bool {
 	if p.TenantID != target.TenantID {
+		return false
+	}
+	if p.ProviderWork && keptFromProviderWork(perm) {
 		return false
 	}
 	// The two computed admissions below do not look at the target, so a limited token

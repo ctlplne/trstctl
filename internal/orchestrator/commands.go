@@ -1286,6 +1286,11 @@ func (o *Orchestrator) erasePrivacySubjectBound(
 	identity PrivacySubjectErasureIdentity,
 	admit func(context.Context) error,
 ) (store.PrivacySubjectErasure, error) {
+	// An erasure ends a member's access and takes a name out of the history, so it answers
+	// for both to whoever may decide who is a member.
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.PrivacySubjectErasure{}, err
+	}
 	if err := events.ValidateTenantDataRewriteOptions(o.tenantDataRewrite...); err != nil {
 		return store.PrivacySubjectErasure{}, fmt.Errorf("orchestrator: privacy subject erasure proof preflight: %w", err)
 	}
@@ -2793,9 +2798,6 @@ var ErrReservedMemberSubject = fmt.Errorf("orchestrator: member subjects startin
 // UpsertTenantMemberWithAdmission checks tenant API authority in the durable
 // command claim, where the target member cannot change between read and claim.
 func (o *Orchestrator) UpsertTenantMemberWithAdmission(ctx context.Context, tenantID string, member store.TenantMember, admit store.TenantMemberAdmission) (store.TenantMember, error) {
-	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
-		return store.TenantMember{}, err
-	}
 	if admit == nil {
 		return store.TenantMember{}, errors.New("orchestrator: member admission is required")
 	}
@@ -2827,6 +2829,9 @@ func (o *Orchestrator) BindMemberLoginSource(ctx context.Context, tenantID, subj
 }
 
 func (o *Orchestrator) upsertTenantMember(ctx context.Context, tenantID string, member store.TenantMember, scimOnly bool, admit store.TenantMemberAdmission) (store.TenantMember, error) {
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.TenantMember{}, err
+	}
 	// C0448: no member record, whichever path writes it (manual, SCIM, a
 	// baseline or a change set), may carry the control plane's own namespace.
 	if auth.ReservedSubject(member.Subject) {
@@ -2898,9 +2903,6 @@ func (o *Orchestrator) OffboardTenantMember(ctx context.Context, tenantID, subje
 // OffboardTenantMemberWithAdmission checks tenant API authority under the
 // durable member command lock before a retirement event can be claimed.
 func (o *Orchestrator) OffboardTenantMemberWithAdmission(ctx context.Context, tenantID, subject, reason string, admit store.TenantMemberAdmission) (store.TenantMember, int, error) {
-	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
-		return store.TenantMember{}, 0, err
-	}
 	if admit == nil {
 		return store.TenantMember{}, 0, errors.New("orchestrator: member admission is required")
 	}
@@ -2914,6 +2916,9 @@ func (o *Orchestrator) OffboardSCIMTenantMember(ctx context.Context, tenantID, s
 }
 
 func (o *Orchestrator) offboardTenantMember(ctx context.Context, tenantID, subject, reason string, identity *store.SCIMIdentity, admit store.TenantMemberAdmission) (store.TenantMember, int, error) {
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.TenantMember{}, 0, err
+	}
 	actor := ""
 	if a, ok := events.ActorFromContext(ctx); ok {
 		actor = a.Subject

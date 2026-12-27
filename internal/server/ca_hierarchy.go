@@ -392,7 +392,7 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 		return api.CAKeyCeremony{}, err
 	}
 	req.Threshold = threshold
-	purpose, _, err := h.ceremonyPurposeAndSpec(ctx, tenantID, req)
+	purpose, spec, err := h.ceremonyPurposeAndSpec(ctx, tenantID, req)
 	if err != nil {
 		return api.CAKeyCeremony{}, err
 	}
@@ -410,7 +410,7 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 		opener = a.Subject
 	}
 	id := uuid.NewString()
-	reviewed, err := h.ceremonyReviewRecord(ctx, tenantID, req)
+	reviewed, err := h.ceremonyReviewRecord(ctx, tenantID, req, spec)
 	if err != nil {
 		return api.CAKeyCeremony{}, err
 	}
@@ -504,7 +504,10 @@ func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id s
 			if err := h.store.SoleOperatorCeremonyApprovalAllowedTx(ctx, tx, tenantID, opener, custodian); err != nil {
 				return err
 			}
-		} else if opener != "" && authz.SameApprovalPrincipal(opener, custodian) {
+		} else if own, err := h.store.OwnRequestTx(ctx, tx, tenantID, opener, custodian); err != nil {
+			return err
+		} else if own {
+			// The same person under another name, or by a token of theirs, is no second one.
 			return store.ErrSelfApproval
 		}
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ca_ceremony_approvals

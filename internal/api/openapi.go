@@ -755,8 +755,13 @@ func componentSchemas() map[string]*Schema {
 		"review": object(map[string]*Schema{
 			"operation": str(), "common_name": str(), "authority": str(), "parent": str(), "key_algorithm": str(),
 			"ttl_seconds": {Type: "integer"}, "permitted_dns_domains": {Type: "array", Items: str()},
-			"max_path_len": {Type: "integer"}, "extended_key_usages": {Type: "array", Items: str()}, "reason": str(),
-		}, "operation", "permitted_dns_domains", "extended_key_usages"),
+			"max_path_len": {Type: "integer", Description: "Levels of authority allowed below it. -1 is no limit."}, "extended_key_usages": {Type: "array", Items: str()},
+			"other_permitted_names": {Type: "array", Items: str()}, "excluded_names": {Type: "array", Items: str()},
+			"certificate_sha256": str(), "public_key_sha256": str(), "not_after": timestamp(),
+			"outside_key": {Type: "boolean", Description: "The certificate to be signed holds a key that none of the organization's authorities signs with."},
+			"principal":   str(), "trust_domain": str(), "valid_for_seconds": {Type: "integer"},
+			"reason": {Type: "string", Description: "The words of the person who opened the ceremony. Everything else is read from what the approval covers."},
+		}, "operation", "permitted_dns_domains", "extended_key_usages", "other_permitted_names", "excluded_names"),
 	}, "id", "tenant_id", "purpose", "threshold", "status", "approvals", "quorum_met", "created_at")
 	caReleaseReview := object(map[string]*Schema{
 		"key_id": uuid(), "certificate_id": uuid(), "source_event_id": str(),
@@ -7859,8 +7864,12 @@ func componentSchemas() map[string]*Schema {
 		"id": uuid(), "operator_id": str(), "operator": str(), "role": str(), "reason": str(),
 		"opened_at": timestamp(), "expires_at": timestamp(), "ended_at": timestamp(), "ended_by": str(),
 		"made": {Type: "array", Items: object(map[string]*Schema{"at": timestamp(), "action": str(), "path": str()}, "at", "action", "path"),
-			Description: "What was changed or made in the session."},
+			Description: "The first 50 changes of the session. The list of its changes has every one."},
 	}, "id", "operator_id", "operator", "role", "reason", "opened_at", "expires_at")
+	providerWorkChangeList := object(map[string]*Schema{
+		"items":       {Type: "array", Items: object(map[string]*Schema{"at": timestamp(), "action": str(), "path": str()}, "at", "action", "path")},
+		"next_cursor": str(),
+	}, "items")
 	providerPermissionsInput := object(map[string]*Schema{
 		"operations":           {Type: "object", AdditionalProperties: str(), Description: "Class to mode (allow or refuse). May name only some classes; the others keep their value."},
 		"work_roles":           {Type: "array", Items: str(), Description: "Replaces the roles the provider's staff may work with; an empty list allows none."},
@@ -10964,6 +10973,7 @@ func componentSchemas() map[string]*Schema {
 		"UncertainDeliveryRelease":         uncertainDeliveryRelease,
 		"ProviderPermissionsInput":         providerPermissionsInput,
 		"ProviderWorkSession":              providerWorkSession,
+		"ProviderWorkChangeList":           providerWorkChangeList,
 		"ProviderAccessPolicy":             providerAccessPolicy,
 		"ProviderAccessPolicyInput":        providerAccessPolicyInput,
 		"ProviderAccessRequestList":        providerAccessRequestList,

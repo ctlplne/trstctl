@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package api
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Every operation that changes something is either refused for a provider's work session or
+// named here with the reason why it may be used. A new one has to say which: what leaves its
+// operator a way back in, or takes an approval away, is refused.
+func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
+	allowed := map[string]string{}
+	for reason, operations := range map[string]string{
+		"ends or narrows something, and is listed with the session": "closeIdentities bulkRevokeCertificates removeDistrustedRoot revokeOAuthGrantAtProvider " +
+			"blockOAuthAppAtProvider retireDecoySecret retireDatabaseDecoy retireDecoyFile retireKubernetesDecoy " +
+			"revokeBrokerAgentIdentity revokeWorkloadIdentity purgeDeletedSecret removeSecretScopedSync " +
+			"rollBackSecretMigration " +
+			"revokeAccessRun deleteOwner revokeOwnershipException revokeTSACertificate revokeEdgeDelegation " +
+			"deleteMDMSCEPPolicy pauseKubernetesTrustRollout revokeWorkloadAttesterTrustSource " +
+			"deleteWorkloadAttesterTrustSource revokeSSHCertificate retireSSHHost withdrawApprovalRequest " +
+			"revokeRogueCertificateAtIssuer pauseDiscoverySchedule retireDiscoverySchedule " +
+			"dismissDiscoveryFinding deleteConnectorTarget cancelConnectorTargetWork closeServiceNowTicket " +
+			"pauseFleetReissuance disablePAMTarget withdrawPAMRequest terminatePAMSession revokePAMSession " +
+			"pauseMigrationRun endMigrationRun closePQCMigrationCampaign revokeAgentCertificate offboardAgent " +
+			"endAgentJob pauseSecretRotationSchedule retireSecretRotationSchedule " +
+			"deleteSecretSyncWorkloadIdentitySource deleteSecret revokeDynamicSecretLease revokeHoneyToken " +
+			"retireAWSHoneyToken revokeMachineSession revokeOwnMachineSession disableMachineAuthMethod " +
+			"deleteTransitKey revokeManagedKey zeroizeManagedKey closeIncidentExecution closeTicket " +
+			"disableKeyVaultCertificate removeKMIPClient closePAMTerminal deletePAMDiscoverySource " +
+			"dismissPAMDiscoveredAccount deletePAMGatewayPool deactivateACMEAccount disableACMEEABCredential " +
+			"deleteACMEDNS01ProviderConfig cancelCACeremony revokeCAUpstreamStandingApproval revokeCASerial " +
+			"revokeCAAuthority disableCodeSigningKey pauseComplianceReportSchedule containEndpoint purgeEndpoint " +
+			"deleteNotificationChannel deleteNotificationRoutingPolicy deleteTicketIntakeSchedule " +
+			"cancelIssuanceRequest pauseAgentUpgradeCampaign cancelAgentUpgradeCampaign removeSlackLink " +
+			"uninstallSlackApp revokeSPIFFEUpstreamJWTKey ",
+		"works on the organization's inventory, certificates, keys, secrets and hosts; it leaves the operator " +
+			"no sign-in of their own, and is listed with the session": "adoptSSHKRL issueEphemeralCredential moveDiscoveryFindingSecret requestInstallationCheck " +
+			"unblockOAuthAppAtProvider replaceCloudAccessKey annotateFindingAtProvider reviewApplicationCatalog " +
+			"registerDecoySecret createDatabaseDecoy registerKubernetesDecoy reportKubernetesAuditEvents " +
+			"changeLocalPassphrase importCBOM applySecretPromotion applySecretRestore restoreDeletedSecret " +
+			"defineSecretScopedSync replaceSecretScopedSync setSecretScopedSyncMode applySecretScopedSync " +
+			"reportSecretDelivery assessSecretMigration stageSecretMigration cutOverSecretMigration " +
+			"reissueSecretMigrationCredentials verifyApplicationBackends reviewApplicationBackends " +
+			"saveRehearsalScenario reviseRehearsalScenario startRehearsalRun issueHierarchyLeaf " +
+			"scanPAMAccountFlags requestPAMAccountAction applyPAMAccountAction runPAMWindowsLocalAccountInventory " +
+			"appendPAMServiceDependentReviewPage sealPAMServiceDependentReview queuePAMServiceDependentRecovery " +
+			"previewPAMServiceDependentRotation requestPAMServiceReconciliationApproval " +
+			"queuePAMServiceDependentRotation savePAMServiceDependentHost runPAMServiceDependentInventory " +
+			"putACMECAAPolicy requestADCSDecisionApproval createOwner updateOwner attestOwner assignOwnership " +
+			"grantOwnershipException createIssuer activateProtocolProfile rotateTSACertificate " +
+			"putEdgeSegmentPolicy reconcileEdgeDelegation resumeExternalCAHeldIssue checkExternalCA " +
+			"issueExternalCA startKubernetesTrustRollout resumeKubernetesTrustRollout issueAttestedSVID " +
+			"requestSSHTrustFleetApproval issueSSHCertificate issueAttestedSSHUserCert resetSSHKRLAdoption " +
+			"issueBrokerAgentIdentity createIdentity handOverIdentities bulkRevokeIdentities transitionIdentity " +
+			"changeIdentityProfile resumeIdentityRenewal executeKeyCompromise retryKeyCompromiseEffect " +
+			"probeNHIExposure validateNHIAttackPaths handOffStaleNHIs decommissionNHI dryRunPolicy " +
+			"ingestCertificate recoverPKISecretLeaf recoverManagedCALeaf takeBackCertificates " +
+			"takedownRogueCertificate submitCertificateTransparency retryFirstIssuance createDiscoverySource " +
+			"updateDiscoverySource createDiscoverySegment createDiscoverySchedule resumeDiscoverySchedule " +
+			"startDiscoveryRun retryDiscoveryRun runWeakKeyAudit updateCTMonitoring claimDiscoveryFinding " +
+			"resolveDiscoveryFinding createConnectorTarget updateConnectorTarget testConnectorTarget " +
+			"deployConnectorTarget rollbackConnectorTarget bindIdentityConnectorTarget " +
+			"proveEnrollmentDiagnosticFixed retryHostDelivery createEndpointBinding executeIncident " +
+			"startFleetReissuance createServiceNowTicket dispatchResponseIntegrations resumeFleetReissuance " +
+			"rollbackFleetReissuance runRemediationPlaybook acceptOwnerRemediationAction updateOwnProfile " +
+			"registerPAMTarget updatePAMTarget checkPAMTargetHealth requestPAMSession openPAMSession " +
+			"placePAMSessionRecordingLegalHold releasePAMSessionRecordingLegalHold createProfile " +
+			"restoreProfileVersion putAuditFeed enforcePrivacyRetention attestPrivacyArchiveErasure " +
+			"requestEventProtection startCryptoReadinessAction startMigrationRun resumeMigrationRun " +
+			"rollbackMigrationRun startCBOMScan startPQCMigrationCampaign updatePQCMigrationCampaign " +
+			"setPQCMigrationCampaignReadiness dispositionPQCMigrationFinding startPQCPilot createSecret " +
+			"importSecrets recoverSecretAt retryStaticSecretRotationRetirement rotateStaticSecret " +
+			"createSecretRotationSchedule resumeSecretRotationSchedule runDueSecretRotationSchedules " +
+			"createSecretSyncWorkloadIdentitySource updateSecretSyncWorkloadIdentitySource syncSecret " +
+			"reconcileSecretSync receiveSecretRepositoryWebhook ingestThirdPartySecretScan scanSecrets " +
+			"rotateSecret replaceTOTPProviderSeed issueDynamicSecretLease renewDynamicSecretLease " +
+			"createHoneyToken createAWSHoneyToken rearmAWSHoneyToken createShare redeemShare issuePKISecret " +
+			"createTransitKey rotateTransitKey trimTransitKey encryptTransit rewrapTransit hmacTransit " +
+			"signTransit generateManagedKey rotateManagedKey verifyManagedKeyCustody syncApplicationTicket " +
+			"recoverCertificateDER createCMDBCertificateExport createFactoryBatch reconcileFactoryBatch " +
+			"startIssuerMove continueIssuerMove rollbackIssuerMove requestMDMCheckInWaveApproval " +
+			"executeMDMCheckInWave requestMDMCheckInApproval executeMDMCheckIn openPAMTerminal " +
+			"writePAMTerminalInput resizePAMTerminal runPAMQuery requestPAMCheckout revealPAMCheckout " +
+			"checkInPAMCheckout openPAMEmergencyCheckout savePAMDiscoverySource runPAMDiscovery " +
+			"requestPAMDiscoveryImport applyPAMDiscoveryImport savePAMGatewayPool openPAMEmergencySession " +
+			"probeRevocationHealth createACMEDNS01ProviderConfig updateACMEDNS01ProviderConfig preflightACMEDNS01 " +
+			"runACMEDNS01Qualification retryACMEDNS01QualificationCleanup startBreakglassIssueCeremony " +
+			"issueBreakglass startBreakglassRotationCeremony rotateBreakglass startBreakglassCrossSignCeremony " +
+			"crossSignBreakglass reconcileBreakglass createCACeremony createRootCA importOfflineRootCA " +
+			"importExistingCA prepareExistingImportCSR prepareCAKeyImport importCAKey createIntermediateCA " +
+			"createOfflineIntermediateCSR importOfflineIntermediateCA issueIntermediateCAFromCSR " +
+			"rotateCAAuthority rekeyCAAuthority crossSignCAAuthority importOfflineRootCrossSign rekeyOfflineRoot " +
+			"attachCodeSigningKeyCertificate detachCodeSigningKeyCertificate issueCodeSigningKeyCertificate " +
+			"enableCodeSigningKey createCodeSigningKeyCSR signCodeArtifact signCodeArtifactKeyless " +
+			"createComplianceReportSchedule resumeComplianceReportSchedule runComplianceReportScheduleNow " +
+			"placeComplianceReportLegalHold releaseComplianceReportLegalHold placeArchiveLegalHold " +
+			"releaseArchiveLegalHold requeueComplianceReportRun requestEndpointRecoveryCheck " +
+			"createNotificationChannel updateNotificationChannel testNotificationChannel " +
+			"createNotificationRoutingPolicy updateNotificationRoutingPolicy markNotificationRead " +
+			"acceptExpiryNotice resolveExpiryNotice handOffExpiryNotice requeueNotification registerObserver " +
+			"updateObserver recordObservation answerOwnerRole askOwnerRoles changeExpiryCoverage importOwnership " +
+			"resolveOwnershipConflict putCMDBReconcileSchedule runCMDBReconcileNow openIssuanceRequest " +
+			"putTicketIntakeSchedule prepareIssuanceRequest completeIssuanceRequest putMDMPollSchedule " +
+			"openAgentUpgradeCampaign resumeAgentUpgradeCampaign assignAgentUpgradeRing " +
+			"autoAssignAgentUpgradeRings migrateTenantKeyDomain sealTenantKeyDomain rotateTenantKeyDomain " +
+			"unsealTenantKeyDomain rotateDeploymentKEK modernizeADCSTemplate ingestADCSDatabase " +
+			"collectADCSDatabase provisionManagedTenant openPAMServiceDependentReview publishSPIFFEUpstreamJWTKey " +
+			"applySwitchingImport watchSwitchingImport cutOverSwitchingWave resumeSwitchingWave " +
+			"rollbackSwitchingWave confirmVerificationAddress rotateWorkloadJWTKey ",
+		"is refused where the token is stored, and one made before ends with the session": "createEnrollmentToken",
+	} {
+		for _, operation := range strings.Fields(operations) {
+			allowed[operation] = reason
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range New(nil, nil, nil).routes() {
+		if !r.mutation && r.method != http.MethodDelete {
+			continue
+		}
+		seen[r.opID] = true
+		_, listed := hostTokenRouteRefusals[r.opID]
+		_, guarded := hostTokenGuarded[r.opID]
+		refused := r.approval || guarded || listed && r.opID != "createEnrollmentToken" || slices.Contains(providerWorkRefusedPermissions, r.perm)
+		switch {
+		case refused && allowed[r.opID] != "":
+			t.Errorf("%s is refused for a work session and also listed as allowed", r.opID)
+		case !refused && allowed[r.opID] == "":
+			t.Errorf("%s %s (%s) is neither refused for a provider's work session nor listed with a reason", r.method, r.path, r.opID)
+		}
+	}
+	for operation := range allowed {
+		if !seen[operation] {
+			t.Errorf("%s is listed for a work session but changes nothing any more", operation)
+		}
+	}
+}

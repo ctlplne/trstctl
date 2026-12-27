@@ -436,7 +436,7 @@ var TenantScopedTables = []string{
 	"local_credential_recovery_receipts",
 	"webauthn_challenges",
 	// The tenant's provider permissions.
-	"tenant_provider_permissions",
+	"tenant_provider_permissions", "tenant_provider_work_changes",
 	// N0220: the tenant's subject-reference key salt. Deleting it destroys the
 	// key, so references left in backups and exports can no longer be matched.
 	"tenant_privacy_ref_keys",

@@ -21,6 +21,7 @@ var providerOperations = []providerOperation{
 	{"GET", "/provider/v1/auth/saml/login", "startProviderSAMLLogin", "Redirect to the configured Provider SAML identity provider", "302", "", "", true, true, false},
 	{"POST", "/provider/v1/auth/saml/acs", "completeProviderSAMLLogin", "Consume a signed Provider SAML assertion and establish a session", "302", "SAMLResponse", "", true, true, false},
 	{"GET", "/provider/v1/auth/saml/metadata", "getProviderSAMLMetadata", "Read Provider SAML service-provider metadata", "200", "", "SAMLMetadata", true, true, false},
+	{"POST", "/provider/v1/auth/oidc/back-channel-logout", "backChannelLogoutProvider", "Take the identity provider's signed word that an operator signed out, and end their sessions", "200", "ProviderLogoutToken", "", true, false, false},
 	{"POST", "/provider/v1/auth/logout", "logoutProviderSession", "End the Provider browser session", "204", "", "", false, false, false},
 	{"POST", "/provider/v1/tenants", "provisionProviderTenant", "Provision one delegated customer", "201", "ProviderProvisionRequest", "ProviderTenant", false, false, false},
 	{"GET", "/provider/v1/tenants", "listProviderTenants", "List only delegated customers", "200", "", "ProviderTenantList", false, false, false},
@@ -120,7 +121,7 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 			params = append(params, map[string]any{"name": "run_id", "in": "path", "required": true,
 				"description": "A completed report run of that customer.", "schema": map[string]any{"type": "string", "format": "uuid"}})
 		}
-		if !route.scim && route.method != http.MethodGet && !route.saml {
+		if !route.scim && route.method != http.MethodGet && !route.public {
 			params = append(params, map[string]any{"name": "Idempotency-Key", "in": "header", "required": true,
 				"description": "Caller-chosen key bound to the exact operator, method, path, and body. Reuse returns the first outcome.", "schema": map[string]any{"type": "string"}})
 			params = append(params, map[string]any{"name": providerCSRFHeader, "in": "header", "required": false,
@@ -157,7 +158,7 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 			if route.scim {
 				contentType = "application/scim+json"
 			}
-			if route.saml {
+			if route.public {
 				contentType = "application/x-www-form-urlencoded"
 			}
 			op["requestBody"] = map[string]any{"required": route.id != "offboardProviderTenant", "content": map[string]any{contentType: map[string]any{"schema": providerSchemaRef(route.request)}}}
@@ -379,6 +380,7 @@ func providerOpenAPISchemas() map[string]any {
 		"ProviderBreakGlassGrantPage": object(map[string]any{"items": array(providerSchemaRef("ProviderBreakGlassGrantView")), "next_cursor": str}, "items"),
 		"JWKS":                        object(map[string]any{"keys": array(map[string]any{"type": "object"})}, "keys"),
 		"SAMLResponse":                object(map[string]any{"SAMLResponse": str, "RelayState": str}, "SAMLResponse"),
+		"ProviderLogoutToken":         object(map[string]any{"logout_token": str}, "logout_token"),
 		"SAMLMetadata":                map[string]any{"type": "string", "description": "SAML service-provider XML metadata."},
 		"ProviderSCIMConfig":          object(map[string]any{"schemas": array(str), "patch": map[string]any{"type": "object"}, "bulk": map[string]any{"type": "object"}, "filter": map[string]any{"type": "object"}, "changePassword": map[string]any{"type": "object"}, "sort": map[string]any{"type": "object"}, "etag": map[string]any{"type": "object"}, "authenticationSchemes": array(map[string]any{"type": "object"})}, "schemas"),
 		"ProviderSCIMUser":            object(map[string]any{"schemas": array(str), "id": str, "externalId": str, "userName": str, "active": boolean, "displayName": str, "name": map[string]any{"type": "object"}, "emails": array(map[string]any{"type": "object"}), "roles": array(map[string]any{"type": "object"}), "meta": map[string]any{"type": "object"}}, "schemas", "userName"),

@@ -15584,8 +15584,17 @@
               "authority": {
                 "type": "string"
               },
+              "certificate_sha256": {
+                "type": "string"
+              },
               "common_name": {
                 "type": "string"
+              },
+              "excluded_names": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "extended_key_usages": {
                 "items": {
@@ -15597,10 +15606,25 @@
                 "type": "string"
               },
               "max_path_len": {
+                "description": "Levels of authority allowed below it. -1 is no limit.",
                 "type": "integer"
+              },
+              "not_after": {
+                "format": "date-time",
+                "type": "string"
               },
               "operation": {
                 "type": "string"
+              },
+              "other_permitted_names": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "outside_key": {
+                "description": "The certificate to be signed holds a key that none of the organization's authorities signs with.",
+                "type": "boolean"
               },
               "parent": {
                 "type": "string"
@@ -15611,17 +15635,32 @@
                 },
                 "type": "array"
               },
+              "principal": {
+                "type": "string"
+              },
+              "public_key_sha256": {
+                "type": "string"
+              },
               "reason": {
+                "description": "The words of the person who opened the ceremony. Everything else is read from what the approval covers.",
+                "type": "string"
+              },
+              "trust_domain": {
                 "type": "string"
               },
               "ttl_seconds": {
+                "type": "integer"
+              },
+              "valid_for_seconds": {
                 "type": "integer"
               }
             },
             "required": [
               "operation",
               "permitted_dns_domains",
-              "extended_key_usages"
+              "extended_key_usages",
+              "other_permitted_names",
+              "excluded_names"
             ],
             "type": "object"
           },
@@ -61313,6 +61352,40 @@
         },
         "type": "object"
       },
+      "ProviderWorkChangeList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "action",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ProviderWorkSession": {
         "properties": {
           "ended_at": {
@@ -61331,7 +61404,7 @@
             "type": "string"
           },
           "made": {
-            "description": "What was changed or made in the session.",
+            "description": "The first 50 changes of the session. The list of its changes has every one.",
             "items": {
               "properties": {
                 "action": {
@@ -138297,6 +138370,80 @@
         ],
         "summary": "Allow or refuse classes of managed-service provider action on this tenant (administrator only)",
         "x-trstctl-permission": "provider-permissions:write"
+      }
+    },
+    "/api/v1/tenant/provider-work/{id}/changes": {
+      "get": {
+        "operationId": "listProviderWorkChanges",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "maximum items per page (1-100, default 20)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "opaque cursor from a prior page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderWorkChangeList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List everything that was changed in one work session of the provider, also after it ended",
+        "x-trstctl-permission": "access:read"
       }
     },
     "/api/v1/tenant/provider-work/{id}/end": {

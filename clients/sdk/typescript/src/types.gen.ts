@@ -13602,6 +13602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/provider-work/{id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List everything that was changed in one work session of the provider, also after it ended */
+        get: operations["listProviderWorkChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant/provider-work/{id}/end": {
         parameters: {
             query?: never;
@@ -18363,15 +18380,28 @@ export interface components {
             release_review?: components["schemas"]["CAReleaseCeremonyReview"];
             review?: {
                 authority?: string;
+                certificate_sha256?: string;
                 common_name?: string;
+                excluded_names: string[];
                 extended_key_usages: string[];
                 key_algorithm?: string;
+                /** @description Levels of authority allowed below it. -1 is no limit. */
                 max_path_len?: number;
+                /** Format: date-time */
+                not_after?: string;
                 operation: string;
+                other_permitted_names: string[];
+                /** @description The certificate to be signed holds a key that none of the organization's authorities signs with. */
+                outside_key?: boolean;
                 parent?: string;
                 permitted_dns_domains: string[];
+                principal?: string;
+                public_key_sha256?: string;
+                /** @description The words of the person who opened the ceremony. Everything else is read from what the approval covers. */
                 reason?: string;
+                trust_domain?: string;
                 ttl_seconds?: number;
+                valid_for_seconds?: number;
             };
             /** @description pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met). */
             status: string;
@@ -31369,6 +31399,15 @@ export interface components {
             /** @description Replaces the roles the provider's staff may work with; an empty list allows none. */
             work_roles?: string[];
         };
+        ProviderWorkChangeList: {
+            items: {
+                action: string;
+                /** Format: date-time */
+                at: string;
+                path: string;
+            }[];
+            next_cursor?: string;
+        };
         ProviderWorkSession: {
             /** Format: date-time */
             ended_at?: string;
@@ -31377,7 +31416,7 @@ export interface components {
             expires_at: string;
             /** Format: uuid */
             id: string;
-            /** @description What was changed or made in the session. */
+            /** @description The first 50 changes of the session. The list of its changes has every one. */
             made?: {
                 action: string;
                 /** Format: date-time */
@@ -76222,6 +76261,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderPermissions"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listProviderWorkChanges: {
+        parameters: {
+            query?: {
+                /** @description maximum items per page (1-100, default 20) */
+                limit?: number;
+                /** @description opaque cursor from a prior page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderWorkChangeList"];
                 };
             };
             /** @description client error */

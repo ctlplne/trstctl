@@ -10,8 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // The entries of a ceremony's review record.
@@ -26,6 +30,20 @@ const (
 	reviewAuthority    = "authority"
 	reviewParent       = "parent"
 	reviewReason       = "reason"
+	// What a new authority takes over from its parent when the settings name none.
+	reviewInheritedNames  = "inherited permitted DNS domains"
+	reviewInheritedUsages = "inherited key usages"
+	// What a certificate that already stands, or that a cross-signature will be, says.
+	reviewOtherNames = "other permitted names"
+	reviewExcluded   = "excluded names"
+	reviewSHA256     = "certificate SHA-256"
+	reviewKeySHA256  = "public key SHA-256"
+	reviewNotAfter   = "valid until"
+	reviewOutside    = "key from outside"
+	// Whom a standing approval admits.
+	reviewPrincipal   = "principal"
+	reviewTrustDomain = "trust domain"
+	reviewValidFor    = "approval in seconds"
 )
 
 // reviewedCASettings is how a ceremony remembers the settings that its custodians reviewed: JSON
@@ -68,35 +86,214 @@ const defaultCAKeyAlgorithm = "ecdsa-p256"
 // names has a ceremony that says only that the settings differ.
 const maxReviewedCASettings = 16384
 
-// ceremonyReviewRecord is what a custodian reads before deciding: the settings of the new
-// authority, and beside them the operation, the authorities it touches and the reason. A request
-// is compared only on the settings, so the other entries never count as a difference.
-func (h *caHierarchyService) ceremonyReviewRecord(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (string, error) {
+// ceremonyReviewRecord is what a custodian reads before deciding. Everything in it comes from
+// what the approval binds: the settings of a new authority, or the certificate itself where the
+// ceremony takes or signs one, with the authorities it touches. Only the reason is the opener's
+// own words. A request is compared on the settings, so the other entries never count as a
+// difference. A ceremony that cannot be described is not started.
+func (h *caHierarchyService) ceremonyReviewRecord(ctx context.Context, tenantID string, req api.CACeremonyStartRequest, spec api.CASpec) (string, error) {
 	record := map[string]string{}
-	if strings.TrimSpace(req.Spec.CommonName) != "" {
-		record = reviewedSettings(req.Spec)
+	if strings.TrimSpace(spec.CommonName) != "" {
+		record = reviewedSettings(spec)
 	}
 	record[reviewOperation] = req.Operation
 	record[reviewReason] = strings.TrimSpace(req.Reason)
+	authority, parent, err := h.reviewedAuthorities(ctx, tenantID, req)
+	if err != nil {
+		return "", err
+	}
+	if authority != nil {
+		record[reviewAuthority] = authority.CommonName
+	}
+	if parent != nil {
+		record[reviewParent] = parent.CommonName
+	}
+	if err := h.describeCeremonyPayload(ctx, tenantID, req, authority, parent, record); err != nil {
+		return "", err
+	}
+	text := reviewedText(record)
+	if text == "" {
+		return "", fmt.Errorf("%w: these settings are too long to show to the custodians in full. Shorten the reason or the list of names", api.ErrCAHierarchyInvalid)
+	}
+	return text, nil
+}
+
+// reviewedAuthorities finds the authority that a ceremony acts on and the parent above it.
+func (h *caHierarchyService) reviewedAuthorities(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (authority, parent *store.CAAuthority, err error) {
 	parentID := strings.TrimSpace(req.ParentID)
 	if id := strings.TrimSpace(req.AuthorityID); id != "" {
-		authority, err := h.store.GetCAAuthority(ctx, tenantID, id)
+		found, err := h.store.GetCAAuthority(ctx, tenantID, id)
 		if err != nil {
-			return "", err
+			return nil, nil, err
 		}
-		record[reviewAuthority] = authority.CommonName
-		if parentID == "" && authority.ParentID != nil {
-			parentID = *authority.ParentID
+		authority = &found
+		if parentID == "" && found.ParentID != nil {
+			parentID = *found.ParentID
 		}
 	}
 	if parentID != "" {
-		parent, err := h.store.GetCAAuthority(ctx, tenantID, parentID)
+		found, err := h.store.GetCAAuthority(ctx, tenantID, parentID)
 		if err != nil {
-			return "", err
+			return nil, nil, err
 		}
-		record[reviewParent] = parent.CommonName
+		parent = &found
 	}
-	return reviewedText(record), nil
+	return authority, parent, nil
+}
+
+func (h *caHierarchyService) describeCeremonyPayload(ctx context.Context, tenantID string, req api.CACeremonyStartRequest, authority, parent *store.CAAuthority, record map[string]string) error {
+	switch req.Operation {
+	case "create_root", "rekey_ca", "release_managed_ca_leaf":
+		return nil
+	case "create_intermediate", "create_offline_intermediate", "prepare_existing_ca":
+		inheritCASettings(parent, record)
+		return nil
+	case "issue_intermediate_csr":
+		inheritCASettings(parent, record)
+		return describeCSRKey(req.CSRPem, record)
+	case operationGrantUpstreamStandingApproval:
+		inheritCASettings(authority, record)
+		record[reviewPrincipal], record[reviewTrustDomain] = req.Principal, req.TrustDomain
+		record[reviewValidFor] = strconv.FormatInt(req.ValidForSeconds, 10)
+		return nil
+	case "revoke_ca":
+		der, err := firstCertDER(authority.CertificatePEM)
+		if err != nil {
+			return err
+		}
+		info, err := certinfo.Inspect(der)
+		if err != nil {
+			return err
+		}
+		record[reviewSHA256] = info.SHA256Fingerprint
+		return nil
+	case "import_offline_root", "rekey_offline_root":
+		return describeCertificatePEM(req.CertificatePEM, record)
+	case "import_existing_ca", "import_ca_key":
+		chain, _, err := certificateChainPEM(req.CertificatePEM)
+		if err != nil {
+			return err
+		}
+		return describeCertificate(chain[0], record)
+	case "import_offline_cross_sign":
+		return describeCertificatePEM(req.CrossCertificatePEM, record)
+	case "cross_sign_ca":
+		return h.describeCrossSignature(ctx, tenantID, req.TargetCertificatePEM, authority, record)
+	default:
+		return fmt.Errorf("%w: ceremony operation %q cannot be shown to its custodians", api.ErrCAHierarchyInvalid, req.Operation)
+	}
+}
+
+// inheritCASettings records what a new authority takes over from the one above it, so that a
+// custodian does not read "no limit" where the parent's limit applies.
+func inheritCASettings(parent *store.CAAuthority, record map[string]string) {
+	if parent == nil {
+		return
+	}
+	if record[reviewNames] == "" {
+		record[reviewInheritedNames] = strings.Join(parent.PermittedDNSNames, ", ")
+	}
+	if record[reviewUsages] == "" {
+		record[reviewInheritedUsages] = strings.Join(parent.EKUs, ", ")
+	}
+}
+
+func describeCSRKey(csrPEM string, record map[string]string) error {
+	der, err := csrDERFromPEM(csrPEM)
+	if err != nil {
+		return err
+	}
+	info, err := crypto.InspectCSR(der)
+	if err != nil {
+		return fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
+	}
+	record[reviewKeyAlgorithm], record[reviewKeySHA256] = strings.ToLower(info.KeyAlgorithm), info.SPKISHA256
+	return nil
+}
+
+func describeCertificatePEM(certificatePEM string, record map[string]string) error {
+	der, _, err := singleCertificatePEM(certificatePEM)
+	if err != nil {
+		return err
+	}
+	return describeCertificate(der, record)
+}
+
+func describeCertificate(der []byte, record map[string]string) error {
+	terms, err := crypto.DescribeCA(der)
+	if err != nil {
+		return fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
+	}
+	return recordCertificateTerms(der, terms, record)
+}
+
+// describeCrossSignature records the certificate that will be signed: the subject and key of the
+// one given, with the limits and the end that the signing authority leaves it.
+func (h *caHierarchyService) describeCrossSignature(ctx context.Context, tenantID, targetPEM string, signer *store.CAAuthority, record map[string]string) error {
+	target, _, err := singleCertificatePEM(targetPEM)
+	if err != nil {
+		return err
+	}
+	signerDER, err := firstCertDER(signer.CertificatePEM)
+	if err != nil {
+		return err
+	}
+	terms, err := crypto.DescribeCrossSignature(signerDER, target)
+	if err != nil {
+		return fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
+	}
+	if err := recordCertificateTerms(target, terms, record); err != nil {
+		return err
+	}
+	held, err := h.holdsCAKey(ctx, tenantID, record[reviewKeySHA256])
+	if err == nil && !held {
+		record[reviewOutside] = "true"
+	}
+	return err
+}
+
+// holdsCAKey says whether one of the organization's authorities signs with the key.
+func (h *caHierarchyService) holdsCAKey(ctx context.Context, tenantID, keySHA256 string) (bool, error) {
+	authorities, err := h.store.ListCAAuthorities(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
+	for _, authority := range authorities {
+		der, err := firstCertDER(authority.CertificatePEM)
+		if err != nil || authority.SignerHandle == "" {
+			continue
+		}
+		info, err := certinfo.Inspect(der)
+		if err != nil {
+			return false, err
+		}
+		if info.SPKISHA256 == keySHA256 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func recordCertificateTerms(der []byte, terms crypto.CATerms, record map[string]string) error {
+	info, err := certinfo.Inspect(der)
+	if err != nil {
+		return fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
+	}
+	name := info.CommonName
+	if name == "" {
+		name = info.Subject
+	}
+	delete(record, reviewLifetime)
+	record[reviewCommonName] = name
+	record[reviewKeyAlgorithm] = strings.ToLower(info.KeyAlgorithm)
+	record[reviewSHA256], record[reviewKeySHA256] = info.SHA256Fingerprint, info.SPKISHA256
+	record[reviewNames] = strings.Join(terms.PermittedDNS, ", ")
+	record[reviewOtherNames] = strings.Join(terms.OtherPermitted, ", ")
+	record[reviewExcluded] = strings.Join(terms.Excluded, ", ")
+	record[reviewPathLength] = strconv.Itoa(terms.MaxPathLen)
+	record[reviewUsages] = strings.Join(terms.Usages, ", ")
+	record[reviewNotAfter] = terms.NotAfter.UTC().Format(time.RFC3339)
+	return nil
 }
 
 // ceremonyReview reads the record back. It answers nil for a ceremony that kept none.
@@ -112,11 +309,22 @@ func ceremonyReview(text string) *api.CACeremonyReview {
 		return strings.Split(value, ", ")
 	}
 	ttl, _ := strconv.ParseInt(record[reviewLifetime], 10, 64)
+	validFor, _ := strconv.ParseInt(record[reviewValidFor], 10, 64)
+	limited := func(own, inherited string) []string {
+		if record[own] != "" {
+			return list(record[own])
+		}
+		return list(record[inherited])
+	}
 	out := &api.CACeremonyReview{
 		Operation: record[reviewOperation], CommonName: record[reviewCommonName],
 		Authority: record[reviewAuthority], Parent: record[reviewParent],
 		KeyAlgorithm: record[reviewKeyAlgorithm], TTLSeconds: ttl,
-		PermittedDNSDomains: list(record[reviewNames]), ExtendedKeyUsages: list(record[reviewUsages]),
+		PermittedDNSDomains: limited(reviewNames, reviewInheritedNames), ExtendedKeyUsages: limited(reviewUsages, reviewInheritedUsages),
+		OtherPermittedNames: list(record[reviewOtherNames]), ExcludedNames: list(record[reviewExcluded]),
+		CertificateSHA256: record[reviewSHA256], PublicKeySHA256: record[reviewKeySHA256], NotAfter: record[reviewNotAfter],
+		OutsideKey: record[reviewOutside] == "true", Principal: record[reviewPrincipal],
+		TrustDomain: record[reviewTrustDomain], ValidForSeconds: validFor,
 		Reason: record[reviewReason],
 	}
 	if depth, err := strconv.Atoi(record[reviewPathLength]); err == nil {
