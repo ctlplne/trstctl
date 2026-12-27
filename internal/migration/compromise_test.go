@@ -147,7 +147,7 @@ func TestCompromiseRunHoldsTakesBackMovesAgainAndRevokesOnCommand(t *testing.T) 
 
 func TestCompromiseRunPausesOnAFailedSiteAndRollsBackWholeWhenAsked(t *testing.T) {
 	run, actions := compromiseRun(t)
-	run, actions = serve(t, run, actions)
+	run, _ = serve(t, run, actions)
 	run, got, err := migration.Observe(run, migration.Observation{WaveID: "web", IdentityID: "b",
 		Stage: migration.StageSuccessor, Verdict: migration.VerdictFailed})
 	if err != nil || run.Status != migration.RunPaused || len(got) != 0 {

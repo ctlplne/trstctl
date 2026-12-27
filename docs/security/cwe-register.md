@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4288 annotated sites across 37 rules. Each row is
+4294 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1041 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1042 sites)
 
 | Location | Reason |
 |---|---|
@@ -795,6 +795,7 @@ not this file.
 | `internal/server/external_ca_worker_death_served_test.go:138` | secret reference, no credential value (CWE-798) |
 | `internal/server/external_observer_served_test.go:62` | fabricated fixture credential (CWE-798) |
 | `internal/server/first_run_binaries_test.go:198` | a throwaway test passphrase for a lab install (CWE-798) |
+| `internal/server/full_restore_references_test.go:22` | row IDs of the test, no credential (CWE-798) |
 | `internal/server/gcp_workload_identity_served_test.go:27` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/issuance_dispatcher_test.go:842` | fabricated fixture credential (CWE-798) |
 | `internal/server/issuance_dispatcher_test.go:846` | test case names and expected error text; no credential value present (CWE-798) |
@@ -1273,7 +1274,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:538` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (693 sites)
+### G115 — CWE-190 Integer overflow or wraparound (694 sites)
 
 | Location | Reason |
 |---|---|
@@ -1413,6 +1414,7 @@ not this file.
 | `internal/api/c0543_slice_views_test.go:214` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/api/machine_sessions_served_test.go:65` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/api/notifications_helpers_test.go:219` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `internal/api/pki_rules.go:319` | a stored rule version is positive (CWE-190) |
 | `internal/api/secretjson.go:173` | rune already range-checked below 0x20 before hex packing (CWE-190) |
 | `internal/api/vault_compat_complete.go:897` | DER length of a public key, far under the uint32 bound (CWE-190) |
 | `internal/attest/tpmquote/tpmquote.go:70` | a challenge is at most a few hundred bytes (CWE-190) |
@@ -2875,7 +2877,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1029 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1030 sites)
 
 | Location | Reason |
 |---|---|
@@ -3389,6 +3391,7 @@ not this file.
 | `internal/connector/file_access_linux_test.go:105` | the test reads files it made under t.TempDir (CWE-22) |
 | `internal/connector/file_set_test.go:28` | the test's own files (CWE-22) |
 | `internal/connector/localops_sync_other.go:10` | path is the parent of an operator-approved local connector target (CWE-22) |
+| `internal/connector/staged_leftovers_test.go:62` | the test's own tempdir (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:37` | a developer tool reading the module the make target just built (CWE-22). |
 | `internal/connector/wasm/host/host_test.go:52` | the file this test just built (CWE-22). |
 | `internal/connector/wasm/host/host_test.go:295` | this repository's own connector sources (CWE-22). |
@@ -4266,7 +4269,7 @@ not this file.
 |---|---|
 | `internal/server/pam_discovery_mssql_lab_test.go:36` | fixed statements that set this lab up (CWE-89) |
 
-### G702 — CWE-78 OS command injection (taint) (65 sites)
+### G702 — CWE-78 OS command injection (taint) (66 sites)
 
 | Location | Reason |
 |---|---|
@@ -4296,6 +4299,7 @@ not this file.
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:142` | kind and kubectl with the lab's own arguments (CWE-78) |
 | `internal/server/discovery_certcentral_served_test.go:28` | runs this test executable with fixed arguments and no shell (CWE-78) |
 | `internal/server/discovery_sectigo_served_test.go:26` | test executable with a fixed selector isolates the fixture trust root (CWE-78) |
+| `internal/server/embedded_client_served_test.go:82` | opt-in container run of the same client (CWE-78) |
 | `internal/server/est_libest_served_tls_policy_test.go:71` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/est_mtls_reenroll_served_test.go:171` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_command_clickhouse_served_test.go:68` | stock curl against this test's owned tunnel (CWE-78) |
@@ -4336,7 +4340,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1451` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:1036` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (221 sites)
+### G703 — CWE-22 Path traversal (taint) (222 sites)
 
 | Location | Reason |
 |---|---|
@@ -4473,6 +4477,7 @@ not this file.
 | `internal/server/decoy_files_container_lab_q6o1_test.go:39` | disposable lab inputs the container reads (CWE-22) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:50` | the lab runner's build output (CWE-22) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:64` | disposable lab configuration the kind node reads (CWE-22) |
+| `internal/server/embedded_client_served_test.go:135` | the test's own tempdir (CWE-22) |
 | `internal/server/enrollment_relay_served_test.go:54` | the parent test supplies a freshly created public-CA fixture path to this helper process (CWE-22). |
 | `internal/server/leaf_revocation_pointers_served_test.go:153` | a folder that the person who runs this test names (CWE-22) |
 | `internal/server/leaf_revocation_pointers_served_test.go:170` | the test's own folder and fixed names (CWE-22) |
@@ -4562,7 +4567,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/sites_dump_test.go:30` | test-only maintenance dump to an operator-chosen path (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G704 — CWE-918 Server-side request forgery (taint) (81 sites)
+### G704 — CWE-918 Server-side request forgery (taint) (83 sites)
 
 | Location | Reason |
 |---|---|
@@ -4578,6 +4583,8 @@ not this file.
 | `internal/crypto/windependents/rotation_native_windows_test.go:131` | both exact listener addresses validated as literal loopback before handler installation; only a validated 16-byte hex nonce varies (CWE-918) |
 | `internal/crypto/windependents/rotation_native_windows_test.go:136` | fixed validated loopback origin, bounded client and all redirects refused (CWE-918) |
 | `internal/discovery/cloudcert/httpfetch.go:55` | fetches the cloud provider endpoint declared by the operator's discovery source (CWE-918) |
+| `internal/dns/azuredns/record_set_test.go:20` | the request goes to the fake service of this test (CWE-918) |
+| `internal/dns/route53/record_set_test.go:21` | the request goes to the fake service of this test (CWE-918) |
 | `internal/dynsecret/clickhouse.go:183` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |
 | `internal/dynsecret/couchbase.go:188` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |
 | `internal/dynsecret/elasticsearch.go:239` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |

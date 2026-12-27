@@ -966,7 +966,7 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	// discovery.finding.secret_consumer_read.
 	"discovery_finding_secret_moves",
 	// A235: projected from the secret.project.* events.
-	"secret_projects", "secret_project_environments", "secret_project_members",
+	"secret_projects", "secret_project_environments", "secret_project_members", "secret_project_removed_writers",
 	// A237: projected from the secret.scoped_sync.* events.
 	"secret_scoped_syncs", "secret_scoped_sync_keys", "secret_scoped_sync_deletes",
 	// A238: projected from secret.delivery.reported.

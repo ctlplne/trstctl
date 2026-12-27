@@ -51,10 +51,11 @@ func (w *finalizeWatch) refused() bool {
 type finalizeTransport struct{ next http.RoundTripper }
 
 // watchingFinalize returns client with a transport that reads the answers to a
-// watched finalize request.
+// watched finalize request. Without a client nothing is read, and an order that fails
+// stays uncertain.
 func watchingFinalize(client *http.Client) *http.Client {
 	if client == nil {
-		client = http.DefaultClient
+		return nil
 	}
 	out := *client
 	next := out.Transport

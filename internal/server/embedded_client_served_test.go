@@ -79,7 +79,7 @@ func TestServedEmbeddedClientEnrollsAndRenews(t *testing.T) {
 				arg = strings.Replace(arg, "https://127.0.0.1:", "https://example.com:", 1)
 				inside = append(inside, strings.Replace(arg, "https://localhost:", "https://agent.trstctl.local:", 1))
 			}
-			command = exec.Command("docker", inside...) // #nosec G204 -- opt-in container run of the same client (CWE-78)
+			command = exec.Command("docker", inside...) // #nosec G204 G702 -- opt-in container run of the same client (CWE-78)
 		}
 		out, err := command.CombinedOutput()
 		var exit *exec.ExitError
@@ -132,7 +132,7 @@ func TestServedEmbeddedClientEnrollsAndRenews(t *testing.T) {
 	}
 	// The answer to a renewal was lost: the old certificate is still on the
 	// device, and asking again works.
-	if err := os.WriteFile(file("cert.pem"), before, 0o600); err != nil {
+	if err := os.WriteFile(file("cert.pem"), before, 0o600); err != nil { // #nosec G703 -- the test's own tempdir (CWE-22)
 		t.Fatal(err)
 	}
 	if code, out := run(append(renew, "--force")...); code != 0 {

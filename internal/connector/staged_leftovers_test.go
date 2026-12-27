@@ -59,7 +59,7 @@ func TestLeftoversOfAnInterruptedDeliveryAreRemoved(t *testing.T) {
 			t.Errorf("%s is still there", gone)
 		}
 	}
-	if got, err := os.ReadFile(live); err != nil || string(got) != "key material" {
+	if got, err := os.ReadFile(live); err != nil || string(got) != "key material" { // #nosec G304 -- the test's own tempdir (CWE-22)
 		t.Errorf("the live file = %q, %v", got, err)
 	}
 	if _, err := os.Stat(other); err != nil {

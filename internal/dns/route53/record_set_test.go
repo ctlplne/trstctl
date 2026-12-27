@@ -18,7 +18,7 @@ type betweenDoer struct {
 }
 
 func (d *betweenDoer) Do(req *http.Request) (*http.Response, error) {
-	resp, err := d.next.Do(req)
+	resp, err := d.next.Do(req) // #nosec G704 -- the request goes to the fake service of this test (CWE-918)
 	if req.Method == http.MethodGet && d.other != nil {
 		other := d.other
 		d.other = nil

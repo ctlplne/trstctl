@@ -19,7 +19,7 @@ import (
 // A secret with an owner and a waiting retry of an account rotation refer to rows that a full
 // restore rebuilds only after it has put these back. Each of them refused the whole backup.
 func TestFullRestoreBringsBackRowsThatReferToTheReadModel(t *testing.T) {
-	const secretID, sessionID = "5b0c7a52-6f0b-4b52-9f0e-0c1b7a5d2e01", "5b0c7a52-6f0b-4b52-9f0e-0c1b7a5d2e02"
+	const secretID, sessionID = "5b0c7a52-6f0b-4b52-9f0e-0c1b7a5d2e01", "5b0c7a52-6f0b-4b52-9f0e-0c1b7a5d2e02" // #nosec G101 -- row IDs of the test, no credential (CWE-798)
 	vh85SeedHook = func(t *testing.T, _ *config.Config, st *store.Store, log *events.Log, _ *jose.SigningKey, tenant string, opts []projections.Option) {
 		t.Helper()
 		now := time.Now().UTC()

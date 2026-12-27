@@ -316,7 +316,7 @@ func pkiApprovalIntent(role *pkiRole, req pkiRuleRequest) (ApprovalIntent, error
 	return ApprovalIntent{
 		ResourceKind: store.PKIEngineApprovalKind, ResourceID: "pki:" + digest,
 		ResourceName: role.name + ": " + req.commonName,
-		FromState:    version, ToState: "request-sha256:" + digest, TargetVersion: uint64(role.version),
+		FromState:    version, ToState: "request-sha256:" + digest, TargetVersion: uint64(role.version), // #nosec G115 -- a stored rule version is positive (CWE-190)
 		Reason:       "Certificate for " + req.commonName + " from the secret store under rule " + role.name,
 		EvidenceRefs: []string{fmt.Sprintf("profile:%s:%d", role.name, role.version), "request-sha256:" + digest},
 	}, nil
