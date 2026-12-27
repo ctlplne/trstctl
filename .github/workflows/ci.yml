@@ -2032,7 +2032,7 @@ jobs:
     name: ee / unit tests + vdec gates
     if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60 # 30 cut the last step off once the key services had moved to ee/
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
