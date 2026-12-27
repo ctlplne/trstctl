@@ -2,16 +2,14 @@
 import { defineConfig, normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
-import { createKeyInterner } from "./src/i18n/internMessageKeys.ts";
-import { consoleAliases, consoleEdition, isPaidSource, messagesFile, paidSourceRoot, resolvePaidDependencies, scanPaidStyles } from "./edition.mjs";
+import { internMessageKeys } from "./src/i18n/internMessageKeys.ts";
+import { consoleAliases, consoleEdition, isPaidSource, paidSourceRoot, resolvePaidDependencies, scanPaidStyles } from "./edition.mjs";
 import { buildReport } from "./scripts/build-report.mjs";
-import { catalogKeysOf } from "./scripts/catalog-keys.mjs";
 import { consoleNotices } from "./scripts/console-notices.mjs";
 
 const webRoot = import.meta.dirname;
 const repoRoot = path.resolve(webRoot, "..");
 const edition = consoleEdition();
-const internMessageKeys = createKeyInterner(edition === "official" ? catalogKeysOf(messagesFile(paidSourceRoot)) : []);
 const measuredRoots = edition === "official" ? ["web/src", "ee/web/src"] : ["web/src"];
 const sourcePrefix = normalizePath(path.resolve(webRoot, "src")) + "/";
 const webModules = path.resolve(webRoot, "node_modules");

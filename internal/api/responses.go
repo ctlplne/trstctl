@@ -288,7 +288,15 @@ func (a *API) writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(b)
 }
 
-func (a *API) notFound(w http.ResponseWriter, _ *http.Request) {
+func (a *API) notFound(w http.ResponseWriter, r *http.Request) {
+	if feature, absent := a.absentPaidFeature(r.URL.Path); absent {
+		a.writeProblem(w, paidFeatureRefusal(feature))
+		return
+	}
+	a.noSuchResource(w)
+}
+
+func (a *API) noSuchResource(w http.ResponseWriter) {
 	a.writeProblem(w, problem.New(http.StatusNotFound, "no such resource"))
 }
 
@@ -296,18 +304,21 @@ func (a *API) notFound(w http.ResponseWriter, _ *http.Request) {
 // or license tier. The route is hidden on purpose, so a deployment without the
 // service does not expose a dormant mutating route: the status stays 404, and a
 // caller who is signed in and holds the route's permission is told which service
-// is missing. Anyone else gets the same bare "no such resource" as any unknown
-// path, so the route's existence is not disclosed.
+// or license is missing. Anyone else gets the same bare "no such resource" as
+// any unknown path, so the route's existence is not disclosed.
 func (a *API) routeNotAttached(r route) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		principal, err := a.principal(req)
 		if err != nil || r.perm == "" || !principal.Can(r.perm, authz.Scope{TenantID: principal.TenantID}) {
-			a.notFound(w, req)
+			a.noSuchResource(w)
 			return
 		}
 		detail := "this operation's service is not attached in this deployment"
 		if ok, why := a.runtimeRouteAvailability(r, principal.TenantID); !ok && why != "" {
 			detail = why
+		}
+		if feature, absent := a.absentPaidFeature(req.URL.Path); absent {
+			detail += " " + needsLicense(feature)
 		}
 		a.writeProblem(w, problem.New(http.StatusNotFound, detail).WithExtension("code", "service_not_attached"))
 	}

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,7 +8,9 @@ import { ToastProvider } from "@/components/ToastProvider";
 import { CAHierarchy } from "@/pages/CAHierarchy";
 import { AppQueryProvider } from "@/lib/query";
 
-vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "tenant-a", subject: "eval-admin" } }) }));
+vi.mock("@/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { tenant_id: "tenant-a", subject: "eval-admin" } }),
+}));
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -38,7 +42,14 @@ beforeEach(() => {
     restart_required: false,
     security_boundary: "AWS retains the private key.",
     blockers: [],
-    providers: [{ id: "aws", label: "AWS KMS", custody: "AWS retains the private key.", requirements: [] }],
+    providers: [
+      {
+        id: "aws",
+        label: "AWS KMS",
+        custody: "AWS retains the private key.",
+        requirements: [],
+      },
+    ],
   });
   apiMock.listManagedKeys.mockReset().mockResolvedValue({ items: [], next_cursor: "" });
   apiMock.getManagedKey.mockReset();
@@ -62,8 +73,20 @@ beforeEach(() => {
     proof: ["Public-key fingerprint"],
     blockers: [],
   });
-  apiMock.generateManagedKey.mockReset().mockResolvedValue({ algorithm: "ECDSA-P256", key_id: "key-1", public_der: "DER", state: "active", version: 1 });
-  apiMock.rotateManagedKey.mockReset().mockResolvedValue({ algorithm: "ECDSA-P256", key_id: "key-1", public_der: "DER2", state: "active", version: 2 });
+  apiMock.generateManagedKey.mockReset().mockResolvedValue({
+    algorithm: "ECDSA-P256",
+    key_id: "key-1",
+    public_der: "DER",
+    state: "active",
+    version: 1,
+  });
+  apiMock.rotateManagedKey.mockReset().mockResolvedValue({
+    algorithm: "ECDSA-P256",
+    key_id: "key-1",
+    public_der: "DER2",
+    state: "active",
+    version: 2,
+  });
 });
 
 describe("U7-4 ceremony + KMS custody console", () => {
@@ -83,7 +106,9 @@ describe("U7-4 ceremony + KMS custody console", () => {
     await user.click(await screen.findByRole("button", { name: "Generate managed key" }));
     await waitFor(() => expect(apiMock.generateManagedKey).toHaveBeenCalled());
 
-    const rotate = await screen.findByRole("button", { name: "Rotate key key-1" });
+    const rotate = await screen.findByRole("button", {
+      name: "Rotate key key-1",
+    });
     await user.click(rotate);
     await waitFor(() => expect(apiMock.rotateManagedKey).toHaveBeenCalledWith("key-1", expect.any(String), "aws-kms"));
   });
@@ -100,7 +125,10 @@ describe("U7-4 ceremony + KMS custody console", () => {
       created_at: "2026-10-03T00:00:00Z",
       updated_at: "2026-10-03T00:00:00Z",
     };
-    apiMock.listManagedKeys.mockResolvedValue({ items: [recovered], next_cursor: "" });
+    apiMock.listManagedKeys.mockResolvedValue({
+      items: [recovered],
+      next_cursor: "",
+    });
     apiMock.getManagedKey.mockResolvedValue(recovered);
     const user = userEvent.setup();
     render(
@@ -130,7 +158,10 @@ describe("U7-4 ceremony + KMS custody console", () => {
       created_at: "2026-10-03T00:00:00Z",
       updated_at: "2026-10-03T00:00:00Z",
     };
-    apiMock.listManagedKeys.mockResolvedValue({ items: [detached], next_cursor: "" });
+    apiMock.listManagedKeys.mockResolvedValue({
+      items: [detached],
+      next_cursor: "",
+    });
     apiMock.getManagedKey.mockResolvedValue(detached);
     const user = userEvent.setup();
     render(

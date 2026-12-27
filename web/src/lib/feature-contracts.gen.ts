@@ -1881,7 +1881,7 @@ export const canonicalCapabilities = [
           "status": "complete",
           "evidence": [
             "GET /api/v1/managed-keys/custody returns the configured provider, lifecycle attachment, exact blockers, and secret-free environment-variable/file-reference requirements for all six providers.",
-            "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
+            "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
           ]
         },
         "preview": {

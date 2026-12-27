@@ -3,11 +3,12 @@ import { Fragment, useState } from "react";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { Button } from "@/components/ui/button";
+import { PaidPanel } from "@/edition/PaidPanel";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api, type ComplianceInventoryReport, type ComplianceReportSchedule, type NHIComplianceReport } from "@/lib/api";
+import { useFeatureMode } from "@/lib/featureMode";
 import { useApiQuery, useQueryClient } from "@/lib/query";
-import { ReportSigningKeyDownload, ScheduleRunNow } from "./ScheduleReportActions";
 import { who } from "@/lib/people";
 
 // A208: the state of the legal hold a report hold sets in the archive bucket.
@@ -43,6 +44,13 @@ const reportTypeMessageKeys: Record<string, MessageKey> = {
   qualification_evidence: "policy.reportType.qualificationEvidence",
 };
 
+// Resuming a schedule and retrying a run make new reports, which needs a current license. Pausing,
+// reading, holding and downloading what exists never does.
+function useNewReportsAllowed(): boolean {
+  const mode = useFeatureMode("audit_compliance");
+  return mode === null || mode === "enabled";
+}
+
 export function ComplianceInventoryReportPanel({
   report,
   schedules,
@@ -59,6 +67,7 @@ export function ComplianceInventoryReportPanel({
   const { formatDate, formatDateTime, t } = useTranslation();
   const rows = schedules.length > 0 ? schedules : report.schedules;
   const [expandedSchedule, setExpandedSchedule] = useState<string | null>(null);
+  const newReports = useNewReportsAllowed();
 
   return (
     <section aria-labelledby="compliance-inventory-report-heading" className="ui-panel min-w-0 p-comfortable text-sm">
@@ -127,15 +136,17 @@ export function ComplianceInventoryReportPanel({
                         {overdue && <strong className="mt-1 block text-destructive">{t("policy.reporting.overdue")}</strong>}
                       </td>
                       <td>
-                        <Button type="button" variant="outline" onClick={() => onToggleSchedule(schedule)} disabled={scheduleAction !== null}>
-                          {scheduleAction === `${schedule.enabled ? "pause" : "resume"}:${schedule.id}`
-                            ? schedule.enabled
-                              ? t("policy.reporting.pausing")
-                              : t("policy.reporting.resuming")
-                            : schedule.enabled
-                              ? t("policy.reporting.pause")
-                              : t("policy.reporting.resume")}
-                        </Button>
+                        {(schedule.enabled || newReports) && (
+                          <Button type="button" variant="outline" onClick={() => onToggleSchedule(schedule)} disabled={scheduleAction !== null}>
+                            {scheduleAction === `${schedule.enabled ? "pause" : "resume"}:${schedule.id}`
+                              ? schedule.enabled
+                                ? t("policy.reporting.pausing")
+                                : t("policy.reporting.resuming")
+                              : schedule.enabled
+                                ? t("policy.reporting.pause")
+                                : t("policy.reporting.resume")}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
@@ -145,7 +156,7 @@ export function ComplianceInventoryReportPanel({
                         >
                           {t("policy.reporting.runs")}
                         </Button>
-                        <ScheduleRunNow schedule={schedule} onRequested={onScheduleRunRequested} />
+                        <PaidPanel place="policy.reportRunNow" props={{ schedule, onRequested: onScheduleRunRequested }} />
                       </td>
                     </tr>
                     {expandedSchedule === schedule.id && (
@@ -194,6 +205,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
   const [holdFor, setHoldFor] = useState<string | null>(null);
   const [holdReason, setHoldReason] = useState("");
   const [releaseFor, setReleaseFor] = useState<string | null>(null);
+  const newReports = useNewReportsAllowed();
   const cursor = cursors[cursors.length - 1];
   const key = ["compliance-report-runs", schedule.id, cursor];
   const runs = useApiQuery(key, () => api.complianceReportRuns(schedule.id, { limit: 10, cursor: cursor || undefined }), { live: { intervalMs: 60_000 } });
@@ -234,7 +246,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
           {t("policy.reporting.refreshRuns")}
         </Button>
       </div>
-      <ReportSigningKeyDownload />
+      <PaidPanel place="policy.reportSigningKey" props={{}} />
       {runs.loading && <p role="status">{t("policy.reporting.loadingRuns")}</p>}
       {runs.error && (
         <p role="alert" className="text-destructive">
@@ -361,7 +373,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
                 {t("policy.reporting.releaseHold")}
               </Button>
             )}
-            {run.status === "failed" && (
+            {run.status === "failed" && newReports && (
               <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void act(run.id, "requeue")}>
                 {t("policy.reporting.requeueRun")}
               </Button>

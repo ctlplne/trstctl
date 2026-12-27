@@ -23,7 +23,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { AuditEvidenceBundle, AuditEvidenceParts } from "@/pages/audit/AuditEvidenceBundle";
 import { signedEvidence, wholeSelection } from "@/lib/auditExport";
-import { AuditAnchoringPanel } from "@/pages/audit/AuditAnchoringPanel";
+import { PaidPanel } from "@/edition/PaidPanel";
 import { AuditArchivePanel } from "@/pages/audit/AuditArchivePanel";
 import { AuditLegalHoldsPanel } from "@/pages/audit/AuditLegalHoldsPanel";
 import { AuditReportsPanel } from "@/pages/audit/AuditReportsPanel";
@@ -575,7 +575,7 @@ function AuditWorkspace() {
           {evidence?.length === 1 ? <AuditEvidenceBundle bundle={evidence[0]!} /> : null}
           {evidence && evidence.length > 1 ? <AuditEvidenceParts parts={evidence} /> : null}
           {events && <HashChainPanel events={events} />}
-          <AuditAnchoringPanel />
+          <PaidPanel place="audit.anchoring" props={{}} />
           <AuditArchivePanel />
           <AuditLegalHoldsPanel />
         </div>

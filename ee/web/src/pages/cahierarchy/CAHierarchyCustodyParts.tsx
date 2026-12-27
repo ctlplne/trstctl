@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
@@ -23,8 +25,10 @@ import {
   type ManagedKeyGenerationPreviewRequest,
 } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
-import { managedKeyActionIntent } from "@/lib/managedKeyActionIntent";
+import { useFeatureMode } from "@/lib/featureMode";
 import { useApiQuery } from "@/lib/query";
+import { LicenseNotice } from "../../components/LicenseNotice";
+import { managedKeyActionIntent } from "../../lib/managedKeyActionIntent";
 
 const algorithms: ManagedKeyGenerateRequest["algorithm"][] = ["ECDSA-P256", "ECDSA-P384", "ECDSA-P521", "RSA-2048", "RSA-3072", "RSA-4096"];
 
@@ -37,7 +41,11 @@ function isManagedKeyOperation(value: ManagedKey | ManagedKeyOperation): value i
 function pendingManagedKeyApproval(error: unknown): PendingManagedKeyApproval | null {
   if (!(error instanceof ApiError) || error.status !== 403) return null;
   try {
-    const problem = JSON.parse(error.body) as { code?: unknown; approval_request_id?: unknown; intent_digest?: unknown };
+    const problem = JSON.parse(error.body) as {
+      code?: unknown;
+      approval_request_id?: unknown;
+      intent_digest?: unknown;
+    };
     if (
       problem.code !== "managed_key_approval_pending" ||
       typeof problem.approval_request_id !== "string" ||
@@ -46,7 +54,10 @@ function pendingManagedKeyApproval(error: unknown): PendingManagedKeyApproval | 
       !/^sha256:[0-9a-f]{64}$/i.test(problem.intent_digest)
     )
       return null;
-    return { requestId: problem.approval_request_id, intentDigest: problem.intent_digest };
+    return {
+      requestId: problem.approval_request_id,
+      intentDigest: problem.intent_digest,
+    };
   } catch {
     return null;
   }
@@ -57,6 +68,15 @@ function pendingManagedKeyApproval(error: unknown): PendingManagedKeyApproval | 
  * remain startup configuration read by the control plane and isolated signer;
  * this component never accepts, stores, or sends those values. */
 export function ManagedKeyCustodyWorkspace() {
+  const { t } = useTranslation();
+  const mode = useFeatureMode("byok");
+  if (mode === null) return null;
+  if (mode === "off") return <LicenseNotice>{t("license.needed.managedKeys")}</LicenseNotice>;
+  return <CustodyWorkspace lapsed={mode === "read_only"} />;
+}
+
+// After a license lapses, keys that exist stay listed and usable; a new key or key version is refused.
+function CustodyWorkspace({ lapsed }: { lapsed: boolean }) {
   const { t, locale, timeZone } = useTranslation();
   const { user } = useAuth();
   const [plan, setPlan] = useState<ManagedKeyCustodyPlan | null>(null);
@@ -112,7 +132,10 @@ export function ManagedKeyCustodyWorkspace() {
           ...next,
           blockers: next.blockers ?? [],
           configured_providers: next.configured_providers ?? (next.configured_provider ? [next.configured_provider] : []),
-          providers: (next.providers ?? []).map((item) => ({ ...item, requirements: item.requirements ?? [] })),
+          providers: (next.providers ?? []).map((item) => ({
+            ...item,
+            requirements: item.requirements ?? [],
+          })),
         };
         setPlan(normalized);
         setPlanError(null);
@@ -190,9 +213,21 @@ export function ManagedKeyCustodyWorkspace() {
   const selectedProvider = plan?.providers.find((item) => item.id === provider) ?? null;
   const previewIsSafe = Boolean(preview?.ready && preview.effect_free && preview.preview_writes.length === 0 && preview.preview_external_effects.length === 0);
   const localizedSteps: CarouselStep[] = [
-    { id: "configure", label: t("caHierarchy.custody.steps.configure.label"), description: t("caHierarchy.custody.steps.configure.description") },
-    { id: "preview", label: t("caHierarchy.custody.steps.preview.label"), description: t("caHierarchy.custody.steps.preview.description") },
-    { id: "generate", label: t("caHierarchy.custody.steps.generate.label"), description: t("caHierarchy.custody.steps.generate.description") },
+    {
+      id: "configure",
+      label: t("caHierarchy.custody.steps.configure.label"),
+      description: t("caHierarchy.custody.steps.configure.description"),
+    },
+    {
+      id: "preview",
+      label: t("caHierarchy.custody.steps.preview.label"),
+      description: t("caHierarchy.custody.steps.preview.description"),
+    },
+    {
+      id: "generate",
+      label: t("caHierarchy.custody.steps.generate.label"),
+      description: t("caHierarchy.custody.steps.generate.description"),
+    },
   ];
 
   function invalidatePreview() {
@@ -209,7 +244,10 @@ export function ManagedKeyCustodyWorkspace() {
     setPreviewError(null);
     setPreview(null);
     try {
-      const next = await api.previewManagedKeyGeneration({ provider, algorithm });
+      const next = await api.previewManagedKeyGeneration({
+        provider,
+        algorithm,
+      });
       setPreview({
         ...next,
         blockers: next.blockers ?? [],
@@ -235,7 +273,10 @@ export function ManagedKeyCustodyWorkspace() {
     setPendingApproval(null);
     setOperation(null);
     try {
-      const generated = await api.generateManagedKey({ provider: preview.provider, algorithm: preview.algorithm as ManagedKeyGenerateRequest["algorithm"] });
+      const generated = await api.generateManagedKey({
+        provider: preview.provider,
+        algorithm: preview.algorithm as ManagedKeyGenerateRequest["algorithm"],
+      });
       if (isManagedKeyOperation(generated)) {
         setOperation(generated);
         await loadInventory();
@@ -287,7 +328,15 @@ export function ManagedKeyCustodyWorkspace() {
     } catch (error) {
       const pending = pendingManagedKeyApproval(error);
       if (pending) setPendingApproval(pending);
-      else setKeyError(apiProblemMessage(error, t("caHierarchy.custody.actionFailed", { action: action === "verify_custody" ? "verify" : action })));
+      else
+        setKeyError(
+          apiProblemMessage(
+            error,
+            t("caHierarchy.custody.actionFailed", {
+              action: action === "verify_custody" ? "verify" : action,
+            }),
+          ),
+        );
     } finally {
       if (accepted) await refreshInventory();
       else await loadInventory();
@@ -332,10 +381,28 @@ export function ManagedKeyCustodyWorkspace() {
                           {key.state === "deletion_pending" ? t("caHierarchy.custody.deletionPending") : key.state} · {t("caHierarchy.custody.custodyStatus")}:{" "}
                           {t(`caHierarchy.custody.status.${key.custody_status ?? "not_checked"}`)}
                           {key.provider_created_at ? (
-                            <> · {t("caHierarchy.custody.providerCreated", { at: formatDateTime(key.provider_created_at, { locale, timeZone }) })}</>
+                            <>
+                              {" "}
+                              ·{" "}
+                              {t("caHierarchy.custody.providerCreated", {
+                                at: formatDateTime(key.provider_created_at, {
+                                  locale,
+                                  timeZone,
+                                }),
+                              })}
+                            </>
                           ) : null}
                           {key.provider_deletion_at ? (
-                            <> · {t("caHierarchy.custody.providerDeletion", { at: formatDateTime(key.provider_deletion_at, { locale, timeZone }) })}</>
+                            <>
+                              {" "}
+                              ·{" "}
+                              {t("caHierarchy.custody.providerDeletion", {
+                                at: formatDateTime(key.provider_deletion_at, {
+                                  locale,
+                                  timeZone,
+                                }),
+                              })}
+                            </>
                           ) : null}
                         </span>
                         <Button type="button" size="sm" variant="outline" disabled={keyBusy} onClick={() => void selectManagedKey(key)}>
@@ -363,48 +430,52 @@ export function ManagedKeyCustodyWorkspace() {
               busy={keyBusy || operation?.status === "queued"}
               onAction={(action, keyId) => void runManagedKeyAction(action, keyId)}
               actionsDisabled={!isCurrentManagedKeyProvider(managedKeyProvider, plan.configured_providers ?? [plan.configured_provider])}
+              canRotate={!lapsed}
             />
           ) : null}
-          <StepShell
-            currentIndex={currentIndex}
-            steps={localizedSteps}
-            progressLabel={t("caHierarchy.custody.progress")}
-            onPrevious={currentIndex > 0 ? () => setCurrentIndex((index) => Math.max(0, index - 1)) : undefined}
-            onNext={currentIndex === 0 ? () => void reviewGeneration() : currentIndex === 1 ? () => setCurrentIndex(2) : undefined}
-            nextDisabled={currentIndex === 0 ? !provider || previewBusy : !previewIsSafe}
-            nextLabel={currentIndex === 0 ? t("caHierarchy.custody.review") : t("caHierarchy.custody.continue")}
-          >
-            {currentIndex === 0 ? (
-              <CustodyConfiguration
-                algorithm={algorithm}
-                plan={plan}
-                provider={provider}
-                previewBusy={previewBusy}
-                selectedProvider={selectedProvider}
-                onAlgorithmChange={(next) => {
-                  setAlgorithm(next);
-                  invalidatePreview();
-                }}
-                onProviderChange={(next) => {
-                  setProvider(next);
-                  invalidatePreview();
-                }}
-              />
-            ) : null}
-            {currentIndex === 1 ? <CustodyPreview preview={preview} error={previewError} /> : null}
-            {currentIndex === 2 && preview ? (
-              <CustodyGeneration
-                busy={keyBusy || operation?.status === "queued"}
-                error={keyError}
-                pendingApproval={pendingApproval}
-                managedKey={managedKey}
-                preview={preview}
-                onGenerate={() => void generateManagedKey()}
-                onAction={(action, keyId) => void runManagedKeyAction(action, keyId)}
-                actionsDisabled={!isCurrentManagedKeyProvider(managedKeyProvider, plan.configured_providers ?? [plan.configured_provider])}
-              />
-            ) : null}
-          </StepShell>
+          {lapsed ? <LicenseNotice>{t("license.lapsed.managedKeys")}</LicenseNotice> : null}
+          {lapsed ? null : (
+            <StepShell
+              currentIndex={currentIndex}
+              steps={localizedSteps}
+              progressLabel={t("caHierarchy.custody.progress")}
+              onPrevious={currentIndex > 0 ? () => setCurrentIndex((index) => Math.max(0, index - 1)) : undefined}
+              onNext={currentIndex === 0 ? () => void reviewGeneration() : currentIndex === 1 ? () => setCurrentIndex(2) : undefined}
+              nextDisabled={currentIndex === 0 ? !provider || previewBusy : !previewIsSafe}
+              nextLabel={currentIndex === 0 ? t("caHierarchy.custody.review") : t("caHierarchy.custody.continue")}
+            >
+              {currentIndex === 0 ? (
+                <CustodyConfiguration
+                  algorithm={algorithm}
+                  plan={plan}
+                  provider={provider}
+                  previewBusy={previewBusy}
+                  selectedProvider={selectedProvider}
+                  onAlgorithmChange={(next) => {
+                    setAlgorithm(next);
+                    invalidatePreview();
+                  }}
+                  onProviderChange={(next) => {
+                    setProvider(next);
+                    invalidatePreview();
+                  }}
+                />
+              ) : null}
+              {currentIndex === 1 ? <CustodyPreview preview={preview} error={previewError} /> : null}
+              {currentIndex === 2 && preview ? (
+                <CustodyGeneration
+                  busy={keyBusy || operation?.status === "queued"}
+                  error={keyError}
+                  pendingApproval={pendingApproval}
+                  managedKey={managedKey}
+                  preview={preview}
+                  onGenerate={() => void generateManagedKey()}
+                  onAction={(action, keyId) => void runManagedKeyAction(action, keyId)}
+                  actionsDisabled={!isCurrentManagedKeyProvider(managedKeyProvider, plan.configured_providers ?? [plan.configured_provider])}
+                />
+              ) : null}
+            </StepShell>
+          )}
         </>
       ) : null}
     </section>
@@ -487,14 +558,24 @@ function CustodyConfiguration({
           <CardHeader>
             <CardTitle>
               {runningLabels.length > 1
-                ? t("caHierarchy.custody.configuredMany", { providers: runningLabels.join(", ") })
+                ? t("caHierarchy.custody.configuredMany", {
+                    providers: runningLabels.join(", "),
+                  })
                 : configured
-                  ? t("caHierarchy.custody.configured", { provider: configured.label })
+                  ? t("caHierarchy.custody.configured", {
+                      provider: configured.label,
+                    })
                   : t("caHierarchy.custody.notConfigured")}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
-            {pinned ? <p className="font-medium text-foreground">{t("caHierarchy.custody.tenantPinned", { provider: pinned.label })}</p> : null}
+            {pinned ? (
+              <p className="font-medium text-foreground">
+                {t("caHierarchy.custody.tenantPinned", {
+                  provider: pinned.label,
+                })}
+              </p>
+            ) : null}
             <p>{plan.security_boundary}</p>
             <p>{t("caHierarchy.custody.startupOnly")}</p>
             <p className="font-medium text-foreground">
@@ -557,7 +638,10 @@ function CustodyPreview({ preview, error }: { preview: ManagedKeyGenerationPrevi
         <CardHeader>
           <CardTitle>{t(preview.effect_free ? "caHierarchy.custody.nothingChanged" : "caHierarchy.custody.blocked")}</CardTitle>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("caHierarchy.custody.previewCounts", { writes: preview.preview_writes.length, calls: preview.preview_external_effects.length })}
+            {t("caHierarchy.custody.previewCounts", {
+              writes: preview.preview_writes.length,
+              calls: preview.preview_external_effects.length,
+            })}
           </p>
         </CardHeader>
         <CardContent>
@@ -633,7 +717,10 @@ function CustodyGeneration({
         <CardHeader>
           <CardTitle>{t("caHierarchy.custody.reviewedReady")}</CardTitle>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("caHierarchy.custody.reviewedReadyDetail", { provider: preview.provider_label, algorithm: preview.algorithm })}
+            {t("caHierarchy.custody.reviewedReadyDetail", {
+              provider: preview.provider_label,
+              algorithm: preview.algorithm,
+            })}
           </p>
         </CardHeader>
         <CardContent>
@@ -671,6 +758,7 @@ function ManagedKeyPendingApproval({ approval }: { approval: PendingManagedKeyAp
 
 function ManagedKeyPanel({
   busy,
+  canRotate = true,
   managedKey,
   onAction,
   actionsDisabled,
@@ -679,6 +767,7 @@ function ManagedKeyPanel({
   managedKey: ManagedKey;
   onAction: (action: "rotate" | "revoke" | "zeroize" | "verify_custody", keyId: string) => void;
   actionsDisabled: boolean;
+  canRotate?: boolean;
 }) {
   const { t, locale, timeZone } = useTranslation();
   const deletionPending = managedKey.state === "deletion_pending";
@@ -702,7 +791,7 @@ function ManagedKeyPanel({
           >
             {t("caHierarchy.custody.verifyButton")}
           </Button>
-          {(["rotate", "revoke", "zeroize"] as const).map((action) => (
+          {(canRotate ? (["rotate", "revoke", "zeroize"] as const) : (["revoke", "zeroize"] as const)).map((action) => (
             <Button
               key={action}
               type="button"
@@ -714,7 +803,9 @@ function ManagedKeyPanel({
                 (action === "zeroize" ? managedKey.state !== "active" && managedKey.state !== "revoked" : managedKey.state !== "active")
               }
               onClick={() => onAction(action, managedKey.key_id)}
-              aria-label={t(`caHierarchy.custody.actions.${action}.label`, { keyId: managedKey.key_id })}
+              aria-label={t(`caHierarchy.custody.actions.${action}.label`, {
+                keyId: managedKey.key_id,
+              })}
             >
               {t(`caHierarchy.custody.actions.${action}.button`)}
             </Button>
@@ -724,7 +815,12 @@ function ManagedKeyPanel({
       {actionsDisabled ? <p className="mt-3 text-sm text-status-warning">{t("caHierarchy.custody.providerUnavailable")}</p> : null}
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Fact label={t("caHierarchy.custody.algorithm")} value={managedKey.algorithm} />
-        <Fact label={t("caHierarchy.custody.version")} value={t("caHierarchy.custody.versionValue", { version: managedKey.version })} />
+        <Fact
+          label={t("caHierarchy.custody.version")}
+          value={t("caHierarchy.custody.versionValue", {
+            version: managedKey.version,
+          })}
+        />
         <Fact label={t("caHierarchy.custody.state")} value={deletionPending ? t("caHierarchy.custody.deletionPending") : managedKey.state} />
         <Fact
           label={t("caHierarchy.custody.custodyStatus")}

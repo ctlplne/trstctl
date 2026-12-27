@@ -28,7 +28,8 @@
       "zod": ["./node_modules/zod"],
       "vitest": ["./node_modules/vitest"],
       "@testing-library/react": ["./node_modules/@testing-library/react"],
-      "@testing-library/user-event": ["./node_modules/@testing-library/user-event"]
+      "@testing-library/user-event": ["./node_modules/@testing-library/user-event"],
+      "vitest-axe": ["./node_modules/vitest-axe"]
     },
     "types": ["vitest/globals", "@testing-library/jest-dom", "node"]
   },

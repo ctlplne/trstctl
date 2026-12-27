@@ -275,7 +275,7 @@ func (a *API) ManagedKeysServed() bool { return a.managedKeys != nil }
 
 func managedKeysDisabledProblem() *apiError {
 	return errStatus(http.StatusNotImplemented,
-		"managed keys are Enterprise: they need a license, and a KMS or HSM configured under managed_keys")
+		"Managed keys need an Enterprise license, and a KMS or HSM configured under managed_keys.")
 }
 
 const (

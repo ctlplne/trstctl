@@ -356,6 +356,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   an offline site in an HSM. A TPM and a local key-encryption key stay free. After a license
   lapses, keys that exist go on working and new ones are refused. Moving a signer's key store back
   to a local key never needs a license: `trstctl-signer --rewrap-keystore`.
+- **Without a license, a paid place says so.** The console shows one sentence in place of recording
+  search, audit anchoring, new report schedules and managed keys, and the API, command line and
+  SDKs answer a paid address with `403` and the license it needs instead of "not found". After a
+  license lapses, what exists stays visible and usable, and only the controls for new things are
+  gone. The console without the paid code has no trace of these places.
 - **Search across session recordings needs an Enterprise license.** Listing, opening, replaying,
   verifying, exporting and holding recordings stay free, and so does finding them by session,
   account, target and time.

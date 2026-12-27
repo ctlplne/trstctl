@@ -7,7 +7,8 @@ it says yes to everything, builds the control plane, the signer and the command
 line tool, starts them on an empty directory and tries each paid feature on
 each way in: API routes, command line, assistant interface, settings, signer
 flags and background jobs. A paid feature must not work, must not claim success
-and must not queue anything.
+and must not queue anything. A refusal over the API, the command line or the
+assistant interface has to say which license the feature needs.
 
 A feature whose code has not moved yet (tools/paidcode/paid-code.yaml says
 "moves soon" or "planned") may still work: it is reported as a GAP. With
@@ -76,6 +77,9 @@ COMMANDS = (
     ("provider_plane", ["provider", "customers", "overview"]),
 )
 
+# The sentence that a refusal has to hold.
+LICENSE_SENTENCE = re.compile(r"needs? an? (Enterprise|Provider) license")
+
 # Words in an assistant tool's name that mean a paid feature. A customer's own
 # control over its provider (provider_access, provider_permissions) is free.
 TOOL_WORDS = {
@@ -119,6 +123,12 @@ class Report:
             self.gaps.append(f"{line} (not moved yet: {self.unfinished[feature]})")
         else:
             self.failures.append(line)
+
+    def refusal(self, feature: str, what: str, answer: str) -> None:
+        if LICENSE_SENTENCE.search(answer):
+            self.refused += 1
+        else:
+            self.failures.append(f"{feature}: {what} was refused without saying which license it needs: {answer.strip()[:200]}")
 
     def finish(self) -> int:
         print(f"refused: {self.refused}")
@@ -205,7 +215,17 @@ class Server:
 
 
 def request(method: str, path: str, token: str | None, body: object) -> tuple[int, str]:
-    """Send one request to the local server. Status 0 means no answer."""
+    """Send one request to the local server. Status 0 means no answer. An answer that only
+    says "too many requests" tells nothing about the feature, so the request is sent again."""
+    for _ in range(60):
+        status, text = send(method, path, token, body)
+        if status != 429:
+            break
+        time.sleep(1)
+    return status, text
+
+
+def send(method: str, path: str, token: str | None, body: object) -> tuple[int, str]:
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # the throwaway server signs its own certificate
@@ -257,6 +277,9 @@ def says_no(text: str) -> bool:
         return True
     if '"ready":false' in flat and "license" in flat:
         return True
+    # The assistant interface answers with the number of entries instead of the entries.
+    if any(f'"{name}.count":"0"' in flat for name in ("items", "support_tiers", "configured_providers")):
+        return True
     return any(f'"{name}":[]' in flat for name in ("items", "schedules", "support_tiers"))
 
 
@@ -276,9 +299,9 @@ def try_routes(report: Report, token: str) -> None:
     for route in routes:
         path = re.sub(r"\{[^}]*\}", str(uuid.uuid4()), route)
         for method in ("GET", "POST"):
-            status, _ = request(method, path, token, {} if method == "POST" else None)
-            if status in (404, 405):
-                report.refused += 1
+            status, text = request(method, path, token, {} if method == "POST" else None)
+            if status in (403, 404, 405):
+                report.refusal(route_feature(route), f"{method} {route}", text)
             else:
                 report.works(route_feature(route), f"route of the Enterprise code exists: {method} {route} -> {status}")
     for feature, method, path, body in ACTIONS:
@@ -289,6 +312,8 @@ def try_routes(report: Report, token: str) -> None:
             report.works(feature, f"{method} {path} answered {status}")
         elif status in (400, 422) and "invalid JSON body" in text:
             report.failures.append(f"{feature}: {method} {path} proves nothing, the input was refused: {text[:200]}")
+        elif status >= 300:
+            report.refusal(feature, f"{method} {path}", text)
         else:
             report.refused += 1
     # Continuous anchoring reports its state; it must not claim to run.
@@ -311,7 +336,7 @@ def try_commands(report: Report, bin_dir: Path, run: Path, token: str) -> None:
         elif "unknown command" in done.stderr or "unknown flag" in done.stderr:
             report.failures.append(f"{feature}: trstctl-cli {' '.join(words)} proves nothing: {done.stderr.strip()[:200]}")
         else:
-            report.refused += 1
+            report.refusal(feature, f"trstctl-cli {' '.join(words)}", done.stderr + done.stdout)
 
 
 def try_assistant(report: Report, token: str) -> None:
@@ -330,6 +355,8 @@ def try_assistant(report: Report, token: str) -> None:
                 status, text = request("POST", f"/api/v1/mcp/tools/{name}", token, {})
                 if 200 <= status < 300 and not tool_says_no(text, token):
                     report.works(feature, f"assistant tool {name} answered {status}: {text[:400]}")
+                elif status in (403, 404):
+                    report.refusal(feature, f"assistant tool {name}", text)
                 else:
                     report.refused += 1
 

@@ -5524,7 +5524,7 @@
             ],
             "source_frontend": [
                 "web/src/pages/CAHierarchy.tsx",
-                "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
+                "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
                 "web/src/pages/Platform.tsx",
                 "web/src/__tests__/ca_hierarchy.test.tsx"
             ],
@@ -5583,14 +5583,14 @@
                 "ui": {
                     "evidence": [
                         "current_frontend_mapping: /ca-hierarchy?tab=custody serves six providers with startup requirements, effect-free preview, generation, lifecycle actions, and a dated signature proof of provider custody",
-                        "web/src/__tests__/ca_hierarchy.test.tsx proves the ready journey and a deliberately disabled/unattached oracle that must keep generation locked",
+                        "ee/web/src/__tests__/managed_key_custody.test.tsx proves the ready journey and a deliberately disabled/unattached oracle that must keep generation locked",
                         "target_gui_mapping: delivered for the operator lifecycle; dedicated continuous device-health history is separately deferred as an observability enhancement"
                     ],
                     "refs": [
                         "web/src/lib/navigation.ts",
                         "web/src/App.tsx",
                         "web/src/pages/CAHierarchy.tsx",
-                        "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
+                        "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
                         "web/src/pages/Platform.tsx"
                     ]
                 },
@@ -5748,7 +5748,7 @@
                         "status": "complete",
                         "evidence": [
                             "GET /api/v1/managed-keys/custody returns the configured provider, lifecycle attachment, exact blockers, and secret-free environment-variable/file-reference requirements for all six providers.",
-                            "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
+                            "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
                         ]
                     },
                     "preview": {

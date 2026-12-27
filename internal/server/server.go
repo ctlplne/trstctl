@@ -3727,7 +3727,8 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	if d.ProviderHandler != nil {
 		mux.Handle("/provider/", apiLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, d.ProviderHandler)))
 	} else {
-		mux.HandleFunc("/provider/", http.NotFound)
+		// The API says whether the provider plane needs a license or is not there.
+		mux.Handle("/provider/", apiHandler)
 	}
 	// Exact /provider is the provider console SPA entry. Its child namespace is
 	// a separate API plane and remains dark unless the licensed handler above is

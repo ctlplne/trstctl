@@ -6021,58 +6021,58 @@ stays in the inventory but cannot be changed until that provider returns.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRSTCTL_MANAGED_KEYS_ENABLED` | `false` | Enables licensed managed-key event/outbox assembly. When false, the routes fail closed; no provider is constructed. |
-| `TRSTCTL_MANAGED_KEYS_PROVIDER` | `aws` | Default custody provider: `aws`, `azure-key-vault`, `gcp-kms`, `pkcs11`, `tpm2`, or `yubihsm2`; a key goes to it when the request does not name one. Selection is startup-static ordinary interface injection, not a runtime plugin engine. |
-| `TRSTCTL_MANAGED_KEYS_PROVIDERS` | the provider above | Comma-separated providers the deployment runs at once; each one's settings below are required. |
-| `TRSTCTL_MANAGED_KEYS_TENANT_PROVIDERS` | unset | Comma-separated `<tenant-id>:<provider>` pins; a pinned tenant's keys go only to its provider. The tenant ID must be the canonical lowercase hyphenated UUID; any other spelling is refused at startup because it would pin nobody. |
-| `TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS` | `tpm2:4`, `yubihsm2:16`, `pkcs11:32`, cloud providers `100` | Comma-separated `<provider>:<limit>` pairs: how many managed keys one tenant may hold under that provider (1 to 100000). |
-| `TRSTCTL_MANAGED_KEYS_AWS_REGION` | unset | AWS region for KMS, for example `us-east-1`. Required when enabled. |
-| `TRSTCTL_MANAGED_KEYS_AWS_ENDPOINT` | unset | Optional absolute HTTPS endpoint override, used for VPC endpoints or partitions. Leave unset for regional AWS KMS. |
-| `TRSTCTL_MANAGED_KEYS_AWS_ALLOW_INSECURE_LOOPBACK` | `false` | Development-only plaintext opt-in. It is accepted only when the AWS endpoint is `http://localhost`, `http://127.0.0.0/8`, or `http://[::1]`; resolved non-loopback addresses still fail at dial time. |
-| `TRSTCTL_MANAGED_KEYS_AWS_ACCESS_KEY_ID` | unset | AWS access key id. Required for the current served AWS KMS backend. |
-| `TRSTCTL_MANAGED_KEYS_AWS_SECRET_ACCESS_KEY` | unset | Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
-| `TRSTCTL_MANAGED_KEYS_AWS_SECRET_ACCESS_KEY_FILE` | unset | File containing the AWS secret access key. Startup reads it, constructs the backend, and wipes the temporary file buffer. |
-| `TRSTCTL_MANAGED_KEYS_AWS_SESSION_TOKEN` | unset | Inline compatibility input. The isolated child-signer path rejects it; use the optional file variant. |
-| `TRSTCTL_MANAGED_KEYS_AWS_SESSION_TOKEN_FILE` | unset | Optional file containing the temporary session token. |
-| `TRSTCTL_MANAGED_KEYS_AWS_PRIVATE_EGRESS_CIDRS` | unset | Comma-separated private CIDRs explicitly granted to an AWS private/VPC endpoint. Metadata and link-local destinations remain blocked. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_VAULT_URL` | unset | Azure Key Vault or Managed HSM vault URL, for example `https://trstctl-prod.managedhsm.azure.net`. Required when provider is `azure-key-vault`. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_ENDPOINT` | unset | Optional absolute HTTPS endpoint override for private endpoints. Leave unset for the vault URL. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_ALLOW_INSECURE_LOOPBACK` | `false` | Development-only plaintext opt-in restricted to a loopback `vault_url` or endpoint; it cannot authorize private-network or public HTTP. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_BEARER_TOKEN` | unset | Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_BEARER_TOKEN_FILE` | unset | File containing the Azure bearer token. Startup reads it, constructs the backend, and wipes the temporary file buffer. Omit it when the signer uses workload identity. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_TENANT_ID` | unset | Entra tenant UUID for workload identity (`managed_keys.azure.workload_identity.tenant_id`). With the client ID and federated token file it replaces the bearer token: the signer exchanges the platform's projected token for short-lived Entra tokens itself, reusing each until shortly before it expires, and exchanges once as it starts so `/readyz` names a provider that cannot authenticate (A169-L2); when the platform rotates the token file, the next request exchanges the rotated token at once rather than reusing the access token minted from the old one (A169-L3). Exactly one of the bearer token (or its file) and workload identity may be set. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_CLIENT_ID` | unset | Entra application (client) UUID whose federated credential trusts the platform's token. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_FEDERATED_TOKEN_FILE` | unset | Projected token the platform rotates, for example a Kubernetes service-account token at `/var/run/secrets/azure/tokens/azure-identity-token`. Re-read at each exchange; trstctl creates no assertion of its own. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_AUTHORITY_HOST` | `https://login.microsoftonline.com` | Entra authority for sovereign clouds. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_SCOPE` | from the vault URL | Token scope; defaults to `https://managedhsm.azure.net/.default` for a Managed HSM pool and `https://vault.azure.net/.default` otherwise. |
-| `TRSTCTL_MANAGED_KEYS_AZURE_PRIVATE_EGRESS_CIDRS` | unset | Comma-separated private CIDRs explicitly granted to an Azure private endpoint. Metadata and link-local destinations remain blocked. |
-| `TRSTCTL_MANAGED_KEYS_GCP_PARENT` | unset | GCP Cloud KMS key-ring resource, for example `projects/P/locations/L/keyRings/R`. Required when provider is `gcp-kms`. |
-| `TRSTCTL_MANAGED_KEYS_GCP_ENDPOINT` | unset | Optional absolute HTTPS endpoint override for private service endpoints. Leave unset for `https://cloudkms.googleapis.com/v1`. |
-| `TRSTCTL_MANAGED_KEYS_GCP_ALLOW_INSECURE_LOOPBACK` | `false` | Development-only plaintext opt-in restricted to an HTTP loopback endpoint; it cannot authorize private-network or public HTTP. |
-| `TRSTCTL_MANAGED_KEYS_GCP_BEARER_TOKEN` | unset | Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
-| `TRSTCTL_MANAGED_KEYS_GCP_BEARER_TOKEN_FILE` | unset | File containing the GCP bearer token. Startup reads it, constructs the backend, and wipes the temporary file buffer. |
-| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_AUDIENCE` | unset | Workload identity pool provider for workload identity (`managed_keys.gcp.workload_identity.audience`), `//iam.googleapis.com/projects/N/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. With the subject token file it replaces the bearer token: the signer exchanges the platform's projected OIDC token at GCP Security Token Service for short-lived access tokens itself, reusing each until shortly before it expires, and exchanges once as it starts so `/readyz` names a provider that cannot authenticate (A169-L2); when the platform rotates the token file, the next request exchanges the rotated token at once rather than reusing the access token minted from the old one (A169-L3). Exactly one of the bearer token (or its file) and workload identity may be set. |
-| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_SUBJECT_TOKEN_FILE` | unset | Projected OIDC token the platform rotates, for example a Kubernetes service-account token whose audience the pool provider accepts. Re-read at each exchange; trstctl creates no assertion of its own. |
-| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_SERVICE_ACCOUNT` | unset | Optional service account email to impersonate through IAM Credentials, so Cloud KMS sees that account; without it the federated token is used directly. |
-| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_STS_ENDPOINT` | `https://sts.googleapis.com/v1/token` | Security Token Service endpoint (a private service endpoint). |
-| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_IMPERSONATION_ENDPOINT` | IAM Credentials `generateAccessToken` for the service account | Impersonation endpoint override; needs a service account. |
-| `TRSTCTL_MANAGED_KEYS_GCP_PRIVATE_EGRESS_CIDRS` | unset | Comma-separated private CIDRs explicitly granted to a GCP private service endpoint. Metadata and link-local destinations remain blocked. |
-| `TRSTCTL_MANAGED_KEYS_PKCS11_MODULE_PATH` | unset | Native PKCS#11 module path, for example `libsofthsm2.so`, nShield `cknfast`, or Luna `Cryptoki`. Required when provider is `pkcs11`. |
-| `TRSTCTL_MANAGED_KEYS_PKCS11_TOKEN_LABEL` | unset | Initialized token label to log in to. Required when provider is `pkcs11`. |
-| `TRSTCTL_MANAGED_KEYS_PKCS11_USER_PIN` | unset | Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
-| `TRSTCTL_MANAGED_KEYS_PKCS11_USER_PIN_FILE` | unset | File containing the PKCS#11 user PIN. Startup reads it, constructs the backend, and wipes the temporary file buffer. |
-| `TRSTCTL_MANAGED_KEYS_PKCS11_KEY_LABEL_PREFIX` | `trstctl-pkcs11` | Label prefix for generated token objects. |
-| `TRSTCTL_MANAGED_KEYS_TPM2_PATH` | unset | Linux TPM device (for example `/dev/tpmrm0`) or swtpm Unix socket. Required for `tpm2`. |
-| `TRSTCTL_MANAGED_KEYS_TPM2_OWNER_AUTH` | unset | Inline compatibility input. The isolated child-signer path rejects it; use `OWNER_AUTH_FILE` when hierarchy auth is required. |
-| `TRSTCTL_MANAGED_KEYS_TPM2_OWNER_AUTH_FILE` | unset | Optional file containing TPM owner-hierarchy authorization. |
-| `TRSTCTL_MANAGED_KEYS_TPM2_KEY_AUTH` | unset | Inline compatibility input. The isolated child-signer path rejects it; use `KEY_AUTH_FILE`. |
-| `TRSTCTL_MANAGED_KEYS_TPM2_KEY_AUTH_FILE` | unset | Optional file containing authorization assigned to generated signing objects. |
-| `TRSTCTL_MANAGED_KEYS_TPM2_PERSISTENT_HANDLE_BASE` | `0x81010000` | First signer-owned persistent handle. The first 256 handles remain the legacy fresh-key bank; operation-aware keys deterministically probe the remaining persistent range and carry the full durable-operation digest in immutable `TPM Public.AuthPolicy`. Foreign occupied handles are skipped, never adopted or overwritten. |
-| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_MODULE_PATH` | unset | Path to Yubico's `yubihsm_pkcs11` module. Required for `yubihsm2`. |
-| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_TOKEN_LABEL` | unset | Token/connector label selected through the vendor PKCS#11 ABI. |
-| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_USER_PIN` | unset | Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
-| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_USER_PIN_FILE` | unset | File containing the YubiHSM authentication value/PIN. |
-| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_KEY_LABEL_PREFIX` | `trstctl-pkcs11` | Label prefix for generated YubiHSM signing objects. |
+| `TRSTCTL_MANAGED_KEYS_ENABLED` | `false` | Enterprise. Enables licensed managed-key event/outbox assembly. When false, the routes fail closed; no provider is constructed. |
+| `TRSTCTL_MANAGED_KEYS_PROVIDER` | `aws` | Enterprise. Default custody provider: `aws`, `azure-key-vault`, `gcp-kms`, `pkcs11`, `tpm2`, or `yubihsm2`; a key goes to it when the request does not name one. Selection is startup-static ordinary interface injection, not a runtime plugin engine. |
+| `TRSTCTL_MANAGED_KEYS_PROVIDERS` | the provider above | Enterprise. Comma-separated providers the deployment runs at once; each one's settings below are required. |
+| `TRSTCTL_MANAGED_KEYS_TENANT_PROVIDERS` | unset | Enterprise. Comma-separated `<tenant-id>:<provider>` pins; a pinned tenant's keys go only to its provider. The tenant ID must be the canonical lowercase hyphenated UUID; any other spelling is refused at startup because it would pin nobody. |
+| `TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS` | `tpm2:4`, `yubihsm2:16`, `pkcs11:32`, cloud providers `100` | Enterprise. Comma-separated `<provider>:<limit>` pairs: how many managed keys one tenant may hold under that provider (1 to 100000). |
+| `TRSTCTL_MANAGED_KEYS_AWS_REGION` | unset | Enterprise. AWS region for KMS, for example `us-east-1`. Required when enabled. |
+| `TRSTCTL_MANAGED_KEYS_AWS_ENDPOINT` | unset | Enterprise. Optional absolute HTTPS endpoint override, used for VPC endpoints or partitions. Leave unset for regional AWS KMS. |
+| `TRSTCTL_MANAGED_KEYS_AWS_ALLOW_INSECURE_LOOPBACK` | `false` | Enterprise. Development-only plaintext opt-in. It is accepted only when the AWS endpoint is `http://localhost`, `http://127.0.0.0/8`, or `http://[::1]`; resolved non-loopback addresses still fail at dial time. |
+| `TRSTCTL_MANAGED_KEYS_AWS_ACCESS_KEY_ID` | unset | Enterprise. AWS access key id. Required for the current served AWS KMS backend. |
+| `TRSTCTL_MANAGED_KEYS_AWS_SECRET_ACCESS_KEY` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
+| `TRSTCTL_MANAGED_KEYS_AWS_SECRET_ACCESS_KEY_FILE` | unset | Enterprise. File containing the AWS secret access key. Startup reads it, constructs the backend, and wipes the temporary file buffer. |
+| `TRSTCTL_MANAGED_KEYS_AWS_SESSION_TOKEN` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use the optional file variant. |
+| `TRSTCTL_MANAGED_KEYS_AWS_SESSION_TOKEN_FILE` | unset | Enterprise. Optional file containing the temporary session token. |
+| `TRSTCTL_MANAGED_KEYS_AWS_PRIVATE_EGRESS_CIDRS` | unset | Enterprise. Comma-separated private CIDRs explicitly granted to an AWS private/VPC endpoint. Metadata and link-local destinations remain blocked. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_VAULT_URL` | unset | Enterprise. Azure Key Vault or Managed HSM vault URL, for example `https://trstctl-prod.managedhsm.azure.net`. Required when provider is `azure-key-vault`. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_ENDPOINT` | unset | Enterprise. Optional absolute HTTPS endpoint override for private endpoints. Leave unset for the vault URL. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_ALLOW_INSECURE_LOOPBACK` | `false` | Enterprise. Development-only plaintext opt-in restricted to a loopback `vault_url` or endpoint; it cannot authorize private-network or public HTTP. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_BEARER_TOKEN` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_BEARER_TOKEN_FILE` | unset | Enterprise. File containing the Azure bearer token. Startup reads it, constructs the backend, and wipes the temporary file buffer. Omit it when the signer uses workload identity. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_TENANT_ID` | unset | Enterprise. Entra tenant UUID for workload identity (`managed_keys.azure.workload_identity.tenant_id`). With the client ID and federated token file it replaces the bearer token: the signer exchanges the platform's projected token for short-lived Entra tokens itself, reusing each until shortly before it expires, and exchanges once as it starts so `/readyz` names a provider that cannot authenticate (A169-L2); when the platform rotates the token file, the next request exchanges the rotated token at once rather than reusing the access token minted from the old one (A169-L3). Exactly one of the bearer token (or its file) and workload identity may be set. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_CLIENT_ID` | unset | Enterprise. Entra application (client) UUID whose federated credential trusts the platform's token. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_FEDERATED_TOKEN_FILE` | unset | Enterprise. Projected token the platform rotates, for example a Kubernetes service-account token at `/var/run/secrets/azure/tokens/azure-identity-token`. Re-read at each exchange; trstctl creates no assertion of its own. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_AUTHORITY_HOST` | `https://login.microsoftonline.com` | Enterprise. Entra authority for sovereign clouds. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_WORKLOAD_SCOPE` | from the vault URL | Enterprise. Token scope; defaults to `https://managedhsm.azure.net/.default` for a Managed HSM pool and `https://vault.azure.net/.default` otherwise. |
+| `TRSTCTL_MANAGED_KEYS_AZURE_PRIVATE_EGRESS_CIDRS` | unset | Enterprise. Comma-separated private CIDRs explicitly granted to an Azure private endpoint. Metadata and link-local destinations remain blocked. |
+| `TRSTCTL_MANAGED_KEYS_GCP_PARENT` | unset | Enterprise. GCP Cloud KMS key-ring resource, for example `projects/P/locations/L/keyRings/R`. Required when provider is `gcp-kms`. |
+| `TRSTCTL_MANAGED_KEYS_GCP_ENDPOINT` | unset | Enterprise. Optional absolute HTTPS endpoint override for private service endpoints. Leave unset for `https://cloudkms.googleapis.com/v1`. |
+| `TRSTCTL_MANAGED_KEYS_GCP_ALLOW_INSECURE_LOOPBACK` | `false` | Enterprise. Development-only plaintext opt-in restricted to an HTTP loopback endpoint; it cannot authorize private-network or public HTTP. |
+| `TRSTCTL_MANAGED_KEYS_GCP_BEARER_TOKEN` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
+| `TRSTCTL_MANAGED_KEYS_GCP_BEARER_TOKEN_FILE` | unset | Enterprise. File containing the GCP bearer token. Startup reads it, constructs the backend, and wipes the temporary file buffer. |
+| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_AUDIENCE` | unset | Enterprise. Workload identity pool provider for workload identity (`managed_keys.gcp.workload_identity.audience`), `//iam.googleapis.com/projects/N/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. With the subject token file it replaces the bearer token: the signer exchanges the platform's projected OIDC token at GCP Security Token Service for short-lived access tokens itself, reusing each until shortly before it expires, and exchanges once as it starts so `/readyz` names a provider that cannot authenticate (A169-L2); when the platform rotates the token file, the next request exchanges the rotated token at once rather than reusing the access token minted from the old one (A169-L3). Exactly one of the bearer token (or its file) and workload identity may be set. |
+| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_SUBJECT_TOKEN_FILE` | unset | Enterprise. Projected OIDC token the platform rotates, for example a Kubernetes service-account token whose audience the pool provider accepts. Re-read at each exchange; trstctl creates no assertion of its own. |
+| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_SERVICE_ACCOUNT` | unset | Enterprise. Optional service account email to impersonate through IAM Credentials, so Cloud KMS sees that account; without it the federated token is used directly. |
+| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_STS_ENDPOINT` | `https://sts.googleapis.com/v1/token` | Enterprise. Security Token Service endpoint (a private service endpoint). |
+| `TRSTCTL_MANAGED_KEYS_GCP_WORKLOAD_IMPERSONATION_ENDPOINT` | IAM Credentials `generateAccessToken` for the service account | Enterprise. Impersonation endpoint override; needs a service account. |
+| `TRSTCTL_MANAGED_KEYS_GCP_PRIVATE_EGRESS_CIDRS` | unset | Enterprise. Comma-separated private CIDRs explicitly granted to a GCP private service endpoint. Metadata and link-local destinations remain blocked. |
+| `TRSTCTL_MANAGED_KEYS_PKCS11_MODULE_PATH` | unset | Enterprise. Native PKCS#11 module path, for example `libsofthsm2.so`, nShield `cknfast`, or Luna `Cryptoki`. Required when provider is `pkcs11`. |
+| `TRSTCTL_MANAGED_KEYS_PKCS11_TOKEN_LABEL` | unset | Enterprise. Initialized token label to log in to. Required when provider is `pkcs11`. |
+| `TRSTCTL_MANAGED_KEYS_PKCS11_USER_PIN` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
+| `TRSTCTL_MANAGED_KEYS_PKCS11_USER_PIN_FILE` | unset | Enterprise. File containing the PKCS#11 user PIN. Startup reads it, constructs the backend, and wipes the temporary file buffer. |
+| `TRSTCTL_MANAGED_KEYS_PKCS11_KEY_LABEL_PREFIX` | `trstctl-pkcs11` | Enterprise. Label prefix for generated token objects. |
+| `TRSTCTL_MANAGED_KEYS_TPM2_PATH` | unset | Enterprise. Linux TPM device (for example `/dev/tpmrm0`) or swtpm Unix socket. Required for `tpm2`. |
+| `TRSTCTL_MANAGED_KEYS_TPM2_OWNER_AUTH` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use `OWNER_AUTH_FILE` when hierarchy auth is required. |
+| `TRSTCTL_MANAGED_KEYS_TPM2_OWNER_AUTH_FILE` | unset | Enterprise. Optional file containing TPM owner-hierarchy authorization. |
+| `TRSTCTL_MANAGED_KEYS_TPM2_KEY_AUTH` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use `KEY_AUTH_FILE`. |
+| `TRSTCTL_MANAGED_KEYS_TPM2_KEY_AUTH_FILE` | unset | Enterprise. Optional file containing authorization assigned to generated signing objects. |
+| `TRSTCTL_MANAGED_KEYS_TPM2_PERSISTENT_HANDLE_BASE` | `0x81010000` | Enterprise. First signer-owned persistent handle. The first 256 handles remain the legacy fresh-key bank; operation-aware keys deterministically probe the remaining persistent range and carry the full durable-operation digest in immutable `TPM Public.AuthPolicy`. Foreign occupied handles are skipped, never adopted or overwritten. |
+| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_MODULE_PATH` | unset | Enterprise. Path to Yubico's `yubihsm_pkcs11` module. Required for `yubihsm2`. |
+| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_TOKEN_LABEL` | unset | Enterprise. Token/connector label selected through the vendor PKCS#11 ABI. |
+| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_USER_PIN` | unset | Enterprise. Inline compatibility input. The isolated child-signer path rejects it; use the file variant. |
+| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_USER_PIN_FILE` | unset | Enterprise. File containing the YubiHSM authentication value/PIN. |
+| `TRSTCTL_MANAGED_KEYS_YUBIHSM2_KEY_LABEL_PREFIX` | `trstctl-pkcs11` | Enterprise. Label prefix for generated YubiHSM signing objects. |
 
 | Provider | Shipped binding | Required proof substrate |
 | --- | --- | --- |

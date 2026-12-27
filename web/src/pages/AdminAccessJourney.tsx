@@ -66,7 +66,7 @@ import { OWN_REQUESTS_KEY, PAMOwnRequestsPanel, type OwnRequestActivation } from
 import { PAMBreakGlassPanel } from "@/pages/PAMBreakGlassPanel";
 import { PAMEmergencyRespondersPanel } from "@/pages/PAMEmergencyRespondersPanel";
 import { PAMSignInsPanel } from "@/pages/PAMSignInsPanel";
-import { PAMRecordingSearchPanel } from "@/pages/PAMRecordingSearchPanel";
+import { PaidPanel } from "@/edition/PaidPanel";
 import { PAMAccountFlagsPanel } from "@/pages/PAMAccountFlagsPanel";
 import { CustomRoleDialog } from "@/pages/access/CustomRoleDialog";
 import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
@@ -1502,7 +1502,9 @@ function AccessWorkspace() {
               {pamRows ? (
                 <PAMAccountFlagsPanel canAct={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
               ) : null}
-              {pamRows && user?.permissions?.some((permission) => permission === "*" || permission === "recordings:read") ? <PAMRecordingSearchPanel /> : null}
+              {pamRows && user?.permissions?.some((permission) => permission === "*" || permission === "recordings:read") ? (
+                <PaidPanel place="access.recordingSearch" props={{}} />
+              ) : null}
             </div>
           ) : null}
         </AccessDisclosure>

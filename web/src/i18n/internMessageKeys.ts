@@ -6,16 +6,11 @@ import { orderedMessageKeys } from "./catalog.en-US.runtime.gen.ts";
 
 const binding = "__trstctlCatalogKeys";
 
-const positionsOf = (keys: readonly string[]) => new Map(keys.map((key, index) => [key, index]));
-const corePositions = positionsOf(orderedMessageKeys);
+// Only the Core's IDs are shared: a paid screen's IDs have no place in the catalog until the
+// paid catalog has loaded.
+const positions = new Map(orderedMessageKeys.map((key, index) => [key, index]));
 
-/** laterKeys are the message IDs that follow the Core's in the running console. */
-export function createKeyInterner(laterKeys: readonly string[] = []) {
-  const positions = laterKeys.length ? positionsOf([...orderedMessageKeys, ...laterKeys]) : corePositions;
-  return (code: string, id: string) => internMessageKeys(code, id, positions);
-}
-
-export function internMessageKeys(code: string, id: string, positions = corePositions): string | null {
+export function internMessageKeys(code: string, id: string): string | null {
   if (code.includes(binding) || !/\b(?:t|translateNow|formatMessage)\s*\(/.test(code)) return null;
   const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, false);
   const parts: string[] = [];

@@ -2,6 +2,10 @@ import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/react";
 import * as axeMatchers from "vitest-axe/matchers";
 import { afterEach, expect } from "vitest";
+import { loadPaidMessages } from "@/edition/paidMessages";
+
+// Tests render paid screens directly, without the loader that brings their sentences.
+await loadPaidMessages();
 
 expect.extend(axeMatchers);
 

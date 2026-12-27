@@ -44,6 +44,10 @@ features:
       names: ["--managed-keys-config", "--tenant-kek-config", "--kms-provider", "--kms-key-ref", "--kms-wrap-command"]
       prefixes: [TRSTCTL_MANAGED_KEYS, TRSTCTL_TENANT_KEK, TRSTCTL_SIGNER_KMS, TRSTCTL_EDGE_CA_PKCS11]
     outside:
+      - path: internal/api/paid_addresses.go
+        state: stays
+        reason: Only the addresses and feature names, so that Core can say that an address needs a license.
+        covers: ["/api/v1/managed-keys", license.FeatureBYOK]
       - path: internal/api/managedkeys.go
         state: stays
         reason: Routes, refusals and errors; the service behind them is ee/managedkeys.
@@ -84,14 +88,6 @@ features:
       - path: cmd/trstctl-agent/edgeca_token_attestation.go
         state: stays
         reason: Reads the attestation of a TPM; the token part is in ee/agenthsm.
-      - path: web/src/lib/managedKeyActionIntent.ts
-        state: moves soon
-        order: console panels
-        reason: Paid screens for managed keys leave the Core console.
-      - path: web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx
-        state: moves soon
-        order: console panels
-        reason: Paid screens for managed keys leave the Core console.
       - path: internal/crypto/byok
         state: stays
         reason: Direct use of cryptography stays in internal/crypto; paid code calls it.
@@ -145,15 +141,15 @@ features:
         state: stays
         reason: A free walkthrough that names the route.
         covers: [/api/v1/managed-keys/rotate]
-      - path: web/src/pages/CAHierarchy.tsx
-        state: stays
-        reason: A free page that embeds the custody panels until they join the paid console.
-        covers: [import web/src/pages/cahierarchy/CAHierarchyCustodyParts]
   governance:
     ee: [ee/governance]
     signals:
       routes: [/api/v1/tenant/governance]
     outside:
+      - path: internal/api/paid_addresses.go
+        state: stays
+        reason: Only the addresses and feature names, so that Core can say that an address needs a license.
+        covers: [license.FeatureGovernance]
       - path: internal/api/single_operator.go
         state: stays
         reason: The single-operator setting is free and read by free approvals.
@@ -169,6 +165,10 @@ features:
       routes: [/scim/v2, /auth/saml, /auth/ldap, /api/v1/auth/saml, /api/v1/auth/ldap]
       prefixes: [TRSTCTL_AUTH_SAML, TRSTCTL_AUTH_LDAP, TRSTCTL_AUTH_SCIM, TRSTCTL_SCIM]
     outside:
+      - path: internal/api/paid_addresses.go
+        state: stays
+        reason: Only the addresses and feature names, so that Core can say that an address needs a license.
+        covers: [/auth/ldap, /auth/saml, /scim/v2, license.FeatureEnterpriseSSO]
       - path: internal/orchestrator/ldap_writeback.go
         state: stays
         reason: Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth.
@@ -254,18 +254,6 @@ features:
       - path: internal/orchestrator/compliance_report_run.go
         state: stays
         reason: Events of report runs that Core keeps and replays.
-      - path: web/src/pages/audit/AuditAnchoringPanel.tsx
-        state: moves soon
-        order: console panels
-        reason: Paid screens for anchoring and report schedules leave the Core console.
-      - path: web/src/pages/policy/ScheduleReportActions.tsx
-        state: moves soon
-        order: console panels
-        reason: Paid screens for anchoring and report schedules leave the Core console.
-      - path: web/src/pages/policy/ComplianceScheduleParts.tsx
-        state: moves soon
-        order: console panels
-        reason: Paid screens for anchoring and report schedules leave the Core console.
       - path: internal/store/compliance_report.go
         state: stays
         reason: Projections call these to replay and back up reports and anchors.
@@ -303,20 +291,16 @@ features:
         state: stays
         reason: "Mixed client: free on-demand reports and legal holds, and two paid calls that the server refuses without a license."
         covers: ["/api/v1/compliance/report-schedules/${encodeURIComponent(id)}/run", /api/v1/compliance/report-signing-key]
-      - path: web/src/pages/Policy.tsx
-        state: stays
-        reason: A free page that embeds the schedule panels until they join the paid console.
-        covers: [import web/src/pages/policy/ComplianceScheduleParts]
-      - path: web/src/pages/policy/ComplianceReportingPanels.tsx
-        state: stays
-        reason: Free on-demand reports that embed two paid schedule actions until those join the paid console.
-        covers: [import web/src/pages/policy/ScheduleReportActions]
   provider_plane:
     ee: [ee/provider]
     signals:
       routes: [/provider/v1, /api/v1/managed-offering]
       prefixes: [TRSTCTL_PROVIDER]
     outside:
+      - path: internal/api/paid_addresses.go
+        state: stays
+        reason: Only the addresses and feature names, so that Core can say that an address needs a license.
+        covers: [license.FeatureProviderPlane]
       - path: internal/psa
         state: moves soon
         order: provider services
@@ -447,6 +431,10 @@ features:
       routes: [/provider/v1/billing, /provider/v1/usage]
       prefixes: [TRSTCTL_PROVIDER_BILLING]
     outside:
+      - path: internal/api/paid_addresses.go
+        state: stays
+        reason: Only the addresses and feature names, so that Core can say that an address needs a license.
+        covers: [license.FeatureMetering]
       - path: internal/server/provider_billing_sync.go
         state: moves soon
         order: provider services
@@ -489,15 +477,7 @@ features:
         state: stays
         reason: Route, answer and refusal; the search is ee/pamsearch.
         covers: ["/api/v1/access/recordings/search*"]
-      - path: web/src/pages/PAMRecordingSearchPanel.tsx
-        state: moves soon
-        order: console panels
-        reason: Its console panel moves to ee/web.
       - path: internal/cli/command.go
         state: stays
         reason: The command line catalog holds names only; the server behind each route refuses without a license.
         covers: ["/api/v1/access/recordings/search*"]
-      - path: web/src/pages/AdminAccessJourney.tsx
-        state: stays
-        reason: A free page that embeds the search panel until it joins the paid console.
-        covers: [import web/src/pages/PAMRecordingSearchPanel]

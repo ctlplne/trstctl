@@ -178,7 +178,7 @@ func TestCorePendingTenantOffboardBlocksExistingCredential(t *testing.T) {
 	}
 }
 
-func TestProviderSurfaceIs404UnlessEditionHandlerIsAttached(t *testing.T) {
+func TestProviderSurfaceNeedsALicenseUnlessEditionHandlerIsAttached(t *testing.T) {
 	core := newProviderSeamServer(t, nil)
 	consoleReq := httptest.NewRequest(http.MethodGet, "/provider", nil)
 	consoleRec := httptest.NewRecorder()
@@ -189,8 +189,8 @@ func TestProviderSurfaceIs404UnlessEditionHandlerIsAttached(t *testing.T) {
 	coreReq := httptest.NewRequest(http.MethodGet, "/provider/v1/tenants", nil)
 	coreRec := httptest.NewRecorder()
 	core.handler.ServeHTTP(coreRec, coreReq)
-	if coreRec.Code != http.StatusNotFound {
-		t.Fatalf("unlicensed provider surface = %d, want 404", coreRec.Code)
+	if coreRec.Code != http.StatusForbidden || !strings.Contains(coreRec.Body.String(), "Provider plane needs a Provider license.") {
+		t.Fatalf("unlicensed provider surface = %d %s, want the license refusal", coreRec.Code, coreRec.Body.String())
 	}
 
 	var saw bool

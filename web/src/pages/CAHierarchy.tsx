@@ -1,4 +1,5 @@
 import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
+import { hasPaidPanel, PaidPanel } from "@/edition/PaidPanel";
 import { CEREMONY_SERVER_FLOOR, ceremonyStatusText, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
@@ -59,7 +60,6 @@ import {
   CeremonySection,
   managedIntermediateDefaultSpec,
 } from "./cahierarchy/CAHierarchyCeremonyParts";
-import { ManagedKeyCustodyWorkspace } from "./cahierarchy/CAHierarchyCustodyParts";
 import { KeyValue, LabeledInput, LabeledSelect, OfflineSpecFields, type OfflineCAForm } from "./cahierarchy/CAHierarchyFormParts";
 import { ExistingCAImportWorkflow, type ExistingCAForm, type ExistingCAImportMode } from "./cahierarchy/CAHierarchyExistingImportParts";
 import { CARekeyPanel } from "./cahierarchy/CAHierarchyRekeyParts";
@@ -122,7 +122,9 @@ type RotationReviewState = {
   request: CAAuthorityRotationRequest;
 };
 
-const caWorkspaceTabIDs: readonly CAWorkspaceTab[] = ["overview", "authorities", "lifecycle", "imports", "custody"];
+// Key custody is a paid place; a console without it has no such tab.
+const hasCustodyTab = hasPaidPanel("caHierarchy.managedKeys");
+const caWorkspaceTabIDs: readonly CAWorkspaceTab[] = ["overview", "authorities", "lifecycle", "imports", ...(hasCustodyTab ? (["custody"] as const) : [])];
 const CAOfflineCrossSignPanel = lazy(() =>
   import("./cahierarchy/CAHierarchyOfflineCrossSignParts").then((parts) => ({ default: parts.CAOfflineCrossSignPanel })),
 );
@@ -882,7 +884,7 @@ export function CAHierarchy() {
           { id: "authorities", label: t("caHierarchy.workspace.tabs.authorities") },
           { id: "lifecycle", label: t("caHierarchy.workspace.tabs.lifecycle") },
           { id: "imports", label: t("caHierarchy.workspace.tabs.imports") },
-          { id: "custody", label: t("caHierarchy.workspace.tabs.custody") },
+          ...(hasCustodyTab ? [{ id: "custody" as const, label: t("caHierarchy.workspace.tabs.custody") }] : []),
         ]}
         active={tab}
         onChange={selectTab}
@@ -1155,9 +1157,11 @@ export function CAHierarchy() {
         />
       </div>
 
-      <div {...tabPanelProps("ca", "custody")} className={tab === "custody" ? undefined : "hidden"}>
-        <ManagedKeyCustodyWorkspace />
-      </div>
+      {hasCustodyTab && (
+        <div {...tabPanelProps("ca", "custody")} className={tab === "custody" ? undefined : "hidden"}>
+          <PaidPanel place="caHierarchy.managedKeys" props={{}} />
+        </div>
+      )}
 
       {issuerDialogType && (
         <IssuerSetupDialog

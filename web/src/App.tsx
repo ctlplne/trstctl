@@ -11,6 +11,7 @@ import { IntlProvider } from "@/i18n/I18nProvider";
 import { RehearsalCopyBanner } from "@/components/RehearsalCopyBanner";
 import { isSupportedLocale } from "@/i18n/messages";
 import { paidConsole } from "@paid-console";
+import { withPaidMessages } from "@/edition/paidMessages";
 // Login stays an eager import: it is the pre-auth fast path and must render
 // without waiting on a second chunk.
 import { Login } from "@/pages/Login";
@@ -76,7 +77,7 @@ const RequestCredential = lazyPage(() => import("@/pages/RequestCredential"), "R
 const Styleguide = import.meta.env.DEV ? lazyPage(() => import("@/pages/Styleguide"), "Styleguide") : null;
 const Journeys = lazyPage(() => import("@/pages/Journeys"), "Journeys");
 // The pages that the paid console adds; a console built without it has none.
-const paidRoutes = paidConsole.routes.map(({ path, plane, load }) => ({ path, plane, Page: lazy(load) }));
+const paidRoutes = paidConsole.routes.map(({ path, plane, load }) => ({ path, plane, Page: lazy(withPaidMessages(load)) }));
 
 /** RequireAuth gates the app behind a resolved session, redirecting to login
  * when there is none. */

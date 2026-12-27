@@ -1,4 +1,3 @@
-import { paidConsole } from "@paid-console";
 import { defaultMessageValues, orderedMessageKeys } from "@/i18n/catalog.en-US.runtime.gen";
 
 export const defaultLocale = "en-US";
@@ -2578,43 +2577,6 @@ export const messages = {
     defaultMessage: "{count, plural, one {# responder saved} other {# responders saved}}",
     description: "Emergency access (A258).",
   },
-  "admin.access.recordingSearch.heading": { defaultMessage: "Search session recordings", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.description": {
-    defaultMessage:
-      "Find a command, statement or text across every recorded session: SSH commands and output, SQL statements and results, remote desktop indexes. Results are masked, typed input is never searched, and every search is recorded.",
-    description: "Recording search (A275).",
-  },
-  "admin.access.recordingSearch.form": { defaultMessage: "Search recordings", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.query": { defaultMessage: "Text to find (at least 3 characters)", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.target": { defaultMessage: "Target ID (optional)", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.search": { defaultMessage: "Search", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.searching": { defaultMessage: "Searching recordings", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.failed": { defaultMessage: "The recordings could not be searched", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.summary": {
-    defaultMessage: "{matches, plural, one {# match} other {# matches}} in {sessions, plural, one {# recording} other {# recordings}} searched.",
-    description: "Recording search (A275).",
-  },
-  "admin.access.recordingSearch.summaryTruncated": {
-    defaultMessage:
-      "{matches, plural, one {# match} other {# matches}} in {sessions, plural, one {# recording} other {# recordings}} searched; a limit stopped the search early — narrow it to see more.",
-    description: "Recording search (A275).",
-  },
-  "admin.access.recordingSearch.none": { defaultMessage: "Nothing in the recordings matches.", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.results": { defaultMessage: "Matching recorded lines", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.session": { defaultMessage: "Session", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.where": { defaultMessage: "Target and person", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.what": { defaultMessage: "Found in", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.line": { defaultMessage: "Line (masked)", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.open": {
-    defaultMessage: "{started}, at {at}",
-    description: "Recording search (A275): a link to the session; its start and the line's offset.",
-  },
-  "admin.access.recordingSearch.sourceCommand": { defaultMessage: "SSH command", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.sourceSQL": { defaultMessage: "SQL statement", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.sourceResult": { defaultMessage: "SQL result", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.sourceOutput": { defaultMessage: "Terminal output", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.sourceIndex": { defaultMessage: "Desktop index", description: "Recording search (A275)." },
-  "admin.access.recordingSearch.sourceRequest": { defaultMessage: "Recorded request", description: "Recording search (A275)." },
   "admin.access.flags.heading": { defaultMessage: "Orphaned and unused accounts", description: "Account flags (A276)." },
   "admin.access.gatewayPools.heading": { defaultMessage: "Gateway pools", description: "Gateway pools panel heading (A278)." },
   "admin.access.gatewayPools.description": {
@@ -5015,7 +4977,7 @@ export const messages = {
     description: "CA hierarchy overview summary of served lineage and direct discovery.",
   },
   "caHierarchy.workspace.custodyEmpty": {
-    defaultMessage: "No managed key is loaded; custody actions remain available in their workspace.",
+    defaultMessage: "The signer holds no authority key yet.",
     description: "CA hierarchy overview summary when no managed key has been generated or loaded.",
   },
   "caHierarchy.workspace.custodySigner": {
@@ -5036,238 +4998,9 @@ export const messages = {
     defaultMessage: "{name} on {destination}",
     description: "An identity in a list of choices whose name other identities share, with where it is installed.",
   },
-  "caHierarchy.custody.title": { defaultMessage: "Managed key custody", description: "Heading for the managed-key custody workspace." },
-  "caHierarchy.custody.description": {
-    defaultMessage: "Create and manage provider-held keys.",
-    description: "Plain-language explanation of the managed-key custody journey and its private-key boundary.",
-  },
-  "caHierarchy.custody.loading": {
-    defaultMessage: "Checking custody...",
-    description: "Managed-key custody loading state.",
-  },
-  "caHierarchy.custody.unavailable": {
-    defaultMessage: "Key custody is unavailable",
-    description: "Heading when the custody plan cannot be read.",
-  },
-  "caHierarchy.custody.loadFailed": {
-    defaultMessage: "Could not load custody setup",
-    description: "Fallback error when the custody plan request fails.",
-  },
-  "caHierarchy.custody.steps.configure.label": { defaultMessage: "Choose custody", description: "First managed-key journey step." },
-  "caHierarchy.custody.steps.configure.description": {
-    defaultMessage: "Choose provider and algorithm.",
-    description: "Description of the managed-key custody selection step.",
-  },
-  "caHierarchy.custody.steps.preview.label": { defaultMessage: "Review the plan", description: "Second managed-key journey step." },
-  "caHierarchy.custody.steps.preview.description": {
-    defaultMessage: "Check before creating a key.",
-    description: "Description of the effect-free managed-key preview step.",
-  },
-  "caHierarchy.custody.steps.generate.label": { defaultMessage: "Generate and manage", description: "Third managed-key journey step." },
-  "caHierarchy.custody.steps.generate.description": {
-    defaultMessage: "Create the reviewed key.",
-    description: "Description of the managed-key execution step.",
-  },
-  "caHierarchy.custody.progress": { defaultMessage: "Managed key custody progress", description: "Accessible label for managed-key journey progress." },
-  "caHierarchy.custody.review": { defaultMessage: "Review generation plan", description: "Action that requests an effect-free managed-key preview." },
-  "caHierarchy.custody.continue": { defaultMessage: "Continue to generation", description: "Action that advances from a safe preview to generation." },
-  "caHierarchy.custody.chooseTitle": { defaultMessage: "Choose key custody", description: "Heading above custody provider and algorithm selection." },
-  "caHierarchy.custody.chooseDescription": {
-    defaultMessage: "Provider holds private bytes; trstctl holds the handle.",
-    description: "Explanation of custody provider selection and non-extractability.",
-  },
-  "caHierarchy.custody.provider": { defaultMessage: "Custody provider", description: "Label for the managed-key custody provider selection." },
-  "caHierarchy.custody.providerHelp": {
-    defaultMessage: "Use this server's provider.",
-    description: "Help below custody provider selection.",
-  },
-  "caHierarchy.custody.algorithm": { defaultMessage: "Key algorithm", description: "Label for managed-key algorithm selection." },
-  "caHierarchy.custody.algorithmHelp": {
-    defaultMessage: "Match policy and clients.",
-    description: "Help below managed-key algorithm selection.",
-  },
-  "caHierarchy.custody.configured": {
-    defaultMessage: "Configured now: {provider}",
-    description: "Heading naming the provider configured in the running server.",
-  },
-  "caHierarchy.custody.configuredMany": {
-    defaultMessage: "Running now: {providers}",
-    description: "A199: heading naming every provider the running server holds at once.",
-  },
-  "caHierarchy.custody.tenantPinned": {
-    defaultMessage: "This tenant's managed keys are pinned to {provider}.",
-    description: "A199: the caller's tenant may generate keys only under this provider.",
-  },
-  "caHierarchy.custody.notConfigured": { defaultMessage: "No provider is configured yet", description: "Heading when managed-key custody is disabled." },
-  "caHierarchy.custody.startupOnly": {
-    defaultMessage: "Set host file refs; restart control plane and signer.",
-    description: "Security guidance for custody configuration changes.",
-  },
-  "caHierarchy.custody.signerAttached": {
-    defaultMessage: "Managed-key lifecycle is attached.",
-    description: "Positive signer attachment status.",
-  },
-  "caHierarchy.custody.signerNotAttached": {
-    defaultMessage: "Managed-key lifecycle is not attached.",
-    description: "Negative signer attachment status.",
-  },
-  "caHierarchy.custody.requirements": { defaultMessage: "Provider requirements", description: "Fallback heading for custody provider requirements." },
-  "caHierarchy.custody.required": { defaultMessage: "Required", description: "Badge for a required custody setting." },
-  "caHierarchy.custody.optional": { defaultMessage: "Optional", description: "Badge for an optional custody setting." },
-  "caHierarchy.custody.fileReference": {
-    defaultMessage: "Secret file ref",
-    description: "Badge for a signer-only file reference that locates a secret.",
-  },
-  "caHierarchy.custody.noRequirements": {
-    defaultMessage: "No extra settings.",
-    description: "Empty state for a provider without settings.",
-  },
-  "caHierarchy.custody.setupNeeded": { defaultMessage: "Setup required", description: "Heading above custody configuration blockers." },
-  "caHierarchy.custody.previewLoading": {
-    defaultMessage: "Checking without changes.",
-    description: "Managed-key preview loading state.",
-  },
-  "caHierarchy.custody.previewFailed": {
-    defaultMessage: "Plan review failed",
-    description: "Fallback and heading for a managed-key preview error.",
-  },
-  "caHierarchy.custody.nothingChanged": { defaultMessage: "Nothing changed yet", description: "Heading confirming that a managed-key preview has no effects." },
-  "caHierarchy.custody.previewCounts": {
-    defaultMessage: "{writes} preview writes · {calls} outside calls",
-    description: "Counts proving the preview did not write state or call an external system.",
-  },
-  "caHierarchy.custody.privateKey": { defaultMessage: "Private key stays in", description: "Label for the provider custody boundary." },
-  "caHierarchy.custody.extractable": { defaultMessage: "Extractable", description: "Label showing whether private-key bytes can leave custody." },
-  "caHierarchy.custody.permission": { defaultMessage: "Permission needed", description: "Label for the generation permission." },
-  "caHierarchy.custody.approval": { defaultMessage: "Extra approval required", description: "Label for managed-key generation approval policy." },
-  "caHierarchy.custody.blocked": { defaultMessage: "Generation stays locked", description: "Heading above blockers returned by the managed-key preview." },
-  "caHierarchy.custody.executionWrites": {
-    defaultMessage: "Records to write",
-    description: "Heading above state writes expected during managed-key generation.",
-  },
-  "caHierarchy.custody.outsideEffects": {
-    defaultMessage: "Outside calls",
-    description: "Heading above external effects expected during managed-key generation.",
-  },
-  "caHierarchy.custody.proof": { defaultMessage: "How to prove it worked", description: "Heading above managed-key verification evidence." },
-  "caHierarchy.custody.reviewedReady": { defaultMessage: "Plan reviewed", description: "Heading before managed-key execution." },
-  "caHierarchy.custody.reviewedReadyDetail": {
-    defaultMessage: "Create {algorithm} in {provider}; private bytes stay there.",
-    description: "Final summary of the reviewed managed-key plan.",
-  },
-  "caHierarchy.custody.generating": { defaultMessage: "Generating key...", description: "Busy label while managed-key generation runs." },
-  "caHierarchy.custody.generate": { defaultMessage: "Generate managed key", description: "Action that executes the reviewed managed-key plan." },
-  "caHierarchy.custody.generateFailed": {
-    defaultMessage: "Could not create managed key",
-    description: "Fallback error for managed-key generation.",
-  },
-  "caHierarchy.custody.actionFailed": {
-    defaultMessage: "Could not {action} the managed key",
-    description: "Fallback error for a managed-key lifecycle action.",
-  },
-  "caHierarchy.custody.actionFailedTitle": { defaultMessage: "Managed key action failed", description: "Heading for a managed-key lifecycle action error." },
-  "caHierarchy.custody.operation.queued": {
-    defaultMessage: "Accepted. Checking provider.",
-    description: "A provider operation remains queued after its request returns.",
-  },
-  "caHierarchy.custody.operation.completed": {
-    defaultMessage: "Action recorded. Key refreshed.",
-    description: "A provider operation completed and inventory will refresh.",
-  },
-  "caHierarchy.custody.operation.failed": {
-    defaultMessage: "Provider failed. Check audit, restore, retry.",
-    description: "A provider operation exhausted its retries.",
-  },
-  "caHierarchy.custody.approvalPendingTitle": {
-    defaultMessage: "Approval needed",
-    description: "Heading for an exact pending managed-key dual-control request.",
-  },
-  "caHierarchy.custody.approvalPendingDetail": {
-    defaultMessage: "A different custodian must approve.",
-    description: "Explain the managed-key dual-control boundary.",
-  },
-  "caHierarchy.custody.approvalRequestID": {
-    defaultMessage: "Approval request ID",
-    description: "Accessible label for the exact pending managed-key request ID.",
-  },
-  "caHierarchy.custody.approvalPendingNext": {
-    defaultMessage: "After approval, retry here. Key unchanged.",
-    description: "Next step and exact browser request retention after a protected managed-key action opens approval.",
-  },
-  "caHierarchy.custody.intent.unavailable": {
-    defaultMessage: "Sign in and enable site storage; ask an admin about pending approval.",
-    description: "Fail closed when the browser cannot safely retain the exact managed-key action request through approval.",
-  },
-  "caHierarchy.custody.openApprovalRequests": {
-    defaultMessage: "Open approval requests",
-    description: "Link from key custody to the separate approval queue.",
-  },
-  "caHierarchy.custody.noKey": { defaultMessage: "No managed key yet", description: "Empty-state heading before reviewed key generation." },
-  "caHierarchy.custody.noKeyDetail": {
-    defaultMessage: "Create a key to inspect it.",
-    description: "Empty-state guidance before managed-key generation.",
-  },
-  "caHierarchy.custody.managedKey": { defaultMessage: "Managed key", description: "Heading for generated managed-key metadata." },
-  "caHierarchy.custody.inventoryTitle": { defaultMessage: "Managed keys", description: "Heading for durable managed-key inventory." },
-  "caHierarchy.custody.inventoryDetail": {
-    defaultMessage: "Records survive restart. Prove custody before use.",
-    description: "Distinguishes the durable managed-key record from the provider's actual retained key.",
-  },
-  "caHierarchy.custody.inventoryEmpty": { defaultMessage: "No managed keys yet", description: "Empty durable managed-key inventory." },
-  "caHierarchy.custody.inventoryLoading": { defaultMessage: "Loading keys...", description: "Busy state for managed-key inventory." },
-  "caHierarchy.custody.inventoryLoadFailed": {
-    defaultMessage: "Could not load keys",
-    description: "Error reading the managed-key inventory or one key.",
-  },
-  "caHierarchy.custody.inspectKey": { defaultMessage: "Inspect key", description: "Select a durable managed key to inspect and manage." },
-  "caHierarchy.custody.verifyButton": {
-    defaultMessage: "Verify key",
-    description: "Queue a fresh signer-isolated signature proof for the selected provider key.",
-  },
-  "caHierarchy.custody.custodyStatus": { defaultMessage: "Last custody proof", description: "Historical status of the last provider challenge signature." },
-  "caHierarchy.custody.providerCreated": {
-    defaultMessage: "Created at the provider {at}",
-    description: "A168-L3: when the cloud KMS itself created the managed key, as the provider reported it.",
-  },
-  "caHierarchy.custody.providerDeletion": {
-    defaultMessage: "Provider deletes it {at}",
-    description: "A168-L3: when the cloud KMS will destroy the key's material, once deletion is scheduled.",
-  },
-  "caHierarchy.custody.status.not_checked": { defaultMessage: "Not checked", description: "No provider proof has been recorded." },
-  "caHierarchy.custody.status.pending": { defaultMessage: "Checking provider", description: "The signer proof is queued or running." },
-  "caHierarchy.custody.status.verified": {
-    defaultMessage: "Verified then",
-    description: "The provider signed a challenge at the displayed time; it may have changed since.",
-  },
-  "caHierarchy.custody.status.unavailable": { defaultMessage: "Could not verify", description: "The last challenge could not prove provider custody." },
-  "caHierarchy.custody.loadMore": { defaultMessage: "Load more keys", description: "Read the next page of durable managed keys." },
-  "caHierarchy.custody.providerUnavailable": {
-    defaultMessage: "Restore provider to change key.",
-    description: "Prevents lifecycle actions on a key whose provider is not currently attached.",
-  },
-  "caHierarchy.custody.keyID": { defaultMessage: "key ID", description: "Accessible copy label for a managed-key identifier." },
-  "caHierarchy.custody.actions.rotate.button": { defaultMessage: "Rotate", description: "Managed-key rotate action." },
-  "caHierarchy.custody.actions.rotate.label": { defaultMessage: "Rotate key {keyId}", description: "Accessible label for managed-key rotation." },
-  "caHierarchy.custody.actions.revoke.button": { defaultMessage: "Revoke", description: "Managed-key revoke action." },
-  "caHierarchy.custody.actions.revoke.label": { defaultMessage: "Revoke key {keyId}", description: "Accessible label for managed-key revocation." },
-  "caHierarchy.custody.actions.zeroize.button": {
-    defaultMessage: "Request deletion",
-    description: "Cloud deletion may remain pending after provider acceptance.",
-  },
   "caHierarchy.custody.actions.zeroize.label": {
     defaultMessage: "Request deletion {keyId}",
     description: "Accessible label for managed-key deletion request.",
-  },
-  "caHierarchy.custody.version": { defaultMessage: "Version", description: "Managed-key version label." },
-  "caHierarchy.custody.versionValue": { defaultMessage: "Version {version}", description: "Managed-key version value." },
-  "caHierarchy.custody.state": {
-    defaultMessage: "Lifecycle state",
-    description: "Historical managed-key lifecycle state, separate from provider custody proof.",
-  },
-  "caHierarchy.custody.deletionPending": { defaultMessage: "Deletion pending", description: "Cloud managed-key deletion accepted but material may remain." },
-  "caHierarchy.custody.deletionPendingDetail": {
-    defaultMessage: "Signing blocked. Provider may retain this key; check its deletion deadline.",
-    description: "Cloud deletion is pending, not proven destruction.",
   },
   "caHierarchy.workspace.pendingCeremony": {
     defaultMessage: "Ceremony is {status} with {approvals} of {threshold} approvals.",
@@ -5935,34 +5668,6 @@ export const messages = {
   "protocols.tsaCertificates.rotated": { defaultMessage: "The TSA now signs under a new certificate.", description: "Notice after rotation." },
   "protocols.tsaCertificates.revoked": { defaultMessage: "The certificate is revoked and listed on the CRL.", description: "Notice after revocation." },
   "protocols.tsaCertificates.failed": { defaultMessage: "The TSA certificate action failed.", description: "Error title for TSA certificate actions." },
-  "audit.anchoring.heading": {
-    defaultMessage: "Continuous anchoring",
-    description: "Heading for the scheduled RFC 3161 timestamps over the tenant's full audit chain.",
-  },
-  "audit.anchoring.description": {
-    defaultMessage:
-      "Whenever this tenant's audit log grows, its full chain is timestamped on a fixed cadence and the timestamp is added to the log itself, so a record withheld and slipped in later, or one rewritten after it was anchored, shows up when an export is verified offline.",
-    description: "Explains what continuous audit anchoring proves.",
-  },
-  "audit.anchoring.descriptionUnlicensed": {
-    defaultMessage:
-      "This edition does not timestamp the audit log. A signed export still proves its own records and chain when you verify it offline, but no outside timestamp backs it.",
-    description: "States that continuous audit anchoring does not run in this edition.",
-  },
-  "audit.anchoring.state.anchoring": { defaultMessage: "Anchoring", description: "Continuous anchoring is running." },
-  "audit.anchoring.state.failing": { defaultMessage: "Failing", description: "The last continuous anchoring pass failed." },
-  "audit.anchoring.state.off": { defaultMessage: "Off", description: "Continuous anchoring is configured off." },
-  "audit.anchoring.state.unlicensed": { defaultMessage: "Not in this edition", description: "Continuous anchoring needs Enterprise audit compliance." },
-  "audit.anchoring.cadence": { defaultMessage: "Every {cadence}", description: "The anchoring cadence, such as every 60 minutes." },
-  "audit.anchoring.minutes": { defaultMessage: "{count} min", description: "A cadence in minutes." },
-  "audit.anchoring.count": { defaultMessage: "{count} anchors", description: "How many anchors the tenant has." },
-  "audit.anchoring.last": { defaultMessage: "Last anchored {time}", description: "When the tenant's chain was last anchored." },
-  "audit.anchoring.none": { defaultMessage: "No anchors yet.", description: "The tenant has no anchors." },
-  "audit.anchoring.through": { defaultMessage: "Through record", description: "Column: the tenant-local record the anchored head covers." },
-  "audit.anchoring.anchoredAt": { defaultMessage: "Timestamped", description: "Column: when the timestamp authority signed the anchor." },
-  "audit.anchoring.head": { defaultMessage: "Chain head", description: "Column: the anchored chain head." },
-  "audit.anchoring.verify": { defaultMessage: "Verify offline", description: "Label for the offline verification instructions." },
-  "audit.anchoring.error": { defaultMessage: "Could not load continuous anchoring.", description: "Error loading the anchoring status." },
   "audit.feeds.heading": {
     defaultMessage: "Scheduled collector feeds",
     description: "Heading for native scheduled audit delivery to external collectors.",
@@ -13213,11 +12918,11 @@ export const messages = {
     description: "Tenant migration choice: a local_file wrapper.",
   },
   "platform.tenantSeal.wrapperKindPKCS11": {
-    defaultMessage: "An HSM key the signer holds (the key never reaches the control plane)",
+    defaultMessage: "An HSM key the signer holds (the key never reaches the control plane). Needs an Enterprise license.",
     description: "Tenant migration choice: a pkcs11 wrapper the isolated signer holds.",
   },
   "platform.tenantSeal.wrapperKindKMS": {
-    defaultMessage: "A key the signer keeps under a cloud KMS key (the key never reaches the control plane)",
+    defaultMessage: "A key the signer keeps under a cloud KMS key (the key never reaches the control plane). Needs an Enterprise license.",
     description: "OD-10: tenant migration choice, a kms wrapper the isolated signer holds under a cloud KMS key.",
   },
   "platform.tenantSeal.wrapperIDKMS": {
@@ -15132,10 +14837,6 @@ export const messages = {
   "codesign.workflow.title": { defaultMessage: "Sign an artifact safely", description: "F50 signing workflow title." },
   "codesign.outcomes.serial": { defaultMessage: "Certificate {serial}", description: "Code signing: the serial number of the certificate that signed." },
   "protocols.tsaCertificates.state.ended": { defaultMessage: "Ended", description: "Timestamp authority: the current certificate is past its end." },
-  "caHierarchy.custody.compromised": {
-    defaultMessage: "Recorded as stolen or exposed: a certificate for this key was revoked. Make a new key and stop using this one.",
-    description: "Managed key: its certificate was revoked for key compromise.",
-  },
   "codesign.keys.revoked": { defaultMessage: "Revoked", description: "Code signing: the list of signing keys." },
   "codesign.keys.retired": { defaultMessage: "Exchanged", description: "Code signing: the list of signing keys." },
   "codesign.keys.ended": { defaultMessage: "Certificate ended", description: "Code signing: the list of signing keys." },
@@ -28111,66 +27812,6 @@ export const messages = {
     defaultMessage: "Framework",
     description: "Label for compliance report framework.",
   },
-  "policy.reporting.reportType": {
-    defaultMessage: "Report type",
-    description: "Label for compliance report type.",
-  },
-  "policy.reporting.cadenceDays": {
-    defaultMessage: "Cadence days",
-    description: "Label for compliance report schedule interval in days.",
-  },
-  "policy.reporting.recipientRef": {
-    defaultMessage: "Archive label (optional)",
-    description: "Operator correlation label only; it does not route a signed report.",
-  },
-  "policy.reporting.dispatchChannels": {
-    defaultMessage: "Announce on notification channels (optional)",
-    description: "Schedule form field: comma-separated notification channel IDs that receive a notice after each completed run.",
-  },
-  "policy.reporting.dispatchChannelsPlaceholder": {
-    defaultMessage: "webhook, email",
-    description: "Example notification channel IDs shown in the empty channels field.",
-  },
-  "policy.reporting.availableChannels": {
-    defaultMessage: "Available delivery channels",
-    description: "Tenant channels enabled to receive signed report notifications.",
-  },
-  "policy.reporting.noReadyChannels": {
-    defaultMessage: "No delivery channels are enabled. Review the schedule to check the report signer and archive.",
-    description: "Report routing guidance when a tenant has no enabled channels.",
-  },
-  "policy.reporting.configureChannels": {
-    defaultMessage: "Configure delivery channels",
-    description: "Open the alert center in a separate tab while keeping the report draft.",
-  },
-  "policy.reporting.ticketInstanceURLPlaceholder": {
-    defaultMessage: "https://example.service-now.com",
-    description: "Example ServiceNow instance URL shown in the empty field.",
-  },
-  "policy.reporting.dispatchChannelsHint": {
-    defaultMessage: "Each notice names the run, its SHA-256 and where to download it; the report itself stays in the archive.",
-    description: "Hint under the channels field explaining what a report notice carries.",
-  },
-  "policy.reporting.ticketEnabled": {
-    defaultMessage: "Open a ServiceNow ticket for each completed run",
-    description: "Schedule form checkbox that adds a ServiceNow ticket to the run's announcements.",
-  },
-  "policy.reporting.ticketInstanceURL": {
-    defaultMessage: "ServiceNow instance URL",
-    description: "Schedule form field: the operator-approved ServiceNow instance.",
-  },
-  "policy.reporting.ticketTokenRef": {
-    defaultMessage: "ServiceNow token reference",
-    description: "Schedule form field: the operator-approved credential reference, never a token value.",
-  },
-  "policy.reporting.ticketTable": {
-    defaultMessage: "ServiceNow table",
-    description: "Schedule form field: the ServiceNow table the ticket is opened in.",
-  },
-  "policy.reporting.afterEachRun": {
-    defaultMessage: "After each completed run",
-    description: "Schedule review heading for the announcements each completed run makes.",
-  },
   "policy.reporting.announcedOn": {
     defaultMessage: "Announced on: {targets}",
     description: "Schedule list: where each completed run is announced.",
@@ -28182,26 +27823,6 @@ export const messages = {
   "policy.reporting.ticketSkipped": {
     defaultMessage: "Ticket not opened: {reason}",
     description: "Run list: why this run's ServiceNow ticket was skipped.",
-  },
-  "policy.reporting.scheduling": {
-    defaultMessage: "Scheduling...",
-    description: "Busy label while creating a compliance report schedule.",
-  },
-  "policy.reporting.createSchedule": {
-    defaultMessage: "Create schedule",
-    description: "Button label for creating a compliance report schedule.",
-  },
-  "policy.reporting.review": {
-    defaultMessage: "Review exact schedule",
-    description: "Ask the server to validate and fingerprint the unsaved report schedule without effects.",
-  },
-  "policy.reporting.reviewing": {
-    defaultMessage: "Reviewing exact schedule…",
-    description: "Effect-free report schedule review pending state.",
-  },
-  "policy.reporting.reviewHeading": {
-    defaultMessage: "Exact schedule review",
-    description: "Heading for the server-owned report schedule preview.",
   },
   "policy.reporting.noStateChanged": {
     defaultMessage: "No state changed.",
@@ -28215,8 +27836,6 @@ export const messages = {
     defaultMessage: "Setup needed",
     description: "The reviewed report schedule has server blockers.",
   },
-  "policy.reporting.blockers": { defaultMessage: "Fix before saving", description: "Server-owned prerequisites for a signed schedule." },
-  "policy.reporting.warnings": { defaultMessage: "Review notes", description: "Server-owned scheduled report caveats." },
   "policy.reporting.fingerprint": {
     defaultMessage: "Exact draft fingerprint",
     description: "Cryptographic identifier for the normalized report schedule draft.",
@@ -28225,10 +27844,6 @@ export const messages = {
     defaultMessage: "Permission checked again at save",
     description: "Permission the server rechecks when the report schedule is created.",
   },
-  "policy.reporting.executeWrites": {
-    defaultMessage: "What save writes",
-    description: "Durable writes performed by report schedule creation.",
-  },
   "policy.reporting.recovery": {
     defaultMessage: "Recovery",
     description: "How an operator safely stops or repairs a report schedule.",
@@ -28236,14 +27851,6 @@ export const messages = {
   "policy.reporting.verify": {
     defaultMessage: "How to verify",
     description: "Readback checks after report schedule creation or recovery.",
-  },
-  "policy.reporting.intervalError": {
-    defaultMessage: "Cadence must be a whole number from 1 through 366 days.",
-    description: "Bounded report cadence validation error.",
-  },
-  "policy.reporting.reviewRequired": {
-    defaultMessage: "Review this exact schedule before saving it.",
-    description: "Save guard shown when an exact server review is missing or stale.",
   },
   "policy.reporting.pause": {
     defaultMessage: "Pause schedule",
@@ -35582,7 +35189,8 @@ export const messages = {
   "edge.delegation.renewedBy": { defaultMessage: "Renewed as {id}", description: "This delegation was renewed by a newer one." },
   "edge.delegation.renewedFrom": { defaultMessage: "Renews {id}", description: "This delegation renewed an older one." },
   "edge.setup.custodyWarning": {
-    defaultMessage: "TPM2 is the default. PKCS#11 and exportable software require an explicit policy exception and carry weaker custody evidence.",
+    defaultMessage:
+      "TPM2 is the default. PKCS#11 and exportable software require an explicit policy exception and carry weaker custody evidence. PKCS#11, which keeps the CA key in an HSM, needs an Enterprise license.",
     description: "Explain the assurance cost of widening the allowed key providers.",
   },
   "edge.setup.review": { defaultMessage: "Review segment policy", description: "Show the exact scope, roots and custody allowance before saving." },
@@ -52600,41 +52208,6 @@ export const messages = {
   },
   "audit.holds.release.confirm": { defaultMessage: "Release hold", description: "Confirm button." },
   "audit.holds.released": { defaultMessage: "Release requested for {object}.", description: "Confirmation after a release is requested." },
-  "policy.reporting.runNow.action": { defaultMessage: "Run now", description: "Button that makes a schedule due now." },
-  "policy.reporting.runNow.open": { defaultMessage: "Run {name} now", description: "Accessible name of the row Run now button." },
-  "policy.reporting.runNow.title": { defaultMessage: "Run {name} now?", description: "Title of the run now confirmation." },
-  "policy.reporting.runNow.body": {
-    defaultMessage:
-      "This makes the schedule due now instead of {due}. The report worker makes the signed run on its next pass, so the run can take a short while to appear under Runs.",
-    description: "Run now confirmation text.",
-  },
-  "policy.reporting.runNow.dispatch": {
-    defaultMessage: "The completed run is announced on the schedule's channels like any other run.",
-    description: "Shown when the schedule announces runs.",
-  },
-  "policy.reporting.runNow.once": {
-    defaultMessage: "Select Run now once. A repeated request does not make a second run.",
-    description: "Explains idempotent run now.",
-  },
-  "policy.reporting.runNow.confirm": { defaultMessage: "Run now", description: "Confirm button." },
-  "policy.reporting.runNow.cancel": { defaultMessage: "Cancel", description: "Cancel button." },
-  "policy.reporting.runNow.failed": { defaultMessage: "The run could not be requested", description: "Title when run now fails." },
-  "policy.reporting.runNow.requested": {
-    defaultMessage: "{name} is due now. Its signed run appears under Runs after the report worker's next pass.",
-    description: "Confirmation after run now.",
-  },
-  "policy.reporting.signingKey.action": { defaultMessage: "Download signing key", description: "Button that saves the public report signing key." },
-  "policy.reporting.signingKey.purpose": {
-    defaultMessage:
-      "This public key signs every scheduled report. Pin it once, then use it to check a saved report on a machine with no access to this server.",
-    description: "Says what the signing key is for.",
-  },
-  "policy.reporting.signingKey.failed": { defaultMessage: "The signing key could not be downloaded", description: "Title when the download fails." },
-  "policy.reporting.signingKey.saved": {
-    defaultMessage: "Saved {name}. Compare this fingerprint with your provider over another channel.",
-    description: "Confirmation after the key is saved.",
-  },
-  "policy.reporting.signingKey.fingerprint": { defaultMessage: "signing key fingerprint", description: "Copy label for the key fingerprint." },
   "support.addendum.heading": { defaultMessage: "Enrollment diagnostics for your support bundle", description: "Heading of the support addendum action." },
   "support.addendum.body": {
     defaultMessage:
@@ -54553,20 +54126,28 @@ export function pseudoLocalize(message: string): string {
   })}]`;
 }
 
-// The sentences of the paid screens follow the Core's, when the console has them.
-export const catalogKeys: readonly string[] = [...orderedMessageKeys, ...paidConsole.messages.keys];
-const catalogValues: readonly string[] = [...defaultMessageValues, ...paidConsole.messages.values];
-
-function buildCatalog(localize: (message: string) => string): Record<MessageKey, string> {
-  return Object.fromEntries(catalogKeys.map((key, index) => [key, localize(catalogValues[index])])) as Record<MessageKey, string>;
-}
+export const catalogKeys: string[] = [...orderedMessageKeys];
 
 // English is the only production catalog. Explicit developer pseudo-locales
 // remain available for layout and direction tests; they are not translations.
-const englishCatalog = buildCatalog((message) => message);
+const englishCatalog = {} as Record<MessageKey, string>;
 // Pseudo locales are developer-only. Production locale negotiation already
 // refuses them, so do not build two unused full catalogs on every cold start.
-const pseudoCatalog = import.meta.env.DEV ? buildCatalog(pseudoLocalize) : englishCatalog;
+const pseudoCatalog = import.meta.env.DEV ? ({} as Record<MessageKey, string>) : englishCatalog;
+
+function fillCatalogs(keys: readonly string[], values: readonly string[]) {
+  keys.forEach((key, index) => {
+    englishCatalog[key as MessageKey] = values[index];
+    if (import.meta.env.DEV) pseudoCatalog[key as MessageKey] = pseudoLocalize(values[index]);
+  });
+}
+fillCatalogs(orderedMessageKeys, defaultMessageValues);
+
+/** addMessages joins a catalog that loads later, such as the paid screens', to the Core's. */
+export function addMessages(keys: readonly string[], values: readonly string[]) {
+  catalogKeys.push(...keys);
+  fillCatalogs(keys, values);
+}
 
 export const eagerCatalogs: Record<Locale, Record<MessageKey, string>> = {
   "en-US": englishCatalog,

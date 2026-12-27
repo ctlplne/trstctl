@@ -14,10 +14,11 @@ describe("compressed production message catalog", () => {
     }
   });
 
-  it("restores the paid screens' catalog the same way, with no key of the Core's", () => {
+  it("restores the paid screens' catalog the same way, with no key of the Core's", async () => {
     const paid: Record<string, { defaultMessage: string }> = paidMessageSources;
-    expect(paidConsole.messages.keys).toEqual(Object.keys(paid));
-    expect(paidConsole.messages.values).toEqual(Object.values(paid).map((entry) => entry.defaultMessage));
+    const catalog = await paidConsole.messages();
+    expect(catalog.keys).toEqual(Object.keys(paid));
+    expect(catalog.values).toEqual(Object.values(paid).map((entry) => entry.defaultMessage));
     expect(Object.keys(paid).filter((key) => key in messages)).toEqual([]);
   });
 });

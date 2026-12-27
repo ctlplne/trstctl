@@ -48,6 +48,7 @@ Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
+| `internal/api/paid_addresses.go` | stays | Only the addresses and feature names, so that Core can say that an address needs a license. |
 | `internal/api/managedkeys.go` | stays | Routes, refusals and errors; the service behind them is ee/managedkeys. |
 | `internal/server/managedkeys.go` | stays | Asks the signer for a key that exists, so that it goes on signing after a license lapses; a new key is refused by the signer. |
 | `internal/server/managed_key_signer_config.go` | stays | Asks the signer for a key that exists, so that it goes on signing after a license lapses; a new key is refused by the signer. |
@@ -61,8 +62,6 @@ Outside `ee/`:
 | `internal/signing/tenant_kek.go` | stays | The signer journals, limits and owns a key that a provider holds for it; without a provider from ee/ it refuses every such request. |
 | `cmd/trstctl-agent/edgeca_provider.go` | stays | Opens a TPM or a software key, which are free, and hands a hardware token to the attach file of its image. |
 | `cmd/trstctl-agent/edgeca_token_attestation.go` | stays | Reads the attestation of a TPM; the token part is in ee/agenthsm. |
-| `web/src/lib/managedKeyActionIntent.ts` | moves soon (console panels) | Paid screens for managed keys leave the Core console. |
-| `web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx` | moves soon (console panels) | Paid screens for managed keys leave the Core console. |
 | `internal/crypto/byok` | stays | Direct use of cryptography stays in internal/crypto; paid code calls it. |
 | `internal/crypto/kmswrap` | stays | Direct use of cryptography stays in internal/crypto; paid code calls it. |
 | `internal/server/managedkey_seam.go` | stays | The Core interface that the Enterprise code fills. |
@@ -78,7 +77,6 @@ Outside `ee/`:
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 | `internal/config/config.go` | stays | Core reads every setting so that it can refuse it in words. |
 | `web/src/lib/journeyMatrix.ts` | stays | A free walkthrough that names the route. |
-| `web/src/pages/CAHierarchy.tsx` | stays | A free page that embeds the custody panels until they join the paid console. |
 
 ## governance
 
@@ -92,6 +90,7 @@ Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
+| `internal/api/paid_addresses.go` | stays | Only the addresses and feature names, so that Core can say that an address needs a license. |
 | `internal/api/single_operator.go` | stays | The single-operator setting is free and read by free approvals. |
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 
@@ -107,6 +106,7 @@ Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
+| `internal/api/paid_addresses.go` | stays | Only the addresses and feature names, so that Core can say that an address needs a license. |
 | `internal/orchestrator/ldap_writeback.go` | stays | Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth. |
 | `internal/orchestrator/scim_writeback.go` | stays | Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth. |
 | `internal/api/auth.go` | stays | Local and OIDC sign-in, sessions and the rules for a session; another sign-in way exists only when the Enterprise code registers it. |
@@ -143,9 +143,6 @@ Outside `ee/`:
 | `internal/orchestrator/compliance_report_dispatch.go` | stays | Events and outbox rows of reports that exist, replayed and reconciled by Core. |
 | `internal/orchestrator/compliance_report_retention.go` | stays | Events of legal holds, which never need a license, and of removals that Core replays. |
 | `internal/orchestrator/compliance_report_run.go` | stays | Events of report runs that Core keeps and replays. |
-| `web/src/pages/audit/AuditAnchoringPanel.tsx` | moves soon (console panels) | Paid screens for anchoring and report schedules leave the Core console. |
-| `web/src/pages/policy/ScheduleReportActions.tsx` | moves soon (console panels) | Paid screens for anchoring and report schedules leave the Core console. |
-| `web/src/pages/policy/ComplianceScheduleParts.tsx` | moves soon (console panels) | Paid screens for anchoring and report schedules leave the Core console. |
 | `internal/store/compliance_report.go` | stays | Projections call these to replay and back up reports and anchors. |
 | `internal/store/compliance_report_retention.go` | stays | Projections call these to replay and back up reports and anchors. |
 | `internal/store/compliance_report_run.go` | stays | Projections call these to replay and back up reports and anchors. |
@@ -157,8 +154,6 @@ Outside `ee/`:
 | `internal/api/change_set_kinds.go` | stays | Names the route that removes an object a change set made. |
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 | `web/src/lib/reportsApi.ts` | stays | Mixed client: free on-demand reports and legal holds, and two paid calls that the server refuses without a license. |
-| `web/src/pages/Policy.tsx` | stays | A free page that embeds the schedule panels until they join the paid console. |
-| `web/src/pages/policy/ComplianceReportingPanels.tsx` | stays | Free on-demand reports that embed two paid schedule actions until those join the paid console. |
 
 ## search across session recordings
 
@@ -173,9 +168,7 @@ Outside `ee/`:
 | Path | State | Why |
 | --- | --- | --- |
 | `internal/api/pam_recording_search.go` | stays | Route, answer and refusal; the search is ee/pamsearch. |
-| `web/src/pages/PAMRecordingSearchPanel.tsx` | moves soon (console panels) | Its console panel moves to ee/web. |
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
-| `web/src/pages/AdminAccessJourney.tsx` | stays | A free page that embeds the search panel until it joins the paid console. |
 
 ## Provider plane
 
@@ -189,6 +182,7 @@ Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
+| `internal/api/paid_addresses.go` | stays | Only the addresses and feature names, so that Core can say that an address needs a license. |
 | `internal/psa` | moves soon (provider services) | Managed customer operations are Provider. |
 | `internal/rmm` | moves soon (provider services) | Managed customer operations are Provider. |
 | `internal/docsys` | moves soon (provider services) | Managed customer operations are Provider. |
@@ -238,6 +232,7 @@ Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
+| `internal/api/paid_addresses.go` | stays | Only the addresses and feature names, so that Core can say that an address needs a license. |
 | `internal/server/provider_billing_sync.go` | moves soon (provider services) | Billing sync is Provider. |
 | `internal/orchestrator/provider_billing_sync.go` | moves soon (provider services) | Billing sync is Provider. |
 | `internal/config/config_provider_billing_sync.go` | moves soon (provider services) | Billing sync is Provider. |

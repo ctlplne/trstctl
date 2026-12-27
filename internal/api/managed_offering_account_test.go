@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -33,6 +34,18 @@ func TestManagedTenantBrowserCannotOmitReviewedAccount(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/managed-offering/tenants", nil)
 	if err := a.checkManagedTenantReviewedAccount(r); err != nil {
 		t.Fatalf("non-browser caller must retain normal authentication path: %v", err)
+	}
+}
+
+// The refusal comes first: the API here has no idempotency store, so reserving a key would fail.
+func TestProvisioningAManagedCustomerWithoutALicenseStartsNothing(t *testing.T) {
+	a := New(nil, nil, nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/managed-offering/tenants", strings.NewReader(`{}`))
+	r.Header.Set("Idempotency-Key", "provision-without-license")
+	w := httptest.NewRecorder()
+	a.provisionManagedTenant(w, r)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Provider plane needs a Provider license.") {
+		t.Fatalf("unlicensed provisioning = %d %s, want the license refusal", w.Code, w.Body.String())
 	}
 }
 

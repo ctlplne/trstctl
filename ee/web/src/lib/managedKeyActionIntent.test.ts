@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+
 import { describe, expect, it } from "vitest";
 import { managedKeyActionIntent } from "./managedKeyActionIntent";
 

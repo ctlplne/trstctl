@@ -55,7 +55,7 @@ func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, managedOfferingStatus{
 		ManagedTenantsRegistered: registered,
 		Served:                   true,
-		ProvisioningAvailable:    providerTenant && mgr.Mode(license.FeatureProviderPlane) == license.ModeEnabled && a.orch != nil,
+		ProvisioningAvailable:    providerTenant && paidCodeBuilt && mgr.Mode(license.FeatureProviderPlane) == license.ModeEnabled && a.orch != nil,
 		DeploymentModel:          orchestrator.ManagedOfferingDeploymentModel,
 		Tier:                     mgr.Tier(),
 		LicenseState:             mgr.State(),
@@ -71,14 +71,19 @@ func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) provisionManagedTenant(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkManagedTenantReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	// Refused before the idempotency key is reserved: nothing was started.
+	if a.lacksPaidFeature(license.FeatureProviderPlane) {
+		a.writeProblem(w, paidFeatureRefusal(license.FeatureProviderPlane))
+		return
+	}
 	providerTenantID, authenticated := a.tenant(r)
 	if !authenticated || a.managedOfferingProviderTenantID == "" ||
 		providerTenantID != a.managedOfferingProviderTenantID {
 		a.writeError(w, errStatus(http.StatusForbidden, "managed tenant provisioning requires the configured Provider tenant"))
-		return
-	}
-	if err := a.checkManagedTenantReviewedAccount(r); err != nil {
-		a.writeError(w, err)
 		return
 	}
 	var req orchestrator.ManagedTenantProvisionRequest
@@ -94,7 +99,7 @@ func (a *API) provisionManagedTenant(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutateWithRecorder(w, r, idempotencyKey, binding, func(ctx context.Context, providerTenantID string) (int, any, error) {
 		if a.licenseManager().Mode(license.FeatureProviderPlane) != license.ModeEnabled {
-			return 0, nil, errStatus(http.StatusForbidden, "provider_plane license is required to provision managed tenants")
+			return 0, nil, errStatus(http.StatusForbidden, "The Provider license has lapsed. Renew it to add a managed customer.")
 		}
 		if a.orch == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "managed offering provisioning is not configured")

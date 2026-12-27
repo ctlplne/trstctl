@@ -2835,6 +2835,11 @@ jobs:
           TRSTCTL_REQUIRE_BUILT_UI: "1"
         run: go test ./internal/webui/...
 
+      # What a browser loads first, the largest pages and all shipped JavaScript stay
+      # within the limits of web/package.json (web/BUNDLE-BUDGET.md records them).
+      - name: Console size budgets
+        run: npm run size
+
       # The built bundle is committed (so a plain `go build` serves the real console).
       # Fail if the committed artifact drifts from a fresh build — i.e. someone changed
       # web/ but did not re-run `make web` and commit the regenerated bundle.

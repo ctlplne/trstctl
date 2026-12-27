@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+
 type Requester = { tenant_id: string; subject: string };
 type Action = "rotate" | "revoke" | "zeroize";
 

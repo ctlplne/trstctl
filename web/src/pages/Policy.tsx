@@ -19,14 +19,9 @@ import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
-import type { MessageKey } from "@/i18n/messages";
 import { ComplianceInventoryReportPanel, EvidenceList, NHIComplianceReportPanel } from "@/pages/policy/ComplianceReportingPanels";
-import {
-  ComplianceDispatchFields,
-  ComplianceScheduleReview,
-  complianceDispatchRequest,
-  emptyComplianceDispatchForm,
-} from "@/pages/policy/ComplianceScheduleParts";
+import { complianceFrameworks, frameworkLabel, type ComplianceFramework } from "@/pages/policy/complianceFrameworks";
+import { PaidPanel } from "@/edition/PaidPanel";
 import {
   api,
   ApiError,
@@ -36,8 +31,6 @@ import {
   type ComplianceEvidencePack,
   type ComplianceInventoryReport,
   type ComplianceReportSchedule,
-  type ComplianceReportSchedulePreview,
-  type ComplianceReportScheduleRequest,
   type NHIComplianceReport,
   type NHIReviewCampaign,
   type NHIReviewDecisionRequest,
@@ -50,45 +43,10 @@ import {
 } from "@/lib/api";
 import { who } from "@/lib/people";
 
-type ComplianceFramework = ComplianceEvidencePack["framework"];
-type ComplianceReportType = ComplianceReportScheduleRequest["report_type"];
 type PolicyDryRunKind = "lifecycle" | "abac";
 type SafeHref = { href: string; external: boolean };
 
 const NHI_REVIEW_ANY_DISTINCT_REVIEWER = "urn:trstctl:access-review:any-distinct";
-
-const complianceFrameworks: Array<{ id: ComplianceFramework; labelKey: MessageKey }> = [
-  { id: "pci-dss", labelKey: "policy.framework.pciDss" },
-  { id: "hipaa", labelKey: "policy.framework.hipaa" },
-  { id: "soc2", labelKey: "policy.framework.soc2" },
-  { id: "nist-800-53", labelKey: "policy.framework.nist80053" },
-  { id: "nist-csf-2.0", labelKey: "policy.framework.nistCsf20" },
-  { id: "fedramp", labelKey: "policy.framework.fedramp" },
-  { id: "cmmc-2.0", labelKey: "policy.framework.cmmc20" },
-  { id: "cnsa-2.0", labelKey: "policy.framework.cnsa20" },
-  { id: "fips-140", labelKey: "policy.framework.fips140" },
-  { id: "common-criteria", labelKey: "policy.framework.commonCriteria" },
-  { id: "cabf-br", labelKey: "policy.framework.cabfBR" },
-  { id: "webtrust", labelKey: "policy.framework.webtrust" },
-  { id: "etsi", labelKey: "policy.framework.etsi" },
-  { id: "eidas", labelKey: "policy.framework.eidas" },
-  { id: "nis2", labelKey: "policy.framework.nis2" },
-];
-
-const complianceReportTypes: Array<{ id: ComplianceReportType; labelKey: MessageKey }> = [
-  { id: "inventory_snapshot", labelKey: "policy.reportType.inventorySnapshot" },
-  { id: "framework_evidence_pack", labelKey: "policy.reportType.frameworkEvidencePack" },
-  { id: "cbom_posture", labelKey: "policy.reportType.cbomPosture" },
-  { id: "audit_summary", labelKey: "policy.reportType.auditSummary" },
-  { id: "nhi_compliance_mapping", labelKey: "policy.reportType.nhiComplianceMapping" },
-  { id: "crypto_risk", labelKey: "policy.reportType.cryptoRisk" },
-  { id: "customer_assurance", labelKey: "policy.reportType.customerAssurance" },
-  { id: "lifecycle_evidence", labelKey: "policy.reportType.lifecycleEvidence" },
-  { id: "access_evidence", labelKey: "policy.reportType.accessEvidence" },
-  { id: "rotation_evidence", labelKey: "policy.reportType.rotationEvidence" },
-  { id: "incident_response_evidence", labelKey: "policy.reportType.incidentResponseEvidence" },
-  { id: "qualification_evidence", labelKey: "policy.reportType.qualificationEvidence" },
-];
 
 function hasUnsafeHrefChar(href: string): boolean {
   for (let i = 0; i < href.length; i += 1) {
@@ -206,7 +164,6 @@ function PolicyContent() {
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportNotice, setReportNotice] = useState<string | null>(null);
   const [scheduleAction, setScheduleAction] = useState<string | null>(null);
-  const [schedulePreview, setSchedulePreview] = useState<ComplianceReportSchedulePreview | null>(null);
   const [reviewCampaigns, setReviewCampaigns] = useState<NHIReviewCampaign[]>([]);
   const [activeReview, setActiveReview] = useState<NHIReviewCampaign | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -245,14 +202,6 @@ function PolicyContent() {
     evidenceRefs: "pull:4821/checks, ticket:CAB-4821",
     requiredApprovals: "2",
     risk: "high",
-  });
-  const [scheduleForm, setScheduleForm] = useState({
-    name: "Quarterly SOC 2 inventory",
-    framework: "soc2" as ComplianceFramework,
-    reportType: "inventory_snapshot" as ComplianceReportType,
-    intervalDays: "90",
-    recipientRef: "",
-    ...emptyComplianceDispatchForm,
   });
   const [dryRunKind, setDryRunKind] = useState<PolicyDryRunKind>("lifecycle");
   const [dryRunModule, setDryRunModule] = useState(lifecycleDryRunModule);
@@ -403,70 +352,6 @@ function PolicyContent() {
       setReportError(describePolicyError(err, "compliance reporting unavailable"));
     } finally {
       setReportLoading(false);
-    }
-  }
-
-  function complianceScheduleRequest(): ComplianceReportScheduleRequest | null {
-    const intervalDays = Number.parseInt(scheduleForm.intervalDays, 10);
-    if (!Number.isFinite(intervalDays) || intervalDays < 1 || intervalDays > 366) {
-      setReportError(t("policy.reporting.intervalError"));
-      return null;
-    }
-    const dispatch = complianceDispatchRequest(scheduleForm);
-    return {
-      name: scheduleForm.name.trim(),
-      framework: scheduleForm.framework,
-      report_type: scheduleForm.reportType,
-      interval_seconds: intervalDays * 24 * 60 * 60,
-      enabled: true,
-      delivery: "audit_export",
-      recipient_ref: optionalText(scheduleForm.recipientRef),
-      ...(dispatch ? { dispatch } : {}),
-    };
-  }
-
-  async function previewReportSchedule() {
-    setScheduleAction("preview");
-    setReportError(null);
-    setReportNotice(null);
-    setSchedulePreview(null);
-    const request = complianceScheduleRequest();
-    if (!request) {
-      setScheduleAction(null);
-      return;
-    }
-    try {
-      setSchedulePreview(await api.previewComplianceReportSchedule(request));
-    } catch (err) {
-      setReportError(describePolicyError(err, "report schedule review failed"));
-    } finally {
-      setScheduleAction(null);
-    }
-  }
-
-  async function createReportSchedule(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!schedulePreview?.ready) {
-      setReportError(t("policy.reporting.reviewRequired"));
-      return;
-    }
-    setScheduleAction("create");
-    setReportError(null);
-    setReportNotice(null);
-    const request = complianceScheduleRequest();
-    if (!request) {
-      setScheduleAction(null);
-      return;
-    }
-    try {
-      const schedule = await api.createComplianceReportSchedule(request);
-      setReportNotice(`${schedule.name} scheduled for ${formatDate(schedule.next_run_at)}.`);
-      setSchedulePreview(null);
-      await refreshComplianceReporting();
-    } catch (err) {
-      setReportError(describePolicyError(err, "report schedule create failed"));
-    } finally {
-      setScheduleAction(null);
     }
   }
 
@@ -1041,96 +926,7 @@ function PolicyContent() {
             )}
             {nhiComplianceReport && <NHIComplianceReportPanel report={nhiComplianceReport} />}
 
-            <form
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-md border border-border p-4 text-sm lg:grid-cols-6"
-              onSubmit={(event) => void createReportSchedule(event)}
-            >
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{t("policy.reporting.schedule")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.name}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, name: event.target.value }));
-                  }}
-                />
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.framework")}</span>
-                <select
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.framework}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, framework: event.target.value as ComplianceFramework }));
-                  }}
-                >
-                  {complianceFrameworks.map((framework) => (
-                    <option key={framework.id} value={framework.id}>
-                      {frameworkLabel(framework.id, t)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.reportType")}</span>
-                <select
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.reportType}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, reportType: event.target.value as ComplianceReportType }));
-                  }}
-                >
-                  {complianceReportTypes.map((reportType) => (
-                    <option key={reportType.id} value={reportType.id}>
-                      {t(reportType.labelKey)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.cadenceDays")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={scheduleForm.intervalDays}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, intervalDays: event.target.value }));
-                  }}
-                />
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.recipientRef")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.recipientRef}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, recipientRef: event.target.value }));
-                  }}
-                />
-              </label>
-              <ComplianceDispatchFields
-                form={scheduleForm}
-                onChange={(patch) => {
-                  setSchedulePreview(null);
-                  setScheduleForm((current) => ({ ...current, ...patch }));
-                }}
-              />
-              <div className="flex flex-wrap items-end gap-2 lg:col-span-6">
-                <Button type="button" variant="outline" onClick={() => void previewReportSchedule()} disabled={scheduleAction !== null}>
-                  {scheduleAction === "preview" ? t("policy.reporting.reviewing") : t("policy.reporting.review")}
-                </Button>
-                <Button type="submit" disabled={scheduleAction !== null || !schedulePreview?.ready}>
-                  {scheduleAction === "create" ? t("policy.reporting.scheduling") : t("policy.reporting.createSchedule")}
-                </Button>
-              </div>
-            </form>
-            {schedulePreview && <ComplianceScheduleReview preview={schedulePreview} />}
+            <PaidPanel place="policy.reportSchedule" props={{ onCreated: () => void refreshComplianceReporting() }} />
             {reportNotice && (
               <p className="rounded-md border border-border bg-muted p-3 text-sm" role="status">
                 {reportNotice}
@@ -1949,12 +1745,6 @@ function Metric({ label, mono = false, value }: { label: string; mono?: boolean;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function frameworkLabel(framework: ComplianceFramework, t: (key: MessageKey) => string): string {
-  const item = complianceFrameworks.find((candidate) => candidate.id === framework);
-  if (!item) return framework;
-  return t(item.labelKey);
 }
 
 function plural(count: number, singular: string): string {

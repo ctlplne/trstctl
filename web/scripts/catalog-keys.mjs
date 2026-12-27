@@ -3,11 +3,7 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 
-/** The message IDs of one catalog source, in the order of its runtime catalog. */
-export function catalogKeysOf(file) {
-  return catalogEntriesOf(file).map(({ key }) => key);
-}
-
+/** The messages of one catalog source, in the order of its runtime catalog. */
 export function catalogEntriesOf(file) {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const entries = [];

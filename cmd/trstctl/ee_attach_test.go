@@ -116,8 +116,8 @@ func TestAttachEEGovernanceRequiresEnterpriseLicense(t *testing.T) {
 }
 
 // M2-L1: an Enterprise license mounts GET /api/v1/misuse/findings; the
-// route reaches its authenticated handler (401 here, with no principal) rather
-// than 404. Community mounts no such route.
+// route reaches its authenticated handler (401 here, with no principal).
+// Community mounts no such route and answers that it needs a license.
 func TestAttachEEGovernanceMountsTheMisuseFindingsRouteM2L1(t *testing.T) {
 	status := func(lic *license.Manager) int {
 		t.Helper()
@@ -139,8 +139,8 @@ func TestAttachEEGovernanceMountsTheMisuseFindingsRouteM2L1(t *testing.T) {
 	if got := status(enterpriseLicense(t)); got != http.StatusUnauthorized {
 		t.Fatalf("enterprise GET /api/v1/misuse/findings = %d, want 401 from the mounted, authenticated route", got)
 	}
-	if got := status(license.Community()); got != http.StatusNotFound {
-		t.Fatalf("community GET /api/v1/misuse/findings = %d, want 404", got)
+	if got := status(license.Community()); got != http.StatusForbidden {
+		t.Fatalf("community GET /api/v1/misuse/findings = %d, want the 403 license refusal", got)
 	}
 }
 

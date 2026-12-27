@@ -31,7 +31,9 @@ PROGRAMS = ("trstctl", "trstctl-signer", "trstctl-agent", "trstctl-cli", "trstct
 UNTESTED = ("trstctl.com/trstctl/internal/server",)
 # Paid screens that may still be under web/src, until they move to ee/web.
 PAID_SCREENS = ("web/src/pages/Provider.tsx", "web/src/pages/provider", "web/src/pages/PAMRecordingSearchPanel.tsx",
-                "web/src/pages/audit/AuditAnchoringPanel.tsx", "web/src/pages/policy/ComplianceScheduleParts.tsx")
+                "web/src/pages/audit/AuditAnchoringPanel.tsx", "web/src/pages/policy/ComplianceScheduleParts.tsx",
+                "web/src/pages/policy/ScheduleReportActions.tsx",
+                "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx")
 
 
 # Guards of the whole repository that read files under ee/. They say nothing

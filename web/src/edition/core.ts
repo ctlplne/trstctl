@@ -9,7 +9,7 @@ export const paidConsole: PaidConsole = {
   routes: [],
   navigation: [],
   panels: {},
-  messages: { keys: [], values: [] },
+  messages: () => Promise.resolve({ keys: [], values: [] }),
 };
 
 export const paidMessageSources = {};

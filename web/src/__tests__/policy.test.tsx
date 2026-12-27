@@ -17,14 +17,11 @@ const { apiMock, authSubject, authPermissions } = vi.hoisted(() => ({
     createAccessChangeRequest: vi.fn(),
     nhiComplianceReport: vi.fn(),
     complianceReportSchedules: vi.fn(),
-    notificationChannels: vi.fn(),
     complianceReportRuns: vi.fn(),
     requeueComplianceReportRun: vi.fn(),
     placeComplianceReportLegalHold: vi.fn(),
     releaseComplianceReportLegalHold: vi.fn(),
     downloadScheduledReport: vi.fn(),
-    createComplianceReportSchedule: vi.fn(),
-    previewComplianceReportSchedule: vi.fn(),
     pauseComplianceReportSchedule: vi.fn(),
     resumeComplianceReportSchedule: vi.fn(),
     decideAccessChangeRequest: vi.fn(),
@@ -247,35 +244,6 @@ function complianceSchedule(name = "Quarterly SOC 2 inventory") {
   };
 }
 
-function complianceSchedulePreview() {
-  return {
-    capability: "F62",
-    operation: "create_report_schedule",
-    ready: true,
-    effect_free: true,
-    request_fingerprint: "sha256:reviewed-compliance-schedule",
-    required_permission: "audit:write",
-    normalized_request: {
-      framework: "soc2",
-      name: "Quarterly SOC 2 inventory",
-      report_type: "inventory_snapshot",
-      interval_seconds: 90 * 24 * 60 * 60,
-      enabled: true,
-      delivery: "audit_export",
-      recipient_ref: "audit-vault",
-    },
-    blockers: [],
-    warnings: [],
-    preview_writes: [],
-    preview_external_effects: [],
-    execute_writes: ["Append and project one tenant-scoped compliance report-schedule event."],
-    execute_external_effects: [],
-    recovery_steps: ["Pause the schedule before its next run; resume it after correcting the definition."],
-    verification_steps: ["Read the schedule list and confirm its exact enabled state and next run."],
-    secret_data_handling: "recipient_ref is a correlation label only. Preview reads and returns no credential value.",
-  };
-}
-
 function policyDryRunResult() {
   return {
     kind: "lifecycle",
@@ -438,14 +406,11 @@ describe("policy governance surface", () => {
     apiMock.createAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest());
     apiMock.nhiComplianceReport.mockReset().mockResolvedValue(nhiComplianceReport());
     apiMock.complianceReportSchedules.mockReset().mockResolvedValue({ items: [complianceSchedule()] });
-    apiMock.notificationChannels.mockReset().mockResolvedValue({ items: [] });
     apiMock.complianceReportRuns.mockReset().mockResolvedValue({ items: [] });
     apiMock.requeueComplianceReportRun.mockReset();
     apiMock.placeComplianceReportLegalHold.mockReset();
     apiMock.releaseComplianceReportLegalHold.mockReset();
     apiMock.downloadScheduledReport.mockReset().mockResolvedValue("trstctl-report-run.json");
-    apiMock.createComplianceReportSchedule.mockReset().mockResolvedValue(complianceSchedule("Quarterly SOC 2 inventory"));
-    apiMock.previewComplianceReportSchedule.mockReset().mockResolvedValue(complianceSchedulePreview());
     apiMock.pauseComplianceReportSchedule.mockReset().mockResolvedValue({ ...complianceSchedule(), enabled: false });
     apiMock.resumeComplianceReportSchedule.mockReset().mockResolvedValue(complianceSchedule());
     apiMock.decideAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest("approved"));
@@ -1146,25 +1111,6 @@ describe("policy governance surface", () => {
     expect(JSON.parse(decodeURIComponent(auditHref.slice(auditHref.indexOf(",") + 1)))).toEqual({ format: "jws", bundle: "signed.audit.bundle" });
     expect(screen.getByText("Up to 500 events, earliest first", { exact: true })).toBeInTheDocument();
 
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    await waitFor(() => expect(apiMock.previewComplianceReportSchedule).toHaveBeenCalled());
-    expect(screen.getByText("No state changed.")).toBeInTheDocument();
-    expect(screen.getByText("sha256:reviewed-compliance-schedule")).toBeInTheDocument();
-    expect(screen.getByText(/Pause the schedule before its next run/i)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Create schedule" }));
-    await waitFor(() =>
-      expect(apiMock.createComplianceReportSchedule).toHaveBeenCalledWith(
-        expect.objectContaining({
-          framework: "soc2",
-          report_type: "inventory_snapshot",
-          interval_seconds: 90 * 24 * 60 * 60,
-          delivery: "audit_export",
-        }),
-      ),
-    );
-
     await user.click(screen.getByRole("button", { name: "Pause schedule" }));
     await waitFor(() => expect(apiMock.pauseComplianceReportSchedule).toHaveBeenCalledWith("33333333-3333-4333-8333-333333333333"));
     expect(screen.queryByRole("button", { name: /generate report|attest compliance/i })).not.toBeInTheDocument();
@@ -1318,47 +1264,11 @@ describe("policy governance surface", () => {
     expect(await screen.findByText(/Hold released\./)).toBeInTheDocument();
   });
 
-  it("offers the tenant's enabled report destinations and invalidates the review when one changes", async () => {
-    apiMock.notificationChannels.mockResolvedValue({
-      items: [
-        { id: "webhook", label: "PKI operations", configured: true, enabled: true },
-        { id: "email", label: "Retired mailbox", configured: false, enabled: false },
-      ],
-    });
-    const user = userEvent.setup();
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    const destination = await screen.findByRole("checkbox", { name: "PKI operations" });
-    expect(screen.queryByRole("checkbox", { name: "Retired mailbox" })).toBeNull();
-    await user.click(destination);
-    expect(screen.getByLabelText("Announce on notification channels (optional)")).toHaveValue("webhook");
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    await waitFor(() => expect(apiMock.previewComplianceReportSchedule).toHaveBeenCalledWith(expect.objectContaining({ dispatch: { channels: ["webhook"] } })));
-    expect(await screen.findByText("sha256:reviewed-compliance-schedule")).toBeInTheDocument();
-    await user.click(destination);
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
-    expect(screen.getByLabelText("Announce on notification channels (optional)")).toHaveValue("");
-  });
-
-  it("keeps report authoring available without listing channels for a reader lacking notification access", async () => {
-    authPermissions.current = ["audit:read"];
-    const user = userEvent.setup();
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    expect(await screen.findByLabelText("Announce on notification channels (optional)")).toBeEnabled();
-    expect(apiMock.notificationChannels).not.toHaveBeenCalled();
-    expect(screen.queryByRole("link", { name: "Configure delivery channels" })).toBeNull();
-  });
-
   // A103: a schedule can announce each completed run on named channels and in
-  // one ServiceNow ticket; the review lists those announcements and the run
-  // list says where a run was announced or why its ticket was skipped.
-  it("schedules report announcements and shows where each run went", async () => {
+  // one ServiceNow ticket; the run list says where a run was announced or why
+  // its ticket was skipped.
+  it("shows where a schedule announces reports and where each run went", async () => {
     const user = userEvent.setup();
-    apiMock.previewComplianceReportSchedule.mockResolvedValue({
-      ...complianceSchedulePreview(),
-      execute_external_effects: ["After each completed run, queue one compliance.report_ready notice on notification channel webhook."],
-    });
     const announced = {
       ...complianceSchedule(),
       dispatch: {
@@ -1396,55 +1306,9 @@ describe("policy governance surface", () => {
     await screen.findByRole("heading", { name: "Compliance inventory report" });
     expect(screen.getByText("Announced on: webhook, ServiceNow sc_task")).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Announce on notification channels (optional)"), "webhook, email");
-    await user.click(screen.getByLabelText("Open a ServiceNow ticket for each completed run"));
-    await user.type(screen.getByLabelText("ServiceNow instance URL"), "https://grc.service-now.com");
-    await user.type(screen.getByLabelText("ServiceNow token reference"), "secret://itsm/grc");
-    await user.selectOptions(screen.getByLabelText("ServiceNow table"), "sc_task");
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    const dispatch = {
-      channels: ["webhook", "email"],
-      ticket: { provider: "servicenow", instance_url: "https://grc.service-now.com", table: "sc_task", token_ref: "secret://itsm/grc" },
-    };
-    await waitFor(() => expect(apiMock.previewComplianceReportSchedule).toHaveBeenCalledWith(expect.objectContaining({ dispatch })));
-    expect(await screen.findByText("After each completed run")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Create schedule" }));
-    await waitFor(() => expect(apiMock.createComplianceReportSchedule).toHaveBeenCalledWith(expect.objectContaining({ dispatch })));
-
     await user.click(screen.getByRole("button", { name: "Signed runs" }));
     expect(await screen.findByText("Announced on: webhook")).toBeInTheDocument();
     expect(screen.getByText("Ticket not opened: the ServiceNow binding is no longer approved in the server configuration")).toBeInTheDocument();
-  });
-
-  it("explains signer and archive setup blockers before schedule creation", async () => {
-    const user = userEvent.setup();
-    apiMock.previewComplianceReportSchedule.mockResolvedValue({
-      ...complianceSchedulePreview(),
-      ready: false,
-      blockers: ["The licensed governance signer is unavailable.", "Configure audit.archive_dir as a private 0700 directory."],
-    });
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    await screen.findByRole("heading", { name: "Compliance inventory report" });
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    expect(await screen.findByText("The licensed governance signer is unavailable.")).toBeInTheDocument();
-    expect(screen.getByText("Configure audit.archive_dir as a private 0700 directory.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
-  });
-
-  it("invalidates an exact compliance schedule review after the draft changes", async () => {
-    const user = userEvent.setup();
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    await screen.findByRole("heading", { name: "Compliance posture and reports" });
-
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    expect(await screen.findByText("sha256:reviewed-compliance-schedule")).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("Schedule"));
-    await user.type(screen.getByLabelText("Schedule"), "Monthly SOC 2 inventory");
-
-    expect(screen.queryByText("sha256:reviewed-compliance-schedule")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
   });
 
   it("serves NHI access certification campaigns from the Policy surface", async () => {

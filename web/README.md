@@ -84,6 +84,10 @@ folder is there, and a complete console without them when it is not.
    with its own sign-in. `load` imports the screen, so that it loads on first use.
 3. For a menu entry, add `{ space, group, item }` to `navigation`; `group` is the
    label key of a group of that space in `src/lib/navigation.ts`.
+   A menu label is a Core sentence: the menu renders before the paid catalog loads.
+
+The paid sentences load with the first paid screen (`src/edition/paidMessages.ts`),
+so a paid sentence is not available to Core code or at the first paint.
 
 ### Add a panel on a Core page
 
@@ -92,6 +96,11 @@ folder is there, and a complete console without them when it is not.
 2. Put `<PaidPanel place="..." props={...} />` on the Core page. It shows nothing
    without the paid console.
 3. Add the loader for that place to `panels` in `ee/web/src/index.ts`.
+
+A panel for a paid feature asks `useFeatureMode` what the license allows: with
+`off` it shows one sentence that names the license and no control; with
+`read_only` it shows what exists and says why the controls for new things are
+gone.
 
 ## Layout
 

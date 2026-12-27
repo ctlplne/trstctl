@@ -1,6 +1,23 @@
 # Console bundle budget decisions
 
-## Current decision — 2026-11-15 (BUDGET-O1)
+## Current decision — 2026-12-27
+
+Continuous integration now runs `npm run size` in the console job, and the
+ceilings are what the console reached plus 5 percent, in decimal Brotli bytes:
+
+| Measure                                        | Before    | Reached   | Ceiling                     |
+| ---------------------------------------------- | --------- | --------- | --------------------------- |
+| Complete startup import graph                  | 391,752   | 382,975   | **402 kB** (was 350 kB)     |
+| AdminAccess, the one page with its own ceiling | 49,647    | 49,175    | **51.6 kB**                 |
+| All shipped JavaScript                         | 1,363,184 | 1,373,579 | **1,443 kB** (was 1,200 kB) |
+
+Every other page keeps the **44 kB** ceiling; the next largest is Certificates at
+40,122. The paid screens' sentences now load with the first paid screen instead of
+at startup. Most of the startup graph is the Core's message catalog (about 1 MB
+before compression), which every page shares; splitting it by page is the next
+saving to look for.
+
+## Decision — 2026-11-15 (BUDGET-O1)
 
 The largest-page ceiling now measures every page, and two ceilings rose under
 the owner's rule that no size rule fails a change (bundle caps are raise and

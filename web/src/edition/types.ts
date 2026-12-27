@@ -6,6 +6,7 @@
 
 import type { ComponentType } from "react";
 import type { MessageKey } from "@/i18n/messages";
+import type { ComplianceReportSchedule } from "@/lib/api-types.gen";
 import type { NavItem, SpaceId } from "@/lib/navigation";
 
 export interface PaidRoute {
@@ -26,6 +27,12 @@ export interface PaidNavigationEntry {
 /** The named places on Core pages, each with what the page hands to the panel. */
 export interface PaidPanelProps {
   "platform.providerProvisioning": { enabled: boolean };
+  "access.recordingSearch": Record<string, never>;
+  "audit.anchoring": Record<string, never>;
+  "policy.reportSchedule": { onCreated: () => void };
+  "policy.reportRunNow": { schedule: ComplianceReportSchedule; onRequested?: (schedule: ComplianceReportSchedule) => void };
+  "policy.reportSigningKey": Record<string, never>;
+  "caHierarchy.managedKeys": Record<string, never>;
 }
 
 export type PaidPanelPlace = keyof PaidPanelProps;
@@ -38,6 +45,6 @@ export interface PaidConsole {
   routes: readonly PaidRoute[];
   navigation: readonly PaidNavigationEntry[];
   panels: PaidPanels;
-  /** The runtime catalog that the message generator writes for the paid screens. */
-  messages: { keys: readonly string[]; values: readonly string[] };
+  /** The runtime catalog that the message generator writes for the paid screens. It loads with the first paid screen. */
+  messages: () => Promise<{ keys: readonly string[]; values: readonly string[] }>;
 }

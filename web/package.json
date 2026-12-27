@@ -88,17 +88,20 @@
     {
       "name": "entry chunk only (Brotli; complete graph checked separately)",
       "path": "../internal/webui/dist/assets/index-*.js",
-      "limit": "350 kB"
+      "limit": "402 kB"
     },
     {
       "name": "all JS shipped (Brotli)",
       "path": "../internal/webui/dist/assets/*.js",
-      "limit": "1200 kB"
+      "limit": "1443 kB"
     }
   ],
   "page-budget": {
     "name": "largest page chunk (Brotli; every page, measured by scripts/check-entry-size.mjs)",
-    "limit": "44 kB"
+    "limit": "44 kB",
+    "pages": {
+      "AdminAccess": "51.6 kB"
+    }
   },
   "overrides": {
     "parse5": "8.1.1",

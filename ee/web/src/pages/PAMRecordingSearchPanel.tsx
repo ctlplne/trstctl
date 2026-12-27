@@ -1,4 +1,5 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The named table overflow region needs keyboard focus for horizontal scrolling. */
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 import { useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type PAMRecordingSearchHit, type PAMRecordingSearchResult } from "@/lib/api";
@@ -7,6 +8,8 @@ import { formatDateTime, type FormatPolicy } from "@/i18n/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
+import { useFeatureMode } from "@/lib/featureMode";
+import { LicenseNotice } from "../components/LicenseNotice";
 
 // A275: search every recorded session of the tenant at once — SSH commands
 // and output, SQL statements and results, remote desktop indexes. Results
@@ -22,7 +25,15 @@ function offset(ms: number): string {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+// Searching only reads what is recorded, so it stays after a license lapses.
 export function PAMRecordingSearchPanel() {
+  const { t } = useTranslation();
+  const mode = useFeatureMode("pam_recording_search");
+  if (mode === null) return null;
+  return mode === "off" ? <LicenseNotice>{t("license.needed.recordingSearch")}</LicenseNotice> : <RecordingSearch />;
+}
+
+function RecordingSearch() {
   const { locale, timeZone, t } = useTranslation();
   const policy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const ids = { query: useId(), target: useId() };
@@ -36,7 +47,12 @@ export function PAMRecordingSearchPanel() {
     setBusy(true);
     setError(null);
     try {
-      setResult(await api.searchPAMRecordings({ q: query.trim(), targetID: target.trim() || undefined }));
+      setResult(
+        await api.searchPAMRecordings({
+          q: query.trim(),
+          targetID: target.trim() || undefined,
+        }),
+      );
     } catch (err) {
       setResult(null);
       setError(errorMessage(err));

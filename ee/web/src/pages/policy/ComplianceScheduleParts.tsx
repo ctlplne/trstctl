@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+
 import { Link } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,7 +10,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { hasPermission } from "@/lib/access";
 import { api, type ComplianceReportSchedulePreview, type ComplianceReportScheduleRequest } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
-import { EvidenceList } from "./ComplianceReportingPanels";
+import { EvidenceList } from "@/pages/policy/ComplianceReportingPanels";
 
 // ServiceNow tables a report ticket can open in (A103); API identifiers, not copy.
 export const serviceNowTables = ["incident", "change_request", "sc_task"] as const;
@@ -91,7 +93,9 @@ export function ComplianceDispatchFields({ form, onChange }: { form: ComplianceD
                   checked={selected.some((id) => id.toLowerCase() === channel.id)}
                   onChange={(event) => {
                     const rest = selected.filter((id) => id.toLowerCase() !== channel.id);
-                    onChange({ dispatchChannels: (event.target.checked ? [...rest, channel.id] : rest).join(", ") });
+                    onChange({
+                      dispatchChannels: (event.target.checked ? [...rest, channel.id] : rest).join(", "),
+                    });
                   }}
                 />
                 {channel.label}
@@ -126,7 +130,15 @@ export function ComplianceDispatchFields({ form, onChange }: { form: ComplianceD
           </Field>
           <Field className="lg:col-span-2" label={t("policy.reporting.ticketTable")}>
             {(control) => (
-              <Select {...control} value={form.ticketTable} onChange={(event) => onChange({ ticketTable: event.target.value as ServiceNowTable })}>
+              <Select
+                {...control}
+                value={form.ticketTable}
+                onChange={(event) =>
+                  onChange({
+                    ticketTable: event.target.value as ServiceNowTable,
+                  })
+                }
+              >
                 {serviceNowTables.map((table) => (
                   <option key={table} value={table}>
                     {table}

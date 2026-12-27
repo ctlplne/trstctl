@@ -172,35 +172,6 @@ describe("SIMP-05 CA hierarchy ceremony and custody wiring", () => {
     expect(screen.getByText("approved")).toBeInTheDocument();
   });
 
-  it("generates and manages a real custody key from served managed-key responses", async () => {
-    const user = userEvent.setup();
-    renderCAHierarchy();
-
-    await user.click(screen.getByRole("tab", { name: "Key custody" }));
-    await user.click(await screen.findByRole("button", { name: "Review generation plan" }));
-    await user.click(await screen.findByRole("button", { name: "Continue to generation" }));
-    await user.click(await screen.findByRole("button", { name: "Generate managed key" }));
-
-    await waitFor(() => expect(apiMock.generateManagedKey).toHaveBeenCalledWith({ provider: "aws", algorithm: "ECDSA-P256" }));
-    expect(await screen.findByText("kms/root-1")).toBeInTheDocument();
-    expect(screen.getByText("ECDSA-P256", { selector: ":not(option)" })).toBeInTheDocument();
-    expect(screen.getByText("Version 1")).toBeInTheDocument();
-    expect(screen.getByText("active")).toBeInTheDocument();
-    expect(screen.queryByText(/BEGIN PRIVATE KEY|PRIVATE KEY-----/)).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Rotate key kms/root-1" }));
-    await waitFor(() => expect(apiMock.rotateManagedKey).toHaveBeenCalledWith("kms/root-1", expect.any(String), "aws-kms"));
-    expect(await screen.findByText("Version 2")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Revoke key kms/root-1" }));
-    await waitFor(() => expect(apiMock.revokeManagedKey).toHaveBeenCalledWith("kms/root-1", expect.any(String), "aws-kms"));
-    expect(await screen.findByText("revoked")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Request deletion kms/root-1" }));
-    await waitFor(() => expect(apiMock.zeroizeManagedKey).toHaveBeenCalledWith("kms/root-1", expect.any(String), "aws-kms"));
-    expect((await screen.findAllByText("Deletion pending")).length).toBeGreaterThan(0);
-  });
-
   it("removes CA ceremony and custody fixtures from the module", () => {
     const source = readFileSync(path.join(process.cwd(), "src/pages/CAHierarchy.tsx"), "utf8");
     expect(source).not.toMatch(/ceremonySteps|custodyRows|Key custody metadata preview|CA ceremony purpose model/);

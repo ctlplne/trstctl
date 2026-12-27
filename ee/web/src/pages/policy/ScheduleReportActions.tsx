@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+
 import { useRef, useState } from "react";
 import { useAuth } from "@/auth/AuthProvider";
 import { CredentialChip } from "@/components/CredentialChip";
@@ -9,6 +11,7 @@ import { hasPermission } from "@/lib/access";
 import type { ComplianceReportSchedule } from "@/lib/api-types.gen";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { useFeatureMode } from "@/lib/featureMode";
 import { reportSigningKey, runReportScheduleNow, saveTextFile } from "@/lib/reportsApi";
 
 /** Makes an enabled schedule due now. The signed run itself is made by the
@@ -23,8 +26,10 @@ export function ScheduleRunNow({ schedule, onRequested }: { schedule: Compliance
   const key = useRef("");
   const inFlight = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const mode = useFeatureMode("audit_compliance");
 
-  if (!schedule.enabled || !hasPermission(user, "audit:write")) return null;
+  // A run is a new report: after a license lapses, the schedule panel says why it is gone.
+  if (mode !== "enabled" || !schedule.enabled || !hasPermission(user, "audit:write")) return null;
 
   async function confirm() {
     if (inFlight.current) return;
@@ -79,7 +84,11 @@ export function ScheduleRunNow({ schedule, onRequested }: { schedule: Compliance
           {t("policy.reporting.runNow.title", { name: schedule.name })}
         </h3>
         <div id={`run-now-${schedule.id}-body`} className="grid gap-2">
-          <p>{t("policy.reporting.runNow.body", { due: formatDateTime(schedule.next_run_at) })}</p>
+          <p>
+            {t("policy.reporting.runNow.body", {
+              due: formatDateTime(schedule.next_run_at),
+            })}
+          </p>
           {schedule.dispatch ? <p className="text-muted-foreground">{t("policy.reporting.runNow.dispatch")}</p> : null}
           <p className="text-muted-foreground">{t("policy.reporting.runNow.once")}</p>
         </div>
@@ -106,8 +115,10 @@ export function ReportSigningKeyDownload() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ name: string; sha256: string } | null>(null);
   const inFlight = useRef(false);
+  const mode = useFeatureMode("audit_compliance");
 
-  if (!hasPermission(user, "audit:read")) return null;
+  // The key checks reports that exist, so it stays after a license lapses.
+  if (mode === null || mode === "off" || !hasPermission(user, "audit:read")) return null;
 
   async function download() {
     if (inFlight.current) return;
@@ -117,7 +128,10 @@ export function ReportSigningKeyDownload() {
     setSaved(null);
     try {
       const key = await reportSigningKey();
-      setSaved({ name: saveTextFile("trstctl-report-signing-key.pem", "application/x-pem-file", key.public_key_pem), sha256: key.sha256 });
+      setSaved({
+        name: saveTextFile("trstctl-report-signing-key.pem", "application/x-pem-file", key.public_key_pem),
+        sha256: key.sha256,
+      });
     } catch (err) {
       setError(apiProblemMessage(err, t("policy.reporting.signingKey.failed")));
     } finally {
