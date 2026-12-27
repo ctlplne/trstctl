@@ -59,6 +59,18 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return http.StatusBadRequest, refused, nil
 		}
 	}
+	// An attempt that ended before it recorded its answer may have made this change
+	// already. Doing it again would be refused, or for a renewal that has since finished,
+	// would renew a second time.
+	if orchestrator.ResumesCommand(ctx) && req.compromise == nil {
+		made, err := a.orch.TransitionMadeByKey(ctx, tenantID, id, state, idempotencyKey)
+		if err != nil {
+			return 0, nil, err
+		}
+		if made {
+			return acceptedTransitionResponse(identity, state)
+		}
+	}
 	_, ok := orchestrator.EventTypeFor(orchestrator.State(identity.Status), state)
 	if !ok {
 		var err error
@@ -240,6 +252,12 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	if err != nil {
 		var ge *gateError
 		if errors.As(err, &ge) {
+			if csrPEM != "" && ge.approval != nil && ge.approval.RequestID != "" && a.orch != nil {
+				// The approver reads the names, key and lifetime from this request.
+				if err := a.orch.AttachApprovalCSR(ctx, tenantID, ge.approval.RequestID, csrPEM); err != nil {
+					return 0, nil, err
+				}
+			}
 			denial := errStatus(ge.status, ge.detail)
 			denial.ext = approvalRefusalExtension("identity_approval_required", ge.approval, map[string]any{"identity_id": id})
 			return 0, nil, denial

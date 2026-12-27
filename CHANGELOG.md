@@ -268,6 +268,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   packages' units do not start them again and again then. A file that a renewal replaces keeps its
   owner, group and permissions; the agent replaces nothing when it cannot keep them, and says what
   to do.
+- A signer socket is an absolute path that fits into 107 bytes, or `trstctl --check-config` and
+  the start refuse it with the reason. The console's forms no longer send an example as a value: a new
+  certificate rule permits any DNS name until you name the ones it is for.
 
 ### Certificates and renewals
 
@@ -499,6 +502,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **Hand over** leaves a site without revoking its certificate: trstctl stops renewing and
   watching it, and lists its files, CA, owner and end for whoever takes it, with when and to whom.
   See [Hand a site over](docs/guides/hand-a-site-over.md).
+- A certificate that a restore lost can be taken back and revoked. Everything that was signed
+  after the last backup is unknown after a restore, and stays valid until it ends. `trstctl-cli
+  certificates take-back`, and a section on the certificates page, take what you still have: PEM
+  certificates or a signed audit export from before the loss ([after a
+  restore](docs/disaster-recovery.md)). For a CA of your own, a serial number is enough.
+- One `Idempotency-Key` runs one command, also when a client asks again while the first request is
+  still at work, on this replica or another one. The second request waits and gets the same
+  answer; it read `409` although the command had succeeded.
 
 ### Certificate authorities
 
@@ -1468,6 +1479,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   and a decision on a request at an AD CS name each thing that is approved on a line of its own.
 - Readers without `agents:read` or `connectors:read` no longer see the names of agents and
   destinations in other answers.
+- A proposed change of a certificate rule can be refused, and the person who proposed it can take
+  it back, each with a reason. An attempt to approve one's own request is on record.
+- An approval of a certificate request that came over the API shows its names, key and lifetime,
+  and people are named beside the ID of the identity provider in the approvals queue and the
+  change history.
 
 ### Secrets and connectors
 
@@ -2281,6 +2297,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - `trstctl-service` runs commands, backup, preflight and restore of the packaged server with its
   settings, and a restore goes into the empty state folder of a new host ([upgrade the
   packages](docs/runbooks/upgrade-packages.md)).
+- After a restore the change history of every organization names the restore and the moment of the
+  backup, so that a receiver can tell the numbers that are used again from the old ones.
+  `revocation compare` ends the identity of a certificate that it revokes. A backup no longer
+  holds up all writers behind one long request.
 
 ### Fixes that fit nowhere else
 

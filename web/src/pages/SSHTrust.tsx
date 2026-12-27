@@ -129,7 +129,7 @@ export function SSHTrust() {
   const attestedRetryKey = useRef<string | null>(null);
   const [retirement, setRetirement] = useState<SSHHostRetirement | null>(null);
   const [sourceId, setSourceId] = useState("");
-  const [hosts, setHosts] = useState("edge-1.internal");
+  const [hosts, setHosts] = useState("");
   const [fingerprint, setFingerprint] = useState("");
   const [reloadCommand, setReloadCommand] = useState("systemctl reload sshd");
   const [healthCommand, setHealthCommand] = useState("ssh -o BatchMode=yes localhost true");
@@ -141,11 +141,11 @@ export function SSHTrust() {
   const [publicKey, setPublicKey] = useState("");
   const [keyId, setKeyId] = useState("jit-deployer");
   const [ttlSeconds, setTTLSeconds] = useState("900");
-  const [principals, setPrincipals] = useState("web");
-  const [sourceAddresses, setSourceAddresses] = useState("10.0.0.0/24");
-  const [forceCommand, setForceCommand] = useState("/usr/local/bin/deploy");
+  const [principals, setPrincipals] = useState("");
+  const [sourceAddresses, setSourceAddresses] = useState("");
+  const [forceCommand, setForceCommand] = useState("");
   const [revocationSeed, setRevocationSeed] = useState<SSHRevocationSeed>();
-  const [retireHost, setRetireHost] = useState("edge-1.internal");
+  const [retireHost, setRetireHost] = useState("");
   const [retireSourceId, setRetireSourceId] = useState("");
   const [retireRunId, setRetireRunId] = useState("");
   const [retireIdentityId, setRetireIdentityId] = useState("");

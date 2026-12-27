@@ -2384,6 +2384,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithWorkloadJWTKeys(s),
 		api.WithPKISecretLeafRecovery(s),
 		api.WithManagedCALeafRecovery(s),
+		api.WithCertificateTakeBack(s),
 		api.WithBroker(s),
 		api.WithCertificateRevocationAuthority(s.certificateRevocationAuthority),
 		api.WithHierarchyRevocationLinks(d.HierarchyRevocationBaseURL != ""),

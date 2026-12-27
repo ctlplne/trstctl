@@ -34,6 +34,7 @@ type ApprovalRequestRecord struct {
 	ResourceKind      string                    `json:"resource_kind"`
 	Action            string                    `json:"action"`
 	Requester         string                    `json:"requester"`
+	RequesterPerson   string                    `json:"requester_person,omitempty"`
 	FromState         string                    `json:"from_state,omitempty"`
 	ToState           string                    `json:"to_state,omitempty"`
 	TargetVersion     string                    `json:"target_version"`
@@ -224,6 +225,10 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.describeSigningReviews(r, principal, tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.namePeople(r.Context(), tenantID, items); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -532,10 +537,16 @@ func (a *API) checkApprovalSelfDecision(r *http.Request, record ApprovalRequestR
 	}
 	switch {
 	case own && !command.SoleOperator:
-		if authenticated {
-			return a.approvalAPIErrorFor(r.Context(), tenantID, authz.ApprovalKindOf(record.ResourceKind, record.Action), store.ErrApprovalSelfDecision)
+		if !authenticated {
+			return approvalAPIError(store.ErrApprovalSelfDecision)
 		}
-		return approvalAPIError(store.ErrApprovalSelfDecision)
+		refusal := a.approvalAPIErrorFor(r.Context(), tenantID, authz.ApprovalKindOf(record.ResourceKind, record.Action), store.ErrApprovalSelfDecision)
+		if command.Decision == store.ApprovalDecisionApprove {
+			// The routes call this before they record a decision, so the refusal is
+			// put on record here.
+			a.recordSelfApprovalRefusal(r.Context(), tenantID, r, refusal)
+		}
+		return refusal
 	case !own && command.SoleOperator:
 		return approvalAPIError(store.ErrApprovalSoleOperatorNotRequester)
 	}
@@ -694,7 +705,9 @@ func approvalAPIError(err error) error {
 	case errors.Is(err, store.ErrApprovalRequestNotFound), errors.Is(err, store.ErrApprovalDigestMismatch):
 		return errStatus(http.StatusNotFound, "resource not found")
 	case errors.Is(err, store.ErrApprovalSelfDecision), errors.Is(err, store.ErrSelfIssuanceApproval):
-		return errStatus(http.StatusForbidden, "approval requester cannot approve their own request")
+		refusal := errStatus(http.StatusForbidden, "approval requester cannot approve their own request")
+		refusal.selfApproval = true
+		return refusal
 	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
 		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or someone else can decide this request and must approve")
 	case errors.Is(err, store.ErrApprovalSoleOperatorNotRequester):

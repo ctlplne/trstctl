@@ -1208,7 +1208,9 @@ directory off the host. [How often to do this](#keep-the-window-small) decides w
 
 You lost the replicas, the signer, PostgreSQL and NATS. You keep the KEK, the backup encryption key, the
 event authentication key and the signer's KEK. Put them back in the same places, with
-`replica.env` and the `backups` folder.
+`replica.env` and the `backups` folder. If the replicas use a settings file, put it back too and keep
+`export TRSTCTL_CONFIG_FILE=...` in `replica.env`: backup and restore read the same settings as the service
+([behind a load balancer](runbooks/failover-rehearsal.md#behind-a-load-balancer)).
 
 1. Start empty PostgreSQL and NATS, as in the rehearsal, and put their addresses in `replica.env`.
 2. Load the settings, and make the folders. Do not start the signer:
@@ -1304,9 +1306,11 @@ Check in this order. The order is the urgency.
 2. **People and tokens.** A person whom you offboarded, and a token that you revoked, work again.
    Compare with what still knows the truth: the identity provider's user list, the audit export or the SIEM feed that you stream, and
    the lists of people and tokens (`trstctl-cli access members list`, `trstctl-cli access tokens list`). Offboard again (`trstctl-cli access members offboard`) whoever should be gone, and revoke the tokens again (`trstctl-cli access tokens revoke`).
-3. **Certificates issued after the backup.** They are not known to trstctl, and the signer's record of them stays. Find them with the SIEM feed or the
-   CA's issuance log, and ask the agents and endpoints that got them to request again: `trstctl-cli identities create`, then `identities transition --csr`.
-   A request that was in flight at the cut ends as failed with `signed_before_restore` (see below) and is requested again the same way, with new idempotency keys.
+3. **Certificates issued after the backup.** trstctl no longer knows them, and they stay valid until they end:
+   OCSP answers `unauthorized`, no CRL names them, and you cannot revoke them until they are back. Take them
+   back first, then revoke the ones that must stop working. [Take back lost certificates](#take-back-lost-certificates)
+   says how. A request that was in flight at the cut ends as failed with `signed_before_restore` (see below) and is
+   requested again with new idempotency keys.
 4. **Settings.** A policy, profile, approval rule, notification channel or connector setting changed after the backup is back to the older value. Read the audit export for changes after the cut, and make them again.
 
 Then confirm the notice in the console (**I checked this**), or with `trstctl-cli platform restore-notice acknowledge`.
@@ -1315,11 +1319,62 @@ An issuance that was in flight when the backup was taken either finished, or end
 signed it before the cut and the restore lost the certificate, and trstctl does not sign a second time for one request. Request the certificate again: create the identity again and
 make the transition with a new CSR and new idempotency keys (`identities create`, then `identities transition --csr`).
 
+### Take back lost certificates
+
+Give trstctl what you still have of each lost certificate:
+
+- **A signed audit export from before the restore.** It holds every certificate that the organization was issued
+  up to the moment of the export, and it is checked with this installation's audit keys.
+- **The certificates themselves** as PEM, from the servers that use them, the clients, or a scan.
+
+```bash
+trstctl-cli certificates take-back --audit-export audit-before.json --cert lost.pem
+```
+
+In the console, open **Certificates**, or follow **Take back lost certificates** in the restore notice. Each
+certificate that the built-in CA or one of the organization's CAs signed gets its inventory row and its serial
+number in that CA's records again. OCSP then answers `good`. Revoke it as any certificate, and OCSP answers
+`revoked` and the CRL names it. The command says what happened to each certificate, and a second run changes
+nothing.
+
+Organizations that share the built-in CA can take back only their own certificates. A signed audit export of
+the organization proves it. A certificate file alone proves it when all its names are DNS names that
+`ca.tenant_dns_namespaces` assigns to the organization, or when the installation has one organization.
+
+If you have only a serial number, for example from the SIEM feed, first look for the certificate where it is used:
+the agents' and endpoints' inventory, or a network scan. If none is left, what you can do depends on the CA:
+
+- **One of your organization's own CAs.** Revoke the number itself, in the console under **Certificates** or with
+  `trstctl-cli ca authorities revoke-serial <ca id> -f serial.json --force`, where the file holds
+  `{"serial":"0a1b...","confirm_serial":"0a1b...","reason":"keyCompromise"}`. The CA's CRL and OCSP then say revoked. It
+  cannot be undone. Where revocations need a second person, this is refused: take the certificate back instead.
+- **The built-in CA**, which organizations can share. trstctl does not revoke a number without its certificate. Wait
+  for the certificate to end, or replace what trusts it.
+
+Two habits make this possible:
+
+- Keep a signed audit export outside these hosts, taken after each backup:
+  `trstctl-cli audit export --out audit-$(date +%F-%H%M).json`. It is the only copy of the certificates outside
+  the databases.
+- When you must go back to a backup on purpose, for example to undo an upgrade, stop issuing from the moment of
+  the last backup until you decide. What is issued in between is lost by the restore.
+
+### Audit records after a restore
+
+The restore removes the audit records that were written after the backup, and new records get their sequence
+numbers again. At the first start, each organization's audit log records `platform.restore_completed` with
+`cut_at`, the moment to which the deployment went back. A system that keeps the stream, such as a SIEM, may hold
+two records with one sequence number: the one from before the restore and the new one. Tell them apart by the
+record's `id`, which is never used twice, and by their time: records after `platform.restore_completed` belong to
+the restored deployment.
+
 ### Keep the window small
 
 What a restore loses is everything since the last backup. Three things make the window small:
 
-- **Back up often.** Every hour for a deployment where a revocation must survive, every day at the longest. A full backup of a small deployment takes seconds; time yours.
+- **Back up often.** Every hour for a deployment where a revocation must survive, every day at the longest. A full backup of a small deployment takes seconds; time yours. While a backup takes its consistent cut,
+  new changes wait for a moment, and under heavy load requests can take a few seconds longer. Give clients a
+  timeout of 30 seconds or more, and let them repeat a request with the same `Idempotency-Key`.
 - **Stream the audit log** to a system that is not on these hosts (the SIEM feed or the audit export), so that "who was removed, what was revoked" survives.
 - **Copy the CRL off the host** after each backup and keep the last one, for example:
 

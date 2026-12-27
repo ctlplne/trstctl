@@ -56,6 +56,9 @@ type FirstRunSettings struct {
 	// Fingerprint is the server certificate's SHA-256 (hex, colon free); empty
 	// when the server does not use one.
 	Fingerprint string
+	// CertificateFile says that the certificate is the operator's own (server.tls.mode=file),
+	// not the built-in self-signed one.
+	CertificateFile bool
 	// PublicOrigin is server.public_origin: when set, the setup link names it.
 	PublicOrigin string
 	// PublishedPort is server.published_port: the port of the link when people reach
@@ -79,7 +82,8 @@ func FirstRunSettingsFromConfig(cfg *config.Config) FirstRunSettings {
 		Setup:    cfg.Setup,
 		Eligible: cfg.Setup.FirstRunEnabled() && !cfg.Auth.IdentityProviderConfigured() && strings.TrimSpace(cfg.Server.ManagedOfferingProviderTenantID) == "",
 		BindAddr: cfg.Server.Addr, TLSEnabled: cfg.Server.TLS.Mode != config.TLSDisabled,
-		PublicOrigin: strings.TrimSpace(cfg.Server.PublicOrigin), PublishedPort: cfg.Server.PublishedPort,
+		CertificateFile: cfg.Server.TLS.Mode == config.TLSFile,
+		PublicOrigin:    strings.TrimSpace(cfg.Server.PublicOrigin), PublishedPort: cfg.Server.PublishedPort,
 	}
 }
 
@@ -500,13 +504,21 @@ func (f *firstRunner) printLink(l firstrun.Link) {
 	b.WriteString("\n\n")
 	if l.Fingerprint != "" {
 		b.WriteString("Server certificate SHA-256: " + l.Fingerprint + "\n")
-		b.WriteString("Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected, and you can compare the fingerprint above with the one the browser shows.\n")
+		b.WriteString(certificateNote(f.settings.CertificateFile) + "\n")
 	}
 	if l.Note != "" {
 		b.WriteString(l.Note + "\n")
 	}
 	b.WriteString("This link is not written to the log. Restarting the service while the install is unclaimed issues a new link.\n\n")
 	_, _ = f.settings.Stderr.Write(b.Bytes())
+}
+
+// certificateNote says which certificate the fingerprint of a setup link names.
+func certificateNote(fromFile bool) string {
+	if fromFile {
+		return "This is the certificate in server.tls.cert_file. Behind a load balancer or proxy, the browser shows that one's certificate instead."
+	}
+	return "Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected, and you can compare the fingerprint above with the one the browser shows."
 }
 
 // readPreseededSecret reads the operator-supplied secret from its file and

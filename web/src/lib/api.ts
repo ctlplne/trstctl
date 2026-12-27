@@ -904,6 +904,10 @@ import type {
   UncertainDeliveryRelease,
   UncertainDeliveryReleaseInput,
   PKISecretLeafRecovery as PKISecretLeafRecoveryResult,
+  CertificateTakeBackRequest,
+  CertificateTakeBackResult,
+  CASerialRevocationRequest,
+  CASerialRevocation,
 } from "./api-types.gen";
 
 // Re-export the generated, contract-bound resource types under the names the SPA uses.
@@ -1074,7 +1078,7 @@ export interface DiscoveryFindingListOptions {
   /** The first page also returns totals: the counts of every finding the other filters match. */
   totals?: boolean;
 }
-export type { DRPosture, DRDrill, RestoreNotice, PKISecretLeafRecovery } from "./api-types.gen";
+export type { DRPosture, DRDrill, RestoreNotice, PKISecretLeafRecovery, CertificateTakeBackRequest, CertificateTakeBackResult } from "./api-types.gen";
 export type { UpgradePreflight } from "./api-types.gen";
 export type { MDMCheckInWave, MDMCheckInWaveApproval, MDMCheckInWaveRequest, MDMCheckInWaveStart } from "./api-types.gen";
 export type { ChangeApplication, ChangeApplyRequest, ChangeDraft, ChangeDraftRequest, ChangePlan, ChangeSet } from "./api-types.gen";
@@ -2997,6 +3001,7 @@ export interface Api {
   profileEditApprovals(): Promise<ProfileEditApprovalList>;
   getProfileEditApproval(id: string): Promise<ProfileEditApprovalRecord>;
   approveProfileEditApproval(id: string, options?: SingleOperatorApprovalOptions): Promise<ProfileEditApprovalRecord>;
+  denyProfileEditApproval(id: string, reason: string): Promise<ProfileEditApprovalRecord>;
   getProfileVersion(name: string, version: number): Promise<Profile>;
   createProfile(input: ProfileRequest): Promise<ProfileMutationResult>;
   previewProfileRestore(name: string, version: number, input: ProfileRestoreRequest): Promise<ProfileRestorePreview>;
@@ -3319,6 +3324,8 @@ export interface Api {
   issueLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CAIssuedLeaf>;
   /** Gives a certificate the inventory lacks its row, from its public PEM. `source` names where it was issued. */
   recoverCertificateFromPEM(source: "managed_ca" | "pki_secret", pem: string, idempotencyKey: string): Promise<PKISecretLeafRecoveryResult>;
+  takeBackCertificates(input: CertificateTakeBackRequest, idempotencyKey: string): Promise<CertificateTakeBackResult>;
+  revokeCASerial(caID: string, input: CASerialRevocationRequest, idempotencyKey: string): Promise<CASerialRevocation>;
   /** Asks the CA whether it would issue, by the checks issuance makes, without signing or recording anything. */
   evaluateLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CALeafEvaluation>;
   bulkRevokeCertificates(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
@@ -4287,6 +4294,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       `/api/v1/profiles/approvals/${encodeURIComponent(id)}/approvals`,
       options?.singleOperator ? { single_operator: true } : {},
     ),
+  denyProfileEditApproval: (id, reason) =>
+    mutate<ProfileEditApprovalRecord>("POST", `/api/v1/profiles/approvals/${encodeURIComponent(id)}/denials`, { reason }),
   getProfileVersion: (name, version) => req<Profile>(`/api/v1/profiles/${encodeURIComponent(name)}/versions/${version}`),
   createProfile: (input) => mutate<ProfileMutationResult>("POST", "/api/v1/profiles", input),
   previewProfileRestore: (name, version, input) =>
@@ -4780,6 +4789,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       headers: { "Content-Type": "application/x-pem-file", "Idempotency-Key": idempotencyKey },
       body: pem,
     }),
+  takeBackCertificates: (input, idempotencyKey) => mutate<CertificateTakeBackResult>("POST", "/api/v1/certificates/take-back", input, idempotencyKey),
+  revokeCASerial: (caID, input, idempotencyKey) =>
+    mutate<CASerialRevocation>("POST", `/api/v1/ca/authorities/${encodeURIComponent(caID)}/serial-revocations`, input, idempotencyKey),
   evaluateLeafFromCA: (id, input) => postRead<CALeafEvaluation>(`/api/v1/ca/authorities/${encodeURIComponent(id)}/issue/evaluate`, input),
   issueLeafFromCA: (id, input) => mutate<CAIssuedLeaf>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/issue`, input),
   bulkRevokeCertificates: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input, idempotencyKey),

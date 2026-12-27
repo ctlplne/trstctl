@@ -10,9 +10,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -35,7 +37,8 @@ func revocationCompareUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "\n  --crl FILE_OR_URL   the CRL, in DER or PEM (an http or https address, or a file)")
 	_, _ = fmt.Fprintln(w, "  --ca-cert FILE      the issuing CA certificate as PEM; by default taken from a certificate of that CA in trstctl")
 	_, _ = fmt.Fprintln(w, "  --apply             revoke each listed certificate again, with the reason in the CRL, through the normal revocation")
-	_, _ = fmt.Fprintln(w, "                      command and your permissions; run twice, it revokes each certificate once")
+	_, _ = fmt.Fprintln(w, "                      command and your permissions; run twice, it revokes each certificate once. An identity")
+	_, _ = fmt.Fprintln(w, "                      that has no certificate left in use is revoked with it, unless the reason is superseded")
 	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli revocation compare --crl /backups/crl/last.crl --apply")
 }
 
@@ -59,6 +62,7 @@ type crlComparison struct {
 	Missing      []crlRevocation `json:"missing"`
 	Unknown      []crlRevocation `json:"unknown_serials"`
 	AppliedCount int             `json:"applied,omitempty"`
+	Identities   []string        `json:"identities_revoked,omitempty"`
 }
 
 func runRevocationsCompare(ctx context.Context, args []string, env Env, stdout, stderr io.Writer, server, token, tenant, caFile string) int {
@@ -120,6 +124,9 @@ func runRevocationsCompare(ctx context.Context, args []string, env Env, stdout, 
 	if *apply {
 		applied, err := applyCRLRevocations(ctx, client, server, token, tenant, evidence, result.Missing)
 		result.AppliedCount = applied
+		var followErr error
+		result.Identities, followErr = revokeIdentitiesOfRevoked(ctx, client, server, token, tenant, evidence, issuer)
+		err = errors.Join(err, followErr)
 		if err != nil {
 			printCRLComparison(stdout, result)
 			_, _ = fmt.Fprintf(stderr, "error: revoke again: %v\n", err)
@@ -174,6 +181,8 @@ type inventoryCertificate struct {
 	Subject string `json:"subject"`
 	Issuer  string `json:"issuer"`
 	Status  string `json:"status"`
+	// IdentityIDs are the identities whose issuance or delivery made the certificate.
+	IdentityIDs []string `json:"identity_ids"`
 }
 
 // certificatesOf keeps the certificates of one issuer. A serial number means something only
@@ -422,6 +431,9 @@ func printCRLComparison(w io.Writer, result crlComparison) {
 		_, _ = fmt.Fprintf(w, ", expired %s", result.NextUpdate)
 	}
 	_, _ = fmt.Fprintf(w, ": %d serial numbers revoked\n", result.Revoked)
+	for _, id := range result.Identities {
+		_, _ = fmt.Fprintf(w, "identity revoked too, since it has no certificate left in use: %s\n", id)
+	}
 	if len(result.Missing) == 0 && len(result.Unknown) == 0 {
 		_, _ = fmt.Fprintln(w, "Everything that this CRL revokes is revoked in trstctl too.")
 		return
@@ -438,4 +450,81 @@ func printCRLComparison(w io.Writer, result crlComparison) {
 	} else if len(result.Missing) > 0 {
 		_, _ = fmt.Fprintln(w, "Run the same command with --apply to revoke these certificates again.")
 	}
+}
+
+// revokeIdentitiesOfRevoked moves each identity whose certificates the CRL revoked, and that
+// has none left in use, to revoked: a restore brings back the identity's earlier state too.
+// A superseded certificate says nothing about its identity, which goes on with another one.
+func revokeIdentitiesOfRevoked(ctx context.Context, client *http.Client, server, token, tenant string, evidence crypto.CRLEvidence, issuer string) ([]string, error) {
+	inventory, err := listCertificateInventory(ctx, client, server, token, tenant)
+	if err != nil {
+		return nil, err
+	}
+	inUse := map[string]bool{}
+	for _, cert := range inventory {
+		for _, id := range cert.IdentityIDs {
+			inUse[id] = inUse[id] || cert.Status == "active"
+		}
+	}
+	reasons := map[string]string{}
+	for _, entry := range evidence.Revoked {
+		reasons[normalSerial(entry.Serial)] = crlReasonName(entry.Reason)
+	}
+	follow := map[string]string{}
+	for _, cert := range certificatesOf(inventory, issuer) {
+		reason := reasons[normalSerial(cert.Serial)]
+		if reason == "" || reason == string(crypto.RevocationReasonSuperseded) || cert.Status != "revoked" {
+			continue
+		}
+		for _, id := range cert.IdentityIDs {
+			if !inUse[id] {
+				follow[id] = reason
+			}
+		}
+	}
+	var done []string
+	var refused []error
+	for _, id := range slices.Sorted(maps.Keys(follow)) {
+		revoked, err := revokeIdentity(ctx, client, server, token, tenant, evidence, id, follow[id])
+		if err != nil {
+			refused = append(refused, fmt.Errorf("identity %s is still not revoked: %w", id, err))
+		} else if revoked {
+			done = append(done, id)
+		}
+	}
+	return done, errors.Join(refused...)
+}
+
+// revokeIdentity revokes one identity; an identity that already ended is left as it is.
+func revokeIdentity(ctx context.Context, client *http.Client, server, token, tenant string, evidence crypto.CRLEvidence, id, reason string) (bool, error) {
+	path := "/api/v1/identities/" + url.PathEscape(id)
+	status, body, err := do(ctx, client, server, http.MethodGet, path, nil, nil, token, tenant, "", "")
+	if err != nil || status != http.StatusOK {
+		return false, cmp.Or(err, fmt.Errorf("status %d: %s", status, problemDetail(body)))
+	}
+	var identity struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &identity); err != nil {
+		return false, err
+	}
+	if identity.Status == "revoked" || identity.Status == "retired" {
+		return false, nil
+	}
+	request, err := json.Marshal(map[string]any{"to": "revoked", "reason": reason})
+	if err != nil {
+		return false, err
+	}
+	key := fmt.Sprintf("revocation-compare-%s-identity-%s", evidence.ThisUpdate.UTC().Format("20060102T150405Z"), id)
+	status, body, err = do(ctx, client, server, http.MethodPost, path+"/transitions", nil, request, token, tenant, key, "")
+	if err != nil {
+		return false, err
+	}
+	if status == http.StatusForbidden && approvalIsWaiting(body) {
+		return false, fmt.Errorf("its revocation waits for a second person to approve%s; when they have, run the same command again", approvalRequestSuffix(body))
+	}
+	if status != http.StatusOK {
+		return false, fmt.Errorf("status %d: %s", status, problemDetail(body))
+	}
+	return true, nil
 }

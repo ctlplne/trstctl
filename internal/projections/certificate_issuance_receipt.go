@@ -53,7 +53,7 @@ func certificateIssuanceReceipt(e events.Event) (store.CertificateIssuanceReceip
 // certificateReceiptLookup reads what an issuance event is later found by.
 func certificateReceiptLookup(e events.Event) (keyDigest, fingerprint string, err error) {
 	switch e.Type {
-	case EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered:
+	case EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered, EventCACertificateTakenBack:
 	default:
 		return "", "", nil
 	}
@@ -75,8 +75,8 @@ func IssuanceKeyDigest(key string) string { return crypto.SHA256Hex([]byte(key))
 
 func classifyCertificateIssuance(e events.Event) (store.CertificateIssuanceReceipt, error) {
 	summary := store.CertificateIssuanceReceipt{Status: "not_mint"}
-	if e.Type == EventCACertificateInventoryRecovered {
-		// Recovery inventories a leaf its original event already minted.
+	if e.Type == EventCACertificateInventoryRecovered || e.Type == EventCACertificateTakenBack {
+		// Both inventory a leaf that an earlier event minted, even one that is lost.
 		return summary, nil
 	}
 	if (e.Type == EventCAIssuedCertificate && schemaVersionOf(e) != CASecretInventorySchemaVersion) ||
@@ -163,7 +163,7 @@ func (p *Projector) FillCertificateReceiptLookups(ctx context.Context, log *even
 		var fills []store.CertificateReceiptFill
 		read, through := 0, batch[len(batch)-1].Sequence
 		err = log.ReplayTenantTypesThrough(readCtx, tenantID, batch[0].Sequence, through,
-			[]string{EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered},
+			[]string{EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered, EventCACertificateTakenBack},
 			func(e events.Event) error {
 				if read++; listed[e.Sequence] {
 					keyDigest, fingerprint, err := certificateReceiptLookup(e)

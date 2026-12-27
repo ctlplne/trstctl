@@ -22,9 +22,11 @@ const HOST_FILE_PATHS: Record<string, string> = {
   tomcat: "/etc/tomcat/tls",
 };
 
+// Addresses and names that only the operator knows stay empty: an example left in place
+// would be saved and checked as if it were theirs.
 const hostVerification = {
-  verify_address: "service.example.com:443",
-  verify_server_name: "service.example.com",
+  verify_address: "",
+  verify_server_name: "",
 };
 
 const hostCustody = { executor: "agent", required_agent_role: "host" };
@@ -51,15 +53,15 @@ export function defaultTargetConfigObject(connector: string): Record<string, str
         key_path: "/etc/redis/tls/server.key",
         test_action: "redis-config-test",
         reload_action: "redis-reload",
-        verify_address: "cache.example.com:6379",
-        verify_server_name: "cache.example.com",
+        verify_address: "",
+        verify_server_name: "",
       };
     case "haproxy":
       return { ...hostCustody, crt_path: "/etc/haproxy/tls/server.pem", config_path: "/etc/haproxy/haproxy.cfg", ...hostVerification };
     case "iis":
       // The agent matches the binding and folder exactly against its host
       // profile: one literal IP and port, and the machine's MY store by default.
-      return { ...hostCustody, binding: "10.0.0.14:443", import_dir: "C:/ProgramData/trstctl/iis-service", ...hostVerification };
+      return { ...hostCustody, binding: "", import_dir: "C:/ProgramData/trstctl/iis-service", ...hostVerification };
     case "postfix":
       return {
         ...hostCustody,
@@ -83,41 +85,41 @@ export function defaultTargetConfigObject(connector: string): Record<string, str
       // server refuses the target without executor=agent.
       return {
         ...hostCustody,
-        namespace: "payments",
-        secret_name: "payments-web-tls",
-        verify_address: "ingress-nginx-controller.ingress-nginx.svc:443",
-        verify_server_name: "service.example.com",
+        namespace: "",
+        secret_name: "",
+        verify_address: "",
+        verify_server_name: "",
       };
     case "envoy":
       return { endpoint: "http://127.0.0.1:9901", secret_name: "server_cert" };
     case "f5":
       return {
-        endpoint: "https://bigip.example.com",
-        client_ssl_profile: "clientssl-service",
+        endpoint: "",
+        client_ssl_profile: "",
         username: "trstctl",
         password_ref: "secret://connectors/f5-password",
       };
     case "netscaler":
     case "a10":
-      return { endpoint: `https://${name}.example.com`, username: "trstctl", password_ref: `secret://connectors/${name}-password` };
+      return { endpoint: "", username: "trstctl", password_ref: `secret://connectors/${name}-password` };
     case "cisco":
       // The ISE node a deploy binds on and the roles its certificate serves
       // make the destination rollback- and readback-capable; without them a
       // deploy imports in place.
       return {
-        endpoint: "https://ise.example.com",
+        endpoint: "",
         username: "trstctl",
         password_ref: "secret://connectors/cisco-password",
-        node_hostname: "ise-01",
+        node_hostname: "",
         certificate_roles: ["eap"],
       };
     case "kemp":
-      return { endpoint: `https://${name}.example.com`, token_ref: `secret://connectors/${name}-token` };
+      return { endpoint: "", token_ref: `secret://connectors/${name}-token` };
     case "fortigate":
-      return { endpoint: "https://fortigate.example.com", token_ref: "secret://connectors/fortigate-token", bind_to: "admin" };
+      return { endpoint: "", token_ref: "secret://connectors/fortigate-token", bind_to: "admin" };
     case "paloalto":
       return {
-        endpoint: "https://firewall.example.com",
+        endpoint: "",
         api_key_ref: "secret://connectors/paloalto-api-key",
         ssl_tls_profile: "web-tls",
         commit_admin: "trstctl",
@@ -126,21 +128,21 @@ export function defaultTargetConfigObject(connector: string): Record<string, str
       return {
         endpoint: "https://acm.us-east-1.amazonaws.com",
         region: "us-east-1",
-        access_key_id: "AKIA...",
+        access_key_id: "",
         secret_access_key_ref: "secret://connectors/aws-secret-access-key",
       };
     case "azure-keyvault":
-      return { endpoint: "https://vault.vault.azure.net", oauth_credentials_ref: "secret://connectors/azure-application" };
+      return { endpoint: "", oauth_credentials_ref: "secret://connectors/azure-application" };
     case "gcp-certificate-manager":
       return {
         endpoint: "https://certificatemanager.googleapis.com",
-        project: "my-project",
+        project: "",
         location: "global",
         oauth_credentials_ref: "secret://connectors/google-offline",
-        certificate_map_entry: "web-map/web-entry",
+        certificate_map_entry: "",
       };
     default:
-      return { credential_ref: `secret://connectors/${name || "connector"}`, host: "edge-1.internal" };
+      return { credential_ref: `secret://connectors/${name || "connector"}`, host: "" };
   }
 }
 

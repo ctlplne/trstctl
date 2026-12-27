@@ -242,6 +242,7 @@ const (
 	EventCertificateReprotectionCutover  = "certificate.reprotection_cutover"
 	EventCAIssuedCertificate             = caevent.EventCAIssuedCertificate
 	EventCACertificateInventoryRecovered = caevent.EventCACertificateInventoryRecovered
+	EventCACertificateTakenBack          = caevent.EventCACertificateTakenBack
 	EventCACertificateRevoked            = "ca.certificate.revoked"
 	EventCACeremonyStarted               = "ca.ceremony.started"
 	EventCACeremonyApproved              = "ca.ceremony.approved"
@@ -3411,6 +3412,9 @@ const (
 	EventProfileEditApprovalRequested = "profile.edit_approval.requested"
 	EventProfileEditApprovalApproved  = "profile.edit_approval.approved"
 	EventProfileEditApprovalRefused   = "profile.edit_approval.refused"
+	// EventProfileEditApprovalDenied ends a parked request without applying it: a
+	// reviewer refused it, or the person who proposed it took it back.
+	EventProfileEditApprovalDenied = "profile.edit_approval.denied"
 )
 
 // ProfileEditApprovalRequested is the payload of profile.edit_approval.requested
@@ -3443,6 +3447,17 @@ type ProfileEditApprovalApproved struct {
 	Resource  string `json:"resource"`
 	// SoleOperator marks the requester's own approval under single-operator mode.
 	SoleOperator bool `json:"sole_operator,omitempty"`
+}
+
+// ProfileEditApprovalDenied is the payload of profile.edit_approval.denied.
+type ProfileEditApprovalDenied struct {
+	ID        string `json:"id"`
+	Approver  string `json:"approver"`
+	Requester string `json:"requester"`
+	Resource  string `json:"resource"`
+	Reason    string `json:"reason"`
+	// Withdrawn marks the requester taking their own request back.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
 // DiscoverySourceUpserted is the payload of discovery.source.upserted.
@@ -6653,6 +6668,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMCommandApprovalRequested:              {1: true},
 	EventApprovalDecisionRecorded:                 {1: true},
 	EventApprovalStatusChanged:                    {1: true},
+	EventApprovalCSRAttached:                      {1: true},
+	EventApprovalSelfRefused:                      {1: true},
 	EventTicketIntakeConfigured:                   {1: true, 2: true},
 	EventTicketIntakeDeleted:                      {1: true},
 	EventTicketIntakeSweepDispatched:              {1: true, 2: true},
@@ -6724,6 +6741,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCertificateReprotectionCutover:           {1: true},
 	EventCAIssuedCertificate:                      {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CASecretInventorySchemaVersion: true},
 	EventCACertificateInventoryRecovered:          {1: true},
+	EventCACertificateTakenBack:                   {1: true},
 	EventCACertificateRevoked:                     {1: true},
 	EventCACeremonyStarted:                        {1: true},
 	EventCACeremonyApproved:                       {1: true},
@@ -6764,6 +6782,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventProfileEditApprovalRequested:             {1: true},
 	EventProfileEditApprovalApproved:              {1: true},
 	EventProfileEditApprovalRefused:               {1: true},
+	EventProfileEditApprovalDenied:                {1: true},
 	EventDiscoverySegmentUpserted:                 {1: true},
 	EventDiscoverySourceUpserted:                  {1: true},
 	EventDiscoveryScheduleUpserted:                {1: true},
@@ -8377,6 +8396,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pl.CertificateDER}),
 			CreatedAt:      e.Time,
 		})
+	case EventCACertificateTakenBack:
+		return p.applyCertificateTakenBackTx(ctx, tx, e)
 	case EventCAEndEntityIssued:
 		legacyManagedLeaf, err := LegacyManagedCALeafEvidence(e)
 		if err != nil {
@@ -9013,6 +9034,21 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyProfileEditApprovalDecisionTx(ctx, tx, e.TenantID, pl.ID, pl.Approver, pl.SoleOperator, e.Time)
 	case EventProfileEditApprovalRefused:
 		return nil // audit only: a refused self-approval changes no parked state
+	case EventProfileEditApprovalDenied:
+		var pl ProfileEditApprovalDenied
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.Approver == "" {
+			return nil
+		}
+		decision := "deny"
+		if pl.Withdrawn {
+			decision = "withdraw"
+		}
+		return p.store.ApplyProfileEditApprovalDeniedTx(ctx, tx, e.TenantID, pl.ID, store.ProfileEditApprovalDecision{
+			Approver: pl.Approver, Decision: decision, Reason: pl.Reason, At: e.Time.UTC(),
+		})
 	case EventDiscoverySegmentUpserted:
 		var pl DiscoverySegmentUpserted
 		if err := decode(e, &pl); err != nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -244,7 +245,31 @@ func kindTitle(kind authz.ApprovalKind) string {
 // selfApprovalRefusal is the 403 for a requester deciding their own request,
 // with the single-operator hint when it applies.
 func (a *API) selfApprovalRefusal(ctx context.Context, tenantID string, kind authz.ApprovalKind, base string) *apiError {
-	return errStatus(http.StatusForbidden, base+a.singleOperatorHint(ctx, tenantID, kind))
+	refusal := errStatus(http.StatusForbidden, base+a.singleOperatorHint(ctx, tenantID, kind))
+	// The orchestrator records a refused rule approval itself.
+	refusal.selfApproval = kind != authz.ApprovalProfiles
+	return refusal
+}
+
+// selfApprovalStatus is a refused self-approval that is not answered with the usual 403.
+func selfApprovalStatus(status int, detail string) *apiError {
+	refusal := errStatus(status, detail)
+	refusal.selfApproval = true
+	return refusal
+}
+
+// recordSelfApprovalRefusal puts a refused self-approval on record, at whichever gate it
+// was refused. The refusal stands whether or not the record could be written.
+func (a *API) recordSelfApprovalRefusal(ctx context.Context, tenantID string, r *http.Request, err error) {
+	var refusal *apiError
+	if !errors.As(err, &refusal) || !refusal.selfApproval || a.orch == nil {
+		return
+	}
+	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+	if recordErr := a.orch.RecordRefusedSelfApproval(ctx, tenantID, principal.Subject, r.URL.Path); recordErr != nil {
+		slog.ErrorContext(ctx, "a refused self-approval could not be recorded",
+			slog.String("tenant_id", tenantID), slog.String("error", recordErr.Error()))
+	}
 }
 
 // approvalAPIErrorFor is approvalAPIError for a caller whose tenant is known:

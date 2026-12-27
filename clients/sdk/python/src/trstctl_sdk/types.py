@@ -4199,6 +4199,26 @@ CARolloverDraft = TypedDict(
     total=False,
 )
 
+CASerialRevocation = TypedDict(
+    'CASerialRevocation',
+    {
+        'ca_id': str,
+        'reason': str,
+        'serial': str,
+    },
+    total=False,
+)
+
+CASerialRevocationRequest = TypedDict(
+    'CASerialRevocationRequest',
+    {
+        'confirm_serial': str,
+        'reason': str,
+        'serial': str,
+    },
+    total=False,
+)
+
 CASignedIntermediate = TypedDict(
     'CASignedIntermediate',
     {
@@ -5216,6 +5236,26 @@ CertificateSourceHealth = TypedDict(
         'expiring_30d': int,
         'external': bool,
         'source': str,
+    },
+    total=False,
+)
+
+CertificateTakeBackRequest = TypedDict(
+    'CertificateTakeBackRequest',
+    {
+        'audit_exports': list[str],
+        'certificates_pem': str,
+    },
+    total=False,
+)
+
+CertificateTakeBackResult = TypedDict(
+    'CertificateTakeBackResult',
+    {
+        'already_in_inventory': int,
+        'items': list[dict[str, Any]],
+        'refused': int,
+        'taken_back': int,
     },
     total=False,
 )
@@ -16040,6 +16080,7 @@ PendingApprovalRequest = TypedDict(
         'own_request': bool,
         'reason': str,
         'requester': str,
+        'requester_person': str,
         'required_approvals': int,
         'resource_id': str,
         'resource_kind': str,
@@ -16532,6 +16573,7 @@ ProfileEditApprovalDecision = TypedDict(
         'approver': str,
         'at': str,
         'decision': str,
+        'reason': str,
     },
     total=False,
 )
@@ -16541,6 +16583,14 @@ ProfileEditApprovalDecisionRequest = TypedDict(
     {
         'reason': str,
         'single_operator': bool,
+    },
+    total=False,
+)
+
+ProfileEditApprovalDenialRequest = TypedDict(
+    'ProfileEditApprovalDenialRequest',
+    {
+        'reason': str,
     },
     total=False,
 )

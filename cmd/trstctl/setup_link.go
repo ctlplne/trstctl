@@ -60,7 +60,11 @@ func runSetupLinkAt(args []string, getenv func(string) string, stdout io.Writer,
 	}
 	if link.Fingerprint != "" {
 		_, _ = fmt.Fprintf(stdout, "Server certificate SHA-256: %s\n", link.Fingerprint)
-		_, _ = fmt.Fprintln(stdout, "Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected.")
+		if cfg.Server.TLS.Mode == config.TLSFile {
+			_, _ = fmt.Fprintln(stdout, "This is the certificate in server.tls.cert_file. Behind a load balancer or proxy, the browser shows that one's certificate instead.")
+		} else {
+			_, _ = fmt.Fprintln(stdout, "Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected.")
+		}
 	}
 	return nil
 }

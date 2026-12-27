@@ -18,6 +18,8 @@ import { auditToolLabelKey, moduleAuditTool } from "@/lib/navigation";
 import { auditQueryParams } from "@/lib/auditQuery";
 import { AppQueryProvider, useApiQuery, useHasAppQueryProvider, useQueryClient } from "@/lib/query";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { useSignInPeople } from "@/lib/useSignInPeople";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { AuditEvidenceBundle, AuditEvidenceParts } from "@/pages/audit/AuditEvidenceBundle";
@@ -74,6 +76,7 @@ export function Audit() {
 function AuditWorkspace() {
   const { t, formatDateTime } = useTranslation();
   const { user } = useAuth();
+  const people = useSignInPeople(hasPermission(user, "access:read"));
   const [searchParams, setSearchParams] = useSearchParams();
   const initialFilters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
   const explicitlyScoped = hasExplicitAuditScope(searchParams);
@@ -261,7 +264,7 @@ function AuditWorkspace() {
       {
         id: "actor",
         header: "Actor",
-        cell: (event) => presentationActorLabel(event, auditPresentation(event, readableEvents), t),
+        cell: (event) => presentationActorLabel(event, auditPresentation(event, readableEvents), t, people),
       },
       {
         id: "tenant",
@@ -281,7 +284,7 @@ function AuditWorkspace() {
         cell: (event) => shortHash(event.hash),
       },
     ],
-    [formatDateTime, readableEvents, t],
+    [formatDateTime, people, readableEvents, t],
   );
 
   return (
@@ -333,7 +336,7 @@ function AuditWorkspace() {
         {!loading && !error && lastShown ? (
           <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <SummaryFact label={t("audit.design.lastChangeShown")} value={readableEventType(lastShown.type)} />
-            <SummaryFact label={t("audit.design.changedBy")} value={presentationActorLabel(lastShown, lastShownFields!, t)} />
+            <SummaryFact label={t("audit.design.changedBy")} value={presentationActorLabel(lastShown, lastShownFields!, t, people)} />
             <SummaryFact label={t("audit.design.when")} value={formatDateTime(lastShown.time, undefined, { timeStyle: "long" })} />
             <SummaryFact
               label={t("audit.design.result")}
@@ -1002,7 +1005,7 @@ function eventKey(event: AuditEvent): string {
   return event.id ?? `${event.sequence}:${event.type}:${event.time}`;
 }
 
-function presentationActorLabel(event: AuditEvent, fields: AuditPresentation, t: ReturnType<typeof useTranslation>["t"]): string {
+function presentationActorLabel(event: AuditEvent, fields: AuditPresentation, t: ReturnType<typeof useTranslation>["t"], people?: Map<string, string>): string {
   if (fields.state === "erased") return t("audit.protection.detailsErased");
   if (fields.state === "unavailable") return t("audit.protection.detailsUnavailable");
   if (fields.detailsOmitted) return t("audit.protection.detailsOmitted");
@@ -1020,7 +1023,9 @@ function presentationActorLabel(event: AuditEvent, fields: AuditPresentation, t:
   }
   for (const key of ["email", "subject", "sub", "id", "name"]) {
     const value = actor[key];
-    if (typeof value === "string" && value.trim()) return value;
+    if (typeof value !== "string" || !value.trim()) continue;
+    const named = people?.get(value);
+    return named ? `${named} · ${value}` : value;
   }
   return displayValue(actor);
 }

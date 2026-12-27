@@ -882,6 +882,9 @@ var ErrProfileEditApprovalUnknown = errors.New("orchestrator: unknown profile ed
 // ErrProfileEditApprovalExpired reports a parked request past its 24-hour window.
 var ErrProfileEditApprovalExpired = errors.New("orchestrator: profile edit approval request expired")
 
+// ErrProfileEditApprovalDecided reports a refusal of a request that was already applied.
+var ErrProfileEditApprovalDecided = errors.New("orchestrator: the profile edit was already applied")
+
 // ErrProfileEditSelfApproval reports the requester approving their own edit.
 var ErrProfileEditSelfApproval = errors.New("orchestrator: requester cannot approve own profile edit (dual control)")
 
@@ -1069,6 +1072,38 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 		ApprovalRequestID:     parked.ID,
 	}); err != nil {
 		return parked, err
+	}
+	return o.GetProfileEditApproval(ctx, tenantID, requestID)
+}
+
+// DenyProfileEdit ends a parked request without applying it. The requester's own denial
+// takes the request back. Repeating it, or denying an ended request, changes nothing.
+func (o *Orchestrator) DenyProfileEdit(ctx context.Context, tenantID, requestID, subject, reason string) (store.ProfileEditApproval, error) {
+	parked, err := o.GetProfileEditApproval(ctx, tenantID, requestID)
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
+	switch ProfileEditApprovalState(parked, time.Now().UTC()) {
+	case string(approval.StateIssued):
+		return parked, ErrProfileEditApprovalDecided
+	case string(approval.StateDenied):
+		return parked, nil
+	case string(approval.StateExpired):
+		return parked, ErrProfileEditApprovalExpired
+	}
+	withdrawn, err := o.store.OwnRequest(ctx, tenantID, parked.Requester, subject)
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
+	payload, err := json.Marshal(projections.ProfileEditApprovalDenied{
+		ID: parked.ID, Approver: subject, Requester: parked.Requester, Resource: "profile:" + parked.Name,
+		Reason: reason, Withdrawn: withdrawn,
+	})
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
+	if _, err := o.emit(ctx, projections.EventProfileEditApprovalDenied, tenantID, payload); err != nil {
+		return store.ProfileEditApproval{}, err
 	}
 	return o.GetProfileEditApproval(ctx, tenantID, requestID)
 }

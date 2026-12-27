@@ -527,9 +527,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// customer and an erasure receipt make 1021. The four Workload API identity commands and
 	// the delegation build command make 1026. Handing sites over and listing the handed-over
 	// ones make 1028. Opening and ending a provider's work session, the directory check and the
-	// leaver make 1032.
-	if len(out) != 1032 {
-		t.Fatalf("CLI commands = %d, want 1032", len(out))
+	// leaver make 1032. Taking certificates back, revoking a serial of a private CA and
+	// refusing a proposed rule make 1035.
+	if len(out) != 1035 {
+		t.Fatalf("CLI commands = %d, want 1035", len(out))
 	}
 	return out
 }

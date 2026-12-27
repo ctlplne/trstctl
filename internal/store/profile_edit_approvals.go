@@ -21,6 +21,8 @@ type ProfileEditApprovalDecision struct {
 	// SoleOperator marks the requester's own approval under the tenant's
 	// single-operator mode. It stands for the whole required count.
 	SoleOperator bool `json:"sole_operator,omitempty"`
+	// Reason is why the request was refused or taken back.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ProfileEditApproval is the projected row of a parked profile create/edit
@@ -120,6 +122,21 @@ func (s *Store) ApplyProfileEditApprovalDecisionTx(ctx context.Context, tx pgx.T
 		       updated_at = GREATEST(updated_at, $5)
 		 WHERE tenant_id = $1 AND id = $2`,
 		tenantID, requestID, decision, probe, at.UTC())
+	return err
+}
+
+// ApplyProfileEditApprovalDeniedTx projects profile.edit_approval.denied: a request that
+// was not applied yet ends as denied and keeps who ended it and why.
+func (s *Store) ApplyProfileEditApprovalDeniedTx(ctx context.Context, tx pgx.Tx, tenantID, requestID string, denial ProfileEditApprovalDecision) error {
+	decision, err := json.Marshal([]ProfileEditApprovalDecision{denial})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE profile_edit_approvals
+		   SET approvals = approvals || $3::jsonb, state = 'denied', updated_at = GREATEST(updated_at, $4)
+		 WHERE tenant_id = $1 AND id = $2 AND state IN ('awaiting_approval', 'approved')`,
+		tenantID, requestID, decision, denial.At)
 	return err
 }
 

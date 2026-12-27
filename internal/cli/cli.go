@@ -198,6 +198,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runAccessAgent(ctx, rest[2:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
 	}
+	if takesBackFromFiles(rest) {
+		return runCertificateTakeBack(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
+	}
+	if len(rest) == 3 && hasPrefix(rest, []string{"certificates", "take-back"}) && commandHelpRequested(rest[2:]) {
+		certificateTakeBackUsage(stdout)
+		return 0
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"revocation", "compare"}) {
 		if commandHelpRequested(rest[2:]) {
 			revocationCompareUsage(stdout)

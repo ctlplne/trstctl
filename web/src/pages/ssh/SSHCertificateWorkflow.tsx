@@ -36,8 +36,8 @@ export function SSHCertificateWorkflow({ onIssued, status }: { onIssued?: (certi
   const missingPolicy = (certificateType === "host" ? status?.host_principals_configured : status?.user_principals_configured) === false;
   const allowedNames = (certificateType === "host" ? status?.host_principals : status?.user_principals) ?? [];
   const [publicKey, setPublicKey] = useState("");
-  const [keyID, setKeyID] = useState("edge-1.internal");
-  const [principals, setPrincipals] = useState("edge-1.internal");
+  const [keyID, setKeyID] = useState("");
+  const [principals, setPrincipals] = useState("");
   const [ttlSeconds, setTTLSeconds] = useState("3600");
   const [sourceAddresses, setSourceAddresses] = useState("");
   const [forceCommand, setForceCommand] = useState("");
@@ -130,8 +130,8 @@ export function SSHCertificateWorkflow({ onIssued, status }: { onIssued?: (certi
     setStep(0);
     setCertificateType("host");
     setPublicKey("");
-    setKeyID("edge-1.internal");
-    setPrincipals("edge-1.internal");
+    setKeyID("");
+    setPrincipals("");
     setTTLSeconds("3600");
     setSourceAddresses("");
     setForceCommand("");

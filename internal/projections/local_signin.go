@@ -419,4 +419,5 @@ func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privacy
 	shapes[privacyEventPolicyKey{EventSSOSignInSucceeded, 1}] = privacyPayloadShape[SSOSignInSucceeded]()
 	shapes[privacyEventPolicyKey{EventSSOSessionsEnded, 1}] = privacyPayloadShape[SSOSessionsEnded]()
 	shapes[privacyEventPolicyKey{EventRestoreNoticeAcknowledged, 1}] = privacyPayloadShape[RestoreNoticeAcknowledged]()
+	shapes[privacyEventPolicyKey{EventRestoreCompleted, 1}] = privacyPayloadShape[RestoreCompleted]()
 }

@@ -4525,7 +4525,8 @@
                 "restoreProfileVersion",
                 "listProfileEditApprovals",
                 "getProfileEditApproval",
-                "approveProfileEdit"
+                "approveProfileEdit",
+                "denyProfileEdit"
             ],
             "api_na": "",
             "cli_surface": [
@@ -4537,7 +4538,8 @@
                 "profiles restore",
                 "profiles approvals list",
                 "profiles approvals get",
-                "profiles approvals approve"
+                "profiles approvals approve",
+                "profiles approvals deny"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -17915,6 +17917,8 @@
                 "issuePKISecret",
                 "recoverPKISecretLeaf",
                 "recoverManagedCALeaf",
+                "takeBackCertificates",
+                "revokeCASerial",
                 "recoverCertificateDER"
             ],
             "api_na": "",
@@ -17923,6 +17927,8 @@
                 "secrets pki",
                 "certificates inventory-pki-secret",
                 "certificates inventory-managed-ca",
+                "certificates take-back",
+                "ca authorities revoke-serial",
                 "certificates recover-der"
             ],
             "cli_na": "",

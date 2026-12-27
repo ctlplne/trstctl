@@ -463,7 +463,6 @@ describe("operational console surface", () => {
           allowed_ekus: ["serverAuth"],
           max_validity: "2160h",
           allowed_protocols: ["api", "acme"],
-          allowed_dns_suffixes: ["example.com"],
         },
       }),
     );
@@ -647,6 +646,7 @@ describe("operational console surface", () => {
     fireEvent.change(screen.getByLabelText("Operator attestation roots (PEM)"), {
       target: { value: "-----BEGIN CERTIFICATE-----\nnew-root\n-----END CERTIFICATE-----" },
     });
+    await user.type(screen.getByLabelText(/identifiers/i), "host-01.example.com");
     await user.click(screen.getByRole("button", { name: /Create rule/i }));
 
     await waitFor(() =>

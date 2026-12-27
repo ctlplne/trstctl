@@ -1459,9 +1459,10 @@ func (i *Idempotency) DoDurableEffect(ctx context.Context, tenantID, key string,
 // any callback or credential-bearing result is opened.
 //
 // Like DoDurableEffect, fn MUST use an independently durable receiver keyed by
-// the same raw Idempotency-Key. Concurrent identical callers may reach that
-// receiver; the receiver must collapse them to one effect. Only the first
-// completed HTTP result becomes authoritative.
+// the same raw Idempotency-Key. One attempt at a time runs it (see durable_lease.go):
+// an identical request waits for that attempt's result, on this replica or another,
+// and runs fn itself only when the attempt ended without recording one. fn then finds
+// ResumesCommand in its context.
 func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, binding string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
 	if err := validateApplicationIdempotencyKey(key); err != nil {
 		return nil, err
@@ -1479,61 +1480,32 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 		return nil, errors.New("orchestrator: idempotency store is not configured")
 	}
 
+	// A callback that runs under this key already owns the command; it does not wait for
+	// itself.
+	if holdsDurableKey(ctx, tenantID, key) {
+		out, err := fn(ctx)
+		return i.finishDurableEffect(ctx, tenantID, key, binding, false, out, err)
+	}
+	claim, err := i.claimDurableKey(ctx, tenantID, key, binding, true)
+	if err != nil {
+		return nil, err
+	}
+	if claim.completed {
+		defer secret.Wipe(claim.result)
+		return i.openResult(ctx, tenantID, key, binding, claim.codec, claim.result)
+	}
+	return i.runDurableClaim(ctx, tenantID, key, claim, fn, func(out []byte, err error) ([]byte, error) {
+		return i.finishDurableEffect(ctx, tenantID, key, binding, claim.fresh, out, err)
+	})
+}
+
+// finishDurableEffect records the outcome of a durable command that this caller ran.
+func (i *Idempotency) finishDurableEffect(ctx context.Context, tenantID, key, binding string, claimed bool, out []byte, err error) ([]byte, error) {
 	var (
-		completed    bool
-		claimed      bool
 		storedResult []byte
 		resultCodec  string
 	)
 	defer func() { secret.Wipe(storedResult) }()
-	const bindDurableKey = `INSERT INTO idempotency_keys (tenant_id, key, status, request_binding)
-			 VALUES ($1, $2, 'bound', $3)
-			 ON CONFLICT (tenant_id, key) DO NOTHING`
-	tag, err := i.store.ExecTenant(ctx, tenantID, bindDurableKey, tenantID, key, binding)
-	if err != nil {
-		return nil, fmt.Errorf("orchestrator: bind durable key: %w", err)
-	}
-	claimed = tag.RowsAffected() == 1
-	loadBound := func(tx pgx.Tx) error {
-		var status, storedBinding string
-		if err := tx.QueryRow(ctx,
-			`SELECT status, request_binding
-			   FROM idempotency_keys
-			  WHERE tenant_id = $1 AND key = $2`,
-			tenantID, key).Scan(&status, &storedBinding); err != nil {
-			return fmt.Errorf("orchestrator: load bound durable key: %w", err)
-		}
-		if !idempotencyBindingEqual(storedBinding, binding) {
-			return ErrIdempotencyConflict
-		}
-		switch status {
-		case "bound":
-			return nil
-		case "completed":
-			if err := tx.QueryRow(ctx,
-				`SELECT result_codec, result FROM idempotency_keys
-					  WHERE tenant_id = $1 AND key = $2 AND request_binding = $3`,
-				tenantID, key, binding).Scan(&resultCodec, &storedResult); err != nil {
-				return fmt.Errorf("orchestrator: load bound durable result: %w", err)
-			}
-			completed = true
-			return nil
-		case "indeterminate":
-			return ErrEffectIndeterminate
-		default:
-			return ErrInProgress
-		}
-	}
-	if !claimed {
-		if err := i.store.WithTenant(ctx, tenantID, loadBound); err != nil {
-			return nil, err
-		}
-	}
-	if completed {
-		return i.openResult(ctx, tenantID, key, binding, resultCodec, storedResult)
-	}
-
-	out, err := fn(ctx)
 	if err != nil {
 		secret.Wipe(out)
 		if claimed && freesDurableKey(err) {
@@ -1564,7 +1536,7 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 			    SET status = 'completed', result_codec = $4, result = $5, completed_at = now()
 			  WHERE tenant_id = $1 AND key = $2
 			    AND status = 'bound' AND request_binding = $3`
-	tag, err = i.store.ExecTenant(store.FlushCompletion(ctx), tenantID, completeDurableKey, tenantID, key, binding, codec, protected)
+	tag, err := i.store.ExecTenant(store.FlushCompletion(ctx), tenantID, completeDurableKey, tenantID, key, binding, codec, protected)
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: complete bound durable key: %w", err)
 	}
@@ -1647,17 +1619,17 @@ func (i *Idempotency) DoPreparedDurableEffectBound(
 	if err != nil {
 		return nil, err
 	}
-	if claim.Completed {
-		if claim.ResultCodec == "" || len(claim.CompletedResult) == 0 {
+	// A restored or pre-fix completed outer row is not proof by itself. The receiver
+	// verifier reads the opened bytes again, so that a replay still matches the exact
+	// terminal receiver state and its current closed schema.
+	replay := func(codec string, protected []byte) ([]byte, error) {
+		if codec == "" || len(protected) == 0 {
 			return nil, errors.New("orchestrator: completed prepared durable claim has no protected result")
 		}
-		opened, err := i.openResult(ctx, tenantID, key, binding, claim.ResultCodec, claim.CompletedResult)
+		opened, err := i.openResult(ctx, tenantID, key, binding, codec, protected)
 		if err != nil {
 			return nil, err
 		}
-		// A restored or pre-fix completed outer row is not proof by itself. Re-run
-		// the receiver verifier over the opened bytes so replay must still match
-		// the exact terminal receiver state and its current closed schema.
 		if err := i.store.WithPrivacyTenantProjectionRepeatableRead(
 			ctx, tenantID, "completed prepared durable result verification", func(tx pgx.Tx) error {
 				return verifyTerminal(ctx, tx, opened)
@@ -1668,8 +1640,29 @@ func (i *Idempotency) DoPreparedDurableEffectBound(
 		}
 		return opened, nil
 	}
+	if claim.Completed {
+		return replay(claim.ResultCodec, claim.CompletedResult)
+	}
+	// prepare bound the key; only one attempt at a time may run its receiver.
+	held, err := i.claimDurableKey(ctx, tenantID, key, binding, false)
+	if err != nil {
+		return nil, err
+	}
+	if held.completed {
+		defer secret.Wipe(held.result)
+		return replay(held.codec, held.result)
+	}
+	return i.runDurableClaim(ctx, tenantID, key, held, fn, func(out []byte, err error) ([]byte, error) {
+		return i.finishPreparedDurableEffect(ctx, tenantID, key, binding, verifyTerminal, out, err)
+	})
+}
 
-	out, err := fn(ctx)
+// finishPreparedDurableEffect proves and records the outcome of a prepared command that
+// this caller ran.
+func (i *Idempotency) finishPreparedDurableEffect(
+	ctx context.Context, tenantID, key, binding string,
+	verifyTerminal func(context.Context, pgx.Tx, []byte) error, out []byte, err error,
+) ([]byte, error) {
 	if err != nil {
 		secret.Wipe(out)
 		return nil, err

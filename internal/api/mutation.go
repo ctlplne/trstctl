@@ -400,6 +400,7 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		if errors.Is(err, orchestrator.ErrIdempotencyConflict) || errors.Is(err, store.ErrIdempotencyConflict) {
 			err = errStatus(http.StatusConflict, "Idempotency-Key was already used for a different authenticated request")
 		}
+		a.recordSelfApprovalRefusal(ctx, tenantID, r, err)
 		a.writeError(w, err)
 		return
 	}

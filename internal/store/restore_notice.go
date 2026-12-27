@@ -67,6 +67,25 @@ func (s *Store) AcknowledgeRestoreNoticesTx(ctx context.Context, tx pgx.Tx, tena
 	return err
 }
 
+// RestoredOrganization is an organization whose restore notice no start has handled yet.
+type RestoredOrganization struct {
+	TenantID   string
+	CutAt      time.Time
+	RestoredAt time.Time
+}
+
+// UnloggedRestores lists the organizations that the first start after a restore still has
+// to tell.
+func (s *Store) UnloggedRestores(ctx context.Context) ([]RestoredOrganization, error) {
+	//trstctl:system-query — cross-tenant by design: the first start after a restore writes one audit record into every organization.
+	rows, err := s.SystemPool().Query(ctx, `SELECT tenant_id::text, cut_at, restored_at
+		FROM trstctl_recovery.restore_notices WHERE logged_at IS NULL ORDER BY tenant_id, restored_at`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[RestoredOrganization])
+}
+
 // RestoreNoticeToLog returns the newest restore notice that no start has put
 // in the log yet, and marks every such notice as logged, so that exactly one
 // start says it.

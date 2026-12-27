@@ -10,6 +10,7 @@ import { diffProfileSpecs } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
 import { IssuanceRequestsPanel, issuanceRequestsQueryKey, readIssuanceRequests, signingNeedsAttention } from "@/components/IssuanceRequestsPanel";
 import { CertificateReview } from "@/components/issuance/CertificateReview";
+import { ProfileDenialAction } from "@/components/ProfileDenialAction";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -266,6 +267,26 @@ function ScopedApprovals({ scope }: { scope: string }) {
         void queryClient.invalidateQueries({ queryKey: profileApprovalsQueryKey });
       } finally {
         setBusyKey(null);
+      }
+    },
+    [queryClient, t],
+  );
+
+  const denyProfile = useCallback(
+    async (request: ProfileEditApprovalRecord, reason: string) => {
+      setBusyKey(`profile:${request.id}`);
+      setError(null);
+      setNotice(null);
+      try {
+        await api.denyProfileEditApproval(request.id, reason);
+        setNotice(t("approvals.profile.ended", { name: request.profile_name }));
+        setSelectedProfile(null);
+        setOpen((current) => ({ ...current, history: true }));
+      } catch (err) {
+        setError({ kind: "error", message: approvalErrorMessage(err) });
+      } finally {
+        setBusyKey(null);
+        void queryClient.invalidateQueries({ queryKey: profileApprovalsQueryKey });
       }
     },
     [queryClient, t],
@@ -677,7 +698,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
                     </span>
                   </div>
                   <p>
-                    {request.action} · {request.resource_kind} · {request.requester} · {formatDate(request.created_at)}
+                    {request.action} · {request.resource_kind} · {personText(request)} · {formatDate(request.created_at)}
                   </p>
                   <p className="break-all font-mono text-xs">
                     {request.id} · {request.intent_digest}
@@ -730,7 +751,8 @@ function ScopedApprovals({ scope }: { scope: string }) {
                         ? t("approvals.profile.superseded", { name: request.profile_name, version: request.expected_active_version })
                         : t("approvals.profile.firstSuperseded", { name: request.profile_name })
                       : t("source.value1.value2.7c639bc99b", { value1: request.profile_name, value2: request.state })}{" "}
-                    · {request.id}
+                    {request.approvals.filter((decision) => decision.decision !== "approve" && decision.reason).map((decision) => `(${decision.reason}) `)}·{" "}
+                    {request.id}
                   </p>
                 ))}
             </section>
@@ -840,7 +862,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
             <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
               <ReviewFact label={t("approvals.design.policyResult")} value={t("approvals.design.policyRequired")} />
-              <ReviewFact label={t("approvals.design.requester")} value={selectedRequest.requester} />
+              <ReviewFact label={t("approvals.design.requester")} value={personText(selectedRequest)} />
               <ReviewFact label={t("approvals.design.approvalProgress")} value={`${selectedRequest.approval_count}/${selectedRequest.required_approvals}`} />
               <ReviewFact label={t("approvals.design.expires")} value={formatDateTime(selectedRequest.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedRequest.id} mono />
@@ -1010,7 +1032,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
                 {error.message}
               </p>
             ) : null}
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="ghost" onClick={() => setSelectedProfile(null)}>
                 {t("source.cancel.19766ed6cc")}
               </Button>
@@ -1027,6 +1049,14 @@ function ScopedApprovals({ scope }: { scope: string }) {
               >
                 {t("approvals.design.approve")}
               </Button>
+              {canApproveProfiles && selectedProfile.state === "awaiting_approval" ? (
+                <ProfileDenialAction
+                  key={selectedProfile.id}
+                  own={profileRequesterMatchesPrincipal(selectedProfile, user)}
+                  busy={busyKey === `profile:${selectedProfile.id}`}
+                  onConfirm={(reason) => void denyProfile(selectedProfile, reason)}
+                />
+              ) : null}
               {profileAlone &&
               !baseUnavailable &&
               canApproveProfiles &&
@@ -1171,7 +1201,7 @@ function GenericRequestSummary({ row, detailed = false }: { row: ApprovalQueueRo
       <dl className="grid gap-3 sm:grid-cols-3">
         <ReviewFact label={t("approvals.design.why")} value={row.reason || t("approvals.design.noReason")} />
         <ReviewFact label={t("approvals.design.consequence")} value={t(approvalActionText(row)?.[1] ?? "approvals.design.consequence.unsupported")} />
-        <ReviewFact label={t("approvals.design.requester")} value={row.requester} />
+        <ReviewFact label={t("approvals.design.requester")} value={personText(row)} />
       </dl>
       {row.resource_kind === "secret" ? (
         <p className="text-sm text-muted-foreground">
@@ -1208,7 +1238,7 @@ function IssuanceRequestSummary({ request }: { request: IssuanceRequest }) {
       <dl className="grid gap-3 sm:grid-cols-3">
         <ReviewFact label={t("approvals.design.why")} value={request.justification || t("approvals.design.noReason")} />
         <ReviewFact label={t("approvals.design.consequence")} value={t("approvals.design.consequence.issue")} />
-        <ReviewFact label={t("approvals.design.requester")} value={request.requester} />
+        <ReviewFact label={t("approvals.design.requester")} value={personText(request)} />
         <ReviewFact
           label={t("request.wizard.issuerLabel")}
           value={
@@ -1349,6 +1379,11 @@ function actionSummary(row: ApprovalQueueRow): string {
   if (!text) return translateNow("approvals.design.action.unsupported", { action: row.action, resource });
   const [key] = text;
   return key === "caHierarchy.custody.actions.zeroize.label" ? translateNow(key, { keyId: resource }) : translateNow(key, { resource });
+}
+
+// The sign-in's name and address stand beside the identity provider's ID, when known.
+function personText(request: { requester: string; requester_person?: string }): string {
+  return request.requester_person ? `${request.requester_person} · ${request.requester}` : request.requester;
 }
 
 function rowKey(row: ApprovalQueueRow): string {

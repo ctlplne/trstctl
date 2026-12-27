@@ -1,7 +1,7 @@
 import { AppQueryProvider } from "@/lib/query";
 import { installWizardWireFixture, wizardFixtureCSR } from "@/test/wizardWireFixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Wizard } from "@/pages/Wizard";
@@ -196,11 +196,11 @@ describe("first-run served capability journey", () => {
     const config = () => JSON.parse((screen.getByLabelText(/connector target config/i) as HTMLTextAreaElement).value);
     expect(selector).toHaveValue("nginx");
     await user.selectOptions(selector, "azure-keyvault");
-    expect(config().endpoint).toBe("https://vault.vault.azure.net");
+    expect(config().endpoint).toBe("");
     expect(await screen.findByText(/renewal is blocked/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review key generation" })).toHaveAttribute("href", "/admin/system#keygen-heading");
     await user.selectOptions(selector, "gcp-certificate-manager");
-    expect(config().project).toBeTruthy();
+    expect(config().project).toBe("");
     expect(config().endpoint).not.toContain("vault.azure.net");
     await user.selectOptions(selector, "nginx");
     expect(screen.queryByText(/renewal is blocked/i)).not.toBeInTheDocument();
@@ -209,10 +209,13 @@ describe("first-run served capability journey", () => {
       required_agent_role: "host",
       cert_path: "/etc/nginx/tls/server.crt",
       key_path: "/etc/nginx/tls/server.key",
-      verify_address: "service.example.com:443",
-      verify_server_name: "service.example.com",
+      verify_address: "",
+      verify_server_name: "",
     };
     expect(config()).toEqual(hostConfig);
+    // The operator says where the certificate is checked; the form names no example.
+    Object.assign(hostConfig, { verify_address: "service.example.com:443", verify_server_name: "service.example.com" });
+    fireEvent.change(screen.getByLabelText(/connector target config/i), { target: { value: JSON.stringify(hostConfig) } });
     await user.selectOptions(screen.getByRole("combobox", { name: "Host agent" }), "host-1");
     expect(apiMock.createConnectorTarget).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Save destination for review" }));

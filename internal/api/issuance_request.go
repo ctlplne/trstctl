@@ -857,6 +857,7 @@ func (a *API) describeSigningReviews(r *http.Request, principal authz.Principal,
 	if err != nil {
 		return err
 	}
+	var unprepared []string
 	for _, item := range items {
 		view := item.CertificateReview
 		if view == nil || !view.CSRSupplied || item.FromState != "requested" {
@@ -864,10 +865,29 @@ func (a *API) describeSigningReviews(r *http.Request, principal authz.Principal,
 		}
 		req, found := byIdentity[item.ResourceID]
 		if !found || !matchesSigningCSR(req, item.EvidenceRefs) {
+			unprepared = append(unprepared, item.ID)
 			continue
 		}
 		view.IssuanceRequestID = req.ID
 		view.CSRIdentifiers = a.reviewCSR(req.CSRPEM)
+	}
+	return a.describeAttachedCSRs(r.Context(), tenantID, unprepared, items)
+}
+
+// describeAttachedCSRs reads the certificate request of a request made without a console
+// request behind it, such as one over the API.
+func (a *API) describeAttachedCSRs(ctx context.Context, tenantID string, ids []string, items []ApprovalRequestRecord) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	attached, err := a.store.OperationApprovalCSRs(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if csr := attached[item.ID]; csr != "" && item.CertificateReview != nil {
+			item.CertificateReview.CSRIdentifiers = a.reviewCSR(csr)
+		}
 	}
 	return nil
 }

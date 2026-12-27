@@ -464,8 +464,8 @@ import (
 // read the history until they are filled. And it keeps the Workload API identities and which of
 // them are held; without that a revoked identity would get a new certificate.
 // Version 176 keeps the work sessions of a provider's staff, the roles that the customer allows
-// them, the plain words that a person reads beside an approval request, which certificates a
-// person imported, and which trust source each agent ID is bound to.
+// them, the plain words and the certificate request that a person reads beside an approval
+// request, which certificates a person imported, and which trust source each agent ID is bound to.
 const SnapshotFormatVersion = 176
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"

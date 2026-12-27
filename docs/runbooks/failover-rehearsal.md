@@ -235,6 +235,35 @@ start_signer --kms-provider=awskms --kms-key-ref="$key" "${license[@]}"
 issue 8444 six.example.test
 ```
 
+## Behind a load balancer
+
+A production layout puts a load balancer in front of the replicas, so that people and agents use one name. Set
+these on every replica, the same on each:
+
+```yaml
+# /etc/trstctl/config.yaml, named by TRSTCTL_CONFIG_FILE
+server:
+  tls:
+    mode: file                      # one certificate for the public name, on each replica
+    cert_file: /etc/trstctl/tls.crt
+    key_file: /etc/trstctl/tls.key
+  trusted_proxies: ["10.0.5.10"]    # the load balancer's addresses, not a whole network
+  public_origin: https://pki.example.com
+ca:
+  publication_base_url: http://pki.example.com   # where certificates say to fetch CRL, OCSP and the CA
+  publication_http_addr: ":8080"                 # the plain-HTTP listener behind that address
+```
+
+- **Load balancer.** Forward `https://pki.example.com` to each replica's `server.addr`, and port 80 to each
+  replica's `publication_http_addr`. Set `X-Forwarded-For`. Use `/readyz` as the health check, so that a replica
+  that is not ready gets no requests. No sticky sessions are needed.
+- **One host.** Two replicas on one computer need different `server.addr` and `publication_http_addr` ports.
+- **The settings file in every command.** Put `export TRSTCTL_CONFIG_FILE=/etc/trstctl/config.yaml` in
+  `replica.env`. Backup, restore, `token create` and `setup-link` read the same settings as the service, so run
+  them with that file loaded.
+
+Check with `trstctl --check-config` on each replica before you start it.
+
 ## Clean up
 
 ```bash

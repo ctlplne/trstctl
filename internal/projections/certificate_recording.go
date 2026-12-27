@@ -130,6 +130,14 @@ func CertificateRecordingMaterial(e events.Event) (store.Certificate, bool, erro
 		return store.Certificate{Fingerprint: p.Fingerprint, Source: "issued",
 			CertificateDER: p.CertificateDER,
 			CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.CertificateDER})}, true, nil
+	case EventCACertificateTakenBack:
+		var p CACertificateTakenBack
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return store.Certificate{}, true, err
+		}
+		return store.Certificate{Fingerprint: p.Fingerprint, Source: "issued",
+			CertificateDER: p.CertificateDER,
+			CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.CertificateDER})}, true, nil
 	case EventCertificateRecorded:
 		var p CertificateRecorded
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -337,7 +345,7 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 			((e.Type == EventCertificateRecorded && (strings.HasPrefix(material.IssuanceIdempotencyKey, "issue:transition:") ||
 				agentSigningReceipt(e, material))) ||
 				(e.Type == EventCAIssuedCertificate && schemaVersionOf(e) == CASecretInventorySchemaVersion) ||
-				e.Type == EventCACertificateInventoryRecovered ||
+				e.Type == EventCACertificateInventoryRecovered || e.Type == EventCACertificateTakenBack ||
 				(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
 					caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))) ||
 			(material.Source == store.CertificateSourceCASigned && e.Type == EventCAIntermediateCSRIssued &&
@@ -370,6 +378,7 @@ func LifecycleCertificateEventID(tenantID, fingerprint, key string) string {
 // this fence at command entry. Unrelated events keep their own domain ordering.
 var certificateMetadataEventTypes = [...]string{
 	EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered,
+	EventCACertificateTakenBack,
 	EventCAIntermediateCSRIssued, EventEdgeIssuanceReconciled,
 	EventCertificateCustodyAttested, EventCertificateCustodyDeviceAttested, EventCertificateRevoked, EventCertificateSuperseded,
 	EventCertificateReprotectionCutover,

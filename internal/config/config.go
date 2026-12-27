@@ -6398,6 +6398,10 @@ func validateSignerConfig(c *Config) []error {
 			}
 		case c.Signer.Socket == "":
 			errs = append(errs, errors.New("signer.socket or signer.mtls_address is required when signer.mode is external"))
+		case !filepath.IsAbs(c.Signer.Socket):
+			// The signer and each replica resolve it in their own working folder.
+			errs = append(errs, fmt.Errorf("signer.socket %q is a relative path; give the full path of the signer's socket, "+
+				"at most %d bytes long, such as /run/trstctl/signer.sock", c.Signer.Socket, unixsock.MaxPathBytes()))
 		default:
 			if err := unixsock.CheckPath("signer.socket", c.Signer.Socket); err != nil {
 				errs = append(errs, err)

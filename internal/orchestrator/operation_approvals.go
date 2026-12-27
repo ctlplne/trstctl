@@ -1056,3 +1056,28 @@ func operationApprovalRequestedEventType(kind string) string {
 	}
 	return projections.EventApprovalRequested
 }
+
+// AttachApprovalCSR keeps the certificate request that an approval request was made for.
+// Repeating it appends nothing new.
+func (o *Orchestrator) AttachApprovalCSR(ctx context.Context, tenantID, requestID, csrPEM string) error {
+	payload, err := json.Marshal(projections.ApprovalCSRAttached{RequestID: requestID, CSRPEM: strings.TrimSpace(csrPEM)})
+	if err != nil {
+		return err
+	}
+	_, err = o.emitPrepared(ctx, events.Event{
+		ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte("approval-csr\x00"+tenantID+"\x00"+requestID)).String(),
+		Type: projections.EventApprovalCSRAttached, TenantID: tenantID, Data: payload,
+	})
+	return err
+}
+
+// RecordRefusedSelfApproval puts on record that a requester tried to approve their own
+// request at the gate of this path.
+func (o *Orchestrator) RecordRefusedSelfApproval(ctx context.Context, tenantID, approver, gate string) error {
+	payload, err := json.Marshal(projections.ApprovalSelfRefused{Approver: approver, Gate: gate})
+	if err != nil {
+		return err
+	}
+	_, err = o.emit(ctx, projections.EventApprovalSelfRefused, tenantID, payload)
+	return err
+}

@@ -303,7 +303,7 @@ function ScopedAgents() {
   );
   const installPlan = token
     ? buildAgentInstallPlan({
-        origin: typeof window !== "undefined" ? window.location.origin : "https://trstctl.example.test",
+        origin: typeof window !== "undefined" ? window.location.origin : "",
         agentName: tokenIdentity.trim() || "edge-agent-1",
         roles: token.roles,
         agentServer: token.agent_server,

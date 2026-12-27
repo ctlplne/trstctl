@@ -712,6 +712,13 @@ same issuer name. A binding from before takes the source of the workload's next 
 Migration 0702 lets the notes on an order at an external CA record that trstctl gave a
 revocation up.
 
+Migration 0703 lets a row of `idempotency_keys` say who runs its command now, and until when.
+It also lets a CA's record of a serial number name the event by which a certificate was taken
+back after a restore.
+
+Migration 0704 adds the certificate request to `operation_approval_requests`, so that a person
+can read what an approval is about.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

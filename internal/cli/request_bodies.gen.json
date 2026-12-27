@@ -3055,6 +3055,26 @@
    }
   ]
  },
+ "POST /api/v1/ca/authorities/{id}/serial-revocations": {
+  "schema": "CASerialRevocationRequest",
+  "fields": [
+   {
+    "name": "confirm_serial",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "serial",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/ca/authorities/{id}/upstream-standing-approvals": {
   "schema": "CAUpstreamStandingApprovalGrantRequest",
   "fields": [
@@ -3672,6 +3692,21 @@
      "retired",
      "handed_over"
     ]
+   }
+  ]
+ },
+ "POST /api/v1/certificates/take-back": {
+  "schema": "CertificateTakeBackRequest",
+  "fields": [
+   {
+    "name": "audit_exports",
+    "type": "array of string",
+    "description": "signed audit exports from before the loss, each as the saved file"
+   },
+   {
+    "name": "certificates_pem",
+    "type": "string",
+    "description": "one or many PEM certificates that a CA of this installation signed"
    }
   ]
  },
@@ -8435,6 +8470,17 @@
    {
     "name": "single_operator",
     "type": "boolean"
+   }
+  ]
+ },
+ "POST /api/v1/profiles/approvals/{id}/denials": {
+  "schema": "ProfileEditApprovalDenialRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "why; the person who asked reads it"
    }
   ]
  },

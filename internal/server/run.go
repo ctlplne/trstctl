@@ -55,6 +55,7 @@ import (
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
 	"trstctl.com/trstctl/internal/ratelimit"
 	"trstctl.com/trstctl/internal/secrets"
@@ -265,7 +266,7 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			}
 			logger.Info("control plane assembled",
 				slog.String("addr", cfg.Server.Addr), slog.String("tls_mode", cfg.Server.TLS.Mode))
-			warnOfRestore(ctx, st, logger)
+			warnOfRestore(ctx, st, log, logger)
 
 			if err := configureSnapshotCadence(srv, cfg); err != nil {
 				_ = srv.shutdownForRun(ctx)
@@ -2559,9 +2560,16 @@ func tenantKeyDomainMinRotationInterval(cfg *config.Config) time.Duration {
 }
 
 // warnOfRestore says once, at the first start after a restore, that the
-// deployment went back in time. The notice stays open for administrators until
-// one of them confirms it.
-func warnOfRestore(ctx context.Context, st *store.Store, logger *slog.Logger) {
+// deployment went back in time: in the log of this process and in the audit log
+// of every organization. The notice stays open for administrators until one of
+// them confirms it.
+func warnOfRestore(ctx context.Context, st *store.Store, log *events.Log, logger *slog.Logger) {
+	// The audit records come first: a start that cannot write them leaves the
+	// notice unlogged, and the next start writes them under the same event IDs.
+	if err := recordRestoreInAudit(ctx, st, log); err != nil {
+		logger.Warn("could not record the restore in the audit log; the next start tries again", slog.String("error", err.Error()))
+		return
+	}
 	notice, err := st.RestoreNoticeToLog(ctx)
 	if err != nil {
 		logger.Warn("could not read the restore notice", slog.String("error", err.Error()))
@@ -2572,4 +2580,24 @@ func warnOfRestore(ctx context.Context, st *store.Store, logger *slog.Logger) {
 	}
 	logger.Warn("this deployment was restored from a backup: whatever was revoked, removed or changed after the backup is undone; check it with the checklist in docs/disaster-recovery.md, section \"After a restore\"",
 		slog.Time("restored_to", notice.CutAt), slog.Time("restored_at", notice.RestoredAt))
+}
+
+func recordRestoreInAudit(ctx context.Context, st *store.Store, log *events.Log) error {
+	restored, err := st.UnloggedRestores(ctx)
+	if err != nil {
+		return err
+	}
+	for _, organization := range restored {
+		data, err := json.Marshal(projections.RestoreCompleted{CutAt: organization.CutAt.UTC(), RestoredAt: organization.RestoredAt.UTC()})
+		if err != nil {
+			return err
+		}
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("restore-completed\x00"+organization.TenantID+"\x00"+
+			organization.RestoredAt.UTC().Format(time.RFC3339Nano))).String()
+		if _, err := log.Append(ctx, events.Event{ID: id, Type: projections.EventRestoreCompleted,
+			TenantID: organization.TenantID, Data: data}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

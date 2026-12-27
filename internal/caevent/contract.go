@@ -32,7 +32,11 @@ const (
 	// EventCACertificateInventoryRecovered gives a historical PKI-secret leaf
 	// the inventory row its v1/v2 mint never projected (A111). It is not a
 	// mint: the original event stays the issuance authority.
-	EventCACertificateInventoryRecovered      = "ca.certificate.inventory_recovered"
+	EventCACertificateInventoryRecovered = "ca.certificate.inventory_recovered"
+	// EventCACertificateTakenBack records again a certificate that one of the
+	// installation's CAs signed and that the inventory no longer knew, for
+	// example after a restore from an older backup.
+	EventCACertificateTakenBack               = "ca.certificate.taken_back"
 	CAAuthorityCreatedEventSchemaVersion      = 2
 	CAIssuedCertificateEvidenceSchemaVersion  = 2
 	CASecretInventorySchemaVersion            = 3

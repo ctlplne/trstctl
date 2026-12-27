@@ -75,10 +75,10 @@ const defaultBuilder: BuilderFields = {
   allowedProtocols: ["api", "acme"],
   trustEABAccounts: false,
   allowWildcards: false,
-  allowedDnsSuffixes: "example.com",
+  allowedDnsSuffixes: "",
   deviceAttestationEnabled: false,
   deviceAttestationRootsPEM: "",
-  deviceAttestationIdentifiers: "host-01.example.com",
+  deviceAttestationIdentifiers: "",
   deviceAttestationAlgorithms: "-7",
   deviceAttestationMaxAge: "5m",
   hostKeyAttestationRequired: false,
@@ -880,6 +880,7 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
                 <Input
                   {...control}
                   value={fields.deviceAttestationIdentifiers}
+                  placeholder={translateNow("profiles.attestation.identifiersPlaceholder")}
                   onChange={(e) => onChange({ ...fields, deviceAttestationIdentifiers: e.target.value })}
                 />
               )}

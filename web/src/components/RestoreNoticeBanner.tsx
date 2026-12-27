@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useHasAppQueryProvider, useQueryClient } from "@/lib/query";
@@ -52,6 +53,9 @@ function LiveRestoreNoticeBanner() {
       <a className="text-link underline" href={restoreChecklistUrl} target="_blank" rel="noopener noreferrer">
         {translateNow("restoreNotice.guide")}
       </a>
+      <Link className="text-link underline" to="/certificates#take-back">
+        {translateNow("restoreNotice.takeBack")}
+      </Link>
       <Button type="button" size="sm" disabled={busy} onClick={() => void confirm()}>
         {translateNow("restoreNotice.confirm")}
       </Button>

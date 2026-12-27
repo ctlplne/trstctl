@@ -16001,6 +16001,45 @@
         ],
         "type": "object"
       },
+      "CASerialRevocation": {
+        "properties": {
+          "ca_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ca_id",
+          "serial",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "CASerialRevocationRequest": {
+        "properties": {
+          "confirm_serial": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "serial",
+          "confirm_serial",
+          "reason"
+        ],
+        "type": "object"
+      },
       "CASignedIntermediate": {
         "properties": {
           "ceremony_approved_by": {
@@ -19453,6 +19492,96 @@
           "external",
           "expired",
           "expiring_30d"
+        ],
+        "type": "object"
+      },
+      "CertificateTakeBackRequest": {
+        "properties": {
+          "audit_exports": {
+            "description": "signed audit exports from before the loss, each as the saved file",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "certificates_pem": {
+            "description": "one or many PEM certificates that a CA of this installation signed",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CertificateTakeBackResult": {
+        "properties": {
+          "already_in_inventory": {
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "ca_id": {
+                  "type": "string"
+                },
+                "certificate_id": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "not_after": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "taken_back",
+                    "already_in_inventory",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                "proof": {
+                  "type": "string"
+                },
+                "sans": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "outcome",
+                "subject",
+                "sans",
+                "serial",
+                "fingerprint"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "refused": {
+            "type": "integer"
+          },
+          "taken_back": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "taken_back",
+          "already_in_inventory",
+          "refused"
         ],
         "type": "object"
       },
@@ -58306,6 +58435,10 @@
           "requester": {
             "type": "string"
           },
+          "requester_person": {
+            "description": "The requester's name and address as their sign-in brought them, when known.",
+            "type": "string"
+          },
           "required_approvals": {
             "type": "integer"
           },
@@ -59955,8 +60088,13 @@
           },
           "decision": {
             "enum": [
-              "approve"
+              "approve",
+              "deny",
+              "withdraw"
             ],
+            "type": "string"
+          },
+          "reason": {
             "type": "string"
           }
         },
@@ -59976,6 +60114,18 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "ProfileEditApprovalDenialRequest": {
+        "properties": {
+          "reason": {
+            "description": "why; the person who asked reads it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
         "type": "object"
       },
       "ProfileEditApprovalList": {
@@ -81829,8 +81979,7 @@
                 "$ref": "#/components/schemas/OffboardMemberRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -93302,6 +93451,83 @@
         "x-trstctl-permission": "issuers:write"
       }
     },
+    "/api/v1/ca/authorities/{id}/serial-revocations": {
+      "post": {
+        "operationId": "revokeCASerial",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CASerialRevocationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CASerialRevocation"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke a serial number of a private CA for which no certificate is left anywhere; the CRL and OCSP say revoked",
+        "x-trstctl-permission": "certs:revoke"
+      }
+    },
     "/api/v1/ca/authorities/{id}/signed-intermediates": {
       "get": {
         "operationId": "listCASignedIntermediates",
@@ -95721,6 +95947,74 @@
         ],
         "summary": "Say which certificates this deployment issues without a revocation address, and which setting gives them one",
         "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/certificates/take-back": {
+      "post": {
+        "operationId": "takeBackCertificates",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificateTakeBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificateTakeBackResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Record again certificates that this installation signed and no longer knows, so that they can be checked and revoked",
+        "x-trstctl-permission": "certs:write"
       }
     },
     "/api/v1/certificates/validity-readiness": {
@@ -122670,6 +122964,83 @@
           }
         ],
         "summary": "Approve a parked profile create/edit as a distinct reviewer; quorum applies the queued spec",
+        "x-trstctl-permission": "profiles:write"
+      }
+    },
+    "/api/v1/profiles/approvals/{id}/denials": {
+      "post": {
+        "operationId": "denyProfileEdit",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileEditApprovalDenialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileEditApprovalRecord"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Refuse a parked profile create/edit with a reason, or take back your own request; nothing changes",
         "x-trstctl-permission": "profiles:write"
       }
     },

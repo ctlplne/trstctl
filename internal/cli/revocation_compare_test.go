@@ -205,3 +205,35 @@ func TestRevocationCompareApplyWaitsForASecondPerson(t *testing.T) {
 		t.Fatalf("a repeated run must send the same idempotency key, got %v", s.keys)
 	}
 }
+
+// The identity of a certificate that is revoked again follows it, unless another of its
+// certificates is in use.
+func TestRevocationCompareApplyRevokesTheIdentityWithItsCertificate(t *testing.T) {
+	s, srv, path := newCRLFixture(t, time.Now().Add(time.Hour))
+	s.listed[0]["identity_ids"] = []string{"gone"}
+	s.listed[0]["status"] = "revoked"
+	s.listed = append(s.listed,
+		map[string]any{"id": "c-old", "serial": "ffee", "subject": "CN=d.example.test", "issuer": "CN=Issuing", "status": "revoked", "identity_ids": []string{"renewed"}},
+		map[string]any{"id": "c-new", "serial": "0c", "subject": "CN=d.example.test", "issuer": "CN=Issuing", "status": "active", "identity_ids": []string{"renewed"}})
+	var moved []string
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/identities/"):
+			_, _ = io.WriteString(w, `{"status":"issued"}`)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/identities/"):
+			body, _ := io.ReadAll(r.Body)
+			moved = append(moved, r.URL.Path+" "+string(body))
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			s.handler(t)(w, r)
+		}
+	}))
+	t.Cleanup(front.Close)
+	_ = srv
+	env := cli.Env{Server: front.URL, Token: "tok", HTTPClient: front.Client()}
+	code, stdout, stderr := run(t, []string{"revocation", "compare", "--crl", path, "--apply"}, env, "")
+	want := `/api/v1/identities/gone/transitions {"reason":"keyCompromise","to":"revoked"}`
+	if code != 0 || len(moved) != 1 || moved[0] != want || !strings.Contains(stdout, "identity revoked too") {
+		t.Fatalf("exit %d moved %v\nstdout: %s\nstderr: %s", code, moved, stdout, stderr)
+	}
+}

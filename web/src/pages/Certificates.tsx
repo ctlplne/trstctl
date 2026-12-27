@@ -54,6 +54,7 @@ import { PublicCertificateDownload } from "./certificates/PublicCertificateDownl
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
+import { TakeBackCertificates } from "@/pages/certificates/TakeBackCertificates";
 import { ImportOwnerPicker } from "./certificates/ImportOwnerPicker";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { CertificateActivityEvidence } from "@/pages/certificates/CertificateActivityEvidence";
@@ -1190,6 +1191,7 @@ function CertificateWorkspace() {
       />
       <RevocationGapNotice />
       <CertificateImport user={user} />
+      <TakeBackCertificates canWrite={canWriteCertificates} canRevoke={hasPermission(user, "certs:revoke")} />
 
       {ingestSuccess && (
         <section className="mb-6 grid gap-2 rounded-panel border border-border p-4 text-sm">

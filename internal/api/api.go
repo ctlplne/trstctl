@@ -197,6 +197,7 @@ type API struct {
 	workloadJWTKeys         WorkloadJWTKeySource
 	slackApp                SlackAppService
 	managedCALeafRecovery   ManagedCALeafRecoveryService
+	certificateTakeBack     CertificateTakeBackService
 	broker                  BrokerService
 	trustSourceTester       TrustSourceTester
 	ephemeral               EphemeralIssuerService
@@ -428,6 +429,7 @@ type config struct {
 	workloadJWTKeys            WorkloadJWTKeySource
 	slackApp                   SlackAppService
 	managedCALeafRecovery      ManagedCALeafRecoveryService
+	certificateTakeBack        CertificateTakeBackService
 	broker                     BrokerService
 	trustSourceTester          TrustSourceTester
 	ephemeral                  EphemeralIssuerService
@@ -801,6 +803,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		workloadJWTKeys:             cfg.workloadJWTKeys,
 		pkiSecretLeafRecovery:       cfg.pkiSecretLeafRecovery,
 		managedCALeafRecovery:       cfg.managedCALeafRecovery,
+		certificateTakeBack:         cfg.certificateTakeBack,
 		broker:                      cfg.broker,
 		trustSourceTester:           cfg.trustSourceTester,
 		ephemeral:                   cfg.ephemeral,
@@ -1707,6 +1710,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/certificates", opID: "ingestCertificate", summary: "Ingest a certificate into the inventory", handler: a.ingestCertificate, reqSchema: "CertificateIngest", resSchema: "Certificate", successCode: "201", mutation: true, perm: authz.CertsWrite},
 		{method: "POST", path: "/api/v1/certificates/pki-secret-recoveries", opID: "recoverPKISecretLeaf", summary: "Give a historical PKI-secret leaf its inventory row from its public certificate", handler: a.recoverPKISecretLeaf, reqSchema: "PKISecretLeafPEM", reqContentType: "application/x-pem-file", resSchema: "PKISecretLeafRecovery", successCode: "200", mutation: true, perm: authz.CertsWrite},
 		{method: "POST", path: "/api/v1/certificates/managed-ca-recoveries", opID: "recoverManagedCALeaf", summary: "Give a serial-only managed CA leaf its inventory row from its public certificate", handler: a.recoverManagedCALeaf, reqSchema: "PKISecretLeafPEM", reqContentType: "application/x-pem-file", resSchema: "PKISecretLeafRecovery", successCode: "200", mutation: true, perm: authz.CertsWrite},
+		{method: "POST", path: "/api/v1/certificates/take-back", opID: "takeBackCertificates", summary: "Record again certificates that this installation signed and no longer knows, so that they can be checked and revoked", handler: a.takeBackCertificates, reqSchema: "CertificateTakeBackRequest", resSchema: "CertificateTakeBackResult", successCode: "200", mutation: true, perm: authz.CertsWrite},
 		{method: "POST", path: "/api/v1/certificates/bulk-revoke", opID: "bulkRevokeCertificates", summary: "Revoke exact certificates or explicitly selected lifecycle identities", handler: a.bulkRevoke, reqSchema: "BulkRevokeRequest", resSchema: "BulkRevokeResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite,
 			alsoRequires: []conditionalPermission{{Permission: authz.CertsRevoke, When: "the request selects exact certificates (certificate_ids); without it the revocation is refused with 403 (certs:issue includes it)"}}},
 		{method: "GET", path: "/api/v1/certificates", opID: "listCertificates", summary: "Query the certificate inventory", handler: a.listCertificates, query: certQuery, resSchema: "CertificateList", successCode: "200", perm: authz.CertsRead},
@@ -1833,7 +1837,7 @@ func (a *API) routes() []route {
 		{method: "PUT", path: "/api/v1/access/profile", opID: "updateOwnProfile", summary: "Set your own display name and mail address without changing your roles", handler: a.updateOwnProfile, reqSchema: "MemberProfileRequest", resSchema: "Member", successCode: "200", mutation: true, perm: authz.CapabilitiesRead},
 		{method: "GET", path: "/api/v1/access/sso-people", opID: "listSSOPeople", summary: "List people who signed in through an identity provider, most recent first", handler: a.listSSOPeople, query: ssoPeopleQuery, resSchema: "SSOPersonList", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/access/sso-people/{subject}/end-sessions", opID: "endSSOPersonSessions", summary: "End every open browser session of a person who signed in through an identity provider", handler: a.endSSOPersonSessions, pathParams: memberSubjectPath, resSchema: "SSOPersonSessionsEnded", successCode: "200", mutation: true, perm: authz.AccessWrite},
-		{method: "POST", path: "/api/v1/access/members/{subject}/offboard", opID: "offboardMember", summary: "Offboard a tenant member and revoke their API tokens", handler: a.offboardMember, pathParams: memberSubjectPath, reqSchema: "OffboardMemberRequest", resSchema: "OffboardMemberResponse", successCode: "200", mutation: true, perm: authz.AccessWrite},
+		{method: "POST", path: "/api/v1/access/members/{subject}/offboard", opID: "offboardMember", summary: "Offboard a tenant member and revoke their API tokens", handler: a.offboardMember, pathParams: memberSubjectPath, reqSchema: "OffboardMemberRequest", reqOptional: true, resSchema: "OffboardMemberResponse", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/access/api-tokens", opID: "listAPITokens", summary: "List API token metadata", handler: a.listAPITokens, query: apiTokenQuery, resSchema: "APITokenList", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/access/api-tokens", opID: "createAPIToken", summary: "Mint an attenuated tenant-scoped API token for your authenticated subject", handler: a.createAPIToken, reqSchema: "APITokenCreateRequest", resSchema: "APITokenCreateResponse", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.AccessWrite},
 		{method: "DELETE", path: "/api/v1/access/api-tokens/{id}", opID: "revokeAPIToken", summary: "Revoke an API token", handler: a.revokeAPIToken, pathParams: idPath, successCode: "204", mutation: true, perm: authz.AccessWrite},

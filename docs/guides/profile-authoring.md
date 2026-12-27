@@ -20,6 +20,25 @@ under them. A read-model rebuild restores profile versions from the event log. E
 create/update and every profile-gated issuance decision is recorded with the actor who
 made it.
 
+## Create a rule
+
+Open **Certificate rules** and choose **Create rule**. The guided form starts with these settings; change what
+your rule needs:
+
+| Field | Starts as |
+| --- | --- |
+| Key types | ECDSA, at least 256 bits (RSA, when you add it, at least 3072 bits) |
+| Extended key usage | Server authentication |
+| Maximum lifetime | `2160h` (90 days); no separate default lifetime |
+| Ways to request | API and ACME |
+| Allowed DNS suffixes | empty, which allows any name. The grey `example.com` shows the format only |
+| Independent approval | off |
+
+A rule that requires approval is proposed first. A reviewer approves or refuses it with a reason, under
+**Approvals** or with `trstctl-cli profiles approvals approve|deny <id>`, and you can take back your own proposal.
+For two organizations that share one installation, each organization creates its own rules; the DNS names that each
+may get from the built-in CA are set by the deployment operator in `ca.tenant_dns_namespaces`, not in the rule.
+
 ## Change an active rule
 
 Open **Certificate rules**, select the active version and choose **Propose a change**.

@@ -3592,6 +3592,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ca/authorities/{id}/serial-revocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a serial number of a private CA for which no certificate is left anywhere; the CRL and OCSP say revoked */
+        post: operations["revokeCASerial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ca/authorities/{id}/signed-intermediates": {
         parameters: {
             query?: never;
@@ -4117,6 +4134,23 @@ export interface paths {
         get: operations["listRevocationNotices"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certificates/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record again certificates that this installation signed and no longer knows, so that they can be checked and revoked */
+        post: operations["takeBackCertificates"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10245,6 +10279,23 @@ export interface paths {
         put?: never;
         /** Approve a parked profile create/edit as a distinct reviewer; quorum applies the queued spec */
         post: operations["approveProfileEdit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/approvals/{id}/denials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refuse a parked profile create/edit with a reason, or take back your own request; nothing changes */
+        post: operations["denyProfileEdit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18345,6 +18396,17 @@ export interface components {
             /** Format: int64 */
             ttl_seconds?: number;
         };
+        CASerialRevocation: {
+            /** Format: uuid */
+            ca_id: string;
+            reason: string;
+            serial: string;
+        };
+        CASerialRevocationRequest: {
+            confirm_serial: string;
+            reason: string;
+            serial: string;
+        };
         CASignedIntermediate: {
             ceremony_approved_by: string[];
             ceremony_id: string;
@@ -19409,6 +19471,31 @@ export interface components {
             expiring_30d: number;
             external: boolean;
             source: string;
+        };
+        CertificateTakeBackRequest: {
+            /** @description signed audit exports from before the loss, each as the saved file */
+            audit_exports?: string[];
+            /** @description one or many PEM certificates that a CA of this installation signed */
+            certificates_pem?: string;
+        };
+        CertificateTakeBackResult: {
+            already_in_inventory: number;
+            items: {
+                ca_id?: string;
+                certificate_id?: string;
+                detail?: string;
+                fingerprint: string;
+                /** Format: date-time */
+                not_after?: string;
+                /** @enum {string} */
+                outcome: "taken_back" | "already_in_inventory" | "refused";
+                proof?: string;
+                sans: string[];
+                serial: string;
+                subject: string;
+            }[];
+            refused: number;
+            taken_back: number;
         };
         CertificateTransparencyEntry: {
             /** @enum {string} */
@@ -30402,6 +30489,8 @@ export interface components {
             own_request?: boolean;
             reason?: string;
             requester: string;
+            /** @description The requester's name and address as their sign-in brought them, when known. */
+            requester_person?: string;
             required_approvals: number;
             resource_id: string;
             /** @enum {string} */
@@ -30803,11 +30892,16 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            decision: "approve";
+            decision: "approve" | "deny" | "withdraw";
+            reason?: string;
         };
         ProfileEditApprovalDecisionRequest: {
             reason?: string;
             single_operator?: boolean;
+        };
+        ProfileEditApprovalDenialRequest: {
+            /** @description why; the person who asked reads it */
+            reason: string;
         };
         ProfileEditApprovalList: {
             items: components["schemas"]["ProfileEditApprovalRecord"][];
@@ -38917,7 +39011,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["OffboardMemberRequest"];
             };
@@ -46317,6 +46411,53 @@ export interface operations {
             };
         };
     };
+    revokeCASerial: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CASerialRevocationRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CASerialRevocation"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listCASignedIntermediates: {
         parameters: {
             query?: {
@@ -47812,6 +47953,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevocationNotices"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeBackCertificates: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificateTakeBackRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateTakeBackResult"];
                 };
             };
             /** @description client error */
@@ -65814,6 +66000,53 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": components["schemas"]["ProfileEditApprovalDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileEditApprovalRecord"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    denyProfileEdit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileEditApprovalDenialRequest"];
             };
         };
         responses: {

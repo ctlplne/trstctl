@@ -1634,7 +1634,8 @@ func componentSchemas() map[string]*Schema {
 		"id":                 uuid(), "intent_digest": str(), "resource_id": str(), "resource_name": str(),
 		"resource_kind": {Type: "string", Enum: operationApprovalResourceKinds},
 		"action":        {Type: "string", Enum: operationApprovalActions}, "requester": str(),
-		"from_state": str(), "to_state": str(), "target_version": str(), "reason": str(),
+		"requester_person": {Type: "string", Description: "The requester's name and address as their sign-in brought them, when known."},
+		"from_state":       str(), "to_state": str(), "target_version": str(), "reason": str(),
 		"evidence_refs": {Type: "array", Items: str()},
 		"asked": {Type: "array", Description: "What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown.",
 			Items: object(map[string]*Schema{"argument": str(), "text": str()}, "argument", "text")},
@@ -8448,7 +8449,7 @@ func componentSchemas() map[string]*Schema {
 		"name":                    str(), "spec": ref("CertificateProfileSpec"),
 	}, "name", "spec")
 	profileEditApprovalDecision := &Schema{Type: "object", Properties: map[string]*Schema{
-		"approver": str(), "decision": {Type: "string", Enum: []string{"approve"}}, "at": timestamp(),
+		"approver": str(), "decision": {Type: "string", Enum: []string{"approve", "deny", "withdraw"}}, "at": timestamp(), "reason": str(),
 	}, Required: []string{"approver", "decision", "at"}}
 	profileEditApprovalRecord := &Schema{Type: "object", Properties: map[string]*Schema{
 		"id": uuid(), "kind": {Type: "string", Enum: []string{"profile_edit"}}, "resource": str(), "profile_name": str(),
@@ -10466,6 +10467,20 @@ func componentSchemas() map[string]*Schema {
 			"evidence":          {Type: "string", Enum: []string{"retained_v2_leaf", "operator_public_leaf"}},
 			"already_recovered": {Type: "boolean"},
 		}, "certificate_id", "serial", "fingerprint", "original_event_id", "evidence", "already_recovered"),
+		"CASerialRevocationRequest": object(map[string]*Schema{"serial": str(), "confirm_serial": str(), "reason": str()}, "serial", "confirm_serial", "reason"),
+		"CASerialRevocation":        object(map[string]*Schema{"ca_id": uuid(), "serial": str(), "reason": str()}, "ca_id", "serial", "reason"),
+		"CertificateTakeBackRequest": object(map[string]*Schema{
+			"certificates_pem": {Type: "string", Description: "one or many PEM certificates that a CA of this installation signed"},
+			"audit_exports":    {Type: "array", Items: str(), Description: "signed audit exports from before the loss, each as the saved file"},
+		}),
+		"CertificateTakeBackResult": object(map[string]*Schema{
+			"items": {Type: "array", Items: object(map[string]*Schema{
+				"outcome": {Type: "string", Enum: []string{TakenBack, TakeBackAlreadyKnown, TakeBackRefused}},
+				"subject": str(), "sans": {Type: "array", Items: str()}, "serial": str(), "fingerprint": str(),
+				"not_after": timestamp(), "ca_id": str(), "certificate_id": str(), "proof": str(), "detail": str(),
+			}, "outcome", "subject", "sans", "serial", "fingerprint")},
+			"taken_back": {Type: "integer"}, "already_in_inventory": {Type: "integer"}, "refused": {Type: "integer"},
+		}, "items", "taken_back", "already_in_inventory", "refused"),
 		"SSHKRLBinary":         {Type: "string", Format: "binary", Description: "a predecessor control plane's OpenSSH binary KRL, as its /ssh/krl served it or a host installed it; at most 4 MiB"},
 		"SSHKRLAdoption":       sshKRLAdoption,
 		"SSHKRLAdoptionRecord": sshKRLAdoptionRecord,
@@ -10995,6 +11010,7 @@ func componentSchemas() map[string]*Schema {
 		"ProfileEditApprovalDecision":        profileEditApprovalDecision,
 		"ProfileEditApprovalRecord":          profileEditApprovalRecord,
 		"ProfileEditApprovalList":            list("ProfileEditApprovalRecord"),
+		"ProfileEditApprovalDenialRequest":   object(map[string]*Schema{"reason": {Type: "string", Description: "why; the person who asked reads it"}}, "reason"),
 		"ProfileEditApprovalDecisionRequest": profileEditApprovalDecisionReq,
 		"ProfileRestoreRequest":              profileRestoreReq,
 		"ProfileRestorePreview":              profileRestorePreview,

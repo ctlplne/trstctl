@@ -114,3 +114,27 @@ func administratorRoles() []string {
 	slices.Sort(out)
 	return out
 }
+
+// SignInNames returns "name <address>" for each of these subjects whose sign-in brought one.
+func (s *Store) SignInNames(ctx context.Context, tenantID string, subjects []string) (map[string]string, error) {
+	out := map[string]string{}
+	err := s.tenantQuery(ctx, tenantID, `SELECT subject, display_name, email FROM sso_people
+		WHERE tenant_id = $1 AND subject = ANY($2)`, []any{tenantID, subjects}, func(rows pgx.Rows) error {
+		for rows.Next() {
+			var subject, name, email string
+			if err := rows.Scan(&subject, &name, &email); err != nil {
+				return err
+			}
+			switch {
+			case name != "" && email != "" && name != email:
+				out[subject] = name + " <" + email + ">"
+			case name != "":
+				out[subject] = name
+			case email != "":
+				out[subject] = email
+			}
+		}
+		return rows.Err()
+	})
+	return out, err
+}

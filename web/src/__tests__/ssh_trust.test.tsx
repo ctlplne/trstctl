@@ -30,6 +30,18 @@ vi.mock("@/lib/api", async () => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
+// The forms start empty: a test says which names and limits it asks for.
+async function nameHostCertificate(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText("Certificate name"), "edge-1.internal");
+  await user.type(screen.getByLabelText("Allowed hostnames or users"), "edge-1.internal");
+}
+
+async function limitAttestedCertificate(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText("Bound principals"), "web");
+  await user.type(screen.getByLabelText("Source addresses"), "10.0.0.0/24");
+  await user.type(screen.getByLabelText("Force command"), "/usr/local/bin/deploy");
+}
+
 function renderSSHTrust(entry = "/ssh") {
   return render(
     <MemoryRouter initialEntries={[entry]}>
@@ -263,6 +275,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Plan SSH trust rollout" }));
     expect(screen.getByRole("button", { name: "Record trust rollout" })).toBeDisabled();
 
+    await user.type(screen.getByLabelText("Target hosts"), "edge-1.internal");
     await user.click(screen.getByLabelText("Confirm high-blast-radius SSH trust rollout evidence"));
     expect(screen.getByRole("button", { name: "Record trust rollout" })).toBeDisabled();
     await user.type(screen.getByLabelText("Candidate CA fingerprint"), "SHA256:reviewed-canary-ca");
@@ -513,6 +526,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(submit);
     expect(apiMock.previewSSHCertificate).not.toHaveBeenCalled();
     await user.selectOptions(select, missing === "host" ? "user" : "host");
+    await nameHostCertificate(user);
     expect(submit).toBeEnabled();
     expect(apiMock.issueSSHCertificate).not.toHaveBeenCalled();
   });
@@ -620,6 +634,7 @@ describe("SSH trust served workflow surface", () => {
     const chooser = (await screen.findByRole("heading", { name: "Choose what you want to do" })).closest("section") as HTMLElement;
     await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST edge-1");
+    await nameHostCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     expect(await screen.findByRole("heading", { name: "Ready to issue" })).toBeInTheDocument();
@@ -641,6 +656,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
     await user.selectOptions(screen.getByLabelText("Certificate type"), "user");
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAAUSER ops");
+    await nameHostCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     expect(screen.getByRole("button", { name: "Issue SSH user certificate" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Issue SSH host certificate" })).not.toBeInTheDocument();
@@ -685,6 +701,7 @@ describe("SSH trust served workflow surface", () => {
     await user.type(screen.getByLabelText("Allowed source addresses"), "10.0.0.0/24");
     await user.type(screen.getByLabelText("Forced command"), "/usr/local/bin/deploy");
     await user.type(screen.getByLabelText("Extra user permissions"), "permit-X11-forwarding");
+    await nameHostCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     await waitFor(() =>
@@ -831,6 +848,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Request SSH access" }));
     await user.type(screen.getByLabelText("Attestation payload base64"), "eyJzdWIiOiJzYSJ9");
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST user@example.test");
+    await limitAttestedCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     await waitFor(() =>
@@ -880,6 +898,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(screen.getByRole("button", { name: "Revoke and publish KRL" }));
 
     await waitFor(() => expect(apiMock.revokeSSHCertificate).toHaveBeenCalledWith({ serial: 42, reason: "operator requested revocation" }, expect.any(String)));
+    await user.type(within(screen.getByRole("form", { name: "Retire SSH host" })).getByLabelText("Host"), "edge-1.internal");
     await user.click(screen.getByRole("button", { name: "Record host retired" }));
     await waitFor(() =>
       expect(apiMock.retireSSHHost).toHaveBeenCalledWith(
@@ -915,6 +934,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Request SSH access" }));
     await user.type(screen.getByLabelText("Attestation payload base64"), "eyJzdWIiOiJzYSJ9");
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST user@example.test");
+    await limitAttestedCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Verify proof and issue SSH certificate" }));
 
@@ -954,6 +974,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Request SSH access" }));
     await user.type(screen.getByLabelText("Attestation payload base64"), "eyJzdWIiOiJzYSJ9");
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST user@example.test");
+    await limitAttestedCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     expect(await screen.findByRole("heading", { name: "Ready to verify and issue" })).toBeInTheDocument();

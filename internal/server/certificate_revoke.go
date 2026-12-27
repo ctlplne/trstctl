@@ -81,6 +81,9 @@ func (s *Server) certificateRevocationAuthority(ctx context.Context, certificate
 		if found && event.Type == projections.EventCAIntermediateCSRIssued {
 			return s.signedIntermediateRevocationAuthority(ctx, certificate, event)
 		}
+		if found && event.Type == projections.EventCACertificateTakenBack {
+			return s.takenBackRevocationAuthority(ctx, certificate, event)
+		}
 		managed, err := projections.LegacyManagedCALeafEvidence(event)
 		if err != nil {
 			return "", orchestrator.ErrCertificateRevocationUnsupported

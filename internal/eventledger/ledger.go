@@ -250,6 +250,8 @@ const (
 	EventApprovalRequested                  = "approval.requested"
 	EventApprovalDecisionRecorded           = "approval.decision.recorded"
 	EventApprovalStatusChanged              = "approval.request.status_changed"
+	EventApprovalCSRAttached                = "approval.csr.attached"
+	EventApprovalSelfRefused                = "approval.self_approval.refused"
 )
 
 // FeatureEvent is one row of the event-name ledger: the immutable AN-2 event types
@@ -486,10 +488,12 @@ var ledger = []FeatureEvent{
 	{"F33", "Just-in-time issuance with approval flows", "request_operation_approval", "transitionIdentity", []string{
 		EventApprovalRequested,
 		EventApprovalStatusChanged,
+		EventApprovalCSRAttached,
 	}},
 	{"F33", "Just-in-time issuance with approval flows", "decide_operation_approval", "approveApprovalRequest", []string{
 		EventApprovalDecisionRecorded,
 		EventApprovalStatusChanged,
+		EventApprovalSelfRefused,
 	}},
 
 	// F28 — policy/governance access-change approval workflow with PR evidence.

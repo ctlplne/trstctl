@@ -482,6 +482,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "profile.edit_approval.approved":
 		return shape(`{"id":"","approver":"","requester":"","resource":"","sole_operator":true}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/sole_operator"}}), true
+	case "profile.edit_approval.denied":
+		return shape(`{"id":"","approver":"","requester":"","resource":"","reason":"","withdrawn":true}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/withdrawn"}}), true
 	case "profile.edit_approval.refused":
 		return shape(`{"id":"","approver":"","reason":""}`), true
 	case "profile.edit_approval.requested":

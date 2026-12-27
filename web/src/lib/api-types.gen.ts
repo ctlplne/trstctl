@@ -2985,6 +2985,18 @@ export interface CARolloverDraft {
   ttl_seconds?: number;
 }
 
+export interface CASerialRevocation {
+  ca_id: string;
+  reason: string;
+  serial: string;
+}
+
+export interface CASerialRevocationRequest {
+  confirm_serial: string;
+  reason: string;
+  serial: string;
+}
+
 export interface CASignedIntermediate {
   ceremony_approved_by: string[];
   ceremony_id: string;
@@ -3736,6 +3748,18 @@ export interface CertificateSourceHealth {
   expiring_30d: number;
   external: boolean;
   source: string;
+}
+
+export interface CertificateTakeBackRequest {
+  audit_exports?: string[];
+  certificates_pem?: string;
+}
+
+export interface CertificateTakeBackResult {
+  already_in_inventory: number;
+  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; proof?: string; sans: string[]; serial: string; subject: string })[];
+  refused: number;
+  taken_back: number;
 }
 
 export interface CertificateTransparencyEntry {
@@ -11564,6 +11588,7 @@ export interface PendingApprovalRequest {
   own_request?: boolean;
   reason?: string;
   requester: string;
+  requester_person?: string;
   required_approvals: number;
   resource_id: string;
   resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
@@ -11923,12 +11948,17 @@ export interface ProfileApprovalResponse {
 export interface ProfileEditApprovalDecision {
   approver: string;
   at: string;
-  decision: "approve";
+  decision: "approve" | "deny" | "withdraw";
+  reason?: string;
 }
 
 export interface ProfileEditApprovalDecisionRequest {
   reason?: string;
   single_operator?: boolean;
+}
+
+export interface ProfileEditApprovalDenialRequest {
+  reason: string;
 }
 
 export interface ProfileEditApprovalList {

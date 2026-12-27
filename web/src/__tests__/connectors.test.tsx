@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { IntlProvider } from "@/i18n/I18nProvider";
@@ -1245,6 +1245,11 @@ describe("connector deployment disclosure surface", () => {
     await screen.findByRole("heading", { name: "Where credentials are installed" });
     await user.click(screen.getByRole("button", { name: "Add destination" }));
     const dialog = screen.getByRole("dialog", { name: "Add destination" });
+    await user.type(within(dialog).getByRole("textbox", { name: /name/i }), "edge/prod/payments");
+    const json = within(dialog).getByLabelText("Configuration (JSON)") as HTMLTextAreaElement;
+    fireEvent.change(json, {
+      target: { value: JSON.stringify({ ...JSON.parse(json.value), verify_address: "service.example.com:443", verify_server_name: "service.example.com" }) },
+    });
     await user.click(within(dialog).getByRole("button", { name: "Add destination" }));
     await waitFor(() =>
       expect(apiMock.createConnectorTarget).toHaveBeenCalledWith({

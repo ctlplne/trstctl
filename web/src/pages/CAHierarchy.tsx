@@ -134,7 +134,7 @@ function caWorkspaceTabFromSearchParam(value: string | null): CAWorkspaceTab {
 const offlineRootDefaults: OfflineCAForm = {
   certificatePEM: "",
   commonName: "Offline Root CA",
-  dnsDomains: "example.internal",
+  dnsDomains: "",
   maxPathLen: "1",
   ttlDays: "3650",
   signatureAlgorithm: "ECDSA-P256",
@@ -143,7 +143,7 @@ const offlineIntermediateDefaults: OfflineIntermediateForm = {
   parentID: "",
   certificatePEM: "",
   commonName: "Offline Issuing Intermediate",
-  dnsDomains: "example.internal",
+  dnsDomains: "",
   maxPathLen: "0",
   ttlDays: "825",
   signatureAlgorithm: "ECDSA-P256",
@@ -152,7 +152,7 @@ const existingCADefaults: ExistingCAForm = {
   certificatePEM: "",
   issuerCertificatePEM: "",
   commonName: "Imported Existing CA",
-  dnsDomains: "example.internal",
+  dnsDomains: "",
   maxPathLen: "0",
   parentID: "",
   signerHandle: "",
@@ -161,8 +161,8 @@ const existingCADefaults: ExistingCAForm = {
 };
 const externalCAIssueDefaults: ExternalCAIssueForm = {
   caID: "",
-  commonName: "service.example.com",
-  dnsNames: "service.example.com",
+  commonName: "",
+  dnsNames: "",
   profileName: "",
   ttlDays: "30",
   csrPEM: "",

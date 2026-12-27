@@ -108,7 +108,7 @@ export function Connectors() {
   const [targetRevision, refreshTarget] = useReducer((revision: number) => revision + 1, 0);
   const [targetRenewalPaused, setTargetRenewalPaused] = useState<string[]>([]);
   const [targetActionBusy, setTargetActionBusy] = useState<"bind" | "test" | "deploy" | "rollback" | "cancel" | null>(null);
-  const [targetName, setTargetName] = useState("edge/prod/payments");
+  const [targetName, setTargetName] = useState("");
   const [connectorName, setConnectorName] = useState("nginx");
   const [targetConfig, setTargetConfig] = useState(() => defaultTargetConfig("nginx"));
   const [selectedTarget, setSelectedTarget] = useState("");
@@ -1564,6 +1564,7 @@ export function Connectors() {
               ref={destinationNameRef}
               className="ui-input font-normal"
               value={targetName}
+              placeholder={t("connectors.design.namePlaceholder")}
               onChange={(event) => setTargetName(event.target.value)}
               required
               autoComplete="off"

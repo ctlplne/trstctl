@@ -65,3 +65,20 @@ func TestSetupLinkPrintsClaimedExpiredAndMissingMessages(t *testing.T) {
 		t.Fatal("extra argument accepted")
 	}
 }
+
+// With the operator's own certificate, the link does not call it self-signed.
+func TestSetupLinkNamesTheOperatorsCertificateFile(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "setup", "first-admin-link.txt")
+	if err := firstrun.WriteLinkFile(link, firstrun.Link{URL: []byte("https://localhost:8443/setup#code=ABCD"), ExpiresAt: time.Now().Add(time.Hour), Fingerprint: "cafe"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	getenv := setupLinkEnv(link, map[string]string{"TRSTCTL_SERVER_TLS_MODE": "file",
+		"TRSTCTL_SERVER_TLS_CERT_FILE": "/etc/trstctl/tls.crt", "TRSTCTL_SERVER_TLS_KEY_FILE": "/etc/trstctl/tls.key"})
+	if err := runSetupLinkAt(nil, getenv, &out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "self-signed") || !strings.Contains(out.String(), "server.tls.cert_file") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+}

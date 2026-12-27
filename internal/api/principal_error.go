@@ -26,6 +26,9 @@ type apiError struct {
 	// cause is the error a handler classified, kept so a transient datastore
 	// condition under it still answers as retryable.
 	cause error
+	// selfApproval marks the refusal of a requester deciding their own request, which is
+	// put on record.
+	selfApproval bool
 }
 
 func (e *apiError) Error() string { return e.detail }

@@ -253,6 +253,8 @@ var projectionEventConstants = map[string]string{
 	projections.EventApprovalRequested:                        "EventApprovalRequested",
 	projections.EventApprovalDecisionRecorded:                 "EventApprovalDecisionRecorded",
 	projections.EventApprovalStatusChanged:                    "EventApprovalStatusChanged",
+	projections.EventApprovalCSRAttached:                      "EventApprovalCSRAttached",
+	projections.EventApprovalSelfRefused:                      "EventApprovalSelfRefused",
 	projections.EventIdentityRenewalFailed:                    "EventIdentityRenewalFailed",
 	projections.EventIdentityRenewalRecovered:                 "EventIdentityRenewalRecovered",
 	projections.EventIdentityHandedOver:                       "EventIdentityHandedOver",

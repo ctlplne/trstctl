@@ -469,7 +469,7 @@ func (a *API) offboardMember(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusBadRequest, "member subject is required")
 		}
 		var req offboardMemberRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeOptionalJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		if len(subject) > 1024 || len(req.Reason) > 2048 {

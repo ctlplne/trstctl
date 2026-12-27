@@ -71,6 +71,15 @@ func TestSignerExternalRequiresSocket(t *testing.T) {
 	})); err != nil {
 		t.Errorf("external signer with a socket should validate: %v", err)
 	}
+	// A relative path means another file in each process's working folder.
+	_, err := config.Load(envFunc(base, map[string]string{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		"TRSTCTL_SIGNER_MODE":             "external",
+		"TRSTCTL_SIGNER_SOCKET":           "sock/signer.sock",
+		"TRSTCTL_SIGNER_AUTH_SECRET_FILE": "/run/trstctl/sign-auth.bin",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "relative path") || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("a relative signer socket = %v", err)
+	}
 	if _, err := config.Load(envFunc(base, map[string]string{"TRSTCTL_SIGNER_MODE": "bogus"})); err == nil {
 		t.Error("an invalid signer.mode should fail validation")
 	}

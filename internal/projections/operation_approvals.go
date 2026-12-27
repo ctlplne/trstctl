@@ -4,8 +4,11 @@ package projections
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"trstctl.com/trstctl/internal/crypto"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,6 +22,11 @@ const (
 	EventApprovalRequested        = "approval.requested"
 	EventApprovalDecisionRecorded = "approval.decision.recorded"
 	EventApprovalStatusChanged    = "approval.request.status_changed"
+	// EventApprovalCSRAttached keeps the certificate request that an approval request was
+	// made for, so that the person who decides can read it.
+	EventApprovalCSRAttached = "approval.csr.attached"
+	// EventApprovalSelfRefused records that a requester tried to approve their own request.
+	EventApprovalSelfRefused = "approval.self_approval.refused"
 )
 
 // ApprovalRequested is the complete immutable operation intent. The digest is
@@ -65,6 +73,19 @@ type ApprovalDecisionRecorded struct {
 	// SoleOperator marks a requester's approval of their own request under
 	// the tenant's single-operator mode. Absent on every other decision.
 	SoleOperator bool `json:"sole_operator,omitempty"`
+}
+
+// ApprovalCSRAttached is the public certificate request of an approval request.
+type ApprovalCSRAttached struct {
+	RequestID string `json:"request_id"`
+	CSRPEM    string `json:"subject_csr_pem"`
+}
+
+// ApprovalSelfRefused is the payload of approval.self_approval.refused.
+type ApprovalSelfRefused struct {
+	Approver string `json:"approver"`
+	// Gate is the path of the approval that was refused; it names what was to be approved.
+	Gate string `json:"gate"`
 }
 
 type ApprovalStatusChanged struct {
@@ -140,6 +161,18 @@ func (p *Projector) applyOperationApprovalTx(ctx context.Context, tx pgx.Tx, eve
 		}
 		return true, p.store.ApplyOperationApprovalStatusTx(ctx, tx, event.TenantID,
 			payload.RequestID, payload.IntentDigest, payload.Status, payload.EndedReason, payload.ChangedAt)
+	case EventApprovalSelfRefused:
+		return true, nil // audit only: a refused self-approval changes no request
+	case EventApprovalCSRAttached:
+		var payload ApprovalCSRAttached
+		if err := decode(event, &payload); err != nil {
+			return true, err
+		}
+		csr := strings.TrimSpace(payload.CSRPEM)
+		if payload.RequestID == "" || csr == "" {
+			return true, errors.New("projections: an attached certificate request names its approval request")
+		}
+		return true, p.store.AttachOperationApprovalCSRTx(ctx, tx, event.TenantID, payload.RequestID, crypto.SHA256Hex([]byte(csr)), csr)
 	default:
 		return false, nil
 	}
