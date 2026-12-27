@@ -1367,6 +1367,7 @@ async function main() {
   }, stableKey("secret-share-breakglass"));
   const dbClientCSR = subjectCSR("db-client.demo.trstctl.local");
   await api("POST", "/api/v1/secrets/pki", {
+    role: "service-mtls-30d",
     csr_pem: dbClientCSR,
     ttl_seconds: 3600,
   }, csrKey("secret-pki-db-client", dbClientCSR));

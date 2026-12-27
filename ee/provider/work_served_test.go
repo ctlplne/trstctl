@@ -132,6 +132,8 @@ func TestProviderWorkSessionInACustomerWorkspace(t *testing.T) {
 		"its own permissions":        {http.MethodPut, "/api/v1/tenant/provider-permissions", `{"work_roles":["admin"]}`},
 		"the customer's members":     {http.MethodPut, "/api/v1/access/members/x@example.test", `{"roles":["admin"]}`},
 		"a new access key":           {http.MethodPost, "/api/v1/access/api-tokens", `{"scopes":["*"]}`},
+		"an access key of their own": {http.MethodPost, "/api/v1/access/own-api-keys", `{"scopes":["certs:read"]}`},
+		"who may make keys":          {http.MethodPut, "/api/v1/access/personal-keys", `{"enabled":true}`},
 		"an approval":                {http.MethodPost, "/api/v1/approval-requests/" + work.ID + "/approvals", `{"intent_digest":"x"}`},
 	} {
 		rec := asOperator(attempt[0], attempt[1], "work-refused-"+name, attempt[2])

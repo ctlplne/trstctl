@@ -173,7 +173,7 @@ func TestServedHandedOverSiteKeepsItsCertificateAndIsLeftAlone(t *testing.T) {
 		d.LifecycleAlertBefore = 30 * 24 * time.Hour
 	})
 	ctx := t.Context()
-	tok := seedScopedToken(t, h.store, h.tenant, "identities:read", "identities:write", "lifecycle:read", "connectors:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "identities:read", "identities:write", "certs:revoke", "owners:read", "lifecycle:read", "connectors:read")
 	owner, err := h.srv.orch.CreateOwner(ctx, h.tenant, "workload", "held owner", "")
 	if err != nil {
 		t.Fatal(err)

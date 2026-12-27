@@ -348,6 +348,14 @@ func TestServedCompromisedCAMovesInGroupsGoesBackAndRevokesOnCommand(t *testing.
 	if sized.SitesPerRun != maxSitesOfOneRun || sized.Counts.Sites != 6 || sized.Counts.Certificates != 6 || sized.Counts.Hosts != 1 {
 		t.Fatalf("counts: %s", raw)
 	}
+	// Whoever may not read owners sees the groups without the names.
+	nameless := *f
+	nameless.operator = seedScopedTokenSubject(t, f.h.store, f.h.tenant, "responder@example.test", "incidents:read", "incidents:write", "certs:read", "certs:issue", "identities:read", "connectors:read")
+	if unnamed := string(nameless.call(http.MethodPost, "/api/v1/incidents/fleet-reissuance-runs/preview", request, http.StatusOK)); strings.Contains(unnamed, "payments") ||
+		!strings.Contains(string(raw), "payments") {
+		t.Fatalf("the preview for a reader without owners:read: %s", unnamed)
+	}
+	f.seq = nameless.seq
 	if !preview.Ready || len(preview.Sites) != 6 || len(preview.Cohorts) != 3 || preview.Cohorts[0].ID != "first" ||
 		len(preview.Cohorts[0].Members) != 1 || !preview.Cohorts[1].Confirm || !preview.Cohorts[2].Confirm {
 		t.Fatalf("plan: %s", raw)

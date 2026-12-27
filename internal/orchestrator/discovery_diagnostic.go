@@ -572,10 +572,7 @@ func (authority DiscoveryDiagnosticAuthority) failedTargets(prefix string, targe
 		}
 		targetAuthority := authority
 		targetAuthority.refusedOrigin = authority.RefusedOrigins[target.Target]
-		reason := targetAuthority.classify(target.Error)
-		if said := authority.ProviderReasons[target.Target]; said != "" {
-			reason = shortReason(said)
-		}
+		reason := withProviderReason(targetAuthority.classify(target.Error), authority.ProviderReasons[target.Target])
 		if reason != "" {
 			label += " (" + reason + ")"
 		}
@@ -592,6 +589,15 @@ func (authority DiscoveryDiagnosticAuthority) failedTargets(prefix string, targe
 		summary += fmt.Sprintf("; and %d more", total-len(parts))
 	}
 	return summary
+}
+
+// withProviderReason prefers the provider's own words to the plain class of a failure, and
+// keeps a class that says what to do.
+func withProviderReason(class, said string) string {
+	if said == "" || class == DiscoveryGitLabInstanceAdmin {
+		return class
+	}
+	return shortReason(said)
 }
 
 func publicDiscoveryTarget(target store.DiscoveryTargetResult) string {

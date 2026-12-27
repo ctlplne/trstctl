@@ -146,6 +146,15 @@ func TestServedIdentityProfileCommandPreviewsAndChanges(t *testing.T) {
 		}
 		return name
 	}
+	// Several rules exist and this identity names none. That stops its certificate, with the
+	// command that helps, and never the page where a person chooses the rule.
+	if status, body = secretsReq(t, h, http.MethodGet, "/api/v1/identities/"+identity.ID+"/application", admin, nil); status != http.StatusOK || strings.Contains(string(body), `"profile":{`) {
+		t.Fatalf("the page of an identity without a rule: HTTP %d %s", status, body)
+	}
+	if status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+identity.ID+"/transitions", seedScopedToken(t, h.store, h.tenant, "certs:issue", "identities:read", "identities:write"),
+		"issue-without-a-rule", map[string]any{"to": "issued", "reason": "first certificate"}); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "identities profile "+identity.ID) {
+		t.Fatalf("a first certificate without a rule: HTTP %d %s", status, body)
+	}
 	request := map[string]any{"profile_name": "first-profile", "reason": "short lifetimes for this site", "preview": true}
 	status, body = secretsReqKey(t, h, http.MethodPost, path, admin, "profile-preview", request)
 	if status != http.StatusOK || !strings.Contains(string(body), `"changed":true`) || !strings.Contains(string(body), `"effective_ttl_seconds":720`) || profileOf() != "" {

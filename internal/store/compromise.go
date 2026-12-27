@@ -36,7 +36,7 @@ func (s *Store) SignedLiveCertificatesPage(ctx context.Context, tenantID string,
 		   AND (not_after IS NULL OR not_after > now())
 		   AND serial IN (SELECT serial FROM ca_issued_certs
 		                   WHERE tenant_id = $1 AND ca_id = ANY($2::uuid[]) AND revoked_at IS NULL)
-		 ORDER BY id LIMIT $4`, tenantID, caIDs, after, limit)
+		 ORDER BY certificates.id LIMIT $4`, tenantID, caIDs, after, limit)
 		if err != nil {
 			return err
 		}

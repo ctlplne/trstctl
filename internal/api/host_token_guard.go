@@ -34,6 +34,8 @@ var hostTokenRouteRefusals = map[string]string{ // #nosec G101 -- names of opera
 	"setTenantLocalSignin":              "how people sign in",
 	"createAPIToken":                    "another access key",
 	"issueEphemeralAPIKey":              "another access key",
+	"createOwnAPIKey":                   "another access key",
+	"setPersonalAccessKeys":             "who may make an access key",
 	"issueAccessRun":                    "another access key",
 
 	"putSecretProjectMember":    "who reads a secret project",

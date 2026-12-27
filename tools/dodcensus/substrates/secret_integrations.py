@@ -219,6 +219,8 @@ class State:
         self.values: dict[str, bytes] = {}
         self.sync_operations: dict[str, tuple[str, bytes]] = {}
         self.sync_versions: dict[str, int] = {}
+        # Names of the AWS secrets whose value was written as text (SecretString).
+        self.text_values: set[str] = set()
         self.containers: set[str] = set()
         self.issued = False
         self.used = False
@@ -1388,6 +1390,15 @@ class Handler(BaseHTTPRequestHandler):
                 ("content-type", "x-amz-target")) or self.headers.get("Content-Type") != "application/x-amz-json-1.1":
             self.send_body(401); return
         target = self.headers.get("X-Amz-Target", ""); payload = json.loads(body)
+        if target == "secretsmanager.GetSecretValue":
+            key = payload.get("SecretId", "")
+            if key not in self.state.values:
+                self.send_body(400, b'{"__type":"ResourceNotFoundException"}'); return
+            # A read of a value that is already there settles a delivery whose answer was lost.
+            self.state.reconciled = True
+            value = self.state.values[key]
+            held = {"SecretString": value.decode()} if key in self.state.text_values else {"SecretBinary": base64.b64encode(value).decode()}
+            self.send_body(200, json.dumps({"Name": key, **held}).encode(), "application/x-amz-json-1.1"); return
         # As AWS does: PutSecretValue names the secret with SecretId (and has no
         # Name); CreateSecret names it with Name.
         if target.endswith("PutSecretValue"):
@@ -1397,7 +1408,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             key = payload.get("Name", "")
         operation = payload.get("ClientRequestToken", "")
-        value = base64.b64decode(payload.get("SecretBinary", ""))
+        text = "SecretString" in payload
+        if text == ("SecretBinary" in payload):
+            self.send_body(400, b'{"__type":"InvalidParameterException"}'); return
+        value = payload["SecretString"].encode() if text else base64.b64decode(payload["SecretBinary"])
         if not operation or self.headers.get("Idempotency-Key") != operation:
             self.send_body(400); return
         prior = self.state.sync_operations.get(operation)
@@ -1408,6 +1422,7 @@ class Handler(BaseHTTPRequestHandler):
         if target.endswith("PutSecretValue") and key not in self.state.values:
             self.send_body(400, b'{"__type":"ResourceNotFoundException"}'); return
         self.state.values[key] = value
+        (self.state.text_values.add if text else self.state.text_values.discard)(key)
         self.state.sync_operations[operation] = (key, value)
         self.state.sync_versions[key] = self.state.sync_versions.get(key, 0) + 1
         self.state.synced = True; self.send_body(200)

@@ -8,6 +8,6 @@ ALTER TABLE outbox
     DROP CONSTRAINT IF EXISTS outbox_required_agent_role_known;
 ALTER TABLE outbox
     ADD CONSTRAINT outbox_required_agent_role_known
-    CHECK (required_agent_role IN ('', 'host', 'host_led', 'network', 'control_plane')) NOT VALID;
+    CHECK (required_agent_role IN ('', 'host', 'host_led', 'network', 'control_plane', 'gateway')) NOT VALID;
 ALTER TABLE outbox
     VALIDATE CONSTRAINT outbox_required_agent_role_known;

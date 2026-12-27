@@ -446,7 +446,13 @@ func verifyImportedAuthority(t *testing.T, path string) {
 				!strings.Contains(refused[0].(map[string]any)["reason"].(string), names[1]) {
 				t.Fatalf("policy allowing only the first DNS name should keep renewal with the incumbent: %+v", limited)
 			}
-			delete(assignment, "profile_name")
+			// The organization's only rule now governs a row that names none, so the first
+			// preview no longer holds. A rule for both names takes the site over.
+			post("/api/v1/profiles", "orders-both-profile", map[string]any{"name": "orders-both", "spec": map[string]any{
+				"max_validity": "2160h", "allowed_dns_suffixes": []string{"import.example.test"},
+			}})
+			assignment["profile_name"] = "orders-both"
+			plan = post(waves+"/preview", "", cutover)
 			rows := plan["rows"].([]any)
 			if len(rows) != 1 {
 				t.Fatalf("two-name import should be eligible: %v", plan["excluded"])

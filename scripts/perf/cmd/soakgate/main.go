@@ -113,6 +113,12 @@ func main() {
 	writeReport(*out, *printPretty, report)
 
 	if !report.Summary.OK {
+		for _, trend := range report.Trends {
+			if !trend.OK {
+				fmt.Fprintf(os.Stderr, "breached: %s (%s) observed %.4g, limit %.4g, peak %.4g %s\n",
+					trend.Metric, trend.Kind, trend.Observed, trend.Limit, trend.Peak, trend.Detail)
+			}
+		}
 		fail("soak gate failed: %d of %d metrics breached (leak slope or SLO breach)", report.Summary.Breached, report.Summary.Metrics)
 	}
 }

@@ -260,7 +260,7 @@ function Plan({ ca, authorities, onStarted }: { ca: CAAuthority; authorities: CA
               {(preview.sites ?? []).map((site) => (
                 <li key={site.identity_id} className="grid gap-1 rounded-control border border-border p-2 wrap-anywhere">
                   <strong>{site.name}</strong>
-                  <p>{t("compromise.sitePlace", { service: site.service, host: site.host_name ?? "-", owner: site.owner_name ?? "-" })}</p>
+                  <p>{t("compromise.sitePlace", { service: site.service, host: site.host_name ?? "-", owner: site.owner_name || "-" })}</p>
                   <p className="text-muted-foreground">{t("compromise.siteCertificate", { ca: site.ca_name, serial: site.serial })}</p>
                   {site.movable ? (
                     <Field label={t("compromise.group", { name: site.name })}>

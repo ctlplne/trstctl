@@ -8,6 +8,7 @@ package api
 // the steps a person takes on the run that the ordinary CA migration engine does not have.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -215,8 +217,12 @@ func (a *API) compromiseEstate(ctx context.Context, tenantID string, ca compromi
 		serials[cert.Fingerprint] = cert.Serial
 	}
 	served, hosts := map[string]bool{}, map[string]bool{}
+	namesOwners := applicationSectionAllowed(ctx, tenantID, authz.OwnersRead)
 	for _, v := range serving {
 		served[v.Fingerprint] = true
+		if !namesOwners {
+			v.OwnerName = ""
+		}
 		site := describeCompromiseSite(v)
 		site.Serial, site.CAName = serials[v.Fingerprint], caNames[out.signers[v.Fingerprint]]
 		if site.Movable {
@@ -378,7 +384,8 @@ func proposeFleetGroups(sites []fleetCompromiseSite, groupBy string, first []str
 		}
 		key := "host " + site.HostName
 		if groupBy == groupByOwner {
-			key = "owner " + site.OwnerName
+			// Without the right to read owners a group carries the record's ID.
+			key = "owner " + cmp.Or(site.OwnerName, site.OwnerID)
 		}
 		i, ok := index[key]
 		if !ok {

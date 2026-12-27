@@ -1500,9 +1500,7 @@ func (o *Orchestrator) completeDiscoveryRun(ctx context.Context, tenantID string
 		targetAuthority.KubernetesNamespace = authority.KubernetesNamespaces[target.Target]
 		targetAuthority.refusedOrigin = authority.RefusedOrigins[target.Target]
 		target.Error = targetAuthority.classify(target.Error)
-		if said := authority.ProviderReasons[target.Target]; said != "" {
-			target.Error = shortReason(said)
-		}
+		target.Error = withProviderReason(target.Error, authority.ProviderReasons[target.Target])
 	}
 	in.Error = withArtifactCleanup(authority.runSummary(in.Error, in.TargetResults), authority.ArtifactCleanup)
 	if err := validateDiscoveryTargetResults(in.TargetResults); err != nil {

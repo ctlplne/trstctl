@@ -37,6 +37,9 @@ func Reason(status int, header http.Header, body []byte, sent ...[]byte) string 
 		out += ": " + message
 	}
 	if code == "" && message == "" {
+		if text := http.StatusText(status); text != "" {
+			out += " " + text + ","
+		}
 		out += " without a reason"
 	}
 	return Clean(out, sent...)

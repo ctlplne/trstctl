@@ -430,7 +430,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		switch {
 		case err == nil:
 			profileName = requirement.ProfileName
-		case errors.As(err, &notActive):
+		case errors.As(err, &notActive), errors.Is(err, errRuleNotChosen):
 			profileName = ""
 		default:
 			return identityApplicationView{}, store.Identity{}, err

@@ -35,6 +35,9 @@ func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identity
 // covers: the organization's only rule, so that leaving the name out is no way past it. An
 // identity that has its certificate goes on as it was issued, so that no renewal stops when
 // an organization makes its first rule.
+//
+// Where the organization has several, the refusal wraps errRuleNotChosen: it stops the
+// certificate, never a page about it nor the choice of a rule.
 func (a *API) ruleOfFirstIssuance(ctx context.Context, tenantID, identityID string) (string, error) {
 	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
 	if err != nil || identity.Status != string(orchestrator.StateRequested) ||
@@ -44,10 +47,16 @@ func (a *API) ruleOfFirstIssuance(ctx context.Context, tenantID, identityID stri
 	rule, err := a.ruleForUnnamedRequest(ctx, tenantID, "")
 	var several *apiError
 	if errors.As(err, &several) {
-		return "", errStatus(several.status, "this organization has several certificate rules and "+identity.Name+" names none; choose one on its page or with 'trstctl-cli identities profile "+identityID+"', then issue again")
+		refusal := errStatus(several.status, "this organization has several certificate rules and "+identity.Name+" names none; choose one on its page or with 'trstctl-cli identities profile "+identityID+"', then issue again")
+		refusal.cause = errRuleNotChosen
+		return "", refusal
 	}
 	return rule, err
 }
+
+// errRuleNotChosen marks the refusal of a first certificate that names no rule while the
+// organization has several.
+var errRuleNotChosen = errors.New("no certificate rule is chosen")
 
 // revocationGate adds profile review without replacing deployment policy
 // inputs or granting signing authority. It is shared by preview and execution.

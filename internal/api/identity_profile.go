@@ -121,6 +121,9 @@ func (a *API) presentProfileAsksForReview(ctx context.Context, tenantID string, 
 	if errors.As(err, &inactive) {
 		return true, nil // a retired profile must not end its own review
 	}
+	if errors.Is(err, errRuleNotChosen) {
+		return false, nil // there is no present rule; this is the choice of the first one
+	}
 	return issuance.RequiresApproval, err
 }
 

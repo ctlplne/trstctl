@@ -13,7 +13,6 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
-	"trstctl.com/trstctl/internal/store"
 )
 
 // handleIncidentMigrationRevoke is H3's exact predecessor gate. It runs on the
@@ -123,13 +122,6 @@ func (d *issuanceDispatcher) handleIncidentMigrationRevoke(ctx context.Context, 
 }
 
 func (d *issuanceDispatcher) publishPredecessorCRL(ctx context.Context, tenantID, caID string) error {
-	// A revoked CA signs no revocation list any more. Its parent lists the CA itself,
-	// which ends every certificate below it.
-	if authority, err := d.store.GetCAAuthority(ctx, tenantID, caID); err == nil && authority.Status == "revoked" {
-		return nil
-	} else if err != nil && !store.IsNotFound(err) {
-		return err
-	}
 	if caID == IssuingCAID() {
 		if d.publishCRL == nil {
 			return errors.New("server: predecessor platform CA CRL publication is unavailable")
@@ -139,7 +131,16 @@ func (d *issuanceDispatcher) publishPredecessorCRL(ctx context.Context, tenantID
 	if d.publishAuthorityCRL == nil {
 		return errors.New("server: predecessor managed CA CRL publication is unavailable")
 	}
-	return d.publishAuthorityCRL(ctx, tenantID, caID)
+	err := d.publishAuthorityCRL(ctx, tenantID, caID)
+	if err == nil || d.store == nil {
+		return err
+	}
+	// A revoked CA signs no revocation list any more. Its parent lists the CA itself,
+	// which ends every certificate below it.
+	if authority, lookupErr := d.store.GetCAAuthority(ctx, tenantID, caID); lookupErr == nil && authority.Status == "revoked" {
+		return nil
+	}
+	return err
 }
 
 // pauseSwitchOnVendorRefusal pauses a planned switch whose predecessor's

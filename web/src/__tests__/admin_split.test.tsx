@@ -512,7 +512,8 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     expect(await screen.findByText("Tenant custody status is unavailable")).toBeInTheDocument();
     expect(screen.getByText("Check your access and connection, then refresh the status.")).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/secret|\/var\/lib\/trstctl|deadbeef/i);
+    // The page speaks of secrets projects itself; the text of the failure may not appear.
+    expect(document.body.textContent).not.toMatch(/secret \/|\/var\/lib\/trstctl|deadbeef/i);
 
     expect(screen.queryByRole("button", { name: "Pull evidence" })).not.toBeInTheDocument();
   });
