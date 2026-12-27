@@ -165,14 +165,3 @@ func (s *lockingObjectStore) Lock(ctx context.Context, name string) (objectstore
 	}
 	return state, nil
 }
-
-func (s *lockingObjectStore) set(name string, until *time.Time, hold bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if until != nil {
-		s.until[name] = *until
-	} else {
-		delete(s.until, name)
-	}
-	s.holds[name] = hold
-}

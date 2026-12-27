@@ -44,9 +44,9 @@ var highRiskVerdictProofs = []highRiskVerdictProof{
 	{
 		Verdict: "ComplianceReportRun.status",
 		NegativeTests: []negativeProofReference{
-			{Test: "internal/server/compliance_report_worker_test.go:TestComplianceReportScheduleRefusesUnconfiguredExecution", RequiredTokens: []string{"unconfigured schedule appended an event", "http.StatusServiceUnavailable"}},
-			{Test: "internal/server/compliance_report_worker_test.go:TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge", RequiredTokens: []string{"served artifact changed signed bytes", "non-auditor downloaded signed report"}},
-			{Test: "internal/server/compliance_report_worker_test.go:TestComplianceReportWorkerDeadLetterRequeueAndRecover", RequiredTokens: []string{"dead-letter receipt", "idempotent requeue replay"}},
+			{Test: "ee/auditcompliance/report_worker_served_test.go:TestComplianceReportScheduleRefusesUnconfiguredExecution", RequiredTokens: []string{"unconfigured schedule appended an event", "http.StatusServiceUnavailable"}},
+			{Test: "ee/auditcompliance/report_worker_served_test.go:TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge", RequiredTokens: []string{"served artifact changed signed bytes", "non-auditor downloaded signed report"}},
+			{Test: "ee/auditcompliance/report_worker_served_test.go:TestComplianceReportWorkerDeadLetterRequeueAndRecover", RequiredTokens: []string{"dead-letter receipt", "idempotent requeue replay"}},
 		},
 		Console:       "web/src/pages/policy/ComplianceReportingPanels.tsx:ScheduledReportRuns",
 		ConsoleTokens: []string{"run.status", "run.error_code", "run.artifact_digest"},

@@ -62,7 +62,7 @@ func TestServedScheduledReportDispatchAnnouncesCompletedRuns(t *testing.T) {
 		}
 		local := req.Clone(req.Context())
 		local.URL, local.Host = localURL, localURL.Host
-		return sink.srv.Client().Do(local)
+		return sink.srv.Client().Do(local) // #nosec G704 -- the address is this test's own local sink (CWE-918)
 	})})
 	admin := seedScopedToken(t, h.store, h.tenant, "audit:write", "audit:read", "notifications:read", "notifications:write")
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/notification-channels", admin, "a103-channel", map[string]any{

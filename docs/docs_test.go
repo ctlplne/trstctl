@@ -3617,14 +3617,15 @@ func TestSSOIncludesOIDCSAMLLDAPAndIsDisclosed(t *testing.T) {
 	if !strings.Contains(oidc, "saml xml signature verification via internal/crypto/samlsp") {
 		t.Error("internal/auth/oidc.go should state that SAML verification stays behind internal/crypto/samlsp")
 	}
-	if !strings.Contains(read(t, "../ee/enterpriseauth/builders.go"), "buildSAMLAuthConfig") {
-		t.Error("ee/enterpriseauth/builders.go should wire the served SAML auth config")
+	for _, build := range []string{"buildSAMLSignIn(", "buildLDAPSignIn("} {
+		if !strings.Contains(read(t, "../ee/enterpriseauth/builders.go"), build) {
+			t.Errorf("ee/enterpriseauth/builders.go should build the sign-in way with %s", build)
+		}
 	}
-	if !strings.Contains(read(t, "../ee/enterpriseauth/builders.go"), "buildLDAPAuthConfig") {
-		t.Error("ee/enterpriseauth/builders.go should wire the served LDAP auth config")
-	}
-	if !strings.Contains(read(t, "../internal/api/api.go"), `mux.HandleFunc("POST /auth/ldap/login"`) {
-		t.Error("internal/api/api.go should mount the served LDAP login route")
+	for file, route := range map[string]string{"signin_saml.go": `"POST /auth/saml/acs"`, "signin_ldap.go": `"POST /auth/ldap/login"`} {
+		if !strings.Contains(read(t, "../ee/enterpriseauth/"+file), route) {
+			t.Errorf("ee/enterpriseauth/%s should name the route %s", file, route)
+		}
 	}
 }
 

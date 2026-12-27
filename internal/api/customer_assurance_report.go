@@ -77,7 +77,7 @@ type ProviderTenantServices interface {
 var (
 	// ErrReportSignerUnavailable: no licensed governance signer is attached,
 	// so no scheduled report is signed and there is no key to pin.
-	ErrReportSignerUnavailable = errors.New(scheduledReportsNeedLicense)
+	ErrReportSignerUnavailable = errors.New("compliance: scheduled reports need an Enterprise license")
 	// ErrReportRunNotFound: the tenant has no completed customer assurance
 	// report run with that ID.
 	ErrReportRunNotFound = errors.New("compliance: no completed customer assurance report run has that id")
@@ -260,8 +260,11 @@ func (a *API) ReportSigningKey() (ReportSigningKey, error) {
 
 func (a *API) getReportSigningKey(w http.ResponseWriter, _ *http.Request) {
 	key, err := a.ReportSigningKey()
+	if errors.Is(err, ErrReportSignerUnavailable) {
+		err = errStatus(http.StatusServiceUnavailable, scheduledReportsNeedLicense)
+	}
 	if err != nil {
-		a.writeError(w, errStatusFrom(http.StatusServiceUnavailable, err))
+		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, key)

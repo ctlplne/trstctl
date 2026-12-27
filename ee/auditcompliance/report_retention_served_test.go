@@ -560,12 +560,6 @@ func (s *lockingObjectStore) LockConfigured() bool {
 	return s.configured
 }
 
-func (s *lockingObjectStore) held(name string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.holds[name]
-}
-
 func (s *lockingObjectStore) Lock(ctx context.Context, name string) (objectstore.LockState, error) {
 	if _, err := s.Head(ctx, name); err != nil {
 		return objectstore.LockState{}, err
