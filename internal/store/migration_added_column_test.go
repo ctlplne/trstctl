@@ -249,3 +249,12 @@ func TestMigration0723KeepsThePersonalKeyRule(t *testing.T) {
 		`INSERT INTO tenant_personal_keys (tenant_id, enabled, max_lifetime_seconds, set_by, set_at)
 		 VALUES ($1, true, 86400, 'admin', '2026-12-01T08:00:00Z')`)
 }
+
+// An emergency certificate that was reconciled before has no serial recorded, and nobody
+// asked to revoke it.
+func TestMigration0726KeepsEmergencyCertificates(t *testing.T) {
+	addedColumnsKeepRows(t, 726, "breakglass_offline_receipts", map[string]string{
+		"serial": "", "revocation_requested_at": "null", "revocation_requested_by": "", "revocation_note": "",
+	}, `INSERT INTO breakglass_offline_receipts (tenant_id, request_id, subject, requester_named, approvals, fingerprint, issued_at, not_after, event_sequence)
+		 VALUES ($1, 'emergency-1', 'CN=db.internal', true, '{alice,bob}', 'aa', '2026-12-01T08:00:00Z', '2026-12-02T08:00:00Z', 9)`)
+}
