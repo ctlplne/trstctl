@@ -724,7 +724,7 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 	}
 
 	sideEffectDest, hasSideEffect := sideEffectFor(from, to)
-	sideEffectCompleted := completedDestination != ""
+	sideEffectCompleted, confirmedBy := completedDestination != "", ""
 	if completedDestination != "" {
 		purgeCompletes := option.verifiedPurge && completedDestination == "endpoint.purge"
 		installationCompletes := option.verifiedInstallation != "" && from == StateIssued && to == StateDeployed &&
@@ -733,8 +733,8 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 			return fmt.Errorf("orchestrator: completed side effect %q does not satisfy %s -> %s", completedDestination, from, to)
 		}
 		if installationCompletes {
-			// The event names the check, never a connector delivery.
-			sideEffectDest = completedDestination
+			// The event says that the check completed the edge, not a connector.
+			confirmedBy = completedDestination
 		}
 	}
 	schemaVersion := 0
@@ -877,6 +877,7 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 			RequiredAgentRole: requiredAgentRole,
 			RequiredAgentID:   requiredAgentID,
 			Completed:         sideEffectCompleted,
+			ConfirmedBy:       confirmedBy,
 		}
 		payload, err = json.Marshal(basePayload)
 		if err != nil {

@@ -75,6 +75,12 @@ func EncodeWorkloadSPIFFESegment(segment string) (string, error) {
 	return escapeSPIFFESegment(segment), nil
 }
 
+// EscapedWorkloadSPIFFESegment reports a segment in the escaped form, which 0.7.5 does
+// not know: it reads such a segment literally.
+func EscapedWorkloadSPIFFESegment(segment string) bool {
+	return strings.HasPrefix(segment, escapedSegmentPrefix)
+}
+
 // DecodeWorkloadSPIFFESegment accepts only an encoder's exact canonical output.
 // It is used to verify an approved subject against a signed, versioned identity;
 // it never grants authority and must not be applied to historical literal names.

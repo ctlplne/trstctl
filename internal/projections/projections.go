@@ -4840,6 +4840,9 @@ type identityTransitionEffect struct {
 	Payload           []byte `json:"payload,omitempty"`
 	RequiredAgentRole string `json:"required_agent_role,omitempty"`
 	Completed         bool   `json:"completed,omitempty"`
+	// ConfirmedBy names the check that completed the effect when no connector delivered
+	// it. The last release knows only the destination of the edge, and skips this field.
+	ConfirmedBy string `json:"confirmed_by,omitempty"`
 }
 
 // Projector derives PostgreSQL read models from the event stream (AN-2). The
@@ -12432,12 +12435,6 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 		destination := "connector.deploy"
 		if issue {
 			destination = "ca.issue"
-		} else if deploy && e.Type == EventIdentityDeployed && pl.SideEffect != nil &&
-			pl.SideEffect.Destination == InstallationCheckCompletedDestination {
-			// A host's signed installation check completes the first deployed
-			// edge of a certificate the requester installed. It never claims
-			// that a connector delivered it.
-			destination = InstallationCheckCompletedDestination
 		} else if undeploy {
 			destination = "connector.rollback"
 			// B5-3: a host purge also completes the undeploy edge, as a removal.
@@ -12448,7 +12445,11 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 		if pl.SideEffect == nil || !pl.SideEffect.Completed ||
 			pl.SideEffect.Destination != destination ||
 			pl.SideEffect.IdempotencyKey != lifecycleApprovalOutboxKey(e.ID, pl.IdempotencyKey) ||
-			len(pl.SideEffect.Payload) != 0 || pl.SideEffect.RequiredAgentRole != "" {
+			len(pl.SideEffect.Payload) != 0 || pl.SideEffect.RequiredAgentRole != "" ||
+			// A host's signed installation check completes the first deployed edge of a
+			// certificate that the requester installed, and no other.
+			pl.SideEffect.ConfirmedBy != "" &&
+				(e.Type != EventIdentityDeployed || pl.SideEffect.ConfirmedBy != InstallationCheckCompletedDestination) {
 			return fmt.Errorf("projections: %s completed side-effect receipt mismatch", e.Type)
 		}
 		return nil

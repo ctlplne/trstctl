@@ -72,6 +72,49 @@ func TestApprovalBindingDecodesScopedSubjectWithoutChangingAuthority(t *testing.
 	}
 }
 
+// 0.7.5 compares the approved subject with what it reads from the certificate, and reads an
+// escaped segment literally. The record has to hold for it as well.
+func TestApprovalBindingHoldsForTheLastRelease(t *testing.T) {
+	caKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caKey.Destroy()
+	caDER, err := crypto.SelfSignedCACert(caKey, "released-approval-test-ca", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "spiffe://approval.test/_trstctl/v1/tenant/" + approvalTestTenant +
+		"/ephemeral/method/github_oidc/subject/esc.repo_3aorg/esc.project_3aref_3arefs/heads/main"
+	const subject, asReleased = "repo:org/project:ref:refs/heads/main", "esc.repo_3aorg/esc.project_3aref_3arefs/heads/main"
+	if read, err := ephemeral.SubjectFromSPIFFEID(id); err != nil || read != subject {
+		t.Fatalf("subject read back = %q, %v", read, err)
+	}
+	leafKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leafKey.Destroy()
+	binding, err := ephemeral.NewApprovalBinding("1a382d7d-930b-42ba-aa1b-a9c4459d821b", caDER, "released-request", "github_oidc", subject, nil, leafKey.Public().DER, id, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.AttestationSubjectSHA256 != crypto.SHA256Hex([]byte(asReleased)) {
+		t.Fatal("the approved subject is not the one that the last release reads from the certificate")
+	}
+	certDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, id, time.Minute, crypto.RevocationPointers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := binding.ValidateCertificate(certDER, "ephemeral:github_oidc", approvalTestTenant, time.Now().UTC()); err != nil {
+		t.Fatalf("the present version refuses its own record: %v", err)
+	}
+	binding.AttestationSubjectSHA256 = crypto.SHA256Hex([]byte("repo:org/other:ref:refs/heads/main"))
+	if _, err := binding.ValidateCertificate(certDER, "ephemeral:github_oidc", approvalTestTenant, time.Now().UTC()); err == nil {
+		t.Fatal("another subject was accepted")
+	}
+}
+
 func TestSubjectFromSPIFFEIDRejectsMalformedReservedNames(t *testing.T) {
 	const prefix = "spiffe://approval.test/_trstctl/v1/tenant/11111111-1111-4111-8111-111111111111/ephemeral/method/k8s_sat/subject/"
 	for _, raw := range []string{

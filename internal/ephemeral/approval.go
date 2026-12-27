@@ -67,7 +67,7 @@ func NewApprovalBinding(caID string, caCertificateDER []byte, clientRequestID, m
 		CACertificateDER:           append([]byte(nil), caCertificateDER...),
 		ClientRequestIDSHA256:      crypto.SHA256Hex([]byte(clientRequestID)),
 		AttestationMethod:          strings.TrimSpace(method),
-		AttestationSubjectSHA256:   crypto.SHA256Hex([]byte(subject)),
+		AttestationSubjectSHA256:   attestedSubjectDigest(subject, spiffeID),
 		AttestationSelectorsSHA256: crypto.SHA256Hex(selectorsJSON),
 		PublicKeySHA256:            crypto.SHA256Hex(publicKeyDER),
 		SPIFFEIDSHA256:             crypto.SHA256Hex([]byte(spiffeID)),
@@ -166,14 +166,14 @@ func (b ApprovalBinding) ValidateCertificate(certificateDER []byte, source, tena
 	if crypto.SHA256Hex([]byte(spiffeID)) != b.SPIFFEIDSHA256 {
 		return certinfo.Info{}, fmt.Errorf("ephemeral: certificate SPIFFE ID does not match approved command")
 	}
-	identityTenant, identityMethod, subject, err := ephemeralIdentitySubject(spiffeID)
+	identityTenant, identityMethod, subject, released, err := ephemeralIdentitySubject(spiffeID)
 	if err != nil {
 		return certinfo.Info{}, err
 	}
 	if identityTenant != "" && (identityTenant != tenantID || identityMethod != b.AttestationMethod) {
 		return certinfo.Info{}, fmt.Errorf("ephemeral: certificate authority context does not match approved tenant and method")
 	}
-	if crypto.SHA256Hex([]byte(subject)) != b.AttestationSubjectSHA256 {
+	if digest := b.AttestationSubjectSHA256; digest != crypto.SHA256Hex([]byte(released)) && digest != crypto.SHA256Hex([]byte(subject)) {
 		return certinfo.Info{}, fmt.Errorf("ephemeral: certificate subject does not match approved attestation")
 	}
 	publicKeyDER, err := crypto.PublicKeyDERFromCert(certificateDER)
@@ -248,46 +248,63 @@ func svidExtKeyUsages(usages []string) bool {
 // ValidateCertificate separately binds the exact URI, key, CA, subject and time;
 // this decoder never converts an old approval into authority for a new identity.
 func SubjectFromSPIFFEID(raw string) (string, error) {
-	_, _, subject, err := ephemeralIdentitySubject(raw)
+	_, _, subject, _, err := ephemeralIdentitySubject(raw)
 	return subject, err
 }
 
-func ephemeralIdentitySubject(raw string) (tenantID, method, subject string, err error) {
+// ephemeralIdentitySubject reads the subject of an identity, and as released the same subject
+// in the spelling that the last release reads.
+func ephemeralIdentitySubject(raw string) (tenantID, method, subject, released string, err error) {
 	id, err := crypto.ParseSPIFFEID(raw)
 	if err != nil {
 		legacySubject, legacyErr := retainedLegacySubject(raw)
 		if legacyErr != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
-		return "", "", legacySubject, nil
+		return "", "", legacySubject, legacySubject, nil
 	}
 	subjectPath := strings.TrimPrefix(id.Path, "/")
 	if subjectPath == "" {
-		return "", "", "", fmt.Errorf("ephemeral: certificate SPIFFE ID has no subject path")
+		return "", "", "", "", fmt.Errorf("ephemeral: certificate SPIFFE ID has no subject path")
 	}
 	if !crypto.IsReservedWorkloadSPIFFEID(raw) {
-		return "", "", subjectPath, nil
+		return "", "", subjectPath, subjectPath, nil
 	}
 	parts := strings.Split(subjectPath, "/")
 	if len(parts) < 9 || parts[0] != "_trstctl" || parts[1] != "v1" || parts[2] != "tenant" || parts[4] != "ephemeral" || parts[5] != "method" || parts[7] != "subject" {
-		return "", "", "", fmt.Errorf("ephemeral: certificate has an unsupported automatic identity shape")
+		return "", "", "", "", fmt.Errorf("ephemeral: certificate has an unsupported automatic identity shape")
 	}
 	tenant, err := uuid.Parse(parts[3])
 	if err != nil || tenant == uuid.Nil || tenant.String() != parts[3] {
-		return "", "", "", fmt.Errorf("ephemeral: certificate has an invalid tenant namespace")
+		return "", "", "", "", fmt.Errorf("ephemeral: certificate has an invalid tenant namespace")
 	}
 	method, err = crypto.DecodeWorkloadSPIFFESegment(parts[6])
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	subjectParts := parts[8:]
+	releasedParts := make([]string, len(subjectParts))
 	for i, part := range subjectParts {
 		subjectParts[i], err = crypto.DecodeWorkloadSPIFFESegment(part)
 		if err != nil || strings.Contains(subjectParts[i], "/") {
-			return "", "", "", fmt.Errorf("ephemeral: certificate has an invalid mapped subject segment")
+			return "", "", "", "", fmt.Errorf("ephemeral: certificate has an invalid mapped subject segment")
+		}
+		if releasedParts[i] = subjectParts[i]; crypto.EscapedWorkloadSPIFFESegment(part) {
+			releasedParts[i] = part
 		}
 	}
-	return tenant.String(), method, strings.Join(subjectParts, "/"), nil
+	return tenant.String(), method, strings.Join(subjectParts, "/"), strings.Join(releasedParts, "/"), nil
+}
+
+// attestedSubjectDigest binds the attested subject. The last release checks it against the
+// certificate and reads an escaped segment literally, so the digest is that of the subject
+// as it reads it. Both spellings name one subject, and the binding holds the exact SPIFFE
+// ID as well.
+func attestedSubjectDigest(subject, spiffeID string) string {
+	if _, _, named, released, err := ephemeralIdentitySubject(spiffeID); err == nil && named == subject {
+		return crypto.SHA256Hex([]byte(released))
+	}
+	return crypto.SHA256Hex([]byte(subject))
 }
 
 // retainedLegacySubject recovers punctuation and per-segment URL escaping used

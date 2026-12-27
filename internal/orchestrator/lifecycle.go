@@ -281,4 +281,6 @@ type transitionSideEffect struct {
 	// for audit/replay validation, while reconciliation treats it as a receipt
 	// and never recreates an outbox command.
 	Completed bool `json:"completed,omitempty"`
+	// ConfirmedBy names the check that completed the effect when no connector did.
+	ConfirmedBy string `json:"confirmed_by,omitempty"`
 }

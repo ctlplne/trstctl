@@ -53,7 +53,7 @@ func (s *servedCodeSigningService) IssueKeyCertificate(ctx context.Context, tena
 	requested := crypto.SHA256Hex([]byte(strings.Join([]string{req.CAID, req.ProfileName, req.CommonName, fmt.Sprint(req.TTLSeconds)}, "\x00")))
 	operation := codeSigningOperationID(tenantID, "issue-certificate:"+keyID+":"+idempotencyKey+":"+requested)
 	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
-		projections.CodeSigningKeyActionIssueCertificate, projections.EventCodeSigningCSRAuthorized, operation,
+		projections.CodeSigningKeyActionIssueCertificate, projections.EventCodeSigningCertificateRequestAuthorized, operation,
 		"get a certificate for code-signing key "+keyID+" from CA "+req.CAID+" under profile "+req.ProfileName+
 			" for "+req.CommonName+". Approving lets the key sign a certificate request, lets the CA issue the certificate, and attaches it to the key",
 		[]string{"ca:" + req.CAID, "profile:" + req.ProfileName, fmt.Sprintf("ttl-seconds:%d", req.TTLSeconds),
@@ -89,7 +89,7 @@ func (s *servedCodeSigningService) issuanceCSR(ctx context.Context, tenantID, pr
 		return csrPEM, err
 	}
 	if approval != nil && !approvalDone {
-		if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningCSRAuthorized, operation, true,
+		if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningCertificateRequestAuthorized, operation, true,
 			projections.CodeSigningCSRAuthorized{
 				KeyID: keyID, SubjectSHA256: crypto.SHA256Hex([]byte(commonName)), RequestedBy: principal, Approval: *approval,
 			}); err != nil {

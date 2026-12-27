@@ -41,6 +41,10 @@ const (
 	// certificate request of a key under dual control (C0374). It is recorded
 	// before the key signs the request.
 	EventCodeSigningCSRAuthorized = "codesign.csr_authorized"
+	// EventCodeSigningCertificateRequestAuthorized is the same for the request with which
+	// trstctl gets the key's certificate from a CA by itself. It has a name of its own: the
+	// last release refuses every other approval under the name above, and skips this one.
+	EventCodeSigningCertificateRequestAuthorized = "codesign.certificate_request_authorized"
 	// EventCodeSigningTransparencyRecorded records the transparency log's
 	// verified receipt for a signature (P9-L2).
 	EventCodeSigningTransparencyRecorded = "codesign.transparency_recorded"
@@ -323,6 +327,7 @@ func init() {
 		EventCodeSigningCertificateAttached,
 		EventCodeSigningCertificateDetached,
 		EventCodeSigningCSRAuthorized,
+		EventCodeSigningCertificateRequestAuthorized,
 		EventCodeSigningKeyDisabled,
 		EventCodeSigningKeyEnabled,
 		EventCodeSigningTransparencyRecorded,
@@ -590,7 +595,7 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 			TenantID: event.TenantID, KeyID: payload.KeyID, Disabled: disabled, Reason: payload.Reason,
 			ChangedBy: payload.ChangedBy, ChangedAt: event.Time,
 		}, event.Sequence)
-	case EventCodeSigningCSRAuthorized:
+	case EventCodeSigningCSRAuthorized, EventCodeSigningCertificateRequestAuthorized:
 		var payload CodeSigningCSRAuthorized
 		if err := decode(event, &payload); err != nil {
 			return true, err
@@ -599,7 +604,7 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
 		}
 		action := CodeSigningKeyActionCSR
-		if payload.Approval.Action == CodeSigningKeyActionIssueCertificate {
+		if event.Type == EventCodeSigningCertificateRequestAuthorized {
 			action = CodeSigningKeyActionIssueCertificate
 		}
 		return true, p.consumeCodeSigningKeyApproval(ctx, tx, event, &payload.Approval, action)

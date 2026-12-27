@@ -18,7 +18,9 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -265,6 +267,21 @@ func TestServedInstallationCheckStartsManagedRenewalOnlyWithConsent(t *testing.T
 	history, err := h.srv.orch.History(ctx, h.tenant, leaf.identityID)
 	if err != nil || len(history) == 0 || history[len(history)-1].Reason != orchestrator.InstallationReasonVerified {
 		t.Fatalf("lifecycle history = %+v err=%v", history, err)
+	}
+	// 0.7.5 accepts no other destination on this edge, and skips who confirmed it.
+	var recorded struct {
+		SideEffect struct {
+			Destination string `json:"destination"`
+			ConfirmedBy string `json:"confirmed_by"`
+		} `json:"side_effect"`
+	}
+	if err := h.log.Replay(ctx, 0, func(e events.Event) error {
+		if e.Type == projections.EventIdentityDeployed && e.TenantID == h.tenant {
+			return json.Unmarshal(e.Data, &recorded)
+		}
+		return nil
+	}); err != nil || recorded.SideEffect.Destination != "connector.deploy" || recorded.SideEffect.ConfirmedBy != projections.InstallationCheckCompletedDestination {
+		t.Fatalf("the record of the verified installation = %+v err=%v", recorded, err)
 	}
 	if n := installationOutboxCount(t, h.servedHarness, "connector.deploy", leaf.identityID); n != 0 {
 		t.Fatalf("a verified installation queued %d connector deliveries", n)
