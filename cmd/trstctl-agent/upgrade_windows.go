@@ -110,7 +110,9 @@ func prepareUpgradeFolders(layout upgradeguard.Layout, _ string) error {
 	return nil
 }
 
-func prepareFoldersAtStart(layout upgradeguard.Layout) error { return prepareUpgradeFolders(layout, "") }
+func prepareFoldersAtStart(layout upgradeguard.Layout) error {
+	return prepareUpgradeFolders(layout, "")
+}
 
 func guardFinished(ctx context.Context) {
 	_ = runCommand(ctx, "schtasks.exe", "/Delete", "/TN", guardTask, "/F")
