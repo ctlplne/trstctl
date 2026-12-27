@@ -142,7 +142,7 @@ func withExistingLocalRecovery(ctx context.Context, cfg *config.Config, operatio
 		return fmt.Errorf("local-signin %s: load existing deployment key: %w", operation, err)
 	}
 	defer deployment.Destroy()
-	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, signerLicenseConfig(ctx, cfg, st))
 	if err != nil {
 		return fmt.Errorf("local-signin %s: audit signing key: %w", operation, err)
 	}

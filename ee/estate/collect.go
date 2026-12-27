@@ -23,14 +23,15 @@ import (
 )
 
 const (
-	collectInterval = 15 * time.Second
+	collectInterval = 5 * time.Second
 	collectTimeout  = 10 * time.Minute
 	collectAtOnce   = 2
 	collectPerRound = 20
 )
 
 // Collector fetches from the installations that have an address when they are
-// due. It runs on the leader; the service arrives once the API is built.
+// due, and reads the exports that wait. It runs on the leader; the service
+// arrives once the API is built.
 type Collector struct {
 	mu      sync.Mutex
 	service *Service
@@ -62,7 +63,7 @@ func (c *Collector) Run(ctx context.Context) error {
 		if s == nil {
 			continue
 		}
-		if err := s.CollectDue(ctx); err != nil && s.Logger != nil {
+		if err := errors.Join(s.CollectDue(ctx), s.ReadUploads(ctx)); err != nil && s.Logger != nil && ctx.Err() == nil {
 			s.Logger.Warn("estate collection could not finish", slog.String("error", err.Error()))
 		}
 	}
@@ -85,6 +86,7 @@ func (s *Service) CollectDue(ctx context.Context) error {
 		if err := s.Store.WithTenant(ctx, t.TenantID, func(tx pgx.Tx) error {
 			rows, err := tx.Query(ctx, `SELECT installation_id FROM estate_installations
 				WHERE tenant_id = $1 AND method = 'network' AND removed_at IS NULL AND next_collect_at <= $2
+				  AND installation_id <> ALL(ARRAY(SELECT installation_id FROM estate_uploads WHERE tenant_id = $1 AND state IN ('queued', 'working')))
 				ORDER BY next_collect_at LIMIT $3`, t.TenantID, s.now(), collectPerRound)
 			if err != nil {
 				return err
@@ -123,9 +125,9 @@ func (s *Service) CollectDue(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-// Collect fetches and imports one installation's export. A failure to collect is
-// recorded on the installation, in words; it returns an error only when even
-// that could not be recorded.
+// Collect fetches one installation's export and keeps it for reading. A failure
+// to collect is recorded on the installation, in words; it returns an error only
+// when even that could not be recorded.
 func (s *Service) Collect(ctx context.Context, tenantID, installationID string) error {
 	i, err := (Register{s.Store}).Installation(ctx, tenantID, installationID)
 	if errors.Is(err, ErrNotFound) {
@@ -138,17 +140,22 @@ func (s *Service) Collect(ctx context.Context, tenantID, installationID string) 
 	defer cancel()
 	bundle, err := s.fetch(limited, tenantID, i)
 	if err == nil {
-		_, err = s.Import(limited, tenantID, installationID, bundle)
+		_, err = s.Receive(limited, tenantID, installationID, bundle, MethodNetwork)
 	}
 	if err == nil || ctx.Err() != nil {
 		return nil
 	}
-	sentence := "The data arrived but could not be kept. The center tries again."
-	var said refusal
-	if errors.As(err, &said) {
-		sentence = said.sentence
-	} else if s.Logger != nil {
-		s.Logger.Warn("estate collection failed", slog.String("installation", i.ID), slog.String("error", err.Error()))
+	return s.collectFailed(ctx, tenantID, i.ID, s.sentence(i.ID, err))
+}
+
+// collectFailed records why a collection brought nothing and when to try again.
+func (s *Service) collectFailed(ctx context.Context, tenantID, installationID, sentence string) error {
+	i, err := (Register{s.Store}).Installation(ctx, tenantID, installationID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 	return s.record(ctx, tenantID, EventCollectFailed, CollectFailed{InstallationID: i.ID, Error: sentence,
 		NextAt: s.now().Add(min(i.Interval, time.Hour))})

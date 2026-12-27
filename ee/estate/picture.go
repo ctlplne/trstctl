@@ -49,30 +49,34 @@ func (s *Service) UnitsOf(ctx context.Context, tenantID, subject string) ([]stri
 
 // InstallationView is an installation as a person reads it.
 type InstallationView struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	BusinessUnit  string     `json:"business_unit"`
-	Method        string     `json:"method"`
-	URL           string     `json:"url,omitempty"`
-	ShareID       string     `json:"share_id"`
-	RegisteredAt  time.Time  `json:"registered_at"`
-	RemovedAt     *time.Time `json:"removed_at,omitempty"`
-	DataTakenAt   *time.Time `json:"data_taken_at,omitempty"`
-	ReceivedAt    *time.Time `json:"received_at,omitempty"`
-	AgeSeconds    int64      `json:"age_seconds,omitempty"`
-	Stale         bool       `json:"stale"`
-	Items         int        `json:"items"`
-	Missing       []string   `json:"missing"`
-	Why           string     `json:"why"`
-	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
-	NextCollectAt *time.Time `json:"next_collect_at,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	BusinessUnit string `json:"business_unit"`
+	Method       string `json:"method"`
+	URL          string `json:"url,omitempty"`
+	ShareID      string `json:"share_id"`
+	// KeyFingerprint is for comparing with what the installation shows.
+	KeyFingerprint string     `json:"key_fingerprint"`
+	Import         *Upload    `json:"import,omitempty"`
+	RegisteredAt   time.Time  `json:"registered_at"`
+	RemovedAt      *time.Time `json:"removed_at,omitempty"`
+	DataTakenAt    *time.Time `json:"data_taken_at,omitempty"`
+	ReceivedAt     *time.Time `json:"received_at,omitempty"`
+	AgeSeconds     int64      `json:"age_seconds,omitempty"`
+	Stale          bool       `json:"stale"`
+	Items          int        `json:"items"`
+	Missing        []string   `json:"missing"`
+	Why            string     `json:"why"`
+	LastAttemptAt  *time.Time `json:"last_attempt_at,omitempty"`
+	LastError      string     `json:"last_error,omitempty"`
+	NextCollectAt  *time.Time `json:"next_collect_at,omitempty"`
 }
 
 // view says how current an installation's data is, and why.
 func (s *Service) view(i Installation) InstallationView {
 	v := InstallationView{ID: i.ID, Name: i.Name, BusinessUnit: i.BusinessUnit, Method: i.Method, URL: i.URL, ShareID: i.ShareID,
-		RegisteredAt: i.RegisteredAt, RemovedAt: i.RemovedAt, DataTakenAt: i.TakenAt, ReceivedAt: i.ReceivedAt, Items: i.Items,
+		KeyFingerprint: i.KeyFingerprint(),
+		RegisteredAt:   i.RegisteredAt, RemovedAt: i.RemovedAt, DataTakenAt: i.TakenAt, ReceivedAt: i.ReceivedAt, Items: i.Items,
 		Missing: nonNil(i.Missing), LastAttemptAt: i.LastAttemptAt, LastError: i.LastError, NextCollectAt: i.NextCollectAt}
 	limit := 30 * 24 * time.Hour
 	if i.Method == MethodNetwork {
@@ -129,7 +133,7 @@ func merged(extra string) string {
 		CASE WHEN bool_or(f.strength = 'weak') THEN 'weak' WHEN bool_or(f.strength = 'acceptable') THEN 'acceptable' ELSE coalesce(max(f.strength), '') END AS strength,
 		bool_or(f.quantum_vulnerable) AS quantum_vulnerable, bool_or(f.out_of_policy) AS out_of_policy,
 		bool_and(f.unknown_algorithm) AS unknown_algorithm, bool_or(` + atRisk("f", "$3") + `) AS at_risk,
-		coalesce(max(f.migration_target), '') AS migration_target, count(DISTINCT f.installation_id) AS places` + extra + `
+		coalesce(max(f.migration_target), '') AS migration_target, count(*) AS places` + extra + `
 		FROM ` + seenFacts + ` GROUP BY f.identity`
 }
 
@@ -309,15 +313,20 @@ type Conflict struct {
 // conflicts lists disagreements among the seen installations, ordered by item and
 // attribute: all of them, or one item's, or the page after a cursor.
 func (s *Service) conflicts(ctx context.Context, tenantID string, seen []Installation, v Viewer, identity string, limit int) ([]Conflict, error) {
-	var pairs []string
+	var pairs, differ []string
 	for _, a := range attributes {
 		if !v.Owners && ownerFact(a) {
 			continue
 		}
 		pairs = append(pairs, "('"+a+"', "+attributeSQL[a]+")")
+		// The smallest and largest differ exactly when two values are reported,
+		// which is found without sorting every sighting.
+		value := "nullif(" + attributeSQL[a] + ", '')"
+		differ = append(differ, "min("+value+") <> max("+value+")")
 	}
 	// Only what two installations saw can disagree; a use of one place never does.
-	query := `WITH shared AS (SELECT f.identity FROM ` + seenFacts + ` AND f.identity NOT LIKE 'local:%' GROUP BY f.identity HAVING count(*) > 1),
+	query := `WITH shared AS (SELECT f.identity FROM ` + seenFacts + ` AND f.identity NOT LIKE 'local:%'
+			AND ($3 = '' OR f.identity = $3) GROUP BY f.identity HAVING count(*) > 1 AND (` + strings.Join(differ, " OR ") + `)),
 		said AS (SELECT f.identity, v.attribute, v.value, f.installation_id, f.observed_at, f.name FROM estate_facts f
 			CROSS JOIN LATERAL (VALUES ` + strings.Join(pairs, ", ") + `) v(attribute, value)
 			WHERE f.tenant_id = $1 AND f.installation_id = ANY($2::uuid[]) AND f.identity = ANY(ARRAY(SELECT identity FROM shared)) AND v.value <> ''),

@@ -31,6 +31,8 @@ const (
 	EventImportCompleted        = "estate.import.completed"
 	EventConflictDecided        = "estate.conflict.decided"
 	EventViewerSet              = "estate.viewer.set"
+	EventShareFetched           = "estate.share.fetched"
+	EventShareConfirmed         = "estate.share.confirmed"
 )
 
 // ShareAllowed records what may go out, to whom and until when.
@@ -40,6 +42,22 @@ type ShareAllowed struct {
 	Reader    string    `json:"reader"`
 	Data      []string  `json:"data"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// KeyFingerprint is the signing keys that the card of this agreement carried.
+	KeyFingerprint string `json:"key_fingerprint"`
+}
+
+// ShareFetched records what one fetch of an agreement's export took.
+type ShareFetched struct {
+	ShareID string         `json:"share_id"`
+	Reader  string         `json:"reader"`
+	Digest  string         `json:"digest"`
+	Entries int            `json:"entries"`
+	Parts   map[string]int `json:"parts"`
+}
+
+// ShareConfirmed records that somebody who may agree stands behind an agreement again.
+type ShareConfirmed struct {
+	ShareID string `json:"share_id"`
 }
 
 // ShareEnded records that an agreement ended.
@@ -116,7 +134,7 @@ type ViewerSet struct {
 }
 
 // projectedTables are refilled by a rebuild; estate_credentials is not among them.
-var projectedTables = []string{"estate_shares", "estate_installations", "estate_facts", "estate_facts_staging",
+var projectedTables = []string{"estate_fetches", "estate_shares", "estate_installations", "estate_facts", "estate_facts_staging",
 	"estate_history", "estate_decisions", "estate_viewers"}
 
 var _ projections.TransactionalTenantLifecycleProjection = (*Projection)(nil)
@@ -166,7 +184,8 @@ func (p *Projection) Apply(ctx context.Context, ev eventspec.Event) error {
 func mine(eventType string) bool {
 	switch eventType {
 	case EventShareAllowed, EventShareEnded, EventInstallationRegistered, EventInstallationRemoved, EventCollectRequested,
-		EventCollectFailed, EventImportStarted, EventImportChunk, EventImportCompleted, EventConflictDecided, EventViewerSet:
+		EventCollectFailed, EventImportStarted, EventImportChunk, EventImportCompleted, EventConflictDecided, EventViewerSet,
+		EventShareFetched, EventShareConfirmed:
 		return true
 	}
 	return false
@@ -193,7 +212,7 @@ func (p *Projection) offboard(ctx context.Context, tx pgx.Tx, tenantID string) e
 	if err := p.store.SetTenantGUCTx(ctx, tx, tenantID); err != nil {
 		return err
 	}
-	for _, table := range append([]string{"estate_credentials"}, projectedTables...) {
+	for _, table := range append([]string{"estate_credentials", "estate_uploads"}, projectedTables...) {
 		if _, err := tx.Exec(ctx, `DELETE FROM public.`+table+` WHERE tenant_id = $1`, tenantID); err != nil {
 			return err
 		}
@@ -226,8 +245,31 @@ func (p *Projection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspec.Event)
 		if err != nil {
 			return err
 		}
-		return exec(`INSERT INTO estate_shares (tenant_id, share_id, center, reader, data, expires_at, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`, s.ShareID, s.Center, s.Reader, s.Data, s.ExpiresAt, ev.Time.UTC())
+		return exec(`INSERT INTO estate_shares (tenant_id, share_id, center, reader, data, expires_at, created_at, agreed_by, key_fingerprint)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+			s.ShareID, s.Center, s.Reader, s.Data, s.ExpiresAt, ev.Time.UTC(), actorOf(ev), s.KeyFingerprint)
+	case EventShareConfirmed:
+		s, err := decode[ShareConfirmed](ev)
+		if err != nil {
+			return err
+		}
+		return exec(`UPDATE estate_shares SET agreed_by = $3 WHERE tenant_id = $1 AND share_id = $2 AND ended_at IS NULL`, s.ShareID, actorOf(ev))
+	case EventShareFetched:
+		f, err := decode[ShareFetched](ev)
+		if err != nil {
+			return err
+		}
+		parts, err := json.Marshal(f.Parts)
+		if err != nil {
+			return err
+		}
+		// The same data taken again by the same reader on one day is one record.
+		return exec(`INSERT INTO estate_fetches (tenant_id, share_id, day, digest, reader, parts, entries, fetches, first_at, last_at, event_sequence)
+			VALUES ($1, $2, ($3::timestamptz AT TIME ZONE 'UTC')::date, $4, $5, $6, $7, 1, $3, $3, $8)
+			ON CONFLICT (tenant_id, share_id, day, digest, reader) DO UPDATE SET fetches = estate_fetches.fetches + 1,
+				last_at = EXCLUDED.last_at, event_sequence = EXCLUDED.event_sequence
+			WHERE estate_fetches.event_sequence < EXCLUDED.event_sequence`,
+			f.ShareID, ev.Time.UTC(), f.Digest, f.Reader, string(parts), f.Entries, seq)
 	case EventShareEnded:
 		s, err := decode[ShareEnded](ev)
 		if err != nil {
@@ -258,7 +300,7 @@ func (p *Projection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspec.Event)
 			WHERE tenant_id = $1 AND installation_id = $2 AND removed_at IS NULL`, r.InstallationID, ev.Time.UTC()); err != nil {
 			return err
 		}
-		for _, table := range []string{"estate_facts", "estate_facts_staging", "estate_history"} {
+		for _, table := range []string{"estate_facts", "estate_facts_staging", "estate_history", "estate_uploads"} {
 			if err := exec(`DELETE FROM `+table+` WHERE tenant_id = $1 AND installation_id = $2`, r.InstallationID); err != nil {
 				return err
 			}
@@ -301,10 +343,7 @@ func (p *Projection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspec.Event)
 		if err != nil {
 			return err
 		}
-		by := ""
-		if ev.Actor != nil {
-			by = ev.Actor.Subject
-		}
+		by := actorOf(ev)
 		return exec(`INSERT INTO estate_decisions (tenant_id, identity, attribute, value, reason, considered, decided_by, decided_at, event_sequence)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (tenant_id, identity, attribute) DO UPDATE SET value = EXCLUDED.value, reason = EXCLUDED.reason,
@@ -433,4 +472,11 @@ func ignoreNoRows(err error) error {
 		return nil
 	}
 	return err
+}
+
+func actorOf(ev eventspec.Event) string {
+	if ev.Actor == nil {
+		return ""
+	}
+	return ev.Actor.Subject
 }

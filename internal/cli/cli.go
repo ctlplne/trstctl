@@ -499,7 +499,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		return 2
 	}
 	send := func(query url.Values) (int, []byte, error) {
-		return do(ctx, client, *server, cmd.Method, path, query, body, *token, *tenant, idemKey, cmd.ContentType)
+		return doBounded(ctx, client, *server, cmd.Method, path, query, body, *token, *tenant, idemKey, cmd.ContentType, cmd.MaxResponseBytes)
 	}
 	if all {
 		if slices.Contains(cmd.Query, "limit") && !query.Has("limit") {
@@ -1234,6 +1234,11 @@ func generateIdempotencyKey() string {
 }
 
 func do(ctx context.Context, client *http.Client, server, method, path string, query url.Values, body []byte, token, tenant, idem, contentType string) (int, []byte, error) {
+	return doBounded(ctx, client, server, method, path, query, body, token, tenant, idem, contentType, 0)
+}
+
+// doBounded is do with a command's own bound on the answer; zero is 64 MiB.
+func doBounded(ctx context.Context, client *http.Client, server, method, path string, query url.Values, body []byte, token, tenant, idem, contentType string, maxResponseBytes int64) (int, []byte, error) {
 	u := strings.TrimRight(server, "/") + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -1268,13 +1273,15 @@ func do(ctx context.Context, client *http.Client, server, method, path string, q
 		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	const maxResponseBytes = 64 << 20
+	if maxResponseBytes <= 0 {
+		maxResponseBytes = 64 << 20
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
-	if len(data) > maxResponseBytes {
-		return resp.StatusCode, nil, errors.New("response exceeds 64 MiB CLI limit")
+	if int64(len(data)) > maxResponseBytes {
+		return resp.StatusCode, nil, fmt.Errorf("response exceeds %d MiB CLI limit", maxResponseBytes>>20)
 	}
 	return resp.StatusCode, data, nil
 }

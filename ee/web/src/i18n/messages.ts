@@ -4,7 +4,47 @@
 // and `npm run i18n:check` in web/.
 
 export const messages = {
-  "estateCbom.nav": { defaultMessage: "Several installations", description: "One picture of several installations." },
+  "estateCbom.inventoryPlace": { defaultMessage: "certificate inventory", description: "One picture of several installations." },
+  "estateCbom.fingerprint": { defaultMessage: "Key fingerprint", description: "One picture of several installations." },
+  "estateCbom.compareCard": {
+    defaultMessage: "Compare this fingerprint with the center by phone or another way than the one that carries the card.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.checkCard": { defaultMessage: "Check the card", description: "One picture of several installations." },
+  "estateCbom.cardFingerprint": {
+    defaultMessage:
+      "The card's key fingerprint is {fingerprint}. It names the center {center}. Ask the administrator of that installation to read theirs to you, by phone or another way than the one that brought the card.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.cardEarlier": {
+    defaultMessage: "{name} was registered for the same agreement or key with the fingerprint {fingerprint}.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.confirmFingerprint": { defaultMessage: "I compared the fingerprint and it is the same", description: "One picture of several installations." },
+  "estateCbom.restoreNote": {
+    defaultMessage:
+      "The access keys for collection are kept in this installation's database, not in its history. A full backup brings them back. After a restore from the history alone, register those installations again. A file that was still being read is sent again.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.reading": { defaultMessage: "Reading the export: {entries} entries so far.", description: "One picture of several installations." },
+  "estateCbom.recording": { defaultMessage: "Recording the export: {recorded} of {total} changes.", description: "One picture of several installations." },
+  "estateCbom.waiting": { defaultMessage: "The export is waiting to be read.", description: "One picture of several installations." },
+  "estateCbom.readDone": {
+    defaultMessage: "Last export: {added} new, {changed} changed, {removed} gone.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.readFailed": { defaultMessage: "The last export was refused: {why}", description: "One picture of several installations." },
+  "estateCbom.sent": { defaultMessage: "The export arrived. It is read in the background.", description: "One picture of several installations." },
+  "estateCbom.fetched": {
+    defaultMessage: "Fetches: {count}. Last: {when} by {reader}, {entries} entries.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.neverFetched": { defaultMessage: "Nothing was fetched yet.", description: "One picture of several installations." },
+  "estateCbom.confirm": { defaultMessage: "Confirm this agreement", description: "One picture of several installations." },
+  "estateCbom.keyChanged": {
+    defaultMessage: "The signing key changed. The card carried {before}; it is now {after}.",
+    description: "One picture of several installations.",
+  },
   "estateCbom.title": { defaultMessage: "Several installations", description: "One picture of several installations." },
   "estateCbom.description": {
     defaultMessage: "One picture of the certificates, keys and algorithms of installations that agreed to share them. Each installation keeps its own data.",
@@ -37,26 +77,17 @@ export const messages = {
   "estateCbom.groups": { defaultMessage: "Counts by group", description: "One picture of several installations." },
   "estateCbom.notCovered": { defaultMessage: "What this does not cover", description: "One picture of several installations." },
   "estateCbom.first": { defaultMessage: "What must move first", description: "One picture of several installations." },
-  "estateCbom.name": { defaultMessage: "Name", description: "One picture of several installations." },
-  "estateCbom.algorithm": { defaultMessage: "Algorithm", description: "One picture of several installations." },
-  "estateCbom.places": { defaultMessage: "Where", description: "One picture of several installations." },
   "estateCbom.disagrees": { defaultMessage: "Disagreement about {what}", description: "One picture of several installations." },
   "estateCbom.more": { defaultMessage: "Show more", description: "One picture of several installations." },
   "estateCbom.saveTable": { defaultMessage: "Save the table", description: "One picture of several installations." },
   "estateCbom.saveEvidence": { defaultMessage: "Save signed evidence", description: "One picture of several installations." },
-  "estateCbom.installation": { defaultMessage: "Installation", description: "One picture of several installations." },
-  "estateCbom.unit": { defaultMessage: "Business unit", description: "One picture of several installations." },
   "estateCbom.lastData": { defaultMessage: "Data from", description: "One picture of several installations." },
   "estateCbom.never": { defaultMessage: "No data yet", description: "One picture of several installations." },
-  "estateCbom.state": { defaultMessage: "State", description: "One picture of several installations." },
   "estateCbom.current": { defaultMessage: "Current", description: "One picture of several installations." },
   "estateCbom.stale": { defaultMessage: "Out of date", description: "One picture of several installations." },
-  "estateCbom.gaps": { defaultMessage: "Missing and why", description: "One picture of several installations." },
-  "estateCbom.actions": { defaultMessage: "Actions", description: "One picture of several installations." },
   "estateCbom.collect": { defaultMessage: "Collect now", description: "One picture of several installations." },
   "estateCbom.import": { defaultMessage: "Import export file", description: "One picture of several installations." },
   "estateCbom.importFor": { defaultMessage: "Export file of {name}", description: "One picture of several installations." },
-  "estateCbom.imported": { defaultMessage: "Imported: {added} new, {changed} changed, {removed} gone.", description: "One picture of several installations." },
   "estateCbom.collectAsked": { defaultMessage: "Collection is queued. Reload in a moment.", description: "One picture of several installations." },
   "estateCbom.remove": { defaultMessage: "Remove", description: "One picture of several installations." },
   "estateCbom.confirmRemove": { defaultMessage: "Remove {name} and its data", description: "One picture of several installations." },

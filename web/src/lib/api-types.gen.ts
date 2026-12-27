@@ -6371,6 +6371,7 @@ export interface EphemeralCredentialRequest {
 export interface EstateBundle {
   body: string;
   format: string;
+  key_fingerprint?: string;
   signed: string;
 }
 
@@ -6378,9 +6379,22 @@ export interface EstateCard {
   center: string;
   data: string[];
   expires_at: string;
+  fingerprint?: string;
   format: string;
   public_jwks: Record<string, unknown>;
   share_id: string;
+}
+
+export interface EstateCardPreview {
+  center: string;
+  data: string[];
+  earlier: EstateEarlier[];
+  expires_at: string;
+  key_fingerprint: string;
+}
+
+export interface EstateCardPreviewRequest {
+  card: EstateCard;
 }
 
 export interface EstateConflict {
@@ -6429,6 +6443,12 @@ export interface EstateDecisionRequest {
   value: string;
 }
 
+export interface EstateEarlier {
+  key_fingerprint: string;
+  name: string;
+  removed: boolean;
+}
+
 export interface EstateEvidencePackage {
   format: string;
   signed: string;
@@ -6441,6 +6461,21 @@ export interface EstateExport {
   format: string;
 }
 
+export interface EstateFetch {
+  count: number;
+  digest: string;
+  entries: number;
+  first_at: string;
+  last_at: string;
+  parts: Record<string, unknown>;
+  reader: string;
+}
+
+export interface EstateFetchList {
+  items: EstateFetch[];
+  next_cursor?: string;
+}
+
 export interface EstateGroup {
   at_risk: number;
   items: number;
@@ -6449,12 +6484,9 @@ export interface EstateGroup {
 }
 
 export interface EstateImport {
-  added: number;
-  changed: number;
   data_taken_at: string;
   installation_id: string;
-  removed: number;
-  unchanged: boolean;
+  state: string;
 }
 
 export interface EstateInstallation {
@@ -6462,7 +6494,9 @@ export interface EstateInstallation {
   business_unit: string;
   data_taken_at?: string;
   id: string;
+  import?: EstateUpload;
   items: number;
+  key_fingerprint: string;
   last_attempt_at?: string;
   last_error?: string;
   method: "network" | "file";
@@ -6487,6 +6521,7 @@ export interface EstateInstallationRequest {
   business_unit: string;
   ca_pem?: string;
   card: EstateCard;
+  fingerprint: string;
   interval_minutes?: number;
   name: string;
   private_egress_cidrs?: string[];
@@ -6554,14 +6589,21 @@ export interface EstateProgress {
 
 export interface EstateShare {
   active: boolean;
+  agreed_by?: string;
   card?: EstateCard;
   center: string;
   created_at: string;
+  current_key_fingerprint?: string;
   data: string[];
   ended_at?: string;
   expires_at: string;
+  fetches: number;
   id: string;
+  key_fingerprint?: string;
+  last_fetch?: EstateFetch;
+  needs_confirmation: boolean;
   reader: string;
+  why?: string;
 }
 
 export interface EstateShareList {
@@ -6574,6 +6616,21 @@ export interface EstateShareRequest {
   data: string[];
   expires_at: string;
   reader: string;
+}
+
+export interface EstateUpload {
+  added: number;
+  changed: number;
+  data_taken_at: string;
+  entries: number;
+  error?: string;
+  received_at: string;
+  recorded: number;
+  removed: number;
+  source: string;
+  state: "queued" | "working" | "done" | "failed";
+  to_record: number;
+  unchanged: boolean;
 }
 
 export interface EstateViewer {

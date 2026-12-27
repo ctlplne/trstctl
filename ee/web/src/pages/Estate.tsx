@@ -12,10 +12,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { formatDateTime } from "@/i18n/format";
-import { estateApi, type EstateConflict, type EstateInstallation, type EstateItem } from "../lib/estateApi";
+import { estateApi, type EstateCardPreview, type EstateConflict, type EstateInstallation, type EstateItem, type EstateUpload } from "../lib/estateApi";
 
 const views = ["algorithm", "issuer", "owner", "application", "business_unit", "readiness"] as const;
 const parts = ["inventory", "certificates", "host_keys", "software", "owners", "locations"] as const;
+
+/** places writes where something was seen; the certificate inventory's own
+ * record numbers say nothing to a reader. */
+function places(locations: string[], inventory: string): string {
+  return [...new Set(locations.map((l) => (l.startsWith("certificate-inventory/") ? inventory : l)))].join(", ");
+}
 
 function message(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
@@ -198,32 +204,50 @@ function Picture() {
         </>
       ) : null}
       <h2 className="text-body font-semibold">{t("estateCbom.first")}</h2>
-      <Table label={t("estateCbom.first")} head={[t("estateCbom.name"), t("estateCbom.algorithm"), t("estateCbom.view.owner"), t("estateCbom.places")]}>
+      <ul className="grid gap-2" aria-label={t("estateCbom.first")}>
         {items.map((item) => (
-          <tr key={item.identity}>
-            <td className="break-all">
-              {item.name}
-              {item.at_risk ? <span className="block text-caption text-destructive">{t("estateCbom.atRisk")}</span> : null}
-              {item.conflicts.length > 0 ? <span className="block text-caption">{t("estateCbom.disagrees", { what: item.conflicts.join(", ") })}</span> : null}
-            </td>
-            <td>{item.algorithm}</td>
-            <td>{item.owner}</td>
-            <td className="break-all">
-              {item.places.map((place) => (
-                <span key={place.installation} className="block">
-                  {place.installation}: {place.locations.join(", ")}
-                </span>
-              ))}
-            </td>
-          </tr>
+          <li key={item.identity} className="grid gap-1 rounded-md border border-border p-3 text-sm">
+            <p className="flex flex-wrap items-baseline gap-x-3">
+              <span className="break-all font-semibold">{item.name}</span>
+              <span>{item.algorithm}</span>
+              {item.at_risk ? <span className="text-destructive">{t("estateCbom.atRisk")}</span> : null}
+            </p>
+            {item.owner ? (
+              <p>
+                {t("estateCbom.view.owner")}: {item.owner}
+              </p>
+            ) : null}
+            {item.conflicts.length > 0 ? <p>{t("estateCbom.disagrees", { what: item.conflicts.join(", ") })}</p> : null}
+            {item.places.map((place) => (
+              <p key={place.installation} className="break-all text-muted-foreground">
+                {place.installation}: {places(place.locations, t("estateCbom.inventoryPlace"))}
+              </p>
+            ))}
+          </li>
         ))}
-      </Table>
+      </ul>
       {cursor ? (
         <Button size="sm" variant="outline" loading={list.busy} onClick={() => void load(cursor)}>
           {t("estateCbom.more")}
         </Button>
       ) : null}
     </div>
+  );
+}
+
+function Reading({ upload }: { upload?: EstateUpload }) {
+  const { t } = useTranslation();
+  if (!upload) return null;
+  let text: string;
+  if (upload.state === "queued") text = t("estateCbom.waiting");
+  else if (upload.state === "failed") text = t("estateCbom.readFailed", { why: upload.error ?? "" });
+  else if (upload.state === "done") text = t("estateCbom.readDone", { added: upload.added, changed: upload.changed, removed: upload.removed });
+  else if (upload.to_record > 0) text = t("estateCbom.recording", { recorded: upload.recorded, total: upload.to_record });
+  else text = t("estateCbom.reading", { entries: upload.entries });
+  return (
+    <span role="status" className="block font-medium">
+      {text}
+    </span>
   );
 }
 
@@ -238,14 +262,18 @@ function Installations() {
       list.reload();
       return done;
     });
+  // An export is read in the background: look again while one is.
+  const busy = list.data?.items.some((i) => i.import?.state === "queued" || i.import?.state === "working") ?? false;
+  const reload = list.reload;
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(reload, 3000);
+    return () => window.clearInterval(timer);
+  }, [busy, reload]);
   const importFile = (i: EstateInstallation, file: File) =>
     change(async () => {
-      const out = await estateApi.importBundle(i.id, JSON.parse(await file.text()));
-      return t("estateCbom.imported", {
-        added: out.added,
-        changed: out.changed,
-        removed: out.removed,
-      });
+      await estateApi.importBundle(i.id, JSON.parse(await file.text()));
+      return t("estateCbom.sent");
     });
   return (
     <div className="grid gap-4">
@@ -255,73 +283,64 @@ function Installations() {
           {act.done}
         </p>
       ) : null}
+      <p className="max-w-2xl text-sm text-muted-foreground">{t("estateCbom.restoreNote")}</p>
       {list.data && list.data.items.length === 0 ? <p className="text-sm text-muted-foreground">{t("estateCbom.none")}</p> : null}
-      {list.data && list.data.items.length > 0 ? (
-        <Table
-          label={t("estateCbom.tab.installations")}
-          head={[
-            t("estateCbom.installation"),
-            t("estateCbom.unit"),
-            t("estateCbom.lastData"),
-            t("estateCbom.state"),
-            t("estateCbom.gaps"),
-            t("estateCbom.actions"),
-          ]}
-        >
-          {list.data.items.map((i) => (
-            <tr key={i.id}>
-              <td>{i.name}</td>
-              <td>{i.business_unit}</td>
-              <td>{i.data_taken_at ? formatDateTime(i.data_taken_at, { locale, timeZone }) : t("estateCbom.never")}</td>
-              <td>{i.stale ? t("estateCbom.stale") : t("estateCbom.current")}</td>
-              <td>
-                {[i.why, ...i.missing].filter(Boolean).map((line) => (
-                  <span key={line} className="block">
-                    {line}
-                  </span>
-                ))}
-              </td>
-              <td>
-                <div className="grid gap-2">
-                  {i.method === "network" ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        void change(async () => {
-                          await estateApi.collect(i.id);
-                          return t("estateCbom.collectAsked");
-                        })
-                      }
-                    >
-                      {t("estateCbom.collect")}
-                    </Button>
-                  ) : null}
-                  <label className="text-caption">
-                    {t("estateCbom.importFor", { name: i.name })}
-                    <Input
-                      type="file"
-                      accept="application/json,.json"
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        event.target.value = "";
-                        if (file) void importFile(i, file);
-                      }}
-                    />
-                  </label>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => (removing === i.id ? void change(async () => void (await estateApi.remove(i.id))) : setRemoving(i.id))}
-                  >
-                    {removing === i.id ? t("estateCbom.confirmRemove", { name: i.name }) : t("estateCbom.remove")}
-                  </Button>
-                </div>
-              </td>
-            </tr>
-          ))}
-        </Table>
-      ) : null}
+      <ul className="grid gap-3" aria-label={t("estateCbom.tab.installations")}>
+        {list.data?.items.map((i) => (
+          <li key={i.id} className="grid gap-2 rounded-md border border-border p-4 text-sm">
+            <h2 className="flex flex-wrap items-baseline gap-x-3 font-semibold">
+              <span className="break-all">{i.name}</span>
+              <span className="font-normal text-muted-foreground">{i.business_unit}</span>
+              <span className="font-normal">{i.stale ? t("estateCbom.stale") : t("estateCbom.current")}</span>
+            </h2>
+            <p>
+              {t("estateCbom.lastData")}: {i.data_taken_at ? formatDateTime(i.data_taken_at, { locale, timeZone }) : t("estateCbom.never")}
+            </p>
+            <p className="break-all font-mono text-caption text-muted-foreground">
+              {t("estateCbom.fingerprint")} {i.key_fingerprint}
+            </p>
+            <Reading upload={i.import} />
+            {[i.why, ...i.missing].filter(Boolean).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+            <div className="flex flex-wrap items-end gap-3">
+              {i.method === "network" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void change(async () => {
+                      await estateApi.collect(i.id);
+                      return t("estateCbom.collectAsked");
+                    })
+                  }
+                >
+                  {t("estateCbom.collect")}
+                </Button>
+              ) : null}
+              <label className="grid gap-1 text-caption">
+                {t("estateCbom.importFor", { name: i.name })}
+                <Input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void importFile(i, file);
+                  }}
+                />
+              </label>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => (removing === i.id ? void change(async () => void (await estateApi.remove(i.id))) : setRemoving(i.id))}
+              >
+                {removing === i.id ? t("estateCbom.confirmRemove", { name: i.name }) : t("estateCbom.remove")}
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
       <Register onDone={list.reload} />
     </div>
   );
@@ -340,7 +359,15 @@ function Register({ onDone }: { onDone: () => void }) {
     authority: "",
   };
   const [form, setForm] = useState(empty);
-  const set = (name: keyof typeof empty) => (event: { target: { value: string } }) => setForm({ ...form, [name]: event.target.value });
+  const [preview, setPreview] = useState<EstateCardPreview | null>(null);
+  const [compared, setCompared] = useState(false);
+  const set = (name: keyof typeof empty) => (event: { target: { value: string } }) => {
+    setForm({ ...form, [name]: event.target.value });
+    if (name === "card") {
+      setPreview(null);
+      setCompared(false);
+    }
+  };
   const submit = () =>
     act.run(async () => {
       let card: unknown;
@@ -349,11 +376,16 @@ function Register({ onDone }: { onDone: () => void }) {
       } catch {
         throw new Error(t("estateCbom.badCard"));
       }
+      if (!preview || !compared) {
+        setPreview(await estateApi.preview(card));
+        return;
+      }
       const networks = form.networks.split(/\s+/).filter(Boolean);
       await estateApi.register({
         name: form.name,
         business_unit: form.unit,
         card,
+        fingerprint: preview.key_fingerprint,
         ...(form.url
           ? {
               url: form.url,
@@ -364,6 +396,8 @@ function Register({ onDone }: { onDone: () => void }) {
           : {}),
       });
       setForm(empty);
+      setPreview(null);
+      setCompared(false);
       onDone();
     });
   return (
@@ -389,10 +423,22 @@ function Register({ onDone }: { onDone: () => void }) {
           <Field label={t("estateCbom.registerAuthority")}>{(id) => <Textarea id={id} rows={4} value={form.authority} onChange={set("authority")} />}</Field>
         </>
       ) : null}
+      {preview ? (
+        <div className="grid gap-2 rounded-md border border-border p-4 text-sm">
+          <p>{t("estateCbom.cardFingerprint", { fingerprint: preview.key_fingerprint, center: preview.center })}</p>
+          {preview.earlier.map((e) => (
+            <p key={`${e.name}:${e.key_fingerprint}`}>{t("estateCbom.cardEarlier", { name: e.name, fingerprint: e.key_fingerprint })}</p>
+          ))}
+          <label className="flex items-center gap-2">
+            <Checkbox checked={compared} onChange={(event) => setCompared(event.target.checked)} />
+            {t("estateCbom.confirmFingerprint")}
+          </label>
+        </div>
+      ) : null}
       <Failure error={act.error} />
       <div>
-        <Button type="submit" size="sm" loading={act.busy}>
-          {t("estateCbom.registerDo")}
+        <Button type="submit" size="sm" loading={act.busy} disabled={preview !== null && !compared}>
+          {preview ? t("estateCbom.registerDo") : t("estateCbom.checkCard")}
         </Button>
       </div>
     </form>
@@ -499,10 +545,41 @@ function Shares() {
           <h2 className="font-semibold">{share.center}</h2>
           <p>
             {share.active ? t("estateCbom.active") : t("estateCbom.ended")} · {share.reader} · {formatDateTime(share.expires_at, { locale, timeZone })} ·{" "}
-            {share.data.map((part) => t(`estateCbom.data.${part as (typeof parts)[number]}`)).join("; ")}
+            {parts
+              .filter((part) => share.data.includes(part))
+              .map((part) => t(`estateCbom.data.${part}`))
+              .join("; ")}
           </p>
+          <p>
+            {share.last_fetch
+              ? t("estateCbom.fetched", {
+                  count: share.fetches,
+                  when: formatDateTime(share.last_fetch.last_at, { locale, timeZone }),
+                  reader: share.last_fetch.reader,
+                  entries: share.last_fetch.entries,
+                })
+              : t("estateCbom.neverFetched")}
+          </p>
+          {share.needs_confirmation ? (
+            <div role="alert" className="grid gap-2 rounded-md border border-border p-3">
+              <p>{share.why}</p>
+              <div>
+                <Button size="sm" onClick={() => void change(async () => void (await estateApi.confirm(share.id)))}>
+                  {t("estateCbom.confirm")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {share.current_key_fingerprint ? (
+            <p>{t("estateCbom.keyChanged", { before: share.key_fingerprint ?? "", after: share.current_key_fingerprint })}</p>
+          ) : null}
           {share.card ? (
-            <Field label={t("estateCbom.cardLabel")}>{(id) => <Textarea id={id} readOnly rows={4} value={JSON.stringify(share.card)} />}</Field>
+            <>
+              <p>
+                {t("estateCbom.fingerprint")} <span className="font-mono font-semibold">{share.card.fingerprint}</span>. {t("estateCbom.compareCard")}
+              </p>
+              <Field label={t("estateCbom.cardLabel")}>{(id) => <Textarea id={id} readOnly rows={4} value={JSON.stringify(share.card)} />}</Field>
+            </>
           ) : null}
           {share.active ? (
             <div className="flex gap-2">

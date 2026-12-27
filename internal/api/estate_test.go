@@ -16,7 +16,7 @@ import (
 func TestEstateRoutesRefuseWithoutALicense(t *testing.T) {
 	a := New(nil, nil, nil)
 	routes := a.estateRoutes()
-	if len(routes) != 18 {
+	if len(routes) != 21 {
 		t.Fatalf("%d estate routes", len(routes))
 	}
 	admin := authz.Principal{TenantID: "t", Subject: "admin", Grants: []authz.Grant{{

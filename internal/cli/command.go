@@ -54,6 +54,9 @@ type Command struct {
 	// synchronous, recoverable server operation can legitimately take longer.
 	// Zero keeps the ordinary 30-second CLI bound.
 	RequestTimeout time.Duration
+	// MaxResponseBytes raises how much of an answer the CLI reads, for a
+	// download that can be a whole inventory. Zero keeps the ordinary bound.
+	MaxResponseBytes int64
 }
 
 // Destructive reports whether the command can remove, revoke, erase, zeroize,
@@ -982,18 +985,21 @@ var coreCommandTable = []Command{
 	{Name: []string{"estate", "shares", "list"}, Method: "GET", Path: "/api/v1/estate/shares", Summary: "List what this installation agreed to share, with whom and until when"},
 	{Name: []string{"estate", "shares", "create"}, Method: "POST", Path: "/api/v1/estate/shares", Body: bodyFile, Summary: "Allow a center to receive named parts of this CBOM until a date (Enterprise)"},
 	{Name: []string{"estate", "shares", "end"}, Method: "DELETE", Path: "/api/v1/estate/shares/{id}", Summary: "Stop sharing with a center, at once"},
-	{Name: []string{"estate", "shares", "export"}, Method: "GET", Path: "/api/v1/estate/shares/{id}/export", RawResponse: true, Summary: "Save the signed export of one agreement, to carry to its center"},
+	{Name: []string{"estate", "shares", "export"}, Method: "GET", Path: "/api/v1/estate/shares/{id}/export", RawResponse: true, RequestTimeout: 10 * time.Minute, Summary: "Save the signed export of one agreement, to carry to its center"},
+	{Name: []string{"estate", "shares", "fetches"}, Method: "GET", Path: "/api/v1/estate/shares/{id}/fetches", Summary: "List what was taken with one agreement"},
+	{Name: []string{"estate", "shares", "confirm"}, Method: "POST", Path: "/api/v1/estate/shares/{id}/confirm", Summary: "Stand behind an agreement whose person can no longer agree to it"},
+	{Name: []string{"estate", "installations", "preview"}, Method: "POST", Path: "/api/v1/estate/installations/preview", Body: bodyFile, ReadOnly: true, Summary: "Show a card's key fingerprint before registering it"},
 	{Name: []string{"estate", "installations", "list"}, Method: "GET", Path: "/api/v1/estate/installations", Summary: "List the installations: last data, its age, what is missing and why"},
 	{Name: []string{"estate", "installations", "register"}, Method: "POST", Path: "/api/v1/estate/installations", Body: bodyFile, Summary: "Register an installation from the card it made (Enterprise)"},
 	{Name: []string{"estate", "installations", "remove"}, Method: "DELETE", Path: "/api/v1/estate/installations/{id}", Summary: "Remove an installation and what it sent"},
 	{Name: []string{"estate", "installations", "import"}, Method: "POST", Path: "/api/v1/estate/installations/{id}/import", Body: bodyFile, ExampleFile: "export.json", RequestTimeout: 10 * time.Minute, Summary: "Read a carried export of a registered installation"},
 	{Name: []string{"estate", "installations", "collect"}, Method: "POST", Path: "/api/v1/estate/installations/{id}/collect", Summary: "Collect from an installation now"},
-	{Name: []string{"estate", "picture"}, Method: "GET", Path: "/api/v1/estate/picture", Query: []string{"view", "risk"}, Summary: "Counts by algorithm, issuer, owner, application, business unit or readiness"},
-	{Name: []string{"estate", "items"}, Method: "GET", Path: "/api/v1/estate/items", Query: []string{"limit", "cursor", "view", "value", "risk"}, Summary: "List certificates, keys and uses with every place each was seen, what must move first at the top"},
+	{Name: []string{"estate", "picture"}, Method: "GET", Path: "/api/v1/estate/picture", Query: []string{"view", "risk"}, RequestTimeout: 3 * time.Minute, Summary: "Counts by algorithm, issuer, owner, application, business unit or readiness"},
+	{Name: []string{"estate", "items"}, Method: "GET", Path: "/api/v1/estate/items", Query: []string{"limit", "cursor", "view", "value", "risk"}, RequestTimeout: 3 * time.Minute, Summary: "List certificates, keys and uses with every place each was seen, what must move first at the top"},
 	{Name: []string{"estate", "conflicts", "list"}, Method: "GET", Path: "/api/v1/estate/conflicts", Query: []string{"limit", "cursor"}, Summary: "List facts on which installations disagree"},
 	{Name: []string{"estate", "conflicts", "decide"}, Method: "POST", Path: "/api/v1/estate/conflicts/decide", Body: bodyFile, Summary: "Decide a disagreement, with a reason"},
 	{Name: []string{"estate", "progress"}, Method: "GET", Path: "/api/v1/estate/progress", Summary: "The counts of the estate over time"},
-	{Name: []string{"estate", "export"}, Method: "GET", Path: "/api/v1/estate/export", Query: []string{"format"}, RequestTimeout: 10 * time.Minute, Summary: "Export the estate as CycloneDX or as a table with its sources"},
+	{Name: []string{"estate", "export"}, Method: "GET", Path: "/api/v1/estate/export", Query: []string{"format"}, RequestTimeout: 10 * time.Minute, MaxResponseBytes: 1 << 30, Summary: "Export the estate as CycloneDX or as a table with its sources"},
 	{Name: []string{"estate", "evidence"}, Method: "GET", Path: "/api/v1/estate/evidence", RawResponse: true, RequestTimeout: 10 * time.Minute, Summary: "Save a signed evidence package that verifies offline"},
 	{Name: []string{"estate", "viewers", "list"}, Method: "GET", Path: "/api/v1/estate/viewers", Summary: "List who may see which business units"},
 	{Name: []string{"estate", "viewers", "set"}, Method: "PUT", Path: "/api/v1/estate/viewers", Body: bodyFile, Summary: "Give a reader business units, or take them all away"},

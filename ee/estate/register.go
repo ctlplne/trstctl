@@ -20,10 +20,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/backup"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -31,8 +35,10 @@ import (
 // The columns that name a person, so that erasing one reaches them: a reader, who
 // decided, and what an inventory says about owners and certificates.
 func init() {
+	// The access keys that a center holds are in no event, so a backup carries them.
+	backup.RegisterStateTables("estate_credentials")
 	store.RegisterPersonColumns(
-		[]string{"estate_decisions.decided_by", "estate_shares.reader", "estate_viewers.subject"},
+		[]string{"estate_decisions.decided_by", "estate_shares.reader", "estate_shares.agreed_by", "estate_fetches.reader", "estate_viewers.subject"},
 		[]string{"estate_decisions.reason", "estate_decisions.value", "estate_facts.name", "estate_facts.owner", "estate_facts.subject"})
 }
 
@@ -143,3 +149,32 @@ func (r Register) Installation(ctx context.Context, tenantID, id string) (Instal
 	}
 	return Installation{}, err
 }
+
+// Fingerprint is a short form of an installation's public signing keys, for two
+// people to compare by phone or another way. It does not depend on how the set
+// is written. It is empty when the set holds no key.
+func Fingerprint(jwks []byte) string {
+	var set struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+			Crv string `json:"crv"`
+			N   string `json:"n"`
+			E   string `json:"e"`
+			X   string `json:"x"`
+			Y   string `json:"y"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(jwks, &set); err != nil || len(set.Keys) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(set.Keys))
+	for _, k := range set.Keys {
+		keys = append(keys, strings.Join([]string{k.Kty, k.Crv, k.N, k.E, k.X, k.Y}, "|"))
+	}
+	sort.Strings(keys)
+	digest := strings.ToUpper(crypto.SHA256Hex([]byte(strings.Join(keys, "\n"))))
+	return digest[:4] + "-" + digest[4:8] + "-" + digest[8:12] + "-" + digest[12:16]
+}
+
+// KeyFingerprint is the fingerprint of the keys registered for the installation.
+func (i Installation) KeyFingerprint() string { return Fingerprint(i.PublicJWKS) }

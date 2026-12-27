@@ -146,6 +146,8 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: misuse.EventIncidentClosed, SchemaVersion: 1},
 		{EventType: estate.EventShareAllowed, SchemaVersion: 1},
 		{EventType: estate.EventShareEnded, SchemaVersion: 1},
+		{EventType: estate.EventShareFetched, SchemaVersion: 1},
+		{EventType: estate.EventShareConfirmed, SchemaVersion: 1},
 		{EventType: estate.EventInstallationRegistered, SchemaVersion: 1},
 		{EventType: estate.EventInstallationRemoved, SchemaVersion: 1},
 		{EventType: estate.EventCollectRequested, SchemaVersion: 1},

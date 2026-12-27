@@ -30,6 +30,22 @@ var stateTablesAddedIn = map[string]int64{
 	"projection_held_erasures": 686,
 }
 
+// extensionStateTables are the state tables that an extension migrates itself.
+var extensionStateTables []string
+
+// RegisterStateTables adds an extension's tables to the independent PostgreSQL
+// state: a set carries them from a database that has them. It is called from an
+// init.
+func RegisterStateTables(tables ...string) {
+	for _, table := range tables {
+		extensionStateTables = append(extensionStateTables, table)
+		stateTablesAddedIn[table] = extensionMigrations
+	}
+}
+
+// extensionMigrations marks a table that no Core schema version brings.
+const extensionMigrations = 1<<63 - 1
+
 // databaseSchemaArtifact is a manifest entry that captures no file. It carries
 // the schema version in a form that every release of the manifest reader
 // accepts, because a new manifest field would make 0.7.5 refuse the whole set.

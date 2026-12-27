@@ -39,9 +39,7 @@ func (s *cbomService) CycloneDXSupplement(ctx context.Context, tenantID string, 
 		out.CutAt["host_keys"] = store.MaxCBOMExportFindingsPerKind
 	}
 	for _, f := range keys {
-		key := exportKeyMaterial(f)
-		key.Facts = findingFacts(f)
-		out.Keys = append(out.Keys, key)
+		out.Keys = append(out.Keys, exportedKey(f))
 	}
 
 	libraries, more, err := s.store.LatestDiscoveryFindingsOfKind(ctx, tenantID, "crypto_library", store.MaxCBOMExportFindingsPerKind)
@@ -52,9 +50,7 @@ func (s *cbomService) CycloneDXSupplement(ctx context.Context, tenantID string, 
 		out.CutAt["libraries"] = store.MaxCBOMExportFindingsPerKind
 	}
 	for _, f := range libraries {
-		meta := findingMetadata(f.Metadata)
-		out.Libraries = append(out.Libraries, cbom.CycloneDXLibrary{ID: f.ID, Name: meta["library"], Version: meta["library_version"],
-			Location: f.Ref, PQHybrid: meta["pq_hybrid_x25519mlkem768"], Facts: findingFacts(f)})
+		out.Libraries = append(out.Libraries, exportedLibrary(f))
 	}
 
 	for _, kind := range []string{"tls_handshake", "ssh_kex", "tls_session"} {
@@ -72,6 +68,57 @@ func (s *cbomService) CycloneDXSupplement(ctx context.Context, tenantID string, 
 		}
 	}
 	return out, nil
+}
+
+// ExportCertificates is the certificate records of one page of the inventory.
+func (s *cbomService) ExportCertificates(ctx context.Context, tenantID string, assets []cbom.CycloneDXAsset) ([]cbom.CycloneDXCertificate, error) {
+	return s.exportCertificates(ctx, tenantID, assets)
+}
+
+// ExportFindingPages passes every key, library and handshake that agents and
+// observers reported to emit, a page at a time and without the export's bound.
+func (s *cbomService) ExportFindingPages(ctx context.Context, tenantID string, size int, emit func(cbom.CycloneDXSupplement) error) error {
+	var page cbom.CycloneDXSupplement
+	held := 0
+	flush := func(always bool) error {
+		if held == 0 || (!always && held < size) {
+			return nil
+		}
+		err := emit(page)
+		page, held = cbom.CycloneDXSupplement{}, 0
+		return err
+	}
+	for _, kind := range []string{"private_key", "crypto_library", "tls_handshake", "ssh_kex", "tls_session"} {
+		if err := s.store.EachLatestDiscoveryFindingOfKind(ctx, tenantID, kind, func(f store.DiscoveryFinding) error {
+			switch kind {
+			case "private_key":
+				page.Keys = append(page.Keys, exportedKey(f))
+			case "crypto_library":
+				page.Libraries = append(page.Libraries, exportedLibrary(f))
+			default:
+				observation := exportObservation(kind, f)
+				observation.Facts = findingFacts(f)
+				page.Observations = append(page.Observations, observation)
+			}
+			held++
+			return flush(false)
+		}); err != nil {
+			return err
+		}
+	}
+	return flush(true)
+}
+
+func exportedKey(f store.DiscoveryFinding) cbom.CycloneDXKeyMaterial {
+	key := exportKeyMaterial(f)
+	key.Facts = findingFacts(f)
+	return key
+}
+
+func exportedLibrary(f store.DiscoveryFinding) cbom.CycloneDXLibrary {
+	meta := findingMetadata(f.Metadata)
+	return cbom.CycloneDXLibrary{ID: f.ID, Name: meta["library"], Version: meta["library_version"],
+		Location: f.Ref, PQHybrid: meta["pq_hybrid_x25519mlkem768"], Facts: findingFacts(f)}
 }
 
 // exportCertificates joins the inventory's certificate keys to the

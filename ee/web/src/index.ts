@@ -25,7 +25,7 @@ export const paidConsole: PaidConsole = {
     {
       space: "platform",
       group: "nav.group.detectRespond",
-      item: { to: "/estate", labelKey: "estateCbom.nav", icon: "graph", mode: "real", featureIds: ["F52"] },
+      item: { to: "/estate", labelKey: "nav.item.estate", icon: "graph", mode: "real", featureIds: ["F52"] },
     },
   ],
   panels: {

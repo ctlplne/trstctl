@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -38,6 +39,8 @@ type member struct {
 	share   Share
 	doc     cbom.CycloneDXBOM
 	id      string
+	// lost is the permission that the person who agreed no longer holds.
+	lost authz.Permission
 }
 
 type world struct {
@@ -46,6 +49,14 @@ type world struct {
 	mode    license.Mode
 	clock   time.Time
 	members map[string]*member
+}
+
+func (w *world) fingerprint(key *jose.SigningKey) string {
+	jwks, err := key.PublicJWKS()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return Fingerprint(jwks)
 }
 
 func newWorld(t *testing.T) *world {
@@ -70,12 +81,12 @@ func (w *world) join(name, unit string, parts []string) *member {
 	}
 	m := &member{tenant: uuid.NewString(), key: key}
 	m.service = &Service{Store: w.center.Store, Log: w.center.Log, Signer: key, Mode: w.center.Mode, Now: w.center.Now}
-	m.share, err = m.service.Allow(ctx, m.tenant, uuid.NewString(), ShareRequest{Center: "hq", Reader: "hq-reader", Data: parts,
+	m.share, err = m.service.Allow(ctx, m.tenant, uuid.NewString(), ShareRequest{Center: "hq", Reader: "hq", Data: parts,
 		ExpiresAt: w.clock.AddDate(1, 0, 0)}, func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
-	registered, err := w.center.Register(ctx, center, uuid.NewString(), RegisterRequest{Name: name, BusinessUnit: unit, Card: *m.share.Card}, false)
+	registered, err := w.center.Register(ctx, center, uuid.NewString(), RegisterRequest{Name: name, BusinessUnit: unit, Card: *m.share.Card, Fingerprint: m.share.Card.Fingerprint}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +95,39 @@ func (w *world) join(name, unit string, parts []string) *member {
 	return m
 }
 
+// rights is what the person who agreed still holds.
+func (m *member) rights(context.Context, string) (func(authz.Permission) bool, error) {
+	return func(p authz.Permission) bool { return p != m.lost }, nil
+}
+
+func (m *member) pages(_ context.Context, _ string, _ api.CBOMContent, emit func([]cbom.CycloneDXAssetJS) error) error {
+	return emit(m.doc.Components)
+}
+
+func (m *member) fetch(ctx context.Context) (Bundle, error) {
+	return m.service.ExportShare(ctx, m.tenant, m.share.ID, Caller{Subject: "hq"}, m.rights, m.pages)
+}
+
 func (w *world) export(m *member) Bundle {
 	t := w.t
 	t.Helper()
 	w.clock = w.clock.Add(time.Minute)
-	b, err := m.service.ExportShare(t.Context(), m.tenant, m.share.ID, func(Share) bool { return true },
-		func(context.Context, string, api.CBOMContent) (cbom.CycloneDXBOM, error) { return m.doc, nil })
+	m.share.Reader = "hq"
+	b, err := m.fetch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// forged is an export signed by key under the given header.
+func forged(t *testing.T, key *jose.SigningKey, header bundleHeader) Bundle {
+	t.Helper()
+	p, err := newPacker(header.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := p.seal(key, header)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,18 +307,12 @@ func TestEstateRefusesWhatItCannotTrust(t *testing.T) {
 	refused(de.id, changed, "changed after it was signed")
 
 	stranger, _ := jose.GenerateRSASigningKey("stranger")
-	forged, err := seal(stranger, bundleHeader{ShareID: de.share.ID, Center: "hq", TakenAt: w.clock}, []byte(`{"bomFormat":"CycloneDX"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	refused(de.id, forged, "does not match the key")
+	refused(de.id, forged(t, stranger, bundleHeader{ShareID: de.share.ID, Center: "hq", TakenAt: w.clock}), "names the signing key "+w.fingerprint(stranger)+", but the key registered for germany is "+de.share.Card.Fingerprint)
 	// A real export of another installation does not fit this registration.
-	refused(de.id, w.export(us), "does not match the key")
+	refused(de.id, w.export(us), "the key registered for germany is")
 	// The same key, another agreement: a compromised installation cannot speak for another one.
-	other, _ := seal(de.key, bundleHeader{ShareID: us.share.ID, Center: "hq", TakenAt: w.clock}, []byte(`{"bomFormat":"CycloneDX"}`))
-	refused(de.id, other, "another agreement")
-	future, _ := seal(de.key, bundleHeader{ShareID: de.share.ID, Center: "hq", TakenAt: w.clock.Add(48 * time.Hour)}, []byte(`{"bomFormat":"CycloneDX"}`))
-	refused(de.id, future, "in the future")
+	refused(de.id, forged(t, de.key, bundleHeader{ShareID: us.share.ID, Center: "hq", TakenAt: w.clock}), "another agreement")
+	refused(de.id, forged(t, de.key, bundleHeader{ShareID: de.share.ID, Center: "hq", TakenAt: w.clock.Add(48 * time.Hour)}), "in the future")
 
 	second := w.deliver(de)
 	if second.Added != 1 {
@@ -299,7 +331,7 @@ func TestEstateRefusesWhatItCannotTrust(t *testing.T) {
 	if _, err := w.center.Remove(ctx, center, de.id); err != nil {
 		t.Fatal(err)
 	}
-	back, err := w.center.Register(ctx, center, uuid.NewString(), RegisterRequest{Name: "germany", BusinessUnit: "emea", Card: *de.share.Card}, false)
+	back, err := w.center.Register(ctx, center, uuid.NewString(), RegisterRequest{Name: "germany", BusinessUnit: "emea", Card: *de.share.Card, Fingerprint: de.share.Card.Fingerprint}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +341,7 @@ func TestEstateRefusesWhatItCannotTrust(t *testing.T) {
 	if _, err := de.service.End(ctx, de.tenant, de.share.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := de.service.ExportShare(ctx, de.tenant, de.share.ID, func(Share) bool { return true }, nil); err == nil || !strings.Contains(err.Error(), "ended") {
+	if _, err := de.fetch(ctx); err == nil || !strings.Contains(err.Error(), "ended") {
 		t.Fatalf("export after the end = %v", err)
 	}
 
@@ -370,8 +402,7 @@ func TestEstateImportStoppedInTheMiddle(t *testing.T) {
 	if after, _ := json.Marshal(w.picture(all, "")); string(after) != string(before) {
 		t.Fatalf("half an import is visible:\n%s\n%s", before, after)
 	}
-	restarted := *w.center
-	w.center = &restarted
+	w.center = &Service{Store: w.center.Store, Log: w.center.Log, Signer: w.center.Signer, Mode: w.center.Mode, Now: w.center.Now}
 	m.doc = inventory("a", "active", cbom.CycloneDXAsset{ID: "new", Kind: "certificate-key", Location: "n", Algorithm: "RSA", KeyBits: 1024,
 		CertificateFingerprint: strings.Repeat("c", 64), Strength: "weak"})
 	if got := w.deliver(m); got.Added != 1 || got.Removed != 0 {

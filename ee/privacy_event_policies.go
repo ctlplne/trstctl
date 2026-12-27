@@ -397,6 +397,11 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/reader", events.PrivacyFieldIdentityExact),
 				licensedPrivacyRule("/center", events.PrivacyFieldSubjectToken),
 			)),
+		entry(estate.EventShareFetched, 1,
+			typedLicensedPrivacyPolicy[estate.ShareFetched](
+				licensedPrivacyRule("/reader", events.PrivacyFieldIdentityExact),
+			)),
+		entry(estate.EventShareConfirmed, 1, rejectingTypedLicensedPrivacyPolicy[estate.ShareConfirmed]()),
 		entry(estate.EventShareEnded, 1, rejectingTypedLicensedPrivacyPolicy[estate.ShareEnded]()),
 		entry(estate.EventInstallationRegistered, 1,
 			typedLicensedPrivacyPolicy[estate.InstallationRegistered](

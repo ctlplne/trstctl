@@ -66,6 +66,17 @@ func (a *API) Permits(r *http.Request, tenantID string, perm authz.Permission) b
 	return err == nil && principal.Can(perm, scope) && a.checkABAC(r.Context(), r, principal, perm, scope) == nil
 }
 
+// SubjectRights answers what a person holds now, whoever is asking: their roles
+// while they are a member, else the scopes of their live access keys. A licensed
+// route uses it to notice that somebody who agreed to something no longer could.
+func (a *API) SubjectRights(ctx context.Context, tenantID, subject string) (func(authz.Permission) bool, error) {
+	found, err := a.secretAccessSubjectOf(ctx, tenantID, subject)
+	if err != nil {
+		return nil, err
+	}
+	return found.can, nil
+}
+
 // MutateWithBodyLimit is Mutate for a licensed route that takes a larger file.
 func (a *API) MutateWithBodyLimit(w http.ResponseWriter, r *http.Request, idempotencyKey string, limit int64, fn func(ctx context.Context, tenantID string) (int, any, error)) {
 	a.mutateWithBodyLimit(w, r, idempotencyKey, limit, fn)

@@ -6388,6 +6388,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/estate/installations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show the key fingerprint of an installation's card, to compare before registering it */
+        post: operations["previewEstateCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/estate/installations/{id}": {
         parameters: {
             query?: never;
@@ -6431,7 +6448,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a carried export of a registered installation */
+        /** Take a carried export of a registered installation and read it in the background */
         post: operations["importEstateBundle"];
         delete?: never;
         options?: never;
@@ -6525,6 +6542,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/estate/shares/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stand behind an agreement whose person can no longer agree to it */
+        post: operations["confirmEstateShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/estate/shares/{id}/export": {
         parameters: {
             query?: never;
@@ -6534,6 +6568,23 @@ export interface paths {
         };
         /** Get the signed export of one agreement, to send to its center or to carry there */
         get: operations["exportEstateShare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/estate/shares/{id}/fetches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what was taken with one agreement: when, by which reader, how much and its digest */
+        get: operations["listEstateShareFetches"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24309,6 +24360,7 @@ export interface components {
         EstateBundle: {
             body: string;
             format: string;
+            key_fingerprint?: string;
             signed: string;
         };
         EstateCard: {
@@ -24316,9 +24368,21 @@ export interface components {
             data: string[];
             /** Format: date-time */
             expires_at: string;
+            fingerprint?: string;
             format: string;
             public_jwks: Record<string, never>;
             share_id: string;
+        };
+        EstateCardPreview: {
+            center: string;
+            data: string[];
+            earlier: components["schemas"]["EstateEarlier"][];
+            /** Format: date-time */
+            expires_at: string;
+            key_fingerprint: string;
+        };
+        EstateCardPreviewRequest: {
+            card: components["schemas"]["EstateCard"];
         };
         EstateConflict: {
             attribute: string;
@@ -24363,6 +24427,11 @@ export interface components {
             reason: string;
             value: string;
         };
+        EstateEarlier: {
+            key_fingerprint: string;
+            name: string;
+            removed: boolean;
+        };
         EstateEvidencePackage: {
             format: string;
             signed: string;
@@ -24373,6 +24442,23 @@ export interface components {
             cyclonedx?: Record<string, never>;
             format: string;
         };
+        EstateFetch: {
+            count: number;
+            digest: string;
+            entries: number;
+            /** Format: date-time */
+            first_at: string;
+            /** Format: date-time */
+            last_at: string;
+            parts: {
+                [key: string]: number;
+            };
+            reader: string;
+        };
+        EstateFetchList: {
+            items: components["schemas"]["EstateFetch"][];
+            next_cursor?: string;
+        };
         EstateGroup: {
             at_risk: number;
             items: number;
@@ -24380,13 +24466,10 @@ export interface components {
             value: string;
         };
         EstateImport: {
-            added: number;
-            changed: number;
             /** Format: date-time */
             data_taken_at: string;
             installation_id: string;
-            removed: number;
-            unchanged: boolean;
+            state: string;
         };
         EstateInstallation: {
             age_seconds?: number;
@@ -24394,7 +24477,9 @@ export interface components {
             /** Format: date-time */
             data_taken_at?: string;
             id: string;
+            import?: components["schemas"]["EstateUpload"];
             items: number;
+            key_fingerprint: string;
             /** Format: date-time */
             last_attempt_at?: string;
             last_error?: string;
@@ -24423,6 +24508,7 @@ export interface components {
             business_unit: string;
             ca_pem?: string;
             card: components["schemas"]["EstateCard"];
+            fingerprint: string;
             interval_minutes?: number;
             name: string;
             private_egress_cidrs?: string[];
@@ -24488,17 +24574,24 @@ export interface components {
         };
         EstateShare: {
             active: boolean;
+            agreed_by?: string;
             card?: components["schemas"]["EstateCard"];
             center: string;
             /** Format: date-time */
             created_at: string;
+            current_key_fingerprint?: string;
             data: string[];
             /** Format: date-time */
             ended_at?: string;
             /** Format: date-time */
             expires_at: string;
+            fetches: number;
             id: string;
+            key_fingerprint?: string;
+            last_fetch?: components["schemas"]["EstateFetch"];
+            needs_confirmation: boolean;
             reader: string;
+            why?: string;
         };
         EstateShareList: {
             items: components["schemas"]["EstateShare"][];
@@ -24510,6 +24603,23 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             reader: string;
+        };
+        EstateUpload: {
+            added: number;
+            changed: number;
+            /** Format: date-time */
+            data_taken_at: string;
+            entries: number;
+            error?: string;
+            /** Format: date-time */
+            received_at: string;
+            recorded: number;
+            removed: number;
+            source: string;
+            /** @enum {string} */
+            state: "queued" | "working" | "done" | "failed";
+            to_record: number;
+            unchanged: boolean;
         };
         EstateViewer: {
             business_units: string[];
@@ -57110,6 +57220,48 @@ export interface operations {
             };
         };
     };
+    previewEstateCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EstateCardPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstateCardPreview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     removeEstateInstallation: {
         parameters: {
             query?: never;
@@ -57215,7 +57367,7 @@ export interface operations {
         };
         responses: {
             /** @description success */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -57499,6 +57651,49 @@ export interface operations {
             };
         };
     };
+    confirmEstateShare: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstateShare"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     exportEstateShare: {
         parameters: {
             query?: never;
@@ -57517,6 +57712,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EstateBundle"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listEstateShareFetches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstateFetchList"];
                 };
             };
             /** @description client error */

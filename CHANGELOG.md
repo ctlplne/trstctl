@@ -39,7 +39,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The report retention (`audit.report_retention`) needs an Enterprise license, like the scheduled reports themselves: without one no report is removed, and the server says so at start. Schedules, saved reports and legal holds stay.
 - **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
   and until when; a center collects over the network or reads carried, signed files, shows doubles
-  and disagreements, and gives a signed evidence package that verifies offline without a license
+  and disagreements, records what was taken from each installation, and gives a signed
+  evidence package that verifies offline without a license
   (see [One CBOM across several installations](docs/features/several-installations.md)). The free
   CycloneDX export now also says when and how each asset was observed, and, for readers of owners,
   who answers for a certificate.
@@ -55,6 +56,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The preview of a one-time secret sync no longer confirms a guess: it compares only what trstctl
   delivered from a secret that you may read. A sync without overwrite stops at any other value.
 - Trying a lifecycle rule on past requests shows names, people and reasons only with `audit:read`.
+- With a license configured, `trstctl token create`, the backup, restore and rebuild commands and
+  local sign-in recovery work again: they now name the installation to the signer that they start,
+  where they stopped with `installation id is required`.
 - A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
   run is no longer `partial` for that site, and the new algorithm and key exchange group show in
   the list of cryptography and on the readiness page.

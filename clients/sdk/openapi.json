@@ -33625,6 +33625,9 @@
           "format": {
             "type": "string"
           },
+          "key_fingerprint": {
+            "type": "string"
+          },
           "signed": {
             "type": "string"
           }
@@ -33651,6 +33654,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "fingerprint": {
+            "type": "string"
+          },
           "format": {
             "type": "string"
           },
@@ -33668,6 +33674,51 @@
           "data",
           "expires_at",
           "public_jwks"
+        ],
+        "type": "object"
+      },
+      "EstateCardPreview": {
+        "properties": {
+          "center": {
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "earlier": {
+            "items": {
+              "$ref": "#/components/schemas/EstateEarlier"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "key_fingerprint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "center",
+          "data",
+          "expires_at",
+          "key_fingerprint",
+          "earlier"
+        ],
+        "type": "object"
+      },
+      "EstateCardPreviewRequest": {
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/EstateCard"
+          }
+        },
+        "required": [
+          "card"
         ],
         "type": "object"
       },
@@ -33829,6 +33880,25 @@
         ],
         "type": "object"
       },
+      "EstateEarlier": {
+        "properties": {
+          "key_fingerprint": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "key_fingerprint",
+          "removed"
+        ],
+        "type": "object"
+      },
       "EstateEvidencePackage": {
         "properties": {
           "format": {
@@ -33865,6 +33935,63 @@
         ],
         "type": "object"
       },
+      "EstateFetch": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "first_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "parts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "reader": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reader",
+          "first_at",
+          "last_at",
+          "count",
+          "entries",
+          "parts",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "EstateFetchList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EstateFetch"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "EstateGroup": {
         "properties": {
           "at_risk": {
@@ -33890,12 +34017,6 @@
       },
       "EstateImport": {
         "properties": {
-          "added": {
-            "type": "integer"
-          },
-          "changed": {
-            "type": "integer"
-          },
           "data_taken_at": {
             "format": "date-time",
             "type": "string"
@@ -33903,20 +34024,14 @@
           "installation_id": {
             "type": "string"
           },
-          "removed": {
-            "type": "integer"
-          },
-          "unchanged": {
-            "type": "boolean"
+          "state": {
+            "type": "string"
           }
         },
         "required": [
           "installation_id",
           "data_taken_at",
-          "added",
-          "changed",
-          "removed",
-          "unchanged"
+          "state"
         ],
         "type": "object"
       },
@@ -33935,8 +34050,14 @@
           "id": {
             "type": "string"
           },
+          "import": {
+            "$ref": "#/components/schemas/EstateUpload"
+          },
           "items": {
             "type": "integer"
+          },
+          "key_fingerprint": {
+            "type": "string"
           },
           "last_attempt_at": {
             "format": "date-time",
@@ -33996,6 +34117,7 @@
           "business_unit",
           "method",
           "share_id",
+          "key_fingerprint",
           "registered_at",
           "stale",
           "items",
@@ -34032,6 +34154,9 @@
           "card": {
             "$ref": "#/components/schemas/EstateCard"
           },
+          "fingerprint": {
+            "type": "string"
+          },
           "interval_minutes": {
             "type": "integer"
           },
@@ -34055,7 +34180,8 @@
         "required": [
           "name",
           "business_unit",
-          "card"
+          "card",
+          "fingerprint"
         ],
         "type": "object"
       },
@@ -34282,6 +34408,9 @@
           "active": {
             "type": "boolean"
           },
+          "agreed_by": {
+            "type": "string"
+          },
           "card": {
             "$ref": "#/components/schemas/EstateCard"
           },
@@ -34290,6 +34419,9 @@
           },
           "created_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "current_key_fingerprint": {
             "type": "string"
           },
           "data": {
@@ -34306,10 +34438,25 @@
             "format": "date-time",
             "type": "string"
           },
+          "fetches": {
+            "type": "integer"
+          },
           "id": {
             "type": "string"
           },
+          "key_fingerprint": {
+            "type": "string"
+          },
+          "last_fetch": {
+            "$ref": "#/components/schemas/EstateFetch"
+          },
+          "needs_confirmation": {
+            "type": "boolean"
+          },
           "reader": {
+            "type": "string"
+          },
+          "why": {
             "type": "string"
           }
         },
@@ -34320,7 +34467,9 @@
           "data",
           "expires_at",
           "created_at",
-          "active"
+          "active",
+          "fetches",
+          "needs_confirmation"
         ],
         "type": "object"
       },
@@ -34365,6 +34514,68 @@
           "reader",
           "data",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "EstateUpload": {
+        "properties": {
+          "added": {
+            "type": "integer"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "data_taken_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "working",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "to_record": {
+            "type": "integer"
+          },
+          "unchanged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "source",
+          "received_at",
+          "data_taken_at",
+          "entries",
+          "to_record",
+          "recorded",
+          "added",
+          "changed",
+          "removed",
+          "unchanged"
         ],
         "type": "object"
       },
@@ -111050,6 +111261,64 @@
         "x-trstctl-permission": "estate:manage"
       }
     },
+    "/api/v1/estate/installations/preview": {
+      "post": {
+        "operationId": "previewEstateCard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstateCardPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateCardPreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Show the key fingerprint of an installation's card, to compare before registering it",
+        "x-trstctl-permission": "estate:manage",
+        "x-trstctl-read-only": true
+      }
+    },
     "/api/v1/estate/installations/{id}": {
       "delete": {
         "operationId": "removeEstateInstallation",
@@ -111218,7 +111487,7 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -111257,7 +111526,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Read a carried export of a registered installation",
+        "summary": "Take a carried export of a registered installation and read it in the background",
         "x-trstctl-permission": "estate:manage"
       }
     },
@@ -111642,6 +111911,73 @@
         "x-trstctl-permission": "estate:manage"
       }
     },
+    "/api/v1/estate/shares/{id}/confirm": {
+      "post": {
+        "operationId": "confirmEstateShare",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateShare"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Stand behind an agreement whose person can no longer agree to it",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
     "/api/v1/estate/shares/{id}/export": {
       "get": {
         "operationId": "exportEstateShare",
@@ -111699,6 +112035,64 @@
         "summary": "Get the signed export of one agreement, to send to its center or to carry there",
         "x-trstctl-permission": "estate:export",
         "x-trstctl-sensitive-response": true
+      }
+    },
+    "/api/v1/estate/shares/{id}/fetches": {
+      "get": {
+        "operationId": "listEstateShareFetches",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateFetchList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List what was taken with one agreement: when, by which reader, how much and its digest",
+        "x-trstctl-permission": "estate:manage"
       }
     },
     "/api/v1/estate/viewers": {

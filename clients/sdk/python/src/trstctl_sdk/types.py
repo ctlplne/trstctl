@@ -8763,6 +8763,7 @@ EstateBundle = TypedDict(
     {
         'body': str,
         'format': str,
+        'key_fingerprint': str,
         'signed': str,
     },
     total=False,
@@ -8774,9 +8775,30 @@ EstateCard = TypedDict(
         'center': str,
         'data': list[str],
         'expires_at': str,
+        'fingerprint': str,
         'format': str,
         'public_jwks': dict[str, Any],
         'share_id': str,
+    },
+    total=False,
+)
+
+EstateCardPreview = TypedDict(
+    'EstateCardPreview',
+    {
+        'center': str,
+        'data': list[str],
+        'earlier': list[dict[str, Any]],
+        'expires_at': str,
+        'key_fingerprint': str,
+    },
+    total=False,
+)
+
+EstateCardPreviewRequest = TypedDict(
+    'EstateCardPreviewRequest',
+    {
+        'card': dict[str, Any],
     },
     total=False,
 )
@@ -8851,6 +8873,16 @@ EstateDecisionRequest = TypedDict(
     total=False,
 )
 
+EstateEarlier = TypedDict(
+    'EstateEarlier',
+    {
+        'key_fingerprint': str,
+        'name': str,
+        'removed': bool,
+    },
+    total=False,
+)
+
 EstateEvidencePackage = TypedDict(
     'EstateEvidencePackage',
     {
@@ -8871,6 +8903,29 @@ EstateExport = TypedDict(
     total=False,
 )
 
+EstateFetch = TypedDict(
+    'EstateFetch',
+    {
+        'count': int,
+        'digest': str,
+        'entries': int,
+        'first_at': str,
+        'last_at': str,
+        'parts': dict[str, Any],
+        'reader': str,
+    },
+    total=False,
+)
+
+EstateFetchList = TypedDict(
+    'EstateFetchList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
 EstateGroup = TypedDict(
     'EstateGroup',
     {
@@ -8885,12 +8940,9 @@ EstateGroup = TypedDict(
 EstateImport = TypedDict(
     'EstateImport',
     {
-        'added': int,
-        'changed': int,
         'data_taken_at': str,
         'installation_id': str,
-        'removed': int,
-        'unchanged': bool,
+        'state': str,
     },
     total=False,
 )
@@ -8902,7 +8954,9 @@ EstateInstallation = TypedDict(
         'business_unit': str,
         'data_taken_at': str,
         'id': str,
+        'import': dict[str, Any],
         'items': int,
+        'key_fingerprint': str,
         'last_attempt_at': str,
         'last_error': str,
         'method': str,
@@ -8935,6 +8989,7 @@ EstateInstallationRequest = TypedDict(
         'business_unit': str,
         'ca_pem': str,
         'card': dict[str, Any],
+        'fingerprint': str,
         'interval_minutes': int,
         'name': str,
         'private_egress_cidrs': list[str],
@@ -9030,14 +9085,21 @@ EstateShare = TypedDict(
     'EstateShare',
     {
         'active': bool,
+        'agreed_by': str,
         'card': dict[str, Any],
         'center': str,
         'created_at': str,
+        'current_key_fingerprint': str,
         'data': list[str],
         'ended_at': str,
         'expires_at': str,
+        'fetches': int,
         'id': str,
+        'key_fingerprint': str,
+        'last_fetch': dict[str, Any],
+        'needs_confirmation': bool,
         'reader': str,
+        'why': str,
     },
     total=False,
 )
@@ -9058,6 +9120,25 @@ EstateShareRequest = TypedDict(
         'data': list[str],
         'expires_at': str,
         'reader': str,
+    },
+    total=False,
+)
+
+EstateUpload = TypedDict(
+    'EstateUpload',
+    {
+        'added': int,
+        'changed': int,
+        'data_taken_at': str,
+        'entries': int,
+        'error': str,
+        'received_at': str,
+        'recorded': int,
+        'removed': int,
+        'source': str,
+        'state': str,
+        'to_record': int,
+        'unchanged': bool,
     },
     total=False,
 )

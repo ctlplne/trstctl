@@ -489,15 +489,30 @@ func CryptoKeyAlgorithmUnknown(kind, algorithm string) bool {
 	return kind == "certificate-key" || kind == "key-file" || kind == "keystore-key"
 }
 
+const cryptoAssetColumns = `id::text, tenant_id::text, kind, location, algorithm, key_bits, protocol, cipher,
+	library, strength, quantum_vulnerable, out_of_policy, reasons, created_at, certificate_fingerprint,
+	config_source, product_version, supplier_observation, observed_by, last_observed_at`
+
 // ListCryptoAssets returns every crypto asset for the tenant, ordered.
 func (s *Store) ListCryptoAssets(ctx context.Context, tenantID string) ([]CryptoAsset, error) {
+	return s.queryCryptoAssets(ctx, tenantID, `SELECT `+cryptoAssetColumns+`
+		FROM crypto_assets WHERE tenant_id = $1 AND `+listedCryptoAssetSQL+` ORDER BY location, algorithm, protocol, cipher`, tenantID)
+}
+
+// CryptoAssetsPage returns at most limit of the listed assets after afterID, in
+// ID order, so that a whole inventory is read without holding it.
+func (s *Store) CryptoAssetsPage(ctx context.Context, tenantID, afterID string, limit int) ([]CryptoAsset, error) {
+	if afterID == "" {
+		afterID = ZeroUUID
+	}
+	return s.queryCryptoAssets(ctx, tenantID, `SELECT `+cryptoAssetColumns+`
+		FROM crypto_assets WHERE tenant_id = $1 AND id > $2::uuid AND `+listedCryptoAssetSQL+` ORDER BY id LIMIT $3`, tenantID, afterID, limit)
+}
+
+func (s *Store) queryCryptoAssets(ctx context.Context, tenantID, query string, args ...any) ([]CryptoAsset, error) {
 	var out []CryptoAsset
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT id::text, tenant_id::text, kind, location, algorithm, key_bits, protocol, cipher,
-			        library, strength, quantum_vulnerable, out_of_policy, reasons, created_at, certificate_fingerprint,
-			        config_source, product_version, supplier_observation, observed_by, last_observed_at
-			   FROM crypto_assets WHERE tenant_id = $1 AND `+listedCryptoAssetSQL+` ORDER BY location, algorithm, protocol, cipher`, tenantID)
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return err
 		}

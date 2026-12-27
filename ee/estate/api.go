@@ -97,40 +97,52 @@ func (s *Service) ServeEstate(a *api.API, op string, w http.ResponseWriter, r *h
 		if err != nil {
 			return nil, err
 		}
-		return s.view(i), nil
+		out := s.view(i)
+		uploads, err := s.Uploads(ctx, tenantID)
+		if u, ok := uploads[i.ID]; ok {
+			out.Import = &u
+		}
+		return out, err
+	}
+	rights := func(ctx context.Context, subject string) (func(authz.Permission) bool, error) {
+		return a.SubjectRights(ctx, tenantID, subject)
+	}
+	holds := func(part string) bool {
+		for _, perm := range partRights(part) {
+			if !a.Permits(r, tenantID, perm) {
+				return false
+			}
+		}
+		return true
 	}
 	query := r.URL.Query()
 	switch op {
 	case "listEstateShares":
 		out, err := s.Shares(ctx, tenantID)
+		for i := range out {
+			if err == nil {
+				err = s.Standing(ctx, &out[i], rights)
+			}
+		}
 		read(Page[Share]{Items: out}, err)
+	case "listEstateShareFetches":
+		out, err := s.Fetches(ctx, tenantID, id, 200)
+		read(Page[Fetch]{Items: out}, err)
 	case "createEstateShare":
 		var req ShareRequest
 		if err := api.DecodeJSONStrict(r, &req); err != nil {
 			a.WriteError(w, err)
 			return
 		}
-		holds := func(part string) bool {
-			needed := map[string][]authz.Permission{
-				DataInventory: {authz.RiskRead, authz.DiscoveryRead}, DataCertificates: {authz.CertsRead},
-				DataHostKeys: {authz.DiscoveryRead}, DataSoftware: {authz.DiscoveryRead}, DataOwners: {authz.OwnersRead},
-				DataLocations: {authz.DiscoveryRead},
-			}
-			for _, perm := range needed[part] {
-				if !a.Permits(r, tenantID, perm) {
-					return false
-				}
-			}
-			return true
-		}
 		change(http.StatusCreated, func(ctx context.Context, tenantID string) (any, error) {
 			return s.Allow(ctx, tenantID, commandID(tenantID, r), req, holds)
 		})
+	case "confirmEstateShare":
+		change(http.StatusOK, func(ctx context.Context, tenantID string) (any, error) { return s.Confirm(ctx, tenantID, id, holds) })
 	case "endEstateShare":
 		change(http.StatusOK, func(ctx context.Context, tenantID string) (any, error) { return s.End(ctx, tenantID, id) })
 	case "exportEstateShare":
-		manages := a.Permits(r, tenantID, authz.EstateManage)
-		out, err := s.ExportShare(ctx, tenantID, id, func(sh Share) bool { return manages || sh.Reader == subject }, a.CBOMDocument)
+		out, err := s.ExportShare(ctx, tenantID, id, Caller{Subject: subject, Manages: a.Permits(r, tenantID, authz.EstateManage)}, rights, a.CBOMPages)
 		read(out, err)
 	case "listEstateInstallations":
 		v, err := viewer()
@@ -139,15 +151,31 @@ func (s *Service) ServeEstate(a *api.API, op string, w http.ResponseWriter, r *h
 			return
 		}
 		seen, err := s.Seen(ctx, tenantID, v)
+		var uploads map[string]Upload
+		if err == nil {
+			uploads, err = s.Uploads(ctx, tenantID)
+		}
 		out := []InstallationView{}
 		for _, i := range seen {
 			one := s.view(i)
+			if u, ok := uploads[i.ID]; ok {
+				one.Import = &u
+			}
 			if !v.All {
 				one.URL = ""
 			}
 			out = append(out, one)
 		}
 		read(Page[InstallationView]{Items: out}, err)
+	case "previewEstateCard":
+		var req struct {
+			Card Card `json:"card"`
+		}
+		if err := api.DecodeJSONStrict(r, &req); err != nil {
+			a.WriteError(w, err)
+			return
+		}
+		read(s.Preview(ctx, tenantID, req.Card))
 	case "registerEstateInstallation":
 		var req RegisterRequest
 		if err := api.DecodeJSONStrict(r, &req); err != nil {
@@ -169,8 +197,8 @@ func (s *Service) ServeEstate(a *api.API, op string, w http.ResponseWriter, r *h
 			if err := decoder.Decode(&bundle); err != nil {
 				return 0, nil, api.ErrStatus(http.StatusBadRequest, "This is not an estate export. Choose the file that the installation saved, at most 64 MiB.")
 			}
-			out, err := s.Import(ctx, tenantID, id, bundle)
-			return http.StatusOK, out, apiError(err)
+			out, err := s.Receive(ctx, tenantID, id, bundle, MethodFile)
+			return http.StatusAccepted, out, apiError(err)
 		})
 	case "collectEstateInstallation":
 		change(http.StatusAccepted, func(ctx context.Context, tenantID string) (any, error) {

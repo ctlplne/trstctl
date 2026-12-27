@@ -12,12 +12,14 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -41,6 +43,8 @@ type Service struct {
 	Mode   func() license.Mode
 	Logger *slog.Logger
 	Now    func() time.Time
+	// reading lets one export be read at a time.
+	reading sync.Mutex
 }
 
 func (s *Service) now() time.Time {
@@ -73,6 +77,17 @@ type Share struct {
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	Active    bool       `json:"active"`
 	Card      *Card      `json:"card,omitempty"`
+	// KeyFingerprint is what the card of this agreement carried, and
+	// CurrentKeyFingerprint the signing key now, when it differs.
+	KeyFingerprint        string `json:"key_fingerprint,omitempty"`
+	CurrentKeyFingerprint string `json:"current_key_fingerprint,omitempty"`
+	AgreedBy              string `json:"agreed_by,omitempty"`
+	Fetches               int    `json:"fetches"`
+	LastFetch             *Fetch `json:"last_fetch,omitempty"`
+	// NeedsConfirmation says that the person who agreed could not agree today.
+	// Nothing goes out until somebody who can confirms the agreement or ends it.
+	NeedsConfirmation bool   `json:"needs_confirmation"`
+	Why               string `json:"why,omitempty"`
 }
 
 // Shares lists this installation's agreements, newest first.
@@ -86,26 +101,139 @@ func (s *Service) Shares(ctx context.Context, tenantID string) ([]Share, error) 
 		}
 	}
 	err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT share_id, center, reader, data, expires_at, created_at, ended_at FROM estate_shares
-			WHERE tenant_id = $1 ORDER BY created_at DESC, share_id LIMIT 200`, tenantID)
+		rows, err := tx.Query(ctx, `SELECT s.share_id, s.center, s.reader, s.data, s.expires_at, s.created_at, s.ended_at, s.agreed_by,
+				s.key_fingerprint, coalesce((SELECT sum(f.fetches) FROM estate_fetches f WHERE f.tenant_id = $1 AND f.share_id = s.share_id), 0)
+			FROM estate_shares s WHERE s.tenant_id = $1 ORDER BY s.created_at DESC, s.share_id LIMIT 200`, tenantID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var sh Share
-			if err := rows.Scan(&sh.ID, &sh.Center, &sh.Reader, &sh.Data, &sh.ExpiresAt, &sh.CreatedAt, &sh.EndedAt); err != nil {
+			if err := rows.Scan(&sh.ID, &sh.Center, &sh.Reader, &sh.Data, &sh.ExpiresAt, &sh.CreatedAt, &sh.EndedAt, &sh.AgreedBy,
+				&sh.KeyFingerprint, &sh.Fetches); err != nil {
 				return err
 			}
 			sh.Active = sh.EndedAt == nil && sh.ExpiresAt.After(s.now())
 			if sh.Active && jwks != nil {
-				sh.Card = &Card{Format: cardFormat, ShareID: sh.ID, Center: sh.Center, Data: sh.Data, ExpiresAt: sh.ExpiresAt, PublicJWKS: jwks}
+				sh.Card = &Card{Format: cardFormat, ShareID: sh.ID, Center: sh.Center, Data: sh.Data, ExpiresAt: sh.ExpiresAt,
+					Fingerprint: Fingerprint(jwks), PublicJWKS: jwks}
+				if current := Fingerprint(jwks); current != sh.KeyFingerprint {
+					sh.CurrentKeyFingerprint = current
+				}
 			}
 			out = append(out, sh)
 		}
 		return rows.Err()
 	})
+	if err != nil {
+		return out, err
+	}
+	for i := range out {
+		last, err := s.Fetches(ctx, tenantID, out[i].ID, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(last) > 0 {
+			out[i].LastFetch = &last[0]
+		}
+	}
+	return out, nil
+}
+
+// Fetch is one record of what left with an agreement's export: the same data
+// taken again by the same reader on one day is counted in it.
+type Fetch struct {
+	Reader  string         `json:"reader"`
+	FirstAt time.Time      `json:"first_at"`
+	LastAt  time.Time      `json:"last_at"`
+	Count   int            `json:"count"`
+	Entries int            `json:"entries"`
+	Parts   map[string]int `json:"parts"`
+	Digest  string         `json:"digest"`
+}
+
+// Fetches lists what was taken with an agreement, newest first.
+func (s *Service) Fetches(ctx context.Context, tenantID, shareID string, limit int) ([]Fetch, error) {
+	out := []Fetch{}
+	err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT reader, first_at, last_at, fetches, entries, parts, digest FROM estate_fetches
+			WHERE tenant_id = $1 AND share_id = $2 ORDER BY last_at DESC, digest LIMIT $3`, tenantID, shareID, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var f Fetch
+			if err := rows.Scan(&f.Reader, &f.FirstAt, &f.LastAt, &f.Count, &f.Entries, &f.Parts, &f.Digest); err != nil {
+				return err
+			}
+			out = append(out, f)
+		}
+		return rows.Err()
+	})
 	return out, err
+}
+
+// Rights answers what a person holds now.
+type Rights func(ctx context.Context, subject string) (func(authz.Permission) bool, error)
+
+// partRights is what a person must hold to agree to send a part.
+func partRights(part string) []authz.Permission {
+	switch part {
+	case DataInventory:
+		return []authz.Permission{authz.EstateManage, authz.RiskRead, authz.DiscoveryRead}
+	case DataCertificates:
+		return []authz.Permission{authz.CertsRead}
+	case DataOwners:
+		return []authz.Permission{authz.OwnersRead}
+	}
+	return []authz.Permission{authz.DiscoveryRead}
+}
+
+// Standing marks an agreement whose person no longer holds what it needs.
+func (s *Service) Standing(ctx context.Context, sh *Share, rights Rights) error {
+	if !sh.Active {
+		return nil
+	}
+	can, err := rights(ctx, sh.AgreedBy)
+	if err != nil {
+		return err
+	}
+	for _, part := range sh.Data {
+		for _, perm := range partRights(part) {
+			if !can(perm) {
+				sh.NeedsConfirmation = true
+				sh.Why = sh.AgreedBy + " agreed to this and can no longer do so. Nothing goes out until an administrator confirms the agreement or ends it."
+				return nil
+			}
+		}
+	}
+	return nil
+}
+
+// Confirm puts an agreement on the person who confirms it, who must hold what it
+// needs.
+func (s *Service) Confirm(ctx context.Context, tenantID, id string, holds func(part string) bool) (Share, error) {
+	if err := s.writable(); err != nil {
+		return Share{}, err
+	}
+	sh, err := s.share(ctx, tenantID, id)
+	if err != nil {
+		return sh, err
+	}
+	if !sh.Active {
+		return sh, refuse("This agreement has ended. Make a new one.")
+	}
+	for _, part := range sh.Data {
+		if !holds(part) {
+			return sh, refuseAs(http.StatusForbidden, "Your own role does not let you read %s, so you cannot confirm sharing it. End the agreement, or ask somebody who can.", part)
+		}
+	}
+	if err := s.record(ctx, tenantID, EventShareConfirmed, ShareConfirmed{ShareID: id}); err != nil {
+		return sh, err
+	}
+	return s.share(ctx, tenantID, id)
 }
 
 func (s *Service) share(ctx context.Context, tenantID, id string) (Share, error) {
@@ -162,8 +290,12 @@ func (s *Service) Allow(ctx context.Context, tenantID, id string, req ShareReque
 	if !req.ExpiresAt.After(s.now()) || req.ExpiresAt.After(s.now().AddDate(5, 0, 0)) {
 		return Share{}, refuse("Set the end of the agreement in the future, at most five years ahead.")
 	}
+	jwks, err := s.Signer.PublicJWKS()
+	if err != nil {
+		return Share{}, err
+	}
 	if err := s.record(ctx, tenantID, EventShareAllowed, ShareAllowed{ShareID: id, Center: req.Center, Reader: req.Reader,
-		Data: data, ExpiresAt: req.ExpiresAt.UTC()}); err != nil {
+		Data: data, ExpiresAt: req.ExpiresAt.UTC(), KeyFingerprint: Fingerprint(jwks)}); err != nil {
 		return Share{}, err
 	}
 	return s.share(ctx, tenantID, id)
@@ -181,44 +313,71 @@ func (s *Service) End(ctx context.Context, tenantID, id string) (Share, error) {
 	return s.share(ctx, tenantID, id)
 }
 
-// ExportShare makes the signed export of an agreement. document builds the free CBOM.
-func (s *Service) ExportShare(ctx context.Context, tenantID, id string, mayFetch func(Share) bool,
-	document func(context.Context, string, api.CBOMContent) (cbom.CycloneDXBOM, error)) (Bundle, error) {
+// Pages passes the free CBOM of an installation to emit, a page at a time.
+type Pages func(ctx context.Context, tenantID string, content api.CBOMContent, emit func([]cbom.CycloneDXAssetJS) error) error
+
+// Caller is who asks for an export.
+type Caller struct {
+	Subject string
+	// Manages says that the caller administers the estate here, and so may save
+	// the file to carry it.
+	Manages bool
+}
+
+// ExportShare makes the signed export of an agreement and records what it takes
+// before it is handed over.
+func (s *Service) ExportShare(ctx context.Context, tenantID, id string, caller Caller, rights Rights, pages Pages) (Bundle, error) {
+	var none Bundle
 	sh, err := s.share(ctx, tenantID, id)
 	if err != nil {
-		return Bundle{}, err
+		return none, err
 	}
-	if !mayFetch(sh) {
-		return Bundle{}, refuseAs(http.StatusForbidden, "This agreement is for another reader. Fetch it with the access key of %s, or as an administrator of the estate.", sh.Reader)
+	if !caller.Manages && sh.Reader != caller.Subject {
+		return none, refuseAs(http.StatusForbidden, "This agreement is for another reader. Fetch it with the access key of %s, or as an administrator of the estate.", sh.Reader)
 	}
 	if !sh.Active {
-		return Bundle{}, refuseAs(http.StatusForbidden, "This agreement has ended. Nothing more goes out.")
+		return none, refuseAs(http.StatusForbidden, "This agreement has ended. Nothing more goes out.")
+	}
+	if err := s.Standing(ctx, &sh, rights); err != nil {
+		return none, err
+	}
+	if sh.NeedsConfirmation {
+		return none, refuseAs(http.StatusForbidden, "%s", sh.Why)
 	}
 	if s.Signer == nil {
-		return Bundle{}, refuse("This installation has no signing key for exports. Start it with its signer and try again.")
+		return none, refuse("This installation has no signing key for exports. Start it with its signer and try again.")
 	}
-	doc, err := document(ctx, tenantID, api.CBOMContent{Certificates: slices.Contains(sh.Data, DataCertificates),
-		Owners: slices.Contains(sh.Data, DataOwners)})
+	packed, err := newPacker(sh.Data)
 	if err != nil {
-		return Bundle{}, err
+		return none, err
 	}
-	body, err := json.Marshal(share(doc, sh.Data))
+	content := api.CBOMContent{Certificates: slices.Contains(sh.Data, DataCertificates), Owners: slices.Contains(sh.Data, DataOwners)}
+	if err := pages(ctx, tenantID, content, packed.add); err != nil {
+		return none, err
+	}
+	bundle, digest, err := packed.seal(s.Signer, bundleHeader{ShareID: sh.ID, Center: sh.Center, Data: sh.Data, TakenAt: s.now()})
 	if err != nil {
-		return Bundle{}, err
+		return none, err
 	}
-	return seal(s.Signer, bundleHeader{ShareID: sh.ID, Center: sh.Center, Data: sh.Data, TakenAt: s.now()}, body)
+	if err := s.record(ctx, tenantID, EventShareFetched, ShareFetched{ShareID: sh.ID, Reader: caller.Subject, Digest: digest,
+		Entries: packed.entries, Parts: packed.parts}); err != nil {
+		return none, err
+	}
+	return bundle, nil
 }
 
 // RegisterRequest registers an installation from its card.
 type RegisterRequest struct {
-	Name            string   `json:"name"`
-	BusinessUnit    string   `json:"business_unit"`
-	Card            Card     `json:"card"`
-	URL             string   `json:"url,omitempty"`
-	Token           bearer   `json:"token,omitempty"`
-	IntervalMinutes int      `json:"interval_minutes,omitempty"`
-	CAPEM           string   `json:"ca_pem,omitempty"`
-	Egress          []string `json:"private_egress_cidrs,omitempty"`
+	Name            string `json:"name"`
+	BusinessUnit    string `json:"business_unit"`
+	Card            Card   `json:"card"`
+	URL             string `json:"url,omitempty"`
+	Token           bearer `json:"token,omitempty"`
+	IntervalMinutes int    `json:"interval_minutes,omitempty"`
+	CAPEM           string `json:"ca_pem,omitempty"`
+	// Fingerprint is the one that the person compared with the installation.
+	Fingerprint string   `json:"fingerprint"`
+	Egress      []string `json:"private_egress_cidrs,omitempty"`
 }
 
 func credentialAAD(tenantID, installationID string) []byte {
@@ -242,6 +401,9 @@ func (s *Service) Register(ctx context.Context, tenantID, id string, req Registe
 	}
 	if _, err := jose.ParseJWKSet(card.PublicJWKS); err != nil {
 		return none, refuse("The card carries no usable public key. Copy the whole card again.")
+	}
+	if fingerprint := Fingerprint(card.PublicJWKS); !strings.EqualFold(strings.TrimSpace(req.Fingerprint), fingerprint) {
+		return none, refuse("The card's key fingerprint is %s. Ask the administrator of that installation to read theirs to you, by phone or another way, and give that fingerprint when you register.", fingerprint)
 	}
 	event := InstallationRegistered{InstallationID: id, Name: req.Name, BusinessUnit: req.BusinessUnit, Method: MethodFile,
 		ShareID: card.ShareID, Center: card.Center, PublicJWKS: string(card.PublicJWKS), Data: card.Data}
@@ -340,6 +502,12 @@ type Imported struct {
 // what the center holds is recorded. An import that stops halfway changes
 // nothing that anybody reads, and reading the same export again completes it.
 func (s *Service) Import(ctx context.Context, tenantID, installationID string, bundle Bundle) (Imported, error) {
+	return s.read(ctx, tenantID, installationID, bundle, nil)
+}
+
+// read is Import that says how far it is. One export is read at a time, so that
+// the memory it takes is bounded.
+func (s *Service) read(ctx context.Context, tenantID, installationID string, bundle Bundle, progress func(entries, toRecord, recorded int)) (Imported, error) {
 	out := Imported{InstallationID: installationID}
 	if err := s.writable(); err != nil {
 		return out, err
@@ -348,21 +516,21 @@ func (s *Service) Import(ctx context.Context, tenantID, installationID string, b
 	if err != nil {
 		return out, err
 	}
-	header, body, err := open(i, bundle, s.now())
+	if progress == nil {
+		progress = func(int, int, int) {}
+	}
+	header, packed, err := verify(i, bundle, s.now())
 	if err != nil {
 		return out, err
 	}
 	out.DataTakenAt = header.TakenAt.UTC().Truncate(time.Microsecond)
-	// The newest data this agreement ever delivered, also before a removal and a
-	// new registration, so that an old file cannot bring back an old picture.
-	var newest *time.Time
-	if err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT max(taken_at) FROM estate_installations WHERE tenant_id = $1 AND share_id = $2`,
-			tenantID, i.ShareID).Scan(&newest)
-	}); err != nil {
+	newest, err := s.newest(ctx, tenantID, i.ShareID)
+	if err != nil {
 		return out, err
 	}
-	incoming, gaps, err := facts(installationID, header, body)
+	s.reading.Lock()
+	defer s.reading.Unlock()
+	incoming, gaps, err := facts(installationID, header, packed, func(entries int) { progress(entries, 0, 0) })
 	if err != nil {
 		return out, err
 	}
@@ -377,8 +545,7 @@ func (s *Service) Import(ctx context.Context, tenantID, installationID string, b
 			out.Unchanged = true
 			return out, nil
 		}
-		return out, refuseAs(http.StatusConflict, "This export is from %s, which is not newer than the data already received (%s). Make a new export.",
-			out.DataTakenAt.Format(time.RFC3339), newest.UTC().Format(time.RFC3339))
+		return out, older(out.DataTakenAt, *newest)
 	}
 	held := map[string]string{}
 	if err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -398,16 +565,16 @@ func (s *Service) Import(ctx context.Context, tenantID, installationID string, b
 	}); err != nil {
 		return out, err
 	}
-	var changed []Fact
-	var removed []string
+	// Keys, not copies of the facts: the facts are held once.
+	var changed, removed []string
 	for key, f := range incoming {
 		switch d, ok := held[key]; {
 		case !ok:
 			out.Added++
-			changed = append(changed, f)
+			changed = append(changed, key)
 		case d != f.Digest:
 			out.Changed++
-			changed = append(changed, f)
+			changed = append(changed, key)
 		}
 	}
 	for key := range held {
@@ -415,7 +582,7 @@ func (s *Service) Import(ctx context.Context, tenantID, installationID string, b
 			removed = append(removed, key)
 		}
 	}
-	sort.Slice(changed, func(a, b int) bool { return changed[a].Key < changed[b].Key })
+	sort.Strings(changed)
 	sort.Strings(removed)
 	out.Removed = len(removed)
 	out.Unchanged = len(changed) == 0 && len(removed) == 0
@@ -423,13 +590,19 @@ func (s *Service) Import(ctx context.Context, tenantID, installationID string, b
 	if err := s.record(ctx, tenantID, EventImportStarted, ref); err != nil {
 		return out, err
 	}
+	total, recorded := len(changed)+len(removed), 0
+	progress(len(incoming), total, 0)
 	for len(changed) > 0 || len(removed) > 0 {
 		chunk := ImportChunk{InstallationID: installationID, ImportID: ref.ImportID, Facts: []Fact{}, Removed: []string{}}
 		// A chunk stays well under what one event may weigh.
 		for size := 0; len(changed) > 0 && len(chunk.Facts) < chunkFacts && size < 192<<10; changed = changed[1:] {
-			raw, _ := json.Marshal(changed[0])
+			f := incoming[changed[0]]
+			raw, err := json.Marshal(f)
+			if err != nil {
+				return out, err
+			}
 			size += len(raw)
-			chunk.Facts = append(chunk.Facts, changed[0])
+			chunk.Facts = append(chunk.Facts, f)
 		}
 		if n := min(len(removed), chunkFacts); len(chunk.Facts) == 0 && n > 0 {
 			chunk.Removed, removed = removed[:n], removed[n:]
@@ -437,6 +610,8 @@ func (s *Service) Import(ctx context.Context, tenantID, installationID string, b
 		if err := s.record(ctx, tenantID, EventImportChunk, chunk); err != nil {
 			return out, err
 		}
+		recorded += len(chunk.Facts) + len(chunk.Removed)
+		progress(len(incoming), total, recorded)
 	}
 	if err := s.record(ctx, tenantID, EventImportCompleted, ImportCompleted{InstallationID: installationID, ImportID: ref.ImportID,
 		TakenAt: out.DataTakenAt, Digest: digest, Missing: gaps}); err != nil {
@@ -467,4 +642,67 @@ func (b *bearer) UnmarshalJSON(raw []byte) error {
 	}
 	*b = append(bearer(nil), raw[1:len(raw)-1]...)
 	return nil
+}
+
+// newest is the date of the newest data that an agreement ever delivered, also
+// before a removal and a new registration, so that an old file cannot bring back
+// an old picture.
+func (s *Service) newest(ctx context.Context, tenantID, shareID string) (*time.Time, error) {
+	var newest *time.Time
+	err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT max(taken_at) FROM estate_installations WHERE tenant_id = $1 AND share_id = $2`,
+			tenantID, shareID).Scan(&newest)
+	})
+	return newest, err
+}
+
+func older(incoming, held time.Time) error {
+	return refuseAs(http.StatusConflict, "This export is from %s, which is not newer than the data already received (%s). Make a new export.",
+		incoming.Format(time.RFC3339), held.UTC().Format(time.RFC3339))
+}
+
+// Earlier is a registration that a card would follow.
+type Earlier struct {
+	Name        string `json:"name"`
+	Fingerprint string `json:"key_fingerprint"`
+	Removed     bool   `json:"removed"`
+}
+
+// CardPreview is what a person checks before they register a card.
+type CardPreview struct {
+	Center      string    `json:"center"`
+	Data        []string  `json:"data"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	Fingerprint string    `json:"key_fingerprint"`
+	// Earlier lists registrations of the same agreement, with their keys.
+	Earlier []Earlier `json:"earlier"`
+}
+
+// Preview computes the fingerprint of a card's keys and changes nothing.
+func (s *Service) Preview(ctx context.Context, tenantID string, card Card) (CardPreview, error) {
+	out := CardPreview{Center: card.Center, Data: nonNil(card.Data), ExpiresAt: card.ExpiresAt,
+		Fingerprint: Fingerprint(card.PublicJWKS), Earlier: []Earlier{}}
+	if _, err := uuid.Parse(card.ShareID); card.Format != cardFormat || err != nil || out.Fingerprint == "" {
+		return out, refuse("This is not an installation card. Copy the whole card that the installation showed when it agreed to share.")
+	}
+	err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT name, public_jwks, removed_at IS NOT NULL FROM estate_installations
+			WHERE tenant_id = $1 AND (share_id = $2 OR public_jwks = $3) ORDER BY registered_at DESC LIMIT 5`,
+			tenantID, card.ShareID, string(card.PublicJWKS))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e Earlier
+			var jwks string
+			if err := rows.Scan(&e.Name, &jwks, &e.Removed); err != nil {
+				return err
+			}
+			e.Fingerprint = Fingerprint([]byte(jwks))
+			out.Earlier = append(out.Earlier, e)
+		}
+		return rows.Err()
+	})
+	return out, err
 }

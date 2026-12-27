@@ -28863,6 +28863,7 @@ export const messages = {
     defaultMessage: "API playground",
     description: "Contextual navigation item for the answer-first API playground.",
   },
+  "nav.item.estate": { defaultMessage: "Several installations", description: "Menu entry of the paid page for several installations." },
   "nav.item.operations": {
     defaultMessage: "Jobs and queues",
     description: "Primary navigation item.",

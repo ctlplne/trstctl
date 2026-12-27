@@ -1398,6 +1398,7 @@ func validatePostgresStateTables(tables []string) error {
 
 func postgresStateTables() []string {
 	out := append([]string(nil), RecoveredFromPostgresBackup...)
+	out = append(out, extensionStateTables...)
 	sort.Strings(out)
 	return out
 }
@@ -1602,6 +1603,8 @@ func postgresStateRestoreOrder() ([]string, error) {
 		// N8: the Slack app's single-use codes (tenant rows, no foreign keys).
 		"slack_one_time_codes",
 	}
+	// An extension's state tables hold tenant rows with no foreign keys.
+	parentFirst = append(parentFirst, extensionStateTables...)
 	if err := validatePostgresStateRestoreOrder(parentFirst); err != nil {
 		return nil, err
 	}

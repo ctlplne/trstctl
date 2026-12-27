@@ -5481,6 +5481,10 @@
       "required": true
      },
      {
+      "name": "fingerprint",
+      "type": "string"
+     },
+     {
       "name": "format",
       "type": "string",
       "required": true
@@ -5496,6 +5500,11 @@
       "required": true
      }
     ]
+   },
+   {
+    "name": "fingerprint",
+    "type": "string",
+    "required": true
    },
    {
     "name": "interval_minutes",
@@ -5520,6 +5529,52 @@
    }
   ]
  },
+ "POST /api/v1/estate/installations/preview": {
+  "schema": "EstateCardPreviewRequest",
+  "fields": [
+   {
+    "name": "card",
+    "type": "EstateCard",
+    "required": true,
+    "fields": [
+     {
+      "name": "center",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "data",
+      "type": "array of string",
+      "required": true
+     },
+     {
+      "name": "expires_at",
+      "type": "string (date-time)",
+      "required": true
+     },
+     {
+      "name": "fingerprint",
+      "type": "string"
+     },
+     {
+      "name": "format",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "public_jwks",
+      "type": "object",
+      "required": true
+     },
+     {
+      "name": "share_id",
+      "type": "string",
+      "required": true
+     }
+    ]
+   }
+  ]
+ },
  "POST /api/v1/estate/installations/{id}/import": {
   "schema": "EstateBundle",
   "fields": [
@@ -5532,6 +5587,10 @@
     "name": "format",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "key_fingerprint",
+    "type": "string"
    },
    {
     "name": "signed",

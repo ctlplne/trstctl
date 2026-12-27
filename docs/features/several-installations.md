@@ -37,20 +37,36 @@ trstctl-cli estate shares create -f - <<'JSON'
 JSON
 ```
 
-The answer holds a `card`: the agreement's ID and this installation's public signing keys. It holds
-no secret. Give the card, and for collection over the network the access key, to the center's
-administrator. In the console, use **Several installations** and then **Share this installation**.
+The answer holds a `card`: the agreement's ID, this installation's public signing keys and a short
+`fingerprint` of those keys. It holds no secret. Copy the whole value of `card` into a file and give
+it, and for collection over the network the access key, to the center's administrator. Read them the
+fingerprint by phone, or another way than the one that carries the card. In the console, use
+**Several installations** and then **Share this installation**.
 
 ### 2. On the center: register the installation
 
-Put the card into a request file, with a name and the business unit it belongs to. Leave out `url`
-and `token` for an installation whose exports you carry by hand.
+First see the fingerprint of the card that arrived:
+
+```sh
+trstctl-cli estate installations preview -f - <<'JSON'
+{"card": { "...": "the whole card" }}
+JSON
+```
+
+Compare `key_fingerprint` with the one that the installation's administrator reads to you. If they
+differ, stop: somebody changed the card, or the installation has new keys. The preview also lists an
+earlier registration of the same agreement or key, with its fingerprint.
+
+Then put the card into a request file, with a name, the business unit it belongs to and the
+fingerprint that you compared. Leave out `url` and `token` for an installation whose exports you
+carry by hand.
 
 ```json
 {
   "name": "germany",
   "business_unit": "emea",
   "card": { "...": "the whole card" },
+  "fingerprint": "1A2B-3C4D-5E6F-7A8B",
   "url": "https://trstctl.de.example:8443",
   "token": "the access key",
   "interval_minutes": 1440,
@@ -83,7 +99,10 @@ trstctl-cli estate installations import <installation-id> -f germany-export.json
 
 The center checks the signature with the key of the card before it reads anything. It refuses a
 changed file, a file signed by another key, a file made for another agreement or center, and a file
-that is not newer than what it already has.
+that is older than what it already has. It then answers `queued` and reads the file in the
+background, which takes minutes for a large one. `trstctl-cli estate installations list` shows how
+far it is under `import`, and in the end how much was added, changed and removed, or why it was
+refused. A file that is being read when the center stops is read again when it starts.
 
 ### 4. Give readers their business units
 
@@ -98,6 +117,28 @@ JSON
 ```
 
 An empty list takes the units away. That needs no license.
+
+## Know what was taken
+
+On the installation that shares:
+
+```sh
+trstctl-cli estate shares list
+trstctl-cli estate shares fetches <share-id>
+```
+
+The list shows each agreement's last fetch and how many there were. Each record says when, which
+reader, how many entries of which part, and the digest of what left. The same data taken again by
+the same reader on one day is counted in one record. Every fetch is also in the audit history as
+`estate.share.fetched`, so you can search it there.
+
+An agreement lasts only as long as the person who made it could still make it. When they leave, or
+lose a right that the agreement needs, it shows `needs_confirmation`, and nothing goes out until an
+administrator who holds those rights confirms it, or ends it:
+
+```sh
+trstctl-cli estate shares confirm <share-id>
+```
 
 ## Work with it
 
@@ -149,10 +190,12 @@ license and without access to your installations. Give them the keys separately.
 | What you see | Why, and what to do |
 |---|---|
 | `No data has arrived yet.` | Collect now, or import a carried export. |
+| `The export names the signing key …` | The installation has other keys, or the file is not its own. Compare the fingerprint with its administrator, then remove the registration and register the new card. |
+| `… agreed to this and can no longer do so.` | On the installation, an administrator confirms or ends the agreement. |
+| `The access key for this installation is no longer here.` | The center was restored without it. Remove the installation and register it again. |
 | `The installation did not answer.` | Check that it runs and that the center can reach its address. |
 | `The installation no longer accepts the access key.` | Make a new key on the installation, remove the registration and register again. |
 | `The installation refused: the agreement has ended or is for another reader.` | The access key's name must be the agreement's reader. Or make a new agreement. |
-| `The signature does not match the key registered` | The installation has another signing key, or the file is not its own. Register its new card. |
 | `This export is from …, which is not newer` | Make a new export. |
 | `The data is N days old.` | Collect or carry a newer export. |
 
@@ -166,13 +209,35 @@ license and without access to your installations. Give them the keys separately.
 When the license ends, you can still read, export and verify, and end and remove. The center
 collects and imports nothing new.
 
+## Backup, restore and replicas
+
+A full backup of external storage (see [disaster recovery](../disaster-recovery.md)) holds the
+events of this feature and the center's sealed access keys. After a full restore, the picture, the
+agreements, the records of fetches and the access keys are back. The bundled evaluation storage has
+no full backup.
+
+A restore from the event history alone brings back everything but the access keys that the center
+holds: register network installations again. A file that was still being read is not in any backup:
+send it again.
+
+With several replicas, the leader collects and reads. When another replica takes over, it collects
+what is due and reads what was left, after at most two minutes.
+
+## The assistant interface
+
+An assistant reads the picture with the rights of its own key: `estate:read` with a business unit
+given to its name, or `estate:manage`. Without a license it gets the same refusal as everyone. It
+cannot save an export, and it changes nothing by itself.
+
 ## Limits
 
-- One center takes at most 250,000 entries from one installation. An installation's export lists at
-  most 10,000 certificates, host keys, libraries and handshakes of each kind; the picture says when
-  it stopped there.
+- One center takes at most 250,000 entries from one installation, in a file of at most 64 MiB. It
+  reads one export at a time. An export of an agreement holds the whole inventory; the CycloneDX
+  download of one installation keeps its own bound of 10,000 per kind.
+- Large estates take time. As a measure, 150,000 entries took 15 seconds to export, a 35 MB file, and
+  about 4 minutes to read on a laptop. The CLI waits long enough for these. A server with hundreds of
+  thousands of entries in its history also takes minutes to start.
 - The center trusts what an installation signs about itself. A broken-into installation can report
   wrong facts about itself and add disagreements; it cannot change another installation's facts, and
   nothing flows from the center back into it.
-- The access keys that the center holds are not part of the event history. After a restore from the
-  history alone, register network installations again.
+- A carried file is signed, not encrypted. Protect it on the way like any inventory of your keys.

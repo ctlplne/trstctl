@@ -313,7 +313,7 @@ func runTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// is built by a projection of the log, never written directly (AN-2). The fixed
 	// idempotency key makes re-running the bootstrap for the same tenant a no-op
 	// rather than a second registration (AN-5).
-	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, signerLicenseConfig(ctx, cfg, st))
 	if err != nil {
 		return "", nil, fmt.Errorf("bootstrap: audit signing key: %w", err)
 	}
@@ -596,4 +596,23 @@ func (s *Server) demoAgentToken(ctx context.Context, cfg *config.Config) ([]byte
 		case <-tick.C:
 		}
 	}
+}
+
+// signerLicenseConfig is the configuration for a command that starts a signer
+// of its own. The signer checks a configured license against this
+// installation's ID, which startup reads from the database; without it every
+// such command failed on a licensed installation ("installation id is
+// required"). A database that has no ID yet, such as the target of a restore,
+// has no licensed state either, so its signer starts without the license.
+func signerLicenseConfig(ctx context.Context, cfg *config.Config, st *store.Store) *config.Config {
+	if strings.TrimSpace(cfg.License.File) == "" || strings.TrimSpace(cfg.License.InstallID) != "" {
+		return cfg
+	}
+	copied := *cfg
+	if identity, err := st.InstallationIdentity(ctx); err == nil && identity.InstallID != "" {
+		copied.License.InstallID = identity.InstallID
+	} else {
+		copied.License.File = ""
+	}
+	return &copied
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-trstctl-EE
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Estate } from "../pages/Estate";
@@ -15,6 +15,9 @@ vi.mock("../lib/estateApi", () => ({
     decide: vi.fn(),
     installations: vi.fn(),
     shares: vi.fn(),
+    preview: vi.fn(),
+    register: vi.fn(),
+    confirm: vi.fn(),
   },
 }));
 
@@ -70,5 +73,51 @@ describe("the page for several installations", () => {
       value: "team-us",
       reason: "The service moved",
     });
+  });
+
+  it("registers a card only after its fingerprint was compared", async () => {
+    api.picture.mockRejectedValue(new Error("no"));
+    api.items.mockResolvedValue({ items: [] });
+    api.installations.mockResolvedValue({ items: [] });
+    api.preview.mockResolvedValue({ center: "hq", key_fingerprint: "1A2B-3C4D-5E6F-7A8B", earlier: [] });
+    page();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "Installations" }));
+    await user.type(screen.getByLabelText("Name"), "germany");
+    await user.type(screen.getByLabelText("Business unit"), "emea");
+    fireEvent.change(screen.getByLabelText("Card of the installation"), { target: { value: '{"share_id":"x"}' } });
+    await user.click(screen.getByRole("button", { name: "Check the card" }));
+    expect(await screen.findByText(/1A2B-3C4D-5E6F-7A8B/)).toBeVisible();
+    const register = screen.getByRole("button", { name: "Register" });
+    expect(register).toBeDisabled();
+    await user.click(screen.getByLabelText("I compared the fingerprint and it is the same"));
+    await user.click(register);
+    expect(api.register).toHaveBeenCalledWith({ name: "germany", business_unit: "emea", card: { share_id: "x" }, fingerprint: "1A2B-3C4D-5E6F-7A8B" });
+  });
+
+  it("asks to confirm an agreement whose person can no longer agree", async () => {
+    api.picture.mockRejectedValue(new Error("no"));
+    api.items.mockResolvedValue({ items: [] });
+    api.shares.mockResolvedValue({
+      items: [
+        {
+          id: "s1",
+          center: "hq",
+          reader: "estate-hq",
+          data: ["inventory"],
+          expires_at: "2028-01-01T00:00:00Z",
+          active: true,
+          fetches: 0,
+          needs_confirmation: true,
+          why: "ada agreed to this and can no longer do so.",
+        },
+      ],
+    });
+    page();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "Share this installation" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm this agreement" }));
+    expect(api.confirm).toHaveBeenCalledWith("s1");
+    expect(screen.getByText("Nothing was fetched yet.")).toBeVisible();
   });
 });
