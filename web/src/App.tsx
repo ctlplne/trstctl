@@ -7,6 +7,7 @@ import { hasShareToken } from "@/pages/secrets/shareLink";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { ToastProvider } from "@/components/ToastProvider";
 import { IntlProvider } from "@/i18n/I18nProvider";
+import { RehearsalCopyBanner } from "@/components/RehearsalCopyBanner";
 import { isSupportedLocale } from "@/i18n/messages";
 // Login stays an eager import: it is the pre-auth fast path and must render
 // without waiting on a second chunk.
@@ -222,6 +223,7 @@ export function App() {
       <AuthProvider>
         <SessionI18nProvider>
           <AppErrorBoundary>
+            <RehearsalCopyBanner />
             <BrowserRouter>
               <AppRoutes />
             </BrowserRouter>

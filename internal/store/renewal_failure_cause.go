@@ -129,6 +129,11 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 	if err != nil {
 		return "", err
 	}
+	if old, err := oldHostAgentTx(ctx, tx, tenantID, jobID, phrase); err != nil {
+		return "", err
+	} else if old != nil {
+		return old.cause(), nil
+	}
 	switch phrase {
 	case transport.HostRenewSlotBusyDetail:
 		return RenewalCauseHostSlotBusy, nil
@@ -222,6 +227,8 @@ type HostRenewalFailure struct {
 	JobID   int64
 	Attempt int
 	Cause   string
+	// ReplaceAgent is set when only replacing the host's old agent helps.
+	ReplaceAgent *OldHostAgent
 }
 
 // LatestRenewalFailure is why the identity's renewal did not end with a certificate: the
@@ -279,6 +286,12 @@ func (s *Store) LatestHostRenewalFailure(ctx context.Context, tenantID, identity
 		out.Cause, err = hostRenewalFailureCauseTx(ctx, tx, tenantID, out.JobID)
 		if err == nil {
 			out.Cause, err = withRefusingRuleTx(ctx, tx, tenantID, identityID, out.Cause)
+		}
+		if err == nil {
+			var phrase string
+			if phrase, err = latestHostFailurePhraseTx(ctx, tx, tenantID, out.JobID); err == nil {
+				out.ReplaceAgent, err = oldHostAgentTx(ctx, tx, tenantID, out.JobID, phrase)
+			}
 		}
 		found = err == nil
 		return err

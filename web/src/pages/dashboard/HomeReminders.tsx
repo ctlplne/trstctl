@@ -164,6 +164,28 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
     if ((data.renewals_held ?? 0) > 0)
       rows.push({ key: "held", to: "/identities?attention=held", text: t("home.attention.held", { count: data.renewals_held ?? 0 }) });
   }
+  if (lines.includes("renewals") && data.old_agents) {
+    const { count, names, ends_at } = data.old_agents;
+    const more = count - names.length;
+    rows.push({
+      key: "old-agents",
+      to: "/agents",
+      text: t("home.attention.oldAgents", {
+        count,
+        names: names.join(", ") + (more > 0 ? t("home.attention.oldAgents.more", { count: more }) : ""),
+        date: formatDate(ends_at),
+      }),
+    });
+  }
+  if (lines.includes("renewals")) {
+    for (const site of (data.agents_to_replace ?? []).slice(0, 3)) {
+      rows.push({
+        key: "agent-" + site.identity_id,
+        to: `/identities?identity=${encodeURIComponent(site.identity_id)}`,
+        text: t("home.attention.replaceAgent", { site: site.name, agent: site.agent_name, release: site.agent_release, date: formatDate(site.ends_at) }),
+      });
+    }
+  }
   if (lines.includes("renewals")) {
     for (const wait of (data.renewals_waiting ?? []).slice(0, 3)) {
       rows.push({

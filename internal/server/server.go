@@ -151,6 +151,10 @@ type IdempotencyResultMigrator interface {
 }
 
 type Deps struct {
+	// RehearsalCopy serves a restored copy that is only looked at: the console
+	// says so and every change is refused.
+	RehearsalCopy bool
+
 	localAgent                      LocalAgent              // optional companion owned by this running installation
 	eventProtection                 *eventProtectionRuntime // owned by the opened source, never recreated by Build
 	FIPSRequired                    bool                    // resolved, fail-closed control-plane startup assertion
@@ -3569,7 +3573,11 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 		cbomHandler = bulkheadHandler(s.bulk, bulkhead.SubsystemCBOM, a)
 	}
 	mux := http.NewServeMux()
-	consoleHandler := webui.Handler(webui.Assets())
+	consoleAssets := webui.Assets()
+	if d.RehearsalCopy {
+		consoleAssets = webui.MarkRehearsalCopy(consoleAssets)
+	}
+	consoleHandler := webui.Handler(consoleAssets)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.readiness.Handler())
 	mux.Handle("GET /metrics", publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, s.metricsHandler())))
@@ -3665,7 +3673,7 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	// The client behind each request is resolved once, before anything keys a
 	// limit or a usage record on it (M1-L1).
 	s.agentHTTPRenewalHandler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, a.AgentRenewalHandler()))))
-	s.handler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(compressLargeAnswers(wrapCommercialWriteGates(mux, d.CommercialWriteGates)))))
+	s.handler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(compressLargeAnswers(wrapRehearsalCopy(wrapCommercialWriteGates(mux, d.CommercialWriteGates), d.RehearsalCopy)))))
 }
 
 // issuingCAHandle is the stable signer handle for the issuing CA key. Using a

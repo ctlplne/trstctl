@@ -66,7 +66,7 @@ func TestServedCodeSigningWithoutATransparencyLog(t *testing.T) {
 	// The exported evidence is the event history: the completion says it too.
 	recorded := false
 	if err := h.log.Replay(context.Background(), 0, func(event events.Event) error {
-		if event.Type == "codesign.completed" && event.TenantID == h.tenant {
+		if event.Type == "codesign.completed_not_logged" && event.TenantID == h.tenant {
 			recorded = strings.Contains(string(event.Data), `"transparency":"not_logged"`)
 		}
 		return nil

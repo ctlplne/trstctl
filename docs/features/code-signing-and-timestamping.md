@@ -435,8 +435,9 @@ body as `preview_fingerprint`; never put an OIDC proof in logs or evidence.
   `trstctl-cli code-signing keyless`, `Service.Sign`, `Service.SignKeyless`,
   `Verify`, `VerifyKeyless`.
 - **Timestamping:** `Authority.Timestamp`, `Verify`, `VerifyLongTermValidity` (RFC 3161).
-- **Events:** `codesign.commanded`, `codesign.completed`, `codesign.failed`,
-  `codesign.ephemeral.destroyed`, `codesign.signed`, `codesign.refused`,
+- **Events:** `codesign.commanded`, `codesign.completed`,
+  `codesign.completed_not_logged`, `codesign.failed`, `codesign.ephemeral.destroyed`,
+  `codesign.signed`, `codesign.refused`,
   `codesign.keyless.signed`, `codesign.csr_signed`, `attestation.verified`, and
   `tsa.timestamp.issued` for internal audit anchoring; worker
   execution uses `codesign.command`/`codesign.cleanup`, and Rekor publication uses the

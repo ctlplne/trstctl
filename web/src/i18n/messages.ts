@@ -10,6 +10,10 @@ export type Locale = (typeof supportedLocales)[number];
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  "rehearsalCopy.text": {
+    defaultMessage: "This is a rehearsal copy. It shows the data of a backup. It reaches no host, sends nothing, and refuses changes.",
+    description: "Banner on every page of a restored copy that is only looked at.",
+  },
   "profiles.ends.field": { defaultMessage: "End date of this rule", description: "The end date of a certificate rule." },
   "profiles.ends.after": {
     defaultMessage: "From 00:00 UTC on this day the rule issues and renews nothing. Certificates it already issued stay valid until they expire.",
@@ -33510,6 +33514,19 @@ export const messages = {
   "renewalWaits.next": {
     defaultMessage: "Start the agent on its host, or give the destination another agent.",
     description: "What to do about a renewal that waits for an agent.",
+  },
+  "home.attention.oldAgents": {
+    defaultMessage:
+      "{count, plural, one {# host agent of release 0.7.5 or earlier loses} other {# host agents of release 0.7.5 or earlier lose}} the connection to trstctl on {date}: {names}. Replace the agent program there before that day.",
+    description: "Home line for hosts whose agent does not learn the renewed agent CA.",
+  },
+  "home.attention.oldAgents.more": {
+    defaultMessage: " and {count} more",
+    description: "Follows the names of the first old agents.",
+  },
+  "home.attention.replaceAgent": {
+    defaultMessage: "{site}: renewal fails until you replace agent {agent} (release {release}). The certificate ends {date}.",
+    description: "Home line for a site whose renewal only a newer host agent can finish.",
   },
   "home.attention.renewalWaits": {
     defaultMessage: "{site}: renewal waits for agent {agent}, which does not answer.",

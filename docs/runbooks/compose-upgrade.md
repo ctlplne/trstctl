@@ -3,82 +3,128 @@
 This runbook is for the evaluation that the installer's `--compose` option starts. A
 Helm installation follows the [chart runbook](upgrade-rollback.md).
 
+The steps are the same from 0.7.5 and from any later release. You fetch the new
+release's Compose file first, and the new file makes the backup, because the file of
+0.7.5 has no `backup` service. Your running stack is not touched until you swap the
+files.
+
 Sign-ins, certificates, keys and enrolled agents survive both directions. An agent
 keeps its connection to a newer or older control plane, so you can update agents
 later. Agents of 0.7.5 or earlier are the exception: update them within
 [90 days of the installation's first start](../operations.md#the-certificates-trstctl-signs-for-itself).
-The console is unavailable for less than a minute while containers restart.
+The console is unavailable for less than a minute while containers restart. The
+backup and the check before it take a few minutes and stop nothing.
 
-Run these commands in Bash, in the directory that holds the stack:
+Run these commands in Bash, in the directory that holds the stack. You need your
+[backup key](compose-backup-restore.md#make-the-backup-key-once), and
+[`slsa-verifier`](../supply-chain.md#verify-release-slsa-provenance) to check the
+download.
 
 ```bash
 cd "$HOME/.local/share/trstctl/compose"
 new='v<new release>'
-project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env)"
 ```
+
+If you started the stack with more files than `compose.yaml`, such as
+`host-jobs.yaml`, write them down now. The installer's `compose.override.yaml` is
+one of them. You name every one of them again when you start the new release.
+
+## Fetch the new release's Compose file
+
+This downloads the file and its signed build record next to your `compose.yaml`
+and checks that the release's own build made the file. It changes nothing that runs.
+
+```bash
+base="https://github.com/ctlplne/trstctl/releases/download/$new"
+curl --fail --location --proto '=https' --proto-redir '=https' --output trstctl-compose.yaml "$base/trstctl-compose.yaml"
+curl --fail --location --proto '=https' --proto-redir '=https' --output trstctl-compose.intoto.jsonl "$base/trstctl-container-and-manifest.intoto.jsonl"
+curl --fail --location --proto '=https' --proto-redir '=https' --output verify-release-artifact.sh \
+  https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh
+echo '1e70b7688e4c70bda74a3ec0b95bb9d7d0eea50e4f6b06ec85e02b17f4ad22bf  verify-release-artifact.sh' | shasum -a 256 -c -
+bash verify-release-artifact.sh "$new" trstctl-compose.intoto.jsonl trstctl-compose.yaml && mv trstctl-compose.yaml compose.new.yaml
+```
+
+Go on only when the last command ends without an error and `compose.new.yaml` exists.
 
 ## Back up
 
-The backup holds the database, the event history, the sealed signing keys and the stack's own
-keys. It is encrypted with a key that you keep somewhere else. One command makes it; the
-[backup and restore runbook](compose-backup-restore.md) has the key, the folder, what a backup
-does not hold and the restore:
-
 ```bash
-docker compose run --rm -T backup < /safe/place/backup.key
+mkdir -p backups
+docker compose -f compose.new.yaml run --rm -T --no-deps backup < /safe/place/backup.key
 backup_name="$(ls -1t backups | head -n 1)"
 ```
 
-The command ends with `wrote stack backup stack-<date>T<time>Z with 8 artifacts`; `backup_name`
-holds that folder name. Keep a copy of the folder, and your key, somewhere else before you go on.
+On Linux, give the folder to the containers' user first: `sudo chown 65532 backups`.
+The first run downloads the new image. `--no-deps` leaves your running database,
+event store and signer as they are. The command ends with `wrote stack backup
+stack-<date>T<time>Z with <n> artifacts and the stack's keys`. A backup that fails
+says why and leaves no folder behind.
 
-## Ask the new release what it would change
+A backup of a 0.7.5 database also says that it is written in the form 0.7.5 can
+restore. The signing keys in it are encrypted with your backup key. The event history
+(`events.jsonl`) and the database rows (`postgres-state.jsonl`) are not, as in 0.7.5,
+so keep the folder as private as the keys, and delete it once you no longer want to
+go back. A backup that you take after the upgrade encrypts them too.
 
-This reads the database and the backup, and changes neither. To rehearse it before the
-new release exists, put the image that you run now in the last line
-(`docker compose images trstctl` names it); it answers that no migration is pending.
+Copy the folder, and your key, somewhere else before you go on. The
+[backup and restore runbook](compose-backup-restore.md) says what a backup holds.
+
+## Check the backup and ask what would change
+
+The new release reads the database and the backup, and changes neither:
 
 ```bash
-export TRSTCTL_POSTGRES_DSN="postgres://trstctl:$(sed -n 's/^TRSTCTL_EVAL_DB_PASSWORD=//p' .env)@postgres:5432/trstctl?sslmode=disable"
-docker run --rm --network "${project}_default" \
-  -v "${project}_secrets:/data/secrets:ro" -v "$PWD/backups:/backups:ro" \
-  -e TRSTCTL_POSTGRES_MODE=external -e TRSTCTL_POSTGRES_ALLOW_PLAINTEXT=true -e TRSTCTL_POSTGRES_DSN \
-  -e TRSTCTL_SECRETS_KEK_FILE=/data/secrets/kek.bin \
-  -e TRSTCTL_BACKUP_DIRECTORY="/backups/$backup_name" \
-  "ghcr.io/ctlplne/trstctl:$new" --upgrade-preflight
-unset TRSTCTL_POSTGRES_DSN
+docker compose -f compose.new.yaml run --rm -T --no-deps \
+  -e TRSTCTL_BACKUP_DIRECTORY="/backups/$backup_name" -v "$PWD/backups:/backups:ro" \
+  trstctl --upgrade-preflight
 ```
 
-Continue when it says `upgrade preflight: ready`, and note the `rollback:` line.
-`redeploy_previous_binary` or `none` means that the rollback below is enough.
-`restore_backup` means that a rollback also has to [restore the backup](compose-backup-restore.md#restore)
-you just took, into an empty project.
+Continue only when it says `upgrade preflight: ready` and `backup: verified`. A folder
+that holds no complete backup is a blocker, `backup_unusable`. Note the `rollback:`
+line:
+
+- `redeploy_previous_binary` or `none`: you go back by starting the previous file again.
+- `restore_backup`: going back also restores the backup you just took.
+
+## Rehearse first
+
+To look at the upgraded data before your stack changes,
+[rehearse on a copy](../disaster-recovery.md#compose-stack): a second project that
+restores this backup with the new release and reaches nobody.
 
 ## Upgrade
 
-Keep the current Compose file under another name, then run the installer for the new
-release. It verifies the new file's signature and starts the stack with the same
-settings and data:
+Put the new file in place and start it with the same settings and data:
 
 ```bash
 mv compose.yaml compose.previous.yaml
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/9e0becd2b68052c1fa53d7fec7d29072ab9d81b0/scripts/install-standalone.sh) && bash -c "$installer" -- --compose "$new"
+mv compose.new.yaml compose.yaml
+docker compose up --detach --wait --wait-timeout 300
 ```
 
-Add `TRSTCTL_INSTALL_DIR` in front of `bash` when you chose another directory for the
-installation. Check the result, sign in, and look at a certificate you know:
+If you started the stack with `-f` files, name them all, for example
+`docker compose -f compose.yaml -f compose.override.yaml -f host-jobs.yaml up
+--detach --wait --wait-timeout 300`. Without `host-jobs.yaml` the new control plane
+hands agents no renewal or deployment work, so certificates on your hosts stop
+being renewed. Then check the result, sign in, and look at a certificate you know:
 
 ```bash
 docker compose exec -T trstctl /usr/local/bin/trstctl --version
 docker compose exec -T trstctl /usr/local/bin/trstctl --ready-check && echo ready
 ```
 
-If the installer stops before the stack is ready, `docker compose logs trstctl` says
-why. The previous release's file is still in `compose.previous.yaml`.
+If the stack does not become ready, `docker compose logs trstctl` says why.
+
+## Update the agents
+
+Each host agent is a program on its host; the upgrade does not replace it. Once you
+are sure that you will not go back, replace it:
+[update a host agent](upgrade-standalone.md#replace-the-host-agents). Do it at once
+for an agent of 0.7.5 or earlier: it cannot finish a renewal that was interrupted.
 
 ## Roll back
 
-Put the previous file back and start it:
+Put the previous file back and start it, with the same `-f` files as before:
 
 ```bash
 mv compose.yaml compose.rejected.yaml
@@ -94,3 +140,22 @@ If requests or sign-in are then refused because the organization is stopped (0.7
 `tenant service is suspended or offboarded`), the older release met a record that it cannot
 read. Put the newer `compose.yaml` back and start it: it serves the organization again while
 it starts. See [a historical event cannot be projected](poisoned-event-quarantine.md).
+
+While the previous release runs, never run `trstctl --rebuild` with it: a rebuild reads
+the whole history again, and some records of the newer release can stop an organization,
+or all of them. If its view of the data is damaged, go forward again with the newer
+release, or restore the backup from before the upgrade. 0.7.5 may also refuse to erase a
+person whose records the newer release added to; that erasure waits until the newer
+release runs again.
+
+If the previous release does not come up on this data, or the preflight said
+`restore_backup`, restore the backup into an empty project. This deletes the
+project's data, so copy the backup folder elsewhere first. Changes made after the
+backup are gone. The new release's file does the restore, because the file of
+0.7.5 has no `restore` service; the previous release then starts on the result:
+
+```bash
+docker compose down --volumes
+docker compose -f compose.rejected.yaml run --rm -T restore "$backup_name" < /safe/place/backup.key
+docker compose up --detach --wait --wait-timeout 300
+```

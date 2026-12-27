@@ -247,6 +247,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   therefore differ from an earlier export from the first such record on. Records that an audit
   timestamp covered before the upgrade keep their form, so that the timestamp still verifies:
   treat exports with such records as confidential.
+- The upgrade from 0.7.5 has a backup that works: the new release backs up the older database, in
+  a form that 0.7.5 can restore, and a backup that fails leaves nothing behind. The history and
+  the database rows in such a backup are not encrypted, because 0.7.5 cannot read them otherwise;
+  the keys are. The [Compose guide](docs/runbooks/compose-upgrade.md) says how, and the
+  one-program installation has [its own guide](docs/runbooks/upgrade-standalone.md), both with the
+  way back.
+- The upgrade preflight blocks on a named backup folder that holds no verifiable backup
+  (`backup_unusable`), and every preflight and the server's log now give the same way back.
 
 ### Certificates and renewals
 
@@ -787,6 +795,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An agent sends an inventory report again when the control plane could not take it, for about 18
   minutes and without another scan. It gave up after three tries, and an SSH, MCP or cryptography
   report was lost at once.
+- A renewal that an agent of 0.7.5 or earlier cannot finish says so on the identity, on Home and
+  in the alert, with the host and how to replace its agent.
 
 ### Discovery and inventory
 
@@ -2196,6 +2206,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   record of a newer version now says so (`503`, `organization_stopped`, on the sign-in page, in
   the command line and in the agent's log), is counted by `/readyz` and a shipped alert, and
   serves again when a version that reads the record starts.
+- A full restore also takes a backup of an older release: tables and columns that it does not have
+  keep their defaults.
+- A restored copy can be looked at without reaching anybody: `TRSTCTL_REHEARSAL_COPY=true` serves
+  it on this computer only, starts no worker and refuses every change ([rehearse on a
+  copy](docs/disaster-recovery.md#rehearse-on-a-copy)).
 
 ### Fixes that fit nowhere else
 

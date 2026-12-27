@@ -4585,8 +4585,15 @@ func componentSchemas() map[string]*Schema {
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
 		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
 		"renewals_waiting":          {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
-		"owners_lapsed":             {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
-		"lapsed_sites":              {Type: "integer", Description: "Sites in service that those owner records stand for."},
+		"agents_to_replace": {Type: "array", Description: "Sites whose renewal keeps failing until the old agent on their host is replaced, the certificate that ends first before the others.", Items: object(map[string]*Schema{
+			"identity_id": uuid(), "name": str(), "agent_name": str(), "agent_release": str(), "ends_at": timestamp(),
+		}, "identity_id", "name", "agent_name", "agent_release", "ends_at")},
+		"old_agents": object(map[string]*Schema{
+			"count": {Type: "integer"}, "names": {Type: "array", Items: str(), Description: "The first of them, by name."},
+			"ends_at": {Type: "string", Format: "date-time", Description: "When their agent CA certificate ends."},
+		}, "count", "names", "ends_at"),
+		"owners_lapsed": {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
+		"lapsed_sites":  {Type: "integer", Description: "Sites in service that those owner records stand for."},
 		"rules_ending": {Type: "array", Description: "Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules.", Items: object(map[string]*Schema{
 			"name": str(), "ends_at": timestamp(), "identities": {Type: "integer"},
 		}, "name", "ends_at", "identities")},

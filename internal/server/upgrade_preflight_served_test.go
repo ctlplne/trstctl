@@ -55,7 +55,9 @@ func TestServedUpgradePreflightRecoveryMode(t *testing.T) {
 			tok := seedScopedToken(t, h.store, h.tenant, "access:read")
 			status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/platform/upgrade-preflight", tok, nil)
 			var result UpgradePreflight
-			if status != http.StatusOK || json.Unmarshal(raw, &result) != nil || result.RecoveryMode != tc.mode || !result.Ready || result.SchemaVersion == 0 || result.SchemaVersion != result.BinaryVersion {
+			// A named backup folder that holds no backup blocks; the other sites name none.
+			ready := tc.mode != "external"
+			if status != http.StatusOK || json.Unmarshal(raw, &result) != nil || result.RecoveryMode != tc.mode || result.Ready != ready || result.SchemaVersion == 0 || result.SchemaVersion != result.BinaryVersion {
 				t.Fatalf("unexpected verdict %d %s", status, raw)
 			}
 			if result.Backup.Configured != (tc.mode == "external") || result.Backup.Verified || result.Backup.Fresh || bytes.Contains(raw, []byte("another-site")) {

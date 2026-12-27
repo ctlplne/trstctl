@@ -34423,6 +34423,39 @@
       },
       "HomeAttention": {
         "properties": {
+          "agents_to_replace": {
+            "description": "Sites whose renewal keeps failing until the old agent on their host is replaced, the certificate that ends first before the others.",
+            "items": {
+              "properties": {
+                "agent_name": {
+                  "type": "string"
+                },
+                "agent_release": {
+                  "type": "string"
+                },
+                "ends_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "identity_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "identity_id",
+                "name",
+                "agent_name",
+                "agent_release",
+                "ends_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "ended_served": {
             "$ref": "#/components/schemas/HomeCount"
           },
@@ -34433,6 +34466,31 @@
           "lapsed_sites": {
             "description": "Sites in service that those owner records stand for.",
             "type": "integer"
+          },
+          "old_agents": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "ends_at": {
+                "description": "When their agent CA certificate ends.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "names": {
+                "description": "The first of them, by name.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "count",
+              "names",
+              "ends_at"
+            ],
+            "type": "object"
           },
           "owners_lapsed": {
             "description": "Owner records whose confirmation ended. Left out when the reader may not read owners.",

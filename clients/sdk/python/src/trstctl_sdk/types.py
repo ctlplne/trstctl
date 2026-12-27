@@ -9145,9 +9145,11 @@ HandedOverList = TypedDict(
 HomeAttention = TypedDict(
     'HomeAttention',
     {
+        'agents_to_replace': list[dict[str, Any]],
         'ended_served': dict[str, Any],
         'installations_unconfirmed': int,
         'lapsed_sites': int,
+        'old_agents': dict[str, Any],
         'owners_lapsed': int,
         'ownership_lapse_stops_renewal': bool,
         'refused_certificates': list[dict[str, Any]],

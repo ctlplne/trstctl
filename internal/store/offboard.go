@@ -106,7 +106,7 @@ func (t *tenantServiceState) refusal() error {
 	case t.erasing:
 		return tenancy.Refused("the tenant's erasure is pending")
 	case t.stoppedAt > 0:
-		return stoppedRefusal(uint64(t.stoppedAt), t.stoppedReason) // #nosec G115 -- positive (CWE-190)
+		return stoppedRefusal(uint64(t.stoppedAt), t.stoppedReason) // #nosec G115 -- a stored event sequence is never negative (CWE-190)
 	}
 	return nil
 }

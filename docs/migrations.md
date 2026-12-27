@@ -412,6 +412,7 @@ does not qualify a different binary. The live API also returns
     | `checksum_mismatch` | an applied migration's file changed since it ran; the runner will not start (see "If a node refuses to start") |
     | `migration_running` | another run holds the migration lock; wait, then run the preflight again |
     | `backup_required` | a pending migration drops, renames, truncates or deletes data, changes a column's type or adds NOT NULL, and no verified backup from the last 26 hours is visible |
+    | `backup_unusable` | `TRSTCTL_BACKUP_DIRECTORY` names a folder that holds no complete backup whose files match its manifest; name one backup's own folder, take a new backup, or unset the variable if you keep backups elsewhere |
 
    Warnings do not block: `no_fresh_backup` (additive upgrade, no recent
    verified backup), `outside_transaction`, `invalid_index` (a failed concurrent

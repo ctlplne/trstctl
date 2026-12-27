@@ -23,8 +23,12 @@ import (
 var codeSigningApprovalEventNamespace = uuid.MustParse("046f42f9-87a1-5f88-a8e1-f3804ea19091")
 
 const (
-	EventCodeSigningCommanded          = "codesign.commanded"
-	EventCodeSigningCompleted          = "codesign.completed"
+	EventCodeSigningCommanded = "codesign.commanded"
+	EventCodeSigningCompleted = "codesign.completed"
+	// EventCodeSigningCompletedNotLogged is the same for a signature that no transparency
+	// log gets. It has a name of its own: the last release refuses the name above without a
+	// log to publish to, and skips this one.
+	EventCodeSigningCompletedNotLogged = "codesign.completed_not_logged"
 	EventCodeSigningFailed             = "codesign.failed"
 	EventCodeSigningEphemeralDestroyed = "codesign.ephemeral.destroyed"
 	// EventCodeSigningCertificateAttached records a key's certificate chain
@@ -322,6 +326,7 @@ func init() {
 	for _, eventType := range []string{
 		EventCodeSigningCommanded,
 		EventCodeSigningCompleted,
+		EventCodeSigningCompletedNotLogged,
 		EventCodeSigningFailed,
 		EventCodeSigningEphemeralDestroyed,
 		EventCodeSigningCertificateAttached,
@@ -512,14 +517,15 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 				event.ID, event.Type, schemaVersionOf(event), event.Time, []byte(fenceSemanticDigest))
 		}
 		return true, nil
-	case EventCodeSigningCompleted:
+	case EventCodeSigningCompleted, EventCodeSigningCompletedNotLogged:
 		var payload CodeSigningCompleted
 		if err := decode(event, &payload); err != nil {
 			return true, err
 		}
 		publishes := payload.RekorDestination != "" && len(payload.RekorPayload) != 0
 		notLogged := payload.Transparency == CodeSigningNotLogged && payload.RekorDestination == "" && len(payload.RekorPayload) == 0
-		if payload.OperationID == "" || payload.RequestHash == "" || len(payload.Response) == 0 || publishes == notLogged {
+		if payload.OperationID == "" || payload.RequestHash == "" || len(payload.Response) == 0 || publishes == notLogged ||
+			event.Type == EventCodeSigningCompletedNotLogged && publishes {
 			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
 		}
 		return true, p.store.ApplyCodeSigningCompletedTx(ctx, tx, event.TenantID,

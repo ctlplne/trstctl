@@ -327,6 +327,7 @@ func runBackupAdmitted(ctx context.Context, cfg *config.Config, path string, st 
 	defer secret.Wipe(key)
 
 	var n int
+	opened := false
 	err = withRecoveredBackupHistoryRead(ctx, log, st, func(readCtx context.Context) error {
 		cut, err := log.LastSequence(readCtx)
 		if err != nil {
@@ -336,6 +337,7 @@ func runBackupAdmitted(ctx context.Context, cfg *config.Config, path string, st 
 		if err != nil {
 			return fmt.Errorf("create backup file: %w", err)
 		}
+		opened = true
 		defer func() { _ = f.Close() }()
 
 		// The outer shared history view stays held for the complete export. A
@@ -356,6 +358,10 @@ func runBackupAdmitted(ctx context.Context, cfg *config.Config, path string, st 
 		}
 		return nil
 	})
+	if err != nil && opened {
+		// Half a history must not be taken for a backup.
+		err = errors.Join(err, os.Remove(path)) // #nosec G703 -- the backup file that this run opened for the operator (CWE-22)
+	}
 	return n, err
 }
 
@@ -441,6 +447,10 @@ func RunFullBackup(ctx context.Context, cfg *config.Config, dir string) (backup.
 	if err := st.BootstrapRestoreAdmission(ctx); err != nil {
 		return backup.FullManifest{}, fmt.Errorf("bootstrap full backup admission: %w", err)
 	}
+	removePartial, err := partialBackupRemover(dir)
+	if err != nil {
+		return backup.FullManifest{}, err
+	}
 	var manifest backup.FullManifest
 	err = st.WithRestoreActivity(ctx, store.RestoreControlTenantID, uuid.NewString(),
 		"backup", "full-backup", func(admitted context.Context) error {
@@ -448,7 +458,26 @@ func RunFullBackup(ctx context.Context, cfg *config.Config, dir string) (backup.
 			manifest, runErr = runFullBackupAdmitted(admitted, cfg, dir, st)
 			return runErr
 		})
+	if err != nil {
+		if removeErr := removePartial(); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("full backup: remove the unfinished set in %s: %w", dir, removeErr))
+		}
+	}
 	return manifest, err
+}
+
+// backupSchema reads which schema version the database is at. A database that a
+// newer release migrated is refused: this program does not know what it holds.
+func backupSchema(ctx context.Context, st *store.Store) (int64, error) {
+	plan, err := st.UpgradePlan(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("full backup: read the schema version of the database: %w", err)
+	}
+	if plan.SchemaVersion > plan.BinaryVersion {
+		return 0, fmt.Errorf("full backup: the database is at schema version %d and this program knows up to %d, so it cannot tell what a backup would leave out. "+
+			"Take the backup with the release that runs on this database, or with a newer one", plan.SchemaVersion, plan.BinaryVersion)
+	}
+	return plan.SchemaVersion, nil
 }
 
 func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, st *store.Store) (backup.FullManifest, error) {
@@ -457,6 +486,13 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	if err := requireFullBackupSignerCustody(signerCustodyDir(cfg), issuingCAHandle); err != nil {
 		return backup.FullManifest{}, err
 	}
+	schema, err := backupSchema(ctx, st)
+	if err != nil {
+		return backup.FullManifest{}, err
+	}
+	// See backup.LastPlainStreamSchema: the release that runs on such a database
+	// must be able to restore the set.
+	olderForm := schema > 0 && schema <= backup.LastPlainStreamSchema
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return backup.FullManifest{}, fmt.Errorf("create full backup dir: %w", err)
 	}
@@ -519,7 +555,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 			return err
 		}
 
-		eventsFile, err := createBackupStream(dir, eventLogArtifact, eventLogFile, enc)
+		eventsFile, err := createBackupStream(dir, eventLogArtifact, eventLogFile, enc, olderForm)
 		if err != nil {
 			return fmt.Errorf("create event log backup: %w", err)
 		}
@@ -549,7 +585,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	artifacts := []backup.Artifact{eventArtifact}
-	a, err := captureFullBackupPostgresState(ctx, tx, eventCut, key, manifestIdentity, protection, dir, enc)
+	a, err := captureFullBackupPostgresState(ctx, tx, eventCut, key, manifestIdentity, protection, dir, enc, olderForm)
 	if err != nil {
 		return backup.FullManifest{}, err
 	}
@@ -571,8 +607,10 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	}
 	artifacts = append(artifacts, reports)
 
-	manifest := backup.NewFullManifest(artifacts)
-	manifest.CutAt = &cutAt
+	manifest := backup.NewFullManifest(append(artifacts, backup.DatabaseSchemaArtifact(schema)))
+	if !olderForm {
+		manifest.CutAt = &cutAt
+	}
 	manifest.Encryption = enc.manifestEncryption()
 	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(dir, backup.FullManifestName), manifest, key); err != nil {
 		return backup.FullManifest{}, err
@@ -585,12 +623,12 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 // defer for every error path before this stage commits.
 func captureFullBackupPostgresState(
 	ctx context.Context, tx *backup.PostgresStateSnapshot, eventCut uint64,
-	key []byte, identity backup.PostgresStateIdentity, protection *eventProtectionRuntime, dir string, enc *fullBackupEncryption,
+	key []byte, identity backup.PostgresStateIdentity, protection *eventProtectionRuntime, dir string, enc *fullBackupEncryption, olderForm bool,
 ) (backup.Artifact, error) {
 	if protection.custody != nil {
 		identity.Protection = eventprivacy.SourcePostgresProtection{Policy: protection.policy, Custody: protection.custody, Cut: eventCut}
 	}
-	pgFile, err := createBackupStream(dir, postgresStateArtifact, postgresStateFile, enc)
+	pgFile, err := createBackupStream(dir, postgresStateArtifact, postgresStateFile, enc, olderForm)
 	if err != nil {
 		return backup.Artifact{}, fmt.Errorf("create postgres state backup: %w", err)
 	}

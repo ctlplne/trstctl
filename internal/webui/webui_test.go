@@ -206,3 +206,20 @@ func TestEmbeddedUIIsARealBuild(t *testing.T) {
 		t.Fatalf("TRSTCTL_REQUIRE_BUILT_UI is set but the embedded index.html is the placeholder (run `make web` to embed a real Vite bundle) (SURFACE-006):\n%s", idx)
 	}
 }
+
+func TestRehearsalCopyMarksEveryPage(t *testing.T) {
+	assets := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html><head></head><body></body></html>")}}
+	for path, marked := range map[string]bool{"/": true, "/certificates": true} {
+		for _, rehearsal := range []bool{false, true} {
+			handler := webui.Handler(assets)
+			if rehearsal {
+				handler = webui.Handler(webui.MarkRehearsalCopy(assets))
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if got := strings.Contains(rec.Body.String(), "trstctl-rehearsal-copy"); got != (rehearsal && marked) {
+				t.Errorf("%s rehearsal=%t: marked %t", path, rehearsal, got)
+			}
+		}
+	}
+}

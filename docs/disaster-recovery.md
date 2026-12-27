@@ -67,7 +67,8 @@ for the target build. Set `TRSTCTL_BUNDLED_PG_ARCHIVE_DIR` to its directory
 for preflight and the first restored start. Preflight never downloads it.
 A wrong checksum stops the check. Use the matching archive and retry.
 
-Take a fresh backup if it is over 26 hours old. Resolve any blockers before
+[Upgrade the one-program installation](runbooks/upgrade-standalone.md) walks through an upgrade with
+these commands. Take a fresh backup if it is over 26 hours old. Resolve any blockers before
 starting the new service. Keep the original stopped while testing.
 
 For a new installation created with the installer without `--start`, run
@@ -87,14 +88,83 @@ archive="$safe/second.trstctl"
 "$tool" standalone restore --archive "$archive" --key-file "$key" --home "$safe/restored"
 ```
 
-Start the intended release from the restored directory with the original
-settings and `TRSTCTL_BUNDLED_PG_CACHE_ROOT` set to that directory. Keep the
-matching signer beside the binary. Sign in again, compare certificate
-fingerprints, owners and audit events, and check a live endpoint. If the
-upgrade fails, stop it and restore the pre-upgrade archive to another unused
-home. Start the previous version there. Changes after the snapshot need
-separate reconciliation, including any external issuance or revocation.
-Do not use a database rollback to reverse an external revocation.
+Look at a restored copy only as a [rehearsal copy](#rehearse-on-a-copy): started
+with the original settings alone, it would act as the original. To recover for real,
+start the intended release from the restored directory with the original settings and
+`TRSTCTL_BUNDLED_PG_CACHE_ROOT` set to that directory. Keep the matching signer beside
+the binary, and do not run two copies. Sign in again, compare certificate fingerprints,
+owners and audit events, and check a live endpoint. If an upgrade fails, stop it and
+restore the pre-upgrade archive to another unused home. Start the previous version
+there. Changes after the snapshot need separate reconciliation, including any external
+issuance or revocation. Do not use a database rollback to reverse an external
+revocation.
+
+## Rehearse on a copy
+
+A restored copy has the original's data and settings. Started as it is, it would take
+jobs from your live agents, send real mail and order real certificates. Set
+`TRSTCTL_REHEARSAL_COPY=true` on a copy that you only want to look at:
+
+- it serves the console on this computer alone, on a free port that it prints;
+- it has no agent channel and no ACME, EST, SCEP, CMP, KMIP or SPIFFE endpoint;
+- it starts no schedules and no delivery worker, so no mail, webhook or order to a
+  certificate authority leaves it;
+- every page says that it is a rehearsal copy, and it refuses every change.
+
+The first start of a copy still upgrades its database, which is what you rehearse.
+Never set this on the original, and never point a copy at the original's database,
+event store or folders.
+
+### One-program installation
+
+Restore the backup into a new folder and start the new release there. The original may
+run meanwhile. Keep your other settings, but none that names a folder of the original by
+its full path.
+
+```bash
+"$root/bin/trstctl" standalone restore --archive "$archive" --key-file "$safe/recovery.key" --home "$root/rehearsal"
+cd "$root/rehearsal"
+TRSTCTL_REHEARSAL_COPY=true TRSTCTL_BUNDLED_PG_CACHE_ROOT="$root/rehearsal" "$root/bin/trstctl"
+```
+
+Open the `https://localhost:<port>` address that the log names, and sign in with your
+passphrase or an access key. Compare what you know: certificates, owners, people,
+settings. Press Ctrl-C to stop, and remove the `rehearsal` folder when you are done: it
+holds your keys.
+
+### Compose stack
+
+The copy is a second Compose project, with volumes of its own. From the stack's folder,
+after a [backup](runbooks/compose-backup-restore.md#back-up):
+
+```bash
+mkdir -p ../rehearsal
+cp compose.yaml .env ../rehearsal/
+cp compose.new.yaml ../rehearsal/compose.yaml   # only when you rehearse an upgrade
+backups="$PWD/backups"
+cd ../rehearsal
+sed -i.bak "s/^COMPOSE_PROJECT_NAME=.*/&-rehearsal/" .env
+grep -v '^TRSTCTL_BACKUP_DIR=' .env > .env.new && mv .env.new .env
+echo "TRSTCTL_BACKUP_DIR=$backups" >> .env
+cat > rehearsal.yaml <<'YAML'
+services:
+  trstctl:
+    environment:
+      TRSTCTL_REHEARSAL_COPY: "true"
+      TRSTCTL_REHEARSAL_COPY_ADDR: ":8443"
+    ports: !override
+      - "127.0.0.1:18443:8443"
+YAML
+docker compose run --rm -T restore < /safe/place/backup.key
+docker compose -f compose.yaml -f rehearsal.yaml up --detach --wait --wait-timeout 300
+```
+
+Open https://localhost:18443 and sign in. When you are done, remove the copy and its
+data, from the `rehearsal` folder only:
+
+```bash
+docker compose -f compose.yaml -f rehearsal.yaml down --volumes
+```
 
 ## Recovery with external storage
 

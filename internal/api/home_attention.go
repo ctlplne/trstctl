@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -36,7 +37,11 @@ type homeAttentionResponse struct {
 	InstallationsUnconfirmed *int `json:"installations_unconfirmed,omitempty"`
 	// RenewalsWaiting lists the sites whose renewal waits for an agent that does not answer.
 	RenewalsWaiting []renewalWait `json:"renewals_waiting,omitempty"`
-	RevokedServed   *int          `json:"revoked_served,omitempty"`
+	// AgentsToReplace lists the sites whose renewal fails until the host's old agent is replaced.
+	AgentsToReplace []homeAgentToReplace `json:"agents_to_replace,omitempty"`
+	// OldAgents says when the hosts that still run an old agent lose the control plane.
+	OldAgents     *homeOldAgents `json:"old_agents,omitempty"`
+	RevokedServed *int           `json:"revoked_served,omitempty"`
 	// RefusedCertificates lists the identities whose CA sent a certificate that the rule
 	// refuses, and that wait for a person.
 	RefusedCertificates []homeRefusedCertificate `json:"refused_certificates,omitempty"`
@@ -48,6 +53,20 @@ type homeAttentionResponse struct {
 	// OwnershipLapseStopsRenewal says which of the two happens to the sites of a lapsed owner
 	// record: nothing of theirs is renewed, or they renew and a person is asked again.
 	OwnershipLapseStopsRenewal bool `json:"ownership_lapse_stops_renewal"`
+}
+
+type homeOldAgents struct {
+	Count  int       `json:"count"`
+	Names  []string  `json:"names"`
+	EndsAt time.Time `json:"ends_at"`
+}
+
+type homeAgentToReplace struct {
+	IdentityID   string    `json:"identity_id"`
+	Name         string    `json:"name"`
+	AgentName    string    `json:"agent_name"`
+	AgentRelease string    `json:"agent_release"`
+	EndsAt       time.Time `json:"ends_at"`
 }
 
 type homeRefusedCertificate struct {
@@ -91,6 +110,24 @@ func (a *API) rulesEnding(r *http.Request, tenantID string, now time.Time) ([]ho
 	return out, nil
 }
 
+// oldAgentsAttention adds the sites whose renewal waits for a newer agent, and the day on
+// which every host with an old agent loses the control plane.
+func (a *API) oldAgentsAttention(ctx context.Context, tenantID string, out *homeAttentionResponse) error {
+	replace, err := a.store.RenewalsNeedingNewAgent(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	for _, site := range replace {
+		out.AgentsToReplace = append(out.AgentsToReplace, homeAgentToReplace{IdentityID: site.IdentityID, Name: site.Name,
+			AgentName: site.Agent.Name, AgentRelease: site.Agent.Release, EndsAt: site.EndsAt})
+	}
+	old, err := a.store.OldAgentsCutOff(ctx, tenantID)
+	if err == nil && old.Count > 0 {
+		out.OldAgents = &homeOldAgents{Count: old.Count, Names: old.Names, EndsAt: old.At}
+	}
+	return err
+}
+
 func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
@@ -126,6 +163,13 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 	if out.RenewalsWaiting, err = a.renewalWaits(r.Context(), tenantID, nil, time.Now().UTC()); err != nil {
 		a.writeError(w, err)
 		return
+	}
+	// Both name agents, so only a reader of agents sees them.
+	if a.approvalPermissionAuthorized(r, principal, tenantID, authz.AgentsRead) {
+		if err := a.oldAgentsAttention(r.Context(), tenantID, &out); err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	refused, err := a.store.ExternalCAWaitingRefusals(r.Context(), tenantID)
 	if err != nil {

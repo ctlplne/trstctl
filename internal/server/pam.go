@@ -1352,7 +1352,8 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 	if err != nil {
 		return time.Time{}, err
 	}
-	if found && (canonical.Type != projections.EventPAMSessionActivationRequested || canonical.TenantID != tenantID || !bytes.Equal(canonical.Data, data)) {
+	if found && (canonical.Type != projections.EventPAMSessionActivationRequested && canonical.Type != projections.EventPAMSessionActivationRepeated ||
+		canonical.TenantID != tenantID || !bytes.Equal(canonical.Data, data)) {
 		return time.Time{}, fmt.Errorf("%w: PAM request_id already belongs to a different activation", orchestrator.ErrIdempotencyConflict)
 	}
 	if found && req.TargetType == pamTargetSSH {
@@ -1366,6 +1367,11 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 			candidate := events.Event{
 				ID: eventID, Type: projections.EventPAMSessionActivationRequested,
 				TenantID: tenantID, Time: s.clock().UTC().Truncate(time.Microsecond), Data: data,
+			}
+			if again, err := s.store.PAMApprovalTriedBeforeTx(ctx, tx, tenantID, sessionID, use.RequestID); err != nil {
+				return err
+			} else if again {
+				candidate.Type = projections.EventPAMSessionActivationRepeated
 			}
 			if actor, ok := events.ActorFromContext(ctx); ok {
 				candidate.Actor = &actor

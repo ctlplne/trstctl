@@ -379,17 +379,21 @@ const (
 	EventHoneyTokenRevoked     = "honeytoken.revoked"
 	// EventHoneyTokenWatchGapOpened and EventHoneyTokenWatchGapClosed bound a
 	// decoy login's monitoring gap (Q6-L10).
-	EventHoneyTokenWatchGapOpened       = "honeytoken.watch_gap.opened"
-	EventHoneyTokenWatchGapClosed       = "honeytoken.watch_gap.closed"
-	EventAWSHoneyTokenCreated           = "honeytoken.aws.created"
-	EventAWSHoneyScanPage               = "honeytoken.aws.scan_page"
-	EventAWSHoneyTrailObjectScanned     = "honeytoken.aws.trail_object_scanned"
-	EventAWSHoneyTokenRearmed           = "honeytoken.aws.rearmed"
-	EventPAMSessionStarted              = "pam.session.started"
-	EventPAMTargetRegistered            = "pam.target.registered"
-	EventPAMTargetDisabled              = "pam.target.disabled"
-	EventPAMTargetUpdated               = "pam.target.updated"
-	EventPAMSessionActivationRequested  = "pam.session.activation_requested"
+	EventHoneyTokenWatchGapOpened      = "honeytoken.watch_gap.opened"
+	EventHoneyTokenWatchGapClosed      = "honeytoken.watch_gap.closed"
+	EventAWSHoneyTokenCreated          = "honeytoken.aws.created"
+	EventAWSHoneyScanPage              = "honeytoken.aws.scan_page"
+	EventAWSHoneyTrailObjectScanned    = "honeytoken.aws.trail_object_scanned"
+	EventAWSHoneyTokenRearmed          = "honeytoken.aws.rearmed"
+	EventPAMSessionStarted             = "pam.session.started"
+	EventPAMTargetRegistered           = "pam.target.registered"
+	EventPAMTargetDisabled             = "pam.target.disabled"
+	EventPAMTargetUpdated              = "pam.target.updated"
+	EventPAMSessionActivationRequested = "pam.session.activation_requested"
+	// EventPAMSessionActivationRepeated is the same for another try with an approval that an
+	// earlier try gave back. It has a name of its own: the last release knows no approval that
+	// was given back, takes it as spent and refuses the name above for it; it skips this one.
+	EventPAMSessionActivationRepeated   = "pam.session.activation_repeated"
 	EventPAMSSHSigningRecoveryRequested = "pam.session.ssh_signing_recovery_requested"
 	EventPAMSSHSigningRecovered         = "pam.session.ssh_signing_recovered"
 	EventPAMSessionActivationReleased   = "pam.session.activation_released"
@@ -6883,6 +6887,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMCheckoutEmergencyReleased:             {1: true},
 	EventPAMCheckoutEnded:                         {1: true},
 	EventPAMSessionActivationRequested:            {1: true},
+	EventPAMSessionActivationRepeated:             {1: true},
 	EventPAMSSHSigningRecoveryRequested:           {1: true},
 	EventPAMSSHSigningRecovered:                   {1: true},
 	EventPAMSessionActivationReleased:             {1: true},
@@ -10760,7 +10765,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ApplyAWSHoneyTokenRearmedTx(ctx, tx, e.TenantID, pl.ID, pl.ExpectedGeneration)
-	case EventPAMSessionActivationRequested:
+	case EventPAMSessionActivationRequested, EventPAMSessionActivationRepeated:
 		var pl PAMSessionActivationRequested
 		if err := decode(e, &pl); err != nil {
 			return err

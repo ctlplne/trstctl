@@ -4,7 +4,8 @@ This runbook upgrades the Helm chart and rolls it back when readiness, signer
 health, agent heartbeat, or inventory checks fail. It covers the control-plane
 chart in `deploy/helm/trstctl` and the fleet surfaces that chart exposes.
 
-A Compose evaluation has its own [upgrade and rollback](compose-upgrade.md).
+A Compose evaluation has its own [upgrade and rollback](compose-upgrade.md), and so does the
+[one-program installation](upgrade-standalone.md).
 
 Use `trstctl --check-config` in the deployment environment first.
 `--upgrade-preflight` requires external PostgreSQL. The standalone evaluation with its
@@ -89,9 +90,47 @@ pipelines on a test installation first.
   `Idempotency-Key` is refused (`approval_already_granted`) and names the approved request.
 - **Offboarding ends more**: privileged sessions, SSH certificates, waiting requests and the
   emergency responder entry. An operator can no longer revoke an administrator's access keys.
-- **Command line**: `trstctl-cli` waits two minutes for an answer instead of 30 seconds, `trstctl
+- **Command line**: `trstctl-cli` says on standard error when a list shows one page of more,
+  waits two minutes for an answer instead of 30 seconds, `trstctl
   token create --list-scopes` prints a second column, and `trstctl-cli mcp serve` lists about 40
   tools unless you add `--tools all`.
+- **Certificate serial numbers are written in whole bytes**, as `openssl x509 -serial` prints
+  them, so one that was shown as `3c11...` reads `03c11...` in the API, the revocation report and
+  the exports. A script that compares the text with a stored serial has to accept both. Lookups
+  by serial accept either form.
+- **A full backup is encrypted throughout.** The two history files are `events.jsonl.enc` and
+  `postgres-state.jsonl.enc`, so a script that reads `events.jsonl` out of a backup has to
+  change. A backup of a database that 0.7.5 left, taken before the upgrade, still has the old
+  form. A backup into a folder that already holds one is refused: give each run a new folder, or
+  end the name with a slash.
+- **The preflight blocks on a backup folder that holds no backup** (`backup_unusable`), also when
+  no migration needs a backup.
+- **`ca.default_profile` now applies when a managed CA issues a certificate.** A request that
+  relied on the gap gets `400` with the name that was refused. Ask first with `trstctl-cli ca
+  authorities evaluate-leaf`.
+- **Only a project's administrators decide who joins a secrets project** (`403`,
+  `project_admin_required`).
+- **More requests are refused where they were accepted**: a rotation with `old_ref: none` once
+  trstctl made the account in use (`409`), a ServiceNow correlation ID with `^`, a line break or
+  more than 100 characters (`400`), a discovery source with the name of another one (`409`), a
+  Kubernetes issuer with `ttlSeconds` under 600, and a `principal_prefix` with other characters
+  than letters, digits, `.`, `_`, `:` and `-`.
+- **Error codes change**: while PostgreSQL cannot be reached the API answers `503`
+  (`datastore_unavailable`) where it answered `401` or `500`, and a missing Transit key answers
+  `404`.
+- **`revocation compare --apply` exits with 1** when the server refuses to revoke a certificate.
+- **A TSIG secret is read as base64**, the form `tsig-keygen` prints. A plain-text secret that
+  is also valid base64 is now decoded, and the DNS server refuses the signature.
+- **CAA records are read from your validation resolver**, and a lookup that fails refuses the
+  order.
+- **`helm upgrade` checks the chart's values** and the new settings before it replaces the pod.
+- **Sites whose first installation check failed are picked up** and may be renewed at once. Pause
+  or close a site first if it must not be.
+- **A move takes over a certificate file only when the host proves that it holds the old key.**
+  Hosts with an agent of 0.7.5 or earlier wait for your confirmation.
+- **Alerts and failed deliveries can carry the last lines of a host's failed command.** A
+  receiver that reads the text gets more of it.
+- **Provider edition:** a customer is claimed by its first administrative sign-in.
 
 The [changelog](https://github.com/ctlplne/trstctl/blob/main/CHANGELOG.md) has the reason for each.
 
@@ -497,6 +536,14 @@ If isolated signer mode is enabled:
 kubectl -n trstctl rollout status deployment/trstctl-signer --timeout=10m
 ```
 
+## Update the host agents
+
+`helm upgrade` replaces what the chart runs. Agents that run on your machines, and an agent
+DaemonSet that you applied from a release's `trstctl-agent-daemonset.yaml`, stay as they are.
+Once you are sure that you will not roll back, apply the new release's DaemonSet file, and
+[replace each host agent](upgrade-standalone.md#replace-the-host-agents). Replace agents of
+0.7.5 or earlier at once: they cannot finish a renewal that was interrupted.
+
 ## Expected metrics and logs
 
 - `/readyz` returns `200` after each Deployment becomes Ready.
@@ -555,6 +602,13 @@ left it. That is safe when the preflight's rollback method was
 [A failed upgrade](../migrations.md#a-failed-upgrade)). When it was
 `restore_backup` and the destructive migration ran, restore the pre-upgrade
 backup first ([Restoring](../disaster-recovery.md#restoring)).
+
+While the previous release runs, never run `trstctl --rebuild` with it: a rebuild reads
+the whole history again, and some records of the newer release can stop an organization,
+or all of them. If its view of the data is damaged, go forward again with the newer
+release, or restore the backup from before the upgrade. 0.7.5 may also refuse to erase a
+person whose records the newer release added to; that erasure waits until the newer
+release runs again.
 
 An older build cannot revoke the dynamic-secret leases this release issued.
 Before rolling back past it, follow

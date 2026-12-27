@@ -200,6 +200,7 @@ without changing anything ([Database migrations & upgrades](migrations.md)).
 | [Install](runbooks/install.md) | a production install, proven before it takes traffic |
 | [Upgrade and rollback](runbooks/upgrade-rollback.md) | the chart upgrade, the database preflight, both rollback methods |
 | [Compose evaluation](runbooks/compose-backup-restore.md) | backup and restore of the Compose stack, and its [upgrade and rollback](runbooks/compose-upgrade.md) |
+| [One-program installation](runbooks/upgrade-standalone.md) | upgrade without Docker, replacing the host agents, going back |
 | [Disaster recovery drill](runbooks/disaster-recovery-drill.md) | backup, restore into an isolated target, the read-back checks |
 | [Failover](runbooks/failover.md) | replica, leader, datastore and signer failover |
 | [Failover rehearsal](runbooks/failover-rehearsal.md) | two replicas and their signer on one computer, and the signing keys under a KMS |
@@ -330,7 +331,8 @@ not start again. The first start of a later release renews them. Then, within th
 - Upgrade the agents. An agent of 0.7.5 or earlier does not learn the renewed agent CA and
   loses the control plane on the old certificate's last day; it then needs the new
   `agent-ca.crt` in its `--ca-bundle`. Keep the HTTPS certificate in that file too:
-  `trstctl agent-trust-bundle` prints both.
+  `trstctl agent-trust-bundle` prints both. Home counts these agents, names them and says the
+  day.
 - Give the new `issuing-ca.crt` to the systems that verify certificates of the built-in CA.
 
 ### Connection budget

@@ -549,8 +549,10 @@ tenant `secret://` reference. Issuance and removal run through its durable outbo
 the PAM expiry worker records completion only after provider removal completes.
 PostgreSQL also enforces the credential deadline with `rolvaliduntil` if the
 worker is unavailable. SSH access ends at the certificate `valid_before` time.
-The event trail is filterable by `pam.session.activation_requested`, `pam.session.started`, and
-`pam.session.expired`; credential material is not written into those events.
+The event trail is filterable by `pam.session.activation_requested` (or
+`pam.session.activation_repeated` for another try with an approval that was given back),
+`pam.session.started`, and `pam.session.expired`; credential material is not written into
+those events.
 For early incident containment, `POST /api/v1/access/sessions/{id}/revoke`
 requires an `Idempotency-Key` and a nonempty `reason`. The original requester
 can revoke their own session with `access:sessions.open`. Revoking another

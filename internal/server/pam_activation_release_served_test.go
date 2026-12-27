@@ -85,8 +85,10 @@ func TestServedPAMFailedActivationGivesTheApprovalBack(t *testing.T) {
 			t.Fatalf("after try %d the record shows %d releases", i+1, got)
 		}
 	}
-	if got := pamEventCount(t, h, "pam.session.activation_requested"); got != 2 {
-		t.Fatalf("the record shows %d tries, want 2", got)
+	// Release 0.7.5 knows no approval that was given back. The second try has a name that it
+	// skips, or it could not read the organization's history any more after going back.
+	if first, again := pamEventCount(t, h, "pam.session.activation_requested"), pamEventCount(t, h, "pam.session.activation_repeated"); first != 1 || again != 1 {
+		t.Fatalf("the record shows %d first and %d repeated tries, want one of each", first, again)
 	}
 	// The key of a released try never opens anything: nothing of it can be handed out later.
 	status, body := open("release-try-" + uuid.NewString())

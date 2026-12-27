@@ -319,7 +319,10 @@ func WritePostgresStateTxWithKey(ctx context.Context, snapshot *PostgresStateSna
 	if err := guardPostgresStateSnapshotTx(ctx, tx); err != nil {
 		return PostgresStateSummary{}, err
 	}
-	tables := postgresStateTables()
+	tables, err := presentStateTables(ctx, tx)
+	if err != nil {
+		return PostgresStateSummary{}, err
+	}
 	bw := bufio.NewWriter(w)
 	dig := newDigest(key)
 	mw := io.MultiWriter(bw, dig)
@@ -639,10 +642,14 @@ func restorePostgresStateAdmitted(ctx context.Context, st *store.Store, r io.Rea
 		if err != nil {
 			return summary, err
 		}
+		columns, err := restoredColumns(ctx, tx, table, rows)
+		if err != nil {
+			return summary, err
+		}
 		q := fmt.Sprintf(
-			`INSERT INTO %s OVERRIDING SYSTEM VALUE
-			 SELECT * FROM jsonb_populate_recordset(NULL::%s, $1::jsonb)`,
-			quotedTable, quotedTable)
+			`INSERT INTO %s (%s) OVERRIDING SYSTEM VALUE
+			 SELECT %s FROM jsonb_populate_recordset(NULL::%s, $1::jsonb)`,
+			quotedTable, columns, columns, quotedTable)
 		if table == "ca_signer_handle_claims" {
 			// PostgreSQL renders both SQL NULL and the JSONB value `null` as
 			// JSON null in to_jsonb(record). A prepared claim cannot have a SQL
@@ -1359,7 +1366,17 @@ func verifyPostgresStateSignature(tr postgresStateTrailer, anchors [][]byte) err
 
 func validatePostgresStateTables(tables []string) error {
 	got := append([]string(nil), tables...)
-	want := postgresStateTables()
+	listed := make(map[string]bool, len(got))
+	for _, table := range got {
+		listed[table] = true
+	}
+	// A set from an older release does not have the tables that came later.
+	var want []string
+	for _, table := range postgresStateTables() {
+		if _, later := stateTablesAddedIn[table]; !later || listed[table] {
+			want = append(want, table)
+		}
+	}
 	sort.Strings(got)
 	sort.Strings(want)
 	if len(got) != len(want) {
@@ -1388,6 +1405,7 @@ func postgresStateRestoreOrder() ([]string, error) {
 		// Admission must remain denied after restore even when privacy retention
 		// removed the original poison event from the paired log artifact.
 		"projection_tenant_quarantines",
+		// An erasure that is owed comes back with the marker it belongs to.
 		"projection_held_erasures",
 		// Restore the global CA signer-handle first-writer fence with the
 		// independent receivers before the recovered server accepts CA work.
@@ -1590,8 +1608,10 @@ func validatePostgresStateRestoreOrder(order []string) error {
 			return fmt.Errorf("backup: postgres-state restore order invalid: %w", err)
 		}
 	}
-	if err := validatePostgresStateTables(order); err != nil {
-		return fmt.Errorf("backup: postgres-state restore order invalid: %w", err)
+	// Every classified table, not only those a set lists: a table left out of the
+	// order stops every restore.
+	if err := validatePostgresStateTables(order); err != nil || len(order) != len(postgresStateTables()) {
+		return fmt.Errorf("backup: postgres-state restore order invalid: it has %d tables, the table manifest has %d: %v", len(order), len(postgresStateTables()), err)
 	}
 	return nil
 }

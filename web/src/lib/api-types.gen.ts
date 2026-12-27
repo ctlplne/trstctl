@@ -6609,9 +6609,11 @@ export interface HandedOverList {
 }
 
 export interface HomeAttention {
+  agents_to_replace?: { agent_name: string; agent_release: string; ends_at: string; identity_id: string; name: string }[];
   ended_served?: HomeCount;
   installations_unconfirmed?: number;
   lapsed_sites?: number;
+  old_agents?: { count: number; ends_at: string; names: string[] };
   owners_lapsed?: number;
   ownership_lapse_stops_renewal: boolean;
   refused_certificates?: { detail: string; identity_id: string }[];

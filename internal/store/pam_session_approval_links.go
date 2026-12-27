@@ -40,6 +40,16 @@ func (s *Store) ApplyPAMSessionApprovalLinkTx(ctx context.Context, tx pgx.Tx, te
 	return nil
 }
 
+// PAMApprovalTriedBeforeTx reports that an earlier try activated this approval for another
+// session. That try gave the approval back, or it could not be used again.
+func (s *Store) PAMApprovalTriedBeforeTx(ctx context.Context, tx pgx.Tx, tenantID, sessionID, approvalRequestID string) (bool, error) {
+	var tried bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pam_session_approval_links
+		WHERE tenant_id = $1::uuid AND approval_request_id = $3::uuid AND session_id <> $2::uuid)`,
+		tenantID, sessionID, approvalRequestID).Scan(&tried)
+	return tried, err
+}
+
 // PAMSessionApprovalLinkTx is the approval a session's activation consumed,
 // if its activation was recorded.
 func (s *Store) PAMSessionApprovalLinkTx(ctx context.Context, tx pgx.Tx, tenantID, sessionID string) (string, bool, error) {

@@ -1151,10 +1151,12 @@ func (s *servedCodeSigningService) deliverCommand(ctx context.Context, message o
 			return err // crash-equivalent: retry, do not create a false terminal event
 		}
 	}
+	eventType := projections.EventCodeSigningCompleted
 	completed := projections.CodeSigningCompleted{
 		OperationID: op.OperationID, RequestHash: op.RequestHash, EphemeralHandle: ephemeralHandle,
 	}
 	if s.cfg.TransparencyOff {
+		eventType = projections.EventCodeSigningCompletedNotLogged
 		response.TransparencyDestination, response.Transparency = "", projections.CodeSigningNotLogged
 		completed.Transparency = projections.CodeSigningNotLogged
 	} else {
@@ -1167,7 +1169,7 @@ func (s *servedCodeSigningService) deliverCommand(ctx context.Context, message o
 	if completed.Response, err = json.Marshal(response); err != nil {
 		return err
 	}
-	return s.appendAndProject(ctx, op.TenantID, projections.EventCodeSigningCompleted, op.OperationID, completed)
+	return s.appendAndProject(ctx, op.TenantID, eventType, op.OperationID, completed)
 }
 
 func (s *servedCodeSigningService) codeSigningCommandOperation(ctx context.Context, message orchestrator.Message) (store.CodeSigningOperation, bool, error) {

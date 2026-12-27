@@ -49,6 +49,9 @@ type UpgradeBackup struct {
 	// Fresh is a verified backup taken within backup.FreshFor.
 	Fresh  bool   `json:"fresh"`
 	Detail string `json:"detail,omitempty"`
+	// unusable marks a named folder that was checked and holds no backup that
+	// could be restored. A check that has not finished does not set it.
+	unusable bool
 }
 
 // UpgradeRollback is how this upgrade is undone.
@@ -169,6 +172,11 @@ func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 	if len(plan.NewerThanBinary) > 0 {
 		warn("schema_newer_than_binary", fmt.Sprintf("a newer binary migrated this database (versions %v); this binary runs against it only because those migrations were additive", plan.NewerThanBinary))
 	}
+	// Somebody named a folder to fall back on. Saying "ready" over it would have
+	// them upgrade with nothing to go back to.
+	if bk.unusable && !fresh {
+		block("backup_unusable", "the backup folder that TRSTCTL_BACKUP_DIRECTORY names holds no complete backup that verifies: "+bk.Detail)
+	}
 	if len(plan.InvalidIndexes) > 0 {
 		warn("invalid_index", strings.Join(plan.InvalidIndexes, ", ")+" was left invalid by a failed concurrent build; the migration that builds it drops and rebuilds it, and any other must be dropped by hand")
 	}
@@ -192,7 +200,11 @@ func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 	case fresh:
 		out.Rollback = UpgradeRollback{Method: "rerun", Detail: "a new database: a failed run keeps the migrations before the failure, and the next run continues from there"}
 	case len(destructive) == 0:
-		out.Rollback = UpgradeRollback{Method: "redeploy_previous_binary", Detail: "every pending migration is additive: one that fails is undone or completed by the next run, and the previous binary runs against whatever was applied"}
+		detail := "every pending migration is additive: one that fails is undone or completed by the next run, and the previous binary runs against whatever was applied"
+		if mode == recoveryStandalone {
+			detail += ". To go back, stop the service and start the previous programs on the same directory; keep the backup from before the upgrade in case they do not start"
+		}
+		out.Rollback = UpgradeRollback{Method: "redeploy_previous_binary", Detail: detail}
 		if !bk.Fresh {
 			warn("no_fresh_backup", "no verified backup from the last 26 hours is visible: "+backupHint+" so an unexpected failure still has a restore point")
 		}
@@ -219,7 +231,7 @@ func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyR
 		if errors.Is(err, backup.ErrVerificationPending) {
 			return UpgradeBackup{Configured: true, Detail: "backup verification is still running"}
 		}
-		return UpgradeBackup{Configured: true, Detail: "the configured backup directory holds no readable backup"}
+		return UpgradeBackup{Configured: true, unusable: true, Detail: "the configured backup directory holds no readable backup"}
 	}
 	out := UpgradeBackup{Configured: true, Verified: report.Verified}
 	if !report.CreatedAt.IsZero() {
@@ -227,6 +239,7 @@ func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyR
 		out.Fresh = report.Verified && now.Sub(report.CreatedAt) <= backup.FreshFor
 	}
 	if !report.Verified {
+		out.unusable = true
 		out.Detail = "the latest backup did not verify against its manifest"
 	}
 	return out
@@ -349,10 +362,11 @@ const failedUpgradeHint = "every migration before the failed one is applied and 
 
 // startupUpgradeAttrs are the log fields for the migrations a starting server
 // is about to apply: how many, which are destructive or run outside a
-// transaction, and how the upgrade is undone. Startup does not read the backup.
-func startupUpgradeAttrs(plan store.UpgradePlan) []any {
-	v := EvaluateUpgradePreflight(plan, UpgradeBackup{}, time.Now())
-	attrs := []any{"count", len(v.Pending), "rollback", v.Rollback.Method}
+// transaction, and how the upgrade is undone and why. Startup does not read the
+// backup.
+func startupUpgradeAttrs(plan store.UpgradePlan, mode string) []any {
+	v := evaluateUpgradePreflight(plan, UpgradeBackup{}, time.Now(), mode)
+	attrs := []any{"count", len(v.Pending), "rollback", v.Rollback.Method, "rollback_reason", v.Rollback.Detail}
 	if plan.SchemaVersion == 0 {
 		return attrs
 	}

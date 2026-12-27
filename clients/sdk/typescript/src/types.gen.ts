@@ -23544,11 +23544,31 @@ export interface components {
             items: components["schemas"]["HandOverItem"][];
         };
         HomeAttention: {
+            /** @description Sites whose renewal keeps failing until the old agent on their host is replaced, the certificate that ends first before the others. */
+            agents_to_replace?: {
+                agent_name: string;
+                agent_release: string;
+                /** Format: date-time */
+                ends_at: string;
+                /** Format: uuid */
+                identity_id: string;
+                name: string;
+            }[];
             ended_served?: components["schemas"]["HomeCount"];
             /** @description Sites whose installed certificate no check has found at its listener yet. */
             installations_unconfirmed?: number;
             /** @description Sites in service that those owner records stand for. */
             lapsed_sites?: number;
+            old_agents?: {
+                count: number;
+                /**
+                 * Format: date-time
+                 * @description When their agent CA certificate ends.
+                 */
+                ends_at: string;
+                /** @description The first of them, by name. */
+                names: string[];
+            };
             /** @description Owner records whose confirmation ended. Left out when the reader may not read owners. */
             owners_lapsed?: number;
             /** @description Whether nothing of a lapsed owner record's sites is renewed, or they renew and a person is asked again. */

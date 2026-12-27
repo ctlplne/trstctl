@@ -57,7 +57,7 @@ func TestFullRestoreDecryptsItsInputsInThePrivateStage(t *testing.T) {
 		{eventLogArtifact, eventLogFile, "verified events"},
 		{postgresStateArtifact, postgresStateFile, "verified rows"},
 	} {
-		stream, err := createBackupStream(source, item.name, item.file, enc)
+		stream, err := createBackupStream(source, item.name, item.file, enc, false)
 		if err != nil {
 			t.Fatal(err)
 		}

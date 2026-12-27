@@ -52,7 +52,9 @@ A backup holds everything that makes the restored stack the same installation:
   and the session key. They are the keys that open everything above.
 
 Everything is encrypted with your backup key, including the stack's keys, its history and its
-database; only the list of the parts (`manifest.json`) and the CA certificate stay readable. That is why the key
+database; only the list of the parts (`manifest.json`) and the CA certificate stay readable. There is one
+exception, the backup that you take [before an upgrade](compose-upgrade.md) of a 0.7.5 stack: so that 0.7.5 can
+restore it, its event history and database rows are not encrypted, and the command says so. That is why the key
 and the folder must stay apart: **anyone who holds both can open every key of the installation.**
 Copy the folder off this computer after each backup, and test the restore before you need it.
 
@@ -117,5 +119,6 @@ A restore that stopped can be run again.
 
 ## Roll back after an upgrade
 
-The [upgrade runbook](compose-upgrade.md) asks for a backup before it changes anything. To go back,
-restore that backup into an empty project with the previous release's `compose.yaml`.
+The [upgrade runbook](compose-upgrade.md#roll-back) asks for a backup before it changes anything, and
+says how to go back: first by starting the previous file again, and by restoring the backup when that is
+not enough.

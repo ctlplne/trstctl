@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,4 +51,24 @@ func newestBackupSetDir(arg string) (string, error) {
 	}
 	sort.Strings(names)
 	return filepath.Join(arg, names[len(names)-1]), nil
+}
+
+// listedArtifacts counts the parts of a set as the operator knows them: the
+// manifest's note of the schema version is not one.
+func listedArtifacts(m backup.FullManifest) int {
+	if m.DatabaseSchema() == 0 {
+		return len(m.Artifacts)
+	}
+	return len(m.Artifacts) - 1
+}
+
+// printOlderForm says how a set of an older release's database differs, because
+// the two files of its history are not encrypted.
+func printOlderForm(w io.Writer, m backup.FullManifest) {
+	schema := m.DatabaseSchema()
+	if schema == 0 || schema > backup.LastPlainStreamSchema {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "The database is at schema version %d, of release 0.7.5 or earlier, so this backup is written in the form that release can restore: "+
+		"the signing keys are encrypted, the event history (events.jsonl) and the database rows (postgres-state.jsonl) are not. Keep the folder as private as the keys.\n", schema)
 }

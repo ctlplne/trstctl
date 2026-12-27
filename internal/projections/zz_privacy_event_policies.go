@@ -1376,6 +1376,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 			privacyRule("/disabled_by", exact), privacyRule("/reason", clear),
 		),
 		{EventPAMSessionActivationRequested, 1}: pamSessionActivationRequested,
+		{EventPAMSessionActivationRepeated, 1}:  pamSessionActivationRequested,
 		{EventPAMSSHSigningRecoveryRequested, 1}: privacyRules(
 			privacyRule("/id", opaque), privacyRule("/key_id", opaque),
 			privacyRule("/reason", clear),
@@ -2091,6 +2092,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventPAMCheckoutEnded, 1}:                                                           privacyPayloadShape[PAMCheckoutEnded](),
 		{EventPAMCheckoutEmergencyReleased, 1}:                                               privacyPayloadShape[PAMCheckoutEmergencyReleased](),
 		{EventPAMSessionActivationRequested, 1}:                                              privacyPayloadShape[PAMSessionActivationRequested](),
+		{EventPAMSessionActivationRepeated, 1}:                                               privacyPayloadShape[PAMSessionActivationRequested](),
 		{EventPAMSSHSigningRecoveryRequested, 1}:                                             privacyPayloadShape[PAMSSHSigningRecoveryRequested](),
 		{EventPAMSSHSigningRecovered, 1}:                                                     privacyPayloadShape[PAMSSHSigningRecovered](),
 		{EventPAMSessionActivationReleased, 1}:                                               privacyPayloadShape[PAMSessionActivationReleased](),
@@ -2509,6 +2511,7 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 		{EventLicensedCryptoMigrationAssetCompleted, 1}:                            privacyPayloadShape[LicensedCryptoMigrationAssetCompleted](),
 		{EventLicensedCryptoMigrationRollbackCompleted, 1}:                         privacyPayloadShape[LicensedCryptoMigrationRollbackCompleted](),
 		{EventCodeSigningCompleted, 1}:                                             privacyPayloadShape[CodeSigningCompleted](),
+		{EventCodeSigningCompletedNotLogged, 1}:                                    privacyPayloadShape[CodeSigningCompleted](),
 		{EventCodeSigningFailed, 1}:                                                privacyPayloadShape[CodeSigningFailed](),
 		{EventCodeSigningEphemeralDestroyed, 1}:                                    privacyPayloadShape[CodeSigningCommandReference](),
 		{EventCodeSigningCertificateAttached, 1}:                                   privacyPayloadShape[CodeSigningCertificateAttached](),
@@ -2650,6 +2653,10 @@ func projectorRejectPrivacyRules() map[string][]events.PrivacyFieldRule {
 			privacyRule("/approval", opaque),
 		},
 		EventCodeSigningCompleted: {
+			privacyRule("/response", opaque),
+			privacyRule("/rekor_payload", opaque),
+		},
+		EventCodeSigningCompletedNotLogged: {
 			privacyRule("/response", opaque),
 			privacyRule("/rekor_payload", opaque),
 		},

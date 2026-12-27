@@ -63,6 +63,8 @@ source with a scoped credential after restart.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_SERVER_ADDR` | `127.0.0.1:8443` | HTTPS listener. The bare binary accepts only local connections by default. Set a specific interface address and port for remote clients. Compose configures its container listener separately. |
+| `TRSTCTL_REHEARSAL_COPY` | `false` | `true`: this is a restored copy that is only looked at, for [a rehearsal](disaster-recovery.md#rehearse-on-a-copy). The console is served on this computer alone, on a free port that the log names; there is no agent channel and no protocol endpoint; no schedule or delivery worker starts, so nothing leaves the outbox; every page says it is a rehearsal copy; and every change is refused. In a file: `rehearsal_copy.enabled`. |
+| `TRSTCTL_REHEARSAL_COPY_ADDR` | empty | Where a rehearsal copy serves the console instead of a free port on this computer. Only for a container, whose own network is separate and whose published port you bind to `127.0.0.1`. In a file: `rehearsal_copy.addr`. |
 | `TRSTCTL_METRICS_TOKEN_FILE` | empty | File containing one 64-character lowercase hexadecimal scrape token, with no newline. Empty disables `/metrics`; see [observability](observability.md). |
 | `TRSTCTL_SERVER_TLS_MODE` | `internal` | `internal` (self-signed), `file` (operator cert), or `disabled` (plaintext, dev only). |
 | `TRSTCTL_SERVER_TLS_CERT_FILE` | — | Server certificate chain (PEM); **required** when `mode=file`. |
@@ -1695,7 +1697,8 @@ A transparency log is a public, append-only list of what was signed, so that any
 check later that a signature was not made in secret. A closed network may have none. Set
 `code_signing.transparency` to `off` then. trstctl logs a warning once at each start, and
 every signature says that it is not logged: in the API and command-line answers, in the
-`codesign.completed` event that evidence exports carry, and on the Software Trust page.
+`codesign.completed_not_logged` event that evidence exports carry, and on the Software
+Trust page.
 Nothing is queued for publication, and a signature made this way has no Rekor bundle.
 
 ### Your own log

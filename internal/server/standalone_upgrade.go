@@ -59,8 +59,10 @@ func PreflightStandalone(ctx context.Context, path, keyFile string, migrations [
 func standaloneUpgradePlan(plan store.UpgradePlan, taken, now time.Time) UpgradePreflight {
 	fresh := !taken.After(now) && now.Sub(taken) <= backup.FreshFor
 	bk := UpgradeBackup{Configured: true, Verified: true, Fresh: fresh, TakenAt: taken.UTC().Format(time.RFC3339), Detail: "Authenticated standalone backup. PostgreSQL started in a private copy."}
-	out := EvaluateUpgradePreflight(plan, bk, now)
-	out.Rollback = UpgradeRollback{Method: "restore_backup", Detail: "Stop the new service. Restore this backup into a new evaluation home with trstctl standalone restore and run the previous version. Do not run two copies."}
+	// The same rule as the server's log and the other preflights decides how this
+	// upgrade is undone: the pending migrations, not the kind of installation.
+	out := evaluateUpgradePreflight(plan, bk, now, recoveryStandalone)
+	out.RecoveryMode = ""
 	if plan.SchemaVersion == 0 {
 		out.Blockers = append(out.Blockers, UpgradeFinding{Code: "uninitialized", Detail: "The restored database has no installed schema."})
 	}

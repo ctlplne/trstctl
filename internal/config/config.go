@@ -144,6 +144,7 @@ type Config struct {
 	ManagedKeys               ManagedKeys       `json:"managed_keys"`
 	Signer                    Signer            `json:"signer"`
 	Setup                     Setup             `json:"setup"`
+	RehearsalCopy             RehearsalCopy     `json:"rehearsal_copy,omitempty"`
 	CA                        CA                `json:"ca"`
 	Protocols                 Protocols         `json:"protocols"`
 	Auth                      Auth              `json:"auth"`
@@ -4650,6 +4651,8 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SIGNER_TRUST_OPERATOR_COMMAND", &c.Signer.TrustOperatorCommand)
 	setString(getenv, "TRSTCTL_SIGNER_AUTO_TRUST", &c.Signer.AutoTrust)
 	c.Setup.KubernetesPod = getenv("KUBERNETES_SERVICE_HOST") != ""
+	setBool(getenv, "TRSTCTL_REHEARSAL_COPY", &c.RehearsalCopy.Enabled)
+	setString(getenv, "TRSTCTL_REHEARSAL_COPY_ADDR", &c.RehearsalCopy.Addr)
 	setString(getenv, "TRSTCTL_SETUP_FIRST_RUN", &c.Setup.FirstRun)
 	setString(getenv, "TRSTCTL_SETUP_SECRET_TTL", &c.Setup.SecretTTL)
 	setString(getenv, "TRSTCTL_SETUP_PRINT_LINK", &c.Setup.PrintLink)

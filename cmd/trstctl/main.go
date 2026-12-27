@@ -412,7 +412,8 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err != nil {
 			return true, fmt.Errorf("full backup: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "wrote full backup with %d artifacts to %s\n", len(manifest.Artifacts), dir)
+		_, _ = fmt.Fprintf(stdout, "wrote full backup with %d artifacts to %s\n", listedArtifacts(manifest), dir)
+		printOlderForm(stdout, manifest)
 		return true, nil
 	}
 	if flags.restorePath != "" {

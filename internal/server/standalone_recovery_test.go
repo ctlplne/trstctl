@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +204,16 @@ func TestStandaloneRecoveryUpgradeUsesAuthenticatedTime(t *testing.T) {
 	fresh := standaloneUpgradePlan(p, now, now)
 	if !fresh.Ready || fresh.Rollback.Method != "restore_backup" || !strings.Contains(fresh.Rollback.Detail, "standalone restore") {
 		t.Fatalf("bad verdict %+v", fresh)
+	}
+	// One rule for every preflight and the server's log: additive migrations are
+	// undone by the previous programs, and the text says why.
+	additive := store.UpgradePlan{SchemaVersion: 5, BinaryVersion: 6, Pending: []store.UpgradeMigration{{Name: "migration", Version: 6, Transactional: true}}}
+	got := standaloneUpgradePlan(additive, now, now)
+	served := EvaluateUpgradePreflight(additive, got.Backup, now)
+	logged := startupUpgradeAttrs(additive, recoveryStandalone)
+	if got.Rollback.Method != "redeploy_previous_binary" || served.Rollback.Method != got.Rollback.Method ||
+		!strings.Contains(got.Rollback.Detail, "every pending migration is additive") || !slices.Contains(logged, any(got.Rollback.Detail)) {
+		t.Fatalf("verdicts differ: standalone %+v, served %+v, log %v", got.Rollback, served.Rollback, logged)
 	}
 	for _, delta := range []time.Duration{-27 * time.Hour, time.Hour} {
 		denied := standaloneUpgradePlan(p, now.Add(delta), now)

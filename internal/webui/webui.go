@@ -17,6 +17,35 @@ import (
 	"time"
 )
 
+// MarkRehearsalCopy returns the assets with a mark in the console's page, which
+// every path of the console answers with, so that the console can say that it
+// shows a rehearsal copy.
+func MarkRehearsalCopy(assets fs.FS) fs.FS { return markedCopy{assets} }
+
+type markedCopy struct{ fs.FS }
+
+const rehearsalMark = `<meta name="trstctl-rehearsal-copy" content="true"></head>`
+
+func (m markedCopy) Open(name string) (fs.File, error) {
+	f, err := m.FS.Open(name)
+	if err != nil || name != "index.html" {
+		return f, err
+	}
+	page, err := io.ReadAll(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return markedFile{File: f, page: bytes.NewReader(bytes.Replace(page, []byte("</head>"), []byte(rehearsalMark), 1))}, nil
+}
+
+type markedFile struct {
+	fs.File
+	page io.Reader
+}
+
+func (f markedFile) Read(p []byte) (int, error) { return f.page.Read(p) }
+
 // Handler serves the SPA from the given asset filesystem.
 func Handler(assets fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

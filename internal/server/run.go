@@ -141,6 +141,13 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 		return err
 	}
 
+	if err := cfg.ApplyRehearsalCopy(); err != nil {
+		return err
+	}
+	if cfg.RehearsalCopy.Enabled {
+		logger.Warn("this is a rehearsal copy: it serves the console only where it says below, takes no agents or protocol clients, "+
+			"starts no schedules, sends nothing and refuses changes", slog.String("addr", cfg.Server.Addr))
+	}
 	if err := checkStartupDestinations(cfg); err != nil {
 		return err
 	}
@@ -222,6 +229,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 				return err
 			}
 			deps.eventProtection = protection
+			if cfg.RehearsalCopy.Enabled {
+				deps.RehearsalCopy, deps.localAgent = true, nil
+			}
 			// Starting the service may create its internal HTTPS identity. Simply
 			// building dependencies must never create a private key in the cwd.
 			if setup := deps.FirstRun; setup != nil && setup.Eligible && setup.TLSEnabled {
@@ -459,7 +469,7 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 				}
 				attrs := []any{"count", len(pending)}
 				if plan, err := st.UpgradePlan(admitted); err == nil {
-					attrs = startupUpgradeAttrs(plan)
+					attrs = startupUpgradeAttrs(plan, upgradeRecoveryMode(cfg))
 				}
 				logger.Info("applying pending database migrations", attrs...)
 			}
@@ -2133,6 +2143,13 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 		}
 		return nil, nil, err
 	}
+	// A rehearsal copy starts no worker that sends, schedules, listens or writes:
+	// every one of them would act on the original installation's behalf. Only the
+	// watch on its own signer runs, so that readiness stays truthful.
+	if cfg.RehearsalCopy.Enabled {
+		signer := startRuntimeWorker(ctx, srv.RunSignerMonitor)
+		return signer.Stop, make(chan error), nil
+	}
 	leaderCtx, stopLeader := context.WithCancel(ctx)
 	leaderDone := make(chan struct{})
 	if cfg.HA.LeaderElectionEnabled() {
@@ -2228,6 +2245,11 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 		close(f.listenerReady)
 	}
 	logger.Info("control plane listener bound", slog.String("addr", ln.Addr().String()))
+	// With an address of its own the published port, not this one, is what a browser opens.
+	if cfg.RehearsalCopy.Enabled && cfg.RehearsalCopy.Addr == "" {
+		_, port, _ := net.SplitHostPort(ln.Addr().String())
+		logger.Warn("open the rehearsal copy in a browser on this computer", slog.String("url", "https://localhost:"+port))
+	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- serveControlPlane(httpSrv, ln, cfg.Server.TLS, os.Stderr) }()
 	var agentDone chan error

@@ -146,6 +146,28 @@ describe("what Home says about hosts", () => {
     ]);
   });
 
+  it("says which host's agent has to be replaced, and by when", async () => {
+    apiMock.homeAttention.mockResolvedValue({
+      agents_to_replace: [{ identity_id: "id-1", name: "shop.example.test", agent_name: "web-1", agent_release: "v0.7.5", ends_at: "2030-01-05T00:00:00Z" }],
+      ownership_lapse_stops_renewal: false,
+    });
+    show(<AttentionLines lines={["renewals"]} />);
+    await screen.findByText(/shop\.example\.test: renewal fails until you replace agent web-1 \(release v0\.7\.5\)\. The certificate ends Jan 5, 2030\./);
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/identities?identity=id-1");
+  });
+
+  it("names the hosts whose old agent loses the server, and the day", async () => {
+    apiMock.homeAttention.mockResolvedValue({
+      old_agents: { count: 7, names: ["db-1", "web-1"], ends_at: "2030-03-14T00:00:00Z" },
+      ownership_lapse_stops_renewal: false,
+    });
+    show(<AttentionLines lines={["renewals"]} />);
+    await screen.findByText(
+      "7 host agents of release 0.7.5 or earlier lose the connection to trstctl on Mar 14, 2030: db-1, web-1 and 5 more. Replace the agent program there before that day.",
+    );
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/agents");
+  });
+
   it("leaves out a line whose part the reader may not see, and says which of the two happens to lapsed owners", async () => {
     apiMock.homeAttention.mockResolvedValue({
       ended_served: { count: 0 },

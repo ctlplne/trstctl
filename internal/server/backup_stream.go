@@ -30,11 +30,14 @@ type backupStream struct {
 	name, path string
 	sealed     *backup.EncryptedStreamWriter
 	keyID      string
+	olderForm  bool
 }
 
-func createBackupStream(dir, name, file string, enc *fullBackupEncryption) (*backupStream, error) {
-	s := &backupStream{name: name, path: filepath.Join(dir, file)}
-	if !enc.enabled() {
+// createBackupStream opens one of the two files. olderForm writes it in clear
+// for a release that reads it only so (backup.LastPlainStreamSchema).
+func createBackupStream(dir, name, file string, enc *fullBackupEncryption, olderForm bool) (*backupStream, error) {
+	s := &backupStream{name: name, path: filepath.Join(dir, file), olderForm: olderForm}
+	if !enc.enabled() || olderForm {
 		plain, err := createOwnerOnlyFile(s.path)
 		s.WriteCloser = plain
 		return s, err
@@ -54,8 +57,10 @@ func (s *backupStream) finish(dir string) (backup.Artifact, error) {
 	if err != nil {
 		return backup.Artifact{}, fmt.Errorf("backup: hash %s: %w", s.name, err)
 	}
+	// A reader of the older form refuses a file in clear that is marked sensitive,
+	// so such a file is not marked, as that release itself did not mark it.
 	a := backup.Artifact{Name: s.name, Role: s.name, Path: backupManifestPath(dir, s.path), SourcePath: s.path, SHA256: sum, Bytes: n,
-		Exists: true, Captured: true, Sensitive: true, Required: true}
+		Exists: true, Captured: true, Sensitive: !s.olderForm, Required: true}
 	if s.sealed != nil {
 		a.PlaintextSHA256, a.PlaintextBytes = s.sealed.Plaintext()
 		a.Encryption = &backup.ArtifactEncryption{Algorithm: backup.FullBackupStreamEncryptionAlgorithm, KeyID: s.keyID, AAD: backup.FullBackupArtifactAAD(s.name)}

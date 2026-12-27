@@ -118,6 +118,7 @@ nav:
           - Upgrade rollback: runbooks/upgrade-rollback.md
           - Compose backup and restore: runbooks/compose-backup-restore.md
           - Compose upgrade: runbooks/compose-upgrade.md
+          - One-program upgrade: runbooks/upgrade-standalone.md
           - Host upgrade: runbooks/upgrade-hosts.md
           - Failover rehearsal: runbooks/failover-rehearsal.md
           - Fleet rollout: runbooks/fleet-rollout.md

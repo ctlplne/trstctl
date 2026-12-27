@@ -184,6 +184,14 @@ func runStackBackup(ctx context.Context, cfg *config.Config, opts stackOptions, 
 	if err != nil {
 		return stackWriteError(root, fmt.Errorf("full backup: %w", err))
 	}
+	// A set without the stack's keys cannot be restored as this installation, so a
+	// failure from here on takes the folder away again. It did not exist before.
+	saved := false
+	defer func() {
+		if !saved {
+			_ = os.RemoveAll(dir) // #nosec G703 -- the folder that this run made under the backup folder (CWE-22)
+		}
+	}()
 	for _, f := range files {
 		if f.path == "" {
 			continue
@@ -206,7 +214,9 @@ func runStackBackup(ctx context.Context, cfg *config.Config, opts stackOptions, 
 	if err := saveStackSettings(cfg, dir); err != nil {
 		return fmt.Errorf("save the settings of the stack: %w", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "wrote stack backup %s with %d artifacts and the stack's keys, encrypted with your backup key\n", name, len(manifest.Artifacts))
+	saved = true
+	_, _ = fmt.Fprintf(stdout, "wrote stack backup %s with %d artifacts and the stack's keys, encrypted with your backup key\n", name, listedArtifacts(manifest))
+	printOlderForm(stdout, manifest)
 	_, _ = fmt.Fprintf(stdout, "Keep this folder and your backup key in different places: together they open every key of this installation.\n")
 	return nil
 }
