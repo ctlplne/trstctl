@@ -108,7 +108,7 @@ func enableHostLocalSignin(ctx context.Context, orch *orchestrator.Orchestrator,
 
 func withExistingLocalRecovery(ctx context.Context, cfg *config.Config, operation string, run func(context.Context, *store.Store, *orchestrator.Orchestrator, string) error) error {
 	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
-	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	dsn, stopPG, err := openDatastore(cfg, logger)
 	if err != nil {
 		return err
 	}

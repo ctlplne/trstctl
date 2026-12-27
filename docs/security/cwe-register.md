@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4270 annotated sites across 37 rules. Each row is
+4272 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1652,7 +1652,7 @@ not this file.
 | `internal/server/audit_archive_download_served_test.go:70` | a test fixture count (CWE-190) |
 | `internal/server/backup.go:350` | record counts bounded by the event log (CWE-190) |
 | `internal/server/backup.go:567` | record counts bounded by the event log (CWE-190) |
-| `internal/server/bundled_pg.go:152` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
+| `internal/server/bundled_pg.go:164` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
 | `internal/server/c0543_slice_views_test.go:71` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/server/crypto_risk_report_served_test.go:58` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/ct_inclusion.go:166` | a log timestamp after 1970 (CWE-190) |
@@ -1682,7 +1682,7 @@ not this file.
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
 | `internal/server/revocation.go:644` | value reduced modulo the shard count before conversion (CWE-190) |
-| `internal/server/run.go:444` | bounded small ints from config (CWE-190) |
+| `internal/server/run.go:463` | bounded small ints from config (CWE-190) |
 | `internal/server/secret_integrations_outbox.go:1499` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_integrations_outbox.go:1503` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_sync_source_sequence_test.go:69` | this fixture appends exactly two events. |
@@ -2170,7 +2170,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:192` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (525 sites)
+### G204 — CWE-78 OS command injection (526 sites)
 
 | Location | Reason |
 |---|---|
@@ -2459,6 +2459,7 @@ not this file.
 | `internal/server/aws_honeytoken_trail_served_test.go:41` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/backup_test.go:1042` | fixed repository binary and test-owned destination (CWE-78) |
 | `internal/server/bundled_pg_dependency_test.go:19` | fixed local Go tool and package pattern (CWE-78) |
+| `internal/server/bundled_pg_stop_test.go:174` | a fixed program and a number (CWE-78) |
 | `internal/server/ca_hierarchy_key_import_served_test.go:99` | fixed tool and package targets, output to this test's temporary directory (CWE-78) |
 | `internal/server/ca_hierarchy_key_import_served_test.go:125` | this test executes a local signer it built in its private fixture (CWE-78) |
 | `internal/server/ca_hierarchy_key_import_served_test.go:155` | this test executes a local signer it built in its private fixture (CWE-78) |
@@ -2869,7 +2870,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1019 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1020 sites)
 
 | Location | Reason |
 |---|---|
@@ -3251,7 +3252,7 @@ not this file.
 | `internal/agentid/delegation/minclass_floor.go:34` | fixed file name under the operator-configured signer floor directory (CWE-22) |
 | `internal/agentid/delegation/reachtruststore.go:81` | signer-owned floor and validated key ID; open only to fsync the published directory |
 | `internal/agentid/orchestrator/reachability_key.go:235` | configured control-plane key directory; open only to fsync the sealed-key publication |
-| `internal/api/backpressure_errors_test.go:94` | reads this package's own sources in a test (CWE-22) |
+| `internal/api/backpressure_errors_test.go:95` | reads this package's own sources in a test (CWE-22) |
 | `internal/api/event_projector_test.go:21` | this package's own source files (CWE-22) |
 | `internal/api/mcp_results_test.go:80` | this package's own source files (CWE-22) |
 | `internal/api/public_route_abuse_guard_test.go:91` | reads this package's own sources in a test (CWE-22) |
@@ -3586,10 +3587,11 @@ not this file.
 | `internal/server/breakglass.go:187` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/breakglass_material_test.go:67` | test-owned public kit under t.TempDir (CWE-22) |
 | `internal/server/breakglass_material_test.go:224` | test-owned public kit under t.TempDir (CWE-22) |
-| `internal/server/bundled_pg.go:257` | fixed files in the owned private socket directory (CWE-22) |
+| `internal/server/bundled_pg.go:259` | fixed files in the owned private socket directory (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:32` | fixed repository source path (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:46` | fixed repository source path (CWE-22) |
-| `internal/server/bundled_pg_stop_test.go:73` | the pid file of the scratch data directory this test created (CWE-22) |
+| `internal/server/bundled_pg_stop_test.go:74` | the pid file of the scratch data directory this test created (CWE-22) |
+| `internal/server/bundled_pg_stop_test.go:166` | the pid file of the scratch data directory this test created (CWE-22) |
 | `internal/server/ca_custody_test.go:92` | test-owned path verifies upgrade custody |
 | `internal/server/ca_custody_test.go:96` | test-owned path verifies public mirror |
 | `internal/server/ca_custody_test.go:227` | test-owned path under t.TempDir verifies fail-closed preservation (CWE-22) |
@@ -3680,10 +3682,10 @@ not this file.
 | `internal/server/response_buffer_guard_test.go:63` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/restore_consistency.go:123` | the restored issuing CA certificate under the isolated target (CWE-22) |
-| `internal/server/run.go:893` | operator-configured public recovery kit (CWE-22) |
-| `internal/server/run.go:1613` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:1806` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:2440` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:912` | operator-configured public recovery kit (CWE-22) |
+| `internal/server/run.go:1632` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1825` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:2463` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:98` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
@@ -4484,7 +4486,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
-| `internal/server/run.go:1613` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1632` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/secret_dynamic_lease_rotation_served_test.go:59` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:146` | the test's own temp file or the lab directory the runner created (CWE-22) |

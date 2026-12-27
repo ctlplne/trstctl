@@ -179,9 +179,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 // runLicense serves `trstctl license install-id`: it prints this
 // installation's ID, the value a license must name (C0432). The ID is minted
 // at the first start, or by this command when the database has none yet, and
-// never changes afterwards. With the bundled database, run it while the
-// control plane is stopped; a running control plane shows the same ID in its
-// startup log and on the Editions page.
+// never changes afterwards. With the bundled database it asks the one that the
+// control plane runs, or starts it for a moment when none runs. The startup log
+// and the Editions page show the same ID.
 func runLicense(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) != 1 || args[0] != "install-id" {
 		return errors.New("usage: trstctl license install-id")

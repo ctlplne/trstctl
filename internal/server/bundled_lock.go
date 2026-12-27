@@ -4,6 +4,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,15 +12,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// PostgreSQL owns its normal writer lock. This additional lease coordinates
-// the complete startup-to-stop interval with offline snapshots, including
-// the gaps before postmaster.pid exists and after it is removed.
+// lockBundledDirectory gives the bundled database's directory to one owner: whoever starts the
+// database, from before the start until after the stop, or an offline snapshot. PostgreSQL's own
+// lock leaves the gaps before postmaster.pid exists and after it is removed, and without an owner
+// a second start would take the running database for one that a crash left behind, and stop it.
+// The system releases the lock when the owner's process ends. A snapshot never makes the directory.
 func lockBundledDirectory(dir string, snapshot bool) (*os.File, error) {
-	mode := unix.LOCK_SH
-	if snapshot {
-		mode = unix.LOCK_EX
-	} else if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
+	if !snapshot {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
 	}
 	parent, err := os.OpenRoot(filepath.Dir(dir))
 	if err != nil {
@@ -30,9 +32,12 @@ func lockBundledDirectory(dir string, snapshot bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = unix.Flock(int(f.Fd()), mode|unix.LOCK_NB); err != nil {
+	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("bundled postgres: stop the service and wait for any offline backup to finish: %w", err)
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			err = errBundledInUse
+		}
+		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
 	return f, nil
 }

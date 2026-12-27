@@ -2255,6 +2255,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A restored copy can be looked at without reaching anybody: `TRSTCTL_REHEARSAL_COPY=true` serves
   it on this computer only, starts no worker and refuses every change ([rehearse on a
   copy](docs/disaster-recovery.md#rehearse-on-a-copy)).
+- Another `trstctl` in the directory of a running server no longer stops its bundled database: a
+  second start is refused at once, and `trstctl license install-id` asks the running database.
+  0.7.5 loses its database in both cases until it is restarted.
 
 ### Fixes that fit nowhere else
 

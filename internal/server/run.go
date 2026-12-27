@@ -376,6 +376,20 @@ func loadConfiguredLicense(cfg *config.Config, trustedPubPEMs [][]byte) (*licens
 // RunLicenseInstallID prints nothing itself: it returns this installation's
 // ID, minting it when the database has none, for `trstctl license install-id`.
 func RunLicenseInstallID(ctx context.Context, cfg *config.Config) (string, error) {
+	if cfg.Postgres.Mode == config.PostgresBundled {
+		running, err := runningBundledPostgres(cfg.Postgres)
+		if err != nil {
+			return "", err
+		}
+		if running != "" {
+			st, err := store.Open(ctx, running)
+			if err != nil {
+				return "", fmt.Errorf("open store: %w", err)
+			}
+			defer st.Close()
+			return ensureInstallID(ctx, st)
+		}
+	}
 	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
 	st, stopPG, err := openMigratedStore(ctx, cfg, logger, nil)
 	if err != nil {
@@ -387,8 +401,13 @@ func RunLicenseInstallID(ctx context.Context, cfg *config.Config) (string, error
 			_ = stopPG()
 		}
 	}()
+	return ensureInstallID(ctx, st)
+}
+
+func ensureInstallID(ctx context.Context, st *store.Store) (string, error) {
 	candidate := license.BuiltinInstallID()
 	if candidate == "" {
+		var err error
 		if candidate, err = license.NewInstallID(); err != nil {
 			return "", err
 		}
@@ -433,7 +452,7 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 	if err != nil {
 		return nil, nil, fmt.Errorf("postgres acquire timeout: %w", err)
 	}
-	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	dsn, stopPG, err := openDatastore(cfg, logger)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2372,7 +2391,8 @@ func explainBundledPostgresFailure(err error) error {
 // single-node Postgres for evaluation and returns a stop function (nil for
 // external). An invalid mode fails fast — there is no default that silently cannot
 // serve.
-func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop func() error, err error) {
+func openDatastore(cfg *config.Config, logger *slog.Logger) (dsn string, stop func() error, err error) {
+	pg := cfg.Postgres
 	switch pg.Mode {
 	case config.PostgresExternal:
 		if pg.DSN == "" {
@@ -2381,6 +2401,9 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 		return pg.DSN, nil, nil
 	case config.PostgresBundled:
 		if err := checkBundledPostgresUser(os.Geteuid()); err != nil {
+			return "", nil, err
+		}
+		if err := refuseBesideRunningServer(cfg.NATS); err != nil {
 			return "", nil, err
 		}
 		logger.Info("starting bundled single-node PostgreSQL for evaluation",

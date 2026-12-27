@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -75,14 +74,18 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 	return startBundledPostgresForCache(cfg, extraParams, bundledPGCacheRoot(), false)
 }
 
+func bundledDataDir(cfg config.Postgres) string {
+	if cfg.DataDir == "" {
+		return "data/postgres"
+	}
+	return cfg.DataDir
+}
+
 func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]string, cacheRoot string, offline bool) (dsn, binariesPath string, stop func() error, err error) {
 	if cfg.Port < 0 || cfg.Port > 65535 {
 		return "", "", nil, fmt.Errorf("bundled postgres: port must be between 1 and 65535, or zero for the default")
 	}
-	dataDir := cfg.DataDir
-	if dataDir == "" {
-		dataDir = "data/postgres"
-	}
+	dataDir := bundledDataDir(cfg)
 	port := bundledPort(cfg)
 
 	identity, err := bundledPGArchiveIdentity()
@@ -113,6 +116,15 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 				err = errors.Join(err, stop())
 				dsn, binariesPath, stop = "", "", nil
 			}
+		}
+	}()
+	lease, err := lockBundledDirectory(dataDir, false)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer func() {
+		if stop == nil {
+			_ = lease.Close()
 		}
 	}()
 	cachePath := cache.Path()
@@ -188,15 +200,6 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 	if !verified {
 		return "", "", nil, fmt.Errorf("bundled postgres: archive absent after authenticated acquisition")
 	}
-	lease, err := lockBundledDirectory(dataDir, false)
-	if err != nil {
-		return "", "", nil, err
-	}
-	defer func() {
-		if stop == nil {
-			_ = lease.Close()
-		}
-	}()
 	// A postmaster left running by an earlier run of this same data directory
 	// (a crash, a SIGKILL, a host reboot that kept the volume) would make every
 	// later start fail with "another postmaster running". Stop that one, and
@@ -210,8 +213,7 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 		removeSocket = !db.StartOwnershipUncertain()
 		return "", "", nil, fmt.Errorf("start bundled postgres on port %d: %w", port, err)
 	}
-	query := url.Values{"host": {socketDir}, "port": {strconv.Itoa(port)}, "sslmode": {"disable"}}
-	dsn = (&url.URL{Scheme: "postgres", User: url.User("postgres"), Path: "/postgres", RawQuery: query.Encode()}).String()
+	dsn = bundledPGAddress(socketDir, strconv.Itoa(port))
 	// Password login is disabled before the datastore is returned. Existing
 	// clusters may still carry the library-default password, but the peer-only
 	// HBA is already active when that cluster starts for upgrade.

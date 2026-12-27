@@ -278,7 +278,7 @@ func runTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// stdout clean for the one thing it prints — the raw token.
 	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	dsn, stopPG, err := openDatastore(cfg, logger)
 	if err != nil {
 		return "", nil, err
 	}

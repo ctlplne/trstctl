@@ -77,12 +77,13 @@ func TestHandlersKeepTheCauseOfTheErrorsTheyClassify(t *testing.T) {
 	// responses.go's classifier lines sit after its busy check; the eighth is
 	// LS-1's name_held refusal, a typed store error that is never busy, and
 	// another is the issuance request's state conflict (issuancerequest.
-	// ErrStateConflict), a lifecycle refusal that is never busy either. The last
-	// three are about the names a tenant may have from the built-in CA (the refusal
+	// ErrStateConflict), a lifecycle refusal that is never busy either. The
+	// next three are about the names a tenant may have from the built-in CA (the refusal
 	// of one nobody assigned, and of a second tenant while none are, both decided
 	// from the configuration) and about a command whose approval was granted
-	// under another key, a typed refusal that is never busy.
-	allowed := map[string]int{"responses.go": 11, "identity_transition_execution.go": 1}
+	// under another key, a typed refusal that is never busy. The refusal of an
+	// organization that is stopped answers 503 with its own code.
+	allowed := map[string]int{"responses.go": 12, "identity_transition_execution.go": 1}
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
