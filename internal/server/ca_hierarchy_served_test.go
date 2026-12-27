@@ -2323,8 +2323,8 @@ func TestServedOfflineRootImportReviewsAnyVerifiableKeyAlgorithm(t *testing.T) {
 	}
 }
 
-// A ceremony that needs more people than the workspace knows says so in its review and while it
-// waits. It is not refused: a colleague may sign in for the first time to approve it.
+// A ceremony that needs more people than can approve now is refused, and its review says why.
+// With the second person there, it opens.
 func TestServedCACeremonySaysWhenItNeedsMorePeopleThanAreKnown(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	operatorToken := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "ca-custodian-operator", []string{
@@ -2347,29 +2347,27 @@ func TestServedCACeremonySaysWhenItNeedsMorePeopleThanAreKnown(t *testing.T) {
 		"permitted_dns_domains": []string{"people.example.test"}, "extended_key_usages": []string{"serverAuth"},
 		"signature_algorithm": "ecdsa-p256",
 	}
-	const want = "needs approvals from 2 other people, and this workspace knows 1 who can give one"
+	const want = "1 can approve this now (person-1)"
 	command := map[string]any{"operation": "create_root", "threshold": 2, "spec": spec}
 	var preview struct {
 		Ready bool     `json:"ready"`
 		Risks []string `json:"risks"`
 	}
 	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/preview", operatorToken, "", command)
-	if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || !preview.Ready || len(preview.Risks) == 0 || !strings.Contains(preview.Risks[0], want) {
-		t.Fatalf("preview = %d %s; want ready, with the missing person first", code, body)
+	if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || preview.Ready || len(preview.Risks) == 0 || !strings.Contains(preview.Risks[0], want) {
+		t.Fatalf("preview = %d %s; want not ready, with who can approve first", code, body)
 	}
+	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies", operatorToken, "custodians-three", command)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), want) {
+		t.Fatalf("ceremony = %d %s; want it refused with who can approve", code, body)
+	}
+	member(2)
 	var ceremony struct {
-		ID     string `json:"id"`
 		Status string `json:"status"`
 		Notice string `json:"notice"`
 	}
-	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies", operatorToken, "custodians-three", command)
-	if code != http.StatusCreated || json.Unmarshal(body, &ceremony) != nil || ceremony.Status != "pending" || !strings.Contains(ceremony.Notice, want) {
-		t.Fatalf("ceremony = %d %s; want it open, with a notice that counts the people", code, body)
-	}
-	member(2)
-	ceremony.Notice = ""
-	code, body = doBearer(t, h.ts, http.MethodGet, "/api/v1/ca/ceremonies/"+ceremony.ID, operatorToken, "", nil)
-	if code != http.StatusOK || json.Unmarshal(body, &ceremony) != nil || ceremony.Notice != "" {
-		t.Fatalf("ceremony with enough people = %d %s; want no notice", code, body)
+	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies", operatorToken, "custodians-four", command)
+	if code != http.StatusCreated || json.Unmarshal(body, &ceremony) != nil || ceremony.Status != "pending" || ceremony.Notice != "" {
+		t.Fatalf("ceremony with enough people = %d %s; want it open without a notice", code, body)
 	}
 }

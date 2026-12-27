@@ -272,12 +272,18 @@ func (a *API) getReportSigningKey(w http.ResponseWriter, _ *http.Request) {
 
 // customerActionNames says in a customer's words what each recorded act was.
 var customerActionNames = map[string]string{
-	"incident.declared": "An incident was opened", "incident.declaration.closed": "An incident was closed",
-	"issuer.move.started": "Certificates were moved away from an authority", "migration.led_run.started": "A move to another authority was started",
-	"discovery.finding.secret_moved": "A leaked secret was moved into the secret store",
-	"pam.emergency.opened":           "Emergency access was opened", "pam.emergency.reviewed": "Emergency access was reviewed",
-	"breakglass.issued": "An emergency certificate was issued", "ssh.cert.revoked": "An SSH certificate was revoked",
-	"codesign.key_disabled": "A code-signing key was switched off", "agent.cert.revoked": "An agent's certificate was revoked",
+	actDeclared: "An incident was opened", actClosed: "An incident was closed",
+	actCeremonyOpened: "Revoking a certificate authority was asked for", actCeremonyApproved: "Revoking a certificate authority was approved",
+	actCeremonyCancelled: "A request to revoke a certificate authority was withdrawn", actRevokedCA: "A certificate authority was revoked",
+	actStartApproved: "A move to another authority was approved", actStarted: "A move to another authority was started",
+	actStopped: "The move was stopped", actWentOn: "The move went on", actTookBack: "Services were put back on their earlier certificates",
+	actTookAllBack: "The move was taken back", actRevokedReplaced: "The replaced certificates were revoked",
+	actRemovedTrust: "Trust in the old authority was removed", actEnded: "The move was ended",
+	actRevokedCerts: "Certificates were revoked as compromised", actSecretMoved: "A leaked secret was moved into the secret store",
+	actEmergencyOpened: "Emergency access was opened", actEmergencyReviewed: "Emergency access was reviewed",
+	actEmergencyIssued: "An emergency certificate was issued", actEmergencyAsked: "An emergency certificate was asked for",
+	actEmergencyApproved: "An emergency certificate was approved", actEmergencyToRevoke: "Revoking an emergency certificate was asked for", actRevokedSSH: "An SSH certificate was revoked",
+	actDisabledSigning: "A code-signing key was switched off", actRevokedAgent: "An agent's certificate was revoked",
 }
 
 // addIncidentEvidence adds the period's exposure and decisions from the incident evidence,
@@ -291,11 +297,11 @@ func (a *API) addIncidentEvidence(ctx context.Context, in *assurance.CustomerInp
 		return err
 	}
 	for _, seen := range report.Exposure {
-		in.Exposure = append(in.Exposure, assurance.CustomerExposure{Address: seen.Address, DeclaredAt: seen.DeclaredAt,
+		in.Exposure = append(in.Exposure, assurance.CustomerExposure{Site: seen.Site, Address: seen.Address, DeclaredAt: seen.DeclaredAt,
 			StoppedAt: seen.StoppedAt, ExposedSeconds: seen.ExposedSeconds})
 	}
 	for _, decision := range report.Decisions {
-		in.Actions = append(in.Actions, assurance.CustomerAction{At: decision.At, Action: customerActionNames[decision.Event]})
+		in.Actions = append(in.Actions, assurance.CustomerAction{At: decision.At, Action: customerActionNames[decision.Action]})
 	}
 	return nil
 }
@@ -427,7 +433,7 @@ func customerAssuranceSchemas() map[string]*Schema {
 					"evidence": {Type: "string", Description: "The incident's evidence bundle when it is at most 64 KiB."},
 				}, "kind", "id", "status", "phase", "opened_at", "updated_at"), Description: "At most 10, newest first."},
 				"exposure": {Type: "array", Description: "Checked sites that presented a compromised certificate after it was declared.", Items: object(map[string]*Schema{
-					"address": str(), "declared_at": timestamp(), "stopped_at": timestamp(), "exposed_seconds": count("")}, "address", "declared_at", "exposed_seconds")},
+					"site": str(), "address": str(), "declared_at": timestamp(), "stopped_at": timestamp(), "exposed_seconds": count("")}, "address", "declared_at", "exposed_seconds")},
 				"actions": {Type: "array", Description: "What was done in incidents, without the names of people.", Items: object(map[string]*Schema{
 					"at": timestamp(), "action": str()}, "at", "action")},
 			}, "in_period", "opened_in_period", "open", "items"),

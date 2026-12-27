@@ -38,6 +38,8 @@ type fleetReissuanceRequest struct {
 	FirstIdentityIDs []string `json:"first_identity_ids,omitempty"`
 	ConfirmGroups    bool     `json:"confirm_groups,omitempty"`
 	TrustAnchorPath  string   `json:"trust_anchor_path,omitempty"`
+	// Why the run starts although a host does not trust the new CA's root yet.
+	AcceptUntrustedHostsReason string `json:"accept_untrusted_hosts_reason,omitempty"`
 	// Where the lists of a preview go on, as next_sites_after and the others answered.
 	SitesAfter     string `json:"sites_after,omitempty"`
 	UnmovableAfter string `json:"unmovable_after,omitempty"`
@@ -79,6 +81,9 @@ type fleetReissuancePreviewResponse struct {
 	Unmovable        []fleetUnmovableCertificate `json:"unmovable_certificates,omitempty"`
 	TrustingHosts    []string                    `json:"trusting_hosts,omitempty"`
 	Cohorts          []migrationStartWave        `json:"cohorts,omitempty"`
+	// Whether each host with a trust file of the old or the new CA trusts the new root.
+	HostTrust  []fleetHostTrust `json:"host_trust,omitempty"`
+	NewRootPEM string           `json:"new_root_pem,omitempty"`
 	// Counts are complete; each list holds a first part with the key to go on from.
 	Counts             *fleetCompromiseCounts `json:"counts,omitempty"`
 	SitesPerRun        int                    `json:"sites_per_run,omitempty"`
@@ -103,6 +108,8 @@ type fleetReissuancePreparation struct {
 	Unmovable              []fleetUnmovableCertificate
 	TrustingHosts          []string
 	Cohorts                []migrationStartWave
+	HostTrust              []fleetHostTrust
+	NewRootPEM             string
 	Counts                 *fleetCompromiseCounts
 	SitesLeft              int
 	NextSitesAfter         string
@@ -291,6 +298,7 @@ func (a *API) previewFleetReissuance(w http.ResponseWriter, r *http.Request) {
 		OutsideCalls: []string{}, SignerCalls: 0, DurableWrites: []string{},
 		Compromised: plan.Compromised, AuthoritiesBelow: plan.AuthoritiesBelow, Sites: plan.Sites,
 		Unmovable: plan.Unmovable, TrustingHosts: plan.TrustingHosts, Cohorts: plan.Cohorts,
+		HostTrust: plan.HostTrust, NewRootPEM: plan.NewRootPEM,
 		Counts: plan.Counts, SitesLeft: plan.SitesLeft, NextSitesAfter: plan.NextSitesAfter,
 		NextUnmovableAfter: plan.NextUnmovableAfter, NextTrustingAfter: plan.NextTrustingAfter,
 	}
@@ -369,6 +377,9 @@ func (a *API) prepareFleetReissuance(ctx context.Context, tenantID, idempotencyK
 		return plan, errStatus(http.StatusForbidden, "forbidden: incident rehearsal requires "+string(authz.IncidentsGameDay))
 	}
 	plan.Reason = firstNonEmpty(strings.TrimSpace(req.Reason), "verified compromised issuer fleet reissuance")
+	if accepted := strings.TrimSpace(req.AcceptUntrustedHostsReason); accepted != "" {
+		plan.Reason += "; started with hosts that do not trust the new root: " + accepted
+	}
 	ca, own, err := a.compromisedAuthority(ctx, tenantID, req.IssuerID)
 	if err != nil {
 		return plan, err

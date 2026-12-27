@@ -106,6 +106,29 @@ Reconcile every bundle from the old kit first: the control plane accepts only
 bundles of the kit that it has pinned, so a bundle that was not reconciled
 before the pin changed can be reconciled only by pinning the old kit again.
 
+## Revoke an emergency certificate
+
+The control plane cannot sign for the emergency CA. To withdraw one of its
+certificates, the custodians sign a list of that CA on the recovery signer.
+
+1. In the console, open the reconciled certificate under **Incidents** and choose
+   **Mark to be revoked**. This records who asked and why, and shows the serial.
+2. On the signer: `trstctl-signer --offline-prepare-kit <offline-kit.json>
+   --offline-prepare-crl <serial,serial> --offline-prepare-requester <requester>
+   --offline-prepare-reason <reason> --offline-output <list-request.json>`. Give
+   **every** serial that must stay revoked: the new list replaces the earlier one,
+   and a serial left out is accepted again. `--offline-crl-valid` sets how long it
+   lasts (seven days unless given).
+3. Each custodian runs `trstctl-signer --offline-approve-crl-request
+   <list-request.json> --offline-approve-key <their-key.pem>
+   --offline-approve-custodian <their-id> --offline-output <their-approval.json>`.
+4. Run `trstctl-signer --offline-crl-request <list-request.json>
+   --offline-issue-approvals <approvals.json> --keystore <offline-vault>
+   --kek <offline-kek> --offline-output <emergency.crl>`. It writes the list in DER
+   form and says where to put it: at `crl_url` when the policy names one. Without
+   `crl_url` no client looks for it; give it to each program that checks lists.
+5. Sign a new list before the date it prints as `next_update`.
+
 ## Recover the control plane
 
 After restoring the API and database, submit the complete bundle with

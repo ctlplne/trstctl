@@ -330,6 +330,7 @@ type Dispatcher struct {
 	expiryOwners  *ExpiryOwners
 	channels      []Notifier
 	resolver      PolicyResolver
+	directory     *store.Store
 	channelSource ChannelResolver
 	testBindings  ChannelTestBindings
 	defaultPolicy RoutingPolicy
@@ -441,6 +442,10 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	// the retained alert was written in (C0543).
 	alert = alert.ForTenant(alert.TenantID).WithoutUnassignedContacts()
 	alert.OwnerName = d.ownerNameFor(ctx, alert)
+	var err error
+	if alert.OwnerAddresses, err = d.ownerAddresses(ctx, alert); err != nil {
+		return err
+	}
 	channels, route, err := d.effectiveChannels(ctx, alert)
 	// The binding authorizes delivery only. Generic webhooks serialize
 	// the alert and must never receive an internal routing identifier.

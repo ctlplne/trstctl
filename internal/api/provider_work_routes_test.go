@@ -36,7 +36,7 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"deleteNotificationChannel deleteNotificationRoutingPolicy deleteTicketIntakeSchedule " +
 			"cancelIssuanceRequest pauseAgentUpgradeCampaign cancelAgentUpgradeCampaign removeSlackLink " +
 			"uninstallSlackApp revokeSPIFFEUpstreamJWTKey revokeOwnAPIKey removeFleetReissuanceAnchors " +
-			"revokeReplacedFleetReissuance ",
+			"revokeReplacedFleetReissuance requestBreakglassOfflineRevocation ",
 		"works on the organization's inventory, certificates, keys, secrets and hosts; it leaves the operator " +
 			"no sign-in of their own, and is listed with the session": "adoptSSHKRL issueEphemeralCredential moveDiscoveryFindingSecret requestInstallationCheck " +
 			"unblockOAuthAppAtProvider replaceCloudAccessKey annotateFindingAtProvider reviewApplicationCatalog " +

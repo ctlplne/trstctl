@@ -509,7 +509,10 @@ func (a *API) prepareAuthorityReissuance(ctx context.Context, tenantID, idempote
 	if err := migration.ValidateExecutableRunForStart(plan.Run); err != nil {
 		return errStatusFrom(http.StatusBadRequest, err)
 	}
-	return nil
+	if plan.HostTrust, plan.NewRootPEM, err = a.hostTrust(ctx, tenantID, ca, plan.Run); err != nil {
+		return err
+	}
+	return requireTrustedHosts(plan.HostTrust, req.AcceptUntrustedHostsReason)
 }
 
 // bindIncidentMember freezes what only an incident needs: the authority that revokes the

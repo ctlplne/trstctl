@@ -824,7 +824,9 @@ and [Compliance](compliance.md). Backed by
 `/api/v1/audit/export`, and `/api/v1/audit/feeds[/{id}]`. A schedule can announce
 each completed run on notification channels or in a ServiceNow ticket; the notice
 names the run, its digest and its download route, never the report body. Native
-audit-feed delivery is a separate served workflow.
+audit-feed delivery is a separate served workflow. Report schedules need
+`audit.archive_dir` or `audit.archive_object_store`, where the signed runs are
+kept; see [Compliance](compliance.md#evidence-report-templates).
 
 ### Evidence privacy (`/privacy`)
 

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -212,16 +211,11 @@ func (s *Server) queueKeyCompromiseNotice(ctx context.Context, tenant string, ce
 	queued := 0
 	err = s.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
 		queued = 0
-		people, err := resolver.NamedPeopleTx(ctx, tx, tenant, owner)
+		people, err := resolver.ToldPersonallyTx(ctx, tx, tenant, owner)
 		if err != nil {
 			return err
 		}
-		// The person responsible and the deputy: the first two names of the
-		// owner record that can be reached.
 		for _, person := range people {
-			if !person.Eligible() || queued == 2 {
-				continue
-			}
 			key := prefix + person.PersonRef
 			alert := keyCompromiseNotice(tenant, key, cert, owner, person)
 			if cert.OfAct > 1 {
@@ -243,8 +237,7 @@ func (s *Server) queueKeyCompromiseNotice(ctx context.Context, tenant string, ce
 		if queued > 0 {
 			return nil
 		}
-		reached := slices.ContainsFunc(people, func(person notify.NamedPerson) bool { return person.Eligible() })
-		if reached {
+		if len(people) > 0 {
 			return nil // told before
 		}
 		key := prefix + "watchers"

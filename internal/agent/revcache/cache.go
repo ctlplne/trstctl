@@ -58,7 +58,10 @@ type Cache struct {
 	// A trstctl tenant route must never accept an old issuer-signed CRL with
 	// no tenant IDP, even on the first cache fill when no serial history exists.
 	requireScope bool
-	client       *http.Client
+	// rootList says that the issuer is a root with a list of its own, which carries no scope.
+	// The list that all organizations' certificates share keeps the rule above, root or not.
+	rootList bool
+	client   *http.Client
 	// issuerDER is the CA certificate the cached CRL must verify against.
 	//
 	// Held so the relay can refuse to cache a CRL that does not verify. That is
@@ -101,7 +104,8 @@ func New(upstream string, issuerDER []byte, opts Options) (*Cache, error) {
 		return nil, errors.New("revcache: an issuer certificate is required to validate fetched CRLs")
 	}
 	c := &Cache{
-		upstream: upstream, requireScope: tenantCRLRoute(upstream), issuerDER: issuerDER,
+		upstream: upstream, rootList: crypto.IsSelfSignedCA(issuerDER) && !sharedCRLRoute(upstream),
+		requireScope: tenantCRLRoute(upstream), issuerDER: issuerDER,
 		grace: opts.Grace, client: opts.Client, now: time.Now,
 	}
 	return c, nil
@@ -157,7 +161,8 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	if info.NextUpdate.IsZero() || !info.NextUpdate.After(info.ThisUpdate) {
 		return errors.New("revcache: CRL has no nextUpdate after its thisUpdate")
 	}
-	if c.requireScope && len(info.IssuingDistributionPointURLs) == 0 {
+	unscopedRootList := c.rootList && len(info.IssuingDistributionPointURLs) == 0
+	if c.requireScope && len(info.IssuingDistributionPointURLs) == 0 && !unscopedRootList {
 		return errors.New("revcache: tenant CRL route returned a list without a signed distribution-point scope")
 	}
 	if scopes := info.IssuingDistributionPointURLs; len(scopes) != 0 && !slices.Contains(scopes, c.upstream) {
@@ -173,7 +178,7 @@ func (c *Cache) Refresh(ctx context.Context) error {
 		return fmt.Errorf("revcache: refusing CRL number %s, older than the cached %s",
 			info.NumberBig, c.info.NumberBig)
 	}
-	if len(c.der) > 0 && !slices.Equal(c.info.IssuingDistributionPointURLs, info.IssuingDistributionPointURLs) {
+	if len(c.der) > 0 && !slices.Equal(c.info.IssuingDistributionPointURLs, info.IssuingDistributionPointURLs) && !unscopedRootList {
 		return errors.New("revcache: refusing a change in CRL distribution-point scope")
 	}
 	// The issuer never removes a revoked serial from its full list. This also
@@ -194,6 +199,16 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	c.info = info
 	c.fetched = c.now()
 	return nil
+}
+
+// sharedCRLRoute is /crl/{organization}: the one list of the built-in CA.
+func sharedCRLRoute(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(u.Path, "/")
+	return len(parts) >= 2 && parts[len(parts)-2] == "crl"
 }
 
 func tenantCRLRoute(raw string) bool {

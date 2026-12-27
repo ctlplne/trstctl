@@ -8969,7 +8969,8 @@ and are signed like every scheduled report, so a saved run verifies offline with
 (`trstctl-cli compliance report-runs verify`). Each names the event types it read, counts each section's events by type,
 tallies closed outcome words, lists up to 25 subject IDs per section, reads the current state as counts,
 and says what it could not observe (the window's edges, sections that recorded nothing, and what the
-product cannot see). No event body, certificate, secret, token or person's name has a field to travel in.
+product cannot see). No event body, certificate, secret or token has a field to travel in. Only the incident
+response report names people (who decided what); a signed run keeps those names after a later erasure.
 `GET /api/v1/reports/evidence/{kind}` (`trstctl-cli reports evidence`) renders one unsigned over up to 92 days
 for review, and the console's report schedule form offers all five. What it does not establish:
 

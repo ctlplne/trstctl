@@ -101,6 +101,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   rule an `unknown` key, so a rule on `key.algorithm` or `key.bits` did not see it. The preview
   of a PKI engine request now says when your lifecycle rule refuses it.
 - **Microsoft's `appid` alone no longer bounds a shared issuer.** Add `tid` or `oid`.
+- **Upgrade revocation relays that keep the list of a root CA with the control plane.** The
+  complete list of your own root CAs has no scope any more, so that OpenSSL 3 and `curl
+  --crlfile` accept healthy chains when they check every list; an older relay refuses it. See
+  [the upgrade notes](docs/runbooks/upgrade-rollback.md#revocation-relays-that-keep-the-list-of-a-root).
+- A CA ceremony or a cloud change that asks for more approvals than the other people who may
+  approve can give is refused, with the number that is possible and who they are.
 - **The API refuses a field it does not know** (`400`, with the field and the ones that the
   operation takes). It ignored the field, so a misspelled option had no effect and no
   warning. A `PUT` still takes back what the matching read returned, and a step that starts
@@ -662,6 +668,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   replica and after a full restore. OCSP then answers that it cannot answer for that CA.
   `trstctl-cli ca authorities last-crl` now works only for a replaced CA, needs an approved
   `publish_last_crl` ceremony and `keys:write`, and a later publication lasts a week again.
+- The incident response report counts each site's exposure from the moment the compromise was
+  declared, names the site and the incidents with what they cover, and lists every decision with
+  who made it and when. It now names people, also in scheduled runs. The console's download says
+  the same.
+- A host agent whose profile cannot be loaded says so, and loads it by itself when it appears.
+  Waiting sites, Home and the agent say why an agent installs nothing, and what repairs it.
+- A replacement of a compromised CA shows for each host whether it trusts the new root, with the
+  command to add it, and does not start while one does not unless you say why.
+- Notices about an owner's certificates also reach the owner record's address (with named
+  recipients on), and a stolen key is told to it without an account.
+- The disconnected signer can sign the list of the emergency CA with its custodians' quorum, and a
+  reconciled emergency certificate can be marked to be revoked.
 - Issuance continues after the signer restarts. The control plane restarted a
   signer that stopped, but every CA it had already used kept the old process's
   connection: `/readyz` was green while each private CA refused to issue until the

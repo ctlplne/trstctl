@@ -304,9 +304,12 @@ type Alert struct {
 	ThresholdDays      *int      `json:"threshold_days,omitempty"`
 	OwnerID            string    `json:"owner_id,omitempty"`
 	// MoreOwnerIDs are further owners whose names are in what the alert is about.
-	MoreOwnerIDs         []string         `json:"more_owner_ids,omitempty"`
-	OwnerName            string           `json:"owner_name,omitempty"`
-	OwnerEmail           string           `json:"owner_email,omitempty"`
+	MoreOwnerIDs []string `json:"more_owner_ids,omitempty"`
+	OwnerName    string   `json:"owner_name,omitempty"`
+	OwnerEmail   string   `json:"owner_email,omitempty"`
+	// OwnerAddresses are filled in as the notice is sent: the addresses of the owner that a
+	// mail channel adds to its list. They are never stored or serialized.
+	OwnerAddresses       []string         `json:"-"`
 	EscalationRecipients []AlertRecipient `json:"escalation_recipients,omitempty"`
 	// Recipient names the one person the alert is addressed to (A258-L2: an
 	// approver notified by name). Only a channel that addresses people

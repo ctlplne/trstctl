@@ -307,11 +307,15 @@ func (s *Store) DestinationAgents(ctx context.Context, tenantID string, targetID
 	return out, err
 }
 
-// RenewingSite is an identity with a renewal that is queued or running, and the agent that its
-// destination names to carry it out.
+// RenewingSite is an identity with a certificate that is queued or being installed, and the agent
+// that its destination names to carry it out.
 type RenewingSite struct {
 	IdentityID, Name string
-	Agent            Agent
+	// Renewal is false for a certificate that the destination waits for the first time.
+	Renewal      bool
+	Connector    string
+	TargetConfig []byte
+	Agent        Agent
 }
 
 // RenewingSites returns, among the given identities or among all of the tenant's when none are
@@ -321,7 +325,8 @@ func (s *Store) RenewingSites(ctx context.Context, tenantID string, identityIDs 
 		return nil, nil
 	}
 	var out []RenewingSite
-	err := s.tenantQuery(ctx, tenantID, `SELECT i.id::text, i.name, agent.id::text, agent.name, agent.status, agent.last_seen_at, agent.offboarded_at
+	err := s.tenantQuery(ctx, tenantID, `SELECT i.id::text, i.name, i.status NOT IN ('requested', 'issuing', 'issued'), target.type,
+		       coalesce(target.config::text, ''), agent.id::text, agent.name, agent.status, agent.last_seen_at, agent.offboarded_at
 		  FROM identities AS i
 		  JOIN deployment_targets AS target ON target.tenant_id = $1 AND target.tenant_id = i.tenant_id
 		   AND target.id::text = i.attributes->>'deployment_target_id'
@@ -329,15 +334,18 @@ func (s *Store) RenewingSites(ctx context.Context, tenantID string, identityIDs 
 		   AND agent.id::text = target.config->>'required_agent_id'
 		 WHERE i.tenant_id = $1 AND ($2::text[] IS NULL OR i.id::text = ANY($2::text[]))
 		   AND i.status NOT IN ('revoked', 'retired', 'handed_over')
-		   AND (i.status = 'renewing' OR i.id::text IN (SELECT CASE WHEN job.destination IN ('ca.renew', 'endpoint.renew')
+		   AND (i.status = 'renewing' OR i.id::text IN (SELECT CASE WHEN job.destination IN ('ca.renew', 'endpoint.renew', 'connector.deploy')
 		                 THEN convert_from(job.payload, 'UTF8')::jsonb->>'identity_id' END FROM outbox AS job
-		         WHERE job.tenant_id = $1 AND job.status IN ('pending', 'processing') AND job.destination IN ('ca.renew', 'endpoint.renew')))
+		         WHERE job.tenant_id = $1 AND job.status IN ('pending', 'processing')
+		           AND job.destination IN ('ca.renew', 'endpoint.renew', 'connector.deploy')))
 		 ORDER BY i.name, i.id LIMIT $3`,
 		[]any{tenantID, identityIDs, maxCertificatePage}, func(rows pgx.Rows) error {
 			var site RenewingSite
 			site.Agent.TenantID = tenantID
-			_, err := pgx.ForEachRow(rows, []any{&site.IdentityID, &site.Name, &site.Agent.ID, &site.Agent.Name, &site.Agent.Status,
-				&site.Agent.LastSeenAt, &site.Agent.OffboardedAt}, func() error {
+			var config string
+			_, err := pgx.ForEachRow(rows, []any{&site.IdentityID, &site.Name, &site.Renewal, &site.Connector, &config,
+				&site.Agent.ID, &site.Agent.Name, &site.Agent.Status, &site.Agent.LastSeenAt, &site.Agent.OffboardedAt}, func() error {
+				site.TargetConfig = []byte(config)
 				out = append(out, site)
 				return nil
 			})

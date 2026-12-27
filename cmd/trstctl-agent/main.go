@@ -1188,6 +1188,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// consent came from the file or from --self-upgrade.
 	o.selfUpgrade = len(upgrades.keys) > 0
 	relayTimer, relayCh, hostProfile := relayLoopFor(o, a, conn)
+	profileWaiting := o.relayClaim && hostProfileUnread(o)
 	claimsEnabled := relayCh != nil
 	// The gateway claims its own session jobs through the report store, with no
 	// relay claiming and no other role.
@@ -1354,10 +1355,15 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 				rotateTimer.Reset(0)
 				continue
 			}
+			// A profile that was missing or wrong at the start is read again before each
+			// claim, so that putting the file in place is all it takes.
+			if profileWaiting {
+				hostProfile, profileWaiting = retryHostExecProfile(o, conn)
+			}
 			workCtx, cancel := context.WithTimeout(ctx, remaining/2)
 			cancelRelay = cancel
 			relayDone = make(chan relayResult, 1)
-			go func(done chan<- relayResult) {
+			go func(done chan<- relayResult, hostProfile connector.LocalOpsConfig) {
 				lease := int(relayLeaseFor(o.relayPollEvery).Seconds())
 				var result relayResult
 				if !claimsEnabled {
@@ -1368,7 +1374,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 					result.executed, result.err = relay.RunOnceSelfUpgradeOnly(workCtx, relayCh, selfUp, relayClaimBatch, lease)
 				}
 				done <- result
-			}(relayDone)
+			}(relayDone, hostProfile)
 		case result := <-relayDone:
 			cancelRelay()
 			relayDone = nil
@@ -2083,17 +2089,18 @@ const hostProfileErrorLimit = 512
 // relay runs with --relay-ca-bundle, reports the bundle actually in force
 // (A86); nil means no relay bundle is configured.
 func executorCensus(o agentOptions, relayCAStatus func() *transport.RelayCABundleReport) *transport.ExecutorReport {
+	pinsProbe, profileError, roots := hostProfileCensus(o)
 	set := map[string]bool{
 		"--access-gateway-listen":         gatewayServing.Load(),
 		"--access-gateway-desktop-helper": desktopHelperReady(),
 		"--relay-claim":                   o.relayClaim,
 		"--adcs-certutil":                 o.adcsCertutil != "",
 		"--ssh-trust-fleet":               o.sshTrust.fleet, "--ssh-trust-confirm": o.sshTrust.confirm, "--ssh-trust-ca-key": o.sshTrust.caKeyPath != "", "--ssh-trust-reload-cmd": o.sshTrust.reloadCmd != "", "--ssh-trust-health-cmd": o.sshTrust.healthCmd != "",
-		"--host-exec-profile": o.hostExecProfile != "",
+		// A profile that cannot be loaded switches the same work off as no profile.
+		"--host-exec-profile": o.hostExecProfile != "" && profileError == "",
 		// Without the flag the store is beside the agent's key, so nothing is missing.
 		"--host-rollback-dir": true,
 	}
-	pinsProbe, profileError, roots := hostProfileCensus(o)
 	report := &transport.ExecutorReport{Version: buildinfo.Version(), Kinds: []transport.ExecutorKind{}, HostTLSProbe: pinsProbe, HostProfileError: profileError, HostRoots: roots}
 	if relayCAStatus != nil {
 		report.RelayCABundle = relayCAStatus()

@@ -49,23 +49,29 @@ func (a *API) requireTargetPathsAllowed(ctx context.Context, tenantID string, ta
 }
 
 func refuseOutsideHostRoots(agentName string, roots []string, config json.RawMessage) error {
-	if len(roots) == 0 {
+	key, file := pathOutsideHostRoots(roots, config)
+	if file == "" {
 		return nil
 	}
+	return errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
+		"%s %s is outside the folders that host agent %s may write in (%s). Use a path inside one of them, or add the folder to allowed_roots in the host's execution profile and restart the agent; nothing was queued or changed",
+		key, file, agentName, strings.Join(roots, ", ")))
+}
+
+// pathOutsideHostRoots is the first setting of a destination that names a file outside the
+// folders, or two empty strings. An agent that reports no folders is not judged.
+func pathOutsideHostRoots(roots []string, config json.RawMessage) (string, string) {
 	var settings map[string]any
-	if json.Unmarshal(config, &settings) != nil {
-		return nil
+	if len(roots) == 0 || json.Unmarshal(config, &settings) != nil {
+		return "", ""
 	}
 	for _, key := range hostPathKeys {
 		file, _ := settings[key].(string)
-		if file = strings.TrimSpace(file); file == "" || pathInsideAny(file, roots) {
-			continue
+		if file = strings.TrimSpace(file); file != "" && !pathInsideAny(file, roots) {
+			return key, file
 		}
-		return errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
-			"%s %s is outside the folders that host agent %s may write in (%s). Use a path inside one of them, or add the folder to allowed_roots in the host's execution profile and restart the agent; nothing was queued or changed",
-			key, file, agentName, strings.Join(roots, ", ")))
 	}
-	return nil
+	return "", ""
 }
 
 // pathInsideAny compares paths of the host, which may run Windows while the control plane does not.

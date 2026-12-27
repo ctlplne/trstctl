@@ -730,11 +730,11 @@ allows the sole eligible operator to explicitly approve their own requests.
 the second option. **Skip for now** keeps the current settings. **Save and
 continue** records the decisions in the tenant's audit history.
 
-### Invite a local user
+### Add a person with a local account
 
 Give each person their own account so you can see who made each change.
 Sign in as a local administrator, open **Operations → People and roles** at `/admin/access`,
-choose **Invite a local user** and enter a new user name. Choose an initial
+choose **Add person**, then **With a passphrase kept here**, and enter a new user name. Choose an initial
 role before creating the invitation link. The form starts with Viewer. It also
 lists the [roles your workspace defined](configuration.md#custom-roles). Add a
 **contact email** if this person should receive notices such as certificate expiry.

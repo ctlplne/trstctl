@@ -76,6 +76,10 @@ func main() {
 	offlineApproveRequest := flag.String("offline-approve-request", "", "request JSON to approve using a custodian key held only by this signer process")
 	offlineApproveKey := flag.String("offline-approve-key", "", "0600 PEM private key for --offline-approve-request")
 	offlineApproveCustodian := flag.String("offline-approve-custodian", "", "enrolled custodian ID for --offline-approve-request")
+	offlinePrepareCRL := flag.String("offline-prepare-crl", "", "comma-separated hexadecimal serials of every emergency certificate to revoke; writes a list request for the custodians (with --offline-prepare-kit)")
+	offlineCRLValidity := flag.Duration("offline-crl-valid", 7*24*time.Hour, "how long the list of the recovery CA lasts before a new one is needed")
+	offlineCRLRequest := flag.String("offline-crl-request", "", "approved list request JSON; signs the list of the recovery CA (with --offline-issue-approvals)")
+	offlineApproveCRLRequest := flag.String("offline-approve-crl-request", "", "list request JSON to approve using a custodian key")
 	offlineGenerateCustodian := flag.String("offline-generate-custodian", "", "generate a distinct custodian signing key and public roster entry")
 	offlineCustodianPrivateOut := flag.String("offline-custodian-private-out", "", "0600 output path for a new custodian private key")
 	offlineCustodianPublicOut := flag.String("offline-custodian-public-out", "", "output path for a new public custodian roster entry")
@@ -180,7 +184,7 @@ func main() {
 		}
 	}
 
-	offlineMode := *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" || *offlinePrepareKit != "" || *pcasRecoveryMode != ""
+	offlineMode := *offlineCRLRequest != "" || *offlineApproveCRLRequest != "" || *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" || *offlinePrepareKit != "" || *pcasRecoveryMode != ""
 	useMTLS := *mtlsListen != ""
 	importOfferMode := *initImportOfferIdentity || *importOfferFingerprint
 	if *agentTrustProvision != "" && *verdictPEM != "" {
@@ -272,7 +276,7 @@ func main() {
 	}
 	if offlineMode {
 		if *pcasRecoveryMode != "" {
-			if *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" || *offlinePrepareKit != "" {
+			if *offlineCRLRequest != "" || *offlineApproveCRLRequest != "" || *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" || *offlinePrepareKit != "" {
 				fmt.Fprintln(os.Stderr, "trstctl-signer: PCAS and break-glass one-shot modes are mutually exclusive")
 				os.Exit(2)
 			}
@@ -289,12 +293,19 @@ func main() {
 			return
 		}
 		if *offlinePrepareKit != "" {
-			if *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" {
+			if *offlineCRLRequest != "" || *offlineApproveCRLRequest != "" || *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" {
 				fmt.Fprintln(os.Stderr, "trstctl-signer: choose one offline mode")
 				os.Exit(2)
 			}
-			if err := runOfflinePrepare(*offlinePrepareKit, *offlinePrepareCSR, *offlinePrepareRequester,
-				*offlinePrepareSubject, *offlinePrepareReason, *offlinePrepareTTL, *offlineOutput); err != nil {
+			prepare := func() error {
+				if *offlinePrepareCRL != "" {
+					return runOfflinePrepareCRL(*offlinePrepareKit, *offlinePrepareCRL, *offlinePrepareRequester,
+						*offlinePrepareReason, *offlineCRLValidity, *offlineOutput)
+				}
+				return runOfflinePrepare(*offlinePrepareKit, *offlinePrepareCSR, *offlinePrepareRequester,
+					*offlinePrepareSubject, *offlinePrepareReason, *offlinePrepareTTL, *offlineOutput)
+			}
+			if err := prepare(); err != nil {
 				fmt.Fprintf(os.Stderr, "trstctl-signer: offline preparation: %v\n", err)
 				os.Exit(1)
 			}
@@ -302,7 +313,7 @@ func main() {
 		}
 		if err := runOfflineBreakglass(*offlineInitPolicy, *offlineCATTL, *offlineIssueRequest,
 			*offlineIssueApprovals, *offlineApproveRequest, *offlineApproveKey,
-			*offlineApproveCustodian, *offlineGenerateCustodian, *offlineCustodianPrivateOut,
+			*offlineApproveCustodian, *offlineCRLRequest, *offlineApproveCRLRequest, *offlineGenerateCustodian, *offlineCustodianPrivateOut,
 			*offlineCustodianPublicOut, *offlineOutput, *keystore, *kekFile,
 			*kmsProvider, *kmsKeyRef, *kmsWrapCommand, *kmsTimeout); err != nil {
 			fmt.Fprintf(os.Stderr, "trstctl-signer: offline recovery: %v\n", err)

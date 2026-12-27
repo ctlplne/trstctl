@@ -3324,6 +3324,11 @@ BreakglassOfflineCertificate = TypedDict(
         'requester': str,
         'requester_named': bool,
         'requester_person': str,
+        'revocation_note': str,
+        'revocation_requested_at': str,
+        'revocation_requested_by': str,
+        'revocation_requested_by_person': str,
+        'serial': str,
         'subject': str,
     },
     total=False,
@@ -3334,6 +3339,14 @@ BreakglassOfflineCertificateList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+    },
+    total=False,
+)
+
+BreakglassOfflineRevocationRequest = TypedDict(
+    'BreakglassOfflineRevocationRequest',
+    {
+        'reason': str,
     },
     total=False,
 )
@@ -6216,11 +6229,14 @@ CompromiseExposure = TypedDict(
     {
         'address': str,
         'declared_at': str,
+        'destination': str,
         'endpoint_id': str,
         'exposed_seconds': int,
         'fingerprint': str,
         'last_seen_at': str,
+        'site': str,
         'stopped_at': str,
+        'vantage': str,
     },
     total=False,
 )
@@ -9104,6 +9120,25 @@ EventProtectionStatus = TypedDict(
     total=False,
 )
 
+EvidenceIncident = TypedDict(
+    'EvidenceIncident',
+    {
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'covers': list[dict[str, Any]],
+        'covers_count': int,
+        'declared_at': str,
+        'declared_by': str,
+        'declared_by_person': str,
+        'id': str,
+        'reason': str,
+        'source': str,
+        'title': str,
+    },
+    total=False,
+)
+
 EvidenceReport = TypedDict(
     'EvidenceReport',
     {
@@ -9566,6 +9601,8 @@ FleetReissuancePreview = TypedDict(
         'effect_free': bool,
         'exact_trust_hosts': list[str],
         'exact_trust_store_ids': list[str],
+        'host_trust': list[dict[str, Any]],
+        'new_root_pem': str,
         'next_sites_after': str,
         'next_trusting_after': str,
         'next_unmovable_after': str,
@@ -9584,6 +9621,7 @@ FleetReissuancePreview = TypedDict(
 FleetReissuanceRequest = TypedDict(
     'FleetReissuanceRequest',
     {
+        'accept_untrusted_hosts_reason': str,
         'cohorts': list[dict[str, Any]],
         'confirm_groups': bool,
         'first_identity_ids': list[str],
@@ -10385,12 +10423,15 @@ IncidentClosure = TypedDict(
 IncidentDecision = TypedDict(
     'IncidentDecision',
     {
+        'action': str,
         'at': str,
         'decided_by': str,
         'decided_by_person': str,
         'event': str,
         'event_id': str,
         'section': str,
+        'subject': str,
+        'subject_person': str,
     },
     total=False,
 )
@@ -18053,6 +18094,7 @@ RenewalWait = TypedDict(
         'detail': str,
         'identity_id': str,
         'name': str,
+        'reason': str,
         'since': str,
     },
     total=False,

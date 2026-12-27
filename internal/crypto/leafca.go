@@ -123,6 +123,25 @@ func SameSelfSignedCA(currentDER, otherDER []byte) error {
 	return nil
 }
 
+// IsSelfSignedCA reports whether the certificate in der is a root: a CA certificate that
+// names itself as its issuer and verifies with its own key.
+func IsSelfSignedCA(der []byte) bool {
+	cert, err := x509.ParseCertificate(der)
+	if err != nil || !cert.IsCA || !cert.BasicConstraintsValid || !bytes.Equal(cert.RawSubject, cert.RawIssuer) {
+		return false
+	}
+	pub, pure, err := purePublicKeyOfCertificate(cert)
+	if err != nil {
+		return false
+	}
+	if !pure {
+		return cert.CheckSignatureFrom(cert) == nil
+	}
+	var outer signedObject
+	rest, err := asn1.Unmarshal(der, &outer)
+	return err == nil && len(rest) == 0 && verifyPureSigned(pub, outer, cert.RawTBSCertificate, cert.Signature) == nil
+}
+
 // SelfSignedTransportCert creates a self-signed end-entity certificate for a
 // protocol transport identity (a SCEP/CMP registration authority, a SAML
 // service provider's encryption key): it can receive key transport and sign

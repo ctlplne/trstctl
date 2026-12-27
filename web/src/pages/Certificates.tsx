@@ -1960,7 +1960,8 @@ function CertificateWorkspace() {
                 <div className="md:col-span-2">
                   <dt className="font-medium text-muted-foreground">{t("certificateCockpit.automation.waiting")}</dt>
                   <dd>
-                    {renewalWaitText(t, formatDateTime, detail.renewal_waits)} {t("renewalWaits.next")}
+                    {renewalWaitText(t, formatDateTime, detail.renewal_waits)}{" "}
+                    {(!detail.renewal_waits.reason || detail.renewal_waits.reason === "agent_absent") && t("renewalWaits.next")}
                   </dd>
                 </div>
               )}

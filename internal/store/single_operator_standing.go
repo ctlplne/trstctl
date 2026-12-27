@@ -300,3 +300,33 @@ func (s *Store) DiagnoseSingleOperator(ctx context.Context, tenantID, subject st
 	}
 	return d, err
 }
+
+// ApproversBesides lists everybody who could approve a request of subject now: the people the
+// tenant knows who hold the right of this kind, and the subjects of its usable API tokens
+// that carry it. A token that subject minted for another name is subject's own.
+func (s *Store) ApproversBesides(ctx context.Context, tenantID, subject string, kind authz.ApprovalKind) ([]string, error) {
+	var others []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		people, err := othersWhoHoldTx(ctx, tx, tenantID, subject, kind.Right(), math.MaxInt32)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT DISTINCT subject FROM api_tokens
+			 WHERE tenant_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+			   AND scopes && $2::text[] AND NOT (coalesce(delegated, false) AND minted_by = $3) ORDER BY 1`,
+			tenantID, authz.PermissionsGranting(kind.Right()), subject)
+		if err != nil {
+			return err
+		}
+		tokens, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		for _, holder := range tokens {
+			known := slices.ContainsFunc(people, func(person string) bool { return authz.SameApprovalPrincipal(person, holder) })
+			if !known && !authz.SameApprovalPrincipal(subject, holder) {
+				people = append(people, holder)
+			}
+		}
+		others = people
+		return err
+	})
+	return others, err
+}

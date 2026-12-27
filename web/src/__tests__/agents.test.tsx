@@ -503,7 +503,7 @@ describe("agent fleet surface", () => {
     await screen.findByRole("heading", { name: "rebuilt-host" });
     expect(screen.getByText(/Job claims paused:/)).toBeInTheDocument();
     expect(screen.getByText(/--set-aside-pending-report/)).toBeInTheDocument();
-    expect(screen.getByText(/Host execution profile not loaded; this agent claims no host work:/)).toBeInTheDocument();
+    expect(screen.getByText(/Host execution profile not loaded, so this agent installs nothing:/)).toBeInTheDocument();
   });
 
   it("says when an agent has not reported its own executors", async () => {

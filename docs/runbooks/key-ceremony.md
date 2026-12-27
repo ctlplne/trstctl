@@ -31,6 +31,10 @@ reached (`ErrQuorumNotMet`), refused if the purpose does not match the requested
 operation (`ErrKeyCeremonyPurposeMismatch`), and refused if the ceremony was
 already used (`ErrKeyCeremonyNotPending`).
 
+The threshold does not count the person who opens the ceremony. When somebody else can approve
+now, a ceremony that asks for more approvals than those people can give is refused, with their
+names. The examples below use `2`, which needs three people in all. **A team of two uses `1`.**
+
 Purpose values are deliberately concrete:
 
 | Purpose format | Authorizes |

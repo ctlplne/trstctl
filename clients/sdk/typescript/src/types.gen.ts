@@ -3117,6 +3117,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/breakglass/offline-certificates/{id}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a reconciled emergency certificate as to be revoked; the custodians sign the list that names it */
+        post: operations["requestBreakglassOfflineRevocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/breakglass/reconcile": {
         parameters: {
             query?: never;
@@ -18479,11 +18496,21 @@ export interface components {
             requester_named: boolean;
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
             requester_person?: string;
+            revocation_note?: string;
+            /** Format: date-time */
+            revocation_requested_at?: string;
+            revocation_requested_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            revocation_requested_by_person?: string;
+            serial?: string;
             subject: string;
         };
         BreakglassOfflineCertificateList: {
             items: components["schemas"]["BreakglassOfflineCertificate"][];
             next_cursor?: string;
+        };
+        BreakglassOfflineRevocationRequest: {
+            reason: string;
         };
         BreakglassPrerequisite: {
             detail: string;
@@ -18824,6 +18851,7 @@ export interface components {
             served: boolean;
         };
         CAAuthority: {
+            /** @description The CA's certificate followed by its chain up to the root. To trust only one of them, take that block; the root is the last. */
             certificate_pem: string;
             common_name: string;
             /** Format: date-time */
@@ -21682,13 +21710,16 @@ export interface components {
             address: string;
             /** Format: date-time */
             declared_at: string;
+            destination?: string;
             endpoint_id: string;
             exposed_seconds: number;
             fingerprint: string;
             /** Format: date-time */
             last_seen_at: string;
+            site?: string;
             /** Format: date-time */
             stopped_at?: string;
+            vantage?: string;
         };
         ConnectorCatalog: {
             items: components["schemas"]["ConnectorCatalogItem"][];
@@ -22217,6 +22248,7 @@ export interface components {
                     /** Format: date-time */
                     declared_at: string;
                     exposed_seconds: number;
+                    site?: string;
                     /** Format: date-time */
                     stopped_at?: string;
                 }[];
@@ -24474,6 +24506,28 @@ export interface components {
             /** @enum {string} */
             state: "not_enabled" | "preparing" | "active";
         };
+        EvidenceIncident: {
+            /** Format: date-time */
+            closed_at?: string;
+            closed_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            closed_by_person?: string;
+            covers: {
+                kind: string;
+                name?: string;
+                ref: string;
+            }[];
+            covers_count: number;
+            /** Format: date-time */
+            declared_at: string;
+            declared_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            declared_by_person?: string;
+            id: string;
+            reason: string;
+            source: string;
+            title: string;
+        };
         EvidenceReport: {
             compromises?: components["schemas"]["CompromiseDeclaration"][];
             current_state: {
@@ -24491,6 +24545,7 @@ export interface components {
                     type: string;
                 }[];
                 events: number;
+                incidents?: components["schemas"]["EvidenceIncident"][];
                 name: string;
                 outcomes: {
                     [key: string]: number;
@@ -24942,6 +24997,19 @@ export interface components {
             effect_free: boolean;
             exact_trust_hosts: string[];
             exact_trust_store_ids: string[];
+            /** @description Each host whose inventory shows the old CA or the new root, and whether it trusts the new root. */
+            host_trust?: {
+                /** Format: uuid */
+                agent_id: string;
+                /** @description The command that adds the new root, saved as new-root.pem on that host. */
+                command?: string;
+                holds_new_root: boolean;
+                host_name: string;
+                /** @description The file that holds the old CA, on a host that does not trust the new root. */
+                path?: string;
+            }[];
+            /** @description The new CA's root certificate, to add to a host by hand. */
+            new_root_pem?: string;
             next_sites_after?: string;
             next_trusting_after?: string;
             next_unmovable_after?: string;
@@ -24979,6 +25047,8 @@ export interface components {
             }[];
         };
         FleetReissuanceRequest: {
+            /** @description for an own CA: why the run starts although a listed host does not trust the new root; without it such a run is refused */
+            accept_untrusted_hosts_reason?: string;
             cohorts?: components["schemas"]["MigrationRunStartWave"][];
             /** @description for an own CA without cohorts: hold every proposed group after the first until a person resumes the run */
             confirm_groups?: boolean;
@@ -25327,7 +25397,7 @@ export interface components {
             renewals_failed?: number;
             /** @description Sites whose renewal is on hold. */
             renewals_held?: number;
-            /** @description Sites whose renewal is queued or running and waits for an agent that does not answer. */
+            /** @description Sites whose certificate is queued or running and waits for an agent that does not answer or will not install it. */
             renewals_waiting?: components["schemas"]["RenewalWait"][];
             /** @description Certificate authorities whose newest revocation list could not be published and will not be tried again. */
             revocation_lists_failed?: number;
@@ -26121,6 +26191,7 @@ export interface components {
             servicenow_error?: string;
         };
         IncidentDecision: {
+            action: string;
             /** Format: date-time */
             at: string;
             decided_by?: string;
@@ -26129,6 +26200,9 @@ export interface components {
             event: string;
             event_id: string;
             section: string;
+            subject?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            subject_person?: string;
         };
         IncidentDeclareRequest: {
             reason?: string;
@@ -33521,11 +33595,16 @@ export interface components {
             agent_id?: string;
             /** @description Left out for a caller without agents:read. */
             agent_name?: string;
-            /** @description Who the renewal waits for, why, and what to do. */
+            /** @description Who the certificate waits for, why, and what to do. */
             detail: string;
             /** Format: uuid */
             identity_id: string;
             name: string;
+            /**
+             * @description Why the agent does not install. Left out for a caller without agents:read.
+             * @enum {string}
+             */
+            reason?: "agent_absent" | "role_missing" | "host_profile" | "claims_paused" | "not_enabled" | "path_not_allowed";
             /**
              * Format: date-time
              * @description When the agent stopped answering. Left out for an agent that never answered, and for a caller without agents:read.
@@ -47368,6 +47447,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BreakglassOfflineCertificateList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    requestBreakglassOfflineRevocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BreakglassOfflineRevocationRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakglassOfflineCertificate"];
                 };
             };
             /** @description client error */

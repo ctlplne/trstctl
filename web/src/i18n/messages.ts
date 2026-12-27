@@ -117,7 +117,24 @@ export const messages = {
   },
   "compromise.report": { defaultMessage: "Report with the times", description: "Answering the compromise of an own CA." },
   "compromise.reportHelp": {
-    defaultMessage: "Each service with when it moved, went back and had its old certificate revoked. Times are in UTC in the file.",
+    defaultMessage:
+      "How long each site was exposed, every decision with who made it and when, the incidents, and each service's move. Times are in UTC in the file.",
+    description: "Answering the compromise of an own CA.",
+  },
+  "compromise.newTrust": { defaultMessage: "Does each host trust the new CA's root?", description: "Answering the compromise of an own CA." },
+  "compromise.newTrustHeld": { defaultMessage: "{host} trusts the new root.", description: "Answering the compromise of an own CA." },
+  "compromise.newTrustMissing": {
+    defaultMessage:
+      "{host} does not trust the new root (it has the old CA in {path}). Before the first group, save the new root as new-root.pem on this host and run:",
+    description: "Answering the compromise of an own CA.",
+  },
+  "compromise.newRoot": { defaultMessage: "Show the new root certificate", description: "Answering the compromise of an own CA." },
+  "compromise.untrustedReason": {
+    defaultMessage: "Start without these hosts trusting the new root, because",
+    description: "Answering the compromise of an own CA.",
+  },
+  "compromise.untrustedReasonHelp": {
+    defaultMessage: "Leave empty unless you accept that these hosts refuse the services that move. Then look again.",
     description: "Answering the compromise of an own CA.",
   },
   "compromise.download": { defaultMessage: "Download the report", description: "Answering the compromise of an own CA." },
@@ -5352,6 +5369,11 @@ export const messages = {
   "incidents.fleet.reviewStep": { defaultMessage: "Review before estate work", description: "Fleet configuration review step." },
   "incidents.fleet.loadingSetup": { defaultMessage: "Loading fleet prerequisites…", description: "Fleet configuration loading state." },
   "incidents.fleet.setupUnavailable": { defaultMessage: "Fleet setup could not be checked", description: "Fleet prerequisite read error title." },
+  "incidents.fleet.ownCATitle": { defaultMessage: "Replace your own CA from its page", description: "Shown when only the organization's own CAs exist." },
+  "incidents.fleet.ownCA": {
+    defaultMessage: "This form is for a CA outside your hierarchy. For one of your own CAs, open it and choose This CA is compromised.",
+    description: "Shown when only the organization's own CAs exist.",
+  },
   "incidents.fleet.setupIncomplete": { defaultMessage: "Fleet setup is incomplete", description: "Fleet prerequisite blocker title." },
   "incidents.fleet.configurationProgress": { defaultMessage: "Fleet re-issuance setup progress", description: "Fleet wizard progress label." },
   "incidents.fleet.buildWaves": { defaultMessage: "Build migration waves", description: "Advance from fleet scope to cohorts." },
@@ -17120,6 +17142,22 @@ export const messages = {
   "breakglass.issue.execute": { defaultMessage: "Issue emergency certificate", description: "Action that executes an approved break-glass request." },
   "breakglass.issue.audit": { defaultMessage: "Audit evidence: {event}", description: "Break-glass audit event confirmation." },
   "breakglass.startAgain": { defaultMessage: "Start another emergency request", description: "Reset action after break-glass issuance." },
+  "breakglass.offline.mark": { defaultMessage: "Mark to be revoked", description: "Reconciled emergency certificate." },
+  "breakglass.offline.markReason": { defaultMessage: "Why it has to be revoked", description: "Reconciled emergency certificate." },
+  "breakglass.offline.markFailed": { defaultMessage: "It could not be marked", description: "Reconciled emergency certificate." },
+  "breakglass.offline.toRevoke": {
+    defaultMessage: "To be revoked: {name} asked on {time}. Reason: {reason}",
+    description: "Reconciled emergency certificate.",
+  },
+  "breakglass.offline.unknownSerial": {
+    defaultMessage: "read it from the certificate",
+    description: "Reconciled emergency certificate without a recorded serial.",
+  },
+  "breakglass.offline.custodians": {
+    defaultMessage:
+      "It is not revoked yet. Its custodians sign a new list with serial {serial} on the recovery machine. Start with this command, then follow the disconnected break-glass runbook.",
+    description: "What the custodians have to do.",
+  },
   "breakglass.offline.title": { defaultMessage: "Emergency certificates issued offline", description: "Emergency certificates issued offline and reconciled." },
   "breakglass.offline.issued": { defaultMessage: "Issued {time}, ends {end}", description: "Emergency certificates issued offline and reconciled." },
   "breakglass.offline.reason": { defaultMessage: "Reason: {reason}", description: "Emergency certificates issued offline and reconciled." },
@@ -29429,7 +29467,8 @@ export const messages = {
       "B13-R1: the agent's own reason it has paused job claims over a pending report it cannot send under its current registration; work bound to it is refused by name.",
   },
   "agents.executors.hostProfileError": {
-    defaultMessage: "Host execution profile not loaded; this agent claims no host work: {reason}",
+    defaultMessage:
+      "Host execution profile not loaded, so this agent installs nothing: {reason}. Put a valid profile file at that path on the host; the agent loads it by itself.",
     description: "B7: the agent's own reason its host execution profile could not be loaded; deploys bound to it are refused by name.",
   },
   "agents.executors.relayCABundleError": {
@@ -33348,6 +33387,10 @@ export const messages = {
   "home.attention.renewalWaits": {
     defaultMessage: "{site}: renewal waits for agent {agent}, which does not answer.",
     description: "Home line for one site whose renewal cannot proceed.",
+  },
+  "home.attention.siteWaits": {
+    defaultMessage: "{site}: {detail}",
+    description: "Home line for one site whose agent will not install, with why and what repairs it.",
   },
   "home.attention.renewalWaitsUnnamed": {
     defaultMessage: "{site}: renewal waits for an agent that does not answer.",

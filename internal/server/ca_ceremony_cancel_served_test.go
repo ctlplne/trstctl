@@ -22,6 +22,7 @@ func TestServedCACeremonyCancelIsTerminalAndAudited(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	opener := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "ceremony-opener", []string{"issuers:write", "issuers:read"})
 	approver := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "distinct-custodian", []string{"issuers:write", "issuers:read"})
+	seedServedAPIToken(t, context.Background(), h.store, h.tenant, "second-custodian", []string{"issuers:write"})
 	readOnly := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "reader", []string{"issuers:read"})
 	spec := map[string]any{"common_name": "cancelled root", "ttl_seconds": 31536000, "signature_algorithm": "ECDSA-P256"}
 	ceremony := createCACeremony(t, h, opener, "create_root", "", spec, 2, "cancelled-root-ceremony")

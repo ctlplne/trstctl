@@ -1209,8 +1209,9 @@ func componentSchemas() map[string]*Schema {
 	}, "months_remaining", "severity", "validity_compressed", "leaf_validity_days", "expired", "expiry_unknown")
 	caAuthority := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "parent_id": uuid(), "common_name": str(),
-		"kind": str(), "status": str(), "certificate_pem": str(), "signer_handle": str(),
-		"serial": str(), "not_after": timestamp(), "max_path_len": {Type: "integer"},
+		"kind": str(), "status": str(), "signer_handle": str(),
+		"certificate_pem": {Type: "string", Description: "The CA's certificate followed by its chain up to the root. To trust only one of them, take that block; the root is the last."},
+		"serial":          str(), "not_after": timestamp(), "max_path_len": {Type: "integer"},
 		"permitted_dns_names": {Type: "array", Items: str()},
 		"extended_key_usages": {Type: "array", Items: str()},
 		"replaces_id":         uuid(),
@@ -2500,7 +2501,8 @@ func componentSchemas() map[string]*Schema {
 		"agent_id":   {Type: "string", Description: "Left out for a caller without agents:read."},
 		"agent_name": {Type: "string", Description: "Left out for a caller without agents:read."},
 		"since":      {Type: "string", Format: "date-time", Description: "When the agent stopped answering. Left out for an agent that never answered, and for a caller without agents:read."},
-		"detail":     {Type: "string", Description: "Who the renewal waits for, why, and what to do."},
+		"reason":     {Type: "string", Enum: []string{waitAgentAbsent, waitAgentNotGranted, waitProfileUnusable, waitClaimsPaused, waitAgentNotStarted, waitPathNotPermitted}, Description: "Why the agent does not install. Left out for a caller without agents:read."},
+		"detail":     {Type: "string", Description: "Who the certificate waits for, why, and what to do."},
 	}, "identity_id", "name", "detail")
 	certificate := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "owner_id": uuid(), "subject": str(),
@@ -4670,7 +4672,7 @@ func componentSchemas() map[string]*Schema {
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
 		"deliveries_failed":         {Type: "integer", Description: "Sites whose first delivery to their destination failed, so nothing is installed."},
 		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
-		"renewals_waiting":          {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},
+		"renewals_waiting":          {Type: "array", Description: "Sites whose certificate is queued or running and waits for an agent that does not answer or will not install it.", Items: ref("RenewalWait")},
 		"agents_to_replace": {Type: "array", Description: "Sites whose renewal keeps failing until the old agent on their host is replaced, the certificate that ends first before the others.", Items: object(map[string]*Schema{
 			"identity_id": uuid(), "name": str(), "agent_name": str(), "agent_release": str(), "ends_at": timestamp(),
 		}, "identity_id", "name", "agent_name", "agent_release", "ends_at")},
@@ -5437,14 +5439,15 @@ func componentSchemas() map[string]*Schema {
 		"issuer_id": uuid(), "replacement_authority_id": uuid(),
 		"mode":   {Type: "string", Enum: []string{"live", "game_day"}},
 		"reason": str(), "cohorts": {Type: "array", Items: ref("MigrationRunStartWave")},
-		"rollback_ref":       str(),
-		"group_by":           {Type: "string", Enum: []string{groupByHost, groupByOwner}, Description: "for an own CA without cohorts: propose one group for each host or owner"},
-		"first_identity_ids": {Type: "array", Items: uuid(), Description: "for an own CA without cohorts: the services of the first group; one service when left out"},
-		"confirm_groups":     {Type: "boolean", Description: "for an own CA without cohorts: hold every proposed group after the first until a person resumes the run"},
-		"trust_anchor_path":  {Type: "string", Description: "for an own CA: where a host that does not trust the new root yet writes it"},
-		"sites_after":        {Type: "string", Description: "for a preview: list sites after this one, as next_sites_after answered"},
-		"unmovable_after":    {Type: "string", Description: "for a preview: list certificates that cannot move after this one"},
-		"trusting_after":     {Type: "string", Description: "for a preview: list hosts that trust the CA after this one"},
+		"rollback_ref":                  str(),
+		"group_by":                      {Type: "string", Enum: []string{groupByHost, groupByOwner}, Description: "for an own CA without cohorts: propose one group for each host or owner"},
+		"first_identity_ids":            {Type: "array", Items: uuid(), Description: "for an own CA without cohorts: the services of the first group; one service when left out"},
+		"confirm_groups":                {Type: "boolean", Description: "for an own CA without cohorts: hold every proposed group after the first until a person resumes the run"},
+		"trust_anchor_path":             {Type: "string", Description: "for an own CA: where a host that does not trust the new root yet writes it"},
+		"accept_untrusted_hosts_reason": {Type: "string", Description: "for an own CA: why the run starts although a listed host does not trust the new root; without it such a run is refused"},
+		"sites_after":                   {Type: "string", Description: "for a preview: list sites after this one, as next_sites_after answered"},
+		"unmovable_after":               {Type: "string", Description: "for a preview: list certificates that cannot move after this one"},
+		"trusting_after":                {Type: "string", Description: "for a preview: list hosts that trust the CA after this one"},
 	}, "issuer_id", "replacement_authority_id", "mode")
 	fleetCAReferenceSchema := object(map[string]*Schema{"id": uuid(), "name": str(), "status": str()}, "id", "name", "status")
 	fleetSiteSchema := object(map[string]*Schema{
@@ -5477,7 +5480,13 @@ func componentSchemas() map[string]*Schema {
 		"sites":                     {Type: "array", Items: fleetSiteSchema},
 		"unmovable_certificates":    {Type: "array", Items: fleetUnmovableSchema},
 		"trusting_hosts":            {Type: "array", Items: str()},
-		"cohorts":                   {Type: "array", Items: ref("MigrationRunStartWave")},
+		"host_trust": {Type: "array", Description: "Each host whose inventory shows the old CA or the new root, and whether it trusts the new root.", Items: object(map[string]*Schema{
+			"agent_id": uuid(), "host_name": str(), "holds_new_root": {Type: "boolean"},
+			"path":    {Type: "string", Description: "The file that holds the old CA, on a host that does not trust the new root."},
+			"command": {Type: "string", Description: "The command that adds the new root, saved as new-root.pem on that host."},
+		}, "agent_id", "host_name", "holds_new_root")},
+		"new_root_pem": {Type: "string", Description: "The new CA's root certificate, to add to a host by hand."},
+		"cohorts":      {Type: "array", Items: ref("MigrationRunStartWave")},
 		"counts": object(map[string]*Schema{
 			"certificates": {Type: "integer"}, "sites": {Type: "integer"}, "movable_sites": {Type: "integer"},
 			"hosts": {Type: "integer"}, "trusting_hosts": {Type: "integer"}, "unmovable_certificates": {Type: "integer"},

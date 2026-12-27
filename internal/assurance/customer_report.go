@@ -203,6 +203,7 @@ type CustomerIncidents struct {
 
 // CustomerExposure is one site that presented a compromised certificate.
 type CustomerExposure struct {
+	Site       string    `json:"site,omitempty"`
 	Address    string    `json:"address"`
 	DeclaredAt time.Time `json:"declared_at"`
 	// StoppedAt is absent while the last check still saw the compromised certificate.

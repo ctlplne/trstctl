@@ -126,10 +126,7 @@ func (a *API) fleetAnchors(ctx context.Context, tenantID string, ca compromisedC
 	hosts := map[string]string{}
 	for _, file := range found {
 		hosts[file.AgentID] = file.HostName
-		path := strings.TrimPrefix(file.Ref, "os/")
-		if i := strings.LastIndex(path, "#"); i > 0 {
-			path = path[:i]
-		}
+		path := trustFilePath(file.Ref)
 		place := anchorPlace{file.AgentID, path}
 		if _, ours := files[place]; !ours {
 			files[place] = &fleetAnchorFile{AgentID: file.AgentID, HostName: file.HostName, Path: path, State: anchorByHand,
@@ -207,7 +204,109 @@ func (a *API) removableAnchors(ctx context.Context, tenantID string, run migrati
 	}
 	if len(removals) == 0 {
 		return nil, errStatusFrom(http.StatusConflict, errors.New(strings.TrimSpace(fmt.Sprintf(
-			"trstctl has no trust file of this CA that it can remove now. %s", strings.Join(blocked, " ")))))
+			"trstctl has no trust file of this CA that it can remove now. For a file it did not write, run the command "+
+				"shown beside it on that host (anchors in the run, step 6 in the console). %s", strings.Join(blocked, " ")))))
 	}
 	return removals, nil
+}
+
+// fleetHostTrust says whether a host trusts the root of the new CA. A host that trusts only
+// the compromised CA refuses every service that moves, whatever the service itself holds.
+type fleetHostTrust struct {
+	AgentID      string `json:"agent_id"`
+	HostName     string `json:"host_name"`
+	HoldsNewRoot bool   `json:"holds_new_root"`
+	// Path is the file that holds the old CA, and Command adds the new root for it. Both are
+	// given for a host that does not trust the new root.
+	Path    string `json:"path,omitempty"`
+	Command string `json:"command,omitempty"`
+}
+
+// newRootFile is the name under which a person saves the new root to run a command.
+const newRootFile = "new-root.pem"
+
+// hostTrust reads, for every host whose inventory shows a certificate of the compromised CA
+// or the new root, whether it trusts the new root or gets it from the run before it moves.
+func (a *API) hostTrust(ctx context.Context, tenantID string, ca compromisedCA, run migration.Run) ([]fleetHostTrust, string, error) {
+	var root migration.MemberBinding
+	given := map[string]bool{}
+	for _, wave := range run.Waves {
+		for _, member := range wave.Members {
+			root = member.Binding
+			if member.Binding.HasTrustStage() {
+				given[member.Binding.RequiredAgentID] = true
+			}
+		}
+	}
+	rootFingerprint := cleanMigrationFingerprint(root.TrustAnchorFingerprint)
+	old, err := ca.fingerprints()
+	if err != nil {
+		return nil, "", err
+	}
+	found, err := a.store.TrustStoresHolding(ctx, tenantID, append(old, rootFingerprint))
+	if err != nil {
+		return nil, "", err
+	}
+	hosts := map[string]*fleetHostTrust{}
+	for _, file := range found {
+		host := hosts[file.AgentID]
+		if host == nil {
+			host = &fleetHostTrust{AgentID: file.AgentID, HostName: file.HostName, HoldsNewRoot: given[file.AgentID]}
+			hosts[file.AgentID] = host
+		}
+		if file.Fingerprint == rootFingerprint {
+			host.HoldsNewRoot = true
+		} else if host.Path == "" {
+			host.Path = trustFilePath(file.Ref)
+		}
+	}
+	out := make([]fleetHostTrust, 0, len(hosts))
+	for _, host := range hosts {
+		if host.HoldsNewRoot {
+			host.Path = ""
+		} else {
+			host.Command = addByHand(host.Path)
+		}
+		out = append(out, *host)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].HostName < out[j].HostName })
+	return out, string(root.TrustAnchorPEM), nil
+}
+
+// trustFilePath is the file of a trust inventory entry, which names a certificate in it.
+func trustFilePath(ref string) string {
+	path := strings.TrimPrefix(ref, "os/")
+	if i := strings.LastIndex(path, "#"); i > 0 {
+		path = path[:i]
+	}
+	return path
+}
+
+// addByHand is the command that makes a host trust the new root, saved as newRootFile.
+func addByHand(path string) string {
+	switch {
+	case strings.HasPrefix(path, "/usr/local/share/ca-certificates/"), strings.HasPrefix(path, "/etc/ssl/certs/"):
+		return "sudo cp " + newRootFile + " /usr/local/share/ca-certificates/new-root.crt && sudo update-ca-certificates"
+	case strings.HasPrefix(path, "/etc/pki/ca-trust/"):
+		return "sudo cp " + newRootFile + " /etc/pki/ca-trust/source/anchors/new-root.pem && sudo update-ca-trust extract"
+	case strings.Contains(path, `\`):
+		return "certutil -addstore -f Root " + newRootFile
+	default:
+		return "cat " + newRootFile + " | sudo tee -a '" + path + "' >/dev/null"
+	}
+}
+
+// requireTrustedHosts keeps a run from starting into a known outage, unless a person says why.
+func requireTrustedHosts(hosts []fleetHostTrust, reason string) error {
+	var missing []string
+	for _, host := range hosts {
+		if !host.HoldsNewRoot {
+			missing = append(missing, host.HostName)
+		}
+	}
+	if len(missing) == 0 || strings.TrimSpace(reason) != "" {
+		return nil
+	}
+	return errStatus(http.StatusConflict, "these hosts do not trust the new CA's root yet and would refuse every service that moves: "+
+		strings.Join(missing, ", ")+". Add the root on each before the first group, then look again. To start anyway, give accept_untrusted_hosts_reason")
 }

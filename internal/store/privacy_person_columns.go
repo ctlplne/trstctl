@@ -80,6 +80,7 @@ var privacyPersonNameColumns = []string{
 	"endpoint_recovery_checks.requested_by",
 	"factory_batches.created_by",
 	"breakglass_offline_receipts.requester",
+	"breakglass_offline_receipts.revocation_requested_by",
 	"compromise_incidents.closed_by",
 	"compromise_incidents.declared_by",
 	"incident_closures.closed_by",
@@ -178,6 +179,7 @@ var privacyPersonNameColumns = []string{
 // privacyFreeTextColumns hold text that somebody wrote.
 var privacyFreeTextColumns = []string{
 	"breakglass_offline_receipts.reason",
+	"breakglass_offline_receipts.revocation_note",
 	"breakglass_offline_receipts.subject",
 	"compromise_incidents.close_note",
 	"compromise_incidents.title",

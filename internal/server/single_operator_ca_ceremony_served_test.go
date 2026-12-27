@@ -26,6 +26,8 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 	const soloSubject = "solo-ca@example.test"
 	solo := seedScopedTokenSubject(t, h.store, h.tenant, soloSubject, "*")
 	outsider := seedScopedTokenSubject(t, h.store, h.tenant, "outsider-ca@example.test", "issuers:write", "issuers:read")
+	// With somebody else able to approve, a ceremony asks for no more than they can give.
+	seedScopedTokenSubject(t, h.store, h.tenant, "second-outsider-ca@example.test", "issuers:write")
 
 	spec := func(name string) map[string]any {
 		return map[string]any{

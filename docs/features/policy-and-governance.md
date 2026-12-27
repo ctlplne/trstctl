@@ -821,7 +821,7 @@ For a least-privilege responder, define a custom role (see
 [Custom roles](../configuration.md#custom-roles)) with `notifications:read`,
 `notifications:write`, `owners:read`, `certs:read`, `identities:read`,
 `connectors:read` and `capabilities:read`, then choose it and enter the
-person's contact email when you [invite them](../getting-started.md#invite-a-local-user).
+person's contact email when you [invite them](../getting-started.md#add-a-person-with-a-local-account).
 In the console, **People and roles → Define custom role → Start from template →
 Responder** ticks these seven. Without `identities:read` or `connectors:read` the
 **Check replacement** button stays visible but disabled and names the missing
@@ -883,6 +883,12 @@ per-tenant rate limit. The additional expiry setting defaults to off.
 With named recipients on, a certificate revoked for key compromise is also mailed to the
 person responsible for it and to the deputy, once each: what happened, what replaces the
 certificate if anything does yet, and what to do.
+
+With named recipients on, the address of the owner record itself is told too, whatever kind
+of owner it is (a person, a team, a workload, a service or a vendor), and needs no account:
+every notice that names the owner also goes there, beside the team list, and so does the
+notice of a stolen key. The expiry warning is the exception for an owner of kind *user*, who
+is asked by name instead. Only answering a warning needs an account.
 
 Local invitations set the username, the role and a contact email. Every person can
 set their own display name and mail address later, without any role change, and
@@ -2249,6 +2255,10 @@ only after bucket readback. A failed storage release can be requested again with
 hold is released. The old attempt stays in the evidence, and another active hold
 on the same object still prevents the older hold's release. See
 [Report retention and legal holds](../compliance.md#report-retention-and-legal-holds).
+A schedule signs and keeps its runs, so it needs `audit.archive_dir`
+(`TRSTCTL_AUDIT_ARCHIVE_DIR`), a mounted folder that only the control plane can
+read and write, or `audit.archive_object_store`; without one, saving a schedule
+answers 503. See [Compliance](../compliance.md#evidence-report-templates).
 `POST /api/v1/compliance/report-schedules/preview` validates and
 fingerprints the exact unsaved definition without appending an event, projecting a row,
 generating a report, or calling a destination. The console invalidates that review after
@@ -2328,8 +2338,8 @@ narrower target.
 `incident_response_evidence` and `qualification_evidence` — replay one window of
 the event log into signed evidence that verifies offline: counts by event type,
 closed outcome words, up to 25 opaque subject IDs per section, current-state
-counts, and what each could not observe, with no event body, secret, token or
-name. `GET /api/v1/reports/evidence/{kind}` renders one unsigned for review. See
+counts, and what each could not observe, with no event body, secret or token.
+Only the incident response report names sites and people. `GET /api/v1/reports/evidence/{kind}` renders one unsigned for review. See
 [Evidence report templates](../compliance.md#evidence-report-templates).
 **Status:** served.
 

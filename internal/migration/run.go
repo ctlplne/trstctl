@@ -743,6 +743,10 @@ func reasonSuffix(reason string) string {
 // receipts may still arrive, but the receiver refuses to advance the aggregate
 // until ResumeRun is called; no new cohort or stage is published meanwhile.
 func PauseRun(in Run, reason string) (Run, error) {
+	if in.Status == RunPaused && in.AwaitingConfirmation != "" {
+		return in, fmt.Errorf("migration: nothing to pause: the run already waits for a person to confirm group %q. "+
+			"Resume it to move that group, or take back what has moved", in.AwaitingConfirmation)
+	}
 	if in.Status != RunRunning {
 		return in, fmt.Errorf("migration: run in %q cannot be paused", in.Status)
 	}

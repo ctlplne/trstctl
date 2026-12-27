@@ -150,6 +150,16 @@ func (a *API) proposeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 		if a.regulatedGovernance && req.RequiredApprovals < 2 {
 			return 0, nil, errStatus(http.StatusBadRequest, "required_approvals must be at least 2 under regulated governance")
 		}
+		if a.store != nil {
+			others, err := a.store.ApproversBesides(ctx, tenantID, principal.Subject, authz.ApprovalPrivilegedAccess)
+			if err != nil {
+				return 0, nil, err
+			}
+			// With nobody else at all, the request waits for a colleague or single-operator mode.
+			if len(others) > 0 && len(others) < req.RequiredApprovals {
+				return 0, nil, errStatus(http.StatusBadRequest, UnreachableApprovalsText("required_approvals", req.RequiredApprovals, others, "a role that may decide privileged access"))
+			}
+		}
 		id := googleuuid.NewSHA1(googleuuid.NameSpaceOID, []byte("cloud-change-request\x00"+tenantID+"\x00"+key)).String()
 		result, err := a.cloudChanges.ProposeCloudMachineChange(ctx, tenantID, id, principal.Subject, req)
 		if err != nil {

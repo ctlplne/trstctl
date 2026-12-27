@@ -95,6 +95,10 @@ type revocationService struct {
 	// Where leaves have a tenant CDP, its URL is included. Without one, a
 	// tenant-specific URN prevents this partial list looking issuer-wide.
 	fullCRLURLs func(tenantID string) []string
+	// rootFullList leaves the scope off the complete list of a root. A root certificate names
+	// no distribution point, and OpenSSL 3 refuses a scoped list for it when it checks every
+	// list of a chain. Parts and deltas keep their scope.
+	rootFullList bool
 
 	// catchUpMu/lastCatchUp debounce the projection catch-up on the OCSP serving
 	// path. See catchUp.
@@ -506,8 +510,9 @@ func (s *revocationService) generateCRLLocked(ctx context.Context, tenantID stri
 	if s.fullCRLURLs != nil {
 		fullURLs = s.fullCRLURLs(tenantID)
 	}
+	completeScope, _ := s.completeListScope(tenantID)
 	der, err := crypto.CreateCRLWithOptions(s.caCertDER, s.caSigner, entries, number, now, nextUpdate,
-		crypto.CRLOptions{IssuingDistributionPointURLs: fullURLs})
+		crypto.CRLOptions{IssuingDistributionPointURLs: completeScope})
 	if err != nil {
 		return nil, err
 	}
@@ -830,12 +835,25 @@ func (s *revocationService) requireFreshFullCRL(ctx context.Context, tenantID st
 	return nil
 }
 
-func (s *revocationService) fullCRLScopeMatches(tenantID string, der []byte) bool {
+// completeListScope is the scope that the tenant's complete list carries, and whether this
+// authority has a rule about it at all.
+func (s *revocationService) completeListScope(tenantID string) ([]string, bool) {
 	if s.fullCRLURLs == nil {
-		return true
+		return nil, false
 	}
-	want := s.fullCRLURLs(tenantID)
-	if len(want) == 0 {
+	urls := s.fullCRLURLs(tenantID)
+	if len(urls) == 0 {
+		return nil, false
+	}
+	if s.rootFullList {
+		return nil, true
+	}
+	return urls, true
+}
+
+func (s *revocationService) fullCRLScopeMatches(tenantID string, der []byte) bool {
+	want, ruled := s.completeListScope(tenantID)
+	if !ruled {
 		return true
 	}
 	info, err := crypto.ParseCRL(der, s.caCertDER)
@@ -843,7 +861,7 @@ func (s *revocationService) fullCRLScopeMatches(tenantID string, der []byte) boo
 }
 
 func (s *revocationService) scopeRefreshDue(ctx context.Context, tenantID string) (bool, error) {
-	if s.fullCRLURLs == nil || len(s.fullCRLURLs(tenantID)) == 0 {
+	if _, ruled := s.completeListScope(tenantID); !ruled {
 		return false, nil
 	}
 	latest, found, err := s.store.LatestCRL(ctx, tenantID, s.caID)

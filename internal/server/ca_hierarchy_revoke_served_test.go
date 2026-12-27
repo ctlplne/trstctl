@@ -350,7 +350,12 @@ func TestServedCAParentStatusDiscoveredFromSignedChain(t *testing.T) {
 			t.Fatalf("certificate signed by %s should carry its exact issuer's CRL and OCSP pointers, got %d and %d", parent.CommonName, len(info.CRLDistributionPoints), len(info.OCSPServers))
 		}
 		list, err := crypto.ParseCRL(fetch(http.MethodGet, info.CRLDistributionPoints[0], nil), issuerDER)
-		if err != nil || !slices.Equal(list.IssuingDistributionPointURLs, info.CRLDistributionPoints) || slices.Contains(list.RevokedSerials, info.SerialNumber) != revoked {
+		// A root's complete list has no scope; the lists of the CAs below it name their address.
+		scope := info.CRLDistributionPoints
+		if crypto.IsSelfSignedCA(issuerDER) {
+			scope = nil
+		}
+		if err != nil || !slices.Equal(list.IssuingDistributionPointURLs, scope) || slices.Contains(list.RevokedSerials, info.SerialNumber) != revoked {
 			t.Fatalf("signed list has the wrong scope or standing, expected revoked=%v, err %v", revoked, err)
 		}
 		request, err := crypto.BuildOCSPRequestForSerial(issuerDER, info.SerialNumber)
@@ -435,4 +440,21 @@ func checkIntermediateStatusPreview(t *testing.T, h *servedHarness, operator, pa
 	if !strings.Contains(urls, origin+"/crl"+suffix) || !strings.Contains(urls, origin+"/ocsp"+suffix) || !strings.Contains(verify, "application network") {
 		t.Fatal("issuer preview should identify both status locations and require an independent reachability check")
 	}
+}
+
+// A threshold that the people who may approve cannot reach is refused when the ceremony is
+// asked for, with the number that is possible and who they are.
+func TestServedCeremonyRefusesAThresholdNobodyCanReach(t *testing.T) {
+	ctx := t.Context()
+	h := newOperatingServedHarness(t, config.Protocols{})
+	opener := seedServedAPIToken(t, ctx, h.store, h.tenant, "team-lead", []string{"issuers:write", "issuers:read"})
+	seedServedAPIToken(t, ctx, h.store, h.tenant, "colleague", []string{"issuers:write"})
+	spec := map[string]any{"common_name": "two person root", "max_path_len": 0, "ttl_seconds": int64((365 * 24 * time.Hour).Seconds()),
+		"permitted_dns_domains": []string{"team.example.test"}, "extended_key_usages": []string{"serverAuth"}, "signature_algorithm": "ecdsa-p256"}
+	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies", opener, "two-threshold",
+		map[string]any{"operation": "create_root", "threshold": 2, "spec": spec})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "can never be reached") || !strings.Contains(string(body), "colleague") {
+		t.Fatalf("threshold 2 with one other person = %d %s", code, body)
+	}
+	createCACeremony(t, h, opener, "create_root", "", spec, 1, "one-threshold")
 }

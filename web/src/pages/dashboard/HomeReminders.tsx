@@ -203,9 +203,12 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
       rows.push({
         key: "waits-" + wait.identity_id,
         to: `/identities?identity=${encodeURIComponent(wait.identity_id)}`,
-        text: wait.agent_name
-          ? t("home.attention.renewalWaits", { site: wait.name, agent: wait.agent_name })
-          : t("home.attention.renewalWaitsUnnamed", { site: wait.name }),
+        text:
+          wait.reason && wait.reason !== "agent_absent"
+            ? t("home.attention.siteWaits", { site: wait.name, detail: wait.detail })
+            : wait.agent_name
+              ? t("home.attention.renewalWaits", { site: wait.name, agent: wait.agent_name })
+              : t("home.attention.renewalWaitsUnnamed", { site: wait.name }),
       });
     }
   }

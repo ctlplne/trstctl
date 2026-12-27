@@ -168,7 +168,12 @@ func HostFileConsequence(differences []string, privateKey bool) string {
 	if slices.ContainsFunc(differences, func(d string) bool {
 		return d != transport.ManagedFileMode && d != transport.ManagedFileOwner
 	}) {
-		return "A running service still presents the old certificate from memory. Its next reload or restart will fail or use the changed file."
+		text := "A running service still presents the old certificate from memory. Its next reload or restart will fail or use the changed file."
+		// A key that is not where it was may have been moved, not deleted.
+		if privateKey && slices.Contains(differences, transport.ManagedFileMissing) {
+			text += " If somebody moved the key file, whoever could read it may have copied it: issue a new key and revoke this certificate."
+		}
+		return text
 	}
 	if privateKey {
 		return "Other accounts on the host may now be able to read or change the private key. If they could have copied it, issue a new key and revoke this certificate."

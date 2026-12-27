@@ -187,6 +187,7 @@ func TestServedIncidentEvidenceAndCustomerReportNameExposureAndDecisions(t *test
 	host := newHealingHost(t, "incident-evidence.test", "720h", nil)
 	replaced := host.issueFirst()
 	token := seedScopedToken(t, host.store, host.tenant, "audit:read", "incidents:read", "incidents:write")
+	trackIncidents(t, host.servedHarness)
 	host.pass("seen before")
 	host.revokeServed("keyCompromise")
 	host.startRenewal("replace")
@@ -210,12 +211,25 @@ func TestServedIncidentEvidenceAndCustomerReportNameExposureAndDecisions(t *test
 	if len(report.Exposure) == 0 || report.Exposure[0].Fingerprint != replaced || report.Exposure[0].StoppedAt == nil {
 		t.Fatalf("exposure: %+v", report.Exposure)
 	}
-	var ssh bool
+	var ssh, revoked bool
 	for _, decision := range report.Decisions {
 		ssh = ssh || (decision.Event == "ssh.cert.revoked" && decision.DecidedBy == "pat@clock.example" && !decision.At.IsZero())
+		revoked = revoked || (decision.Action == "revoked_certificates" && decision.DecidedBy != "" && !decision.At.IsZero())
 	}
-	if !ssh {
+	if !ssh || !revoked {
 		t.Fatalf("decisions: %+v", report.Decisions)
+	}
+	if report.Exposure[0].Site != "incident-evidence.test" || report.Exposure[0].Destination == "" {
+		t.Fatalf("the site of the exposure is not named: %+v", report.Exposure[0])
+	}
+	var covered int
+	for _, section := range report.Sections {
+		for _, incident := range section.Incidents {
+			covered += len(incident.Covers)
+		}
+	}
+	if covered == 0 {
+		t.Fatalf("the incidents and what they cover are not listed: %+v", report.Sections)
 	}
 	code, body = secretsReq(t, host.servedHarness, http.MethodGet, "/api/v1/reports/assurance", token, nil)
 	var customer struct {

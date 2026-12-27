@@ -2388,12 +2388,21 @@ export interface BreakglassOfflineCertificate {
   requester: string;
   requester_named: boolean;
   requester_person?: string;
+  revocation_note?: string;
+  revocation_requested_at?: string;
+  revocation_requested_by?: string;
+  revocation_requested_by_person?: string;
+  serial?: string;
   subject: string;
 }
 
 export interface BreakglassOfflineCertificateList {
   items: BreakglassOfflineCertificate[];
   next_cursor?: string;
+}
+
+export interface BreakglassOfflineRevocationRequest {
+  reason: string;
 }
 
 export interface BreakglassPrerequisite {
@@ -4472,11 +4481,14 @@ export interface CompromiseDeclaration {
 export interface CompromiseExposure {
   address: string;
   declared_at: string;
+  destination?: string;
   endpoint_id: string;
   exposed_seconds: number;
   fingerprint: string;
   last_seen_at: string;
+  site?: string;
   stopped_at?: string;
+  vantage?: string;
 }
 
 export interface ConnectorCatalog {
@@ -4830,7 +4842,7 @@ export interface CustomerAssuranceReport {
   generated_at: string;
   html: string;
   html_sha256: string;
-  incidents: { actions?: { action: string; at: string }[]; compromised_authorities?: number; compromised_certificates?: number; exposure?: { address: string; declared_at: string; exposed_seconds: number; stopped_at?: string }[]; in_period: number; items: ({ evidence?: string; evidence_format?: string; evidence_sha256?: string; id: string; kind: "credential_compromise" | "issuer_compromise"; opened_at: string; phase: string; reason?: string; status: string; updated_at: string })[]; open: number; opened_in_period: number };
+  incidents: { actions?: { action: string; at: string }[]; compromised_authorities?: number; compromised_certificates?: number; exposure?: { address: string; declared_at: string; exposed_seconds: number; site?: string; stopped_at?: string }[]; in_period: number; items: ({ evidence?: string; evidence_format?: string; evidence_sha256?: string; id: string; kind: "credential_compromise" | "issuer_compromise"; opened_at: string; phase: string; reason?: string; status: string; updated_at: string })[]; open: number; opened_in_period: number };
   inventory: { active_certificates: number; crypto_assets: number; crypto_assets_unknown_algorithm: number; discovery_inventory_rows: number; owned_certificates: number; ownership_coverage_percent?: number; unowned: CustomerAssuranceCertificate[] };
   limits: string[];
   period_from: string;
@@ -6594,6 +6606,21 @@ export interface EventProtectionStatus {
   state: "not_enabled" | "preparing" | "active";
 }
 
+export interface EvidenceIncident {
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  covers: { kind: string; name?: string; ref: string }[];
+  covers_count: number;
+  declared_at: string;
+  declared_by?: string;
+  declared_by_person?: string;
+  id: string;
+  reason: string;
+  source: string;
+  title: string;
+}
+
 export interface EvidenceReport {
   compromises?: CompromiseDeclaration[];
   current_state: Record<string, unknown>;
@@ -6602,7 +6629,7 @@ export interface EvidenceReport {
   format: string;
   kind: "lifecycle_evidence" | "access_evidence" | "rotation_evidence" | "incident_response_evidence" | "qualification_evidence";
   scope: string[];
-  sections: { by_type: { count: number; type: string }[]; events: number; name: string; outcomes: Record<string, unknown>; subject_ids: string[]; truncated: boolean }[];
+  sections: { by_type: { count: number; type: string }[]; events: number; incidents?: EvidenceIncident[]; name: string; outcomes: Record<string, unknown>; subject_ids: string[]; truncated: boolean }[];
   source_head_sequence: number;
   title: string;
   unobserved: string[];
@@ -6922,6 +6949,8 @@ export interface FleetReissuancePreview {
   effect_free: boolean;
   exact_trust_hosts: string[];
   exact_trust_store_ids: string[];
+  host_trust?: { agent_id: string; command?: string; holds_new_root: boolean; host_name: string; path?: string }[];
+  new_root_pem?: string;
   next_sites_after?: string;
   next_trusting_after?: string;
   next_unmovable_after?: string;
@@ -6936,6 +6965,7 @@ export interface FleetReissuancePreview {
 }
 
 export interface FleetReissuanceRequest {
+  accept_untrusted_hosts_reason?: string;
   cohorts?: MigrationRunStartWave[];
   confirm_groups?: boolean;
   first_identity_ids?: string[];
@@ -7501,12 +7531,15 @@ export interface IncidentClosure {
 }
 
 export interface IncidentDecision {
+  action: string;
   at: string;
   decided_by?: string;
   decided_by_person?: string;
   event: string;
   event_id: string;
   section: string;
+  subject?: string;
+  subject_person?: string;
 }
 
 export interface IncidentDeclareRequest {
@@ -13033,6 +13066,7 @@ export interface RenewalWait {
   detail: string;
   identity_id: string;
   name: string;
+  reason?: "agent_absent" | "role_missing" | "host_profile" | "claims_paused" | "not_enabled" | "path_not_allowed";
   since?: string;
 }
 

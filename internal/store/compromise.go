@@ -202,3 +202,31 @@ func (s *Store) TargetsNamingFile(ctx context.Context, tenantID, agentID, path s
 	})
 	return out, err
 }
+
+// DestinationSite names one destination and the identities bound to it.
+type DestinationSite struct {
+	ID, Destination, Site string
+}
+
+// DestinationSites names the destinations among ids. An address such as 127.0.0.1:443 is the
+// same on every host; the identity and the destination say which site is meant.
+func (s *Store) DestinationSites(ctx context.Context, tenantID string, ids []string) (map[string]DestinationSite, error) {
+	out := map[string]DestinationSite{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT t.id::text, t.name, coalesce(string_agg(DISTINCT i.name, ', '), '')
+			  FROM deployment_targets t
+			  LEFT JOIN identities i ON i.tenant_id = $1 AND i.kind = 'x509_certificate'
+			        AND i.attributes->>'deployment_target_id' = t.id::text
+			 WHERE t.tenant_id = $1 AND t.id::text = ANY($2::text[])
+			 GROUP BY t.id, t.name`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		sites, err := pgx.CollectRows(rows, pgx.RowToStructByPos[DestinationSite])
+		for _, site := range sites {
+			out[site.ID] = site
+		}
+		return err
+	})
+	return out, err
+}

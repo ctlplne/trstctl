@@ -112,6 +112,22 @@ func (h *caHierarchyService) ceremonyThresholdFloor(threshold int) error {
 	return nil
 }
 
+// unreachableThreshold says why a ceremony with this threshold could never be approved: somebody
+// else can approve now, and fewer of them than it needs. It is empty when enough can, and when
+// nobody else can: the opener may then invite a colleague or turn single-operator mode on, and
+// the ceremony waits for either.
+func (h *caHierarchyService) unreachableThreshold(ctx context.Context, tenantID, opener string, threshold int) (string, error) {
+	alone, err := h.store.SingleOperatorStanding(ctx, tenantID, opener, authz.ApprovalCACeremonies)
+	if err != nil || alone {
+		return "", err
+	}
+	others, err := h.store.ApproversBesides(ctx, tenantID, opener, authz.ApprovalCACeremonies)
+	if err != nil || len(others) == 0 || len(others) >= threshold {
+		return "", err
+	}
+	return api.UnreachableApprovalsText("threshold", threshold, others, "a role that may manage CAs"), nil
+}
+
 // custodianNotice says that a ceremony needs more people than the tenant knows who can approve
 // it, and is empty when it knows enough. It refuses nothing: a colleague who has never signed in
 // through the identity provider is not known yet and can still approve. A single operator who
@@ -164,8 +180,13 @@ func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID strin
 		PreviewExternalEffects: []string{},
 	}
 	if actor, ok := events.ActorFromContext(ctx); ok {
-		notice, err := h.custodianNotice(ctx, tenantID, actor.Subject, req.Threshold)
+		notice, err := h.unreachableThreshold(ctx, tenantID, actor.Subject, req.Threshold)
 		if err != nil {
+			return api.CACeremonyPlanPreview{}, err
+		}
+		if notice != "" {
+			preview.Ready = false
+		} else if notice, err = h.custodianNotice(ctx, tenantID, actor.Subject, req.Threshold); err != nil {
 			return api.CACeremonyPlanPreview{}, err
 		}
 		if notice != "" {
@@ -411,6 +432,15 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 	opener := ""
 	if a, ok := events.ActorFromContext(ctx); ok {
 		opener = a.Subject
+	}
+	if opener != "" {
+		refusal, err := h.unreachableThreshold(ctx, tenantID, opener, threshold)
+		if err != nil {
+			return api.CAKeyCeremony{}, err
+		}
+		if refusal != "" {
+			return api.CAKeyCeremony{}, fmt.Errorf("%w: %s", api.ErrCAHierarchyInvalid, refusal)
+		}
 	}
 	id := uuid.NewString()
 	reviewed, err := h.ceremonyReviewRecord(ctx, tenantID, req, spec)

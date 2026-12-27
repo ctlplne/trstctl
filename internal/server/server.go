@@ -2918,6 +2918,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		s.notifications.SetChannelTestBindings(d.notificationTestBindings)
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))
+			s.notifications.SetOwnerDirectory(d.Store)
 			if d.CertificateOwnerNotices {
 				s.notifications.EnableExpiryOwnersWithRoles(d.Store, d.OwnershipAttestationCadence, d.CertificateResponseWindow, s.api.ExpiryRoleRegistry())
 			}

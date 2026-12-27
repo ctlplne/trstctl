@@ -403,6 +403,7 @@ import type {
   FleetReissuanceEvidence,
   FleetReissuancePreview,
   FleetReissuanceRequest,
+  EvidenceReport,
   FleetReissuanceRun,
   FleetReissuanceRunList,
   FleetReissuanceTakeBackRequest,
@@ -1709,6 +1710,7 @@ export type {
   FleetReissuanceEvidence,
   FleetReissuancePreview,
   FleetReissuanceRequest,
+  EvidenceReport,
   FleetReissuanceRun,
   FleetReissuanceRunList,
   FleetReissuanceTakeBackRequest,
@@ -2992,6 +2994,7 @@ export interface Api {
   startFleetReissuance(input: FleetReissuanceRequest): Promise<FleetReissuanceRun>;
   fleetReissuanceRuns(options?: { limit?: number; cursor?: string; issuerId?: string }): Promise<FleetReissuanceRunList>;
   getFleetReissuanceRun(id: string): Promise<FleetReissuanceRun>;
+  incidentEvidenceReport(from: string): Promise<EvidenceReport>;
   pauseFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
   resumeFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
   rollbackFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
@@ -4293,6 +4296,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   fleetReissuanceRuns: (options) =>
     req<FleetReissuanceRunList>(`/api/v1/incidents/fleet-reissuance-runs${pageQueryString(options, options?.issuerId, "issuer_id")}`),
   getFleetReissuanceRun: (id) => req<FleetReissuanceRun>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}`),
+  incidentEvidenceReport: (from) => req<EvidenceReport>(`/api/v1/reports/evidence/incident_response_evidence?from=${encodeURIComponent(from)}`),
   pauseFleetReissuance: (id, input) => mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/pause`, input),
   resumeFleetReissuance: (id, input) => mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/resume`, input),
   rollbackFleetReissuance: (id, input) =>

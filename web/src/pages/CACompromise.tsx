@@ -11,7 +11,7 @@ import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api } from "@/lib/api";
-import type { CAAuthority, FleetReissuancePreview, FleetReissuanceRequest, FleetReissuanceRun } from "@/lib/api-types.gen";
+import type { CAAuthority, EvidenceReport, FleetReissuancePreview, FleetReissuanceRequest, FleetReissuanceRun } from "@/lib/api-types.gen";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useApiQuery } from "@/lib/query";
 
@@ -97,6 +97,7 @@ function Plan({ ca, authorities, onStarted }: { ca: CAAuthority; authorities: CA
   const [groupBy, setGroupBy] = useState<"host" | "owner">("host");
   const [confirm, setConfirm] = useState(true);
   const [anchorPath, setAnchorPath] = useState("");
+  const [untrustedReason, setUntrustedReason] = useState("");
   const [names, setNames] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<FleetReissuancePreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -111,6 +112,7 @@ function Plan({ ca, authorities, onStarted }: { ca: CAAuthority; authorities: CA
     group_by: groupBy,
     confirm_groups: confirm,
     trust_anchor_path: anchorPath.trim() || undefined,
+    accept_untrusted_hosts_reason: untrustedReason.trim() || undefined,
     cohorts,
   });
   // Any change makes the plan stale: the groups on screen are what the start moves.
@@ -180,6 +182,7 @@ function Plan({ ca, authorities, onStarted }: { ca: CAAuthority; authorities: CA
       setBusy(false);
     }
   }
+  const untrusted = (preview?.host_trust ?? []).filter((host) => !host.holds_new_root);
   const chosen = waves.reduce((sum, wave) => sum + wave.members.length, 0);
   const perRun = preview?.sites_per_run ?? 100;
 
@@ -229,6 +232,13 @@ function Plan({ ca, authorities, onStarted }: { ca: CAAuthority; authorities: CA
             <Checkbox checked={confirm} onChange={(event) => changed(setConfirm)(event.target.checked)} />
             {t("compromise.confirmGroups")}
           </label>
+          {(untrusted.length > 0 || untrustedReason) && (
+            <Field label={t("compromise.untrustedReason")} description={t("compromise.untrustedReasonHelp")}>
+              {(control) => (
+                <Input {...control} maxLength={200} value={untrustedReason} onChange={(event) => changed(setUntrustedReason)(event.target.value)} />
+              )}
+            </Field>
+          )}
           <div>
             <Button type="submit" disabled={busy || !canWrite || !replacement || !reason.trim()}>
               {t("compromise.look")}
@@ -248,6 +258,30 @@ function Plan({ ca, authorities, onStarted }: { ca: CAAuthority; authorities: CA
             ))}
             <p>{t("compromise.below", { names: preview.authorities_below?.map((item) => item.name).join(", ") || t("compromise.none") })}</p>
             <p>{t("compromise.trusting", { names: preview.trusting_hosts?.join(", ") || t("compromise.none") })}</p>
+            {Boolean(preview.host_trust?.length) && (
+              <>
+                <h3 className="font-medium">{t("compromise.newTrust")}</h3>
+                <ul className="grid gap-1">
+                  {preview.host_trust?.map((host) => (
+                    <li key={host.agent_id} className="grid gap-1 wrap-anywhere">
+                      <p className={host.holds_new_root ? undefined : "text-status-warning"}>
+                        {t(host.holds_new_root ? "compromise.newTrustHeld" : "compromise.newTrustMissing", {
+                          host: host.host_name,
+                          path: host.path ?? "",
+                        })}
+                      </p>
+                      {host.command && <code className="font-mono text-xs">{host.command}</code>}
+                    </li>
+                  ))}
+                </ul>
+                {untrusted.length > 0 && preview.new_root_pem && (
+                  <details>
+                    <summary>{t("compromise.newRoot")}</summary>
+                    <pre className="overflow-x-auto font-mono text-xs">{preview.new_root_pem}</pre>
+                  </details>
+                )}
+              </>
+            )}
             <p>{t("compromise.sites", { count: preview.counts?.sites ?? 0 })}</p>
             <p>
               {t("compromise.counts", {
@@ -317,12 +351,45 @@ function Plan({ ca, authorities, onStarted }: { ca: CAAuthority; authorities: CA
   );
 }
 
-function reportCSV(run: FleetReissuanceRun): string {
-  const cell = (value?: string | null) => `"${(value ?? "").replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"`;
-  const rows = [["site", "service", "group", "state", "moved_at", "taken_back_at", "replaced_revoked_at"].join(",")];
-  for (const site of run.sites ?? [])
-    rows.push([site.name, site.service, site.group, site.state, site.moved_at, site.taken_back_at, site.revoked_at].map(cell).join(","));
+// The download says what the signed incident report says: how long each site was exposed,
+// every decision with who made it, the incidents, and where each service of the run stands.
+function reportCSV(run: FleetReissuanceRun, evidence: EvidenceReport): string {
+  const cell = (value?: string | number | null) =>
+    `"${String(value ?? "")
+      .replace(/"/g, '""')
+      .replace(/^([=+\-@])/, "'$1")}"`;
+  const rows: string[] = [];
+  const table = (header: string[], lines: (string | number | null | undefined)[][]) => {
+    if (rows.length) rows.push("");
+    rows.push(header.join(","), ...lines.map((line) => line.map(cell).join(",")));
+  };
+  table(
+    ["site", "destination", "address", "vantage", "declared_at", "stopped_at", "exposed_seconds"],
+    (evidence.exposure ?? []).map((row) => [row.site, row.destination, row.address, row.vantage, row.declared_at, row.stopped_at, row.exposed_seconds]),
+  );
+  table(
+    ["decided_at", "person", "decision", "about"],
+    (evidence.decisions ?? []).map((item) => [item.at, item.decided_by_person || item.decided_by, item.action, item.subject]),
+  );
+  table(
+    ["incident", "declared_at", "declared_by", "covers"],
+    evidence.sections
+      .flatMap((section) => section.incidents ?? [])
+      .map((item) => [item.title, item.declared_at, item.declared_by, item.covers.map((covered) => covered.name || covered.ref).join("; ")]),
+  );
+  table(
+    ["service", "service_name", "group", "state", "moved_at", "taken_back_at", "replaced_revoked_at"],
+    (run.sites ?? []).map((site) => [site.name, site.service, site.group, site.state, site.moved_at, site.taken_back_at, site.revoked_at]),
+  );
   return rows.join("\n") + "\n";
+}
+
+// The report reaches back before the run for what was declared first, within the 92 days that
+// one report covers.
+function reportFrom(run: FleetReissuanceRun): string {
+  const day = 24 * 60 * 60 * 1000;
+  const started = Date.parse(run.created_at ?? "") || Date.now();
+  return new Date(Math.max(started - 30 * day, Date.now() - 91 * day)).toISOString();
 }
 
 function Run({ ca, runID, onNext }: { ca: CAAuthority; runID: string; onNext: () => void }) {
@@ -372,13 +439,22 @@ function Run({ ca, runID, onNext }: { ca: CAAuthority; runID: string; onNext: ()
   }
   const blocked = busy || !canWrite || !note;
 
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([reportCSV(run)], { type: "text/csv" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `ca-compromise-${run.id}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  const download = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const evidence = await api.incidentEvidenceReport(reportFrom(run));
+      const url = URL.createObjectURL(new Blob([reportCSV(run, evidence)], { type: "text/csv" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ca-compromise-${run.id}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (failure) {
+      setError(apiProblemMessage(failure, t("compromise.failed")));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -530,7 +606,7 @@ function Run({ ca, runID, onNext }: { ca: CAAuthority; runID: string; onNext: ()
       <Step number={7} title={t("compromise.report")}>
         <p>{t("compromise.reportHelp")}</p>
         <div>
-          <Button type="button" variant="outline" onClick={download}>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void download()}>
             {t("compromise.download")}
           </Button>
         </div>

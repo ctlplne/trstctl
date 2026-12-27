@@ -173,7 +173,7 @@ func recordEmergencyCertificate(ctx context.Context, tenantID string, bundle bre
 	}
 	record := projections.BreakglassOfflineRecorded{RequestID: bundle.RequestID, Subject: bundle.Subject, Reason: bundle.Reason,
 		Approvals: append([]string{}, bundle.Approvals...), Fingerprint: info.SHA256Fingerprint,
-		IssuedAt: bundle.IssuedAt.UTC(), NotAfter: info.NotAfter.UTC()}
+		Serial: info.SerialNumber, IssuedAt: bundle.IssuedAt.UTC(), NotAfter: info.NotAfter.UTC()}
 	if bundle.OfflineRequest != nil {
 		record.Requester = bundle.OfflineRequest.Requester
 		record.RequesterNamed = requesterNamed

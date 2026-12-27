@@ -21,6 +21,7 @@ func TestServedCeremonyWordsComeFromWhatIsApproved(t *testing.T) {
 	rights := []string{"issuers:write", "issuers:read"}
 	mallory := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "mallory", rights)
 	one := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "custodian-one", rights)
+	seedServedAPIToken(t, t.Context(), h.store, h.tenant, "custodian-two", rights)
 
 	rootSpec := map[string]any{"common_name": "Acme Production Root", "max_path_len": 2, "permitted_dns_domains": []string{"acme.example"},
 		"ttl_seconds": int64((365 * 24 * time.Hour).Seconds()), "signature_algorithm": "ecdsa-p256"}

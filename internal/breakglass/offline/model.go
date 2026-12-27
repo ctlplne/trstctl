@@ -137,6 +137,16 @@ func VerifyOfflineApprovals(policy OfflinePolicy, request OfflineRequest, approv
 	}); err != nil {
 		return fmt.Errorf("breakglass: offline identity policy: %w", err)
 	}
+	message, err := request.CanonicalBytes()
+	if err != nil {
+		return err
+	}
+	return verifyQuorum(policy, request.Requester, message, approvals)
+}
+
+// verifyQuorum checks that enough distinct custodians, none of them the requester, signed
+// exactly message.
+func verifyQuorum(policy OfflinePolicy, requester string, message []byte, approvals []OfflineApproval) error {
 	roster := make(map[string][]byte, len(policy.Custodians))
 	for _, custodian := range policy.Custodians {
 		roster[custodian.ID] = custodian.PublicKeyDER
@@ -144,14 +154,10 @@ func VerifyOfflineApprovals(policy OfflinePolicy, request OfflineRequest, approv
 	if len(approvals) < policy.Threshold || len(approvals) > len(roster) {
 		return errors.New("breakglass: offline custodian quorum not met")
 	}
-	message, err := request.CanonicalBytes()
-	if err != nil {
-		return err
-	}
 	seen := make(map[string]bool, len(approvals))
 	for _, approval := range approvals {
 		pub, allowed := roster[approval.CustodianID]
-		selfApproving := approval.CustodianID == request.Requester && !policy.SingleCustodian
+		selfApproving := approval.CustodianID == requester && !policy.SingleCustodian
 		if !allowed || seen[approval.CustodianID] || selfApproving {
 			return errors.New("breakglass: unauthorized, repeated or self-approving custodian")
 		}

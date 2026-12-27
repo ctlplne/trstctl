@@ -281,6 +281,16 @@ reports again. If you go back to 0.7.5 during such a run, the run stands still w
 its queued work waits, and it goes on after you upgrade again. Finish or roll back a run
 before you go back.
 
+## Revocation relays that keep the list of a root
+
+The complete list of one of your own root CAs no longer carries a scope (an issuing
+distribution point). OpenSSL 3 refused healthy chains over that scope when it checked every list
+(`different CRL scope`). A revocation relay of 0.7.5 or earlier refuses the new list
+(`refusing a change in CRL distribution-point scope`, or `without a signed distribution-point
+scope`) and serves its old one until that ends. **Upgrade every relay that keeps the list of a
+root together with the control plane** (agents started with `--crl-cache-listen` or `--revocation-cache-config`). The lists
+of CAs below a root, and of the built-in CA, are unchanged.
+
 ## GitHub OIDC trust pins
 
 Before accepting the first trust update with immutable GitHub IDs, pause

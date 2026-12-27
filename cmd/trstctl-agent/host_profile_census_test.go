@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,6 +39,22 @@ func TestExecutorCensusReportsAnUnloadableHostProfile(t *testing.T) {
 	report := executorCensus(agentOptions{relayClaim: true, hostExecProfile: broken}, nil)
 	if report.HostTLSProbe || !strings.Contains(report.HostProfileError, "symbolic link to") || !strings.Contains(report.HostProfileError, "openssl-real") {
 		t.Fatalf("census for a symlinked probe = probe %v error %q, want the resolved path named", report.HostTLSProbe, report.HostProfileError)
+	}
+
+	// The work that needs the profile is off, as it is without one.
+	for _, kind := range report.Kinds {
+		if kind.Kind == relay.KindEndpointRenew && !slices.Contains(kind.MissingFlags, "--host-exec-profile") {
+			t.Errorf("an agent that cannot load its profile reports %s as enabled", kind.Kind)
+		}
+	}
+	// Putting the file in place is all it takes: the agent reads it again by itself.
+	later := agentOptions{relayClaim: true, hostExecProfile: filepath.Join(dir, "later.json")}
+	if _, waiting := retryHostExecProfile(later, nil); !waiting || !hostProfileUnread(later) {
+		t.Fatal("a missing profile reads as loaded")
+	}
+	write("later.json", map[string]any{"allowed_roots": []string{dir}})
+	if profile, waiting := retryHostExecProfile(later, nil); waiting || !slices.Equal(profile.AllowedRoots, []string{dir}) {
+		t.Fatalf("the profile that appeared was not loaded: %v %+v", waiting, profile.AllowedRoots)
 	}
 
 	loaded := write("loaded.json", map[string]any{"allowed_roots": []string{dir}, "tls_probe_openssl": real})

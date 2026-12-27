@@ -59,6 +59,7 @@ func (s *Server) storedCRLService(ctx context.Context, tenantID, caID string) (*
 
 // scopeManagedCRL gives a managed authority's service the distribution point of its lists.
 func (s *Server) scopeManagedCRL(service *revocationService, tenantID string) {
+	service.rootFullList = crypto.IsSelfSignedCA(service.caCertDER)
 	urls, _ := s.caHierarchy.authorityStatusURLs(tenantID, service.caID)
 	if len(urls) == 0 {
 		return

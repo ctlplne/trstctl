@@ -197,6 +197,14 @@ func (a *API) decideDirectoryRole(ctx context.Context, tenantID, token, group, s
 	return orchestrator.WithAuthorityDecision(ctx, orchestrator.MemberDecision(subject), role), nil
 }
 
+// UnreachableApprovalsText says that a number of approvals can never be reached, how many
+// people can approve now and who they are. The requester does not count.
+func UnreachableApprovalsText(setting string, required int, others []string, grant string) string {
+	return fmt.Sprintf("%s %d can never be reached: you do not count, and %d can approve this now (%s). Ask for %d, or give another colleague %s. "+
+		"A colleague whose role comes from your identity provider counts after the first sign-in.",
+		setting, required, len(others), strings.Join(others, ", "), len(others), grant)
+}
+
 // requiredApprovals is how many people besides the requester decide a request.
 func (a *API) requiredApprovals() int {
 	if a.approvalsRequired > 0 {

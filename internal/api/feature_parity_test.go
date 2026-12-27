@@ -471,9 +471,10 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// removing what was written into accounts, make 976. Listing, opening, showing and closing
 	// an incident of compromise make 980, listing the reconciled offline emergency certificates
 	// 981 and publishing the last revocation list of a CA 982. Reading a tenant's DNS names
-	// and asking for one more make 984. The estate routes make 1002.
-	if len(out) != 1002 {
-		t.Fatalf("OpenAPI operationIds = %d, want 1002", len(out))
+	// and asking for one more make 984. The estate routes make 1002. Marking a reconciled
+	// emergency certificate as to be revoked makes 1003.
+	if len(out) != 1003 {
+		t.Fatalf("OpenAPI operationIds = %d, want 1003", len(out))
 	}
 	return out
 }

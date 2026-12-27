@@ -478,8 +478,8 @@ import (
 // Version 179 keeps who took the right to decide from whom. Without it a restored read
 // model would let a person who removed the others stand alone. It also keeps which agent
 // certificates were used, how old a sign-in may be before a person's own keys rest, and which
-// certificate on a destination a person called theirs; an earlier snapshot has no value for
-// any of these columns.
+// certificate on a destination a person called theirs, and which emergency certificates
+// somebody asked to revoke; an earlier snapshot has no value for any of these columns.
 const SnapshotFormatVersion = 179
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"

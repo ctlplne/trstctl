@@ -628,7 +628,7 @@ signed evidence an auditor can check offline:
 | `lifecycle_evidence` | certificates issued, renewed, renewal problems, deployed and verified at the endpoint, revoked, retired or superseded, recorded from outside trstctl, key compromise | certificates, expiring within 30 days, without an owner; identities by status |
 | `access_evidence` | members, roles, API tokens, access-change requests, agent access bundles and runs, privileged sessions, provider access | members by status, active API tokens, privileged sessions by status |
 | `rotation_evidence` | certificate renewals, secret rotations and schedule runs, key rotations (tenant key domain, deployment KEK, CA, OCSP responder, break-glass, attester trust, SCEP challenge), lease renewals | rotation schedules enabled and overdue, last-run outcomes |
-| `incident_response_evidence` | incident executions, fleet reissuance, key compromise effects, CA revocations, decoys, rogue certificates, break-glass | incident executions by status |
+| `incident_response_evidence` | incidents, incident executions, fleet reissuance, key compromise effects, CA revocations, decoys, rogue certificates, break-glass | incident executions by status |
 | `qualification_evidence` | rehearsals, restore drills, endpoint recovery checks, revocation health, CA ceremonies, post-quantum pilots, certificate transparency | rehearsal scenarios, runs and their verdicts |
 
 The lifecycle report counts a certificate issued by this installation under **issued**.
@@ -643,6 +643,22 @@ outcome is kept only as one closed lowercase word (`completed`, `rolled_back`)
 and a subject only as a UUID, so a name, an email address, free text, a
 certificate, a token or a secret has no field to travel in. People appear as
 counts and IDs; the audit log names them.
+
+The incident response report is the exception, because it answers who did what
+and how long each site was exposed. It also lists:
+
+- **incidents** and what each one covers, under the incidents section;
+- **exposure**: one row per checked site, with its identity and destination. A
+  site counts from the moment the compromise was declared, by whichever came
+  first: an incident that a person opened, the start of a replacement run, or
+  the revocation of its certificate or CA. It counts until a check saw another
+  certificate. A site that was taken back adds up its times;
+- **decisions**: each act of a person (open, approve, start, stop, go on, take
+  back, revoke, remove trust, emergency certificate) with their name and the
+  time.
+
+Because this report names people, keep its archive as closely as your audit
+exports. A signed run cannot be edited when a person is erased later.
 
 Every report says what it could not observe in `unobserved`: the window's
 edges, one line per section that recorded nothing in the window, and what the

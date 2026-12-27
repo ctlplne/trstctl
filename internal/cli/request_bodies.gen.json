@@ -2238,6 +2238,16 @@
    }
   ]
  },
+ "POST /api/v1/breakglass/offline-certificates/{id}/revocation": {
+  "schema": "BreakglassOfflineRevocationRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/breakglass/reconcile": {
   "schema": "BreakglassReconcileRequest",
   "fields": [
@@ -6114,6 +6124,11 @@
   "schema": "FleetReissuanceRequest",
   "fields": [
    {
+    "name": "accept_untrusted_hosts_reason",
+    "type": "string",
+    "description": "for an own CA: why the run starts although a listed host does not trust the new root; without it such a run is refused"
+   },
+   {
     "name": "cohorts",
     "type": "array of MigrationRunStartWave"
    },
@@ -6188,6 +6203,11 @@
  "POST /api/v1/incidents/fleet-reissuance-runs/preview": {
   "schema": "FleetReissuanceRequest",
   "fields": [
+   {
+    "name": "accept_untrusted_hosts_reason",
+    "type": "string",
+    "description": "for an own CA: why the run starts although a listed host does not trust the new root; without it such a run is refused"
+   },
    {
     "name": "cohorts",
     "type": "array of MigrationRunStartWave"

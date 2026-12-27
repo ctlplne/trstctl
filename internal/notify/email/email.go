@@ -37,6 +37,7 @@ import (
 	"net"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -206,6 +207,19 @@ func (c *Channel) AcceptsNamedAddress(email string) bool {
 	return c.named && err == nil && c.allowedNamedDomain(address)
 }
 
+// withOwner adds the owner's addresses to the list, when this channel addresses people and
+// their domain is allowed.
+func (c *Channel) withOwner(list, owner []string) []string {
+	out := append([]string(nil), list...)
+	for _, address := range owner {
+		listed := slices.ContainsFunc(out, func(one string) bool { return strings.EqualFold(one, address) })
+		if !listed && c.AcceptsNamedAddress(address) {
+			out = append(out, address)
+		}
+	}
+	return out
+}
+
 // namedAddress is a recipient's address as an SMTP envelope recipient: a bare
 // addr-spec of printable ASCII, no display name, at most 254 characters, so
 // nothing a member record carries can reach the SMTP exchange as a command.
@@ -303,6 +317,8 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 			return fmt.Errorf("email: this tenant has reached the hourly limit on named notices; retry later")
 		}
 		to = []string{address}
+	} else {
+		to = c.withOwner(to, alert.OwnerAddresses)
 	}
 	binding, err := json.Marshal(struct {
 		Version, Delivery, Payload, From string

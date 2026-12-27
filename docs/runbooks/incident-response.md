@@ -156,10 +156,36 @@ serves a certificate of the old CA.
 | Services | `sites` | Each names its host, owner and certificate. One that cannot move says why. |
 | Certificates that cannot move from here | `unmovable_certificates` | Follow the action on each. They do not hold up the others. |
 | Hosts that trust it directly | `trusting_hosts` | Note them for step 6. |
+| Does each host trust the new CA's root? | `host_trust` | Add the root on each host that says no, **before the first group** (below). |
 
 If the new CA has another root, give `trust_anchor_path` (in the console, **Trust file**):
 a file the agent may write. The run installs the new root on each host before it issues
 anything there.
+
+#### Give every host the new root before anything moves
+
+A host that trusts only the compromised CA, and not the root above the new CA, refuses every
+service that moves, whatever the service itself holds. The preview names each such host with the
+file that holds the old CA and the command for that host. Save the new root
+(`jq -r .new_root_pem preview.json > new-root.pem`, or **Show the new root certificate**), copy
+it to the host, and run the command there. On Debian it is:
+
+```bash
+sudo cp new-root.pem /usr/local/share/ca-certificates/new-root.crt && sudo update-ca-certificates
+```
+
+The preview reads the trust inventory that each agent last sent, at start, after its jobs and
+every six hours. Look again after the change: the plan is not ready while a host lacks the
+root. To start anyway, because you accept that those hosts fail, give
+`accept_untrusted_hosts_reason` (in the console, **Start without these hosts trusting the new
+root, because**). The reason is kept with the run.
+
+**What trstctl cannot see.** Clients without an agent, containers and appliances with their own
+trust stores, programs with a private bundle file, and pinned certificates are not listed.
+Ask their owners, and give them the new root first.
+
+The `certificate_pem` of an intermediate CA holds its whole chain, root included. Add only
+what you mean to trust: the root is the last certificate in it.
 
 ### 3. Move one site, look, then the rest in groups
 
@@ -230,7 +256,9 @@ Console: **Certificate authorities**, **Lifecycle**, under **Revoke a CA key** c
 the reason, then **Start revoke ceremony**. Give the ceremony ID to the approvers. Each signs
 in, loads it under **Find ceremony by ID** on the same tab, and chooses **Approve**. Then fill
 in the ID and choose **Revoke CA key**. Command line, with `ceremony.json` holding
-`{"operation":"revoke_ca","authority_id":"<CA>","reason":"key_compromise","threshold":2}`:
+`{"operation":"revoke_ca","authority_id":"<CA>","reason":"key_compromise","threshold":1}`.
+`threshold` counts approvals by people other than the one who asks, so 1 means two people in
+all. Raise it when more people can approve; a number that they cannot reach is refused:
 
 ```bash
 trstctl-cli ca ceremonies start -f ceremony.json
@@ -267,13 +295,18 @@ on Debian. trstctl finds such files through the host agent's trust store invento
 
 ### 7. Write the report
 
-Console: **Download the report**. It lists each service with when it moved, when it went
-back and when its old certificate was revoked. Command line:
+Console: **Download the report**. It lists, as the signed incident response report does, how
+long each site was exposed and every decision with who made it and when, the incidents with
+what they cover, and each service with when it moved, when it went back and when its old
+certificate was revoked. A site is exposed from the moment the compromise was declared, by
+whichever came first: an incident that a person opened, the start of this run, or the
+revocation of its certificate or CA. Command line:
 
 ```bash
 trstctl-cli incidents fleet-reissuance get "$RUN" \
   | jq -r '.sites[] | [.name,.group,.state,.moved_at,.taken_back_at,.revoked_at] | @tsv'
 trstctl-cli incidents fleet-reissuance evidence "$RUN" > evidence.json
+trstctl-cli reports evidence incident_response_evidence > incident-report.json
 ```
 
 The signed evidence exists after step 4, or after a full rollback.

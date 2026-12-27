@@ -651,7 +651,14 @@ func (a *API) identityApplicationRest(r *http.Request, tenantID string, view ide
 				LatestRunStatus: item.LatestRunStatus, Blockers: append([]string{}, item.Blockers...)}
 		}
 	}
+	waits, err := a.renewalWaits(ctx, tenantID, []string{id}, time.Now().UTC())
+	if err != nil {
+		return identityApplicationView{}, err
+	}
 	view.Renewal.NextAction = applicationNextAction(view.Identity.Status, view.Renewal, view.Identity.InstallRefusal)
+	for _, wait := range waits {
+		view.Renewal.Blockers, view.Renewal.NextAction = append(view.Renewal.Blockers, wait.Detail), "blocked"
+	}
 	if view.Identity.InstallRefusal != nil {
 		sayInstallRefused(&view.Renewal, view.Identity.InstallRefusal)
 	}
@@ -891,10 +898,14 @@ func approvalChanges(request store.OperationApprovalRequest, view identityApplic
 	return changed
 }
 
+// applicationNextActions are all the words that can stand for what happens next. The
+// assistant repeats no others.
+var applicationNextActions = []string{"none", "none scheduled", "blocked", "issue on request", "renew now",
+	"renew before expiry", "renewal retry", "delivery retry"}
+
 // applicationNextAction is what trstctl does next for the certificate: an installation
 // that a host refused is tried again by itself, whatever else would be due, until its job
-// has ended and waits for a person. The view and the assistant's reading of it use this
-// one rule.
+// has ended and waits for a person.
 func applicationNextAction(status string, renewal applicationRenewal, refused *identityInstallRefusal) string {
 	switch {
 	case refused == nil:

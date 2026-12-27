@@ -15481,6 +15481,7 @@
                 "issueBreakglass",
                 "listBreakglassIssues",
                 "listBreakglassOfflineCertificates",
+                "requestBreakglassOfflineRevocation",
                 "getBreakglassIssue",
                 "startBreakglassRotationCeremony",
                 "rotateBreakglass",
