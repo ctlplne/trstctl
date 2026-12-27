@@ -293,6 +293,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **The agent refuses to write through a symbolic link** in place of one of sshd's files, and
   names the file behind it. Where a tool such as Stow or NixOS puts links there, name the real
   file in the agent's settings.
+- **CRL numbers are taken from the clock** and are much larger than before, so that a restore
+  never publishes a lower one than relying parties hold.
+- **The upgrade preflight restores your backup into a throwaway database** and says when a restore
+  would fail. It takes as long as a restore and needs the space for one. Where it could check only
+  signatures and digests, it says so.
 
 ### Certificates and renewals
 
@@ -1365,6 +1370,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A ticket whose closing was refused once can be closed again.
 - The sweeps that tell people about failing renewals, compromised keys and leftover DNS records go
   on where they stopped, so that the entries behind the oldest ones are reached.
+- A notice that was delivered keeps the people that it went to on record.
 
 ### Approvals and access control
 
@@ -1596,6 +1602,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   can end it by back-channel sign-out.
 - A provider's operator in a work session and the same person's own account count as one person
   where two people are asked for.
+- An approved release of an uncertain delivery says that it waits for you, and one click finishes
+  it, also in a new browser (`uncertain-deliveries release <ref> --approval-request-id <id>`).
 
 ### Secrets and connectors
 
@@ -2244,12 +2252,6 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - You can ask which replica leads. `trstctl-cli platform system` and **Platform** in
   the console name the replica that answered and the one that runs scheduled work;
   before, only one line in one replica's log did.
-- A disaster-recovery full restore can carry deliveries whose outcome was
-  unknown when the backup was taken (`--full-restore-carry-uncertain` or
-  `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true`). Before, such a restore
-  refused to finish, and the restored control plane could not start to release
-  them. They stay held after the restore for a tenant administrator, as after a
-  crash; without the option the refusal now says how to proceed.
 - A full restore into a fresh database works with `TRSTCTL_LICENSE_FILE` set:
   it used the installation ID before startup had resolved it and stopped with
   "installation id is required". It now uses the restored identity, or rebuilds
@@ -2449,6 +2451,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Stopping the packaged server is a clean stop. systemd showed it as failed, because the bundled
   database was ended together with the program.
 - `trstctl --check-config` lists the values that differ from their defaults; a secret reads "set".
+- **A full restore finishes the first time**, also for a backup that was taken while certificates
+  were issued. Deliveries with an unknown outcome come back and stay held for an administrator;
+  `--full-restore-carry-uncertain=false` refuses such a backup before anything is written. A
+  restore that stopped part way goes on when you run it again.
+- A certificate request that was open at the backup is not signed again after a restore. It ends
+  as `open_at_restore` and waits for you, and an open renewal starts again at its usual time.
+- Unanswered attempts of a certificate request whose certificate is on record clear themselves
+  when a replica was stopped in the middle.
+- A site that its host verified and that stayed at Issued becomes Deployed. The report of a host
+  that meets a busy organization is taken when it is sent again.
 
 ### Fixes that fit nowhere else
 

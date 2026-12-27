@@ -1853,7 +1853,11 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 	if alert.Response != nil && alert.Response.Ownership != nil && alert.Response.Ownership.Interim {
 		alert.OwnerID = ""
 	}
-	alert = alert.WithoutUnassignedContacts()
+	// A notice that was delivered went to the people it names, and that stays on
+	// record. Only a notice that can still be sent leaves them out.
+	if row.Status != "delivered" {
+		alert = alert.WithoutUnassignedContacts()
+	}
 	if alert.Kind == notify.KindApprovalRequest {
 		// The original alert contains the requester and target, which may
 		// belong to a restricted secret environment. Resolve them on reads.

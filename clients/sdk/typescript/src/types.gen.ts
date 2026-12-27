@@ -19638,6 +19638,8 @@ export interface components {
                 certificate_id?: string;
                 detail?: string;
                 fingerprint: string;
+                newer_certificate_id?: string;
+                newer_serial?: string;
                 /** Format: date-time */
                 not_after?: string;
                 /** @enum {string} */
@@ -35383,6 +35385,12 @@ export interface components {
             ref: number;
             /** @description False while a worker or agent may still be running the work; never true by time alone. */
             releasable: boolean;
+            release?: {
+                /** Format: uuid */
+                approval_request_id: string;
+                /** @description True when the release waits only for you, its requester, to complete it. */
+                approved: boolean;
+            };
             /** @description The delivery's queue state. */
             state: string;
             unresolved: number;
@@ -35412,6 +35420,12 @@ export interface components {
                 ref: number;
                 /** @description False while a worker or agent may still be running the work; never true by time alone. */
                 releasable: boolean;
+                release?: {
+                    /** Format: uuid */
+                    approval_request_id: string;
+                    /** @description True when the release waits only for you, its requester, to complete it. */
+                    approved: boolean;
+                };
                 /** @description The delivery's queue state. */
                 state: string;
                 unresolved: number;
@@ -35448,15 +35462,15 @@ export interface components {
             state: string;
         };
         UncertainDeliveryReleaseInput: {
-            /** @description Must be exactly: the remote system may have completed this work */
-            acknowledge: string;
+            /** @description Must be exactly: the remote system may have completed this work. Required to open the request. */
+            acknowledge?: string;
             /**
              * Format: uuid
              * @description The approved request from the first call. Omit it to open the request.
              */
             approval_request_id?: string;
-            /** @description Why the delivery is released (required, at most 1024 bytes). Recorded with the approvers. */
-            reason: string;
+            /** @description Why the delivery is released (at most 1024 bytes). Recorded with the approvers. Required to open the request; with approval_request_id, omit it to keep the reason of the request. */
+            reason?: string;
         };
         UnownedIdentity: {
             detail?: string;

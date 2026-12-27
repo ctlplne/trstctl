@@ -218,8 +218,11 @@ func TestUpgradePreflightAgainstADatabaseChangesNothing(t *testing.T) {
 	}
 	fresh := writeAuthenticatedBackup(t, cfg, time.Now().Add(-time.Hour))
 	cfg.Backup.Directory = fresh
-	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || !verdict.Ready || verdict.Rollback.Method != "restore_backup" {
-		t.Fatalf("a destructive upgrade with a fresh backup: %+v (%v)", verdict, err)
+	// This set authenticates and holds no event log or database, so a restore of
+	// it fails: it is no way back, whatever its signature says.
+	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || verdict.Ready || verdict.Backup.Verified ||
+		verdict.Rollback.Method != "restore_backup" || !strings.Contains(verdict.Backup.Detail, "a restore of it fails") {
+		t.Fatalf("a destructive upgrade with a backup that cannot be restored: %+v (%v)", verdict, err)
 	}
 	// The two usual mistakes name their remedy.
 	cfg.Backup.Directory = filepath.Dir(fresh)

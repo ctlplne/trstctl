@@ -115,7 +115,7 @@ func TestUncertainDeliveryListShowsOnlyBlockingRowsWithMaskedReferences(t *testi
 	id, _ := f.seedUncertain(t, tenantA, "connector.deploy", -1)
 	otherID, _ := f.seedUncertain(t, tenantB, "connector.deploy", -1)
 	service := uncertain.New(f.orch)
-	page, err := service.List(t.Context(), tenantA, "", 20)
+	page, err := service.List(t.Context(), tenantA, "", "", 20)
 	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("list = %+v, %v", page, err)
 	}
@@ -136,11 +136,11 @@ func TestUncertainDeliveryListShowsOnlyBlockingRowsWithMaskedReferences(t *testi
 	if _, err := f.orch.ReleaseUncertainDelivery(t.Context(), tenantA, uncertainCmd(otherID, "op")); !errors.Is(err, store.ErrUncertainDeliveryNotFound) {
 		t.Fatalf("cross-tenant raw row reachable: %v", err)
 	}
-	if page, err := service.List(t.Context(), tenantB, "", 20); err != nil || len(page.Items) != 1 {
+	if page, err := service.List(t.Context(), tenantB, "", "", 20); err != nil || len(page.Items) != 1 {
 		t.Fatalf("tenant B list = %+v, %v", page, err)
 	}
 	// A cursor minted for another tenant is refused.
-	if _, err := service.List(t.Context(), tenantA, tenantview.SealCursor(tenantB, "uncertain-deliveries", uint64(id)), 20); !errors.Is(err, uncertain.ErrBadCursor) { // #nosec G115 -- test values are small positive row numbers chosen by the test (CWE-190)
+	if _, err := service.List(t.Context(), tenantA, "", tenantview.SealCursor(tenantB, "uncertain-deliveries", uint64(id)), 20); !errors.Is(err, uncertain.ErrBadCursor) { // #nosec G115 -- test values are small positive row numbers chosen by the test (CWE-190)
 		t.Fatalf("foreign cursor accepted: %v", err)
 	}
 }
@@ -304,7 +304,7 @@ func TestUncertainDeliveryLiveWorkIsNotReleasable(t *testing.T) {
 	if _, err := f.orch.ReleaseUncertainDelivery(ctx, tenantA, uncertainCmd(inflight, "alice")); !errors.Is(err, orchestrator.ErrUncertainDeliveryLive) {
 		t.Fatalf("leased row: %v", err)
 	}
-	page, err := uncertain.New(f.orch).List(ctx, tenantA, "", 20)
+	page, err := uncertain.New(f.orch).List(ctx, tenantA, "", "", 20)
 	if err != nil {
 		t.Fatal(err)
 	}

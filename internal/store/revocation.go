@@ -308,13 +308,21 @@ type OCSPResponder struct {
 	CreatedAt         time.Time
 }
 
-// NextCRLNumber returns the next CRL number for a CA (1 + the highest published).
+// NextCRLNumber returns the next CRL number for a CA: one above the highest
+// this database holds, and never below the clock in milliseconds.
+//
+// The database alone cannot say what was published. A restore from backup takes
+// it back in time, and lists with higher numbers are already with relying
+// parties, which may keep them and refuse a lower number (RFC 5280, 5.2.3). A
+// counter cannot have run ahead of the clock, so a number taken from the clock
+// is above all of them, also after a restore that an older release made and
+// recorded nowhere.
 func (s *Store) NextCRLNumber(ctx context.Context, tenantID, caID string) (int64, error) {
 	var n int64
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT COALESCE(max(crl_number), 0) + 1 FROM ca_crls WHERE tenant_id = $1 AND ca_id = $2`,
-			tenantID, caID).Scan(&n)
+			`SELECT GREATEST(COALESCE(max(crl_number), 0) + 1, $3::bigint) FROM ca_crls WHERE tenant_id = $1 AND ca_id = $2`,
+			tenantID, caID, time.Now().UnixMilli()).Scan(&n)
 	})
 	return n, err
 }

@@ -10,11 +10,13 @@ first when you come from 0.7.5 or earlier.
 
 ## How long it takes
 
-The console and issuance are unavailable from the moment you stop the service until the
-new one is ready. For a small installation on a laptop, plan for about a minute plus the
-download of the new programs: a few seconds for the backup, under a minute for the check,
-and under a minute for the first start, which changes the database. Servers on your hosts
-keep serving their certificates. Renewals that fall due wait until the service is back.
+The check of your data reads a backup file, so your old service runs while the check and a
+rehearsal run. The service is stopped twice: for the first backup, a few seconds, and for
+the change itself, which is a second backup and the first start of the new release. The
+first start changes the database. On a small installation that took about 25 seconds: 3 for
+the backup and 21 until `/readyz` answered. Larger data takes longer; your rehearsal shows
+how much. Servers on your hosts keep serving their certificates. Renewals that fall due
+wait until the service is back.
 
 ## Before you stop anything
 
@@ -38,12 +40,10 @@ test -f "$safe/recovery.key" || openssl rand -out "$safe/recovery.key" 32
 
 ## Upgrade
 
-1. **Stop the service.** Press Ctrl-C in its terminal, or stop it the way you started it,
-   and wait until it has ended.
-2. **Fetch the new programs.** Run the installer for the new release. It checks the
-   release's signed build record and every checksum, puts the programs into a new folder
-   under `$root/versions` and points `$root/bin` at it. The old programs stay where they
-   are.
+1. **Fetch the new programs** while the old service runs. Run the installer for the new
+   release. It checks the release's signed build record and every checksum, puts the
+   programs into a new folder under `$root/versions` and points `$root/bin` at it. The old
+   programs stay where they are, and the running service keeps using them.
 
    ```bash
    new='v<new release>'
@@ -51,12 +51,21 @@ test -f "$safe/recovery.key" || openssl rand -out "$safe/recovery.key" 32
    "$root/bin/trstctl" --version
    ```
 
-3. **Back up and check.** The new program backs up the stopped installation and reads the
-   copy. None of this changes the installation.
+2. **Take a backup, then start the old service again.** Stop the service (Ctrl-C in its
+   terminal, or the way you started it) and wait until it has ended. The new program backs
+   up the stopped installation:
 
    ```bash
-   archive="$safe/before-$new.trstctl"
+   archive="$safe/check-$new.trstctl"
    "$root/bin/trstctl" standalone backup --home "$root/evaluation" --archive "$archive" --key-file "$safe/recovery.key"
+   ```
+
+   Start the old release again, the way you started it before, from
+   `"$root/$old"` instead of `"$root/bin"`.
+
+3. **Check the copy** in a second terminal. None of this touches the installation.
+
+   ```bash
    "$root/bin/trstctl" standalone verify --archive "$archive" --key-file "$safe/recovery.key"
    "$root/bin/trstctl" standalone preflight --archive "$archive" --key-file "$safe/recovery.key"
    ```
@@ -67,10 +76,13 @@ test -f "$safe/recovery.key" || openssl rand -out "$safe/recovery.key" 32
    To look at the upgraded data before anything changes,
    [rehearse on a copy](../disaster-recovery.md#rehearse-on-a-copy). The copy reaches
    nobody.
-4. **Start the new release** the way you started the old one, with the same settings. With
-   the installer's own start that is:
+
+4. **Change over.** Stop the old service, take the backup that you go back to, and start
+   the new release with the same settings:
 
    ```bash
+   archive="$safe/before-$new.trstctl"
+   "$root/bin/trstctl" standalone backup --home "$root/evaluation" --archive "$archive" --key-file "$safe/recovery.key"
    "$root/bin/trstctl-eval"
    ```
 
@@ -129,7 +141,8 @@ ln -sfn "$old" "$root/bin"
 cd "$root/evaluation" && "$root/bin/trstctl"
 ```
 
-What you recorded on the new release stays.
+What you recorded on the new release stays. 0.7.5 has no plain-HTTP listener for CRL and
+OCSP, so certificates that carry such addresses get no answer there while it runs.
 
 While the previous release runs, never run `trstctl --rebuild` with it: a rebuild reads
 the whole history again, and some records of the newer release can stop an organization,

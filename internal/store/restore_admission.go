@@ -81,7 +81,7 @@ const (
 )
 
 var (
-	ErrRestoreInProgress         = errors.New("store: full restore is in progress")
+	ErrRestoreInProgress         = errors.New("store: full restore is in progress: run the same full restore command again to finish it, or start over with an empty database and event store")
 	ErrRestoreActivityUnresolved = errors.New("store: unresolved activity blocks full restore")
 	ErrRestoreAdmissionLost      = errors.New("store: restore admission session was lost")
 	ErrRestoreIncomplete         = errors.New("store: full restore has not reached its verified final phase")
@@ -379,7 +379,9 @@ func (s *Store) requireRestoreRemoteQuiescentTx(ctx context.Context, tx pgx.Tx, 
 			AND secret_sync_receiver_effect_state='effect_possible')`, tenantID).Scan(&effectPossible); err != nil {
 			return fmt.Errorf("%w: inspect tenant %s secret-sync receiver state: %v", ErrRestoreActivityUnresolved, tenantID, err)
 		}
-		if effectPossible {
+		// The same holds for a secret sync whose receiver may have been reached: the
+		// restored row keeps effect_possible, as after a crash.
+		if effectPossible && !carryUncertain {
 			return fmt.Errorf("%w: tenant %s has a secret-sync effect without terminal receiver evidence", ErrRestoreActivityUnresolved, tenantID)
 		}
 	}
@@ -1655,12 +1657,6 @@ func (s *Store) BeginFullRestore(ctx context.Context, marker RestoreMarker) erro
 		if err := s.requireNoPendingEventIngressTx(ctx, tx); err != nil {
 			return err
 		}
-		if err := s.requireNoArmedRewrapGatesTx(ctx, tx); err != nil {
-			return err
-		}
-		if err := s.requireRestoreRemoteQuiescentTx(ctx, tx, false); err != nil {
-			return err
-		}
 		if err := s.SetTenantGUCTx(ctx, tx, RestoreControlTenantID); err != nil {
 			return err
 		}
@@ -1674,9 +1670,21 @@ func (s *Store) BeginFullRestore(ctx context.Context, marker RestoreMarker) erro
 			if existing != marker {
 				return ErrRestoreInProgress
 			}
+			// An earlier attempt of this same restore stopped part way. What the
+			// database holds since then came out of this backup, and the fence has
+			// kept every server off it, so there is no live work to protect.
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err := s.requireNoArmedRewrapGatesTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.requireRestoreRemoteQuiescentTx(ctx, tx, false); err != nil {
+			return err
+		}
+		if err := s.SetTenantGUCTx(ctx, tx, RestoreControlTenantID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO trstctl_recovery.restore_markers
@@ -1964,8 +1972,10 @@ func (s *Store) AdvanceFullRestore(ctx context.Context, marker RestoreMarker, ne
 			}
 		}
 		currentIndex := restorePhaseIndex(current)
-		if currentIndex == nextIndex {
-			return nil // exact phase retry after its artifact checks repeated
+		if currentIndex >= nextIndex {
+			// A second attempt runs every stage again after its checks. The marker
+			// keeps the furthest stage that was reached.
+			return nil
 		}
 		if currentIndex+1 != nextIndex {
 			return ErrRestoreIncomplete
@@ -2013,8 +2023,12 @@ func (s *Store) FinishFullRestoreAt(ctx context.Context, marker RestoreMarker, c
 		if err := s.requireNoPendingEventIngressTx(ctx, tx); err != nil {
 			return err
 		}
-		if err := s.requireNoArmedRewrapGatesTx(ctx, tx); err != nil {
-			return err
+		// A key rewrap that was in progress at the cut stays armed after the
+		// restore, and running it again finishes it.
+		if !carryUncertain {
+			if err := s.requireNoArmedRewrapGatesTx(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if err := s.requireRestoreRemoteQuiescentTx(ctx, tx, carryUncertain); err != nil {
 			return err
@@ -2041,6 +2055,12 @@ func (s *Store) FinishFullRestoreAt(ctx context.Context, marker RestoreMarker, c
 		}
 		if unresolved {
 			return ErrRecoveryPairProofMismatch
+		}
+		if err := holdOpenIssuanceTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := expireRestoredCRLsTx(ctx, tx); err != nil {
+			return err
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM trstctl_recovery.restore_markers
 			WHERE tenant_id=$1 AND operation_id=$2 AND artifact_sha256=$3 AND event_cut=$4

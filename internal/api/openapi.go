@@ -7899,15 +7899,19 @@ func componentSchemas() map[string]*Schema {
 		"blocks_restore":            {Type: "boolean", Description: "True while this row refuses an in-place full restore."},
 		"releasable":                {Type: "boolean", Description: "False while a worker or agent may still be running the work; never true by time alone."},
 		"not_releasable_because":    str(),
+		"release": object(map[string]*Schema{
+			"approval_request_id": {Type: "string", Format: "uuid"},
+			"approved":            {Type: "boolean", Description: "True when the release waits only for you, its requester, to complete it."},
+		}, "approval_request_id", "approved"),
 	}, "ref", "destination", "purpose", "state", "attempts", "unresolved_markers", "unresolved_agent_attempts", "unresolved", "oldest_at", "age_seconds", "blocks_offboarding", "blocks_restore", "releasable")
 	uncertainDeliveryList := object(map[string]*Schema{
 		"items": {Type: "array", Items: uncertainDelivery}, "next_cursor": {Type: "string", Description: "Sealed cursor for the next page; absent on the last page."},
 	}, "items")
 	uncertainDeliveryReleaseInput := object(map[string]*Schema{
-		"reason":              {Type: "string", Description: "Why the delivery is released (required, at most 1024 bytes). Recorded with the approvers."},
-		"acknowledge":         {Type: "string", Description: "Must be exactly: the remote system may have completed this work"},
+		"reason":              {Type: "string", Description: "Why the delivery is released (at most 1024 bytes). Recorded with the approvers. Required to open the request; with approval_request_id, omit it to keep the reason of the request."},
+		"acknowledge":         {Type: "string", Description: "Must be exactly: the remote system may have completed this work. Required to open the request."},
 		"approval_request_id": {Type: "string", Format: "uuid", Description: "The approved request from the first call. Omit it to open the request."},
-	}, "reason", "acknowledge")
+	})
 	uncertainDeliveryRelease := object(map[string]*Schema{
 		"state":                    {Type: "string", Description: "pending_approval while the request awaits review; released once it is recorded."},
 		"ref":                      {Type: "integer", Format: "int64"},
@@ -10572,6 +10576,7 @@ func componentSchemas() map[string]*Schema {
 				"subject": str(), "sans": {Type: "array", Items: str()}, "serial": str(), "fingerprint": str(),
 				"not_after": timestamp(), "ca_id": str(), "certificate_id": str(), "proof": str(), "detail": str(),
 				"revoked_at": timestamp(), "revocation_reason": str(),
+				"newer_certificate_id": str(), "newer_serial": str(),
 			}, "outcome", "subject", "sans", "serial", "fingerprint")},
 			"taken_back": {Type: "integer"}, "already_in_inventory": {Type: "integer"}, "refused": {Type: "integer"},
 		}, "items", "taken_back", "already_in_inventory", "refused"),

@@ -424,6 +424,12 @@ same file; run them with the same environment as the replicas.
    refuses a session of this organization, and `trstctl admin local-signin reset`
    refuses a name that has no local passphrase, with the line from step 5.
 
+7. **With one administrator, turn on single-operator approval before the first certificate.** A certificate rule
+   that asks for approval needs a second person, and a request waits until one decides. While the organization has
+   only one person who can decide, that administrator opens **Approvals**, turns on **single-operator mode** and
+   approves their own request with **Approve as the only operator**. The audit record says so. Add a second
+   administrator when you can, and turn the mode off again.
+
 ## Where next
 
 - [migrate-from-existing-ca.md](migrate-from-existing-ca.md) — bring the team's

@@ -400,6 +400,28 @@ does not qualify a different binary. The live API also returns
     # warning outside_transaction: 0377_example_index.sql run outside a transaction: ...
     ```
 
+   When that backup verifies, the preflight also restores it into a throwaway
+   database, event store and folder, the same way a real restore does, and drops them
+   again. `backup:` then says that the database takes every row, or why a restore fails
+   (a `backup_unusable` blocker), or that only signatures and digests were checked and
+   why: for example a database user that may not create a database, or an external
+   signer with a key of its own. The restore drill makes the same test on a schedule. A
+   rehearsal takes about as long as a restore; the running service is not touched.
+
+   The `rollback:` word says how to go back:
+
+    | `rollback:` | Meaning and way back |
+    | --- | --- |
+    | `none` | this release changes nothing in the database: start the previous programs |
+    | `redeploy_previous_binary` | every change is additive: start the previous programs on the same data |
+    | `restore_backup` | a change drops or rewrites data: restore the backup from before the upgrade, then start the previous programs |
+    | `rerun` | a new database: run the start again |
+
+   Going back to 0.7.5 also loses the plain-HTTP listener for CRL and OCSP
+   (`ca.publication_http_addr`): 0.7.5 ignores the setting and opens nothing, so the
+   addresses that certificates carry answer only while the newer release runs. Put a
+   forwarder on that port, or keep the newer release, if relying parties need them.
+
    It reads the migration ledger, this binary's migrations (core and every
    extension family), the database's indexes, the migration lock and the newest
    backup in `TRSTCTL_BACKUP_DIRECTORY` (re-hashed against its manifest), and

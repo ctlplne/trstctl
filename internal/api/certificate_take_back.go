@@ -58,6 +58,10 @@ type CertificateTakeBackItem struct {
 	// Detail says why a certificate was refused, or that its revocation is not
 	// known, and what to do then.
 	Detail string `json:"detail,omitempty"`
+	// NewerCertificateID and NewerSerial name an active certificate for the same
+	// names, signed later: one of the two is offered for revocation.
+	NewerCertificateID string `json:"newer_certificate_id,omitempty"`
+	NewerSerial        string `json:"newer_serial,omitempty"`
 }
 
 // CertificateTakeBackResult answers for every certificate of the request.

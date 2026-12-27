@@ -37,15 +37,19 @@ export function UncertainDeliveriesPanel() {
   const items = list.data?.items ?? [];
   if (list.error || (!list.loading && items.length === 0 && !message)) return null;
 
+  // What this page asked for, or what the service says this person asked for
+  // before: the list is the same after a reload or a second sign-in.
+  const requestOf = (row: UncertainDelivery) => requests[row.ref] ?? row.release?.approval_request_id;
+
   async function submit(row: UncertainDelivery) {
+    // An approved request already holds the reason and the acknowledgment.
+    const input = row.release?.approved
+      ? { approval_request_id: row.release.approval_request_id }
+      : { reason: reason.trim(), acknowledge: ACKNOWLEDGMENT, approval_request_id: requestOf(row) };
     setBusy(true);
     setMessage(null);
     try {
-      const res = await api.releaseUncertainDelivery(
-        row.ref,
-        { reason: reason.trim(), acknowledge: ACKNOWLEDGMENT, approval_request_id: requests[row.ref] },
-        crypto.randomUUID(),
-      );
+      const res = await api.releaseUncertainDelivery(row.ref, input, crypto.randomUUID());
       if (res.state === "released") {
         setMessage({ kind: "success", text: t("operations.uncertain.released", { count: res.released_markers }) });
         setRequests((current) => {
@@ -105,6 +109,13 @@ export function UncertainDeliveriesPanel() {
             </p>
             {!row.releasable ? (
               <p className="text-caption text-muted-foreground">{row.not_releasable_because}</p>
+            ) : row.release?.approved ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium">{t("operations.uncertain.approvedWaits")}</p>
+                <Button type="button" size="sm" disabled={busy} onClick={() => void submit(row)}>
+                  {t("operations.uncertain.complete")}
+                </Button>
+              </div>
             ) : target?.ref === row.ref ? (
               <div className="grid gap-2">
                 <label className="grid gap-1">
@@ -120,14 +131,14 @@ export function UncertainDeliveriesPanel() {
                     {t("operations.uncertain.cancel")}
                   </Button>
                   <Button type="button" size="sm" disabled={busy || !acknowledged || reason.trim() === ""} onClick={() => void submit(row)}>
-                    {requests[row.ref] ? t("operations.uncertain.complete") : t("operations.uncertain.request")}
+                    {requestOf(row) ? t("operations.uncertain.complete") : t("operations.uncertain.request")}
                   </Button>
                 </div>
               </div>
             ) : (
               <div className="flex justify-end">
                 <Button type="button" size="sm" variant="outline" onClick={() => setTarget(row)}>
-                  {requests[row.ref] ? t("operations.uncertain.complete") : t("operations.uncertain.release")}
+                  {requestOf(row) ? t("operations.uncertain.complete") : t("operations.uncertain.release")}
                 </Button>
               </div>
             )}

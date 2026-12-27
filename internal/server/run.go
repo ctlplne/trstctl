@@ -672,6 +672,14 @@ func openAdminAuditSigningRuntime(ctx context.Context, cfg *config.Config) (runS
 	return openAuditSigningRuntimeFor(ctx, cfg, true)
 }
 
+// errSignerCustodyUnavailable marks a signer that did not start or would not
+// open its key store. It adds no words to the error.
+var errSignerCustodyUnavailable = silentMark{}
+
+type silentMark struct{}
+
+func (silentMark) Error() string { return "" }
+
 func openAuditSigningRuntimeFor(ctx context.Context, cfg *config.Config, attachLive bool) (runSigner, *jose.SigningKey, error) {
 	if cfg.Signer.Mode == config.SignerExternal && cfg.Audit.SigningKeyFile != "" {
 		if _, err := os.Lstat(cfg.Audit.SigningKeyFile); err == nil {
@@ -685,12 +693,12 @@ func openAuditSigningRuntimeFor(ctx context.Context, cfg *config.Config, attachL
 	}
 	runtime, err := openRunSigner(ctx, cfg, attachLive)
 	if err != nil {
-		return runSigner{}, nil, err
+		return runSigner{}, nil, fmt.Errorf("%w%w", errSignerCustodyUnavailable, err)
 	}
 	key, err := loadRunAuditSigningKey(ctx, runtime.signer, nil)
 	if err != nil {
 		runtime.Close()
-		return runSigner{}, nil, err
+		return runSigner{}, nil, fmt.Errorf("%w%w", errSignerCustodyUnavailable, err)
 	}
 	return runtime, key, nil
 }

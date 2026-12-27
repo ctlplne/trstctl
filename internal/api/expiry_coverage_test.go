@@ -22,4 +22,9 @@ func TestExpiryInterimLegacyInbox(t *testing.T) {
 	if err != nil || got.CertificateID != "leaf" || len(got.EscalationRecipients) > 0 || strings.Contains(string(encoded), "private@example.test") {
 		t.Fatal("unassigned certificate exposed unrelated contacts in inbox")
 	}
+	// An upgrade does not rewrite who a delivered notice went to.
+	sent := toNotificationResponse(store.NotificationOutboxRecord{Destination: notify.DestinationExpiry, Payload: b, Status: "delivered"})
+	if len(sent.EscalationRecipients) != 1 {
+		t.Fatalf("a delivered notice lost its recipients: %+v", sent.EscalationRecipients)
+	}
 }

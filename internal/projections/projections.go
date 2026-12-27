@@ -6595,6 +6595,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSSHTrustFleetObserved:                    {1: true},
 	EventSSHKRLAdoptionAuthorized:                 {1: true},
 	EventOutboxUncertainDeliveryReleased:          {1: true},
+	EventOutboxUncertainDeliverySettled:           {1: true},
 	EventMCPToolAuthorized:                        {1: true},
 	EventPKIEngineRequestAuthorized:               {1: true},
 	EventPersonalKeysSet:                          {1: true},
@@ -7341,6 +7342,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	}
 	if e.Type == EventMCPToolAuthorized {
 		return p.applyMCPToolAuthorizedTx(ctx, tx, e)
+	}
+	if handled, err := p.applyUncertainDeliverySettledTx(ctx, tx, e); handled {
+		return err
 	}
 	if handled, err := p.applyUncertainDeliveryReleasedTx(ctx, tx, e); handled {
 		return err

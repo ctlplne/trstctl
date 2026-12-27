@@ -5,7 +5,7 @@
 {{- $set := "/backups/" -}}
 {{- if .Values.restore.set }}{{- $set = printf "/backups/%s" .Values.restore.set }}{{- end -}}
 {{- $restore := list (printf "--backup-encryption-key-file=/etc/trstctl/backup/backup.key") (printf "--full-restore-dir=%s" $set) -}}
-{{- if .Values.restore.carryUncertain }}{{- $restore = append $restore "--full-restore-carry-uncertain" }}{{- end -}}
+{{- if not .Values.restore.carryUncertain }}{{- $restore = append $restore "--full-restore-carry-uncertain=false" }}{{- end -}}
 {{- $steps := list -}}
 {{- if .Values.restore.download }}
 {{- $name := required "restore.set names the set to download from the object store when restore.download=true." .Values.restore.set -}}

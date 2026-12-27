@@ -240,7 +240,7 @@ type rootFlags struct {
 	restorePath          string
 	fullBackupDir        string
 	fullRestoreDir       string
-	fullRestoreCarry     bool
+	fullRestoreCarry     *bool
 	fullRestoreFilesOnly bool
 	fullBackupUpload     string
 	fullBackupDownload   string
@@ -282,7 +282,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.StringVar(&flags.restorePath, "restore", "", "event-only restore is refused because independent PostgreSQL records are required. Use --full-restore-dir with a complete backup")
 	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit. With an external signer, set TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR to the directory that the signer runs with as --keystore (this process needs read access to it); the replicas' own key directory (TRSTCTL_SIGNER_KEY_STORE_DIR) is captured too. A directory that ends with a slash gets a new set inside it, named after the time")
 	fs.BoolVar(&flags.fullRestoreFilesOnly, "full-restore-files-only", false, "with --full-restore-dir and an external signer: put the files on this host, and exit 0 when the signer is not running yet, so that a job can start the signer on the restored key store before it runs the restore again")
-	fs.BoolVar(&flags.fullRestoreCarry, "full-restore-carry-uncertain", false, "with --full-restore-dir: finish a disaster-recovery restore whose backup holds deliveries with unknown outcomes; they stay held for a tenant administrator to release")
+	carry := fs.Bool("full-restore-carry-uncertain", true, "with --full-restore-dir: bring back a backup that holds deliveries with unknown outcomes; they stay held for a tenant administrator to release. =false refuses such a backup before anything is written")
 	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit. With an external signer the restore writes the signer's key store (TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR) first, stops if the signer is not running and says what to do, and finishes when you run it again with the signer started. A directory that ends with a slash means the newest complete set inside it")
 	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit. A directory that ends with a slash means the newest complete set inside it")
 	fs.StringVar(&flags.fullBackupDownload, "full-backup-download", "", "download the full backup set NAME from the configured object store into --full-backup-download-dir and re-hash every artifact against its manifest, then exit")
@@ -311,6 +311,11 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 		}
 		return flags, false, err
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "full-restore-carry-uncertain" {
+			flags.fullRestoreCarry = carry
+		}
+	})
 	if flags.expectExternalCA != "" && (!flags.checkConfig || flags.showVersion) {
 		return flags, false, errors.New("--expect-external-ca requires --check-config and cannot be used with --version")
 	}
@@ -454,8 +459,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err := checkMaintenanceMode(cfg, "--full-restore-dir"); err != nil {
 			return true, err
 		}
-		if flags.fullRestoreCarry {
-			cfg.Backup.RestoreCarryUncertain = true
+		// Only a flag that was typed overrides the configured answer.
+		if flags.fullRestoreCarry != nil {
+			cfg.Backup.RestoreCarryUncertain = *flags.fullRestoreCarry
 		}
 		dir, err := newestBackupSetDir(flags.fullRestoreDir)
 		if err != nil {
@@ -507,7 +513,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err := checkMaintenanceMode(cfg, "--upgrade-preflight"); err != nil {
 			return true, err
 		}
-		verdict, err := server.RunUpgradePreflight(ctx, cfg, extraMigrationSources(), time.Now())
+		verdict, err := server.RunUpgradePreflight(ctx, cfg, extraMigrationSources(), time.Now(), attachEEProjectionOptions)
 		if err != nil {
 			return true, fmt.Errorf("upgrade-preflight: %w", err)
 		}

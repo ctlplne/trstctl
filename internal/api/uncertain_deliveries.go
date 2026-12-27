@@ -53,7 +53,9 @@ func (a *API) listUncertainDeliveries(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
-	page, err := service.List(r.Context(), tenantID, strings.TrimSpace(r.URL.Query().Get("cursor")), limit)
+	// A token without a person has opened no request.
+	caller, _ := requestPrincipalSubject(r.Context())
+	page, err := service.List(r.Context(), tenantID, caller, strings.TrimSpace(r.URL.Query().Get("cursor")), limit)
 	if errors.Is(err, uncertain.ErrBadCursor) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid cursor"))
 		return

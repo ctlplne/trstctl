@@ -98,6 +98,13 @@ func (s *Server) LifecycleAutomationPlan(ctx context.Context, tenantID string, a
 			plan.Summary.InstallationsUnconfirmed++
 		}
 	}
+	// A site that its host verified and that is still Issued is not confirmed
+	// either; the scheduler moves it on, and Home shows it until then.
+	stuck, err := s.store.ListStuckInstallations(ctx, tenantID, at.Add(-stuckInstallationAfter), store.LifecycleAutomationReportLimit)
+	if err != nil {
+		return api.LifecycleAutomationPlan{}, err
+	}
+	plan.Summary.InstallationsUnconfirmed += len(stuck)
 	plan.Summary.OutboxPending = outbox.Pending
 	plan.Summary.OutboxProcessing = outbox.Processing
 	plan.Summary.OutboxFailed = outbox.Failed

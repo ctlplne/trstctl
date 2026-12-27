@@ -4586,11 +4586,18 @@ func (s *Server) RunOutboxReceiptReconciliation(ctx context.Context) {
 		return
 	}
 	const interval = time.Second
+	// What a stopped replica left unanswered changes rarely.
+	const settleEvery = 15
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
+	for tick := 0; ; tick++ {
 		if _, err := s.outbox.ReconcileObservedReceipts(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Warn("outbox source receipt reconciliation failed", slog.String("error", err.Error()))
+		}
+		if tick%settleEvery == 0 && s.orch != nil {
+			if _, err := s.orch.SettleRecordedIssuances(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn("settling recorded certificate requests failed", slog.String("error", err.Error()))
+			}
 		}
 		select {
 		case <-ctx.Done():

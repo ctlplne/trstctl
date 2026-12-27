@@ -3758,7 +3758,7 @@ export interface CertificateTakeBackRequest {
 
 export interface CertificateTakeBackResult {
   already_in_inventory: number;
-  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; proof?: string; revocation_reason?: string; revoked_at?: string; sans: string[]; serial: string; subject: string })[];
+  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; newer_certificate_id?: string; newer_serial?: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; proof?: string; revocation_reason?: string; revoked_at?: string; sans: string[]; serial: string; subject: string })[];
   refused: number;
   taken_back: number;
 }
@@ -15009,6 +15009,7 @@ export interface UncertainDelivery {
   purpose: string;
   ref: number;
   releasable: boolean;
+  release?: { approval_request_id: string; approved: boolean };
   state: string;
   unresolved: number;
   unresolved_agent_attempts: number;
@@ -15016,7 +15017,7 @@ export interface UncertainDelivery {
 }
 
 export interface UncertainDeliveryList {
-  items: { age_seconds: number; attempts: number; blocks_offboarding: boolean; blocks_restore: boolean; destination: string; not_releasable_because?: string; oldest_at: string; purpose: string; ref: number; releasable: boolean; state: string; unresolved: number; unresolved_agent_attempts: number; unresolved_markers: number }[];
+  items: { age_seconds: number; attempts: number; blocks_offboarding: boolean; blocks_restore: boolean; destination: string; not_releasable_because?: string; oldest_at: string; purpose: string; ref: number; releasable: boolean; release?: { approval_request_id: string; approved: boolean }; state: string; unresolved: number; unresolved_agent_attempts: number; unresolved_markers: number }[];
   next_cursor?: string;
 }
 
@@ -15040,9 +15041,9 @@ export interface UncertainDeliveryRelease {
 }
 
 export interface UncertainDeliveryReleaseInput {
-  acknowledge: string;
+  acknowledge?: string;
   approval_request_id?: string;
-  reason: string;
+  reason?: string;
 }
 
 export interface UnownedIdentity {

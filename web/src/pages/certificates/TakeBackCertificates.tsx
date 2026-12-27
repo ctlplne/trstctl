@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -148,7 +148,19 @@ function TakeBackResultList({ result }: { result: CertificateTakeBackResult }) {
             {item.revoked_at && (
               <span className="block font-medium">{t("takeBack.revoked", { date: item.revoked_at.slice(0, 10), reason: item.revocation_reason ?? "" })}</span>
             )}
-            {item.detail && <span className="block text-muted-foreground">{item.detail}</span>}
+            {item.newer_certificate_id ? (
+              <span className="block text-muted-foreground">
+                {t("takeBack.newerTwin", { serial: item.newer_serial ?? "" })}{" "}
+                <Link className="underline" to={`/certificates?certificate=${encodeURIComponent(item.certificate_id ?? "")}`}>
+                  {t("takeBack.openThis")}
+                </Link>{" "}
+                <Link className="underline" to={`/certificates?certificate=${encodeURIComponent(item.newer_certificate_id)}`}>
+                  {t("takeBack.openNewer")}
+                </Link>
+              </span>
+            ) : (
+              item.detail && <span className="block text-muted-foreground">{item.detail}</span>
+            )}
           </li>
         ))}
       </ul>

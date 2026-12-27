@@ -11102,7 +11102,6 @@
    {
     "name": "acknowledge",
     "type": "string",
-    "required": true,
     "description": "Must be exactly: the remote system may have completed this work"
    },
    {
@@ -11113,8 +11112,7 @@
    {
     "name": "reason",
     "type": "string",
-    "required": true,
-    "description": "Why the delivery is released (required, at most 1024 bytes)"
+    "description": "Why the delivery is released (at most 1024 bytes)"
    }
   ]
  },

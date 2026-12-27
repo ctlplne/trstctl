@@ -172,7 +172,8 @@ Their browser session lasts until it ends (12 hours by default; set `auth.oidc.s
 `TRSTCTL_AUTH_OIDC_SESSION_TTL`), and their API tokens last until they expire or you revoke them.
 Do these in this order:
 
-1. **Remove their access in trstctl.** In **People and roles**, find the person under
+1. **Remove their access in trstctl.** In **People and roles**, open the section **SSO groups and role bindings**,
+   which is closed until you select it. Find the person in it under
    **People who sign in through your identity provider** and choose **Remove access**, or run
    `trstctl-cli access members offboard <subject> --force`. Their sessions and API tokens end at once
    on every replica, and they hold no roles. They can still sign in while your identity provider and a

@@ -19,7 +19,7 @@ import (
 // release request through core's governed operation. The customer's own
 // approval rule still decides the release: the provider only asks.
 type UncertainDeliveryAdmin interface {
-	List(ctx context.Context, tenantID, cursor string, limit int) (uncertain.Page, error)
+	List(ctx context.Context, tenantID, caller, cursor string, limit int) (uncertain.Page, error)
 	Release(ctx context.Context, tenantID, requester, ref string, in uncertain.ReleaseInput) (uncertain.ReleaseResult, error)
 }
 
@@ -38,7 +38,7 @@ func (s *Service) ListTenantUncertainDeliveries(ctx context.Context, actor Opera
 	if s.uncertainDeliveries == nil {
 		return uncertain.Page{}, ErrUncertainDeliveriesUnavailable
 	}
-	page, err := s.uncertainDeliveries.List(ctx, customerID, cursor, limit)
+	page, err := s.uncertainDeliveries.List(ctx, customerID, "", cursor, limit)
 	if errors.Is(err, uncertain.ErrBadCursor) {
 		return uncertain.Page{}, operatorInput(err)
 	}

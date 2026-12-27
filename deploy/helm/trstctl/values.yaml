@@ -687,5 +687,6 @@ restore:
   # Isolated signer only: "files" puts the key store back (scale the signer to 0 first), "finish"
   # restores the event log and the database (start the signer first).
   stage: files
-  # A set taken while a delivery's outcome was unknown needs this to restore on a new installation.
-  carryUncertain: false
+  # A set taken while a delivery's outcome was unknown restores, and the delivery stays
+  # held for a tenant administrator. false refuses such a set before anything is written.
+  carryUncertain: true

@@ -64,8 +64,17 @@ func (s *Server) RunInstallationChecksOnce(ctx context.Context, now time.Time) (
 	if err != nil {
 		return 0, err
 	}
+	stuck, err := s.store.TenantsWithStuckInstallations(ctx)
+	if err != nil {
+		return 0, err
+	}
 	queued := 0
 	var errs []error
+	for _, tenant := range stuck {
+		if err := s.finishStuckInstallations(ctx, tenant, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for _, tenant := range tenants {
 		ready, err := s.lifecycleTenantReady(ctx, tenant, "installation checks")
 		if err != nil {
@@ -97,6 +106,33 @@ func (s *Server) RunInstallationChecksOnce(ctx context.Context, now time.Time) (
 		}
 	}
 	return queued, errors.Join(errs...)
+}
+
+// stuckInstallationAfter is how long the report that installed a certificate has
+// to move the identity on before this pass does it.
+const stuckInstallationAfter = 2 * time.Minute
+
+// finishStuckInstallations moves on the sites whose host verified the certificate
+// and whose step to Deployed was refused when the report arrived.
+func (s *Server) finishStuckInstallations(ctx context.Context, tenant string, now time.Time) error {
+	ready, err := s.lifecycleTenantReady(ctx, tenant, "stuck installations")
+	if err != nil || !ready {
+		return err
+	}
+	sites, err := s.store.ListStuckInstallations(ctx, tenant, now.Add(-stuckInstallationAfter), installationCheckBatch)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, site := range sites {
+		if leftToPerson(site) {
+			continue
+		}
+		if err := s.confirmInstallation(ctx, tenant, site); err != nil {
+			errs = append(errs, fmt.Errorf("finish the installation of identity %s: %w", site.IdentityID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // leftToPerson holds for a site that a person paused; it stays as they left it.

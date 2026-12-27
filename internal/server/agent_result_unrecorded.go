@@ -19,6 +19,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/eventprotect"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -70,6 +71,10 @@ func lifecycleUndecided(err error) bool {
 		store.ErrRestoreInProgress, store.ErrPrivacyHistoryOperationActive,
 		events.ErrPublish, events.ErrStorageFull, events.ErrAppendAdmissionUnavailable,
 		events.ErrGenerationChanged, events.ErrTenantIndexBehind, events.ErrEventIDIndexBehind,
+		// The organization was busy: its events or its service were held for
+		// another change. Refusing the report here would end a job whose work
+		// is done and leave the site at Issued.
+		eventprotect.ErrTenantAdmissionInUse, store.ErrTenantServiceBusy,
 	} {
 		if errors.Is(err, passing) {
 			return true

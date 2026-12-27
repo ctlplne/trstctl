@@ -206,6 +206,21 @@ without changing anything ([Database migrations & upgrades](migrations.md)).
 | [Failover rehearsal](runbooks/failover-rehearsal.md) | two replicas and their signer on one computer, and the signing keys under a KMS |
 | [Poisoned historical event](runbooks/poisoned-event-quarantine.md) | a retained NUL/invalid-UTF-8 event, tenant quarantine, and safe recovery evidence |
 
+## Versions that work together
+
+Upgrade the control plane first, then the command line and the agents. The table is for the control plane that
+this documentation describes and for the last release, 0.7.5.
+
+| Control plane | Command line (`trstctl-cli`) | Agent |
+| --- | --- | --- |
+| This release | This release and 0.7.5 | This release and 0.7.5 |
+| 0.7.5 | 0.7.5; this release for the commands that 0.7.5 has | 0.7.5; this release after you went back |
+
+The command line of 0.7.5 keeps working with the new control plane because every operation and request field that it
+sends is still accepted. A script of your own that sends other fields is refused now: the control plane names the
+field and does nothing. Replace an agent of 0.7.5 soon: see [the certificates trstctl signs for
+itself](#the-certificates-trstctl-signs-for-itself).
+
 ## What replicas share
 
 The Helm chart arranges all of this. If you run replicas another way, for example as

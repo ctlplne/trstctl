@@ -585,6 +585,14 @@ one from the last 26 hours is visible) and roll back by restoring it. See
 The verdict covers database migrations only; for dynamic-secret leases, also
 follow [Dynamic-secret principal names across this upgrade](#dynamic-secret-principal-names-across-this-upgrade).
 
+## A separate signer outside Kubernetes
+
+Replace a `trstctl-signer` that runs on its own, beside host replicas, in the same
+window as the replicas and before them: stop it, start the new program on the same key
+store, socket, authorization secret and KEK, then upgrade one replica after the other.
+Signing pauses while the signer restarts, and waiting requests go on when it answers
+again. When you go back, go back with the replicas first and the signer last.
+
 ## Commands: upgrade
 
 With any dynamic-secret provider configured, drain first as

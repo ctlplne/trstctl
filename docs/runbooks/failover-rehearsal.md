@@ -257,6 +257,36 @@ ca:
 - **Load balancer.** Forward `https://pki.example.com` to each replica's `server.addr`, and port 80 to each
   replica's `publication_http_addr`. Set `X-Forwarded-For`. Use `/readyz` as the health check, so that a replica
   that is not ready gets no requests. No sticky sessions are needed.
+- **Request size.** Allow request bodies of 16 MB. Taking certificates back with a signed audit export is the
+  largest request; a balancer's smaller default answers `413`.
+- **A balancer without active health checks.** Open-source nginx cannot ask `/readyz`. It only stops sending to a
+  replica after failed requests, so set that up, and watch `/readyz` with your monitoring:
+
+  ```nginx
+  upstream trstctl {
+    server 10.0.5.11:8443 max_fails=1 fail_timeout=5s;
+    server 10.0.5.12:8443 max_fails=1 fail_timeout=5s;
+  }
+  server {
+    listen 443 ssl;
+    server_name pki.example.com;
+    ssl_certificate     /etc/nginx/pki.crt;
+    ssl_certificate_key /etc/nginx/pki.key;
+    client_max_body_size 16m;
+    location / {
+      proxy_pass https://trstctl;
+      proxy_next_upstream error timeout http_502 http_503;
+      proxy_ssl_trusted_certificate /etc/nginx/replicas-ca.pem;
+      proxy_ssl_verify on;
+      proxy_ssl_name pki.example.com;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $remote_addr;
+    }
+  }
+  ```
+
+  A request that changes something is not sent to a second replica by nginx. Send it again with the same
+  `Idempotency-Key`.
 - **One host.** Two replicas on one computer need different `server.addr` and `publication_http_addr` ports.
 - **The settings file in every command.** Put `export TRSTCTL_CONFIG_FILE=/etc/trstctl/config.yaml` in
   `replica.env`. Backup, restore, `token create` and `setup-link` read the same settings as the service, so run

@@ -276,7 +276,7 @@ func unreadableBackup(dir string, cause error) string {
 // migrations, core and every extension source, and the configured backup, and
 // returns the verdict. It backs `trstctl --upgrade-preflight` and never
 // migrates.
-func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigrations []fs.FS, now time.Time) (UpgradePreflight, error) {
+func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigrations []fs.FS, now time.Time, factories ...EditionProjectionOptionsFactory) (UpgradePreflight, error) {
 	if err := requireExternalPostgres(cfg); err != nil {
 		return UpgradePreflight{}, err
 	}
@@ -284,7 +284,14 @@ func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigration
 	if err != nil {
 		return UpgradePreflight{}, fmt.Errorf("open store: %w", err)
 	}
-	defer st.Close()
+	closed := false
+	release := func() {
+		if !closed {
+			closed = true
+			st.Close()
+		}
+	}
+	defer release()
 	registerExtraMigrations(st, extraMigrations)
 	plan, err := st.UpgradePlan(ctx)
 	if err != nil {
@@ -300,14 +307,21 @@ func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigration
 		// Only here: the served verdict names no path of the server.
 		state.Detail = unreadableBackup(cfg.Backup.Directory, unreadable)
 	}
-	verdict := EvaluateUpgradePreflight(plan, state, now)
+	var notices []UpgradeFinding
 	if plan.SchemaVersion >= issuanceProfileSchema {
-		notices, err := pkiEngineNotices(ctx, st, now)
-		if err != nil {
+		if notices, err = pkiEngineNotices(ctx, st, now); err != nil {
 			return UpgradePreflight{}, fmt.Errorf("read the PKI engine's recent use: %w", err)
 		}
-		verdict.Warnings = append(verdict.Warnings, notices...)
 	}
+	// The rehearsal needs connections of its own, and this check is done with
+	// these.
+	release()
+	// Only here as well: the running service leaves rehearsals to its restore drill.
+	state = withRestoreRehearsal(state, func() error {
+		return rehearseRestore(ctx, cfg, cfg.Backup.Directory, extraMigrations, factories...)
+	})
+	verdict := EvaluateUpgradePreflight(plan, state, now)
+	verdict.Warnings = append(verdict.Warnings, notices...)
 	return verdict, nil
 }
 
@@ -356,6 +370,9 @@ func (p UpgradePreflight) WriteText(w io.Writer) {
 	switch {
 	case p.Backup.Fresh:
 		_, _ = fmt.Fprintf(w, "backup: verified, taken %s\n", p.Backup.TakenAt)
+		if p.Backup.Detail != "" {
+			_, _ = fmt.Fprintf(w, "  %s\n", p.Backup.Detail)
+		}
 	case p.Backup.TakenAt != "":
 		_, _ = fmt.Fprintf(w, "backup: taken %s, verified %t, older than 26 hours or unverified\n", p.Backup.TakenAt, p.Backup.Verified)
 	default:

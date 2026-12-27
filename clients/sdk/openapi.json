@@ -19579,6 +19579,12 @@
                 "fingerprint": {
                   "type": "string"
                 },
+                "newer_certificate_id": {
+                  "type": "string"
+                },
+                "newer_serial": {
+                  "type": "string"
+                },
                 "not_after": {
                   "format": "date-time",
                   "type": "string"
@@ -75374,6 +75380,23 @@
             "description": "False while a worker or agent may still be running the work; never true by time alone.",
             "type": "boolean"
           },
+          "release": {
+            "properties": {
+              "approval_request_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "approved": {
+                "description": "True when the release waits only for you, its requester, to complete it.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "approval_request_id",
+              "approved"
+            ],
+            "type": "object"
+          },
           "state": {
             "description": "The delivery's queue state.",
             "type": "string"
@@ -75448,6 +75471,23 @@
                 "releasable": {
                   "description": "False while a worker or agent may still be running the work; never true by time alone.",
                   "type": "boolean"
+                },
+                "release": {
+                  "properties": {
+                    "approval_request_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "approved": {
+                      "description": "True when the release waits only for you, its requester, to complete it.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "approval_request_id",
+                    "approved"
+                  ],
+                  "type": "object"
                 },
                 "state": {
                   "description": "The delivery's queue state.",
@@ -75577,7 +75617,7 @@
       "UncertainDeliveryReleaseInput": {
         "properties": {
           "acknowledge": {
-            "description": "Must be exactly: the remote system may have completed this work",
+            "description": "Must be exactly: the remote system may have completed this work. Required to open the request.",
             "type": "string"
           },
           "approval_request_id": {
@@ -75586,14 +75626,10 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why the delivery is released (required, at most 1024 bytes). Recorded with the approvers.",
+            "description": "Why the delivery is released (at most 1024 bytes). Recorded with the approvers. Required to open the request; with approval_request_id, omit it to keep the reason of the request.",
             "type": "string"
           }
         },
-        "required": [
-          "reason",
-          "acknowledge"
-        ],
         "type": "object"
       },
       "UnownedIdentity": {

@@ -305,6 +305,16 @@ func (s *Server) takeBackOne(ctx context.Context, tenantID string, candidate tak
 		return item, err
 	}
 	item.Outcome = api.TakenBack
+	// The same order can have been signed again after the restore. Then there are
+	// two certificates where one was asked for, and one of them should go.
+	twin, serial, found, err := s.store.NewerTwin(ctx, tenantID, item.CertificateID)
+	if err != nil {
+		return item, err
+	}
+	if found {
+		item.NewerCertificateID, item.NewerSerial = twin, serial
+		item.Detail = "a newer certificate for the same names is active (serial " + serial + "); revoke the one of the two that nothing uses"
+	}
 	return item, nil
 }
 

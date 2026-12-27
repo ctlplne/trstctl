@@ -20865,6 +20865,7 @@ UncertainDelivery = TypedDict(
         'purpose': str,
         'ref': int,
         'releasable': bool,
+        'release': dict[str, Any],
         'state': str,
         'unresolved': int,
         'unresolved_agent_attempts': int,

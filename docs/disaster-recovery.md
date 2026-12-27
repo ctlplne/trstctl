@@ -133,9 +133,21 @@ TRSTCTL_REHEARSAL_COPY=true TRSTCTL_BUNDLED_PG_CACHE_ROOT="$root/rehearsal" "$ro
 ```
 
 Open the `https://localhost:<port>` address that the log names, and sign in with your
-passphrase or an access key. Compare what you know: certificates, owners, people,
+passphrase or an access key. The port is a free one; to choose it, set
+`TRSTCTL_REHEARSAL_COPY_ADDR=127.0.0.1:8445`. Compare what you know: certificates, owners, people,
 settings. Press Ctrl-C to stop, and remove the `rehearsal` folder when you are done: it
 holds your keys.
+
+### Replicas on your own hosts
+
+With external PostgreSQL and NATS, the copy is a restore beside the original: empty
+PostgreSQL and NATS of its own, and folders of its own for the signer's key store, the
+keys and the CA certificate. Copy `replica.env` to `rehearsal.env`, point every address
+and folder in it at the new places, and add `export TRSTCTL_REHEARSAL_COPY=true` and
+`export TRSTCTL_REHEARSAL_COPY_ADDR=127.0.0.1:8445`. Then follow
+[Restore everything onto new hosts](#restore-everything-onto-new-hosts) with that file,
+with a second signer on its own socket, and start one replica. Open the address, compare,
+and remove the copy and its folders.
 
 ### Compose stack
 
@@ -678,8 +690,9 @@ come first (PostgreSQL and NATS, empty). Then:
 
    With the set in the object store, add `--set restore.download=true --set restore.set=<name>`. The restore job puts the key
    store, the CA certificate and the HTTPS identity back, starts a signer on the restored key store, restores the event log and the database, and ends
-   with the moment to which everything went back. A restore of a backup with an uncertain delivery stops and says so; add
-   `--set restore.carryUncertain=true` as [Restoring](#restoring) explains.
+   with the moment to which everything went back. Deliveries with an unknown outcome come back held, as
+   [Restoring](#restoring) explains. A release that was installed before this was the default keeps its old value under
+   `--reuse-values`, and the job then stops and says so: add `--set restore.carryUncertain=true`.
 5. Start the control plane, and take the restore job away:
 
    ```bash
@@ -835,16 +848,24 @@ trstctl \
 # -> "restored full backup from ... (<N> independent PostgreSQL rows)"
 ```
 
-A backup taken while a delivery's outcome was unknown (a crash or failover in
-progress) refuses to finish restoring, because those deliveries need a person's
-review. For a disaster-recovery restore to a new deployment, add
-`--full-restore-carry-uncertain` (or `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true`):
-the restore finishes and they behave exactly as after a crash. Each delivery
-keeps its normal retries with the same idempotency key, so a receiver that
-already acted can recognize the repeat (a notification channel without such a
-check may show it twice); its uncertainty marker stays after a later success and
-is listed under `GET /api/v1/uncertain-deliveries` for a tenant administrator to
-check and release. A license file may stay configured during a
+A backup taken while certificates were issued, or during a crash or failover, holds
+deliveries whose outcome was unknown at that moment. A full restore brings them back. Each
+keeps its uncertainty marker, which is listed under `GET /api/v1/uncertain-deliveries`
+for a tenant administrator to check and release, and which blocks offboarding until then.
+Deliveries to other systems keep their normal retries with the same idempotency key, so a
+receiver that already acted can recognize the repeat (a notification channel without such
+a check may show it twice). Certificate requests that were open are not retried: see
+[After a restore](#after-a-restore). To refuse such a backup instead, add
+`--full-restore-carry-uncertain=false` (or `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=false`):
+the restore then says what the backup holds and stops before it writes anything.
+
+A restore that stops part way leaves its target marked. No server starts on it. Correct
+what the message says and run the same restore of the same backup again: it goes on in the
+same database, event store and folders, also with another answer to the question above. To
+restore a different backup, or to another place, start with an empty database and event
+store.
+
+A license file may stay configured during a
 restore; the restore uses the installation ID the backup carries. Restoring event
 history publishes to NATS one event at a time, so give the target NATS the same
 resources as production: a starved NATS (half a CPU) restored about five events a
@@ -1254,7 +1275,8 @@ event authentication key and the signer's KEK. Put them back in the same places,
    ```
 
 5. Run the same restore again. It restores the event log and the database, and ends with the time
-   to which everything went back:
+   to which everything went back. A backup taken under load needs no extra option. If this step
+   stops, correct what it says and run it again; the stores need not be emptied:
 
    ```bash
    "$BIN/trstctl" --full-restore-dir="$backup"
@@ -1263,6 +1285,7 @@ event authentication key and the signer's KEK. Put them back in the same places,
 6. Make a new session secret, then start **one** replica and wait until it is ready, then the others:
 
    ```bash
+   umask 077                       # a replica refuses a secret that others can read
    openssl rand -out shared/session.secret 32
    (cd a && TRSTCTL_SERVER_ADDR=127.0.0.1:8443 exec "$BIN/trstctl" >> ../a.log 2>&1) &
    until (cd a && TRSTCTL_SERVER_ADDR=127.0.0.1:8443 "$BIN/trstctl" --ready-check) > /dev/null 2>&1; do sleep 1; done
@@ -1324,15 +1347,28 @@ Check in this order. The order is the urgency.
 3. **Certificates issued after the backup.** trstctl no longer knows them, and they stay valid until they end:
    OCSP answers `unauthorized`, no CRL names them, and you cannot revoke them until they are back. Take them
    back first, then revoke the ones that must stop working. [Take back lost certificates](#take-back-lost-certificates)
-   says how. A request that was in flight at the cut ends as failed with `signed_before_restore` (see below) and is
-   requested again with new idempotency keys.
+   says how. A certificate request that was open at the cut ends as failed (see below) and waits for you.
 4. **Settings.** A policy, profile, approval rule, notification channel or connector setting changed after the backup is back to the older value. Read the audit export for changes after the cut, and make them again.
 
 Then confirm the notice in the console (**I checked this**), or with `trstctl-cli platform restore-notice acknowledge`.
 
-An issuance that was in flight when the backup was taken either finished, or ends as `issuance_failed` with `issuance_failure_code` `signed_before_restore` on the identity: the signer
-signed it before the cut and the restore lost the certificate, and trstctl does not sign a second time for one request. Request the certificate again: create the identity again and
-make the transition with a new CSR and new idempotency keys (`identities create`, then `identities transition --csr`).
+A certificate request that was open when the backup was taken is not signed by itself after the restore. It may
+have been signed after the cut, and the certificate handed out, and nothing in the backup can say that it was not.
+The identity reads `issuance_failed` with `issuance_failure_code` `open_at_restore`, and a renewal that was open is
+marked failed and started again at its usual time. A request whose certificate the backup already holds finishes
+with that certificate. For each failed one:
+
+1. Look for the certificate where it was to go: the requester, the server, the audit export or SIEM feed.
+2. If you find it, [take it back](#take-back-lost-certificates).
+3. If there is none, request it again: create the identity again and make the transition with a new CSR and new
+   idempotency keys (`identities create`, then `identities transition --csr`).
+
+A request that the signer's journal in the backup had already signed ends the same way, with `signed_before_restore`.
+
+The revocation lists that the backup held are not served again: the restore ends their validity, and the control
+plane publishes new ones. CRL numbers continue above every list that was published before, also before an earlier
+restore: each number is taken from the clock. Certificates that were revoked after the backup are missing from
+the new lists until you revoke them again (step 1).
 
 ### Take back lost certificates
 

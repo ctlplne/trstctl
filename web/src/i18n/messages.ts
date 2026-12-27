@@ -16137,6 +16137,10 @@ export const messages = {
     defaultMessage: "Complete release",
     description: "Run the release once approved.",
   },
+  "operations.uncertain.approvedWaits": {
+    defaultMessage: "Approved. It waits for you to complete it.",
+    description: "A release of an uncertain delivery got its approval; its requester has not completed it.",
+  },
   "operations.uncertain.cancel": {
     defaultMessage: "Cancel",
     description: "Close the release form.",
@@ -46165,6 +46169,12 @@ export const messages = {
     defaultMessage: "Taken back: {taken}. Already in the inventory: {known}. Refused: {refused}.",
     description: "Counts after taking certificates back.",
   },
+  "takeBack.newerTwin": {
+    defaultMessage: "A newer certificate for the same names is active (serial {serial}). Revoke the one of the two that nothing uses.",
+    description: "A certificate that was taken back has a newer twin.",
+  },
+  "takeBack.openThis": { defaultMessage: "Open this one", description: "Link to the certificate that was taken back." },
+  "takeBack.openNewer": { defaultMessage: "Open the newer one", description: "Link to the newer certificate." },
   "takeBack.next": {
     defaultMessage:
       "OCSP answers for the certificates again. One whose revocation was recorded stays revoked. Revoke the others that must stop working in the inventory below.",
@@ -51181,6 +51191,11 @@ export const messages = {
     defaultMessage:
       "Tenants share the built-in issuing CA, and the deployment operator has not assigned this name to your tenant. Ask for the name (ca.tenant_dns_namespaces), or issue from a private or an external CA.",
     description: "The built-in CA refused a name that is not assigned to the tenant.",
+  },
+  "request.openAtRestore": {
+    defaultMessage:
+      "This request was open when the backup was taken that trstctl was restored from. It may have been signed afterwards, so trstctl does not sign it by itself. Look for the certificate where it was sent. If you find it, take it back under Certificates. If not, request it again.",
+    description: "A restore ended a certificate request that may or may not have been signed after the backup.",
   },
   "request.signedBeforeRestore": {
     defaultMessage:

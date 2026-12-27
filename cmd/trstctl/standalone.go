@@ -70,6 +70,9 @@ func runStandalone(ctx context.Context, args []string, out, diagnostic io.Writer
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Standalone %s complete. Snapshot %s, %d files, %d directories, %d bytes.\n", cmd, info.TakenAt.Format(time.RFC3339), info.Files, info.Directories, info.Bytes)
+	if _, err = fmt.Fprintf(out, "Standalone %s complete. Snapshot %s, %d files, %d directories, %d bytes.\n", cmd, info.TakenAt.Format(time.RFC3339), info.Files, info.Directories, info.Bytes); err != nil || cmd != "verify" {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "Checked the archive's encryption and digests. A restore copies these files as they are. To start the database from them as well, run standalone preflight.")
 	return err
 }

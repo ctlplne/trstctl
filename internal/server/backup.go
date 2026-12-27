@@ -585,6 +585,16 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	artifacts := []backup.Artifact{eventArtifact}
+	// A database in the older form lacks the columns, and its backup is restored
+	// by the release that wrote it.
+	var held *backup.HeldWork
+	if !olderForm {
+		counted, err := backup.CountHeldWork(ctx, tx)
+		if err != nil {
+			return backup.FullManifest{}, err
+		}
+		held = &counted
+	}
 	a, err := captureFullBackupPostgresState(ctx, tx, eventCut, key, manifestIdentity, protection, dir, enc, olderForm)
 	if err != nil {
 		return backup.FullManifest{}, err
@@ -610,6 +620,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	manifest := backup.NewFullManifest(append(artifacts, backup.DatabaseSchemaArtifact(schema)))
 	if !olderForm {
 		manifest.CutAt = &cutAt
+		manifest.HeldWork = held
 	}
 	manifest.Encryption = enc.manifestEncryption()
 	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(dir, backup.FullManifestName), manifest, key); err != nil {
@@ -1190,6 +1201,11 @@ func runFullRestore(
 	if err != nil {
 		return result, err
 	}
+	if !cfg.Backup.RestoreCarryUncertain && manifest.HeldWork != nil && manifest.HeldWork.Total() > 0 {
+		return result, fmt.Errorf("this backup holds %s, and this restore was told not to carry them. Nothing was written. "+
+			"Run the same command without --full-restore-carry-uncertain=false (and without TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=false): "+
+			"the restore finishes, and a tenant administrator releases them after the first start", *manifest.HeldWork)
+	}
 	stagedFiles, err := stageFullRestoreArtifacts(ctx, manifest, dir, enc.key)
 	if err != nil {
 		return result, err
@@ -1197,8 +1213,11 @@ func runFullRestore(
 	defer func() { _ = os.RemoveAll(stagedFiles) }() // #nosec G703 -- the private folder that this restore has just made for itself (CWE-22)
 	result.Notes = append(olderBackupNote(manifest, cfg), httpsIdentityNote(manifest, cfg)...)
 	toWrite, alreadyThere := restoreFilesToWrite(manifest, restoreFileTargets(manifest, cfg))
-	if err := refuseRestoreOverRunningSigner(ctx, cfg, toWrite); err != nil {
-		return result, err
+	// An isolated target writes into folders of its own, which no signer reads.
+	if !isolatedEventTarget {
+		if err := refuseRestoreOverRunningSigner(ctx, cfg, toWrite); err != nil {
+			return result, err
+		}
 	}
 	// The marker lives in the destination database and is committed before any
 	// signer file, event stream or imported PostgreSQL row can change. Its
@@ -1336,10 +1355,9 @@ func runFullRestore(
 	}
 	if err := admissionStore.FinishFullRestoreAt(ctx, marker, cfg.Backup.RestoreCarryUncertain, result.CutAt); err != nil {
 		if errors.Is(err, store.ErrRestoreActivityUnresolved) && !cfg.Backup.RestoreCarryUncertain {
-			return result, fmt.Errorf("clear verified full-restore marker: %w. The backup holds deliveries whose outcome was "+
-				"unknown when it was taken. For a disaster-recovery restore, run it again with --full-restore-carry-uncertain "+
-				"(TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true): the restore finishes and they stay held, never retried by "+
-				"themselves, for a tenant administrator to review under /api/v1/uncertain-deliveries", err)
+			// A backup of an older release does not say beforehand what it holds.
+			return result, fmt.Errorf("clear verified full-restore marker: %w. Run the same restore again without "+
+				"--full-restore-carry-uncertain=false: it goes on in this database and finishes", err)
 		}
 		return result, fmt.Errorf("clear verified full-restore marker: %w", err)
 	}

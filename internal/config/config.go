@@ -3170,13 +3170,12 @@ type Backup struct {
 	// own key directory (signer.key_store_dir) is not the signer's. Empty means
 	// signer.key_store_dir is the signer's store, as with a child signer.
 	SignerKeyStoreDir string `json:"signer_key_store_dir,omitempty"`
-	// RestoreCarryUncertain lets a disaster-recovery full restore finish when
-	// the backup holds deliveries whose outcome was unknown when it was taken
-	// (a crash or failover in progress). They stay held after the restore, as
-	// after a crash: never retried by themselves, listed under
-	// /api/v1/uncertain-deliveries for a tenant administrator to release. Off,
-	// such a restore refuses to finish.
-	RestoreCarryUncertain bool `json:"restore_carry_uncertain,omitempty"`
+	// RestoreCarryUncertain, on by default, lets a full restore bring back a
+	// backup that holds deliveries whose outcome was unknown when it was taken
+	// (a crash or failover in progress). Their uncertainty marker stays, as after
+	// a crash, until a tenant administrator releases it. Off, such a backup is
+	// refused before anything is written.
+	RestoreCarryUncertain bool `json:"restore_carry_uncertain"`
 	// ManifestSigningKeyFile is the deployment key that signs each artifact's
 	// manifest. It is deliberately NOT derived from the KEK: the whole point is
 	// that a restorer sharing no secret with this deployment can still establish
@@ -4351,6 +4350,7 @@ func Default() *Config {
 		Server: Server{Addr: "127.0.0.1:8443", TLS: TLS{
 			Mode: TLSInternal, InternalStateFile: "data/tls/internal-server.pem", InternalTrustFile: "data/tls/internal-server.crt",
 		}},
+		Backup:   Backup{RestoreCarryUncertain: true},
 		Postgres: Postgres{Mode: PostgresBundled, DataDir: "data/postgres", Port: 5432},
 		// The embedded event log fsyncs on a tight bounded cadence by default so a
 		// single-node power loss bounds data loss to ~1s rather than nats-server's

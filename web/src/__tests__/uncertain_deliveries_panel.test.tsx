@@ -86,6 +86,18 @@ describe("UncertainDeliveriesPanel", () => {
     expect(apiMock.releaseUncertainDelivery.mock.calls[1][1].approval_request_id).toBe("req-1");
   });
 
+  it("says that an approved release waits for its requester and completes it with one click", async () => {
+    apiMock.uncertainDeliveries.mockResolvedValue({ items: [{ ...row, release: { approval_request_id: "req-9", approved: true } }] });
+    apiMock.releaseUncertainDelivery.mockResolvedValue({ state: "released", approval_request_id: "req-9", released_markers: 1 });
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(await screen.findByText("Approved. It waits for you to complete it.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Complete release" }));
+    await waitFor(() => expect(apiMock.releaseUncertainDelivery).toHaveBeenCalledTimes(1));
+    expect(apiMock.releaseUncertainDelivery.mock.calls[0][1]).toEqual({ approval_request_id: "req-9" });
+  });
+
   it("shows why a live row cannot be released", async () => {
     apiMock.uncertainDeliveries.mockResolvedValue({ items: [{ ...row, releasable: false, not_releasable_because: "still in flight" }] });
     renderPanel();

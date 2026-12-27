@@ -841,9 +841,13 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		if id := strings.TrimSpace(query.Get("approval_request_id")); id != "" {
 			release["approval_request_id"] = id
 		}
+		// Completing an approved request takes both from the request.
 		for _, name := range []string{"reason", "acknowledge"} {
 			if strings.TrimSpace(release[name]) == "" {
-				return "", nil, nil, false, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), name)
+				if release["approval_request_id"] == "" {
+					return "", nil, nil, false, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), name)
+				}
+				delete(release, name)
 			}
 		}
 		query.Del("reason")
@@ -1339,7 +1343,7 @@ func commandUsage(w io.Writer, cmd Command) {
 		_, _ = fmt.Fprint(w, " --answer accepted|declined [--reason text] [--role owner|backup]")
 	}
 	if cmd.Body == bodyUncertainRelease {
-		_, _ = fmt.Fprint(w, " --reason text --acknowledge text [--approval-request-id id]")
+		_, _ = fmt.Fprint(w, " (--reason text --acknowledge text | --approval-request-id id)")
 	}
 	if cmd.Body == bodyIntentDigest {
 		_, _ = fmt.Fprint(w, " <intent_digest> [--reason text]")

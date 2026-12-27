@@ -135,6 +135,9 @@ func uncertainLiveError(reason string) error {
 func (o *Orchestrator) ReleaseUncertainDelivery(ctx context.Context, tenantID string, cmd UncertainReleaseCommand) (UncertainReleaseOutcome, error) {
 	cmd.Requester = strings.TrimSpace(cmd.Requester)
 	cmd.Reason = strings.TrimSpace(cmd.Reason)
+	if err := o.completeApprovedRelease(ctx, tenantID, &cmd); err != nil {
+		return UncertainReleaseOutcome{}, err
+	}
 	if cmd.Requester == "" || cmd.RowID <= 0 || cmd.Reason == "" || len(cmd.Reason) > maxUncertainReasonBytes {
 		return UncertainReleaseOutcome{}, fmt.Errorf("%w: a requester, a row and a reason of at most %d bytes are required", ErrUncertainDeliveryInvalid, maxUncertainReasonBytes)
 	}
@@ -164,6 +167,54 @@ func (o *Orchestrator) ReleaseUncertainDelivery(ctx context.Context, tenantID st
 		return UncertainReleaseOutcome{}, err
 	}
 	return UncertainReleaseOutcome{Approval: request, Row: row}, nil
+}
+
+// completeApprovedRelease takes the reason and the acknowledgment of an approved
+// release from its request, where both already stand, so that the requester
+// completes it by naming the request and nothing else.
+func (o *Orchestrator) completeApprovedRelease(ctx context.Context, tenantID string, cmd *UncertainReleaseCommand) error {
+	if cmd.ApprovalRequestID == "" || cmd.Reason != "" || o == nil || o.store == nil {
+		return nil
+	}
+	if id, err := uuid.Parse(cmd.ApprovalRequestID); err != nil || id == uuid.Nil {
+		return store.ErrApprovalRequestNotFound
+	}
+	return o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		request, err := o.store.GetOperationApprovalTx(ctx, tx, tenantID, cmd.ApprovalRequestID)
+		if err != nil {
+			return err
+		}
+		// executeUncertainRelease checks that the request is this row's and the
+		// caller's own.
+		cmd.Reason = request.Reason
+		if strings.TrimSpace(cmd.Acknowledge) == "" {
+			cmd.Acknowledge = projections.UncertainDeliveryAcknowledgment
+		}
+		return nil
+	})
+}
+
+// OpenReleaseRequests returns the release requests that requester opened and has
+// not used yet, by the resource they name.
+func (o *Orchestrator) OpenReleaseRequests(ctx context.Context, tenantID, requester string) (map[string]store.OperationApprovalRequest, error) {
+	open, err := o.store.ListOpenOperationApprovalsRequestedBy(ctx, tenantID, requester, 500)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]store.OperationApprovalRequest{}
+	for _, request := range open {
+		if request.ResourceKind == projections.UncertainDeliveryApprovalKind {
+			out[request.ResourceID+"\x00"+request.FromState] = request
+		}
+	}
+	return out, nil
+}
+
+// OpenReleaseRequestKey is where OpenReleaseRequests files the request over
+// exactly what this row holds now.
+func OpenReleaseRequestKey(tenantID string, row store.UncertainDelivery) string {
+	ref := tenantview.MaskID(tenantID, tenantview.OutboxID, row.RowID)
+	return projections.UncertainDeliveryResourceID(ref) + "\x00" + projections.UncertainDeliverySetState(row.SetDigest(tenantID))
 }
 
 func (o *Orchestrator) executeUncertainRelease(ctx context.Context, tenantID string, cmd UncertainReleaseCommand) (UncertainReleaseOutcome, error) {

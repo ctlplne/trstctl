@@ -144,8 +144,13 @@ func addUncertainDeliveryPrivacyPolicies(policies map[privacyEventPolicyKey]even
 		privacyRule("/approval/reason", clear), privacyRule("/approval/evidence_refs", opaque),
 		privacyRule("/approval/issuance", opaque),
 	)
+	policies[privacyEventPolicyKey{EventOutboxUncertainDeliverySettled, 1}] = privacyRules(
+		privacyRule("/outbox_ref", opaque), privacyRule("/destination", opaque),
+		privacyRule("/markers/*", opaque), privacyRule("/because", opaque),
+	)
 }
 
 func addUncertainDeliveryPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventOutboxUncertainDeliveryReleased, 1}] = privacyPayloadShape[OutboxUncertainDeliveryReleased]()
+	shapes[privacyEventPolicyKey{EventOutboxUncertainDeliverySettled, 1}] = privacyPayloadShape[OutboxUncertainDeliverySettled]()
 }
