@@ -55,7 +55,7 @@ func TestServedMCPAgentPresence(t *testing.T) {
 				page.Sufficient == nil || page.Findings == nil || page.Tool != tool {
 				t.Fatal("agent response is missing or invalid")
 			}
-			for _, private := range []string{h.agent, "private-build", "tenant_id", "claim_quota", "live_claims", "offboard_reason", "reported_capabilities"} {
+			for _, private := range []string{"private-build", "tenant_id", "claim_quota", "live_claims", "offboard_reason", "reported_capabilities"} {
 				if bytes.Contains(body, []byte(private)) {
 					t.Fatal("private agent metadata reached the result")
 				}
@@ -77,7 +77,7 @@ func TestServedMCPAgentPresence(t *testing.T) {
 	}
 	f := found.Findings[0]
 	if f.Kind != "agent_presence" || f.Attributes["agent_id"] != id || f.Attributes["state"] != "online" ||
-		f.Attributes["online"] != "true" || f.ObservedAt == nil || len(f.Attributes) != 3 {
+		f.Attributes["online"] != "true" || f.ObservedAt == nil || len(f.Attributes) != 5 || f.Attributes["name"] != h.agent {
 		t.Fatal("heartbeat assessment did not survive projection")
 	}
 	first := call(reader, map[string]string{"limit": "1"}, 200)

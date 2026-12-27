@@ -3689,6 +3689,10 @@
       },
       "APIToken": {
         "properties": {
+          "assistant": {
+            "description": "A key for an AI assistant: the assistant interface accepts it and nothing else does.",
+            "type": "boolean"
+          },
           "authority_id": {
             "description": "The one certificate authority that the token may issue from. Empty for a token without a limit.",
             "type": "string"
@@ -3735,6 +3739,11 @@
             ],
             "type": "string"
           },
+          "owner_id": {
+            "description": "The owner record of the team or person that answers for an assistant key. Empty when the key names none; minted_by is who made it.",
+            "format": "uuid",
+            "type": "string"
+          },
           "profile_name": {
             "description": "The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit.",
             "type": "string"
@@ -3776,12 +3785,21 @@
       },
       "APITokenCreateRequest": {
         "properties": {
+          "assistant": {
+            "description": "Make a key for an AI assistant. Only the assistant interface accepts it: it reads no secret, key or token, decides no approval and changes nothing by itself. subject names the assistant and is recorded as assistant:\u003csubject\u003e. Without expires_at it lasts 90 days.",
+            "type": "boolean"
+          },
           "authority_id": {
             "description": "Limit the token to this certificate authority. Needs profile_name, and the scopes must be exactly certs:issue.",
             "type": "string"
           },
           "expires_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "owner_id": {
+            "description": "With assistant: the owner record of the team or person that answers for the key.",
+            "format": "uuid",
             "type": "string"
           },
           "profile_name": {
@@ -3806,6 +3824,9 @@
       },
       "APITokenCreateResponse": {
         "properties": {
+          "assistant": {
+            "type": "boolean"
+          },
           "authority_id": {
             "type": "string"
           },
@@ -3839,6 +3860,10 @@
               "api",
               "host_cli"
             ],
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
             "type": "string"
           },
           "profile_name": {

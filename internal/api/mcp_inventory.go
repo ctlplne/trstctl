@@ -55,14 +55,18 @@ func certificateSerialObserved(c store.Certificate) bool {
 // Restore only a serial that trstctl read itself for this record. Leave the
 // general redactor unchanged for all other fields and for metadata-only imports.
 func (m *mcpReview) applyPublicSerials(findings []mcpserver.Finding) {
+	restore := func(attrs map[string]string, key mcpPublicLeaf, name string) {
+		if serial, ok := m.publicSerials[key]; ok && attrs[name] == aimodel.DefaultRedactor(serial) {
+			attrs[name] = serial
+		}
+	}
 	for _, f := range findings {
-		if f.Kind != "certificate" {
+		if f.Kind == "certificate" {
+			restore(f.Attributes, mcpPublicLeaf{f.FindingID, f.Attributes["fingerprint"]}, "serial")
 			continue
 		}
-		key := mcpPublicLeaf{f.FindingID, f.Attributes["fingerprint"]}
-		if serial, ok := m.publicSerials[key]; ok && f.Attributes["serial"] == aimodel.DefaultRedactor(serial) {
-			f.Attributes["serial"] = serial
-		}
+		// A certificate inside another answer, such as deployment evidence.
+		restore(f.Attributes, mcpPublicLeaf{"certificate:" + f.Attributes["certificate.id"], f.Attributes["certificate.fingerprint"]}, "certificate.serial")
 	}
 }
 
@@ -346,7 +350,7 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 	},
 	"rest_list_unowned_identities": {
 		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20",
-		usage:   "Show each affected identity and the reason to review its owner. Page with query.limit and query.cursor.",
+		usage:   "What has no owner: every certificate in use without one, and the identities with an ownership gap. Page identities with query.limit and query.cursor.",
 		project: mcpOwnershipGap,
 	},
 	"rest_list_ownership_conflicts": {
@@ -383,7 +387,7 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 	},
 	"rest_list_certificates": {
 		page: true, keys: []string{"q", "filter", "limit", "cursor", "order", "expiring_before", "expiring_from"},
-		usage:   "Search with query.q, query.limit and query.cursor. Returns certificate metadata.",
+		usage:   "What expires next: query.order=expires_asc. Who answers: owner_name and owner_contact. Where installed: narrow to a few with query.q. Search with query.q, page with query.cursor.",
 		project: mcpCertificateFinding,
 	},
 	"rest_search_audit": {
@@ -391,7 +395,7 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		keys:              []string{"tool", "type", "feature_id", "action", "since", "until", "as_of", "q", "limit", "window"},
 		validateSelectors: mcpAuditSelectors,
 		scoped:            mcpAuditWindow,
-		usage:             "Use query.tool, type, feature_id, action, since, until, as_of, q, limit (1–100, default 50) and window (earliest or latest). Returns tenant sequence, recorded time and cataloged event type only. Verify the signed export separately.",
+		usage:             "Use query.tool, type, feature_id, action, since, until, as_of, q, limit (1–100, default 50) and window (earliest or latest). Who changed what, and who read a secret (type secret.read_recorded): each record has time, type, actor and object. Give since and until with your time zone offset. Verify the signed export separately.",
 	},
 	"rest_ai_query": {
 		validateBody: mcpAIBody, scoped: mcpAIAnswer,
@@ -403,7 +407,7 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 	},
 	"rest_get_certificate_health": {
 		project: mcpCertificateHealth,
-		usage:   "Read tenant-wide lifecycle, expiry and unknown-date totals. Expiry windows are cumulative. Expected short lifetimes are separate.",
+		usage:   "What to do first today, and is the installation healthy: what Home shows, waiting approvals, agents away and core services. Also expiry totals, cumulative.",
 	},
 	"rest_list_crl_distributions": {
 		detail: mcpCRLDistributions,
@@ -428,6 +432,10 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		page: true, keys: []string{"q", "filter", "kind", "limit", "cursor"},
 		usage:   "Filter by query.q or query.kind. Continue with query.cursor.",
 		project: mcpIdentityFinding,
+	},
+	"rest_list_access_roles": {
+		page: true, project: mcpRoleFinding,
+		usage: "No arguments. What each role may do: every permission of every built-in and custom role.",
 	},
 	"rest_list_identities": {
 		page: true, keys: []string{"q", "filter", "kind", "limit", "cursor", "include_summary"},
@@ -772,4 +780,24 @@ func mcpIssuanceFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 		f.EvidenceIDs = append(f.EvidenceIDs, "certificate:"+r.Certificate.ID)
 	}
 	return f, nil
+}
+
+// mcpRoleFinding lists a role with all of its permissions: a part of them answers
+// "what may this role do" wrongly.
+func mcpRoleFinding(raw json.RawMessage) (mcpserver.Finding, error) {
+	var role roleResponse
+	if err := json.Unmarshal(raw, &role); err != nil || role.Name == "" {
+		return mcpserver.Finding{}, fmt.Errorf("invalid role row")
+	}
+	permissions, err := json.Marshal(role.Permissions)
+	if err != nil {
+		return mcpserver.Finding{}, err
+	}
+	name := mcpQuoted(role.Name)
+	attrs := map[string]string{"name": name, "custom": strconv.FormatBool(role.Custom),
+		"permissions": string(permissions), "permission_count": strconv.Itoa(len(role.Permissions))}
+	listQuoted(attrs, []string{"name", "permissions"})
+	finding := mcpInventoryRecord("role", crypto.SHA256Hex([]byte(role.Name))[:16], "access_roles", "One role and what it may do", time.Time{}, attrs)
+	finding.Attributes["permissions"] = string(permissions)
+	return finding, nil
 }

@@ -12619,6 +12619,25 @@ export const messages = {
       "This key is for you. A key for another person is made by that person when they sign in. A machine gets its own access through a machine login (Secrets, Access), or an administrator of the host runs trstctl token create --subject for it.",
     description: "Where a key for a machine or another person comes from.",
   },
+  "admin.access.keyForAssistant": {
+    defaultMessage: "This key is for an AI assistant",
+    description: "Checkbox that makes an access key usable only by an assistant.",
+  },
+  "admin.access.assistantName": { defaultMessage: "Assistant name", description: "Label of the name field of a key for an AI assistant." },
+  "admin.access.assistantKeyLimits": {
+    defaultMessage:
+      "Only the assistant interface accepts this key. It reads no secret value, decides no approval and changes nothing by itself. It ends after 90 days.",
+    description: "What a key for an AI assistant can and cannot do.",
+  },
+  "admin.access.assistantOwner": { defaultMessage: "Who answers for it", description: "Selector of the team or person responsible for an assistant key." },
+  "admin.access.assistantOwnerSelf": { defaultMessage: "Me", description: "Option that the person making the key answers for it." },
+  "admin.access.assistantKey": { defaultMessage: "AI assistant key", description: "Label under the subject of an access key made for an assistant." },
+  "notFound.title": { defaultMessage: "There is no page here", description: "Title of the page for an address the console does not know." },
+  "notFound.body": {
+    defaultMessage: "The console has no page at this address. Check the address, or go to Home and use the menu.",
+    description: "What to do on an unknown address.",
+  },
+  "notFound.home": { defaultMessage: "Go to Home", description: "Link from the unknown-address page." },
   "admin.access.createKeyDescription": {
     defaultMessage:
       "Create a scoped key for your signed-in subject. The value appears once; only its ID, subject, minter, scopes, and status remain afterward.",

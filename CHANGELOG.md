@@ -320,6 +320,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   change does.
 - **A signing request that ended answers with a code of its own** (`approval_withdrawn`,
   `approval_expired`, `approval_ended`), and an unknown `key_id` is refused at once.
+- **Give an assistant a key of its own.** A key for an AI assistant (`trsta_…`) is made in the
+  console, with `trstctl-cli access tokens create` or with `trstctl token create --assistant`.
+  Only the assistant interface accepts it. It reads no secret, decides no approval and changes
+  nothing that a person has not approved. Replace every ordinary access key that stands in an
+  assistant's settings: such a key does whatever its scopes allow.
 
 ### Certificates and renewals
 
@@ -2022,6 +2027,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   and the tools that need two decisions say so. A tool that makes a signed intermediate, a
   certificate request of a code-signing key or a CA returns the public result. A migration run
   that waits for approval starts under the same key.
+- **An assistant answers fifteen everyday questions**, such as what expires next, who answers for
+  it, why a renewal failed, what waits for approval and what to do today, most of them with one
+  call. `trstctl-cli ai questions` lists them with the tools and the scopes that each needs.
+- Every answer is whole or says what it leaves out and which right would show it.
+- A new proposal no longer ends a request that a person has approved. Each exact call is a request
+  of its own.
+- The audit log names who did what in searches of an assistant, and records refused calls.
 
 ### Console
 
@@ -2138,6 +2150,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   and links in the change history lead only to pages that can open them.
 - "Make the rule and go on" on the page for a first certificate does what it says. It stood as a
   form within the form of the request, and browsers reloaded the page instead.
+- An address that no page has shows a page that says so.
+- Text from outside marks characters that cannot be seen, such as those that turn the direction of
+  a name around.
 
 ### Command line
 

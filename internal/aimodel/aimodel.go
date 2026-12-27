@@ -156,7 +156,7 @@ var (
 
 	// trstctl API tokens (trst_ prefix, base64url body) — the product's own token
 	// shape, which must never reach a model.
-	trstToken = regexp.MustCompile(`\btrst_[A-Za-z0-9_-]{16,}={0,2}`)
+	trstToken = regexp.MustCompile(`\btrsta?_[A-Za-z0-9_-]{16,}={0,2}`)
 
 	// Common vendor opaque tokens that are often pasted bare in incident prompts,
 	// not as key=value assignments: GitHub PATs, OpenAI-style sk keys, and Slack

@@ -55,8 +55,8 @@ func TestServedMCPOwnershipQueues(t *testing.T) {
 	}
 	const other = "22222222-2222-4222-8222-222222222225"
 	registerServedTenantID(t, h, other, "neighbor")
-	reader := seedScopedToken(t, h.store, h.tenant, "owners:read")
-	neighbor := seedScopedToken(t, h.store, other, "owners:read")
+	reader := seedScopedToken(t, h.store, h.tenant, "owners:read", "certs:read")
+	neighbor := seedScopedToken(t, h.store, other, "owners:read", "certs:read")
 	wrong := seedScopedToken(t, h.store, h.tenant, "identities:read")
 	const tools = "/api/v1/mcp/tools/"
 	const owners = "/api/v1/owners/"

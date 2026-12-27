@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"trstctl.com/trstctl/internal/eventstest"
 
@@ -193,6 +194,34 @@ func TestBootstrapTokenAuthenticatesServedRequest(t *testing.T) {
 	}
 
 	assertBootstrapTokensRecorded(t, ctx, st, bootCfg, tenantA, []string{bearer, recoveredBearer})
+
+	// The same command makes a key for an assistant: a name of its own, an end, read
+	// scopes, and a form that no lookup of an access key finds.
+	assistantRaw, err := RunTokenCreate(ctx, bootCfg, TokenCreateOptions{TenantID: tenantA, Subject: "chat", Assistant: true})
+	if err != nil {
+		t.Fatalf("RunTokenCreate for an assistant: %v", err)
+	}
+	defer secret.Wipe(assistantRaw)
+	accessHash, err := auth.HashAPIToken(assistantRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistantHash, err := auth.HashAssistantKey(assistantRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.LookupAPITokenByHash(ctx, accessHash); !store.IsNotFound(err) {
+		t.Fatalf("an assistant key answers the lookup of an access key: %v", err)
+	}
+	key, err := st.LookupAPITokenByHash(ctx, assistantHash)
+	if err != nil || !bytes.HasPrefix(assistantRaw, []byte("trsta_")) || key.Subject != "assistant:chat" || key.ExpiresAt == nil || !key.Assistant() {
+		t.Fatalf("assistant key = %+v (%v)", key, err)
+	}
+	for _, scope := range key.Scopes {
+		if !strings.HasSuffix(scope, ":read") {
+			t.Errorf("a key for an assistant has the scope %q by default", scope)
+		}
+	}
 
 	// A SQL-only tenant row is not recovery authority. The command must refuse it
 	// because no exact retained registration event backs the read model.

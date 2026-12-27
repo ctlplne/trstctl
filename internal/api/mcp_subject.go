@@ -71,11 +71,30 @@ func (a *API) mcpSubjectResolver(r *http.Request, principal authz.Principal) mcp
 		}
 		if tool == "explain_incident" {
 			res.Evidence, res.Note = a.mcpIncidentEvidence(r, nodes[0])
+			res.Evidence = append(a.mcpRenewalFailureEvidence(r, principal, nodes[0]), res.Evidence...)
 			return res, nil
 		}
 		res.Evidence = mcpBlastRadiusEvidence(g, nodes[0])
 		return res, nil
 	}
+}
+
+// mcpRenewalFailureEvidence puts the reason of a failed renewal first, when the subject
+// is an identity that has one: "failed" alone does not explain an incident.
+func (a *API) mcpRenewalFailureEvidence(r *http.Request, principal authz.Principal, node graph.Node) []rca.EvidenceItem {
+	id, isIdentity := strings.CutPrefix(node.ID, "id:")
+	if !isIdentity {
+		return nil
+	}
+	m := &mcpAnswer{a: a, r: r, principal: principal}
+	reason := m.renewalFailure(id)
+	if reason == "" {
+		return nil
+	}
+	return []rca.EvidenceItem{{
+		Citation: "identity#" + id, Source: "identity", ID: id, Summary: "why the last renewal of this identity failed",
+		Attributes: map[string]string{"renewal_failure": reason, mcpQuotedFieldsAttribute: "renewal_failure"},
+	}}
 }
 
 // mcpSubjectSurfaces are the data surfaces a subject tool needs.

@@ -1059,6 +1059,7 @@ running service would not accept: run it the way the service runs.
 ```bash
 trstctl token create --claimed [--subject <name>] [--scopes a,b,c] [--expires-in <duration>]
 trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--allow-unassigned-names]
+trstctl token create --claimed --assistant --subject <name> [--owner <owner id>] [--scopes a,b,c] [--expires-in <duration>]
 ```
 
 `trstctl token create --list-scopes` prints every scope with what it allows. The console and `POST /api/v1/access/api-tokens` accept the same list; a scope can be granted only by someone who holds it.
@@ -2345,6 +2346,12 @@ list|get` show them.
 
 Path parameters are positional; list filters (`--limit`, `--cursor`, `--sort`,
 …) are flags; request bodies come from `-f <file>` or `-f -` (stdin).
+
+## What an assistant can answer (`ai questions`)
+
+`trstctl-cli ai questions` prints the questions an AI assistant can answer, the tool
+for each and the scopes its key needs, without asking a server. See
+[Connect an AI assistant](guides/connect-an-assistant.md).
 
 ## MCP stdio transport (`mcp serve`)
 

@@ -23,7 +23,7 @@ func TestMCPReviewStatusReturnsStateWithoutTheReviewPayload(t *testing.T) {
 		return raw
 	}
 	access := accessChangeRequestResponse{ID: id, Status: "denied", ApprovalCount: 1, RequiredApprovals: 2, RequestedAction: "grant", Risk: hidden, OwnerRef: hidden, Resource: hidden, Entitlement: hidden, Reason: hidden, RequesterSubject: hidden, UpdatedAt: at}
-	approval := ApprovalRequestRecord{ID: id, ResourceKind: "secret", Action: "rotate", Status: "pending", ResourceID: hidden, IntentDigest: hidden, ResourceName: hidden, Reason: hidden, EvidenceRefs: []string{hidden}, RequiredApprovals: 2, CreatedAt: at.Format(time.RFC3339Nano), ExpiresAt: at.Add(time.Hour).Format(time.RFC3339Nano)}
+	approval := ApprovalRequestRecord{ID: id, ResourceKind: "secret", Action: "rotate", Status: "pending", ResourceID: hidden, IntentDigest: hidden, ResourceName: "payments-db", Reason: hidden, EvidenceRefs: []string{hidden}, RequiredApprovals: 2, CreatedAt: at.Format(time.RFC3339Nano), ExpiresAt: at.Add(time.Hour).Format(time.RFC3339Nano)}
 	scenario := rehearsalScenarioResponse{ID: id, Revision: 2, Kind: "target_outage", Name: hidden, UpdatedAt: at, CreatedBy: hidden}
 	run := rehearsalRunResponse{ID: id, ScenarioID: id, ScenarioRevision: 1, Mode: "mocked_rehearsal", Status: "completed", Verdict: "matched", StartedBy: hidden, Detail: hidden, Label: hidden, StartedAt: at}
 	for _, tc := range []struct {
@@ -35,6 +35,8 @@ func TestMCPReviewStatusReturnsStateWithoutTheReviewPayload(t *testing.T) {
 		{"rest_get_access_change_request", access, "status", "denied", false},
 		{"rest_list_access_change_requests", map[string]any{"items": []any{access}, "next_cursor": "next"}, "requested_action", "grant", true},
 		{"rest_list_approval_requests", approvalRequestList{Items: []ApprovalRequestRecord{approval}, NextCursor: "next"}, "action", "rotate", true},
+		// What waits is named, as a quoted value.
+		{"rest_list_approval_requests", approvalRequestList{Items: []ApprovalRequestRecord{approval}, NextCursor: "next"}, "about", "payments-db", true},
 		{"rest_get_rehearsal_scenario", scenario, "revision", "2", false},
 		{"rest_list_rehearsal_scenarios", map[string]any{"scenarios": []any{scenario}}, "kind", "target_outage", false},
 		{"rest_list_rehearsal_runs", map[string]any{"runs": []any{run}}, "scenario_revision", "1", false},

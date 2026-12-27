@@ -5389,6 +5389,10 @@ type APITokenCreated struct {
 	// certificate rule. Both are empty for a token without a limit.
 	AuthorityID string `json:"authority_id,omitempty"`
 	ProfileName string `json:"profile_name,omitempty"`
+	// OwnerID names the owner record that answers for an assistant key. A release without
+	// assistant keys ignores it, and cannot use the key either: it looks a key up by a
+	// hash that an assistant key does not have.
+	OwnerID string `json:"owner_id,omitempty"`
 }
 
 // apiTokenOrigin resolves a token's origin from its event: the fixed host
@@ -10812,7 +10816,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Scopes: pl.Scopes, ExpiresAt: pl.ExpiresAt, CreatedAt: e.Time,
 			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), MintedVia: pl.MintedVia, Origin: apiTokenOrigin(e.Actor, pl.Origin), EventSequence: e.Sequence,
 			MadeOnHostBy: pl.MadeOnHostBy, MadeOnHost: pl.MadeOnHost,
-			LimitAuthorityID: pl.AuthorityID, LimitProfileName: pl.ProfileName,
+			LimitAuthorityID: pl.AuthorityID, LimitProfileName: pl.ProfileName, OwnerID: pl.OwnerID,
 		})
 	case EventAPITokenRevoked:
 		var pl APITokenRevoked

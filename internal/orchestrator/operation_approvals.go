@@ -50,8 +50,7 @@ func (e *ApprovalAlreadyGrantedError) Error() string {
 func grantedApprovalBlocksReplacement(active []store.OperationApprovalRequest, requestID string, intent OperationApprovalIntent, now time.Time) (string, bool) {
 	wanted := evidenceWithoutKey(intent.EvidenceRefs)
 	for _, current := range active {
-		if current.ID != requestID && current.Status == store.ApprovalStatusApproved &&
-			current.ApprovalCount >= current.RequiredApprovals && now.Before(current.ExpiresAt) &&
+		if current.ID != requestID && approvalGranted(current, now) &&
 			current.TargetVersion == intent.TargetVersion && current.FromState == intent.FromState &&
 			current.ToState == intent.ToState && current.ResourceName == intent.ResourceName && current.Reason == intent.Reason &&
 			slices.Equal(evidenceWithoutKey(current.EvidenceRefs), wanted) {
@@ -59,6 +58,14 @@ func grantedApprovalBlocksReplacement(active []store.OperationApprovalRequest, r
 		}
 	}
 	return "", false
+}
+
+// approvalGranted reports that reviewers have given an approval which is not used and not
+// over. Such a request ends when it is used, withdrawn, refused or over its time: another
+// proposal stands beside it and never takes it away from the people who decided it.
+func approvalGranted(request store.OperationApprovalRequest, now time.Time) bool {
+	return request.Status == store.ApprovalStatusApproved && request.ApprovalCount >= request.RequiredApprovals &&
+		now.Before(request.ExpiresAt)
 }
 
 // approvalCommandSurface is the surface a command came in on ("native", "vault",
@@ -204,7 +211,7 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 			}
 		}
 		for _, current := range active {
-			if current.ID == requestID || approvalCommandSurface(current.EvidenceRefs) != approvalCommandSurface(intent.EvidenceRefs) {
+			if current.ID == requestID || approvalGranted(current, now) || approvalCommandSurface(current.EvidenceRefs) != approvalCommandSurface(intent.EvidenceRefs) {
 				continue
 			}
 			if err := o.changeOperationApprovalStatusTx(ctx, tx, tenantID, current,

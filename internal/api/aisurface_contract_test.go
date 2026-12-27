@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,10 +49,15 @@ func TestAISurfaceRoutesStayGraphScopedWithGuardedMCPWrites(t *testing.T) {
 			t.Errorf("%s permission = %q, want %q", key, r.perm, wantPermission)
 		}
 	}
-	for _, name := range []string{"get_blast_radius", "explain_incident", "compliance_status"} {
-		perms := mcpNativePermissions(name)
-		if len(perms) != 1 || perms[0] != authz.GraphRead {
-			t.Errorf("%s must require graph:read, got %v", name, perms)
+	// Each tool requires every permission that its answer is read with, so none is listed
+	// and then refuses.
+	for name, want := range map[string][]authz.Permission{
+		"get_blast_radius":  {authz.GraphRead, authz.AccessRead},
+		"explain_incident":  {authz.GraphRead, authz.AccessRead, authz.AuditRead},
+		"compliance_status": {authz.GraphRead},
+	} {
+		if perms := mcpNativePermissions(name); !slices.Equal(perms, want) {
+			t.Errorf("%s must require %v, got %v", name, want, perms)
 		}
 	}
 	if perms := mcpNativePermissions("query_credentials"); len(perms) != 1 || perms[0] != authz.IdentitiesRead {

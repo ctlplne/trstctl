@@ -230,6 +230,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runSwitchingImport(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"ai", "questions"}) {
+		return runAIQuestions(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"mcp", "serve"}) {
 		return runMCPServe(ctx, rest[2:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
 	}

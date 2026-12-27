@@ -300,6 +300,17 @@ func (h *healingHost) pendingSlots() int {
 	return n
 }
 
+// runOfFailedRenewalIsFailed checks that no rotation run of an identity whose renewal
+// failed still reads as running.
+func (h *healingHost) runOfFailedRenewalIsFailed() {
+	h.t.Helper()
+	code, body := secretsReq(h.t, h.servedHarness, http.MethodGet, "/api/v1/lifecycle/rotation-runs?identity_id="+h.identityID,
+		seedScopedToken(h.t, h.store, h.tenant, "lifecycle:read"), nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"status":"failed"`) || strings.Contains(string(body), `"status":"running"`) {
+		h.t.Fatalf("rotation runs of a failed renewal = %d %s, want failed", code, body)
+	}
+}
+
 // causeIs checks the A36 console part: the identity read and the renewal_failed
 // alert say why the job did not complete, in plain words, and name the one retry.
 func (h *healingHost) causeIs(label, want string, alert bool) {
@@ -397,6 +408,7 @@ func TestServedHostRenewalHealsAfterAnOutageA36(t *testing.T) {
 		t.Fatalf("after the outage: identity %s, %d pending keys", got, host.pendingSlots())
 	}
 	host.causeIs("not-submitted outage", store.RenewalCauseCADidNotIssue, true)
+	host.runOfFailedRenewalIsFailed()
 	upstream.down.Store(false)
 	host.dueNow()
 	fingerprint = host.healed("DNS back, same job", fingerprint)

@@ -45,11 +45,12 @@ func TestMCPAgentPresence(t *testing.T) {
 			Presence: agentPresenceResponse{State: state, Online: online, EvaluatedAt: at.Format(time.RFC3339Nano), Detail: "private-detail"}}
 		got, err := project(map[string]string{"name": name, "limit": "1"}, encode(agentListResponse{Agents: []agentResponse{row}}))
 		if err != nil || got.Sufficient == nil || !*got.Sufficient || got.Truncated || got.NextCursor != "" || len(got.Findings) != 1 ||
-			strings.Contains(string(encode(got)), "private-") || strings.Contains(string(encode(got)), "active") {
+			strings.Contains(strings.ReplaceAll(string(encode(got)), name, ""), "private-") || strings.Contains(string(encode(got)), "active") {
 			t.Fatalf("unsafe or incomplete %s page: %v", state, err)
 		}
 		f := got.Findings[0]
-		expected := map[string]string{"agent_id": id, "state": state, "online": strconv.FormatBool(online)}
+		// An agent is asked about by its name, so the name is there, as a quoted value.
+		expected := map[string]string{"agent_id": id, "state": state, "online": strconv.FormatBool(online), "name": name, "quoted_fields": "name"}
 		if f.Kind != "agent_presence" || f.FindingID != "agent_presence:"+id || !reflect.DeepEqual(f.Attributes, expected) ||
 			f.ObservedAt == nil || !f.ObservedAt.Equal(at) || !reflect.DeepEqual(f.EvidenceIDs, []string{f.FindingID}) ||
 			!reflect.DeepEqual(got.Citations, f.EvidenceIDs) {

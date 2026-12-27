@@ -75,5 +75,5 @@ func (o *Orchestrator) CreateLimitedAPIToken(ctx context.Context, tenantID, subj
 	if err := o.ValidateAPITokenLimit(ctx, tenantID, scopes, limit); err != nil {
 		return store.APITokenRecord{}, nil, err
 	}
-	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, limit)
+	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, apiTokenShape{limit: limit})
 }

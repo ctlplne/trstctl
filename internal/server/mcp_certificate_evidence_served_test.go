@@ -68,7 +68,8 @@ func TestServedMCPCertificateHealthAndRevocation(t *testing.T) {
 	require := func(token string, total, active, expired, revoked string) {
 		t.Helper()
 		res := call(health, token, 200)
-		if len(res.Findings) != 1 || !*res.Sufficient {
+		// The counts come first; what Home and the system page show may follow them.
+		if len(res.Findings) == 0 || !*res.Sufficient {
 			t.Fatal("missing health counts")
 		}
 		a := res.Findings[0].Attributes

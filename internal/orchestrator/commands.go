@@ -3045,15 +3045,37 @@ func WithHostMinter(ctx context.Context, user, host string) context.Context {
 // hash; raw is returned exactly once to the caller and is never persisted in the
 // token table or event log.
 func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time) (store.APITokenRecord, []byte, error) {
-	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, APITokenLimit{})
+	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, apiTokenShape{})
 }
 
-func (o *Orchestrator) createAPIToken(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time, limit APITokenLimit) (store.APITokenRecord, []byte, error) {
+// CreateAssistantKey records a key for an assistant. The subject starts with
+// auth.AssistantSubjectPrefix, the key has an end, and ownerID may name the owner record
+// of the team or person that answers for it.
+func (o *Orchestrator) CreateAssistantKey(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time, ownerID string) (store.APITokenRecord, []byte, error) {
+	if subject != auth.AssistantSubject(subject) || subject == "" || expiresAt == nil {
+		return store.APITokenRecord{}, nil, errors.New("orchestrator: an assistant key needs a name and an end")
+	}
+	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, apiTokenShape{assistant: true, ownerID: ownerID})
+}
+
+// apiTokenShape is what tells one new token from an ordinary access key.
+type apiTokenShape struct {
+	limit     APITokenLimit
+	assistant bool
+	ownerID   string
+}
+
+func (o *Orchestrator) createAPIToken(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time, shape apiTokenShape) (store.APITokenRecord, []byte, error) {
+	limit := shape.limit
 	minter := ""
 	if actor, ok := events.ActorFromContext(ctx); ok {
 		minter = strings.TrimSpace(actor.Subject)
 	}
-	raw, hash, err := auth.GenerateAPIToken()
+	generate := auth.GenerateAPIToken
+	if shape.assistant {
+		generate = auth.GenerateAssistantKey
+	}
+	raw, hash, err := generate()
 	if err != nil {
 		return store.APITokenRecord{}, nil, err
 	}
@@ -3068,7 +3090,7 @@ func (o *Orchestrator) createAPIToken(ctx context.Context, tenantID, subject str
 	payload, err := json.Marshal(projections.APITokenCreated{
 		ID: id, TokenHash: hash, Subject: subject, Scopes: scopes, ExpiresAt: expiresAt, MintedVia: via,
 		Origin: origin, TenantClaimed: claimed, MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
-		AuthorityID: limit.AuthorityID, ProfileName: limit.ProfileName,
+		AuthorityID: limit.AuthorityID, ProfileName: limit.ProfileName, OwnerID: shape.ownerID,
 	})
 	if err != nil {
 		secret.Wipe(raw)
@@ -3083,7 +3105,7 @@ func (o *Orchestrator) createAPIToken(ctx context.Context, tenantID, subject str
 		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter, MintedVia: via, Origin: origin,
 		MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
 		LimitAuthorityID: limit.AuthorityID, LimitProfileName: limit.ProfileName,
-		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time,
+		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time, OwnerID: shape.ownerID,
 	}, raw, nil
 }
 

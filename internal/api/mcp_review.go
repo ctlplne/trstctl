@@ -46,16 +46,20 @@ func (a *API) guardMCPReview(rt route, next http.HandlerFunc) http.HandlerFunc {
 	operation := rt.opID
 	return func(w http.ResponseWriter, r *http.Request) {
 		m, _ := r.Context().Value(mcpReviewKey{}).(*mcpReview)
+		principal, ok := r.Context().Value(principalCtxKey).(authz.Principal)
 		if m == nil {
+			if ok && principal.Assistant {
+				a.writeError(w, errStatus(http.StatusForbidden, assistantChangesNothing))
+				return
+			}
 			next(w, r)
 			return
 		}
-		principal, ok := r.Context().Value(principalCtxKey).(authz.Principal)
 		if !ok || m.tenant != principal.TenantID || m.subject != principal.Subject || m.route.OperationID != operation || m.route.Method != r.Method || !m.route.Mutation {
 			a.writeError(w, errStatus(http.StatusForbidden, "tool and authorized route do not match"))
 			return
 		}
-		if m.route.Impact() == mcpserver.Change {
+		if m.route.Impact() == mcpserver.Change && !principal.Assistant {
 			next(w, r)
 			return
 		}
@@ -68,13 +72,7 @@ func (a *API) guardMCPReview(rt route, next http.HandlerFunc) http.HandlerFunc {
 // digest reaches the queue, together with a readable operation and any
 // canonical public record ID. Do not copy free-form paths or credentials.
 func (m *mcpReview) intent(r *http.Request, binding string) orchestrator.OperationApprovalIntent {
-	scope := m.tenant + "\x00" + m.route.OperationID + "\x00" + r.URL.EscapedPath()
-	if len(mcpPathParamNames(m.route.Path)) == 0 {
-		// A later request about the same object replaces the earlier one. This one names no
-		// object: to create a second owner is not to withdraw the request for the first.
-		scope += "\x00" + binding
-	}
-	target := crypto.SHA256Hex([]byte(scope))
+	target := crypto.SHA256Hex([]byte(m.tenant + "\x00" + m.route.OperationID + "\x00" + r.URL.EscapedPath()))
 	label := m.route.Summary
 	if label == "" {
 		label = m.route.OperationID
@@ -86,7 +84,9 @@ func (m *mcpReview) intent(r *http.Request, binding string) orchestrator.Operati
 		}
 	}
 	return orchestrator.OperationApprovalIntent{
-		ResourceKind: store.MCPApprovalKind, ResourceID: "mcp:" + target, ResourceName: label,
+		// Each exact call is a request of its own: a changed call never takes the place of
+		// one that waits or is approved.
+		ResourceKind: store.MCPApprovalKind, ResourceID: "mcp:" + crypto.SHA256Hex([]byte(target+"\x00"+binding)), ResourceName: label,
 		Action: store.MCPApprovalAction, Requester: m.subject, RequiredApprovals: 1,
 		FromState: "target:" + target, ToState: "request:" + binding,
 		Reason:       "An assistant asked for this through MCP. Nothing runs before an administrator approves it.",
@@ -168,9 +168,15 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 				return nil, err
 			}
 			ctx = bound
-			// A changed call under the same key is its own request. It must not
-			// replace the approval that somebody gave to the exact first call.
-			intent.ResourceID = "mcp:" + crypto.SHA256Hex([]byte(intent.ResourceID+"\x00"+binding))
+		}
+		key := "idempotency-key-sha256:" + keyDigest
+		intent.EvidenceRefs = append(intent.EvidenceRefs, key)
+		reused, err := a.store.ApprovalKeyNamesAnotherCall(ctx, m.tenant, intent.Requester, key, "request:"+binding)
+		if err != nil {
+			return nil, err
+		}
+		if reused {
+			return nil, errStatus(http.StatusConflict, "this key belongs to another call: repeat that call exactly, or propose this one with a new Idempotency-Key")
 		}
 		row, err := a.orch.EnsureOperationApprovalRequest(ctx, m.tenant, intent)
 		if err != nil {
@@ -200,7 +206,8 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		}
 		target := newMCPRESTRecorder()
 		defer func() { secret.Wipe(target.body.Bytes()) }()
-		next(target, r.WithContext(context.WithValue(ctx, mcpReviewKey{}, (*mcpReview)(nil))))
+		approved := context.WithValue(ctx, assistantApprovedKey{}, true)
+		next(target, r.WithContext(context.WithValue(approved, mcpReviewKey{}, (*mcpReview)(nil))))
 		if _, waits := mcpApprovalProposal(target.status(), target.body.Bytes()); waits || target.status() < 200 || target.status() >= 300 {
 			refused = newMCPRESTRecorder()
 			refused.header = target.header.Clone()

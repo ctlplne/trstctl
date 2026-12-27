@@ -1269,6 +1269,20 @@ func (s *Store) ActiveOperationApprovalsForScopeTx(ctx context.Context, tx pgx.T
 	return out, rows.Err()
 }
 
+// ApprovalKeyNamesAnotherCall reports whether requester already asked for approval of
+// another call under the idempotency key that keyRef names. callRef is the evidence that
+// identifies the exact call. Only the requests to run a call count: the operation's own
+// approval of the same call records the same key.
+func (s *Store) ApprovalKeyNamesAnotherCall(ctx context.Context, tenantID, requester, keyRef, callRef string) (bool, error) {
+	var found bool
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (
+		SELECT 1 FROM operation_approval_requests
+		 WHERE tenant_id = $1 AND requester = $2 AND resource_kind = $5
+		   AND evidence_refs ? $3::text AND NOT evidence_refs ? $4::text)`,
+		[]any{tenantID, requester, keyRef, callRef, MCPApprovalKind}, func(row pgx.Row) error { return row.Scan(&found) })
+	return found, err
+}
+
 // IdentityApprovalTargetRead is the question that IdentityApprovalTarget asks (WithUpcomingReads).
 func IdentityApprovalTargetRead(tenantID, identityID string) TenantRead {
 	return TenantRead{sql: identityApprovalTargetSQL, args: []any{tenantID, identityID}}

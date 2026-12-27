@@ -444,19 +444,34 @@ type approvalDomainVisibility store.OperationApprovalDomainVisibility
 
 func (a *API) approvalListVisibility(r *http.Request, principal authz.Principal, tenantID string) approvalDomainVisibility {
 	return approvalDomainVisibility(store.OperationApprovalVisibilityFor(func(right authz.Permission) bool {
-		return a.approvalPermissionAuthorized(r, principal, tenantID, right)
+		return a.approvalReadable(r, principal, tenantID, right)
 	}))
 }
 
 func (a *API) approvalRecordAuthorized(r *http.Request, principal authz.Principal, tenantID string, record ApprovalRequestRecord) bool {
 	permission, ok := approvalRecordPermission(record.ResourceKind, record.Action)
-	if !ok || !a.approvalPermissionAuthorized(r, principal, tenantID, permission) {
+	if !ok || !a.approvalReadable(r, principal, tenantID, permission) {
 		return false
 	}
 	// A236-L1: a request about a restricted environment's secret, or a
 	// promotion into one, is listed only to the members granted it.
 	allowed, err := a.approvalRecordSecretScopeAllows(r.Context(), tenantID, record, false)
 	return err == nil && allowed
+}
+
+// approvalReadable says whether the caller may see requests of one review domain, which
+// is more than who may decide them. What an assistant proposes and what only an
+// administrator decides is listed to whoever administers access, also with an access key,
+// so the command line shows what the console shows. A key for an assistant that reads who
+// may do what reads the queue too; it can never decide.
+func (a *API) approvalReadable(r *http.Request, principal authz.Principal, tenantID string, right authz.Permission) bool {
+	switch {
+	case principal.Assistant && a.approvalPermissionAuthorized(r, principal, tenantID, authz.AccessRead):
+		return true
+	case right == authz.Wildcard && a.approvalPermissionAuthorized(r, principal, tenantID, authz.AccessWrite):
+		return true
+	}
+	return a.approvalPermissionAuthorized(r, principal, tenantID, right)
 }
 
 // approvalRecordSecretScopeAllows says whether the caller may see (write

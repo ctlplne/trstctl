@@ -91,6 +91,11 @@
   "schema": "APITokenCreateRequest",
   "fields": [
    {
+    "name": "assistant",
+    "type": "boolean",
+    "description": "Make a key for an AI assistant"
+   },
+   {
     "name": "authority_id",
     "type": "string",
     "description": "Limit the token to this certificate authority"
@@ -98,6 +103,11 @@
    {
     "name": "expires_at",
     "type": "string (date-time)"
+   },
+   {
+    "name": "owner_id",
+    "type": "string (uuid)",
+    "description": "With assistant: the owner record of the team or person that answers for the key"
    },
    {
     "name": "profile_name",

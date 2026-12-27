@@ -100,7 +100,8 @@ func (s *Store) operationLedgerRows(ctx context.Context, tenantID string, after 
 		rows, err := tx.Query(ctx, `
 			WITH page AS (
 			  (SELECT 'certificate_rotation' AS source, r.id::text AS id, coalesce(i.kind, '') AS subject_kind,
-			          r.identity_id::text AS subject_id, coalesce(i.name, '') AS subject_name, r.status,
+			          r.identity_id::text AS subject_id, coalesce(i.name, '') AS subject_name,
+			          CASE WHEN r.status = 'running' AND i.status = 'renewal_failed' THEN 'failed' ELSE r.status END AS status,
 			          coalesce(r.error, '') AS detail, trim(both ': ' from r.trigger || ': ' || r.reason) AS origin, '' AS target,
 			          r.rollback_ref, coalesce(r.successor_fingerprint, '') AS fingerprint,
 			          r.identity_id AS identity_uuid, r.outbox_id, r.created_at, r.updated_at

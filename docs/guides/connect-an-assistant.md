@@ -29,71 +29,112 @@ Check that the interface is on:
 trstctl-cli ai status
 ```
 
-## 2. Create a token of its own for the assistant
+## 2. Create a key for the assistant
 
-Do not give the assistant your own token. A token of its own can be limited,
-audited under its own name and revoked without touching anything else.
+Do not give the assistant your own token or an access key. Make a **key for an
+assistant**. It is a different kind of credential:
 
-A read-only assistant that can use the whole everyday set needs these
-scopes, and nothing more:
+- Only the assistant interface accepts it (`trstctl-cli mcp serve` and
+  `trstctl-cli mcp tools`). The API, the command line, the console, the
+  Vault-compatible paths and SCIM refuse it, so a coding agent that reads it from
+  its own settings and has a shell gets nothing more from it.
+- It reads no secret value, private key or token, whatever its scopes say.
+- It approves and refuses no request, and it makes no key.
+- It changes nothing by itself. A change is a proposal that a person decides.
+- It names the assistant (`assistant:<name>` in the audit log) and who answers for
+  it: the person who made it, and the owner record you name.
+- It ends, after 90 days unless you say otherwise, and you can revoke it. It also
+  ends when the person who made it is offboarded, and holds no more than that
+  person's roles allow.
 
-| Scope | What it allows the assistant to read |
-| --- | --- |
-| `certs:read` | Certificates, CRL distribution points and revocation health |
-| `identities:read` | Identities, their application view, alerts and approvals waiting |
-| `owners:read` | Owners, unowned identities and expiry coverage |
-| `agents:read` | Agents and whether they are online |
-| `issuers:read` | Issuers and certificate authorities |
-| `lifecycle:read` | The renewal plan |
-| `discovery:read` | Discovery findings and the cryptographic inventory |
-| `notifications:read` | Alerts and notification channels |
-| `audit:read` | Audit events |
-| `risk:read` | Risk scores and the cryptographic inventory |
-| `nhi:read` | Posture findings for non-human identities |
-| `graph:read` | Blast radius, incident reconstruction and compliance gaps |
-| `secrets:read` | Secret projects and secret metadata, never secret values |
+A release of trstctl without this kind of key does not accept it. After you go
+back to such a release, the assistant stops working until you upgrade again.
 
-These scopes are not the built-in role `mcp`. That role holds `discovery:write` and
-`certs:request` besides its reads, so an assistant that runs as `mcp` can record
-discovery findings and request certificates. For a read-only assistant, give the token
-the scopes above and no role.
-
-Save the request as `assistant-token.json`:
+In the console, open **Access**, choose **Create access key** and select **This
+key is for an AI assistant**. On the command line, save the request as
+`assistant-key.json`:
 
 ```json
 {
-  "subject": "assistant-readonly",
+  "assistant": true,
+  "subject": "chat",
   "scopes": [
     "certs:read", "identities:read", "owners:read", "agents:read", "issuers:read",
     "lifecycle:read", "discovery:read", "notifications:read", "audit:read",
-    "risk:read", "nhi:read", "graph:read", "secrets:read"
-  ],
-  "expires_at": "2027-06-30T00:00:00Z"
+    "risk:read", "nhi:read", "graph:read", "secrets:read", "access:read",
+    "connectors:read", "keys:read", "profiles:read"
+  ]
 }
 ```
 
-Then create the token:
+Then create the key:
 
 ```
-trstctl-cli access tokens create -f assistant-token.json
+trstctl-cli access tokens create -f assistant-key.json
 ```
 
-The answer contains the token once. Store it in your secret store. You can only
-give a token scopes that you hold yourself. Set a short `expires_at` and renew
-the token on a schedule. Revoke it at any time with
-`trstctl-cli access tokens revoke <id> --force`.
+Add `"expires_at"` to end it sooner, and `"owner_id"` to name the team or person
+that answers for it (list them with `trstctl-cli owners list`). You can only give
+a key scopes that you hold yourself. The answer contains the key once; it starts
+with `trsta_`. Revoke it with `trstctl-cli access tokens revoke <id> --force`.
 
-A broad scope includes the narrower ones split out of it: `access:write` includes
-`access:sessions.open`, `secrets:write` includes `decoys:write`, `secrets:read`
-includes `decoys:read`, `certs:issue` includes `certs:revoke` and `keys:write`
-includes `keys:sign`. A token that holds the broad scope can call the tools of the
-narrow one, so to withhold a narrow scope, leave out the broad one.
+On the server host, without a person's sign-in:
 
-Two tools in the everyday set need more than read scopes, so a read-only token
-does not list them: the approval queue (`rest_list_approval_requests`) and the
-approvals waiting on one identity (`rest_list_identity_application_approvals`).
-They need the right to approve changes. See
-[step 7](#7-let-it-propose-changes) before you grant that.
+```
+trstctl token create --claimed --assistant --subject chat
+```
+
+It holds the read scopes above unless you pass `--scopes`, and takes `--owner`.
+
+| Scope | What the assistant reads with it | What is missing without it |
+| --- | --- | --- |
+| `certs:read` | Certificates, expiry and health, where each is installed, revocation | Everything about certificates |
+| `identities:read` | Identities, why a renewal failed, what Home shows | Renewal failures and today's list |
+| `owners:read` | Owners, their names and contacts, gaps in ownership | Who answers for a certificate |
+| `agents:read` | Agents, their names and whether they report | Offline agents |
+| `issuers:read` | Issuers and certificate authorities | The authority lists |
+| `lifecycle:read` | The renewal plan and rotations | Rotations in the operations list |
+| `discovery:read` | Discovery findings and the cryptographic inventory | What scans found |
+| `notifications:read` | Alerts and notification channels | Alerts |
+| `audit:read` | Audit events: who changed what, who read a secret | All history |
+| `risk:read` | Risk scores and the post-quantum risk report | Post-quantum totals |
+| `nhi:read` | Posture findings for non-human identities | Posture findings |
+| `graph:read` | Blast radius and incidents (with `access:read` and, for incidents, `audit:read`) | Those tools |
+| `secrets:read` | Secret projects and secret names and metadata, never a secret value | Secret metadata |
+| `access:read` | Roles and what each may do, the health of the installation, what waits for approval | Those three answers |
+| `connectors:read` | Deployment destinations and deliveries | Destinations and failed deliveries |
+| `keys:read` | Managed keys | Managed-key operations |
+| `profiles:read` | Certificate rules that end soon | That line of Home |
+
+The key does not take the built-in role `mcp`, which may record discovery findings
+and request certificates.
+
+A broad scope includes the narrower ones split out of it: `secrets:write` includes
+`decoys:write`, `secrets:read` includes `decoys:read`, `certs:issue` includes
+`certs:revoke` and `keys:write` includes `keys:sign`.
+
+### What an assistant can answer
+
+`trstctl-cli ai questions` prints this list from the build you run. An answer that
+lacks a scope says what it did not look at and which scope shows it.
+
+| Question | Tool | Scopes |
+| --- | --- | --- |
+| What expires next? | `rest_list_certificates` | `certs:read` |
+| Who answers for it, and how do I reach them? | `rest_list_certificates` | `certs:read`, `owners:read` |
+| Which certificates and identities have no owner? | `rest_list_unowned_identities` | `certs:read`, `identities:read`, `owners:read` |
+| Which certificate authority issued what? | `rest_list_ca_authorities` | `certs:read`, `issuers:read` |
+| Why did a renewal fail? | `query_credentials` | `identities:read`, `notifications:read` |
+| What changed in a period, and who changed it? | `rest_search_audit` | `audit:read` |
+| Where is a certificate installed? | `rest_list_certificates` | `certs:read`, `discovery:read`, `agents:read` |
+| Which keys are weak? | `weak_key_exposure` | `certs:read` |
+| Which agent is offline? | `rest_list_agents` | `agents:read` |
+| What waits for approval? | `rest_list_approval_requests` | `access:read` |
+| What may a role do? | `rest_list_access_roles` | `access:read` |
+| Is the installation healthy? | `rest_get_certificate_health` | `certs:read`, `access:read` |
+| Who read a secret? | `rest_search_audit` | `audit:read`, `secrets:read` |
+| What is not ready for post-quantum? | `crypto_inventory` | `risk:read`, `discovery:read`, `certs:read` |
+| What should I do first today? | `rest_get_certificate_health` | `certs:read`, `identities:read`, `agents:read`, `access:read`, `owners:read`, `profiles:read` |
 
 ## 3. Configure the client
 
@@ -111,7 +152,7 @@ is often `.mcp.json`:
       "env": {
         "TRSTCTL_SERVER": "https://cp.example.com:8443",
         "TRSTCTL_CA_FILE": "/etc/trstctl/control-plane.crt",
-        "TRSTCTL_TOKEN": "trst_..."
+        "TRSTCTL_TOKEN": "trsta_..."
       }
     }
   }
@@ -130,7 +171,7 @@ VS Code reads `.vscode/mcp.json`, which names the list `servers` and needs a typ
       "env": {
         "TRSTCTL_SERVER": "https://cp.example.com:8443",
         "TRSTCTL_CA_FILE": "/etc/trstctl/control-plane.crt",
-        "TRSTCTL_TOKEN": "trst_..."
+        "TRSTCTL_TOKEN": "trsta_..."
       }
     }
   }
@@ -145,7 +186,7 @@ certificate comes from your own certificate authority. See
 You can try the bridge without a client. It answers one JSON message per line:
 
 ```
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | TRSTCTL_SERVER=https://cp.example.com:8443 TRSTCTL_TOKEN=trst_... trstctl-cli mcp serve
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | TRSTCTL_SERVER=https://cp.example.com:8443 TRSTCTL_TOKEN=trsta_... trstctl-cli mcp serve
 ```
 
 ## 4. Choose the tools
@@ -248,6 +289,8 @@ tools as before.
   findings. Find the name with `rest_list_certificates` or `query_credentials`.
 - Private keys, secret values, tokens and public chains are never returned.
 - Approvals are decided by people. No tool approves or denies a request.
+- Owners' contact addresses are returned beside their names. The reason of a failed
+  renewal is returned quoted, with the words of the host's program in it.
 
 ## 6. Limits
 
@@ -267,25 +310,31 @@ Writes are off until you enable them. Do this only after you have used the
 read-only assistant for a while.
 
 1. Set `TRSTCTL_AI_MCP_WRITE_TOOLS=true` on the control plane and restart it.
-   `issue_certificate` and `rotate_certificate` appear in the everyday set for
-   tokens that hold `certs:issue` and `identities:write`. Other tools that change
-   things become reachable through `search_tools` and `use_tool`, each marked as
-   a change.
-2. Give the assistant a separate token with those scopes. Keep the read-only
-   token for everyday work.
-3. The assistant calls `issue_certificate` with `identity_id` and `csr_pem`, so
-   the private key stays with its owner. The change enters the same lifecycle
-   gate as a change by a person: policy, separation of duties and dual control.
-4. If the gate needs approval, the result says `"outcome": "proposed"` and names
-   an approval request and an `idempotency_key`. Nothing has run.
-5. An administrator reads **What was asked** in **Approvals** and decides. A request
-   made with a token that you created counts as yours: another administrator approves
-   it, or you do as the only operator in
+2. Make a second key for an assistant and add the scopes of the changes it may
+   propose, for example `certs:issue` and `identities:write`. `certs:issue`
+   includes revoking. The key still approves nothing and runs nothing by itself.
+3. The assistant finds a change with `search_tools` and calls it with `use_tool`,
+   or calls `issue_certificate` (with `identity_id` and `csr_pem`) or
+   `rotate_certificate`. To revoke, it calls `rest_transition_identity` with
+   `{"path_params": {"id": "..."}, "body": {"to": "revoked", "reason": "superseded"}}`.
+4. The result says `"outcome": "proposed"` and names an approval request and an
+   `idempotency_key`. Nothing has run. This is so for every change, also one that a
+   person's own key makes at once.
+5. A person reads **What was asked** in **Approvals** (or
+   `trstctl-cli approval-requests list`, with `access:write`) and decides. A request
+   of a key that you made counts as yours, and so does one of a key that names you as
+   its owner: another administrator approves it, or you do as the only operator in
    [single-operator mode](../features/policy-and-governance.md#approving-your-own-request),
    signed in to the console.
 6. After the approval, the assistant calls the same tool again with the same
-   arguments and that `idempotency_key`. The change then runs once. An operation with an
-   approval of its own answers `proposed` once more, with that request's ID.
+   arguments and that `idempotency_key`. The change then runs once. An operation with
+   an approval of its own, such as a revocation, answers `proposed` once more with
+   that request's ID: a second decision, then the same call a third time.
+
+Each exact call is a request of its own. The same call with other arguments under
+the same key is refused; with a new key it stands beside the first. An approved
+request ends when it is used, withdrawn, refused or over its time, never because of a
+later proposal.
 
 A change that is queued is not finished. The result says the call is queued.
 Read the identity afterward to see the certificate.
@@ -320,22 +369,22 @@ call matches the review.
 
 ## 8. See what the assistant did
 
-Every call is an audit event, under the name of the token's subject:
+Every call is an audit event, under the key's subject, `assistant:<name>`:
 
 | Event | Meaning |
 | --- | --- |
-| `mcp.tool.call` | A native tool answered |
+| `mcp.tool.call` | A native tool answered, or the tool list was searched (`search_tools`) |
 | `mcp.tool.rest` | A route-backed tool ran or was refused, with its HTTP status |
 | `mcp.tool.rest.started` | A change that needs no approval is about to run. It is recorded first, and the change does not run if the record cannot be written. |
 | `mcp.tool.write` | A certificate write ran |
-| `mcp.tool.proposed` | A change was proposed and waits for approval |
-| `mcp.tool.denied` | A call named a tool the token cannot use, or `issue_certificate` or `rotate_certificate` was refused |
+| `mcp.tool.proposed`, `mcp.tool.rest.proposed` | A change was proposed and waits for approval |
+| `mcp.tool.denied` | A call was refused: a tool the key cannot use, arguments it cannot take, or a refused certificate write |
 | `mcp.tool.ratelimited` | A call was refused because of the rate limit |
 
 List what a token did:
 
 ```
-trstctl-cli audit events --type mcp.tool.call,mcp.tool.rest,mcp.tool.write,mcp.tool.proposed,mcp.tool.denied,mcp.tool.ratelimited --q assistant-readonly --limit 50
+trstctl-cli audit events --type mcp.tool.call,mcp.tool.rest,mcp.tool.write,mcp.tool.proposed,mcp.tool.rest.proposed,mcp.tool.denied,mcp.tool.ratelimited --q assistant:chat --limit 50
 ```
 
 A call that ran and was recorded is answered with its result. If the record of a
@@ -346,7 +395,7 @@ call that appears in the audit log is not reported as failed.
 An unexpected `mcp.tool.denied` event usually means that the model guessed a
 tool name. Many of them mean that the prompt or the tool choice needs work.
 
-To stop the assistant, revoke its token:
+To stop the assistant, revoke its key:
 
 ```
 trstctl-cli access tokens revoke <id> --force

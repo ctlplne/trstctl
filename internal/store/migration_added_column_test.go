@@ -215,3 +215,11 @@ func TestMigration0701KeepsAgentIDs(t *testing.T) {
 		`INSERT INTO broker_agents (tenant_id, agent_key, agent_id, state, method, subject, issuer, updated_at, revision, event_sequence)
 		 VALUES ($1, 'build', 'build', 'active', 'k8s_sat', 'system:serviceaccount:ci:build', 'https://kubernetes.default.svc', '2026-12-01T08:00:00Z', 1, 7)`)
 }
+
+// 0714 names who answers for a key for an assistant. A token from before it is an access key and
+// names none.
+func TestMigration0714KeepsTokensAndNamesNoOwner(t *testing.T) {
+	addedColumnKeepsRows(t, 714, "api_tokens", "owner_id", "",
+		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, scopes)
+		 VALUES ('66690000-0000-4000-8000-0000000000f3', $1, 'pre-714', 'cluster-issuer', ARRAY['certs:read'])`)
+}

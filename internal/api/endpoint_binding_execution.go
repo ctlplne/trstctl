@@ -78,6 +78,24 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
 }
 
+// refuseUnboundEndpointIssuance takes, at the review, the policy decision that enrolling
+// takes later when no certificate profile is bound: a review that passes and an enrollment
+// that the policy then refuses is a wasted approval.
+func (a *API) refuseUnboundEndpointIssuance(ctx context.Context, tenantID, identityID string, requirement orchestrator.ProfileApprovalRequirement) error {
+	gate := gateWithProfileApproval(a.gate, requirement)
+	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok || gate.Policy == nil || gate.Profile != "" {
+		return nil
+	}
+	gate.ABAC, gate.RequireApproval = nil, false
+	err := gate.check(ctx, principal, tenantID, identityID, orchestrator.StateIssued, nil)
+	var refused *gateError
+	if errors.As(err, &refused) {
+		return errStatus(refused.status, refused.detail+". Name a certificate profile in profile_name, then preview again")
+	}
+	return err
+}
+
 func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID string, dnsNames []string, issuer endpointIssuerSummary, requirement orchestrator.ProfileApprovalRequirement, subjectAlgorithm ...string) error {
 	if requirement.ProfileName == "" {
 		return nil

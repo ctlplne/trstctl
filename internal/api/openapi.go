@@ -5586,15 +5586,18 @@ func componentSchemas() map[string]*Schema {
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
 		"ends_soon":  apiTokenEndsSoon,
 		"revoked_by": str(), "revocation_reason": str(),
+		"assistant": {Type: "boolean", Description: "A key for an AI assistant: the assistant interface accepts it and nothing else does."}, "owner_id": {Type: "string", Format: "uuid", Description: "The owner record of the team or person that answers for an assistant key. Empty when the key names none; minted_by is who made it."},
 	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon")
 	apiTokenCreateReq := object(map[string]*Schema{
 		"subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(),
 		"authority_id": {Type: "string", Description: "Limit the token to this certificate authority. Needs profile_name, and the scopes must be exactly certs:issue."},
 		"profile_name": {Type: "string", Description: "Limit the token to issue under this certificate rule. Needs authority_id, and the scopes must be exactly certs:issue."},
+		"assistant":    {Type: "boolean", Description: "Make a key for an AI assistant. Only the assistant interface accepts it: it reads no secret, key or token, decides no approval and changes nothing by itself. subject names the assistant and is recorded as assistant:<subject>. Without expires_at it lasts 90 days."},
+		"owner_id":     {Type: "string", Format: "uuid", Description: "With assistant: the owner record of the team or person that answers for the key."},
 	}, "subject", "scopes")
 	apiTokenCreateResp := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": str(), "made_on_host": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
-		"authority_id": str(), "profile_name": str(),
+		"authority_id": str(), "profile_name": str(), "assistant": {Type: "boolean"}, "owner_id": uuid(),
 		"expires_at": timestamp(), "ends_soon": apiTokenEndsSoon, "created_at": timestamp(), "token": str(),
 	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon", "token")
 	apiTokenRevokeReq := object(map[string]*Schema{"reason": str()})

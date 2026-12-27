@@ -992,6 +992,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if r.approval {
 			handler = a.refuseDelegatedApproval(r.perm, handler)
 		}
+		if r.approval || r.sensitiveResponse {
+			handler = a.refuseAssistant(r.perm, handler)
+		}
 		if r.mutation {
 			handler = a.refuseDelegatedMutation(r.perm, handler)
 		}
@@ -1109,6 +1112,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// redirect to its cleaned form, which a client that follows redirects
 		// replays with its credential against a different route or secret.
 		a.writeError(w, errStatus(http.StatusBadRequest, "URL path must not contain '.' or '..' segments"))
+		return
+	}
+	if r = a.admitAssistantKey(w, r); r == nil {
 		return
 	}
 	if a.refusePublicHoneyTokenBearer(w, r) {
@@ -2323,6 +2329,9 @@ func (a *API) RequestPrincipal(r *http.Request) (authz.Principal, error) {
 func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 	if tok := bearerTokenBytes(r); len(tok) > 0 {
 		defer secret.Wipe(tok)
+		if auth.IsAssistantKey(tok) {
+			return a.assistantPrincipal(r, tok)
+		}
 		if bytes.HasPrefix(tok, []byte(auth.TokenPrefix)) {
 			if a.store == nil {
 				return authz.Principal{}, errors.New("api: no token store configured")
@@ -2509,6 +2518,10 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 				writeDatastoreBusy(a, w)
 				return
 			}
+			if errors.Is(err, errAssistantKeyElsewhere) {
+				a.writeProblem(w, problem.New(http.StatusForbidden, assistantKeyElsewhere))
+				return
+			}
 			a.writeProblem(w, problemUnauthorized())
 			return
 		}
@@ -2601,6 +2614,7 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		}
 		defer release()
 		ctx := a.barProviderWrites(context.WithValue(historyCtx, principalCtxKey, principal), principal)
+		ctx = barAssistantWrites(ctx, principal)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		h(w, r.WithContext(ctx))
 	}

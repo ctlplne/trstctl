@@ -514,6 +514,9 @@ type Principal struct {
 	// but mutation and approval routes refuse them so a
 	// minter cannot cast a second person's vote.
 	Delegated bool
+	// Assistant marks a key made for an AI assistant. It is accepted by the assistant
+	// interface alone, and whatever its scopes say it changes nothing by itself.
+	Assistant bool
 	// RunID is set when the principal is an access bundle run (A251): the run
 	// whose live grants give its authority, and whose bundles name the
 	// accounts it may open privileged sessions to (A257).
@@ -588,6 +591,11 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 		return false
 	}
 	if perm == ApprovalsReview {
+		// A key for an assistant that reads who may do what may look at the queue. The
+		// routes that decide refuse it.
+		if p.Assistant && p.Can(AccessRead, target) {
+			return true
+		}
 		return p.Can(CertsIssue, target) || p.Can(SecretsWrite, target) || p.Can(KeysApprove, target) || p.Can(AccessApprove, target) || p.Can(SSHKRLAdopt, target)
 	}
 	if perm == SecretsMembersManage {

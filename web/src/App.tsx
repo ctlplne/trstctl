@@ -1,3 +1,4 @@
+import { NotFound } from "@/pages/NotFound";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { lazy, Suspense, useEffect, useRef, type ComponentType, type ReactElement } from "react";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -202,6 +203,7 @@ export function AppRoutes() {
           <Route path="platform" element={<PlatformRedirect />} />
           {Styleguide ? <Route path="styleguide" element={<Styleguide />} /> : null}
           <Route path="journeys" element={<Journeys />} />
+          <Route path="*" element={<NotFound />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

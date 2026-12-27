@@ -768,6 +768,9 @@ was done about them. It fills from the event history.
 Migration 0713 adds `code_signing_keys`: the code-signing keys that were made through the API, and
 the ones that were exchanged. It fills from the event history.
 
+Migration 0714 adds `owner_id` to `api_tokens`: the owner record that answers for a key for an
+assistant. Every earlier token names none.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

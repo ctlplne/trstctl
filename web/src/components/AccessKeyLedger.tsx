@@ -132,7 +132,10 @@ export function AccessKeyLedger({ page, admin = false, canRevoke, onAccepted, on
               return (
                 <tr key={token.id} className="align-top">
                   <td className="font-mono text-xs">{token.id}</td>
-                  <td className="font-medium">{token.subject}</td>
+                  <td className="font-medium">
+                    {token.subject}
+                    {token.assistant && <span className="block text-xs font-normal text-muted-foreground">{t("admin.access.assistantKey")}</span>}
+                  </td>
                   <td>
                     {token.made_on_host_by
                       ? t("keyReview.madeOnHost", { user: token.made_on_host_by, host: token.made_on_host || "?" })

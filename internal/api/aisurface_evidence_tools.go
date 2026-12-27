@@ -111,7 +111,7 @@ func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal 
 			_, _ = w.Write(refused.body)
 			return
 		}
-		a.writeError(w, err)
+		a.refuseMCPCall(w, r, principal, tool, err)
 		return
 	}
 	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.call", principal.TenantID,
@@ -119,7 +119,9 @@ func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal 
 		a.writeError(w, mcpserver.ErrAuditUnavailable)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, ev.result(tool))
+	result := ev.result(tool)
+	a.mcpCompleteAnswer(r, principal, tool, req, &result)
+	a.writeJSON(w, http.StatusOK, result)
 }
 
 // Native evidence tools and their REST counterparts use the same limits

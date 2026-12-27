@@ -134,7 +134,7 @@ func (s *mcpStdioServer) listTools() (any, *jsonRPCError) {
 	}
 	if s.tools == mcpToolsEveryday {
 		tools = append(tools, searchToolDefinition(), useToolDefinition())
-	} else if missing := missingNames(s.tools, listing.Tools); len(missing) > 0 {
+	} else if missing := missingNames(s.tools, listing.Tools); s.tools != mcpToolsAll && len(missing) > 0 {
 		_, _ = fmt.Fprintf(s.errOut, "mcp serve: not listed, because this token may not call them or they do not exist: %s\n", strings.Join(missing, ", "))
 	}
 	return map[string]any{"tools": tools}, nil

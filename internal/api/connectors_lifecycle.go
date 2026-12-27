@@ -1421,6 +1421,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	} else if replacedResp != nil {
 		continued = replacedResp.ID
 	}
+	if err := a.refuseUnboundEndpointIssuance(ctx, tenantID, continued, profileRequirement); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
 	if err := a.refuseReviewDroppedByBinding(ctx, tenantID, continued, profileRequirement); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
@@ -2273,6 +2276,10 @@ func (a *API) listRotationRuns(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := a.endFailedRotations(r.Context(), tenantID, rows); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	items := make([]rotationRunResponse, 0, len(rows))
 	for _, row := range rows {
 		item, err := a.rotationRunAsDelivered(r.Context(), tenantID, row)
@@ -2300,7 +2307,12 @@ func (a *API) getRotationRun(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response, err := a.rotationRunAsDelivered(r.Context(), tenantID, row)
+	one := []store.RotationRun{row}
+	if err := a.endFailedRotations(r.Context(), tenantID, one); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	response, err := a.rotationRunAsDelivered(r.Context(), tenantID, one[0])
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -2314,6 +2326,35 @@ func (a *API) getRotationRun(w http.ResponseWriter, r *http.Request) {
 		response.HostJob = &rotationHostJobResponse{ID: tenantview.MaskID(tenantID, tenantview.OutboxID, job.ID), Status: job.Status, Attempts: job.Attempt, CompletedAt: job.CompletedAt}
 	}
 	a.writeJSON(w, http.StatusOK, response)
+}
+
+// rotationFailedReason is what a run says when the host that had to install its
+// certificate reported that it could not.
+const rotationFailedReason = "the renewal did not complete; the identity says why (renewal_failure)"
+
+// endFailedRotations reads a run of a failed renewal as failed. A host that cannot install
+// a certificate reports on the identity, and the run that handed the work to it is still
+// recorded as running. The record stays as it is, so a later try that succeeds can end it.
+func (a *API) endFailedRotations(ctx context.Context, tenantID string, rows []store.RotationRun) error {
+	failed := map[string]bool{}
+	for i := range rows {
+		if rows[i].Status != "running" {
+			continue
+		}
+		done, seen := failed[rows[i].IdentityID]
+		if !seen {
+			identity, err := a.store.GetIdentity(ctx, tenantID, rows[i].IdentityID)
+			if err != nil && !store.IsNotFound(err) {
+				return err
+			}
+			done = identity.Status == string(orchestrator.StateRenewalFailed)
+			failed[rows[i].IdentityID] = done
+		}
+		if done {
+			rows[i].Status, rows[i].Error = "failed", rotationFailedReason
+		}
+	}
+	return nil
 }
 
 // connectorCatalogWithSandbox annotates the static descriptions with the live

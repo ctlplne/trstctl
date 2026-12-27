@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/eventledger"
 	"trstctl.com/trstctl/internal/mcpserver"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 const mcpAuditPageSize = "50"
@@ -44,6 +46,18 @@ func mcpAuditSelectors(req mcpCallRequest) error {
 		}
 	}
 	return nil
+}
+
+// mcpAuditTypes widens a question about secret reads to the event that records them: a
+// name a model guesses must not answer "nobody".
+func mcpAuditTypes(tool string, query map[string]string) {
+	if tool != "rest_search_audit" || query["type"] == "" {
+		return
+	}
+	types := strings.Split(query["type"], ",")
+	if slices.Contains(types, "secret.read") && !slices.Contains(types, projections.EventSecretReadRecorded) {
+		query["type"] += "," + projections.EventSecretReadRecorded
+	}
 }
 
 // mcpAuditEvent is one event of the audit route's answer, as far as the assistant
@@ -98,6 +112,12 @@ func mcpAuditAttributes(row mcpAuditEvent) map[string]string {
 	var data map[string]json.RawMessage
 	if json.Unmarshal(row.Data, &data) == nil {
 		mcpAuditDataAttributes(data, attrs, &quoted)
+		mcpAuditNamedAttributes(data, attrs, &quoted)
+	}
+	if attrs["actor"] == "" {
+		// The control plane records some steps itself. The request that asked for the
+		// step is a record of its own, about the same object.
+		attrs["actor"] = mcpUnknownActorValue
 	}
 	listQuoted(attrs, quoted)
 	return attrs
@@ -136,6 +156,68 @@ func mcpAuditDataAttributes(data map[string]json.RawMessage, attrs map[string]st
 	}
 }
 
+// mcpAuditNamedAttributes names the object of an event that is about no record with an ID:
+// a certificate by its serial number and fingerprint, a secret by its name. An event
+// that records who did something in its data, such as a read of a secret, names them.
+func mcpAuditNamedAttributes(data map[string]json.RawMessage, attrs map[string]string, quoted *[]string) {
+	text := func(key string) string {
+		var value string
+		if json.Unmarshal(data[key], &value) != nil {
+			return ""
+		}
+		return strings.TrimSpace(value)
+	}
+	quote := func(name, value string) {
+		if value != "" {
+			attrs[name] = mcpQuoted(value)
+			*quoted = append(*quoted, name)
+		}
+	}
+	kind, _, _ := strings.Cut(attrs["event_type"], ".")
+	if attrs["actor"] == "" {
+		for _, key := range []string{"principal", "revoked_by", "requester"} {
+			if who := text(key); who != "" {
+				quote("actor", who)
+				break
+			}
+		}
+	}
+	if fingerprint := text("fingerprint"); mcpSHA256Hex.MatchString(fingerprint) {
+		attrs["object_fingerprint"] = fingerprint
+		if attrs["object_kind"] == "" {
+			attrs["object_kind"] = kind
+		}
+	}
+	if serial := text("serial"); serial != "" && len(serial) <= 80 && strings.Trim(serial, "0123456789abcdefABCDEF:") == "" {
+		attrs["object_serial"] = serial
+	}
+	if kind != "secret" && attrs["object_id"] != "" {
+		return
+	}
+	name := text("secret")
+	if name == "" {
+		name = text("name")
+	}
+	if name != "" {
+		quote("object_name", name)
+		if attrs["object_kind"] == "" {
+			attrs["object_kind"] = kind
+		}
+	}
+}
+
+// mcpAuditZone is the time zone of the question: the offset in which the caller gave
+// since or until, when it is not UTC.
+func mcpAuditZone(query map[string]string) *time.Location {
+	for _, key := range []string{"since", "until"} {
+		at, err := time.Parse(time.RFC3339, query[key])
+		if _, offset := at.Zone(); err == nil && offset != 0 {
+			return time.FixedZone("", offset)
+		}
+	}
+	return nil
+}
+
 // Project the event's coordinates, its actor, its object and its outcome. Neither
 // the raw data nor query text nor the separate readable_events companions belong in
 // model context.
@@ -163,6 +245,7 @@ func mcpAuditWindow(tool string, req mcpCallRequest, body []byte) (mcpCallRespon
 			types[strings.TrimSpace(typ)] = true
 		}
 	}
+	zone := mcpAuditZone(req.Query)
 	findings := make([]mcpserver.Finding, 0, len(page.Events))
 	refs := make([]string, 0, len(page.Events))
 	var last uint64
@@ -173,6 +256,9 @@ func mcpAuditWindow(tool string, req mcpCallRequest, body []byte) (mcpCallRespon
 		}
 		last = row.Sequence
 		attrs := mcpAuditAttributes(row)
+		if zone != nil {
+			attrs["local_time"] = row.Time.In(zone).Format(time.RFC3339)
+		}
 		seq := attrs["sequence"]
 		finding := mcpInventoryRecord("audit_event", seq, "audit", "Event "+seq+" · "+attrs["event_type"], row.Time, attrs)
 		findings = append(findings, finding)

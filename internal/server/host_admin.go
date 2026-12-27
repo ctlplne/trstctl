@@ -69,8 +69,9 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 	tenantID := req.TenantID
 	var run func(context.Context) (hostadmin.Metadata, []byte, error)
 	switch req.Operation {
-	case hostadmin.TokenCreate, hostadmin.ClaimedTokenCreate:
-		claimed := req.Operation == hostadmin.ClaimedTokenCreate
+	case hostadmin.TokenCreate, hostadmin.ClaimedTokenCreate, hostadmin.AssistantKeyCreate, hostadmin.ClaimedAssistantKeyCreate:
+		claimed := req.Operation == hostadmin.ClaimedTokenCreate || req.Operation == hostadmin.ClaimedAssistantKeyCreate
+		assistant := req.Operation == hostadmin.AssistantKeyCreate || req.Operation == hostadmin.ClaimedAssistantKeyCreate
 		var meta hostadmin.Metadata
 		if claimed {
 			if tenantID != "" || req.TenantName != "" {
@@ -84,7 +85,8 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			meta.TenantID = tenantID
 		}
 		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn, Reason: req.Reason,
-			AuthorityID: req.AuthorityID, ProfileName: req.ProfileName, HostUser: req.HostUser, HostName: req.HostName})
+			AuthorityID: req.AuthorityID, ProfileName: req.ProfileName, HostUser: req.HostUser, HostName: req.HostName,
+			Assistant: assistant, OwnerID: req.OwnerID})
 		if err != nil {
 			return zero, nil, err
 		}

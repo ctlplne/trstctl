@@ -119,6 +119,11 @@ type apiTokenCreateRequest struct {
 	// AuthorityID and ProfileName limit the token to one certificate authority and one rule.
 	AuthorityID string `json:"authority_id"`
 	ProfileName string `json:"profile_name"`
+	// Assistant makes a key for an AI assistant: accepted by the assistant interface alone.
+	// Subject then names the assistant, and OwnerID may name the owner record of the team
+	// or person that answers for it.
+	Assistant bool   `json:"assistant"`
+	OwnerID   string `json:"owner_id"`
 }
 
 type apiTokenResponse struct {
@@ -143,6 +148,8 @@ type apiTokenResponse struct {
 	// token is limited to. They are empty for a token without a limit.
 	AuthorityID string     `json:"authority_id,omitempty"`
 	ProfileName string     `json:"profile_name,omitempty"`
+	Assistant   bool       `json:"assistant"`
+	OwnerID     string     `json:"owner_id,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	// EndsSoon asks for a new token now, so that what uses this one does not stop.
 	EndsSoon         bool       `json:"ends_soon"`
@@ -539,8 +546,18 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 		if principal.RunID != "" {
 			return 0, nil, errStatus(http.StatusForbidden, "an access bundle run cannot mint a lasting API token")
 		}
-		if req.Subject != principal.Subject {
-			return 0, nil, errStatus(http.StatusForbidden, "an access key is made for the subject that asks for it: make your own, or let a machine sign in with a machine login; a host administrator can run trstctl token create --subject <name> for a machine")
+		if req.Assistant {
+			if err := a.shapeAssistantKey(ctx, tenantID, &req); err != nil {
+				return 0, nil, err
+			}
+		} else if req.OwnerID != "" {
+			return 0, nil, errStatus(http.StatusBadRequest, "owner_id names who answers for a key for an assistant; send assistant: true with it")
+		}
+		if !req.Assistant && req.Subject != principal.Subject {
+			return 0, nil, errStatus(http.StatusForbidden, "an access key is made for the subject that asks for it: make your own, or let a machine sign in with a machine login; a host administrator can run trstctl token create --subject <name> for a machine. To make a key for an AI assistant, send assistant: true")
+		}
+		if !req.Assistant && strings.HasPrefix(req.Subject, auth.AssistantSubjectPrefix) {
+			return 0, nil, errStatus(http.StatusBadRequest, "token subjects starting with "+auth.AssistantSubjectPrefix+" are for assistant keys: send assistant: true")
 		}
 		if auth.ReservedSubject(req.Subject) {
 			return 0, nil, errStatus(http.StatusBadRequest, "token subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane")
@@ -576,7 +593,14 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		limit := orchestrator.APITokenLimit{AuthorityID: strings.TrimSpace(req.AuthorityID), ProfileName: strings.TrimSpace(req.ProfileName)}
-		rec, raw, err := a.orch.CreateLimitedAPIToken(orchestrator.WithMintingCredential(ctx, principal.TokenID), tenantID, req.Subject, req.Scopes, req.ExpiresAt, limit)
+		mint := orchestrator.WithMintingCredential(ctx, principal.TokenID)
+		var rec store.APITokenRecord
+		var raw []byte
+		if req.Assistant {
+			rec, raw, err = a.orch.CreateAssistantKey(mint, tenantID, req.Subject, req.Scopes, req.ExpiresAt, req.OwnerID)
+		} else {
+			rec, raw, err = a.orch.CreateLimitedAPIToken(mint, tenantID, req.Subject, req.Scopes, req.ExpiresAt, limit)
+		}
 		var refused *orchestrator.APITokenLimitError
 		if errors.As(err, &refused) {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, refused.Detail)
@@ -694,7 +718,7 @@ func toMemberResponse(m store.TenantMember) memberResponse {
 func toAPITokenResponse(t store.APITokenRecord) apiTokenResponse {
 	return apiTokenResponse{
 		ID: t.ID, TenantID: t.TenantID, Subject: t.Subject, MintedBy: t.MintedBy, MadeOnHostBy: t.MadeOnHostBy, MadeOnHost: t.MadeOnHost, Origin: t.EffectiveOrigin(), Scopes: append([]string(nil), t.Scopes...),
-		AuthorityID: t.LimitAuthorityID, ProfileName: t.LimitProfileName,
+		AuthorityID: t.LimitAuthorityID, ProfileName: t.LimitProfileName, Assistant: t.Assistant(), OwnerID: t.OwnerID,
 		ExpiresAt: t.ExpiresAt, EndsSoon: t.EndsSoon(time.Now()), CreatedAt: t.CreatedAt, RevokedAt: t.RevokedAt,
 		RevokedBy: t.RevokedBy, RevocationReason: t.RevocationReason,
 	}

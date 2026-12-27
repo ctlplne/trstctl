@@ -15211,6 +15211,8 @@ export interface components {
             runtime?: string;
         };
         APIToken: {
+            /** @description A key for an AI assistant: the assistant interface accepts it and nothing else does. */
+            assistant?: boolean;
             /** @description The one certificate authority that the token may issue from. Empty for a token without a limit. */
             authority_id?: string;
             /** Format: date-time */
@@ -15233,6 +15235,11 @@ export interface components {
              * @enum {string}
              */
             origin?: "api" | "host_cli";
+            /**
+             * Format: uuid
+             * @description The owner record of the team or person that answers for an assistant key. Empty when the key names none; minted_by is who made it.
+             */
+            owner_id?: string;
             /** @description The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit. */
             profile_name?: string;
             revocation_reason?: string;
@@ -15245,16 +15252,24 @@ export interface components {
             tenant_id: string;
         };
         APITokenCreateRequest: {
+            /** @description Make a key for an AI assistant. Only the assistant interface accepts it: it reads no secret, key or token, decides no approval and changes nothing by itself. subject names the assistant and is recorded as assistant:<subject>. Without expires_at it lasts 90 days. */
+            assistant?: boolean;
             /** @description Limit the token to this certificate authority. Needs profile_name, and the scopes must be exactly certs:issue. */
             authority_id?: string;
             /** Format: date-time */
             expires_at?: string;
+            /**
+             * Format: uuid
+             * @description With assistant: the owner record of the team or person that answers for the key.
+             */
+            owner_id?: string;
             /** @description Limit the token to issue under this certificate rule. Needs authority_id, and the scopes must be exactly certs:issue. */
             profile_name?: string;
             scopes: string[];
             subject: string;
         };
         APITokenCreateResponse: {
+            assistant?: boolean;
             authority_id?: string;
             /** Format: date-time */
             created_at: string;
@@ -15269,6 +15284,8 @@ export interface components {
             minted_by: string;
             /** @enum {string} */
             origin?: "api" | "host_cli";
+            /** Format: uuid */
+            owner_id?: string;
             profile_name?: string;
             scopes: string[];
             subject: string;

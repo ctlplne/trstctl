@@ -22,6 +22,7 @@ const { apiMock } = vi.hoisted(() => ({
     upsertMember: vi.fn(),
     offboardMember: vi.fn(),
     createAPIToken: vi.fn(),
+    owners: vi.fn(() => Promise.resolve([])),
     revokeAPIToken: vi.fn(),
     requestPAMSession: vi.fn(),
     pamRequestProgress: vi.fn(),
@@ -1461,12 +1462,35 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(dialog.getByText("See certificates")).toBeInTheDocument();
     expect(dialog.queryByText("Approve and issue certificates")).not.toBeInTheDocument();
     await user.type(dialog.getByRole("textbox", { name: "Search scopes" }), "certificates");
-    expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
-    await user.click(dialog.getByRole("checkbox"));
+    expect(dialog.getAllByRole("checkbox", { name: /certificates/i })).toHaveLength(1);
+    await user.click(dialog.getByRole("checkbox", { name: /certificates/i }));
     expect(dialog.getByRole("textbox", { name: /^Scopes/ })).toHaveValue("access:read, certs:read");
     await user.type(dialog.getByRole("textbox", { name: /^Scopes/ }), ", approvals:read");
     expect(dialog.getByRole("alert")).toHaveTextContent("approvals:read is not a scope that exists");
     expect(dialog.getByRole("button", { name: "Create access key" })).toBeDisabled();
+  });
+
+  it("makes a key for an assistant under the assistant's own name, with read scopes", async () => {
+    authFixture.subject = member.subject;
+    authFixture.grants = ["access:write", "access:read", "certs:read"];
+    apiMock.accessRoles.mockResolvedValue({ items: [{ name: "viewer", permissions: ["access:read", "certs:read"] }] });
+    apiMock.createAPIToken.mockClear();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Create access key" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Create access key" }));
+    await user.click(dialog.getByRole("checkbox", { name: "This key is for an AI assistant" }));
+    await user.type(dialog.getByRole("textbox", { name: /^Assistant name/ }), "chat");
+    expect(dialog.getByRole("textbox", { name: /^Scopes/ })).toHaveValue("certs:read, access:read");
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Create access key" }));
+    await waitFor(() => expect(apiMock.createAPIToken).toHaveBeenCalledTimes(1));
+    const [request] = apiMock.createAPIToken.mock.calls[0];
+    expect(request).toMatchObject({ assistant: true, subject: "chat" });
+    expect(request.scopes).toEqual(["certs:read", "access:read"]);
+    expect(request.scopes.every((scope: string) => scope.endsWith(":read"))).toBe(true);
   });
 
   it("keeps reveal-once access-key creation behind the sessions detail layer", async () => {

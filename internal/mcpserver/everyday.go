@@ -48,6 +48,10 @@ var everydayTools = []string{
 	"rest_get_identity_revocation_report",
 	"revocation_status",
 
+	// What a role may do, and what runs or waits.
+	"rest_list_access_roles",
+	"rest_list_operation_ledger",
+
 	// Secrets metadata.
 	"rest_list_secrets",
 	"rest_list_secret_projects",

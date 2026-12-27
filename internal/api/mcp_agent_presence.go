@@ -93,6 +93,10 @@ func mcpAgentPage(tool string, req mcpCallRequest, body []byte) (mcpCallResponse
 		}
 		f := mcpInventoryRecord("agent_presence", agent.ID, "agents", "Agent presence was "+p.State+" when evaluated.",
 			p.EvaluatedAt, map[string]string{"agent_id": agent.ID, "state": p.State, "online": strconv.FormatBool(*p.Online)})
+		if agent.Name != "" {
+			f.Attributes["name"] = mcpQuoted(agent.Name)
+			listQuoted(f.Attributes, []string{"name"})
+		}
 		findings = append(findings, f)
 		refs = append(refs, f.EvidenceIDs...)
 	}

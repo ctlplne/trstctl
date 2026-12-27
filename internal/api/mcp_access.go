@@ -17,7 +17,12 @@ func mcpNativePermissions(name string) []authz.Permission {
 	switch name {
 	case "query_credentials":
 		return []authz.Permission{authz.IdentitiesRead}
-	case "get_blast_radius", "explain_incident", "compliance_status":
+	case "get_blast_radius":
+		// The graph holds who has which token, session and lease: access:read data.
+		return []authz.Permission{authz.GraphRead, authz.AccessRead}
+	case "explain_incident":
+		return []authz.Permission{authz.GraphRead, authz.AccessRead, authz.AuditRead}
+	case "compliance_status":
 		return []authz.Permission{authz.GraphRead}
 	case "posture_findings":
 		return []authz.Permission{authz.NHIRead}
@@ -30,6 +35,17 @@ func mcpNativePermissions(name string) []authz.Permission {
 	default:
 		return nil
 	}
+}
+
+// mcpTransitionReview is the review of an identity's lifecycle transition, the route that
+// the certificate write tools enter.
+func (a *API) mcpTransitionReview(p authz.Principal) (*mcpReview, error) {
+	for _, tool := range mcpRESTTools(a.routes()) {
+		if tool.OperationID == "transitionIdentity" {
+			return &mcpReview{route: tool, subject: p.Subject, tenant: p.TenantID}, nil
+		}
+	}
+	return nil, errStatus(http.StatusServiceUnavailable, "independent review is unavailable")
 }
 
 // mcpVisibleTools filters the catalog at the current caller's scope. Descriptions

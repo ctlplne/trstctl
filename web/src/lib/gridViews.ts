@@ -91,9 +91,11 @@ function isString(value: unknown): value is string {
 }
 
 function isSensitiveMetadataKey(key: string): boolean {
-  return /token|secret|password|bearer|credential|private|pem|payload|rawRecord|rowPayload|trst_/i.test(key);
+  return /token|secret|password|bearer|credential|private|pem|payload|rawRecord|rowPayload|trst_|trsta_/i.test(key);
 }
 
 function isSensitiveMetadataValue(value: unknown): boolean {
-  return typeof value === "string" && /(bearer\s+[a-z0-9._~+/=-]+|trst_[a-z0-9._-]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|token=|password=|secret=)/i.test(value);
+  return (
+    typeof value === "string" && /(bearer\s+[a-z0-9._~+/=-]+|trsta?_[a-z0-9._-]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|token=|password=|secret=)/i.test(value)
+  );
 }

@@ -268,6 +268,13 @@ history; it does not infer a cause from unrelated certificate events.
 
 ### The trstctl MCP server (F78)
 
+Connect an assistant with a **key for an assistant** (`trsta_...`), which only this
+interface accepts: it reads no secret value, private key or token, decides no
+approval, and every change it asks for is a proposal that a person decides.
+[Connect an AI assistant](../guides/connect-an-assistant.md) lists the scopes, what
+each shows and hides, the questions that can be answered, how a change runs to its
+second approval, and what is recorded.
+
 The [Model Context Protocol](../glossary.md) is how external AI agents call tools.
 With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
 account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes

@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/app"
+	"trstctl.com/trstctl/internal/assistant"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
@@ -54,6 +57,10 @@ type TokenCreateOptions struct {
 	// longer one is refused. Where the operator set that limit to 0 (unlimited)
 	// and names no lifetime, the token does not expire (C0193).
 	ExpiresIn time.Duration
+	// Assistant makes a key for an AI assistant in place of an access key. Subject then
+	// names the assistant, and OwnerID may name the owner record that answers for it.
+	Assistant bool
+	OwnerID   string
 	// Reason says why a provider makes the token; a customer that its own people hold reads it.
 	Reason string
 	// AuthorityID and ProfileName limit the token to one certificate authority and one
@@ -366,6 +373,13 @@ func prepareBootstrapToken(cfg *config.Config, opts TokenCreateOptions) (bootstr
 	if opts.TenantID == "" {
 		return bootstrapTokenCommand{}, errors.New("bootstrap: a tenant id is required (--tenant); it must be a UUID")
 	}
+	if opts.Assistant {
+		if err := shapeHostAssistantKey(cfg, &opts); err != nil {
+			return bootstrapTokenCommand{}, err
+		}
+	} else if opts.OwnerID != "" || strings.HasPrefix(opts.Subject, auth.AssistantSubjectPrefix) {
+		return bootstrapTokenCommand{}, errors.New("bootstrap: an owner and a subject that starts with " + auth.AssistantSubjectPrefix + " belong to a key for an assistant; add --assistant")
+	}
 	if opts.Subject == "" {
 		opts.Subject = "bootstrap-admin"
 	}
@@ -460,8 +474,7 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 			entered = true
 			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: eventspec.LocalTokenCreateActor})
 			mintCtx = orchestrator.WithHostMinter(mintCtx, command.HostUser, command.HostName)
-			_, minted, mintErr := orch.CreateLimitedAPIToken(mintCtx, command.TenantID, command.Subject, command.Scopes, command.expiresAt,
-				orchestrator.APITokenLimit{AuthorityID: command.AuthorityID, ProfileName: command.ProfileName})
+			minted, mintErr := mintHostCredential(mintCtx, st, orch, command)
 			raw = minted
 			if mintErr == nil && held {
 				mintErr = orch.RecordProviderHostAction(protected, command.TenantID, projections.ProviderHostAction{
@@ -484,6 +497,54 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// hostAssistantKeyLifetime is how long an assistant key made on the host lasts when the
+// command names no lifetime.
+const hostAssistantKeyLifetime = 90 * 24 * time.Hour
+
+// shapeHostAssistantKey fills in what a key for an assistant always has: a name of its
+// own, an end, and read scopes unless the command names others.
+func shapeHostAssistantKey(cfg *config.Config, opts *TokenCreateOptions) error {
+	if opts.Subject = auth.AssistantSubject(opts.Subject); opts.Subject == "" {
+		return errors.New("bootstrap: a key for an assistant needs --subject, a short name for the assistant such as chat")
+	}
+	if opts.AuthorityID != "" || opts.ProfileName != "" {
+		return errors.New("bootstrap: a key for an assistant takes no authority or rule limit")
+	}
+	if len(opts.Scopes) == 0 {
+		opts.Scopes = assistant.ReadScopes()
+	}
+	if opts.ExpiresIn == 0 {
+		limit, err := cfg.Auth.APITokens.MaxLifetimeValue()
+		if err != nil {
+			return fmt.Errorf("bootstrap: %w", err)
+		}
+		opts.ExpiresIn = hostAssistantKeyLifetime
+		if limit > 0 && limit < opts.ExpiresIn {
+			opts.ExpiresIn = limit
+		}
+	}
+	return nil
+}
+
+// mintHostCredential records the access key or the assistant key that a host command asks for.
+func mintHostCredential(ctx context.Context, st *store.Store, orch *orchestrator.Orchestrator, command bootstrapTokenCommand) ([]byte, error) {
+	if !command.Assistant {
+		_, raw, err := orch.CreateLimitedAPIToken(ctx, command.TenantID, command.Subject, command.Scopes, command.expiresAt,
+			orchestrator.APITokenLimit{AuthorityID: command.AuthorityID, ProfileName: command.ProfileName})
+		return raw, err
+	}
+	if command.OwnerID != "" {
+		if _, err := uuid.Parse(command.OwnerID); err != nil {
+			return nil, errors.New("--owner takes the ID of an owner")
+		}
+		if _, err := st.GetOwner(ctx, command.TenantID, command.OwnerID); err != nil {
+			return nil, fmt.Errorf("--owner names no owner of this workspace: %w", err)
+		}
+	}
+	_, raw, err := orch.CreateAssistantKey(ctx, command.TenantID, command.Subject, command.Scopes, command.expiresAt, command.OwnerID)
+	return raw, err
 }
 
 // discardWriter is an io.Writer that drops everything written to it. It backs the

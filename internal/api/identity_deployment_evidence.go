@@ -54,6 +54,7 @@ func (a *API) getIdentityDeploymentEvidence(w http.ResponseWriter, r *http.Reque
 					a.writeError(w, err)
 					return
 				}
+				recordMCPPublicSerial(r, certificate)
 				value := toCertificateResponse(certificate)
 				value.IdentityIDs = bindings[certificate.ID]
 				out.Certificate = &value

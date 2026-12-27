@@ -37,6 +37,7 @@ import (
 
 	agentorch "trstctl.com/trstctl/internal/agentid/orchestrator"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/buildinfo"
@@ -637,7 +638,7 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 // against. It never requires an existing HTTP credential.
 func runToken(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--ca <authority id> --profile <rule name>] [--allow-unassigned-names]")
+		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--ca <authority id> --profile <rule name>] [--assistant [--owner <owner id>]] [--allow-unassigned-names]")
 	}
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
@@ -653,6 +654,8 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	expiresIn := fs.Duration("expires-in", 0, "token lifetime, such as 24h; default and maximum is auth.api_tokens.max_lifetime (90 days unless set)")
 	authority := fs.String("ca", "", "limit the token to issue from this certificate authority (its ID); needs --profile. The scope is then exactly certs:issue")
 	rule := fs.String("profile", "", "limit the token to issue under this certificate rule (its name); needs --ca")
+	assistant := fs.Bool("assistant", false, "make a key for an AI assistant: only the assistant interface accepts it, and it reads no secret, decides no approval and changes nothing by itself. --subject names the assistant; default scopes only read")
+	ownerID := fs.String("owner", "", "with --assistant: the ID of the owner (a team or person) that answers for the key")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -699,6 +702,15 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		}
 	}
 
+	if *assistant {
+		named := false
+		fs.Visit(func(f *flag.Flag) { named = named || f.Name == "subject" })
+		if !named {
+			return errors.New("token create: --assistant needs --subject, a short name for the assistant such as chat")
+		}
+		*subject = auth.AssistantSubject(*subject)
+	}
+
 	writeToken := func(meta hostadmin.Metadata, raw []byte) error {
 		target := *tenant
 		if *claimed {
@@ -706,6 +718,9 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		}
 		if *authority != "" || *rule != "" {
 			_, _ = fmt.Fprintf(stderr, "The token issues only from the authority %s under the rule %q, and does nothing else.\n", strings.TrimSpace(*authority), strings.TrimSpace(*rule))
+		}
+		if *assistant {
+			_, _ = fmt.Fprintln(stderr, "This key is for an AI assistant: put it in the assistant's settings. Only the assistant interface accepts it.")
 		}
 		return printCreatedToken(stdout, stderr, target, *subject, *claimed, raw)
 	}
@@ -722,11 +737,19 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 
 		AllowUnassignedNames: *allowUnassigned,
 		Reason:               strings.TrimSpace(*reason),
+		Assistant:            *assistant,
+		OwnerID:              strings.TrimSpace(*ownerID),
 	}
-	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AuthorityID: options.AuthorityID, ProfileName: options.ProfileName, AllowUnassignedNames: options.AllowUnassignedNames, Reason: options.Reason, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AuthorityID: options.AuthorityID, ProfileName: options.ProfileName, OwnerID: options.OwnerID, AllowUnassignedNames: options.AllowUnassignedNames, Reason: options.Reason, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
 	if *claimed {
 		req.Operation = hostadmin.ClaimedTokenCreate
 		req.TenantName = ""
+	}
+	if options.Assistant {
+		req.Operation = hostadmin.AssistantKeyCreate
+		if *claimed {
+			req.Operation = hostadmin.ClaimedAssistantKeyCreate
+		}
 	}
 	if live, err := server.CallHostAdmin(ctx, cfg, req, writeToken); live || err != nil {
 		return err

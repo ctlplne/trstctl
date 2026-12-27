@@ -9,6 +9,9 @@ import "@fontsource/dm-mono/400.css";
 import "@fontsource/dm-mono/500.css";
 import { App } from "@/App";
 import "@/index.css";
+import { markHiddenCharacters } from "@/lib/markHidden";
+
+markHiddenCharacters(document.body);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

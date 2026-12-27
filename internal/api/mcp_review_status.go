@@ -44,6 +44,8 @@ func mcpApprovalStatus(raw json.RawMessage) (mcpserver.Finding, error) {
 		"approval_count": strconv.Itoa(row.ApprovalCount), "required_approvals": strconv.Itoa(row.RequiredApprovals),
 		"created_at": at.UTC().Format(time.RFC3339Nano), "expires_at": end.UTC().Format(time.RFC3339Nano),
 	}
+	attrs["about"], attrs["requester"] = row.ResourceName, row.Requester
+	quoteAttributes(attrs, "about", "requester")
 	summary := fmt.Sprintf("%s %s review is %s. Review the exact request in Approvals before deciding.", row.ResourceKind, row.Action, row.Status)
 	return mcpInventoryRecord("operation_approval", row.ID, "approval_requests", summary, time.Now().UTC(), attrs), nil
 }

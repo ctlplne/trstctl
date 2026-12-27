@@ -25,7 +25,8 @@ func TestServedMCPToolListReflectsCaller(t *testing.T) {
 		present, absent []string
 	}{
 		{"owner reader", []string{"owners:read"}, true, []string{"rest_list_owners", "rest_get_owner"}, []string{"rest_create_owner", "rest_delete_owner", "issue_certificate", "rotate_certificate", "rest_get_graph", "explain_incident", "crypto_inventory"}},
-		{"graph and owners", []string{"graph:read", "owners:read"}, true, []string{"rest_list_owners", "rest_get_graph", "explain_incident"}, []string{"issue_certificate", "rest_create_owner", "rest_delete_owner", "crypto_inventory"}},
+		{"graph and owners", []string{"graph:read", "owners:read"}, true, []string{"rest_list_owners", "rest_get_graph"}, []string{"issue_certificate", "rest_create_owner", "rest_delete_owner", "crypto_inventory", "explain_incident", "get_blast_radius"}},
+		{"graph, access and audit", []string{"graph:read", "access:read", "audit:read", "owners:read"}, true, []string{"rest_list_owners", "explain_incident", "get_blast_radius"}, []string{"rest_create_owner"}},
 		{"owner editor", []string{"owners:read", "owners:write"}, false, []string{"rest_list_owners", "rest_create_owner", "rest_delete_owner"}, []string{"rest_get_graph", "explain_incident", "issue_certificate", "rotate_certificate"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

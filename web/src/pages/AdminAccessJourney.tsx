@@ -38,6 +38,7 @@ import {
   ApiError,
   api,
   type APIToken,
+  type Owner,
   type APITokenList,
   type Member,
   type OIDCMappingStatus,
@@ -263,6 +264,10 @@ function AccessWorkspace() {
   const [memberRoles, setMemberRoles] = useState<string[]>(["operator"]);
   const tokenSubject = user?.subject ?? "";
   const [tokenScopes, setTokenScopes] = useState("access:read");
+  const [forAssistant, setForAssistant] = useState(false);
+  const [assistantName, setAssistantName] = useState("");
+  const [assistantOwner, setAssistantOwner] = useState("");
+  const [assistantOwners, setAssistantOwners] = useState<Owner[]>([]);
   const [offboardSubject, setOffboardSubject] = useState("");
   const [offboardReason, setOffboardReason] = useState("");
 
@@ -649,7 +654,9 @@ function AccessWorkspace() {
     setNotice(null);
     setRevealedToken(null);
     try {
-      const tokenRequest = { subject: tokenSubject.trim(), scopes: csvList(tokenScopes) };
+      const tokenRequest = forAssistant
+        ? { subject: assistantName.trim(), scopes: csvList(tokenScopes), assistant: true, owner_id: assistantOwner || undefined }
+        : { subject: tokenSubject.trim(), scopes: csvList(tokenScopes) };
       const created = await api.createAPIToken(tokenRequest, tokenKey.keyFor(tokenRequest));
       tokenKey.finish();
       setRevealedToken({ id: created.id, token: created.token });
@@ -660,6 +667,20 @@ function AccessWorkspace() {
       setTokenFormError(keyProblemMessage(err, t("admin.access.createKeyFailed")));
     } finally {
       setBusy(false);
+    }
+  }
+
+  // A key for an assistant starts with the read scopes; the person may take any away.
+  function chooseAssistant(on: boolean) {
+    setForAssistant(on);
+    // Only what this person may give is filled in.
+    const readable = offeredScopes.length > 0 ? assistantReadScopes.filter((scope) => giveableTypes.includes(scope)) : assistantReadScopes;
+    setTokenScopes(on ? readable.join(", ") : "access:read");
+    if (on) {
+      api
+        .owners()
+        .then(setAssistantOwners)
+        .catch(() => setAssistantOwners([]));
     }
   }
 
@@ -1755,9 +1776,31 @@ function AccessWorkspace() {
                   <ProblemDetail message={tokenFormError} fallback={t("admin.access.createKeyFailed")} />
                 </ErrorState>
               ) : null}
-              <FormField label={translateNow("source.subject.6897128384")}>
-                <Input value={tokenSubject} readOnly required />
-              </FormField>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox className="mt-0.5" checked={forAssistant} onChange={(event) => chooseAssistant(event.target.checked)} />
+                <span>{t("admin.access.keyForAssistant")}</span>
+              </label>
+              {forAssistant ? (
+                <>
+                  <FormField label={t("admin.access.assistantName")} hint={t("admin.access.assistantKeyLimits")}>
+                    <Input value={assistantName} onChange={(event) => setAssistantName(event.target.value)} required />
+                  </FormField>
+                  <FormField label={t("admin.access.assistantOwner")}>
+                    <Select value={assistantOwner} onChange={(event) => setAssistantOwner(event.target.value)}>
+                      <option value="">{t("admin.access.assistantOwnerSelf")}</option>
+                      {assistantOwners.map((owner) => (
+                        <option key={owner.id} value={owner.id}>
+                          {owner.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                </>
+              ) : (
+                <FormField label={translateNow("source.subject.6897128384")}>
+                  <Input value={tokenSubject} readOnly required />
+                </FormField>
+              )}
               <FormField
                 label={translateNow("source.scopes.0d5644ff52")}
                 hint={`${t("admin.access.keyScopesSeparate")} ${
@@ -1783,12 +1826,12 @@ function AccessWorkspace() {
                   {t("admin.access.scopePicker.cannot", { scopes: notHeldTyped.join(", ") })}
                 </p>
               ) : null}
-              <p className="text-sm text-muted-foreground">{t("admin.access.keyForOthers")}</p>
+              {forAssistant ? null : <p className="text-sm text-muted-foreground">{t("admin.access.keyForOthers")}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="ghost" onClick={closeAccessKeyDialog}>
                   {translateNow("source.cancel.19766ed6cc")}
                 </Button>
-                <Button type="submit" disabled={busy || !tokenSubject.trim() || unknownTyped.length > 0}>
+                <Button type="submit" disabled={busy || !(forAssistant ? assistantName : tokenSubject).trim() || unknownTyped.length > 0}>
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <KeyRound className="h-4 w-4" aria-hidden="true" />}
                   {t("admin.access.createAccessKey")}
                 </Button>
@@ -1956,6 +1999,27 @@ function OverviewFact({ icon, label, value, detail }: { icon?: ReactNode; label:
     </div>
   );
 }
+
+// The scopes of a read-only key for an assistant, as `trstctl-cli ai questions` lists them.
+const assistantReadScopes = [
+  "certs:read",
+  "identities:read",
+  "owners:read",
+  "agents:read",
+  "issuers:read",
+  "lifecycle:read",
+  "discovery:read",
+  "notifications:read",
+  "audit:read",
+  "risk:read",
+  "nhi:read",
+  "graph:read",
+  "secrets:read",
+  "access:read",
+  "connectors:read",
+  "keys:read",
+  "profiles:read",
+];
 
 function FormField({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
