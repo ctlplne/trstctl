@@ -229,11 +229,11 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		 RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("reset shared server postgres: %v", err)
 	}
-	if _, err := st.SystemPool().Exec(ctx,
-		`UPDATE projection_checkpoint
-		    SET applied_seq = 0, failed_seq = NULL, last_error = NULL,
-		        failed_at = NULL, updated_at = now()
-		  WHERE id = 1`); err != nil {
+	// The row of a new installation, whatever cursors later migrations add to it.
+	if _, err := st.SystemPool().Exec(ctx, `DELETE FROM projection_checkpoint`); err != nil {
+		t.Fatalf("reset projection checkpoint: %v", err)
+	}
+	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO projection_checkpoint (id, applied_seq) VALUES (1, 0)`); err != nil {
 		t.Fatalf("reset projection checkpoint: %v", err)
 	}
 	if _, err := st.SystemPool().Exec(ctx, `UPDATE outbox_reconciliation_checkpoint SET reconciled_seq = 0, updated_at = now() WHERE id = 1`); err != nil {
