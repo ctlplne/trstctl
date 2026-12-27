@@ -15,6 +15,18 @@ valid, and nothing on the host changes.
 | Records in trstctl | identity, certificate and history | kept; the identity shows **handed over**, to whom and when |
 | Warnings and renewal | trstctl | stopped |
 
+## Who may hand over
+
+Handing a site over ends its care as closing it does, so it asks the same:
+
+- the `certs:revoke` permission (`certs:issue` includes it);
+- your organization's deny rules and lifecycle policy, for every named site;
+- where two people decide, a second person approves exactly the set you named. Nothing changes
+  until they do. Send the same request again with the same `Idempotency-Key` (in the console,
+  **Finish hand-over**). In single-operator mode this works as it does for a revocation.
+
+The person responsible for each site and the deputy are told which sites went and to whom.
+
 ## Hand over one site, or all of them
 
 In the console, open **Identities**, choose a site and **Hand over to somebody else**, or select
@@ -40,6 +52,24 @@ trstctl-cli identities handed-over > handed-over.json
 For each site it holds the certificate (serial, fingerprint, issuer, names, end), the owner, the
 destination with its file paths and checked address, the agent's host, and when and to whom the
 site went.
+
+## Take a site back
+
+While the certificate of a handed-over site is valid, you can take it back: renewal and watching
+go on. In the console, open **Identities**, **Handed-over sites**, and choose **Take back**. From
+the command line:
+
+```sh
+trstctl-cli identities take-back -f - <<'JSON'
+{"identity_ids": ["<identity ID>"], "preview": true}
+JSON
+```
+
+Remove `preview` to do it. This needs the `certs:issue` permission, because trstctl issues and
+delivers for the site again. Tell the new keeper first: the next renewal replaces the files on the
+host. A site cannot be taken back when its certificate has ended or was revoked, when another
+identity of the same name is in use, or when its destination was removed. Create a new identity
+for the site then.
 
 ## What the new keeper needs to renew by hand
 

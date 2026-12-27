@@ -445,7 +445,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// H2: trust distribution is public anchor material and host-local I/O. It
 	// redeems no credential, and routing it before deploy is what enforces that.
 	if job.Kind == KindTrustDistribute {
-		return runTrustDistribution(ctx, ch, hostProfile, job)
+		return runTrustDistribution(ctx, ch, hostProfile, hostRollback, job)
 	}
 	if job.Kind == KindPQCPosture || job.Kind == KindPQCPostureRollback {
 		return runHostPQCPosture(ctx, ch, client, hostRollback, hostProfile.TLSProbeOpenSSL, job)

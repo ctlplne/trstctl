@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -89,6 +90,9 @@ func (a *API) migrationWaits(ctx context.Context, tenantID string, run migration
 			wait.AgentName = agent.Name
 		}
 		a.explainMigrationWait(&wait, job, agentID, agent, known, time.Now())
+		if agentID != "" && !applicationSectionAllowed(ctx, tenantID, authz.AgentsRead) {
+			withholdAgent(&wait)
+		}
 		out = append(out, wait)
 	}
 	if run.Status == migration.RunRunning {
@@ -101,6 +105,17 @@ func (a *API) migrationWaits(ctx context.Context, tenantID string, run migration
 		}
 	}
 	return out, nil
+}
+
+// withholdAgent takes the name and the state of an agent out of a waiting step, for a
+// caller who may not read agents.
+func withholdAgent(wait *migrationWait) {
+	wait.AgentName = ""
+	switch wait.Reason {
+	case waitAgentRemoved, waitAgentQuiet, waitAgentWorking, waitAgent:
+		wait.Reason, wait.Detail = waitAgent, "waiting for "+unnamedAgent+
+			". Which agent it is, and whether it reports, is shown to people with agents:read"
+	}
 }
 
 func (a *API) explainMigrationWait(wait *migrationWait, job store.MigrationJob, agentID string, agent store.Agent, known bool, now time.Time) {

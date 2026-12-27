@@ -724,6 +724,9 @@ A secret with an owner, and the waiting retry of an account rotation, refused th
 The owner check of secrets now passes inside the restore transaction, and the retry no longer
 refers to its session. No row changes.
 
+Migration 0706 adds `secret_project_removed_writers`: who took whom out of the writers of a
+restricted secrets environment. For 30 days that person goes on counting as a second one.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

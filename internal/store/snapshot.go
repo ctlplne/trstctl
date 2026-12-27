@@ -466,7 +466,9 @@ import (
 // Version 176 keeps the work sessions of a provider's staff, the roles that the customer allows
 // them, the plain words and the certificate request that a person reads beside an approval
 // request, which certificates a person imported, and which trust source each agent ID is bound to.
-const SnapshotFormatVersion = 176
+// Version 177 keeps who was taken out of the writers of a secrets project, and by whom. An
+// earlier snapshot would let the remover approve alone again.
+const SnapshotFormatVersion = 177
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -537,11 +539,13 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	// Format 72: P6's leaked-secret findings moved into the native store.
 	"discovery_finding_secret_moves",
 	// Format 73: A235's secrets workspace.
-	"secret_projects", "secret_project_environments", "secret_project_members",
+	"secret_projects", "secret_project_environments", "secret_project_members", "secret_project_removed_writers",
 	// Format 74: A237's scoped secret syncs.
 	"secret_scoped_syncs", "secret_scoped_sync_keys", "secret_scoped_sync_deletes",
 	// Format 75: A238's secret delivery reports.
 	"secret_deliveries",
+	// Format 177: the writers somebody removed from a secrets project.
+	"secret_project_removed_writers",
 	// Format 76: A243's secret migrations.
 	"secret_migrations", "secret_migration_objects", "secret_migration_consumer_reads",
 	// Format 77: A247's rehearsals.
@@ -1053,6 +1057,7 @@ SELECT jsonb_build_object(
   'external_ca_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_checks t),
   'broker_agents', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM broker_agents t),
   'workload_identities', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM workload_identities t),
+  'secret_project_removed_writers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM secret_project_removed_writers t),
   'ownership_role_answers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ownership_role_answers t),
   'installation_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM installation_checks t),
   'expiry_interim_responders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM expiry_interim_responders t),

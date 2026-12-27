@@ -48,11 +48,23 @@ func (s *Server) runLeftValidationRecordNoticesAt(ctx context.Context, now time.
 	return queued, errors.Join(errs...)
 }
 
+// validationRecordNoticeKey names the one notice about a record. The query that
+// leaves out what was told of builds the same text in SQL.
+func validationRecordNoticeKey(record acmeDNS01OutboxPayload) string {
+	return "dns-record-left:" + crypto.SHA256Hex([]byte(record.ConfigID+"\x00"+record.RecordName+"\x00"+record.Value))
+}
+
 func (s *Server) queueLeftValidationRecordNotices(ctx context.Context, tenant string, now time.Time) (int, error) {
 	var left [][]byte
 	if err := s.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT payload FROM outbox
+		// A record that somebody was told of is left out, so that the ones behind it
+		// are reached. The key is the one that validationRecordNoticeKey builds.
+		rows, err := tx.Query(ctx, `SELECT payload FROM outbox removal
 			WHERE tenant_id = $1 AND destination = $2 AND status <> 'delivered' AND created_at < $3
+			  AND NOT EXISTS (SELECT 1 FROM outbox told WHERE told.tenant_id = $1 AND told.idempotency_key = 'dns-record-left:' ||
+			      encode(sha256(convert_to(coalesce(convert_from(removal.payload, 'UTF8')::jsonb->>'config_id', ''), 'UTF8') || '\x00'::bytea ||
+			                    convert_to(coalesce(convert_from(removal.payload, 'UTF8')::jsonb->>'record_name', ''), 'UTF8') || '\x00'::bytea ||
+			                    convert_to(coalesce(convert_from(removal.payload, 'UTF8')::jsonb->>'value', ''), 'UTF8')), 'hex'))
 			ORDER BY id LIMIT 100`, tenant, destinationACMEDNS01Cleanup, now.Add(-validationRecordOverdue))
 		if err != nil {
 			return err
@@ -68,7 +80,7 @@ func (s *Server) queueLeftValidationRecordNotices(ctx context.Context, tenant st
 		if err := json.Unmarshal(body, &record); err != nil {
 			return queued, err
 		}
-		key := "dns-record-left:" + crypto.SHA256Hex([]byte(record.ConfigID+"\x00"+record.RecordName+"\x00"+record.Value))
+		key := validationRecordNoticeKey(record)
 		payload, err := json.Marshal(notify.Alert{
 			Kind: notify.KindValidationRecordLeft, TenantID: tenant, OperationID: key, Subject: record.RecordName,
 			Severity: notify.AlertSeverityWarning,

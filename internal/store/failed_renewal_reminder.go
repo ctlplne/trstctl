@@ -51,9 +51,21 @@ func (s *Store) TenantsWithFailingRenewals(ctx context.Context) ([]string, error
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// FailingRenewalPosition is the place of a failing renewal in the order of the list.
+type FailingRenewalPosition struct {
+	NotAfter   time.Time
+	IdentityID string
+}
+
 // ListFailingRenewals returns this tenant's identities in renewal_failed whose endpoint
-// is proved to serve a certificate, at most limit, by the end of that certificate.
-func (s *Store) ListFailingRenewals(ctx context.Context, tenantID string, limit int) ([]FailingRenewal, error) {
+// is proved to serve a certificate, at most limit, by the end of that certificate, after
+// a position or from the first when after is nil.
+func (s *Store) ListFailingRenewals(ctx context.Context, tenantID string, after *FailingRenewalPosition, limit int) ([]FailingRenewal, error) {
+	var notAfter *time.Time
+	var identity *string
+	if after != nil {
+		notAfter, identity = &after.NotAfter, &after.IdentityID
+	}
 	var out []FailingRenewal
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -66,7 +78,8 @@ func (s *Store) ListFailingRenewals(ctx context.Context, tenantID string, limit 
 			   JOIN certificates c ON c.tenant_id = i.tenant_id AND c.fingerprint = `+lastServedFingerprintSQL+`
 			  WHERE i.tenant_id = $1 AND i.status = 'renewal_failed' AND i.kind = 'x509_certificate'
 			    AND c.not_after IS NOT NULL AND c.not_before IS NOT NULL AND `+notHandedOverSQL+`
-			  ORDER BY c.not_after, i.id LIMIT $2`, tenantID, limit)
+			    AND ($3::timestamptz IS NULL OR (c.not_after, i.id) > ($3::timestamptz, $4::uuid))
+			  ORDER BY c.not_after, i.id LIMIT $2`, tenantID, limit, notAfter, identity)
 		if err != nil {
 			return err
 		}

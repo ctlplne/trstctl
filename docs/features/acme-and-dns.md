@@ -422,6 +422,13 @@ removal that fails is retried for two weeks with the provider config's current
 settings, so repairing a credential finishes it, and after a day it raises a
 warning that names the record.
 
+trstctl publishes and removes in a zone one at a time. With Route 53 and Azure
+DNS the write also holds only if the set is still what was read. NS1, Akamai and
+UltraDNS offer no such condition: trstctl reads the set again after writing and
+repeats its own change if another writer undid it, but a value that another
+client adds between the read and the write can be lost. Do not let another tool
+change the same record name at the same time there.
+
 Headless operators have identical commands:
 `trstctl-cli acme dns-01 provider-configs qualification preview <id> -f request.json`,
 `... qualification run`, `... qualification history`, and

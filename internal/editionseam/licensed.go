@@ -41,7 +41,7 @@ type LicensedCSRParser func(csrDER []byte) (info crypto.CSRInfo, recognized bool
 // LicensedSPIFFESVIDFactory attaches an additional X509-SVID key/certificate
 // issuer after the server provisions its signer-backed CA. Nil keeps the core
 // Workload API's single-key response.
-type LicensedSPIFFESVIDFactory func(caCertDER []byte, caSigner crypto.DigestSigner) (spiffe.AdditionalX509SVIDIssuer, error)
+type LicensedSPIFFESVIDFactory func(caCertDER []byte, caSigner crypto.DigestSigner, status crypto.RevocationPointers) (spiffe.AdditionalX509SVIDIssuer, error)
 
 type LicensedAPIOptionsFactory func(LicensedAPIOptionsDeps) ([]api.Option, error)
 

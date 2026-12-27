@@ -3,15 +3,37 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { RevocationApproval } from "@/lib/revocationApproval";
 
+const copy = {
+  revocation: {
+    waiting: "revocationApproval.waiting",
+    closed: "revocationApproval.closed",
+    finishHelp: "revocationApproval.finishHelp",
+  },
+  handOver: {
+    waiting: "handOver.approval.waiting",
+    closed: "handOver.approval.closed",
+    finishHelp: "handOver.approval.finishHelp",
+  },
+} as const;
+
 /** What a revocation that a second person must decide waits for, with the request
  * to open. Once the request has been approved, the same button finishes the
  * revocation; nothing is entered again. A request that ended can be asked for anew. */
-export function RevocationApprovalWait({ approval, onAskAgain }: { approval: RevocationApproval | null; onAskAgain: () => void }) {
+export function RevocationApprovalWait({
+  approval,
+  onAskAgain,
+  command = "revocation",
+}: {
+  approval: RevocationApproval | null;
+  onAskAgain: () => void;
+  /** A hand-over is approved in the same way and says so in its own words. */
+  command?: keyof typeof copy;
+}) {
   const { t } = useTranslation();
   if (!approval) return null;
   return (
     <div role="status" className="mt-3 grid gap-2 rounded-control border border-border bg-muted/30 p-3 text-sm">
-      <p>{t(approval.closed ? "revocationApproval.closed" : "revocationApproval.waiting")}</p>
+      <p>{t(approval.closed ? copy[command].closed : copy[command].waiting)}</p>
       <Link to={"/approvals?request=" + encodeURIComponent(approval.requestId)} className="font-medium text-brand-accent underline">
         {t("revocationApproval.open")}
       </Link>
@@ -20,7 +42,7 @@ export function RevocationApprovalWait({ approval, onAskAgain }: { approval: Rev
           {t("revocationApproval.askAgain")}
         </Button>
       ) : (
-        <p className="text-muted-foreground">{t("revocationApproval.finishHelp")}</p>
+        <p className="text-muted-foreground">{t(copy[command].finishHelp)}</p>
       )}
     </div>
   );

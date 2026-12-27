@@ -102,8 +102,10 @@ func trustFailure(profile connector.LocalOpsConfig, err error) string {
 }
 
 // ExecuteTrustDistribution writes or removes one operator-confined anchor and
-// independently reads the file back before returning verified.
-func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsConfig, intent TrustDistributionIntent) (TrustDistributionReport, error) {
+// independently reads the file back before returning verified. notes is the
+// host's memory of the files it wrote; without one, a file found in place counts
+// as there before the run.
+func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsConfig, intent TrustDistributionIntent, notes ...*HostRollbackStore) (TrustDistributionReport, error) {
 	_ = ctx // filesystem primitives are bounded local operations.
 	intent.RunID = strings.TrimSpace(intent.RunID)
 	intent.WaveID = strings.TrimSpace(intent.WaveID)
@@ -129,6 +131,10 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 		return report, errors.New("relay: trust executor has no readback capability")
 	}
 
+	var written *HostRollbackStore
+	if len(notes) > 0 {
+		written = notes[0]
+	}
 	switch intent.Operation {
 	case TrustInstall:
 		// The file gets the certificate and nothing else: the intent's bytes
@@ -142,9 +148,18 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 			if !bytes.Equal(current, anchorPEM) && !bytes.Equal(current, intent.AnchorPEM) {
 				return report, errTrustPathOccupied
 			}
-			report.AlreadyPresent = true
-		} else if err := ops.WriteFile(intent.AnchorPath, anchorPEM); err != nil {
-			return report, fmt.Errorf("relay: install trust anchor: %w", err)
+			ours, err := written.wroteTrust(intent)
+			if err != nil {
+				return report, err
+			}
+			report.AlreadyPresent = !ours
+		} else {
+			if err := written.noteTrustWrite(intent); err != nil {
+				return report, err
+			}
+			if err := ops.WriteFile(intent.AnchorPath, anchorPEM); err != nil {
+				return report, errors.Join(fmt.Errorf("relay: install trust anchor: %w", err), written.forgetTrustWrite(intent))
+			}
 		}
 		observed, readErr := reader.ReadFile(intent.AnchorPath)
 		if readErr != nil {
@@ -180,6 +195,9 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 		if _, readErr := reader.ReadFile(intent.AnchorPath); readErr == nil {
 			return report, errors.New("relay: trust anchor remained after removal")
 		}
+		if err := written.forgetTrustWrite(intent); err != nil {
+			return report, err
+		}
 		report.Verdict = TrustVerified
 		report.ObservedFingerprint = intent.AnchorFingerprint
 		return report, nil
@@ -188,7 +206,7 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 	}
 }
 
-func runTrustDistribution(ctx context.Context, ch Channel, profile connector.LocalOpsConfig, job Job) bool {
+func runTrustDistribution(ctx context.Context, ch Channel, profile connector.LocalOpsConfig, notes *HostRollbackStore, job Job) bool {
 	var intent TrustDistributionIntent
 	if err := decodeJobPayload(job.Payload, &intent); err != nil {
 		report(ctx, ch, job, OutcomeFailed, "job payload is not a trust distribution intent")
@@ -197,7 +215,7 @@ func runTrustDistribution(ctx context.Context, ch Channel, profile connector.Loc
 	if intent.Operation == TrustRemoveDistrusted {
 		return runDistrustedRootRemoval(ctx, ch, profile, job, intent)
 	}
-	result, err := ExecuteTrustDistribution(ctx, profile, intent)
+	result, err := ExecuteTrustDistribution(ctx, profile, intent, notes)
 	if err != nil {
 		report(ctx, ch, job, OutcomeFailed, trustFailure(profile, err))
 		return false

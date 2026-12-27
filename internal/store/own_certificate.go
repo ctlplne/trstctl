@@ -30,7 +30,7 @@ type OwnCertificate struct {
 // of a transparency log are no second place, and neither is an address that serves another
 // certificate by now.
 func sightingElsewhereSQL(address string) string {
-	return `f.kind = 'x509_certificate' AND f.provenance LIKE 'network%' AND f.triage_status <> 'remediated'
+	return `f.kind = 'x509_certificate' AND ` + addressReadSQL("f") + ` AND f.triage_status <> 'remediated'
 	        AND lower(btrim(f.ref)) <> lower(btrim(` + address + `))`
 }
 

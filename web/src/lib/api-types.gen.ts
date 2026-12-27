@@ -1659,7 +1659,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1671,7 +1671,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -6631,12 +6631,13 @@ export interface HandOverItem {
   identity_id: string;
   name: string;
   owner?: { email?: string; name: string };
-  result?: "handed_over" | "would_hand_over" | "already_handed_over" | "cannot_hand_over" | "failed";
+  result?: "handed_over" | "would_hand_over" | "already_handed_over" | "cannot_hand_over" | "failed" | "taken_back" | "would_take_back" | "not_handed_over" | "cannot_take_back";
   state: string;
 }
 
 export interface HandedOverList {
   items: HandOverItem[];
+  truncated?: boolean;
 }
 
 export interface HomeAttention {
@@ -6836,6 +6837,7 @@ export interface IdentityHandOverRequest {
 }
 
 export interface IdentityHandOverResult {
+  approval_required: boolean;
   items: HandOverItem[];
   preview: boolean;
 }
@@ -6903,6 +6905,16 @@ export interface IdentityRevocationReport {
 export interface IdentityStatusSummary {
   by_status: Record<string, unknown>;
   total: number;
+}
+
+export interface IdentityTakeBackRequest {
+  identity_ids: string[];
+  preview?: boolean;
+}
+
+export interface IdentityTakeBackResult {
+  items: HandOverItem[];
+  preview: boolean;
 }
 
 export interface IdentityTransitionPreview {
@@ -11574,7 +11586,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;

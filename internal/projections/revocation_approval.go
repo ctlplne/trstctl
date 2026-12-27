@@ -34,6 +34,14 @@ const (
 	// identities was used. The identities' own transitions follow it.
 	EventIdentityRevocationBatchAuthorized = "identity.revocation.batch.authorized"
 
+	// RevocationSetActionHandOver is the approval of a set of sites that are handed
+	// over together. It ends their care as a revocation of the set would.
+	RevocationSetActionHandOver = "hand_over_identities"
+
+	// EventIdentityHandOverBatchAuthorized records that the approval of a set of
+	// sites to hand over was used. The identities' own transitions follow it.
+	EventIdentityHandOverBatchAuthorized = "identity.hand_over.batch.authorized"
+
 	revocationSetMemberPrefix = "member:"
 	revocationSetDigestPrefix = "set-sha256:"
 )
@@ -75,7 +83,7 @@ func RevocationSetBinding(action string, members []RevocationSetMember) (resourc
 }
 
 func revocationSetKindWord(action string) string {
-	if action == RevocationSetActionIdentities {
+	if action == RevocationSetActionIdentities || action == RevocationSetActionHandOver {
 		return "identities"
 	}
 	return "certificates"
@@ -135,4 +143,15 @@ func (p *Projector) applyIdentityRevocationBatchAuthorizedTx(ctx context.Context
 		return errors.New("projections: identity revocation authorization is incomplete")
 	}
 	return p.consumeRevocationSetApproval(ctx, tx, event, payload.Approval, RevocationSetActionIdentities)
+}
+
+func (p *Projector) applyIdentityHandOverBatchAuthorizedTx(ctx context.Context, tx pgx.Tx, event events.Event) error {
+	var payload IdentityRevocationBatchAuthorized
+	if err := decode(event, &payload); err != nil {
+		return err
+	}
+	if len(payload.RequestBinding) != 64 || strings.TrimSpace(payload.Reason) == "" {
+		return errors.New("projections: hand-over authorization is incomplete")
+	}
+	return p.consumeRevocationSetApproval(ctx, tx, event, payload.Approval, RevocationSetActionHandOver)
 }

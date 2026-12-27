@@ -85,7 +85,7 @@ func (s *Store) CertificatePresenceAfterRunTx(ctx context.Context, tx pgx.Tx, te
 		          AND c.fingerprint IN (SELECT fingerprint FROM listed)
 		          AND c.fingerprint NOT IN (SELECT fingerprint FROM still_listed)),
 		     met AS MATERIALIZED (
-		       SELECT lower(f.fingerprint) AS fingerprint, bool_or(f.provenance LIKE 'network%') AS served FROM discovery_findings f
+		       SELECT lower(f.fingerprint) AS fingerprint, bool_or(`+addressReadSQL("f")+`) AS served FROM discovery_findings f
 		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.run_id = $2::uuid
 		          AND f.source_id = (SELECT source_id FROM ended)
 		        GROUP BY 1)
@@ -104,10 +104,18 @@ func (s *Store) CertificatePresenceAfterRunTx(ctx context.Context, tx pgx.Tx, te
 	return out, nil
 }
 
+// addressReadSQL holds for a finding alias that is a reading of a network address: a scan of
+// the network made it, under a source of that kind. A host's own report says what is on the
+// host, and it cannot say what an address serves, whatever provenance it gives. $1 is the tenant.
+func addressReadSQL(alias string) string {
+	return "(" + alias + ".provenance LIKE 'network%' AND " + alias + ".source_id IN " +
+		"(SELECT s.id FROM discovery_sources s WHERE s.tenant_id = $1 AND s.kind = 'network'))"
+}
+
 // scanPlaceSQL names the place that finding alias describes: for a network read the network and
 // the address, whichever source read it, and otherwise the source and what it read.
 func scanPlaceSQL(alias string) string {
-	return "(CASE WHEN " + alias + ".provenance LIKE 'network%' THEN " + alias + ".provenance ELSE " + alias + ".source_id::text || ' ' || " + alias + ".ref END)"
+	return "(CASE WHEN " + addressReadSQL(alias) + " THEN " + alias + ".provenance ELSE " + alias + ".source_id::text || ' ' || " + alias + ".ref END)"
 }
 
 // currentSightingsSQL turns the findings in "read" into "shown": those that their place
@@ -171,7 +179,7 @@ func (s *Store) certificatesReplacedByScanTx(ctx context.Context, tx pgx.Tx, ten
 		     latest AS MATERIALIZED (
 		       SELECT DISTINCT ON (f.ref) f.ref, lower(f.fingerprint) AS fingerprint, f.run_id
 		         FROM discovery_findings f JOIN ended ON f.source_id = ended.source_id
-		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.provenance LIKE 'network%'
+		        WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND `+addressReadSQL("f")+`
 		        ORDER BY f.ref, f.last_seen_at DESC, f.id DESC),
 		     replaced AS MATERIALIZED (
 		       SELECT DISTINCT ON (c.fingerprint) c.fingerprint, latest.ref AS address, latest.fingerprint AS successor

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/migration"
@@ -39,6 +40,9 @@ func targetExecution(target store.DeploymentTarget) (model, agentID string) {
 	return migration.ExecutionHost, hostAgent
 }
 
+// unnamedAgent stands for an agent whose name the caller may not read.
+const unnamedAgent = "the agent of this service"
+
 // migrationNeeds lists the job kinds and the agent a run depends on for one
 // target, and names that agent.
 func (a *API) migrationNeeds(ctx context.Context, tenantID string, target store.DeploymentTarget) (string, []migration.Need) {
@@ -56,6 +60,10 @@ func (a *API) migrationNeeds(ctx context.Context, tenantID string, target store.
 	}
 	if agentID == "" {
 		return "", needs
+	}
+	if !applicationSectionAllowed(ctx, tenantID, authz.AgentsRead) {
+		return "", append(needs, migration.Need{Kind: migration.NeedAgent, Name: unnamedAgent,
+			Detail: "which agent this is, and whether it reports, is shown to people with agents:read"})
 	}
 	agent, err := a.store.GetAgent(ctx, tenantID, agentID)
 	if err != nil {

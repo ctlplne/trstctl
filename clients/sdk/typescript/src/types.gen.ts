@@ -6537,6 +6537,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/identities/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take handed-over sites back while their certificates are valid: renewal and watching go on; with preview true, only say what would happen */
+        post: operations["takeBackIdentities"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities/{id}": {
         parameters: {
             query?: never;
@@ -16765,7 +16782,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -16779,7 +16796,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -23670,11 +23687,13 @@ export interface components {
                 name: string;
             };
             /** @enum {string} */
-            result?: "handed_over" | "would_hand_over" | "already_handed_over" | "cannot_hand_over" | "failed";
+            result?: "handed_over" | "would_hand_over" | "already_handed_over" | "cannot_hand_over" | "failed" | "taken_back" | "would_take_back" | "not_handed_over" | "cannot_take_back";
             state: string;
         };
         HandedOverList: {
             items: components["schemas"]["HandOverItem"][];
+            /** @description Older hand-overs exist than the list holds: it ends at the newest 1,000. */
+            truncated?: boolean;
         };
         HomeAttention: {
             /** @description Sites whose renewal keeps failing until the old agent on their host is replaced, the certificate that ends first before the others. */
@@ -24170,6 +24189,8 @@ export interface components {
             preview?: boolean;
         };
         IdentityHandOverResult: {
+            /** @description Another person approves the hand-over before anything happens. */
+            approval_required: boolean;
             items: components["schemas"]["HandOverItem"][];
             preview: boolean;
         };
@@ -24318,6 +24339,16 @@ export interface components {
             };
             /** Format: int64 */
             total: number;
+        };
+        IdentityTakeBackRequest: {
+            /** @description The handed-over sites to take back, one identity each. */
+            identity_ids: string[];
+            /** @description Say what would happen and change nothing. */
+            preview?: boolean;
+        };
+        IdentityTakeBackResult: {
+            items: components["schemas"]["HandOverItem"][];
+            preview: boolean;
         };
         IdentityTransitionPreview: {
             capability: string;
@@ -30463,7 +30494,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -54760,6 +54791,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HandedOverList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeBackIdentities: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityTakeBackRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityTakeBackResult"];
                 };
             };
             /** @description client error */

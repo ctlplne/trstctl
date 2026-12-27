@@ -1172,6 +1172,13 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		}
 		defer stopGateway()
 	}
+	// Nothing delivers yet: what a delivery left behind when the agent stopped can
+	// be removed now, and holds a private key.
+	if removed, err := connector.RemoveStagedLeftovers(hostProfile); err != nil {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: some files of an interrupted delivery could not be removed: %v\n", err)
+	} else if removed > 0 {
+		fmt.Printf("trstctl-agent: removed %d files that an interrupted delivery left behind\n", removed)
+	}
 	var hostRollback *relay.HostRollbackStore
 	// A network relay keeps a store too: a remote Envoy's TLS posture (A104)
 	// restores the predecessor this relay recorded before it changed anything.

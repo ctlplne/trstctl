@@ -34,9 +34,21 @@ func (s *Store) TenantsWithKeyCompromise(ctx context.Context, since time.Time) (
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// KeyCompromisePosition is the place of a certificate in the order of the untold.
+type KeyCompromisePosition struct {
+	RevokedAt     time.Time
+	CertificateID string
+}
+
 // UntoldKeyCompromises lists the certificates with an owner, revoked for key
-// compromise since the given time, about which nobody has been told personally.
-func (s *Store) UntoldKeyCompromises(ctx context.Context, tenantID string, since time.Time, limit int) ([]KeyCompromisedCertificate, error) {
+// compromise since the given time, about which nobody has been told, after a
+// position or from the first when after is nil.
+func (s *Store) UntoldKeyCompromises(ctx context.Context, tenantID string, since time.Time, after *KeyCompromisePosition, limit int) ([]KeyCompromisedCertificate, error) {
+	var revokedAt *time.Time
+	var certificate *string
+	if after != nil {
+		revokedAt, certificate = &after.RevokedAt, &after.CertificateID
+	}
 	var out []KeyCompromisedCertificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -48,7 +60,8 @@ func (s *Store) UntoldKeyCompromises(ctx context.Context, tenantID string, since
 			   AND c.revoked_at >= $2 AND c.owner_id IS NOT NULL
 			   AND c.id::text NOT IN (SELECT split_part(o.idempotency_key, ':', 2) FROM outbox o
 			        WHERE o.tenant_id = $1 AND o.idempotency_key LIKE $3)
-			 ORDER BY c.revoked_at, c.id LIMIT $4`, tenantID, since, KeyCompromiseNoticePrefix+"%", limit)
+			   AND ($5::timestamptz IS NULL OR (c.revoked_at, c.id) > ($5::timestamptz, $6::uuid))
+			 ORDER BY c.revoked_at, c.id LIMIT $4`, tenantID, since, KeyCompromiseNoticePrefix+"%", limit, revokedAt, certificate)
 		if err != nil {
 			return err
 		}

@@ -1354,7 +1354,7 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		if s.licensedSPIFFESVIDFactory == nil {
 			return nil, errors.New("server: hybrid SPIFFE SVIDs requested but the additional issuer is unavailable")
 		}
-		additional, err := s.licensedSPIFFESVIDFactory(caCertDER, caSigner)
+		additional, err := s.licensedSPIFFESVIDFactory(caCertDER, caSigner, pointers)
 		if err != nil {
 			return nil, fmt.Errorf("server: build licensed SPIFFE X509-SVID issuer: %w", err)
 		}

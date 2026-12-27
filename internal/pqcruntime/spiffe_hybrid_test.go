@@ -29,7 +29,7 @@ func TestSPIFFEHybridAdditionalSVIDInteroperatesWithOpenSSL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, err := NewSPIFFEHybridSVIDIssuer(caDER, caKey)
+	issuer, err := NewSPIFFEHybridSVIDIssuer(caDER, caKey, boundarycrypto.RevocationPointers{})
 	if err != nil {
 		t.Fatal(err)
 	}

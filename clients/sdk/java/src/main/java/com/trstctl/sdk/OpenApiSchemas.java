@@ -681,6 +681,8 @@ public final class OpenApiSchemas {
       "IdentityRequest",
       "IdentityRevocationReport",
       "IdentityStatusSummary",
+      "IdentityTakeBackRequest",
+      "IdentityTakeBackResult",
       "IdentityTransitionPreview",
       "IncidentCloseRequest",
       "IncidentClosure",

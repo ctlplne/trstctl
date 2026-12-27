@@ -95,7 +95,7 @@ var approvalOperations = []ApprovalOperation{
 	{"identity_profile", []string{"change"}, ApprovalCertificates},
 	{"ca_authority", []string{"issue"}, ApprovalCertificates},
 	// One approval covers one named set of certificates or identities that a command revokes.
-	{"revocation_set", []string{"revoke_certificates", "revoke_identities"}, ApprovalCertificates},
+	{"revocation_set", []string{"revoke_certificates", "revoke_identities", "hand_over_identities"}, ApprovalCertificates},
 	// A CA certificate signed for a key held outside trstctl: the CA's own work.
 	{"revocation_set", []string{"revoke_ca_certificates"}, ApprovalCACeremonies},
 	{"ephemeral", []string{"issue"}, ApprovalCertificates},

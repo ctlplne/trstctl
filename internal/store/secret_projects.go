@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -136,6 +137,9 @@ func (s *Store) ApplySecretProjectMemberGrantedTx(ctx context.Context, tx pgx.Tx
 	if envs == nil {
 		envs = []string{}
 	}
+	if err := s.noteRemovedWriterTx(ctx, tx, tenantID, m.Project, m.Subject, &m, m.GrantedBy, m.GrantedAt, seq); err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO secret_project_members (tenant_id, project, subject, role, environments, granted_by, granted_at, event_sequence, granted_via, grant_reason)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -148,10 +152,63 @@ func (s *Store) ApplySecretProjectMemberGrantedTx(ctx context.Context, tx pgx.Tx
 	return err
 }
 
+// removedWriterStanding is how long a writer whom somebody removed goes on counting
+// as a second person for the one who removed them.
+const removedWriterStanding = 30 * 24 * time.Hour
+
+// noteRemovedWriterTx keeps who ended a person's right to write in some environment
+// of a project. next is the grant that replaces theirs, or nil when they are removed.
+func (s *Store) noteRemovedWriterTx(ctx context.Context, tx pgx.Tx, tenantID, project, subject string, next *SecretProjectMember, by string, at time.Time, seq int64) error {
+	var role string
+	var environments []string
+	err := tx.QueryRow(ctx, `SELECT role, environments FROM secret_project_members
+		 WHERE tenant_id = $1 AND project = $2 AND subject = $3 AND event_sequence < $4`,
+		tenantID, project, subject, seq).Scan(&role, &environments)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil || by == "" || !writesSecrets(role) {
+		return err
+	}
+	if next != nil && writesSecrets(next.Role) && coversEnvironments(next.Environments, environments) {
+		return nil
+	}
+	if environments == nil {
+		environments = []string{}
+	}
+	// A second removal by the same person adds to what the first one took.
+	_, err = tx.Exec(ctx, `
+		INSERT INTO secret_project_removed_writers AS kept (tenant_id, project, subject, removed_by, removed_at, environments, event_sequence)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (tenant_id, project, subject, removed_by) DO UPDATE
+		   SET removed_at = EXCLUDED.removed_at, event_sequence = EXCLUDED.event_sequence,
+		       environments = CASE WHEN cardinality(kept.environments) = 0 OR cardinality(EXCLUDED.environments) = 0 THEN '{}'
+		            ELSE ARRAY(SELECT DISTINCT unnest(kept.environments || EXCLUDED.environments) ORDER BY 1) END
+		 WHERE kept.event_sequence < EXCLUDED.event_sequence`,
+		tenantID, project, subject, by, at.UTC(), environments, seq)
+	return err
+}
+
+func writesSecrets(role string) bool {
+	return role == SecretProjectRoleDeveloper || role == SecretProjectRoleAdmin
+}
+
+// coversEnvironments reports whether a grant for have includes all of had. A grant that
+// names no environment holds every one.
+func coversEnvironments(have, had []string) bool {
+	if len(have) == 0 {
+		return true
+	}
+	return len(had) > 0 && !slices.ContainsFunc(had, func(env string) bool { return !slices.Contains(have, env) })
+}
+
 // ApplySecretProjectMemberRevokedTx projects a revocation.
-func (s *Store) ApplySecretProjectMemberRevokedTx(ctx context.Context, tx pgx.Tx, tenantID, project, subject string, sequence uint64) error {
+func (s *Store) ApplySecretProjectMemberRevokedTx(ctx context.Context, tx pgx.Tx, tenantID, project, subject, revokedBy string, at time.Time, sequence uint64) error {
 	seq, err := secretProjectSequence(sequence)
 	if err != nil {
+		return err
+	}
+	if err := s.noteRemovedWriterTx(ctx, tx, tenantID, project, subject, nil, revokedBy, at, seq); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `

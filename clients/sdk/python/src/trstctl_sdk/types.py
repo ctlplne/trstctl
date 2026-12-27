@@ -9185,6 +9185,7 @@ HandedOverList = TypedDict(
     'HandedOverList',
     {
         'items': list[dict[str, Any]],
+        'truncated': bool,
     },
     total=False,
 )
@@ -9472,6 +9473,7 @@ IdentityHandOverRequest = TypedDict(
 IdentityHandOverResult = TypedDict(
     'IdentityHandOverResult',
     {
+        'approval_required': bool,
         'items': list[dict[str, Any]],
         'preview': bool,
     },
@@ -9575,6 +9577,24 @@ IdentityStatusSummary = TypedDict(
     {
         'by_status': dict[str, Any],
         'total': int,
+    },
+    total=False,
+)
+
+IdentityTakeBackRequest = TypedDict(
+    'IdentityTakeBackRequest',
+    {
+        'identity_ids': list[str],
+        'preview': bool,
+    },
+    total=False,
+)
+
+IdentityTakeBackResult = TypedDict(
+    'IdentityTakeBackResult',
+    {
+        'items': list[dict[str, Any]],
+        'preview': bool,
     },
     total=False,
 )

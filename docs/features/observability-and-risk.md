@@ -374,6 +374,9 @@ the record was changed. A finding from Let's Encrypt that trstctl did not order 
 somebody else proved control of the name. In both cases, ask the owner of the name, revoke
 at the issuer, and check who can change the zone and its web server.
 
+This alarm always goes to the channels of your trust-operations rules. The rule of
+each owner whose name is in the certificate adds to them and never replaces them.
+
 **What it does not cover.** CT monitoring sees exactly the domains and IP addresses you
 list and the logs you poll — nothing else. A domain or address you have not added, or a log
 you do not configure,

@@ -1484,7 +1484,8 @@ approval, and the server then checks, at that moment, that
 
 1. the caller is the person who opened the request, or who created the API token that did,
 2. the tenant has single-operator mode on,
-3. no other active member holds the right that decides this kind of request (the table below), and
+3. no other active member holds the right that decides this kind of request (the table below; for a
+   restricted secrets environment, see the paragraph after it), and
 4. the deployment does not run `ca.governance_mode: regulated`.
 
 From the CLI, add `--single-operator=true` to `trstctl-cli ca ceremonies
@@ -1517,6 +1518,13 @@ recorded its standing when it was made keeps what was decided then.
 
 `GET /api/v1/tenant/single-operator` lists, for each of these kinds, whether you may approve
 alone now and who else can decide it; the console shows the same list under Settings.
+
+A change under a restricted environment of a secrets project is different: only people who hold
+`secrets:write` **and** are developers or administrators of the project for that environment can
+decide it. Somebody you took out of those writers in the last 30 days still counts for you,
+whether you removed them, made them a viewer or took the environment from them. So nobody stands
+alone by removing the other writer and adding them back afterwards. The project's page under
+**Secrets** lists its members and their environments.
 
 | Gate | Where the mark goes |
 |---|---|

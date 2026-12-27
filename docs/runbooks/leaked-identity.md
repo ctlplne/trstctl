@@ -72,7 +72,11 @@ trstctl-cli --force workloads identities revoke -f revoke.json
 
 Revoking does three things. The serial numbers go on the revocation list of the
 Workload API CA. Host agents stop serving the identity, close the streams that
-carry it and forget the key, at their next heartbeat (30 seconds or less).
+carry it and forget the key, at their next heartbeat (30 seconds or less). An
+agent from an earlier release does not do that: upgrade or stop it, and check in
+the list that each host took the change. All live certificates of the identity
+are revoked, also one handed out while you decided, and both certificates of a
+hybrid pair.
 No new certificate or token follows until a person releases the identity:
 
 ```sh

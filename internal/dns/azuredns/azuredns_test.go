@@ -5,10 +5,13 @@ package azuredns_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,6 +122,12 @@ func (f *fakeAzure) handle(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.calls++
 
+	if current, present := f.records[rel]; r.Header.Get("If-Match") != "" && (!present || r.Header.Get("If-Match") != etagOf(current)) ||
+		r.Header.Get("If-None-Match") == "*" && present {
+		http.Error(w, `{"error":{"code":"PreconditionFailed","message":"the record set changed"}}`, http.StatusPreconditionFailed)
+		return
+	}
+
 	switch r.Method {
 	case http.MethodGet:
 		set, present := f.records[rel]
@@ -131,7 +140,7 @@ func (f *fakeAzure) handle(w http.ResponseWriter, r *http.Request) {
 			records = append(records, map[string][]string{"value": {value}})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"properties": map[string]any{"TTL": 60, "TXTRecords": records}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"etag": etagOf(set), "properties": map[string]any{"TTL": 60, "TXTRecords": records}})
 
 	case http.MethodPut:
 		var rs struct {
@@ -173,6 +182,11 @@ func (f *fakeAzure) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"code":"MethodNotAllowed","message":"unsupported"}}`,
 			http.StatusMethodNotAllowed)
 	}
+}
+
+// etagOf names the content of a record set, as Azure's etag names its version.
+func etagOf(set map[string]bool) string {
+	return fmt.Sprintf("%q", slices.Sorted(maps.Keys(set)))
 }
 
 // txtRelFromPath extracts {rel} from a path of the shape

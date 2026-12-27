@@ -145,6 +145,11 @@ func (s *Server) WorkloadIdentities(ctx context.Context, tenantID string) ([]api
 	if err != nil {
 		return nil, err
 	}
+	return s.workloadIdentitiesFrom(ctx, tenantID, rows, "")
+}
+
+// workloadIdentitiesFrom is what rows say, about only one identity when only names it.
+func (s *Server) workloadIdentitiesFrom(ctx context.Context, tenantID string, rows []store.WorkloadIdentity, only string) ([]api.WorkloadIdentity, error) {
 	holds, hosts := map[string]store.WorkloadIdentity{}, map[string]store.WorkloadIdentity{}
 	for _, row := range rows {
 		switch row.Kind {
@@ -214,7 +219,7 @@ func (s *Server) WorkloadIdentities(ctx context.Context, tenantID string) ([]api
 	// An entry that nothing has asked for yet is an identity too.
 	if s.protocols != nil && s.protocols.spiffe != nil && s.protocols.spiffe.tenantID == tenantID {
 		for _, entry := range s.protocols.spiffe.entries {
-			if entry.ParentID == "" {
+			if entry.ParentID == "" || only != "" && entry.SPIFFEID != only {
 				continue
 			}
 			if err := add(entry.SPIFFEID, workloadHost(entry.ParentID), store.WorkloadIdentity{}); err != nil {
@@ -228,7 +233,11 @@ func (s *Server) WorkloadIdentities(ctx context.Context, tenantID string) ([]api
 // PlanWorkloadRevocation says what a revocation of an identity, or of one
 // certificate of it, would do.
 func (s *Server) PlanWorkloadRevocation(ctx context.Context, tenantID, spiffeID, serial string) (api.WorkloadRevocationPlan, error) {
-	items, err := s.WorkloadIdentities(ctx, tenantID)
+	rows, err := s.store.WorkloadRowsOfIdentity(ctx, tenantID, spiffeID)
+	if err != nil {
+		return api.WorkloadRevocationPlan{}, err
+	}
+	items, err := s.workloadIdentitiesFrom(ctx, tenantID, rows, spiffeID)
 	if err != nil {
 		return api.WorkloadRevocationPlan{}, err
 	}
@@ -260,7 +269,8 @@ func (s *Server) PlanWorkloadRevocation(ctx context.Context, tenantID, spiffeID,
 func workloadRevocationConsequences(plan api.WorkloadRevocationPlan) []string {
 	out := []string{
 		"The serial numbers go on the revocation list of the Workload API CA. Receivers that check the list refuse these certificates as soon as they fetch it.",
-		"Host agents stop serving the identity, close the streams that carry it and forget the key, at their next heartbeat.",
+		"Host agents stop serving the identity, close the streams that carry it and forget the key, at their next heartbeat. " +
+			"An agent from an earlier release does not: upgrade or stop it, and check in the list that each host took the change.",
 		"No new certificate or token is issued for this identity until a person releases it.",
 	}
 	if !plan.LastExpiry.IsZero() {
@@ -279,10 +289,11 @@ func (s *Server) RevokeWorkloadIdentity(ctx context.Context, tenantID, by, spiff
 	if s.spiffeRevoc == nil {
 		return plan, errors.New("server: the Workload API CA publishes no revocation list")
 	}
+	// One certificate is named by its number. The whole identity names none: what is
+	// live is read in the transaction that holds it.
 	serials := []string{}
-	for i := range plan.Certificates {
-		serials = append(serials, plan.Certificates[i].Serial)
-		plan.Certificates[i].Revoked = true
+	if serial != "" {
+		serials = append(serials, serial)
 	}
 	if err := s.orch.RecordWorkloadIdentityRevoked(ctx, tenantID, projections.WorkloadIdentityRevoked{
 		CAID: spiffeCAID(tenantID), SPIFFEID: spiffeID, Serials: serials,
@@ -290,7 +301,11 @@ func (s *Server) RevokeWorkloadIdentity(ctx context.Context, tenantID, by, spiff
 	}); err != nil {
 		return plan, err
 	}
-	plan.Held = true
+	// What was handed out while the revocation was read is revoked as well, and is named.
+	plan, err = s.PlanWorkloadRevocation(ctx, tenantID, spiffeID, serial)
+	if err != nil {
+		return plan, err
+	}
 	return plan, s.spiffeRevoc.publishDueCRL(ctx, tenantID)
 }
 

@@ -36,6 +36,7 @@ import (
 	"time"
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/dns/egress"
+	"trstctl.com/trstctl/internal/dns/recordset"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -135,7 +136,27 @@ func (p *Provider) recordURL(name string) string {
 // there already. NS1 creates a record with PUT and changes one with POST.
 // Presenting a value twice changes nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
+	var blind bool // the credential may not read, so there is nothing to check afterwards
+	return recordset.Settle(func() error { return p.add(ctx, name, value, &blind) }, p.holds(ctx, name, value, true, &blind))
+}
+
+// holds says whether value is in the record, or is not, as present asks.
+func (p *Provider) holds(ctx context.Context, name, value string, present bool, blind *bool) func() (bool, error) {
+	return func() (bool, error) {
+		if *blind {
+			return true, nil
+		}
+		record, _, err := p.read(ctx, name)
+		if mayNotRead(err) {
+			return true, nil
+		}
+		return (record.index(value) >= 0) == present, err
+	}
+}
+
+func (p *Provider) add(ctx context.Context, name, value string, blind *bool) error {
 	record, found, err := p.read(ctx, name)
+	*blind = mayNotRead(err)
 	if err != nil && !mayNotRead(err) {
 		return fmt.Errorf("ns1: present %s: %w", name, err)
 	}
@@ -157,7 +178,13 @@ func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
 // no other answer is left. A value that is already gone is a no-op, so a retried
 // cleanup never errors (AN-5).
 func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
+	var blind bool // the credential may not read, so there is nothing to check afterwards
+	return recordset.Settle(func() error { return p.drop(ctx, name, value, &blind) }, p.holds(ctx, name, value, false, &blind))
+}
+
+func (p *Provider) drop(ctx context.Context, name, value string, blind *bool) error {
 	record, found, err := p.read(ctx, name)
+	*blind = mayNotRead(err)
 	if mayNotRead(err) {
 		record.Answers, found, err = []answer{{Answer: []string{value}}}, true, nil
 	}

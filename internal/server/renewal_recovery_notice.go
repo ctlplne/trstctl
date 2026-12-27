@@ -60,7 +60,14 @@ func (s *Server) runRenewalRecoveryNoticesAt(ctx context.Context, now time.Time)
 }
 
 func (s *Server) queueRenewalRecoveryNotices(ctx context.Context, tenant string, since, now time.Time) (int, error) {
-	recoveries, err := s.store.ListRenewalRecoveries(ctx, tenant, since, now, renewalRecoveryNoticeBatch)
+	recoveries, err := sweepPage(s, "renewal-recoveries", tenant, renewalRecoveryNoticeBatch,
+		func(after *int64) ([]store.RenewalRecovery, error) {
+			var from int64
+			if after != nil {
+				from = *after
+			}
+			return s.store.ListRenewalRecoveries(ctx, tenant, since, now, from, renewalRecoveryNoticeBatch)
+		}, func(r store.RenewalRecovery) int64 { return r.Sequence })
 	if err != nil {
 		return 0, err
 	}

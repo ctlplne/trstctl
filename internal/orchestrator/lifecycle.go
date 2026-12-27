@@ -48,7 +48,8 @@ type edge struct{ from, to State }
 //	renewing       -> deployed | renewal_failed | revoked
 //	renewal_failed -> renewing | deployed | revoked
 //	revoked        -> retired        (retired is terminal)
-//	issued, deployed, renewing, renewal_failed -> handed_over (terminal; hand-over command only)
+//	issued, deployed, renewing, renewal_failed -> handed_over (hand-over command only)
+//	handed_over    -> issued | deployed | renewal_failed (take-back command only)
 var transitionEvents = map[edge]string{
 	{StateRequested, StateIssued}: "identity.issued",
 	// A requested identity never had a certificate: closing it revokes nothing.
@@ -78,6 +79,10 @@ var transitionEvents = map[edge]string{
 	{StateDeployed, StateHandedOver}:      "identity.handed_over",
 	{StateRenewing, StateHandedOver}:      "identity.handed_over",
 	{StateRenewalFailed, StateHandedOver}: "identity.handed_over",
+	// The way back while the certificate is valid. Only the take-back command takes these.
+	{StateHandedOver, StateIssued}:        "identity.taken_back",
+	{StateHandedOver, StateDeployed}:      "identity.taken_back",
+	{StateHandedOver, StateRenewalFailed}: "identity.taken_back",
 }
 
 // sideEffects maps transitions that require an external call to the outbox
@@ -101,9 +106,10 @@ var sideEffects = map[edge]string{
 }
 
 // restrictedEdge holds for the edges that no generic lifecycle request may take: a verified
-// host rollback or purge, and the renewal of an installation that nobody confirmed.
+// host rollback or purge, the renewal of an installation that nobody confirmed, and the
+// hand-over of a site and its way back.
 func restrictedEdge(from, to State) bool {
-	return from == StateDeployed && to == StateIssued || from == StateIssued && to == StateRenewing || to == StateHandedOver
+	return from == StateDeployed && to == StateIssued || from == StateIssued && to == StateRenewing || to == StateHandedOver || from == StateHandedOver
 }
 
 // CanTransition reports whether from -> to is a valid lifecycle transition.

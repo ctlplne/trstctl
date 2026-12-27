@@ -210,6 +210,7 @@ const (
 	EventIdentityRenewalRecovered   = "identity.renewal_recovered"
 	EventIdentityRetired            = "identity.retired"
 	EventIdentityHandedOver         = "identity.handed_over"
+	EventIdentityTakenBack          = "identity.taken_back"
 	EventCertificateRecorded        = "certificate.recorded"
 	EventCertificateCustodyAttested = "certificate.custody.attested"
 	// EventCertificateCustodyDeviceAttested records a device-bound custody
@@ -6727,6 +6728,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIdentityRenewalRecovered:                 {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true},
 	EventIdentityRetired:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
 	EventIdentityHandedOver:                       {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
+	EventIdentityTakenBack:                        {1: true},
+	EventIdentityHandOverBatchAuthorized:          {1: true},
 	EventCertificateRecorded:                      {1: true, CertificateApprovalEventSchemaVersion: true, CertificateValidityEventSchemaVersion: true, CertificateObservationEventSchemaVersion: true},
 	EventCertificateCustodyAttested:               {1: true},
 	EventCertificateCustodyDeviceAttested:         {1: true},
@@ -7033,6 +7036,7 @@ var lifecycleEventTypes = map[string]bool{
 	EventIdentityRenewalRecovered: true,
 	EventIdentityRetired:          true,
 	EventIdentityHandedOver:       true,
+	EventIdentityTakenBack:        true,
 }
 
 // LifecycleEventRegistered reports whether the projector decodes eventType as
@@ -8271,6 +8275,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.CompleteCertificateRevocationAuthorityTx(ctx, tx, e, nil)
 	case EventCertificateRevocationBatchApplied:
 		return p.applyCertificateRevocationBatchTx(ctx, tx, e)
+	case EventIdentityHandOverBatchAuthorized:
+		return p.applyIdentityHandOverBatchAuthorizedTx(ctx, tx, e)
 	case EventIdentityRevocationBatchAuthorized:
 		return p.applyIdentityRevocationBatchAuthorizedTx(ctx, tx, e)
 	case EventCertificateSubjectKeyCompromised:

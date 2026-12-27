@@ -10332,6 +10332,7 @@
               "change",
               "revoke_certificates",
               "revoke_identities",
+              "hand_over_identities",
               "revoke_ca_certificates",
               "csr",
               "issue_certificate",
@@ -10427,6 +10428,7 @@
               "change",
               "revoke_certificates",
               "revoke_identities",
+              "hand_over_identities",
               "revoke_ca_certificates",
               "csr",
               "issue_certificate",
@@ -34627,7 +34629,11 @@
               "would_hand_over",
               "already_handed_over",
               "cannot_hand_over",
-              "failed"
+              "failed",
+              "taken_back",
+              "would_take_back",
+              "not_handed_over",
+              "cannot_take_back"
             ],
             "type": "string"
           },
@@ -34649,6 +34655,10 @@
               "$ref": "#/components/schemas/HandOverItem"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "Older hand-overs exist than the list holds: it ends at the newest 1,000.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -36263,6 +36273,10 @@
       },
       "IdentityHandOverResult": {
         "properties": {
+          "approval_required": {
+            "description": "Another person approves the hand-over before anything happens.",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/HandOverItem"
@@ -36275,6 +36289,7 @@
         },
         "required": [
           "preview",
+          "approval_required",
           "items"
         ],
         "type": "object"
@@ -36772,6 +36787,46 @@
         "required": [
           "total",
           "by_status"
+        ],
+        "type": "object"
+      },
+      "IdentityTakeBackRequest": {
+        "properties": {
+          "identity_ids": {
+            "description": "The handed-over sites to take back, one identity each.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "preview": {
+            "description": "Say what would happen and change nothing.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identity_ids"
+        ],
+        "type": "object"
+      },
+      "IdentityTakeBackResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HandOverItem"
+            },
+            "type": "array"
+          },
+          "preview": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "preview",
+          "items"
         ],
         "type": "object"
       },
@@ -58333,6 +58388,7 @@
               "change",
               "revoke_certificates",
               "revoke_identities",
+              "hand_over_identities",
               "revoke_ca_certificates",
               "csr",
               "issue_certificate",
@@ -58598,6 +58654,7 @@
           "revocation_set": [
             "revoke_certificates",
             "revoke_identities",
+            "hand_over_identities",
             "revoke_ca_certificates"
           ],
           "secret": [
@@ -106135,6 +106192,12 @@
           }
         ],
         "summary": "Hand sites over to somebody else: stop renewing and watching them, keep the certificate valid and in place; with preview true, only say what would happen",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:revoke",
+            "when": "a named site is still to be handed over; without it nothing happens (certs:issue includes it)"
+          }
+        ],
         "x-trstctl-permission": "identities:write"
       }
     },
@@ -106183,6 +106246,80 @@
         ],
         "summary": "List handed-over sites with their files, CA, owner, certificate end, and when and to whom each went",
         "x-trstctl-permission": "identities:read"
+      }
+    },
+    "/api/v1/identities/take-back": {
+      "post": {
+        "operationId": "takeBackIdentities",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityTakeBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityTakeBackResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Take handed-over sites back while their certificates are valid: renewal and watching go on; with preview true, only say what would happen",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "a named site is taken back; without it nothing happens"
+          }
+        ],
+        "x-trstctl-permission": "identities:write"
       }
     },
     "/api/v1/identities/{id}": {

@@ -37,8 +37,9 @@ type WorkloadIdentityIssued struct {
 	NotAfter    time.Time `json:"not_after"`
 }
 
-// WorkloadIdentityRevoked lists the certificates a person revoked and holds the
-// identity.
+// WorkloadIdentityRevoked holds an identity and revokes certificates of it.
+// Serials names the one certificate that a person revoked; it is empty when the
+// whole identity is revoked, which revokes every certificate that is live.
 type WorkloadIdentityRevoked struct {
 	CAID       string   `json:"ca_id"`
 	SPIFFEID   string   `json:"spiffe_id"`

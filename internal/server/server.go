@@ -1309,14 +1309,16 @@ type Server struct {
 	expiredInServiceUntil atomic.Int64
 	// endedInServiceUntil is the same for certificates in service that ended unannounced.
 	endedInServiceUntil atomic.Int64
-	mLifecycleFailures  *observ.Counter
-	mLifecycleLastOK    *observ.Gauge
-	mRenewalsFailing    *observ.Gauge
-	mTokensEnding       *observ.Gauge
-	mCAClientExpiry     *observ.GaugeVec
-	caClientCerts       map[string]string // files of the certificates shown to external CAs, by CA
-	mRenewalsOverdue    *observ.Gauge
-	mServedExpired      *observ.Gauge
+	// sweepPositions is where each bounded sweep of a tenant stopped (sweepPage).
+	sweepPositions     sync.Map
+	mLifecycleFailures *observ.Counter
+	mLifecycleLastOK   *observ.Gauge
+	mRenewalsFailing   *observ.Gauge
+	mTokensEnding      *observ.Gauge
+	mCAClientExpiry    *observ.GaugeVec
+	caClientCerts      map[string]string // files of the certificates shown to external CAs, by CA
+	mRenewalsOverdue   *observ.Gauge
+	mServedExpired     *observ.Gauge
 
 	// Fleet-health telemetry (OPS-002): aggregate, low-cardinality gauges/counters
 	// for enrollment, heartbeat, and missed-heartbeat thresholds.

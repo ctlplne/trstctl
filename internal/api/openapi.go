@@ -1516,11 +1516,16 @@ func componentSchemas() map[string]*Schema {
 		"handed_to":    {Type: "string", Description: "Who takes the sites; recorded with the time of the hand-over."},
 		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
 	}, "identity_ids", "handed_to")
+	identityTakeBackReq := object(map[string]*Schema{
+		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The handed-over sites to take back, one identity each."},
+		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
+	}, "identity_ids")
 	handOverItem := object(map[string]*Schema{
-		"identity_id":    uuid(),
-		"name":           str(),
-		"state":          str(),
-		"result":         {Type: "string", Enum: []string{"handed_over", "would_hand_over", "already_handed_over", "cannot_hand_over", "failed"}},
+		"identity_id": uuid(),
+		"name":        str(),
+		"state":       str(),
+		"result": {Type: "string", Enum: []string{"handed_over", "would_hand_over", "already_handed_over", "cannot_hand_over", "failed",
+			"taken_back", "would_take_back", "not_handed_over", "cannot_take_back"}},
 		"detail":         str(),
 		"handed_over_at": timestamp(),
 		"handed_to":      str(),
@@ -1534,11 +1539,17 @@ func componentSchemas() map[string]*Schema {
 		}, "name", "connector", "files"),
 	}, "identity_id", "name", "state")
 	identityHandOverResult := object(map[string]*Schema{
+		"preview":           {Type: "boolean"},
+		"approval_required": {Type: "boolean", Description: "Another person approves the hand-over before anything happens."},
+		"items":             {Type: "array", Items: ref("HandOverItem")},
+	}, "preview", "approval_required", "items")
+	identityTakeBackResult := object(map[string]*Schema{
 		"preview": {Type: "boolean"},
 		"items":   {Type: "array", Items: ref("HandOverItem")},
 	}, "preview", "items")
 	handedOverList := object(map[string]*Schema{
-		"items": {Type: "array", Items: ref("HandOverItem")},
+		"items":     {Type: "array", Items: ref("HandOverItem")},
+		"truncated": {Type: "boolean", Description: "Older hand-overs exist than the list holds: it ends at the newest 1,000."},
 	}, "items")
 	identityProfileReq := object(map[string]*Schema{
 		"profile_name": {Type: "string", Description: "The active certificate profile the identity follows from now on."},
@@ -11185,6 +11196,8 @@ func componentSchemas() map[string]*Schema {
 		"IdentityCloseResult":             identityCloseResult,
 		"IdentityHandOverRequest":         identityHandOverReq,
 		"HandOverItem":                    handOverItem,
+		"IdentityTakeBackRequest":         identityTakeBackReq,
+		"IdentityTakeBackResult":          identityTakeBackResult,
 		"IdentityHandOverResult":          identityHandOverResult,
 		"HandedOverList":                  handedOverList,
 		"BulkRevokeItem":                  bulkRevokeItem,

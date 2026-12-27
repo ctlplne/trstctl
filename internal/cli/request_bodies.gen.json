@@ -5407,6 +5407,22 @@
    }
   ]
  },
+ "POST /api/v1/identities/take-back": {
+  "schema": "IdentityTakeBackRequest",
+  "fields": [
+   {
+    "name": "identity_ids",
+    "type": "array of string",
+    "required": true,
+    "description": "The handed-over sites to take back, one identity each"
+   },
+   {
+    "name": "preview",
+    "type": "boolean",
+    "description": "Say what would happen and change nothing"
+   }
+  ]
+ },
  "POST /api/v1/identities/{id}/application/backends": {
   "schema": "ApplicationBackendReviewRequest",
   "fields": [

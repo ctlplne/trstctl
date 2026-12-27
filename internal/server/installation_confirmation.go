@@ -74,7 +74,7 @@ func (s *Server) RunInstallationChecksOnce(ctx context.Context, now time.Time) (
 		if err != nil || !ready {
 			continue
 		}
-		sites, err := s.store.ListUnconfirmedInstallations(ctx, tenant, nil, installationCheckBatch)
+		sites, err := s.unconfirmedSitesPage(ctx, "installation-checks", tenant)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -259,7 +259,7 @@ func (s *Server) runUnconfirmedInstallNoticesAt(ctx context.Context, now time.Ti
 		if err != nil || !ready {
 			continue
 		}
-		sites, err := s.store.ListUnconfirmedInstallations(ctx, tenant, nil, installationCheckBatch)
+		sites, err := s.unconfirmedSitesPage(ctx, "installation-notices", tenant)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -278,6 +278,16 @@ func (s *Server) runUnconfirmedInstallNoticesAt(ctx context.Context, now time.Ti
 		}
 	}
 	return queued, errors.Join(errs...)
+}
+
+// unconfirmedSitesPage is the next page of unconfirmed sites for one of the sweeps.
+func (s *Server) unconfirmedSitesPage(ctx context.Context, sweep, tenant string) ([]store.UnconfirmedInstallation, error) {
+	return sweepPage(s, sweep, tenant, installationCheckBatch,
+		func(after *store.InstallationPosition) ([]store.UnconfirmedInstallation, error) {
+			return s.store.ListUnconfirmedInstallationsAfter(ctx, tenant, after, installationCheckBatch)
+		}, func(site store.UnconfirmedInstallation) store.InstallationPosition {
+			return store.InstallationPosition{Since: site.Since, IdentityID: site.IdentityID}
+		})
 }
 
 func (s *Server) queueUnconfirmedInstallNotice(ctx context.Context, tenant string, site store.UnconfirmedInstallation) (bool, error) {

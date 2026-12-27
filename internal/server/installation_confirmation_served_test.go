@@ -736,7 +736,7 @@ func TestUnconfirmedLookupStartsFromTheFailedReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) `+store.UnconfirmedInstallationsQuery, h.tenant, nil, 200)
+		rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) `+store.UnconfirmedInstallationsQuery, h.tenant, nil, 200, nil, nil)
 		if err != nil {
 			return err
 		}

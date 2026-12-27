@@ -93,7 +93,7 @@ func (a *API) revokeNamedIdentities(ctx context.Context, tenantID, commandKey st
 	if errors.As(err, &gateErr) {
 		count := len(revoke.IDs)
 		return result, setApprovalRefusal(gateErr, "certificate_approval_required",
-			fmt.Sprintf("%d %s", count, plural(count, "identity", "identities")), map[string]any{"identity_count": count})
+			fmt.Sprintf("Revoking %d %s", count, plural(count, "identity", "identities")), map[string]any{"identity_count": count})
 	}
 	if errors.Is(err, orchestrator.ErrBulkRevokeEmptyCriteria) {
 		return result, errStatus(http.StatusBadRequest, "at least one identity id or criterion is required")
@@ -134,6 +134,14 @@ func (a *API) namedIdentitiesApproval(ctx context.Context, tenantID, commandKey 
 // identityRevocationAuthorize is the per-identity gate of a bulk revocation. When
 // the approval of the whole set is in hand, it runs every check but the approval.
 func (a *API) identityRevocationAuthorize(tenantID string, principal authz.Principal, approved bool) func(context.Context, store.Identity) error {
+	return a.endOfCareAuthorize(tenantID, principal, orchestrator.StateRevoked, approved)
+}
+
+// endOfCareAuthorize is the per-identity gate of a command that ends the care for a site:
+// revoking it, or handing it over. The permission, the organization's deny rules on the
+// identity, the lifecycle policy and two-person control are those of a revocation. to is
+// the state that the deny rules see in transition.to.
+func (a *API) endOfCareAuthorize(tenantID string, principal authz.Principal, to orchestrator.State, approved bool) func(context.Context, store.Identity) error {
 	return func(ctx context.Context, identity store.Identity) error {
 		var resourceAttrs map[string]string
 		if a.gate.ABAC != nil {
@@ -142,7 +150,7 @@ func (a *API) identityRevocationAuthorize(tenantID string, principal authz.Princ
 			if err != nil {
 				return err
 			}
-			resourceAttrs["transition.to"] = string(orchestrator.StateRevoked)
+			resourceAttrs["transition.to"] = string(to)
 		}
 		gate, err := a.revocationGate(ctx, tenantID, identity)
 		if err != nil {

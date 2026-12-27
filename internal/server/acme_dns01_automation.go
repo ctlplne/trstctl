@@ -258,20 +258,29 @@ func (a *servedACMEDNS01Automation) queuePublish(ctx context.Context, tenantID, 
 		return err
 	}
 	return a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if _, err := a.outbox.EnqueueIfAbsent(ctx, tx, dns01Entry(tenantID, destinationACMEDNS01Present, presentKey, payload.ConfigID, publish)); err != nil {
+		if _, err := a.outbox.EnqueueIfAbsent(ctx, tx, dns01Entry(tenantID, destinationACMEDNS01Present, presentKey, payload, publish)); err != nil {
 			return err
 		}
-		later := dns01Entry(tenantID, destinationACMEDNS01Cleanup, cleanupKey, payload.ConfigID, removal)
+		later := dns01Entry(tenantID, destinationACMEDNS01Cleanup, cleanupKey, payload, removal)
 		later.NotBefore = kept
 		_, err := a.outbox.EnqueueIfAbsent(ctx, tx, later)
 		return err
 	})
 }
 
-func dns01Entry(tenantID, destination, key, configID string, body []byte) orchestrator.Entry {
+func dns01Entry(tenantID, destination, key string, payload acmeDNS01OutboxPayload, body []byte) orchestrator.Entry {
 	return orchestrator.Entry{TenantID: tenantID, Destination: destination, IdempotencyKey: key, Payload: body,
-		// One DNS server's trouble holds back its own zone only.
-		EffectLane: destination + ":config:" + configID}
+		EffectLane: dns01Lane(payload)}
+}
+
+// dns01Lane is the one lane of a zone, whatever is done to it: a record set is read
+// and written back, so a publish and a removal side by side could undo each other.
+// One DNS server's trouble holds back its own zone only.
+func dns01Lane(payload acmeDNS01OutboxPayload) string {
+	if zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(payload.Zone), ".")); zone != "" {
+		return "acme.dns01:zone:" + zone
+	}
+	return "acme.dns01:config:" + payload.ConfigID
 }
 
 // pairedDNS01Key is the key of the publish that belongs to a removal, or of the
@@ -606,8 +615,7 @@ func (a *servedACMEDNS01Automation) enqueueAndWaitRecord(ctx context.Context, te
 	if err := a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := a.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 			TenantID: tenantID, Destination: destination, IdempotencyKey: idempotencyKey, Payload: body,
-			// One DNS server's trouble holds back its own zone only.
-			EffectLane: destination + ":config:" + payload.ConfigID,
+			EffectLane: dns01Lane(payload),
 		})
 		return err
 	}); err != nil {

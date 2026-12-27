@@ -5,6 +5,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,9 +14,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -73,12 +78,16 @@ type handOverDestination struct {
 }
 
 type identityHandOverResponse struct {
-	Preview bool           `json:"preview"`
-	Items   []handOverItem `json:"items"`
+	Preview bool `json:"preview"`
+	// ApprovalRequired says that another person approves the hand-over before anything happens.
+	ApprovalRequired bool           `json:"approval_required"`
+	Items            []handOverItem `json:"items"`
 }
 
 type handedOverListResponse struct {
 	Items []handOverItem `json:"items"`
+	// Truncated says that older hand-overs exist than the list holds.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // handOverSettings are the destination settings that say where things are on the
@@ -87,7 +96,11 @@ var handOverSettings = []string{"cert_path", "key_path", "chain_path", "fullchai
 	"truststore_path", "profile", "site", "verify_address", "verify_server_name"}
 
 // handOverIdentities ends trstctl's part in sites that somebody else takes:
-// renewal and watching stop, and the certificate stays valid and in place.
+// renewal and watching stop, and the certificate stays valid and in place. It
+// ends the care for a site as closing it does, so it asks what closing asks:
+// the right to revoke, the organization's rules on each site, and, where two
+// people decide, one approval for exactly this set. Nothing changes before all
+// of that holds. The owner and the deputy of each site are told.
 //
 //trstctl:mutation
 func (a *API) handOverIdentities(w http.ResponseWriter, r *http.Request) {
@@ -108,38 +121,181 @@ func (a *API) handOverIdentities(w http.ResponseWriter, r *http.Request) {
 		if to == "" || utf8.RuneCountInString(to) > maxHandedOverTo || strings.IndexFunc(to, unicode.IsControl) >= 0 {
 			return 0, nil, errStatus(http.StatusBadRequest, "say in handed_to who takes the sites, in at most 200 characters on one line")
 		}
-		items, err := a.handOverItems(ctx, tenantID, ids)
+		set, err := a.handOverSet(ctx, tenantID, ids)
 		if err != nil {
 			return 0, nil, err
 		}
-		for i := range items {
-			item := &items[i]
-			switch state := orchestrator.State(item.State); {
-			case state == orchestrator.StateHandedOver:
-				item.Result, item.Detail = siteAlreadyHandedOver, "This site was handed over already."
-				continue
-			case state != orchestrator.StateIssued && state != orchestrator.StateDeployed &&
-				state != orchestrator.StateRenewing && state != orchestrator.StateRenewalFailed:
-				item.Result, item.Detail = siteCannotHandOver, "Only a site with a certificate in use can be handed over."
-				continue
+		set.to = to
+		principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+		resp := identityHandOverResponse{Preview: req.Preview, ApprovalRequired: set.approvalRequired, Items: set.items}
+		if !req.Preview {
+			if err := a.handOverSites(ctx, tenantID, idempotencyKey, principal, set); err != nil {
+				return 0, nil, err
 			}
-			item.Result = siteWouldHandOver
-			if req.Preview {
-				continue
-			}
-			if err := a.orch.HandOver(ctx, tenantID, item.IdentityID, store.HandOverReasonPrefix+to); err != nil {
-				item.Result, item.Detail = siteHandOverFailed, "The site could not be handed over: "+closeFailure(err)+" Repeat the command."
-				continue
-			}
-			now := time.Now().UTC()
-			item.Result, item.State, item.HandedOverAt, item.HandedTo = siteHandedOver, string(orchestrator.StateHandedOver), &now, to
 		}
-		resp := identityHandOverResponse{Preview: req.Preview, Items: items}
-		if slices.ContainsFunc(items, func(i handOverItem) bool { return i.Result == siteHandOverFailed }) {
+		if slices.ContainsFunc(resp.Items, func(i handOverItem) bool { return i.Result == siteHandOverFailed }) {
 			return 0, nil, &waitingAnswer{status: http.StatusOK, body: resp}
 		}
 		return http.StatusOK, resp, nil
 	})
+}
+
+// handOverCommand is the named sites of one hand-over and what it would do to each.
+type handOverCommand struct {
+	to    string
+	items []handOverItem
+	// named are the sites that are or can be handed over: a repeat after a stop
+	// names the same set. eligible are those that still are to be.
+	named, eligible  []string
+	identities       map[string]store.Identity
+	approvalRequired bool
+}
+
+func (a *API) handOverSet(ctx context.Context, tenantID string, ids []string) (*handOverCommand, error) {
+	items, err := a.handOverItems(ctx, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	found, err := a.store.ListIdentitiesByIDs(ctx, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	set := &handOverCommand{items: items, identities: make(map[string]store.Identity, len(found))}
+	for _, identity := range found {
+		set.identities[identity.ID] = identity
+	}
+	for i := range items {
+		item := &items[i]
+		switch state := orchestrator.State(item.State); {
+		case state == orchestrator.StateHandedOver:
+			item.Result, item.Detail = siteAlreadyHandedOver, "This site was handed over already."
+		case state != orchestrator.StateIssued && state != orchestrator.StateDeployed &&
+			state != orchestrator.StateRenewing && state != orchestrator.StateRenewalFailed:
+			item.Result, item.Detail = siteCannotHandOver, "Only a site with a certificate in use can be handed over."
+			continue
+		default:
+			item.Result = siteWouldHandOver
+			set.eligible = append(set.eligible, item.IdentityID)
+			gate, err := a.revocationGate(ctx, tenantID, set.identities[item.IdentityID])
+			if err != nil {
+				return nil, err
+			}
+			set.approvalRequired = set.approvalRequired || gate.RequireApproval
+		}
+		set.named = append(set.named, item.IdentityID)
+	}
+	return set, nil
+}
+
+// handOverSites runs every check, spends the approval of the set where one is
+// needed, hands each site over and tells the owners. It returns an error only
+// while the command can be repeated as it is.
+func (a *API) handOverSites(ctx context.Context, tenantID, commandKey string, principal authz.Principal, set *handOverCommand) error {
+	reason := store.HandOverReasonPrefix + set.to
+	if len(set.eligible) > 0 {
+		if err := a.authorizeHandOver(ctx, tenantID, commandKey, principal, reason, set); err != nil {
+			return err
+		}
+	}
+	for i := range set.items {
+		item := &set.items[i]
+		if item.Result != siteWouldHandOver {
+			continue
+		}
+		if err := a.orch.HandOver(ctx, tenantID, item.IdentityID, reason); err != nil {
+			item.Result, item.Detail = siteHandOverFailed, "The site could not be handed over: "+closeFailure(err)+" Repeat the command."
+			continue
+		}
+		now := time.Now().UTC()
+		item.Result, item.State, item.HandedOverAt, item.HandedTo = siteHandedOver, string(orchestrator.StateHandedOver), &now, set.to
+	}
+	return a.tellOwners(ctx, tenantID, principal, set)
+}
+
+func (a *API) authorizeHandOver(ctx context.Context, tenantID, commandKey string, principal authz.Principal, reason string, set *handOverCommand) error {
+	if !principal.Can(authz.CertsRevoke, authz.Scope{TenantID: tenantID}) {
+		return errStatus(http.StatusForbidden, "forbidden: handing a site over ends its renewal and its warnings, so it requires the "+
+			string(authz.CertsRevoke)+" authority, as closing it does")
+	}
+	recorded, err := a.orch.RecordedHandOverApproval(ctx, tenantID, commandKey)
+	if err != nil {
+		return err
+	}
+	authorize := a.endOfCareAuthorize(tenantID, principal, orchestrator.StateHandedOver, true)
+	for _, id := range set.eligible {
+		if err := authorize(ctx, set.identities[id]); err != nil {
+			return a.handOverRefusal(err, len(set.named))
+		}
+	}
+	if recorded == nil {
+		if !set.approvalRequired {
+			return nil
+		}
+		members, err := a.orch.IdentityRevocationMembers(ctx, tenantID, set.named)
+		if err != nil {
+			return err
+		}
+		review, asked := handOverReview(set)
+		recorded, err = a.requireSetApproval(ctx, tenantID, commandKey, principal, projections.RevocationSetActionHandOver,
+			reason, review, asked, members)
+		if err != nil {
+			return a.handOverRefusal(err, len(set.named))
+		}
+	}
+	return approvalAPIError(a.orch.SpendHandOverApproval(ctx, tenantID, commandKey, reason, set.named, *recorded))
+}
+
+func (a *API) handOverRefusal(err error, sites int) error {
+	var denial *gateError
+	if !errors.As(err, &denial) {
+		return approvalAPIError(err)
+	}
+	return setApprovalRefusal(denial, "certificate_approval_required",
+		fmt.Sprintf("Handing over %d %s", sites, plural(sites, "site")), map[string]any{"identity_count": sites})
+}
+
+// handOverReview is the line reviewers read, and every site by name beside it.
+func handOverReview(set *handOverCommand) (string, approvalresource.Asked) {
+	sites := make([]string, 0, len(set.named))
+	for _, id := range set.named {
+		sites = append(sites, fmt.Sprintf("%s (%s)", oneline.Text(set.identities[id].Name, reviewedText), set.identities[id].Status))
+	}
+	named := sites[:min(len(sites), namedMembersInReview)]
+	var asked approvalresource.Asked
+	asked.Add("handed to", set.to)
+	asked.Each("site", sites, "none")
+	review := fmt.Sprintf("%d %s: %s", len(set.named), plural(len(set.named), "site"), strings.Join(named, "; "))
+	if more := len(set.named) - len(named); more > 0 {
+		review += fmt.Sprintf("; and %d more", more)
+	}
+	return review + ". Handing them to " + set.to + " ends their renewal and the warnings about them; their certificates stay valid.", asked
+}
+
+// tellOwners queues the message about every named site that is handed over to
+// whoever this command names, so that a repeat after a stop tells what the first
+// run did not.
+func (a *API) tellOwners(ctx context.Context, tenantID string, principal authz.Principal, set *handOverCommand) error {
+	handed, err := a.store.HandOversOf(ctx, tenantID, set.named)
+	if err != nil {
+		return err
+	}
+	var sites []handedOverSite
+	for i := range set.items {
+		item := &set.items[i]
+		record, ok := handed[item.IdentityID]
+		if !ok || record.To != set.to {
+			continue
+		}
+		line := oneline.Text(item.Name, reviewedText)
+		if item.Certificate != nil && item.Certificate.NotAfter != nil {
+			line += " (certificate ends " + item.Certificate.NotAfter.UTC().Format("2006-01-02") + ")"
+		}
+		sites = append(sites, handedOverSite{identity: set.identities[item.IdentityID], line: line, sequence: record.Sequence})
+	}
+	if len(sites) == 0 {
+		return nil
+	}
+	return a.tellOwnersOfHandOver(ctx, tenantID, set.to, principal.Subject, sites)
 }
 
 // listHandedOver lists the handed-over sites with what whoever took them needs.
@@ -149,11 +305,13 @@ func (a *API) listHandedOver(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	records, err := a.store.HandedOverIdentities(r.Context(), tenantID, wholeListPage)
+	records, err := a.store.HandedOverIdentities(r.Context(), tenantID, wholeListPage+1)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
+	truncated := len(records) > wholeListPage
+	records = records[:min(len(records), wholeListPage)]
 	ids := make([]string, 0, len(records))
 	for _, record := range records {
 		ids = append(ids, record.IdentityID)
@@ -167,7 +325,7 @@ func (a *API) listHandedOver(w http.ResponseWriter, r *http.Request) {
 		at := records[i].At.UTC()
 		items[i].HandedOverAt, items[i].HandedTo = &at, records[i].To
 	}
-	a.writeJSON(w, http.StatusOK, handedOverListResponse{Items: items})
+	a.writeJSON(w, http.StatusOK, handedOverListResponse{Items: items, Truncated: truncated})
 }
 
 // handOverItems reads each site, in the order named.
@@ -194,10 +352,12 @@ func (a *API) handOverItems(ctx context.Context, tenantID string, ids []string) 
 		if item.Certificate, err = a.handOverCertificate(ctx, tenantID, identity); err != nil {
 			return nil, err
 		}
-		if owner, err := a.store.GetOwner(ctx, tenantID, identity.OwnerID); err == nil {
-			item.Owner = &handOverOwner{Name: owner.Name, Email: owner.Email}
-		} else if !store.IsNotFound(err) {
-			return nil, err
+		if applicationSectionAllowed(ctx, tenantID, authz.OwnersRead) {
+			if owner, err := a.store.GetOwner(ctx, tenantID, identity.OwnerID); err == nil {
+				item.Owner = &handOverOwner{Name: owner.Name, Email: owner.Email}
+			} else if !store.IsNotFound(err) {
+				return nil, err
+			}
 		}
 		if mayReadTargets {
 			if item.Destination, err = a.handOverDestination(ctx, tenantID, identity); err != nil {
@@ -255,7 +415,7 @@ func (a *API) handOverDestination(ctx context.Context, tenantID string, identity
 			}
 		}
 	}
-	if agentID, err := connector.TargetHostAgentID(target.Config); err == nil && agentID != "" {
+	if agentID, err := connector.TargetHostAgentID(target.Config); err == nil && agentID != "" && applicationSectionAllowed(ctx, tenantID, authz.AgentsRead) {
 		if agent, err := a.store.GetAgent(ctx, tenantID, agentID); err == nil {
 			out.Agent = agent.Name
 		} else if !store.IsNotFound(err) {

@@ -81,6 +81,32 @@ func (s *Store) ListWorkloadIdentities(ctx context.Context, tenantID string) ([]
 	return out, err
 }
 
+// WorkloadRowsOfIdentity returns the rows about one identity: its identity rows,
+// its hold, and the rows of the hosts that serve it. It reads by identity, so that no
+// number of other identities can push these out of the answer.
+func (s *Store) WorkloadRowsOfIdentity(ctx context.Context, tenantID, spiffeID string) ([]WorkloadIdentity, error) {
+	var out []WorkloadIdentity
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+workloadColumns+` FROM workload_identities
+			WHERE tenant_id = $1 AND (spiffe_id = $2 OR (kind = 'host' AND host IN
+			      (SELECT host FROM workload_identities WHERE tenant_id = $1 AND kind = 'identity' AND spiffe_id = $2)))
+			ORDER BY kind, spiffe_id, host`, tenantID, spiffeID)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkloadIdentity, error) { return scanWorkloadIdentity(row) })
+		return err
+	})
+	return out, err
+}
+
+// lockWorkloadIdentityTx orders what records a certificate of an identity and what
+// revokes the identity, so that neither can miss what the other has not committed yet.
+func lockWorkloadIdentityTx(ctx context.Context, tx pgx.Tx, tenantID, spiffeID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "workload-identity:"+tenantID+":"+spiffeID)
+	return err
+}
+
 // GetWorkloadRow reads one row and whether it exists.
 func (s *Store) GetWorkloadRow(ctx context.Context, tenantID, kind, spiffeID, host string) (WorkloadIdentity, bool, error) {
 	var out WorkloadIdentity
@@ -147,6 +173,9 @@ func putWorkloadRowTx(ctx context.Context, tx pgx.Tx, tenantID string, w Workloa
 func (s *Store) RecordWorkloadIssuedTx(ctx context.Context, tx pgx.Tx, tenantID, caID, spiffeID, host, entryDigest string,
 	issued WorkloadSerial, at time.Time, sequence uint64,
 ) error {
+	if err := lockWorkloadIdentityTx(ctx, tx, tenantID, spiffeID); err != nil {
+		return err
+	}
 	row, _, err := getWorkloadRowTx(ctx, tx, tenantID, WorkloadRowIdentity, spiffeID, host)
 	if err != nil {
 		return err
@@ -167,11 +196,23 @@ func (s *Store) RecordWorkloadIssuedTx(ctx context.Context, tx pgx.Tx, tenantID,
 	return s.RevokeIssuedCertTx(ctx, tx, tenantID, caID, issued.Serial, 0, at)
 }
 
-// RevokeWorkloadIdentityTx puts the certificates on the revocation list and
-// holds the identity until a release.
+// RevokeWorkloadIdentityTx puts certificates on the revocation list and holds
+// the identity until a release. With no serial number it is the whole identity:
+// every certificate that is live on any host of it goes onto the list, also one
+// that was handed out while the person decided.
 func (s *Store) RevokeWorkloadIdentityTx(ctx context.Context, tx pgx.Tx, tenantID, caID, spiffeID string, serials []string,
 	reasonCode int, by, reason string, at time.Time, sequence uint64,
 ) error {
+	if err := lockWorkloadIdentityTx(ctx, tx, tenantID, spiffeID); err != nil {
+		return err
+	}
+	if len(serials) == 0 {
+		live, err := liveWorkloadSerialsTx(ctx, tx, tenantID, spiffeID, at)
+		if err != nil {
+			return err
+		}
+		serials = live
+	}
 	for _, serial := range serials {
 		if err := s.RevokeIssuedCertTx(ctx, tx, tenantID, caID, serial, reasonCode, at); err != nil {
 			return err
@@ -179,6 +220,25 @@ func (s *Store) RevokeWorkloadIdentityTx(ctx context.Context, tx pgx.Tx, tenantI
 	}
 	return putWorkloadRowTx(ctx, tx, tenantID, WorkloadIdentity{Kind: WorkloadRowHold, SPIFFEID: spiffeID, Held: true,
 		UpdatedBy: by, Reason: reason, UpdatedAt: at}, sequence)
+}
+
+func liveWorkloadSerialsTx(ctx context.Context, tx pgx.Tx, tenantID, spiffeID string, at time.Time) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT `+workloadColumns+` FROM workload_identities
+		WHERE tenant_id = $1 AND kind = 'identity' AND spiffe_id = $2 ORDER BY host FOR UPDATE`, tenantID, spiffeID)
+	if err != nil {
+		return nil, err
+	}
+	identities, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkloadIdentity, error) { return scanWorkloadIdentity(row) })
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, identity := range identities {
+		for _, serial := range identity.Live(at) {
+			out = append(out, serial.Serial)
+		}
+	}
+	return out, nil
 }
 
 // ReleaseWorkloadIdentityTx lets a held identity get certificates again. The

@@ -1491,6 +1491,11 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 		return nil, status.Error(codes.InvalidArgument, "inventory source kind must be valid UTF-8 without NUL")
 	}
 	sourceKind := strings.TrimSpace(req.SourceKind)
+	// An address is read by a scan of the network, whose results arrive as job results.
+	// A report of what is on a host cannot speak for one.
+	if claimsNetworkRead(sourceKind + ":") {
+		return nil, status.Error(codes.InvalidArgument, "an inventory report cannot use a network source kind: a scan of the network reads addresses")
+	}
 	managedKeys, err := a.managedPrivateKeyFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), req)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "match managed host keys: %v", err)
@@ -1534,6 +1539,10 @@ findingLoop:
 				refuse(status.Error(codes.InvalidArgument, "inventory metadata must be valid UTF-8 without NUL"))
 				continue findingLoop
 			}
+		}
+		if claimsNetworkRead(f.Provenance) {
+			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q: a host's report cannot say that it read a network address", f.Ref))
+			continue findingLoop
 		}
 		kind := strings.TrimSpace(f.Kind)
 		if agentObservationKinds[kind] != (sourceKind == agentObserverSourceKind) {
@@ -1680,6 +1689,13 @@ findingLoop:
 		return nil, status.Errorf(codes.Unavailable, "record agent inventory in the CBOM: %v", err)
 	}
 	return &transport.InventoryResponse{TenantID: info.TenantID, RunID: run.ID, Recorded: recorded, Rejected: rejected}, nil
+}
+
+// claimsNetworkRead reports whether a provenance says that a scan of the network made
+// the finding.
+func claimsNetworkRead(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	return strings.HasPrefix(value, "network:") || strings.HasPrefix(value, "network-relay:")
 }
 
 func validateAgentServiceDependencyFinding(sourceKind string, finding transport.InventoryFinding) error {

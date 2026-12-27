@@ -83,7 +83,12 @@ func (s *Server) runFailingRenewalRemindersAt(ctx context.Context, now time.Time
 }
 
 func (s *Server) queueFailingRenewalReminders(ctx context.Context, tenant string, now time.Time) (int, error) {
-	failing, err := s.store.ListFailingRenewals(ctx, tenant, failingRenewalBatch)
+	failing, err := sweepPage(s, "failing-renewals", tenant, failingRenewalBatch,
+		func(after *store.FailingRenewalPosition) ([]store.FailingRenewal, error) {
+			return s.store.ListFailingRenewals(ctx, tenant, after, failingRenewalBatch)
+		}, func(r store.FailingRenewal) store.FailingRenewalPosition {
+			return store.FailingRenewalPosition{NotAfter: r.NotAfter, IdentityID: r.IdentityID}
+		})
 	if err != nil {
 		return 0, err
 	}

@@ -519,6 +519,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   out. The target is read before anything is sent again. The receipt has the target's own answer,
   the responsible people get one alert, a corrected target takes effect at once, and **Retry
   delivery** tries now. Until then the renewal reads `waiting`, not `succeeded`.
+- Handing sites over to somebody else asks what closing them asks: the right `certs:revoke`, your
+  deny rules and policy, and a second person where two people decide. The owner and the deputy of
+  each site are told, and a handed-over site can be **taken back** while its certificate is valid.
 
 ### Certificate authorities
 
@@ -856,6 +859,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   agent that runs as root has full control of its host, and the guides say so.
 - Offboarding an agent names the sites that only it serves, in the console and on the command
   line. Removing the package undoes what gave the agent rights, and says what stays.
+- Files with private keys that an interrupted delivery left behind are wiped and removed at the
+  next start of the agent, and by the purge of a compromised key.
+- A trust job that is sent again no longer keeps the root of the run through a rollback.
 
 ### Discovery and inventory
 
@@ -978,6 +984,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An access key that was never used reads **Never** and comes first among the unused.
 - A cloud discovery source that names its credential with `secret://` is refused when it is
   entered, because those sources read the server's environment. Until now every run failed.
+- A report of a host can no longer say what an address on the network serves. Only a scan of the
+  network can.
+- The alarm about a certificate that nobody ordered always reaches those who watch, and on top of
+  them every owner of a name in it.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -1026,6 +1036,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   enrollment. A host of one label, such as `fileserver`, still uses the search domains.
 - `protocols.acme_validation.resolver` now also answers for dns-persist-01, which asked the
   system's resolver before.
+- Publishing and removing a validation record no longer undo each other, and a value that another
+  client adds to the same record set survives with Route 53 and Azure DNS.
 
 ### Kubernetes and workloads
 
@@ -1152,6 +1164,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An agent ID belongs to the trust source that verified its workload, so two clusters that call
   themselves by the same issuer no longer share IDs. Giving an ID to another workload ends the
   access runs and privileged sessions of the former one.
+- Revoking a machine identity revokes every certificate of it that is still valid, also one that
+  was handed out meanwhile, and the second certificate of a hybrid pair. That one now names its
+  revocation list.
 
 ### Notifications and ownership
 
@@ -1292,6 +1307,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   ends as canceled. It counted as a failed delivery.
 - A revocation list that could not be published shows on Home and in the provider's overview.
 - A ticket whose closing was refused once can be closed again.
+- The sweeps that tell people about failing renewals, compromised keys and leftover DNS records go
+  on where they stopped, so that the entries behind the oldest ones are reached.
 
 ### Approvals and access control
 
@@ -1500,6 +1517,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An approval of a certificate request that came over the API shows its names, key and lifetime,
   and people are named beside the ID of the identity provider in the approvals queue and the
   change history.
+- In single-operator mode, somebody whom you took out of the writers of a restricted secrets
+  environment goes on counting as a second person for 30 days. Taking the other writer out no
+  longer lets you approve alone.
+- Names of owners and agents in lists of handed-over sites and in the views of a move need
+  `owners:read` and `agents:read`.
 
 ### Secrets and connectors
 

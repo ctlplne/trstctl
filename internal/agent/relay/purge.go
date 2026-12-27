@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -151,6 +152,10 @@ func validPurgeIntent(intent PurgeIntent) bool {
 	return err == nil && len(fp) == 32 && len(intent.TargetConfig) > 0
 }
 
+// stagedLeftoverAge is past any delivery that runs now: a staged file is renamed
+// into place at once.
+const stagedLeftoverAge = time.Minute
+
 func runPurge(ctx context.Context, ch Channel, profile connector.LocalOpsConfig, hostRollback *HostRollbackStore, job Job) bool {
 	var intent PurgeIntent
 	if err := decodeJobPayload(job.Payload, &intent); err != nil || !validPurgeIntent(intent) {
@@ -200,6 +205,12 @@ func executePurge(profile connector.LocalOpsConfig, intent PurgeIntent, ledger *
 	layout, err := hostPredecessorLayout(intent.Connector, target)
 	if err != nil {
 		report.State, report.Failure = PurgeFailed, "no exact file layout for this connector family: "+err.Error()
+		return report
+	}
+	// What an interrupted delivery left beside these files can hold the compromised key.
+	files := []string{layout.bundlePath, layout.certPath, layout.keyPath, layout.mirrorCertPath, layout.mirrorKeyPath}
+	if err := connector.RemoveStagedLeftoversBeside(profile, files, stagedLeftoverAge); err != nil {
+		report.State, report.Failure = PurgeFailed, "could not remove what an interrupted delivery left beside the files"
 		return report
 	}
 	// Each place of the destination is looked at by itself: a bundle that is gone says

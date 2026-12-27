@@ -109,8 +109,27 @@ const UnconfirmedInstallationsQuery = `
 			   AND r.fingerprint = (SELECT r.fingerprint FROM connector_delivery_receipts r
 			         WHERE r.tenant_id = i.tenant_id AND r.bound_target_id = t.id AND ` + installedSQL + `
 			         ORDER BY ` + installedOrderSQL + ` LIMIT 1)
+			   AND ($4::timestamptz IS NULL OR (r.updated_at, i.id) > ($4::timestamptz, $5::uuid))
 			 ORDER BY r.updated_at, i.id
 			 LIMIT $3`
+
+// InstallationPosition is the place of a site in the order of the unconfirmed sites.
+type InstallationPosition struct {
+	Since      time.Time
+	IdentityID string
+}
+
+// ListUnconfirmedInstallationsAfter lists the next unconfirmed sites after a position,
+// or the oldest when after is nil.
+func (s *Store) ListUnconfirmedInstallationsAfter(ctx context.Context, tenantID string, after *InstallationPosition, limit int) ([]UnconfirmedInstallation, error) {
+	var out []UnconfirmedInstallation
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		out, err = listUnconfirmedInstallationsTx(ctx, tx, tenantID, nil, limit, after)
+		return err
+	})
+	return out, err
+}
 
 // ListUnconfirmedInstallations lists a tenant's unconfirmed sites, oldest first. A nil ids
 // lists every one, up to limit.
@@ -124,8 +143,13 @@ func (s *Store) ListUnconfirmedInstallations(ctx context.Context, tenantID strin
 	return out, err
 }
 
-func listUnconfirmedInstallationsTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string, limit int) ([]UnconfirmedInstallation, error) {
-	rows, err := tx.Query(ctx, UnconfirmedInstallationsQuery, tenantID, ids, limit)
+func listUnconfirmedInstallationsTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string, limit int, after ...*InstallationPosition) ([]UnconfirmedInstallation, error) {
+	var since *time.Time
+	var identity *string
+	if len(after) > 0 && after[0] != nil {
+		since, identity = &after[0].Since, &after[0].IdentityID
+	}
+	rows, err := tx.Query(ctx, UnconfirmedInstallationsQuery, tenantID, ids, limit, since, identity)
 	if err != nil {
 		return nil, err
 	}

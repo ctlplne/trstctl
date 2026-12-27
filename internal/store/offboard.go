@@ -304,7 +304,7 @@ var TenantScopedTables = []string{
 	// P6: leaked-secret findings moved into the native store; no foreign keys.
 	"discovery_finding_secret_moves",
 	// A235: the secrets workspace; no foreign keys.
-	"secret_projects", "secret_project_environments", "secret_project_members",
+	"secret_projects", "secret_project_environments", "secret_project_members", "secret_project_removed_writers",
 	// A237: scoped syncs; keys reference their definition, so they go first.
 	"secret_scoped_sync_keys", "secret_scoped_sync_deletes", "secret_scoped_syncs",
 	// A238: secret delivery reports; no foreign keys.

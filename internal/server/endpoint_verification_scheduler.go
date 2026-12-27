@@ -141,7 +141,7 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 		seen[target.EndpointID] = true
 	}
 	// A site whose installation nobody confirmed is looked at on its own schedule.
-	unconfirmed, err := s.store.ListUnconfirmedInstallations(ctx, tenantID, nil, installationCheckBatch)
+	unconfirmed, err := s.unconfirmedSitesPage(ctx, "endpoint-checks", tenantID)
 	if err != nil {
 		return 0, err
 	}

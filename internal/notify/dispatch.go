@@ -818,6 +818,12 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 			route = policyRoutingEvidence("default_policy", d.defaultPolicy)
 		}
 	}
+	if alert.Kind == KindUnexpectedIssuance && len(names) > 0 {
+		var err error
+		if names, err = d.ownerChannelsOnTop(ctx, alert, names); err != nil {
+			return nil, route, err
+		}
+	}
 	channels, _, err := d.resolveChannels(ctx, alert.TenantID, names)
 	if err != nil {
 		return channels, route, err
@@ -828,6 +834,27 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 	return channels, route, nil
 }
 
+// ownerChannelsOnTop adds to names the channels of each owner's own rule.
+func (d *Dispatcher) ownerChannelsOnTop(ctx context.Context, alert Alert, names []string) ([]string, error) {
+	resolver, ok := d.resolver.(EffectivePolicyResolver)
+	if !ok {
+		return names, nil
+	}
+	for _, id := range append([]string{alert.OwnerID}, alert.MoreOwnerIDs...) {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		policy, found, err := resolver.ResolveEffectiveNotificationPolicy(ctx, alert.TenantID, RoutingSelector{OwnerRef: "owner/" + id})
+		if err != nil {
+			return nil, fmt.Errorf("notify: resolve the routing policy of an owner: %w", err)
+		}
+		if found && policy.ScopeKind == "owner" {
+			names = cleanChannelNames(append(names, policy.EffectiveAlertChannels(alert.Severity)...))
+		}
+	}
+	return names, nil
+}
+
 func routingSelectorForAlert(alert Alert) RoutingSelector {
 	selector := RoutingSelector{}
 	switch alert.Kind {
@@ -836,7 +863,9 @@ func routingSelectorForAlert(alert Alert) RoutingSelector {
 	default:
 		selector.Workspace = "trust-operations"
 	}
-	if id := strings.TrimSpace(alert.OwnerID); id != "" {
+	// The alarm about a certificate that nobody ordered keeps the route of those who
+	// watch; the owners' rules add to it (ownerChannelsOnTop).
+	if id := strings.TrimSpace(alert.OwnerID); id != "" && alert.Kind != KindUnexpectedIssuance {
 		selector.OwnerRef = "owner/" + id
 	}
 	// A renewal failure belongs to the lifecycle identity. Its certificate
@@ -999,7 +1028,7 @@ func FormatMessage(a Alert) string {
 		// only the internal resource identifier the approval is bound to.
 		return "Approval requested: " + a.Detail
 	}
-	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindProviderAccess) && a.Detail != "" {
+	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver) && a.Detail != "" {
 		// Whole sentences: who asks for what, and what to do.
 		return a.Detail
 	}
@@ -1055,6 +1084,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Responsibility")
 	case KindKeyCompromised:
 		b.WriteString("A certificate's private key was compromised")
+	case KindSitesHandedOver:
+		b.WriteString("Sites were handed over")
 	case KindOwnershipReattestation:
 		b.WriteString("An owner record needs a confirmation")
 	case KindEmergencyAccess:

@@ -602,7 +602,7 @@ distributes only the root at the top of that CA's chain. A host whose certificat
 chains to that root already, or whose last inventory shows the root in the system
 trust store, gets nothing: the assessment (`trust_held`) and the run
 (`trust_already_held`) say so, and a rollback removes nothing there. A rollback
-also leaves a trust file that held the root before the run. The control plane reads its public certificate and freezes both the
+also leaves a trust file that held the root before the run (a file that the run itself wrote is removed, also when the host did the job a second time). The control plane reads its public certificate and freezes both the
 authority ID and anchor fingerprint into every member binding. Private keys never
 enter the manifest or control-plane process. When the trust receipt arrives, the
 successor is signed by that exact authority; a later CA rotation does not silently

@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Dialog } from "@/components/Dialog";
+import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type IdentityHandOverResult } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { newIdempotencyKey } from "@/lib/apiTransport";
+import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import type { SiteToClose } from "@/pages/identities/CloseSitesDialog";
 
 const resultKeys = {
@@ -14,6 +16,10 @@ const resultKeys = {
   already_handed_over: "handOver.result.alreadyHandedOver",
   cannot_hand_over: "handOver.result.cannotHandOver",
   failed: "handOver.result.failed",
+  taken_back: "handOver.result.takenBack",
+  would_take_back: "handOver.result.wouldTakeBack",
+  not_handed_over: "handOver.result.notHandedOver",
+  cannot_take_back: "handOver.result.cannotTakeBack",
 } as const;
 
 /** What whoever takes a site has to know: its certificate, its owner and where its files are. */
@@ -53,6 +59,8 @@ export function HandOverDialog({ sites, onClose, onChanged }: { sites: SiteToClo
   const [shown, setShown] = useState<IdentityHandOverResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [command] = useState(() => new RevocationCommand());
+  const [approval, setApproval] = useState<RevocationApproval | null>(null);
   const ids = sites.map((site) => site.id);
   const done = shown !== null && !shown.preview;
   const ready = (shown?.items ?? []).filter((item) => item.result === "would_hand_over").length;
@@ -60,11 +68,19 @@ export function HandOverDialog({ sites, onClose, onChanged }: { sites: SiteToClo
   async function send(preview: boolean) {
     setBusy(true);
     setError(null);
+    // A hand-over that waits for a second person keeps its key, so that finishing it is the same command.
+    const key = preview ? newIdempotencyKey() : command.keyFor([...ids].sort().join(",") + "\n" + to.trim());
     try {
-      setShown(await api.handOverIdentities({ identity_ids: ids, handed_to: to.trim(), preview }, newIdempotencyKey()));
-      if (!preview) onChanged();
+      setShown(await api.handOverIdentities({ identity_ids: ids, handed_to: to.trim(), preview }, key));
+      if (!preview) {
+        command.renew();
+        setApproval(null);
+        onChanged();
+      }
     } catch (err) {
-      setError(apiProblemMessage(err, t("handOver.failed")));
+      const waiting = revocationApproval(err);
+      setApproval(waiting);
+      setError(waiting ? null : apiProblemMessage(err, t("handOver.failed")));
     } finally {
       setBusy(false);
     }
@@ -104,6 +120,7 @@ export function HandOverDialog({ sites, onClose, onChanged }: { sites: SiteToClo
               onChange={(event) => {
                 setTo(event.target.value);
                 setShown(null);
+                setApproval(null);
               }}
             />
           </label>
@@ -111,6 +128,9 @@ export function HandOverDialog({ sites, onClose, onChanged }: { sites: SiteToClo
             {t("handOver.review")}
           </Button>
         </form>
+      )}
+      {!done && shown?.approval_required && ready > 0 && (
+        <p className="mt-3 rounded-control border border-status-warning/30 bg-status-warning/5 p-3 text-status-warning">{t("handOver.approvalFirst")}</p>
       )}
       {shown && (
         <ul className="mt-3 grid gap-3">
@@ -130,10 +150,20 @@ export function HandOverDialog({ sites, onClose, onChanged }: { sites: SiteToClo
           {error}
         </p>
       )}
+      {!done && (
+        <RevocationApprovalWait
+          approval={approval}
+          command="handOver"
+          onAskAgain={() => {
+            command.renew();
+            setApproval(null);
+          }}
+        />
+      )}
       <div className="mt-4 flex flex-wrap gap-2">
         {!done && shown && (
           <Button type="button" size="sm" loading={busy} disabled={ready === 0} onClick={() => void send(false)}>
-            {t("handOver.confirm", { count: ready })}
+            {approval && !approval.closed ? t("handOver.approval.finish") : t("handOver.confirm", { count: ready })}
           </Button>
         )}
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onClose}>

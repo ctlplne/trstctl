@@ -1541,6 +1541,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleSideEffectEventSchemaVersion}] = identityTransitionV3
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleApprovalEventSchemaVersion}] = identityTransitionV4
 	}
+	policies[privacyEventPolicyKey{EventType: EventIdentityTakenBack, Version: 1}] = identityTransitionV1
 	selectedRenewalRules := append([]events.PrivacyFieldRule(nil), identityTransitionV4.Rules...)
 	for _, path := range []string{"certificate_id", "fingerprint", "owner_id", "certificate_owner_id", "target_id", "target_revision", "issuer_source", "issuer_id", "identity_digest", "approval_required", "profile/profile_name", "profile/profile_id", "profile/profile_version", "profile/profile_spec_digest", "profile/requested_ttl_seconds", "profile/effective_ttl_seconds"} {
 		selectedRenewalRules = append(selectedRenewalRules, privacyRule("/origin/"+path, opaque))
@@ -2210,6 +2211,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		shapes[privacyEventPolicyKey{EventType: eventType, Version: LifecycleSideEffectEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV3]()
 		shapes[privacyEventPolicyKey{EventType: eventType, Version: LifecycleApprovalEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV4]()
 	}
+	shapes[privacyEventPolicyKey{EventType: EventIdentityTakenBack, Version: 1}] = privacyPayloadShape[privacyIdentityTransitionV1]()
 	shapes[privacyEventPolicyKey{EventType: EventIdentityRenewing, Version: LifecycleSelectedRenewalEventSchemaVersion}] = privacyPayloadShape[privacySelectedRenewal]()
 	shapes[privacyEventPolicyKey{EventType: EventIdentityIssued, Version: LifecycleIssuanceEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV5]()
 	shapes[privacyEventPolicyKey{EventType: EventIdentityRevoked, Version: LifecycleKeyCompromiseEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV8]()
@@ -2544,6 +2546,7 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 		{EventCodeSigningCSRAuthorized, 1}:                                         privacyPayloadShape[CodeSigningCSRAuthorized](),
 		{EventCodeSigningCertificateRequestAuthorized, 1}:                          privacyPayloadShape[CodeSigningCSRAuthorized](),
 		{EventIdentityRevocationBatchAuthorized, 1}:                                privacyPayloadShape[IdentityRevocationBatchAuthorized](),
+		{EventIdentityHandOverBatchAuthorized, 1}:                                  privacyPayloadShape[IdentityRevocationBatchAuthorized](),
 		{EventCodeSigningKeyDisabled, 1}:                                           privacyPayloadShape[CodeSigningKeyStateChanged](),
 		{EventCodeSigningKeyEnabled, 1}:                                            privacyPayloadShape[CodeSigningKeyStateChanged](),
 		{EventCodeSigningTransparencyRecorded, 1}:                                  privacyPayloadShape[CodeSigningTransparencyRecorded](),
@@ -2699,6 +2702,9 @@ func projectorRejectPrivacyRules() map[string][]events.PrivacyFieldRule {
 			privacyRule("/approval", opaque),
 		},
 		EventIdentityRevocationBatchAuthorized: {
+			privacyRule("/approval", opaque),
+		},
+		EventIdentityHandOverBatchAuthorized: {
 			privacyRule("/approval", opaque),
 		},
 		EventCodeSigningKeyDisabled: {

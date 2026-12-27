@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/ctlog"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -79,13 +79,12 @@ func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) er
 		Detail: fmt.Sprintf("unexpected certificate for watched domain %q in %s (issuer %q). %s.",
 			f.MatchedDomain, logsPhrase(f), f.Issuer, UnexpectedNextStep),
 	}
-	owner, err := a.store.OwnerOfName(ctx, tenantID, append(slices.Clone(f.DNSNames), f.MatchedDomain))
+	// The watched name that matched is asked first, then every name in the certificate.
+	owners, err := a.store.OwnersOfNames(ctx, tenantID, append([]string{f.MatchedDomain}, f.DNSNames...))
 	if err != nil {
 		return err
 	}
-	if owner != nil {
-		alert.OwnerID, alert.OwnerName, alert.OwnerEmail = owner.ID, owner.Name, owner.Email
-	}
+	nameOwners(&alert, owners)
 	payload, err := json.Marshal(alert)
 	if err != nil {
 		return err
@@ -106,6 +105,33 @@ func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) er
 		})
 		return err
 	})
+}
+
+// namedOwners is how many owners the text of an alarm names.
+const namedOwners = 10
+
+// nameOwners puts every owner whose name is in the certificate on the alarm.
+// They hear it on top of those who watch: whoever ordered the certificate chose
+// its names, and must not choose by them who is told.
+func nameOwners(alert *notify.Alert, owners []store.Owner) {
+	if len(owners) == 0 {
+		return
+	}
+	alert.OwnerID, alert.OwnerName, alert.OwnerEmail = owners[0].ID, owners[0].Name, owners[0].Email
+	names := make([]string, 0, namedOwners)
+	for i, owner := range owners {
+		if i > 0 {
+			alert.MoreOwnerIDs = append(alert.MoreOwnerIDs, owner.ID)
+		}
+		if i < namedOwners {
+			names = append(names, oneline.Text(owner.Name, 120))
+		}
+	}
+	list := strings.Join(names, ", ")
+	if more := len(owners) - len(names); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	alert.Detail += " Owners of names in it: " + list + "."
 }
 
 // logsPhrase names the logs that hold the certificate: "CT log X (index 5)" for one, and the

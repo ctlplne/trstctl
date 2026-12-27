@@ -258,6 +258,8 @@ var projectionEventConstants = map[string]string{
 	projections.EventIdentityRenewalFailed:                    "EventIdentityRenewalFailed",
 	projections.EventIdentityRenewalRecovered:                 "EventIdentityRenewalRecovered",
 	projections.EventIdentityHandedOver:                       "EventIdentityHandedOver",
+	projections.EventIdentityTakenBack:                        "EventIdentityTakenBack",
+	projections.EventIdentityHandOverBatchAuthorized:          "EventIdentityHandOverBatchAuthorized",
 	projections.EventPQCPilotStarted:                          "EventPQCPilotStarted",
 	projections.EventPQCPilotWaveDispatched:                   "EventPQCPilotWaveDispatched",
 	projections.EventPQCPilotWaveAssessed:                     "EventPQCPilotWaveAssessed",

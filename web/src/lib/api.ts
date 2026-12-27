@@ -478,6 +478,8 @@ import type {
   IdentityCloseResult,
   IdentityHandOverRequest,
   IdentityHandOverResult,
+  IdentityTakeBackRequest,
+  IdentityTakeBackResult,
   HandedOverList,
   IdentityProfileRequest,
   IdentityProfileResult,
@@ -1719,6 +1721,8 @@ export type {
   IdentityCloseResult,
   IdentityHandOverRequest,
   IdentityHandOverResult,
+  IdentityTakeBackRequest,
+  IdentityTakeBackResult,
   HandedOverList,
   IdentityProfileRequest,
   IdentityProfileResult,
@@ -3333,6 +3337,7 @@ export interface Api {
   /** Takes sites out of service; with `preview` it only says what would happen. */
   closeIdentities(input: IdentityCloseRequest, idempotencyKey?: string): Promise<IdentityCloseResult>;
   handOverIdentities(input: IdentityHandOverRequest, idempotencyKey?: string): Promise<IdentityHandOverResult>;
+  takeBackIdentities(input: IdentityTakeBackRequest, idempotencyKey?: string): Promise<IdentityTakeBackResult>;
   handedOverIdentities(): Promise<HandedOverList>;
   changeIdentityProfile(id: string, input: IdentityProfileRequest, idempotencyKey?: string): Promise<IdentityProfileResult>;
   connectorTarget(id: string): Promise<DeploymentTarget>;
@@ -4798,6 +4803,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   bulkRevokeIdentities: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input, idempotencyKey),
   closeIdentities: (input, idempotencyKey) => mutate<IdentityCloseResult>("POST", "/api/v1/identities/close", input, idempotencyKey),
   handOverIdentities: (input, idempotencyKey) => mutate<IdentityHandOverResult>("POST", "/api/v1/identities/hand-over", input, idempotencyKey),
+  takeBackIdentities: (input, idempotencyKey) => mutate<IdentityTakeBackResult>("POST", "/api/v1/identities/take-back", input, idempotencyKey),
   handedOverIdentities: () => req<HandedOverList>("/api/v1/identities/handed-over"),
   changeIdentityProfile: (id, input, idempotencyKey) =>
     mutate<IdentityProfileResult>("POST", `/api/v1/identities/${encodeURIComponent(id)}/profile`, input, idempotencyKey),

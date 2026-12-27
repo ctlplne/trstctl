@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -59,4 +60,30 @@ func TestOnlyWritersEndSingleOperatorStandingInARestrictedProject(t *testing.T) 
 	standing("secret:pay/prod/db", true, "restricted, the other member only reads")
 	exec(`UPDATE secret_project_members SET role = 'developer' WHERE tenant_id = $1 AND subject = 'olivia'`, tenantA)
 	standing("secret:pay/prod/db", false, "restricted, the other member writes there")
+
+	// Whoever takes the other writer out, by themselves or with a token of their own, does not
+	// stand alone for thirty days. Somebody else's removal leaves one writer.
+	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantA, TokenHash: privacy.SubjectRef(tenantA, "run-token"),
+		Subject: "bundle-run:robot", MintedBy: "jane"}); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(by string, at time.Time, sequence uint64) {
+		t.Helper()
+		exec(`DELETE FROM secret_project_removed_writers WHERE tenant_id = $1`, tenantA)
+		exec(`INSERT INTO secret_project_members (tenant_id, project, subject, role, granted_at, event_sequence)
+			VALUES ($1, 'pay', 'olivia', 'developer', now(), $2) ON CONFLICT (tenant_id, project, subject) DO UPDATE SET role = 'developer'`, tenantA, sequence-1)
+		if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return st.ApplySecretProjectMemberRevokedTx(ctx, tx, tenantA, "pay", "olivia", by, at, sequence)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove("jane", now, 10)
+	standing("secret:pay/prod/db", false, "jane removed the other writer")
+	remove("bundle-run:robot", now, 20)
+	standing("secret:pay/prod/db", false, "a run with jane's token removed the other writer")
+	remove("somebody", now, 30)
+	standing("secret:pay/prod/db", true, "somebody else removed the other writer")
+	remove("jane", now.Add(-31*24*time.Hour), 40)
+	standing("secret:pay/prod/db", true, "jane removed the other writer more than thirty days ago")
 }

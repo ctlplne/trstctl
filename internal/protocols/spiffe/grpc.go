@@ -339,7 +339,10 @@ func (s *WorkloadAPIServer) buildX509SVIDResponse(ctx context.Context) (*workloa
 			// mint is audited into the event log and the credential graph with
 			// the same shape, carrying its hint so posture can tell the pair
 			// apart. Without this the second SVID was invisible to audit.
-			if err := s.wl.recordIssued(ctx, "x509-additional:"+additional.Hint, svid.SPIFFEID); err != nil {
+			if err := s.wl.recordAdditionalX509(ctx, additional, svid.SPIFFEID); err != nil {
+				if errors.Is(err, ErrHeld) {
+					return nil, status.Error(codes.PermissionDenied, "spiffe: no identity issued for caller selectors")
+				}
 				return nil, status.Error(codes.Unavailable, "spiffe: issuance audit unavailable; retry the request")
 			}
 		}

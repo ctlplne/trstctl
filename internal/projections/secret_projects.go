@@ -144,7 +144,7 @@ func (p *Projector) applySecretProjectTx(ctx context.Context, tx pgx.Tx, e event
 		if pl.Project == "" || pl.Subject == "" {
 			return true, fmt.Errorf("projections: %s payload is incomplete", e.Type)
 		}
-		return true, p.store.ApplySecretProjectMemberRevokedTx(ctx, tx, e.TenantID, pl.Project, pl.Subject, e.Sequence)
+		return true, p.store.ApplySecretProjectMemberRevokedTx(ctx, tx, e.TenantID, pl.Project, pl.Subject, pl.RevokedBy, e.Time, e.Sequence)
 	case EventSecretProjectRenamed:
 		var pl SecretProjectRenamed
 		if err := decode(e, &pl); err != nil {

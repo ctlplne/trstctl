@@ -141,6 +141,9 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   revoke_identities: {
     revocation_set: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
   },
+  hand_over_identities: {
+    revocation_set: ["approvals.design.action.handOver", "approvals.design.consequence.handOver"],
+  },
   promote: {
     secret_promotion: ["approvals.design.action.promote", "approvals.design.consequence.promote"],
   },

@@ -32,6 +32,8 @@ type RenewalRecovery struct {
 	From       string
 	Reason     string
 	OccurredAt time.Time
+	// Sequence is that of the transition, the order of the list.
+	Sequence int64
 }
 
 // NewCertificate reports whether the recovery deployed a new certificate.
@@ -65,21 +67,21 @@ func (s *Store) TenantsWithRenewalRecoveries(ctx context.Context, since, until t
 
 // ListRenewalRecoveries returns this tenant's renewal recoveries in
 // (since, until], oldest first, at most limit.
-func (s *Store) ListRenewalRecoveries(ctx context.Context, tenantID string, since, until time.Time, limit int) ([]RenewalRecovery, error) {
+func (s *Store) ListRenewalRecoveries(ctx context.Context, tenantID string, since, until time.Time, afterSequence int64, limit int) ([]RenewalRecovery, error) {
 	var out []RenewalRecovery
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT t.identity_id::text, i.name, i.owner_id::text, t.from_state, t.reason, t.occurred_at
+			`SELECT t.identity_id::text, i.name, i.owner_id::text, t.from_state, t.reason, t.occurred_at, t.seq
 			   FROM identity_transitions t
 			   JOIN identities i ON i.tenant_id = t.tenant_id AND i.id = t.identity_id`+renewalRecoveryWhereSQL+`
-			   AND t.tenant_id = $3
-			 ORDER BY t.seq LIMIT $4`, since, until, tenantID, limit)
+			   AND t.tenant_id = $3 AND t.seq > $5
+			 ORDER BY t.seq LIMIT $4`, since, until, tenantID, limit, afterSequence)
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (RenewalRecovery, error) {
 			var r RenewalRecovery
-			err := row.Scan(&r.IdentityID, &r.Name, &r.OwnerID, &r.From, &r.Reason, &r.OccurredAt)
+			err := row.Scan(&r.IdentityID, &r.Name, &r.OwnerID, &r.From, &r.Reason, &r.OccurredAt, &r.Sequence)
 			return r, err
 		})
 		return err

@@ -491,6 +491,24 @@ func (s *Server) recordX509(ctx context.Context, e RegistrationEntry, parentID s
 	return nil
 }
 
+// recordAdditionalX509 audits the second certificate of an identity and puts its
+// serial number on record beside the first, so that revoking the identity reaches
+// both. It is handed out on the control plane's own socket, so it has no parent.
+func (s *Server) recordAdditionalX509(ctx context.Context, additional AdditionalX509SVID, spiffeID string) error {
+	if err := s.recordIssued(ctx, "x509-additional:"+additional.Hint, spiffeID); err != nil {
+		return err
+	}
+	if s.cfg.Record == nil {
+		return nil
+	}
+	for _, e := range s.cfg.Entries {
+		if e.SPIFFEID == spiffeID && e.ParentID == "" {
+			return s.recordX509(ctx, e, "", additional.CertificateDER)
+		}
+	}
+	return fmt.Errorf("spiffe: no registration entry for %s", spiffeID)
+}
+
 func (s *Server) recordIssued(ctx context.Context, kind, spiffeID string) error {
 	if err := auditsink.Emit(ctx, s.cfg.Audit, nil, "spiffe.svid.issued", s.cfg.TenantID,
 		[]byte(fmt.Sprintf(`{"type":%q,"spiffe_id":%q}`, kind, spiffeID))); err != nil {

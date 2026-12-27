@@ -111,7 +111,7 @@ const agentReplacementScan = 100
 // RenewalsNeedingNewAgent lists the failing renewals that wait for an old host
 // agent to be replaced, the certificate that ends first before the others.
 func (s *Store) RenewalsNeedingNewAgent(ctx context.Context, tenantID string) ([]AgentToReplace, error) {
-	failing, err := s.ListFailingRenewals(ctx, tenantID, agentReplacementScan)
+	failing, err := s.ListFailingRenewals(ctx, tenantID, nil, agentReplacementScan)
 	if err != nil {
 		return nil, err
 	}

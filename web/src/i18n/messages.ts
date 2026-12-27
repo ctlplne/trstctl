@@ -45871,7 +45871,7 @@ export const messages = {
   },
   "singleOperator.intro": {
     defaultMessage:
-      "Lets the only operator of this tenant approve their own requests. It applies to a kind of request only while nobody else can decide that kind, so it stops applying as soon as a second person who can decide it exists. Each such approval is recorded as a single-operator approval in this tenant's history, and nobody uses it by accident: the approver has to choose it each time.",
+      "Lets the only operator of this tenant approve their own requests. It applies to a kind of request only while nobody else can decide that kind, so it stops applying as soon as a second person who can decide it exists. Each such approval is recorded as a single-operator approval in this tenant's history, and nobody uses it by accident: the approver has to choose it each time. In a restricted environment of a secrets project, only its developers and administrators can decide, including anyone you took out of them in the last 30 days.",
     description: "Plain-language explanation of the tenant's single-operator mode setting.",
   },
   "singleOperator.noStanding": {
@@ -52272,6 +52272,66 @@ export const messages = {
     defaultMessage: "Retry renewal",
     description: "Start a failed renewal again; a host job that already failed is ended first.",
   },
+  "handOver.approvalFirst": {
+    defaultMessage: "One other person approves the hand-over first. Nothing happens until they do.",
+    description: "Hand-over dialog when a second person must approve.",
+  },
+  "handOver.approval.waiting": {
+    defaultMessage: "A second person has to approve this hand-over before it runs. It covers exactly the sites you selected.",
+    description: "Hand-over that waits for a second person.",
+  },
+  "handOver.approval.closed": {
+    defaultMessage: "The approval request ended without approval to hand over. Ask again to open a new request.",
+    description: "Hand-over whose approval request was denied, withdrawn or expired.",
+  },
+  "handOver.approval.finishHelp": {
+    defaultMessage: "When they have approved it, choose Finish hand-over. The request is sent again as it was; nothing is entered again.",
+    description: "Hand-over that waits for a second person.",
+  },
+  "handOver.approval.finish": {
+    defaultMessage: "Finish hand-over",
+    description: "Runs a hand-over after a second person approved it.",
+  },
+  "handOver.takeBack": {
+    defaultMessage: "Take back",
+    description: "Button that asks what taking a handed-over site back would do.",
+  },
+  "handOver.takeBack.ready": {
+    defaultMessage: "trstctl will renew and watch {name} again. Make sure that nobody else changes its files now.",
+    description: "Before a handed-over site is taken back.",
+  },
+  "handOver.takeBack.confirm": {
+    defaultMessage: "Take back now",
+    description: "Button that takes a handed-over site back.",
+  },
+  "handOver.takeBack.failed": {
+    defaultMessage: "The site could not be taken back. Try again.",
+    description: "Taking a site back failed.",
+  },
+  "handOver.result.takenBack": {
+    defaultMessage: "Taken back. trstctl renews and watches this site again.",
+    description: "Result of taking a site back.",
+  },
+  "handOver.result.wouldTakeBack": {
+    defaultMessage: "Ready to take back",
+    description: "Preview result of taking a site back.",
+  },
+  "handOver.result.notHandedOver": {
+    defaultMessage: "Not handed over",
+    description: "Result of taking a site back.",
+  },
+  "handOver.result.cannotTakeBack": {
+    defaultMessage: "Cannot be taken back",
+    description: "Result of taking a site back.",
+  },
+  "approvals.design.action.handOver": {
+    defaultMessage: "Hand over {resource}",
+    description: "Human-readable hand-over action.",
+  },
+  "approvals.design.consequence.handOver": {
+    defaultMessage: "This ends renewal and expiry warnings for these sites. Their certificates stay valid and in place.",
+    description: "Hand-over approval consequence.",
+  },
   "handOver.action": {
     defaultMessage: "Hand over to somebody else",
     description: "Button that hands one site over without revoking.",
@@ -52344,6 +52404,10 @@ export const messages = {
   "handOver.listFailed": {
     defaultMessage: "The handed-over sites could not be read",
     description: "The list of handed-over sites failed to load.",
+  },
+  "handOver.listTruncated": {
+    defaultMessage: "The list ends at the newest 1,000. Older hand-overs stay in each identity's history.",
+    description: "The list of handed-over sites was cut.",
   },
   "handOver.listEmpty": {
     defaultMessage: "No site has been handed over.",

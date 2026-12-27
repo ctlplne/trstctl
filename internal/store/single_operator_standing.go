@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -134,11 +135,45 @@ func (s *Store) RequestSingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, 
 	if err != nil {
 		return false, err
 	}
+	removed, err := s.removedWritersTx(ctx, tx, r.TenantID, parts[0], parts[1], subject)
+	if err != nil {
+		return false, err
+	}
+	writers = append(writers, removed...)
 	holders, err := othersWhoHoldTx(ctx, tx, r.TenantID, subject, kind.Right(), math.MaxInt32)
 	if err != nil {
 		return false, err
 	}
 	return !slices.ContainsFunc(holders, func(holder string) bool { return slices.Contains(writers, holder) }), nil
+}
+
+// removedWritersTx lists the people whom subject took out of the writers of an
+// environment within the last thirty days, by themselves or with a token or a run of
+// their own.
+func (s *Store) removedWritersTx(ctx context.Context, tx pgx.Tx, tenantID, project, environment, subject string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT subject, removed_by FROM secret_project_removed_writers
+		 WHERE tenant_id = $1 AND project = $2 AND removed_at > $4
+		   AND (cardinality(environments) = 0 OR $3 = ANY(environments))`,
+		tenantID, project, environment, time.Now().UTC().Add(-removedWriterStanding))
+	if err != nil {
+		return nil, err
+	}
+	type removal struct{ Subject, RemovedBy string }
+	removals, err := pgx.CollectRows(rows, pgx.RowToStructByPos[removal])
+	if err != nil {
+		return nil, err
+	}
+	var removed []string
+	for _, r := range removals {
+		own, err := s.OwnRequestTx(ctx, tx, tenantID, r.RemovedBy, subject)
+		if err != nil {
+			return nil, err
+		}
+		if own {
+			removed = append(removed, r.Subject)
+		}
+	}
+	return removed, nil
 }
 
 // onlyDeciderTx reports whether nobody else holds the right that decides kind, whatever the

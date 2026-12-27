@@ -129,6 +129,8 @@ var privacyPersonNameColumns = []string{
 	"secret_migrations.staged_by",
 	"secret_project_members.granted_by",
 	"secret_project_members.subject",
+	"secret_project_removed_writers.removed_by",
+	"secret_project_removed_writers.subject",
 	"secret_projects.created_by",
 	"secret_scoped_syncs.defined_by",
 	"secret_static_rotation_commands.retire_approved_by",

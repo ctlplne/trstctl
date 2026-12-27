@@ -34,7 +34,7 @@ func (a *API) revokeSelectedCertificates(w http.ResponseWriter, ctx context.Cont
 	if errors.As(err, &denial) {
 		count := len(request.CertificateIDs)
 		return 0, nil, setApprovalRefusal(denial, "certificate_approval_required",
-			fmt.Sprintf("%d %s", count, plural(count, "certificate")), map[string]any{"certificate_count": count})
+			fmt.Sprintf("Revoking %d %s", count, plural(count, "certificate")), map[string]any{"certificate_count": count})
 	}
 	if errors.Is(err, orchestrator.ErrCertificateRevocationNeedsApproval) {
 		return 0, nil, errStatus(http.StatusForbidden, "Revoking a CA certificate signed for a key held outside trstctl needs a second person to approve it.")

@@ -214,9 +214,12 @@ func plural(n int, one string, many ...string) string {
 func (a *API) requireSetApproval(ctx context.Context, tenantID, commandKey string, principal authz.Principal, action, reason, review string, asked approvalresource.Asked, members []projections.RevocationSetMember) (*store.OperationApprovalUse, error) {
 	resourceID, bound := projections.RevocationSetBinding(action, members)
 	evidence := append(bound, "idempotency-key-sha256:"+crypto.SHA256Hex([]byte(commandKey)))
-	state := "inventory"
-	if action == projections.RevocationSetActionIdentities {
+	state, to := "inventory", "revoked"
+	switch action {
+	case projections.RevocationSetActionIdentities:
 		state = "lifecycle"
+	case projections.RevocationSetActionHandOver:
+		state, to = "lifecycle", "handed_over"
 	}
 	review, err := a.reviewAlreadyAsked(ctx, tenantID, principal, action, resourceID, reason, evidence, review)
 	if err != nil {
@@ -224,7 +227,7 @@ func (a *API) requireSetApproval(ctx context.Context, tenantID, commandKey strin
 	}
 	authority, err := a.gate.requireApproval(ctx, principal, tenantID, resourceID, policy.Action(action), &ApprovalIntent{
 		ResourceKind: projections.RevocationSetApprovalKind, ResourceName: review,
-		FromState: state, ToState: "revoked", TargetVersion: 1, Reason: reason, EvidenceRefs: evidence, Facts: asked,
+		FromState: state, ToState: to, TargetVersion: 1, Reason: reason, EvidenceRefs: evidence, Facts: asked,
 	})
 	if err != nil {
 		return nil, err
@@ -261,11 +264,11 @@ func (a *API) reviewAlreadyAsked(ctx context.Context, tenantID string, principal
 
 // setApprovalRefusal turns the gate's refusal into the problem a client reads:
 // the code that says an approval is waiting (or ended), the request and what
-// the approval covers.
+// the approval covers. what names the command, such as "Revoking 3 identities".
 func setApprovalRefusal(denial *gateError, code, what string, extra map[string]any) *apiError {
 	detail := denial.detail
 	if denial.approval != nil && !denial.approval.Disposition.Terminal() {
-		detail = "Revoking " + what + " needs a second person. " + detail
+		detail = what + " needs a second person. " + detail
 	}
 	refusal := errStatus(denial.status, detail)
 	refusal.ext = approvalRefusalExtension(code, denial.approval, extra)

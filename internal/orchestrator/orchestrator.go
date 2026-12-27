@@ -320,6 +320,13 @@ func (o *Orchestrator) HandOver(ctx context.Context, tenantID, identityID, reaso
 		transitionOptions{handOver: true})
 }
 
+// TakeBack gives trstctl a handed-over site again, in the state that it can work
+// from: renewal and watching go on. The reason records who took it back.
+func (o *Orchestrator) TakeBack(ctx context.Context, tenantID, identityID string, to State, reason string) error {
+	return o.transition(ctx, tenantID, identityID, to, reason, nil, "", "", nil, nil, nil, nil, "",
+		transitionOptions{takeBack: true})
+}
+
 // TransitionAfterCompletedSideEffect records the lifecycle edge after a trusted
 // receiver has already performed and evidenced the edge's external effect. It
 // validates the named destination against the lifecycle registry and suppresses
@@ -465,7 +472,9 @@ func (o *Orchestrator) TransitionWithSideEffectPayloadTransform(ctx context.Cont
 
 type transitionOptions struct {
 	// handOver admits the edges to handed_over, which the generic mutation does not take.
-	handOver         bool
+	handOver bool
+	// takeBack admits the edges out of handed_over.
+	takeBack         bool
 	selectedRenewal  *store.ReviewedCertificateRenewal
 	reviewed         []*store.Identity
 	renewalAttempt   *store.RenewalAttempt
@@ -670,7 +679,7 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 	}
 
 	evType, ok := EventTypeFor(from, to)
-	if option.handOver {
+	if option.handOver || option.takeBack {
 		evType, ok = transitionEvents[edge{from, to}]
 	}
 	if option.verifiedRollback || option.verifiedPurge {
@@ -701,7 +710,8 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 		commandTime = commandTime.Truncate(time.Microsecond)
 	}
 	var ownershipReadiness *store.OwnershipReadinessEvidence
-	if o.ownershipAttestationCadence > 0 && to == StateDeployed {
+	// A site that is taken back was installed before it left: nothing is deployed now.
+	if o.ownershipAttestationCadence > 0 && to == StateDeployed && from != StateHandedOver {
 		if approval != nil || issuance != nil {
 			return errors.New("orchestrator: ownership-readiness deployment cannot carry issuance authority")
 		}

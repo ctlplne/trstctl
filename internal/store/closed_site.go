@@ -131,7 +131,7 @@ func certificatesAtAddressesTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 	rows, err := tx.Query(ctx, `SELECT DISTINCT c.id::text FROM certificates c
 		  JOIN discovery_findings f ON f.tenant_id = c.tenant_id AND f.fingerprint = c.fingerprint
 		 WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[]) AND c.fingerprint <> '' AND c.status = 'active'
-		   AND (f.provenance LIKE 'network:%' OR f.provenance LIKE 'network-relay:%')`, tenantID, ids)
+		   AND `+addressReadSQL("f"), tenantID, ids)
 	if err != nil {
 		return nil, err
 	}
