@@ -173,15 +173,18 @@ func (s *Server) RunACMEDNS01Qualification(ctx context.Context, tenantID, config
 	presentKey := acmeDNS01IdempotencyKey(destinationACMEDNS01Present, cfg.ID, preview.RecordName, value+"#qualification#"+runID)
 	presentRec, presentErr := s.acmeDNS01.enqueueAndWaitRecord(ctx, tenantID, destinationACMEDNS01Present, presentKey, payload)
 
-	propagationStatus := "not_run"
+	propagationStatus, lookedAt := "not_run", ""
 	failureStage := ""
 	errorCategory := ""
 	if presentErr != nil {
 		failureStage = "publish"
 		errorCategory = "publish_delivery_failed"
 	} else {
-		checker := &acme.PropagationChecker{Resolvers: append([]acme.Resolver(nil), s.acmeDNS01.txtResolvers...)}
-		if err := checker.Wait(ctx, preview.RecordName, value); err != nil {
+		// The same look as an order's, within what a person waits for.
+		seen, _, err := s.acmeDNS01.lookForRecord(ctx, publication{tenantID: tenantID, identifier: preview.Domain, cfg: cfg,
+			recordName: preview.RecordName, value: value}, min(dns01PropagationBudget(cfg), dns01DefaultPropagation), nil)
+		lookedAt = seen.Where
+		if err != nil || !seen.Seen {
 			propagationStatus = "failed"
 			failureStage = "propagation"
 			errorCategory = "propagation_not_visible"
@@ -191,7 +194,7 @@ func (s *Server) RunACMEDNS01Qualification(ctx context.Context, tenantID, config
 	}
 
 	cleanupPayload := payload
-	cleanupPayload.PropagationStatus = propagationStatus
+	cleanupPayload.PropagationStatus, cleanupPayload.LookedAt = propagationStatus, lookedAt
 	cleanupPayload.FailureStage = failureStage
 	cleanupPayload.ErrorCategory = errorCategory
 	if failureStage == "" {
@@ -207,15 +210,20 @@ func (s *Server) RunACMEDNS01Qualification(ctx context.Context, tenantID, config
 	completed := time.Now().UTC()
 	attempts := presentRec.Attempts + cleanupRec.Attempts
 	if cleanupErr != nil {
-		return qualificationFailureRun(runID, preview, started, "cleanup", propagationStatus, "failed", "cleanup_delivery_failed", attempts), nil
+		return lookedAtRun(qualificationFailureRun(runID, preview, started, "cleanup", propagationStatus, "failed", "cleanup_delivery_failed", attempts), lookedAt), nil
 	}
 	if presentErr != nil {
 		return qualificationFailureRun(runID, preview, started, "publish", propagationStatus, "delivered", errorCategory, attempts), nil
 	}
 	if propagationStatus != "passed" {
-		return qualificationFailureRun(runID, preview, started, "propagation", propagationStatus, "delivered", errorCategory, attempts), nil
+		return lookedAtRun(qualificationFailureRun(runID, preview, started, "propagation", propagationStatus, "delivered", errorCategory, attempts), lookedAt), nil
 	}
-	return qualificationRun(runID, preview, "passed", "complete", "passed", "delivered", "", attempts, started, completed), nil
+	return lookedAtRun(qualificationRun(runID, preview, "passed", "complete", "passed", "delivered", "", attempts, started, completed), lookedAt), nil
+}
+
+func lookedAtRun(run api.ACMEDNS01QualificationRun, where string) api.ACMEDNS01QualificationRun {
+	run.LookedAt = where
+	return run
 }
 
 type dns01QualificationOutboxRow struct {
@@ -397,7 +405,7 @@ func dns01QualificationRunFromRows(runID string, present *dns01QualificationOutb
 	attempts := 0
 	// A publish with no removal behind it, long after any test ends, is a run
 	// that was cut off; the record may still be there.
-	if present != nil && len(cleanups) == 0 && time.Since(present.CreatedAt) > dns01RecordKept {
+	if present != nil && len(cleanups) == 0 && time.Since(present.CreatedAt) > dns01KeptFor(present.Payload.Config) {
 		status, stage, cleanupStatus, errorCategory = "recovery_required", "cleanup", "failed", "cleanup_delivery_failed"
 	}
 	if present != nil {
@@ -411,6 +419,7 @@ func dns01QualificationRunFromRows(runID string, present *dns01QualificationOutb
 		latest := cleanups[0]
 		attempts += latest.Attempts
 		propagationStatus = firstNonEmpty(latest.Payload.PropagationStatus, propagationStatus)
+		source.Payload.LookedAt = latest.Payload.LookedAt
 		if latest.DeliveredAt != nil {
 			completed = latest.DeliveredAt.UTC()
 		} else {
@@ -448,7 +457,7 @@ func dns01QualificationRunFromRows(runID string, present *dns01QualificationOutb
 		ID: runID, ConfigID: source.Payload.ConfigID, ConfigName: source.Payload.ConfigName,
 		Provider: source.Payload.Provider, Domain: source.Payload.Domain, RecordName: source.Payload.RecordName,
 		Status: status, Stage: stage, PropagationStatus: propagationStatus, CleanupStatus: cleanupStatus,
-		ErrorCategory: errorCategory, Attempts: attempts, StartedAt: started.Format(time.RFC3339), DurationMS: duration,
+		ErrorCategory: errorCategory, LookedAt: source.Payload.LookedAt, Attempts: attempts, StartedAt: started.Format(time.RFC3339), DurationMS: duration,
 		RecoverySteps: qualificationRecoverySteps(stage, cleanupStatus, source.Payload.RecordName), SecretDataHandling: acmeDNS01QualificationSecretBoundary,
 	}
 	if !completed.IsZero() {

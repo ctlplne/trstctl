@@ -91,10 +91,8 @@ func (b *backend) validateDomain(ctx context.Context, tenantID, domain string, w
 		if time.Now().Add(wait).After(deadline) {
 			return fmt.Errorf("sectigo: SCM has not validated %s within %s; domain validation did not complete", domain, b.dcvTimeout)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
+		if err := ca.Pause(ctx, wait); err != nil {
+			return err
 		}
 	}
 }

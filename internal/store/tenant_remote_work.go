@@ -62,6 +62,11 @@ func (s *Store) RequireTenantAgentWorkQuiescent(ctx context.Context, tenantID st
 	})
 }
 
+// runningDeliverySQL picks out a delivery that a worker holds right now. Its one
+// receiver token is work in progress, not an unknown outcome: such a delivery
+// may wait for hours for a DNS record before it asks its receiver.
+const runningDeliverySQL = `(status = 'processing' AND lease_until > now() AND cardinality(receiver_pending_ids) = 1)`
+
 // RequireTenantAgentWorkQuiescentTx refuses until every issued attempt has a
 // verified terminal receipt. Expiry/reclamation and a later attempt's success
 // do not prove that an earlier executor stopped. The outbox retention sweep
@@ -73,10 +78,14 @@ func (s *Store) RequireTenantAgentWorkQuiescentTx(ctx context.Context, tx pgx.Tx
 	var status string
 	var attempts int
 	var age time.Duration
-	err := tx.QueryRow(ctx, `SELECT id, destination, status, attempts, cardinality(receiver_pending_ids), now()-created_at FROM outbox
-		WHERE tenant_id=$1 AND cardinality(receiver_pending_ids)>0 ORDER BY id LIMIT 1`, tenantID).Scan(&id, &destination, &status, &attempts, &pending, &age)
+	var running bool
+	err := tx.QueryRow(ctx, `SELECT id, destination, status, attempts, cardinality(receiver_pending_ids), now()-created_at, `+runningDeliverySQL+` FROM outbox
+		WHERE tenant_id=$1 AND cardinality(receiver_pending_ids)>0 ORDER BY `+runningDeliverySQL+`, id LIMIT 1`, tenantID).Scan(&id, &destination, &status, &attempts, &pending, &age, &running)
 	if err != nil && err != pgx.ErrNoRows {
 		return fmt.Errorf("store: inspect unresolved control-plane deliveries: %w", err)
+	}
+	if err == nil && running {
+		return fmt.Errorf("%w: a delivery to %s is running", ErrTenantServiceBusy, destination)
 	}
 	if err == nil {
 		return &UncertainOutcomeError{OutboxID: id, Ref: tenantview.MaskID(tenantID, tenantview.OutboxID, id), Destination: destination, Status: status, Attempts: attempts, Pending: pending, Age: age}

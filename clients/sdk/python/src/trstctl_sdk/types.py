@@ -342,6 +342,7 @@ ACMEDNS01QualificationRun = TypedDict(
         'duration_ms': int,
         'error_category': str,
         'id': str,
+        'looked_at': str,
         'propagation_status': str,
         'provider': str,
         'record_name': str,

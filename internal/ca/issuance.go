@@ -662,8 +662,17 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 	// The idempotency claim keeps only the class of a failed effect. What the CA
 	// said about this order is taken before that and put back on the result.
 	var answer string
+	var validationRefused, interrupted bool
+	var comeBack time.Time
 	effect := func(ctx context.Context) (result []byte, effectErr error) {
 		defer func() {
+			validationRefused = errors.Is(effectErr, ErrValidationRefused)
+			// Neither counts as an attempt, and only while nothing was signed.
+			notSubmitted := errors.Is(effectErr, ErrIssuanceNotSubmitted)
+			interrupted = notSubmitted && errors.Is(effectErr, orchestrator.ErrDeliveryStopped)
+			if notSubmitted {
+				comeBack = comeBackAt(effectErr)
+			}
 			if text := AnswerText(effectErr); text != "" {
 				answer = text
 			}
@@ -758,6 +767,15 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 		if answer != "" {
 			failed = Answered(failed, answer)
 		}
+		if interrupted {
+			return orchestrator.DeferDeliveryUntil(failed, time.Now().Add(interruptedRetryDelay))
+		}
+		if !comeBack.IsZero() {
+			return orchestrator.DeferDeliveryUntil(failed, comeBack)
+		}
+		if validationRefused {
+			failed = orchestrator.RetryNoSoonerThan(failed, validationRetryDelay(m.Attempts))
+		}
 		return failed
 	}
 	var cert Certificate
@@ -782,6 +800,21 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 		return safeExternalIssueError("external_ca_observation_failed", "external CA issuance observation failed", err)
 	}
 	return nil
+}
+
+// interruptedRetryDelay is when an order that a stop interrupted is due again.
+const interruptedRetryDelay = 10 * time.Second
+
+// validationRetryDelay spaces the attempts after a CA refused a domain
+// validation: 10 minutes, then twice as long each time, at most 6 hours. A
+// public CA allows only a few failed validations an hour.
+func validationRetryDelay(attempts int) time.Duration {
+	const first, longest = 10 * time.Minute, 6 * time.Hour
+	delay := first
+	for ; attempts > 1 && delay < longest; attempts-- {
+		delay *= 2
+	}
+	return min(delay, longest)
 }
 
 // Preserve a bounded signing diagnosis on the parent command. A stored error

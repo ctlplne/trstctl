@@ -8,6 +8,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
@@ -96,4 +97,17 @@ func (t transitTenantSealer) SealTenantKeyring(ctx context.Context, tenantID str
 
 func (t transitTenantSealer) OpenTenantKeyring(ctx context.Context, tenantID string, sealed, aad []byte) ([]byte, error) {
 	return openTenantValue(ctx, t.access, t.legacy, tenantID, sealed, aad)
+}
+
+// tenantCryptoAvailable takes the tenant's cipher and gives it back. A seal or
+// custody outage defers the delivery without spending an attempt.
+func tenantCryptoAvailable(ctx context.Context, access tenantseal.Access, legacy seal.KeyWrapper, tenantID string) error {
+	if access == nil {
+		return nil // no tenant has cryptography of its own to seal
+	}
+	err := withTenantCipher(ctx, access, legacy, tenantID, func(context.Context, tenantseal.Cipher) error { return nil })
+	if _, unavailable := tenantseal.StatusOf(err); unavailable {
+		return orchestrator.DeferDelivery(err)
+	}
+	return err
 }

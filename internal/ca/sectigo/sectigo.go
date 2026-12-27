@@ -147,6 +147,11 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 	}
 	if b.dcv != nil {
 		if err := b.validateDomains(ctx, req.TenantID, req.DNSNames); err != nil {
+			if ca.Interrupted(err) {
+				// The CSR is submitted only after the names are validated, so
+				// an interrupted order can safely go on later.
+				err = fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, err)
+			}
 			return nil, err
 		}
 	}

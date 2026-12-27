@@ -4,10 +4,14 @@ package ca
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
+
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 // maxAnswerBytes bounds what is kept of a CA's own words.
@@ -45,6 +49,55 @@ func Refusal(status int, message string, sent ...[]byte) error {
 	}
 	return &AnsweredError{Text: fmt.Sprintf("the CA answered HTTP %d: %s", status, message)}
 }
+
+// ErrValidationRefused marks an order whose domain validation the CA tried and
+// ended as failed.
+var ErrValidationRefused = errors.New("ca: the CA did not accept the domain validation")
+
+type validationRefusedError struct{ error }
+
+func (e validationRefusedError) Unwrap() []error { return []error{e.error, ErrValidationRefused} }
+
+// ValidationRefused adds ErrValidationRefused to err without changing its text.
+func ValidationRefused(err error) error { return validationRefusedError{err} }
+
+// comeBackError is a CA's request to ask again later.
+type comeBackError struct {
+	error
+	at time.Time
+}
+
+func (e comeBackError) Unwrap() error { return e.error }
+
+// ComeBack marks err as the CA's request not to be asked again before at. It is
+// no failed attempt.
+func ComeBack(err error, at time.Time) error { return comeBackError{err, at} }
+
+func comeBackAt(err error) time.Time {
+	var later comeBackError
+	if errors.As(err, &later) {
+		return later.at
+	}
+	return time.Time{}
+}
+
+// Pause waits for d between two questions to a CA. An outbox delivery holds no
+// database session while it does, and a stop of the control plane ends it.
+func Pause(ctx context.Context, d time.Duration) error {
+	return orchestrator.WhileWaiting(ctx, func(ctx context.Context) error {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	})
+}
+
+// Interrupted reports a Pause that ended because the delivery stops here.
+func Interrupted(err error) bool { return errors.Is(err, orchestrator.ErrDeliveryStopped) }
 
 // AnswerText is the text for a person in err, or "".
 func AnswerText(err error) string {

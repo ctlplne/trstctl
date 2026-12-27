@@ -28,6 +28,7 @@ func TestServedDelegatedConfigPublishesThePersistRecordAtItsOwnTargetP1L4(t *tes
 	registerServedTenant(t, h, "P1-L4 delegated persist tenant")
 	h.srv.acmeDNS01.cnameResolver = dns
 	h.srv.acmeDNS01.caaResolver = dns
+	h.srv.acmeDNS01.zones = nil // only the fixture knows these names
 	h.srv.acmeDNS01.txtResolvers = []acmesrv.Resolver{dns}
 	startServedDirectOutboxPump(t, h.srv)
 	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")

@@ -79,10 +79,8 @@ func (b *backend) validateDomains(ctx context.Context, tenantID string, orderID 
 		if time.Now().Add(wait).After(deadline) {
 			return fmt.Errorf("digicert: CertCentral has not seen the DCV records within %s; domain validation did not complete", b.dcvTimeout)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
+		if err := ca.Pause(ctx, wait); err != nil {
+			return err
 		}
 	}
 }

@@ -28,6 +28,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -202,6 +203,16 @@ var ErrSolverNotConfigured = errors.New("acmekey: no challenge solver is configu
 // type this deployment can satisfy.
 var ErrNoSolvableChallenge = errors.New("acmekey: the authority offers no challenge this deployment can solve")
 
+// ErrAuthorizationRefused is returned when the authority looked for the proof
+// and ended the authorization as invalid. Public authorities limit how often
+// that may happen.
+var ErrAuthorizationRefused = errors.New("acmekey: the authority did not accept the proof")
+
+// authorityWait bounds how long one authorization, or the end of an order, is
+// waited for at the authority. The caller's own deadline may be hours, to give
+// DNS time to show the record.
+const authorityWait = 5 * time.Minute
+
 // ProblemDetail returns the sentence of the authority's problem document in
 // err and its HTTP status, or "" when err carries none. The text comes from the
 // authority: clean it before it is kept or shown.
@@ -217,10 +228,92 @@ func ProblemDetail(err error) (int, string) {
 	return 0, ""
 }
 
+const (
+	// longestInCallWait is the longest Retry-After a call sits out. A longer one
+	// ends the attempt, which comes back when the authority asked.
+	longestInCallWait = 10 * time.Second
+	// comeBackUnsaid is used when a rate limit names no time, and longestComeBack
+	// caps one that does.
+	comeBackUnsaid  = 10 * time.Minute
+	longestComeBack = 24 * time.Hour
+)
+
+// retryBackoff keeps the client's own retries short. The library's default
+// sleeps for whatever Retry-After says, inside the call.
+func retryBackoff(n int, _ *http.Request, resp *http.Response) time.Duration {
+	if wait, ok := retryAfterOf(resp.Header); ok {
+		if wait > longestInCallWait {
+			return 0
+		}
+		return max(wait, time.Second)
+	}
+	// A refused nonce is asked again at once, a few times more than a server
+	// fault is.
+	limit := 3
+	if resp.StatusCode == http.StatusBadRequest {
+		limit = 10
+	}
+	if n > limit {
+		return 0
+	}
+	return min(time.Duration(n)*200*time.Millisecond, time.Second)
+}
+
+func retryAfterOf(header http.Header) (time.Duration, bool) {
+	value := strings.TrimSpace(header.Get("Retry-After"))
+	if value == "" {
+		return 0, false
+	}
+	if seconds, err := strconv.Atoi(value); err == nil {
+		return time.Duration(seconds) * time.Second, true
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return time.Until(at), true
+	}
+	return 0, false
+}
+
+// ComeBackLater reports an authority's request to be asked again later: how
+// long to wait, and what it said. The text comes from the authority: clean it
+// before it is kept or shown.
+func ComeBackLater(err error) (time.Duration, string, bool) {
+	var problem *acme.Error
+	if !errors.As(err, &problem) || problem.StatusCode != http.StatusTooManyRequests && problem.StatusCode != http.StatusServiceUnavailable {
+		return 0, "", false
+	}
+	wait, named := retryAfterOf(problem.Header)
+	if !named {
+		if problem.StatusCode != http.StatusTooManyRequests {
+			return 0, "", false
+		}
+		wait = comeBackUnsaid
+	}
+	return min(max(wait, longestInCallWait), longestComeBack), problem.Detail, true
+}
+
+// ValidationProblem returns what the authority said about a proof it looked for
+// and did not accept, or "". The text comes from the authority: clean it before
+// it is kept or shown.
+func ValidationProblem(err error) string {
+	var refused *acme.AuthorizationError
+	if !errors.As(err, &refused) {
+		return ""
+	}
+	for _, one := range refused.Errors {
+		var problem *acme.Error
+		if errors.As(one, &problem) && problem.Detail != "" {
+			return problem.Detail
+		}
+	}
+	return ""
+}
+
 // Check reads the directory and asks the authority for this account, without
 // registering one or placing an order. registered is false for a key that the
 // authority does not know yet; the first order registers it.
 func (d *Driver) Check(ctx context.Context) (registered bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
 	if _, err := d.client.Discover(ctx); err != nil {
 		return false, fmt.Errorf("acmekey: read directory: %w", err)
 	}
@@ -310,6 +403,7 @@ func newLocalDriverWithHTTPClient(directoryURL string, solver ChallengeSolver, h
 	// fixture pre-authorized the order.
 	capture := &persistCapture{names: map[string][]string{}}
 	client.HTTPClient = capture.wrap(client.HTTPClient)
+	client.RetryBackoff = retryBackoff
 	return &Driver{client: client, solver: solver, persist: capture}, nil
 }
 
@@ -329,6 +423,7 @@ func NewDriverWithDigestSigner(directoryURL string, solver ChallengeSolver, http
 	// fixture pre-authorized the order.
 	capture := &persistCapture{names: map[string][]string{}}
 	client.HTTPClient = capture.wrap(client.HTTPClient)
+	client.RetryBackoff = retryBackoff
 	return &Driver{client: client, solver: solver, persist: capture}, nil
 }
 
@@ -383,7 +478,7 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 	// Reusing one long-lived signer-backed account is the normal second-order and
 	// retry path, not an issuance failure. Register still populates Client.KID
 	// before returning this sentinel, so continuing is both safe and required.
-	if _, err := d.client.Register(ctx, d.registrationAccount(), acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
+	if err := d.register(ctx); err != nil {
 		return nil, fmt.Errorf("acmekey: register: %w", err)
 	}
 	order, err := d.authorizeOrder(ctx, dnsNames)
@@ -399,7 +494,9 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 		if err := d.fulfill(ctx, req.TenantID, order, dnsNames); err != nil {
 			return nil, err
 		}
-		if order, err = d.client.WaitOrder(ctx, orderURL); err != nil {
+		waitCtx, cancel := context.WithTimeout(ctx, authorityWait)
+		defer cancel()
+		if order, err = d.client.WaitOrder(waitCtx, orderURL); err != nil {
 			return nil, fmt.Errorf("acmekey: wait order: %w", err)
 		}
 	} else {
@@ -416,6 +513,8 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 		d.observeReusedOrder(ctx, req.TenantID, order, dnsNames)
 	}
 	finalizationStarted = true
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
 	der, _, err := d.client.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
 	if err == nil {
 		return der, nil
@@ -438,6 +537,24 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 		return nil, fmt.Errorf("acmekey: finalize: reconciled order certificate fetch failed: %w", fetchErr)
 	}
 	return der, nil
+}
+
+// register returns this account at the authority, creating it the first time.
+func (d *Driver) register(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
+	_, err := d.client.Register(ctx, d.registrationAccount(), acme.AcceptTOS)
+	if errors.Is(err, acme.ErrAccountAlreadyExists) {
+		return nil
+	}
+	return err
+}
+
+// authorization reads one authorization of an order.
+func (d *Driver) authorization(ctx context.Context, authzURL string) (*acme.Authorization, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
+	return d.client.GetAuthorization(ctx, authzURL)
 }
 
 // IsUnauthorized reports the authority's RFC 8555 unauthorized problem, such
@@ -463,7 +580,7 @@ func (d *Driver) AuthorizeIdentifiers(ctx context.Context, tenantID string, dnsN
 	if len(dnsNames) == 0 {
 		return errors.New("acmekey: no identifiers to authorize")
 	}
-	if _, err := d.client.Register(ctx, d.registrationAccount(), acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
+	if err := d.register(ctx); err != nil {
 		return fmt.Errorf("acmekey: register: %w", err)
 	}
 	order, err := d.authorizeOrder(ctx, dnsNames)
@@ -478,7 +595,9 @@ func (d *Driver) AuthorizeIdentifiers(ctx context.Context, tenantID string, dnsN
 	if err := d.fulfill(ctx, tenantID, order, dnsNames); err != nil {
 		return err
 	}
-	ready, err := d.client.WaitOrder(ctx, orderURL)
+	waitCtx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
+	ready, err := d.client.WaitOrder(waitCtx, orderURL)
 	if err != nil {
 		return fmt.Errorf("acmekey: wait order: %w", err)
 	}
@@ -508,7 +627,7 @@ func (d *Driver) observeReusedOrder(ctx context.Context, tenantID string, order 
 		return
 	}
 	for _, authzURL := range order.AuthzURLs {
-		authz, err := d.client.GetAuthorization(ctx, authzURL)
+		authz, err := d.authorization(ctx, authzURL)
 		if err != nil {
 			continue
 		}
@@ -537,7 +656,7 @@ func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order
 		return fmt.Errorf("acmekey: the authority listed %d authorizations for an order of %d names", len(order.AuthzURLs), len(asked))
 	}
 	for _, authzURL := range order.AuthzURLs {
-		authz, err := d.client.GetAuthorization(ctx, authzURL)
+		authz, err := d.authorization(ctx, authzURL)
 		if err != nil {
 			return fmt.Errorf("acmekey: get authorization: %w", err)
 		}
@@ -638,11 +757,17 @@ func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order
 					err = errors.Join(err, fmt.Errorf("acmekey: retract %s challenge: %w", chal.Type, rerr))
 				}
 			}()
-			if _, aerr := d.client.Accept(ctx, chal); aerr != nil {
+			waitCtx, cancel := context.WithTimeout(ctx, authorityWait)
+			defer cancel()
+			if _, aerr := d.client.Accept(waitCtx, chal); aerr != nil {
 				return fmt.Errorf("acmekey: accept challenge: %w", aerr)
 			}
-			final, werr := d.client.WaitAuthorization(ctx, authzURL)
+			final, werr := d.client.WaitAuthorization(waitCtx, authzURL)
 			if werr != nil {
+				var refused *acme.AuthorizationError
+				if errors.As(werr, &refused) {
+					return fmt.Errorf("acmekey: wait authorization: %w: %w", ErrAuthorizationRefused, werr)
+				}
 				return fmt.Errorf("acmekey: wait authorization: %w", werr)
 			}
 			d.observe(ctx, tenantID, DVOutcome{
@@ -764,6 +889,8 @@ func (d *Driver) RevokeChain(ctx context.Context, certDER []byte, reason int) er
 	if reason < 0 || reason > 10 {
 		crlReason = acme.CRLReasonUnspecified
 	}
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
 	if err := d.client.RevokeCert(ctx, nil, certDER, crlReason); err != nil {
 		// The outbox may retry after the CA accepted revocation but before local
 		// completion committed. RFC 8555's exact alreadyRevoked problem confirms

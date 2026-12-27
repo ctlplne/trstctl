@@ -37117,6 +37117,10 @@ export const messages = {
     defaultMessage: "DNS visibility: {propagation} · cleanup: {cleanup} · provider attempts: {attempts}",
     description: "Compact sanitized provider test result.",
   },
+  "protocols.dns01.qualification.lookedAt": {
+    defaultMessage: "Looked for the record at {where}.",
+    description: "Provider test: which DNS servers were asked for the test record.",
+  },
   "protocols.dns01.qualification.recovery": {
     defaultMessage: "What to do next",
     description: "Provider test recovery instructions heading.",

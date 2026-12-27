@@ -14256,6 +14256,7 @@ export interface components {
             error_category?: string;
             /** Format: uuid */
             id: string;
+            looked_at?: string;
             /** @enum {string} */
             propagation_status: "not_run" | "pending" | "passed" | "failed";
             provider: string;

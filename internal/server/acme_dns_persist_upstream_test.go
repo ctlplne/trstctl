@@ -44,6 +44,7 @@ func TestUpstreamDNSPersistPublishesTheStandingRecordOnce(t *testing.T) {
 	caa := &countingCAAResolver{}
 	h.srv.acmeDNS01.caaResolver = caa
 	zone := &persistTXT{txt: map[string][]string{}}
+	h.srv.acmeDNS01.zones = nil // only the fixture knows these names
 	h.srv.acmeDNS01.txtResolvers = []acme.Resolver{zone}
 
 	binding := (&upstreamDVHolder{}).bind("letsencrypt.org", "pebble")
@@ -155,6 +156,7 @@ func TestUpstreamDNSPersistUsesThePinnedIssuerP1L5(t *testing.T) {
 	caa := &countingCAAResolver{}
 	h.srv.acmeDNS01.caaResolver = caa
 	zone := &persistTXT{txt: map[string][]string{}}
+	h.srv.acmeDNS01.zones = nil // only the fixture knows these names
 	h.srv.acmeDNS01.txtResolvers = []acme.Resolver{zone}
 	holder := &upstreamDVHolder{}
 	holder.set(h.srv.acmeDNS01, h.log)

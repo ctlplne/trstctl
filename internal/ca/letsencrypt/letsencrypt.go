@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
@@ -160,6 +161,9 @@ func (p *Plugin) Issue(ctx context.Context, req ca.IssueRequest) (ca.Certificate
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			resultErr = explain(dvFailureOrGeneric(err), err, req.DNSNames)
 		}
+		if errors.Is(err, acmekey.ErrAuthorizationRefused) {
+			resultErr = ca.ValidationRefused(resultErr)
+		}
 		if notSubmitted {
 			resultErr = fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, resultErr)
 		}
@@ -261,6 +265,11 @@ func authorizationFailure(err error) error {
 // explain says what the authority waits for and which setting answers it, or
 // passes on the authority's own refusal.
 func explain(result, cause error, dnsNames []string) error {
+	if wait, detail, later := acmekey.ComeBackLater(cause); later {
+		at := time.Now().Add(wait)
+		return ca.ComeBack(ca.Answered(result, "The CA asked us to come back later, so trstctl tries again after "+
+			at.UTC().Format("2006-01-02 15:04 UTC")+". The CA said: "+detail), at)
+	}
 	names := strings.Join(dnsNames, ", ")
 	const answer = " Set upstream_dns01 and caa_issuer_domain on this CA, and add a DNS provider for the zone " +
 		"that allows upstream validation (allow_upstream_dv)."
@@ -277,6 +286,9 @@ func explain(result, cause error, dnsNames []string) error {
 	// server's refusal, already has its sentence.
 	if answer := ca.AnswerText(cause); answer != "" {
 		return ca.Answered(result, answer)
+	}
+	if detail := acmekey.ValidationProblem(cause); detail != "" {
+		return ca.Answered(result, "The CA looked for the proof and did not accept it: "+detail)
 	}
 	if status, detail := acmekey.ProblemDetail(cause); detail != "" {
 		return ca.Answered(result, ca.AnswerText(ca.Refusal(status, detail)))

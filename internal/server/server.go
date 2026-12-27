@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,6 +46,7 @@ import (
 	"trstctl.com/trstctl/internal/breakglass"
 	"trstctl.com/trstctl/internal/broker"
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/cloudauth"
 	"trstctl.com/trstctl/internal/codesign"
 	"trstctl.com/trstctl/internal/config"
@@ -1970,6 +1972,11 @@ func (s *Server) configureMutationSpine(
 			outboxOptions = append(outboxOptions, orchestrator.WithDestinationDeliveryTimeout(destination, callBoundedDeliveryTimeout))
 		}
 	}
+	if d.OutboxDeliveryTimeout <= 0 && slices.ContainsFunc(d.ExternalCAs, func(c ExternalCA) bool { return c.UpstreamDNS01 }) {
+		// The delivery waits for DNS before it asks the CA.
+		outboxOptions = append(outboxOptions, orchestrator.WithDestinationDeliveryTimeout(ca.DestinationExternalCAIssue, externalCAValidationDeliveryTimeout),
+			orchestrator.WithWaitingDestination(ca.DestinationExternalCAIssue, externalCAOrdersPerAuthority, externalCAOrdersPerTenant, externalCAWorkingDeliveries))
+	}
 	s.outbox = orchestrator.NewOutbox(d.Store, outboxOptions...)
 	orchOptions := historyRewriteOrchestratorOptions(d.Store, d.AuditSigningKey)
 	if d.eventProtection != nil {
@@ -2749,6 +2756,8 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 		dns := validationDNSFor(d.Protocols.ACMEValidation)
 		s.acmeDNS01.cnameResolver, s.acmeDNS01.caaResolver = dns.net, dns.caa
 		s.acmeDNS01.txtResolvers = []acme.Resolver{dns.net}
+		s.acmeDNS01.zones = &acme.AuthoritativeDNS{Resolver: strings.TrimSpace(d.Protocols.ACMEValidation.Resolver)}
+		s.acmeDNS01.resolverNamed = s.acmeDNS01.zones.Resolver != ""
 		s.acmeDNS01.privateEgressCeiling = append([]string(nil), d.ACMEDNS01PrivateEgressCIDRs...)
 		if d.Protocols.ACMEEmail.From != "" {
 			s.acmeEmail = &servedACMEEmailMailer{store: d.Store, outbox: s.outbox, wake: s.wakeOutbox, cfg: d.Protocols.ACMEEmail,
@@ -4046,7 +4055,9 @@ var outboxDispatchFamilies = func() []outboxDispatchFamily {
 		{pool: bulkhead.SubsystemOutboxPAMDiscovery, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"pam.discovery."}}},
 		{pool: bulkhead.SubsystemOutboxDiscovery, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"discovery."}}},
 		{pool: bulkhead.SubsystemOutboxCloudMachine, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"cloud.machine."}}},
-		{pool: bulkhead.SubsystemOutboxExternalCA, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"external-ca."}}},
+		{pool: bulkhead.SubsystemOutboxExternalCAIssue, scope: orchestrator.DestinationScope{IncludeDestinations: []string{ca.DestinationExternalCAIssue}}},
+		{pool: bulkhead.SubsystemOutboxExternalCA, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"external-ca."},
+			ExcludeDestinations: []string{ca.DestinationExternalCAIssue}}},
 		{pool: bulkhead.SubsystemOutboxConnectors, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"connector."}}},
 		{pool: bulkhead.SubsystemOutboxSecrets, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"dynsecret."}}},
 		{pool: bulkhead.SubsystemOutboxSecretSync, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"secret.sync"}}},
@@ -4154,6 +4165,9 @@ func (s *Server) dispatchFamilies(ctx context.Context, claim bool) {
 	for _, family := range outboxDispatchFamilies {
 		family := family
 		sweeps := s.outboxFamilyConcurrency(family)
+		if family.pool == bulkhead.SubsystemOutboxExternalCAIssue && s.bulk.Pool(family.pool) != nil {
+			sweeps = 1 // each claim starts the next sweep
+		}
 		if !claim {
 			sweeps = 0
 			if family.eventKeyKind == 2 {
@@ -4166,6 +4180,9 @@ func (s *Server) dispatchFamilies(ctx context.Context, claim bool) {
 			if s.bulk.Pool(pool) == nil {
 				pool = bulkhead.SubsystemOutbox
 			}
+			if family.pool == bulkhead.SubsystemOutboxExternalCAIssue && s.bulk.Pool(pool) != nil {
+				run = s.fanOutExternalIssue(ctx, family, pool)
+			}
 			if s.bulk.Pool(pool) == nil {
 				run()
 				continue
@@ -4173,6 +4190,20 @@ func (s *Server) dispatchFamilies(ctx context.Context, claim bool) {
 			_ = s.bulk.Submit(pool, run)
 		}
 	}
+}
+
+// fanOutExternalIssue is one sweep of the external CA orders, which starts
+// another for each row it claims: an order may wait for hours, and the sweeps
+// that would otherwise all look at once are more than the pool usually needs.
+func (s *Server) fanOutExternalIssue(ctx context.Context, family outboxDispatchFamily, pool string) func() {
+	var run func()
+	run = func() {
+		_, _ = s.outbox.DispatchScopedFanOut(ctx, s.obHandler, family.scope, func() {
+			// A full pool has sweeps queued already.
+			_ = s.bulk.Submit(pool, run)
+		})
+	}
+	return run
 }
 
 // outboxFamilyConcurrency is the single source of truth for live and shutdown
@@ -6206,6 +6237,8 @@ func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	// the pools to itself. Closing them after the sweep still satisfies the AN-7
 	// graceful drain — it just does the draining first, which is the order the
 	// comment here always claimed.
+	// An order that waits for DNS goes on after the start instead.
+	s.outbox.StopWaiting()
 	if err := s.Drain(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("drain outbox: %w", err))
 	}

@@ -101,6 +101,8 @@ func (d *Driver) httpClient() (*http.Client, error) {
 // authorizeOrder creates the order, with the requested profile when one is
 // set. The returned Order carries the URLs the rest of the flow needs.
 func (d *Driver) authorizeOrder(ctx context.Context, dnsNames []string) (*acme.Order, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
 	if d.profile == "" {
 		return d.client.AuthorizeOrder(ctx, acme.DomainIDs(dnsNames...))
 	}

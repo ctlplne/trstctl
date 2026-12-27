@@ -415,6 +415,25 @@ identity says what differs between the request and the certificate. A SCEP
 challenge row says whether the challenge was reused, expired or unknown. Each protocol's
 steps are in [Enrollment protocols](features/enrollment-protocols.md).
 
+## An order at an external CA says trstctl did not see the record
+
+The sentence with the order reads: "trstctl published `_acme-challenge.<name>`, waited N
+seconds and did not see it at the name servers … of the zone …". It names where trstctl
+looked.
+
+- "The CA was asked all the same": if the certificate arrives, your DNS shows the control
+  plane an internal view of the zone. Set `protocols.acme_validation.resolver` to a resolver
+  that sees public names, or leave it: later orders wait only 15 seconds for that provider.
+  If the CA refuses too, the record did not reach the public name servers: check the zone and
+  the provider entry, and raise `propagation_timeout_seconds` for a slow DNS service.
+- "The CA was not asked": you set `protocols.acme_validation.resolver`, so a record that it
+  never shows is not offered to the CA. Check that the resolver sees public names.
+- After a CA refused a validation, the next attempt comes 10 minutes later, then 20, 40 and
+  so on.
+- "The CA asked us to come back later" is the CA's rate limit or maintenance. Nothing to do:
+  the order says when trstctl tries again. Asking more often makes a public CA's limit last
+  longer.
+
 ## A renewal is waiting for DNS validation
 
 Check the exact DNS name on the CA order, including a wildcard if one was

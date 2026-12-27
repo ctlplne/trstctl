@@ -3286,6 +3286,7 @@ type Bulkheads struct {
 	// while every family still receives a distinct Pool instance.
 	Outbox                    BulkheadLimit  `json:"outbox"`
 	OutboxExternalCA          *BulkheadLimit `json:"outbox_external_ca,omitempty"`
+	OutboxExternalCAIssue     *BulkheadLimit `json:"outbox_external_ca_issue,omitempty"`
 	OutboxConnectors          *BulkheadLimit `json:"outbox_connectors,omitempty"`
 	OutboxCloudMachine        *BulkheadLimit `json:"outbox_cloud_machine,omitempty"`
 	OutboxPAMDiscovery        *BulkheadLimit `json:"outbox_pam_discovery,omitempty"`
@@ -3337,6 +3338,8 @@ func defaultBulkheads() Bulkheads {
 			out.Projections = limit
 		case bulkhead.SubsystemOutbox:
 			out.Outbox = limit
+		case bulkhead.SubsystemOutboxExternalCAIssue:
+			out.OutboxExternalCAIssue = &limit
 		case bulkhead.SubsystemOutboxCloudMachine:
 			out.OutboxCloudMachine = &limit
 		case bulkhead.SubsystemOutboxPAMDiscovery:
@@ -3382,6 +3385,7 @@ func (b Bulkheads) items() []bulkheadLimitItem {
 		{name: bulkhead.SubsystemProjections, limit: b.Projections},
 		{name: bulkhead.SubsystemOutbox, limit: b.Outbox},
 		{name: bulkhead.SubsystemOutboxExternalCA, limit: familyLimit(b.OutboxExternalCA)},
+		{name: bulkhead.SubsystemOutboxExternalCAIssue, limit: familyLimit(b.OutboxExternalCAIssue)},
 		{name: bulkhead.SubsystemOutboxConnectors, limit: familyLimit(b.OutboxConnectors)},
 		{name: bulkhead.SubsystemOutboxCloudMachine, limit: familyLimit(b.OutboxCloudMachine)},
 		{name: bulkhead.SubsystemOutboxPAMDiscovery, limit: familyLimit(b.OutboxPAMDiscovery)},
@@ -5214,6 +5218,11 @@ func applyBulkheadEnv(getenv func(string) string, b *Bulkheads) {
 	setInt(getenv, "TRSTCTL_BULKHEAD_OUTBOX_WORKERS", &b.Outbox.Workers)
 	setInt(getenv, "TRSTCTL_BULKHEAD_OUTBOX_QUEUE", &b.Outbox.Queue)
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA", b.Outbox, &b.OutboxExternalCA)
+	externalCAIssueBase := b.Outbox
+	if b.OutboxExternalCAIssue != nil {
+		externalCAIssueBase = *b.OutboxExternalCAIssue
+	}
+	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE", externalCAIssueBase, &b.OutboxExternalCAIssue)
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_CONNECTORS", b.Outbox, &b.OutboxConnectors)
 	cloudMachineBase := b.Outbox
 	if b.OutboxCloudMachine != nil {

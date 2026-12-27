@@ -483,9 +483,12 @@ func (r *externalCARegistry) DeliverExternalCAIssue(ctx context.Context, m orche
 		return entry.svc.DeliverVaultSecondReadback(ctx, m, v.readSecond)
 	}
 	ctx, health := watchReceiver(ctx)
+	ctx, look := watchValidation(ctx, func(ctx context.Context, sentence string) error {
+		return r.noteSentence(ctx, m, sentence)
+	})
 	orderErr := health.judge(entry.svc.DeliverExternalIssue(ctx, m))
 	if orderErr != nil {
-		if err := r.noteAnswer(ctx, m, orderErr); err != nil {
+		if err := r.noteAnswer(ctx, m, orderErr, look.said()); err != nil {
 			return errors.Join(orderErr, err)
 		}
 	}

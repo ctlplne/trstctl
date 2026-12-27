@@ -110,9 +110,18 @@ func (r *externalCARegistry) noteRefused(authorityID string, canRevoke bool) ca.
 }
 
 // noteAnswer keeps what the CA said, or is waited for, about an order that did
-// not complete. A refused certificate has its own note.
-func (r *externalCARegistry) noteAnswer(ctx context.Context, m orchestrator.Message, orderErr error) error {
+// not complete, with what trstctl saw of its own DNS record. A refused
+// certificate has its own note.
+func (r *externalCARegistry) noteAnswer(ctx context.Context, m orchestrator.Message, orderErr error, seen string) error {
 	text := ca.AnswerText(orderErr)
+	if seen != "" && !strings.Contains(text, seen) {
+		text = strings.TrimSpace(text + " " + seen)
+	}
+	return r.noteSentence(context.WithoutCancel(ctx), m, text)
+}
+
+// noteSentence keeps a sentence for a person with the order of m.
+func (r *externalCARegistry) noteSentence(ctx context.Context, m orchestrator.Message, text string) error {
 	if text == "" || r.orch == nil {
 		return nil
 	}

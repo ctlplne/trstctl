@@ -628,6 +628,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   host trusts that root already, and a trust file that the host refuses is explained.
 - A revocation that an external CA does not carry out stays on record with the CA's words and what
   to do, until somebody tries again.
+- An external CA that proves names by DNS is asked only when every name server of the zone shows
+  the record, or when the DNS provider's `propagation_timeout_seconds` (120 when unset) has
+  passed. Orders failed because the CA looked before a hosted DNS service had the record
+  everywhere. The order says what trstctl did not see, and a validation that the CA refused is
+  tried again after ten minutes and then less often. A company whose own DNS shows an internal
+  view still gets its certificates.
+- Orders that wait for DNS run side by side, 8 for one CA and 16 for one organization, and hold no
+  database session. A CA's "come back later" is obeyed and shown and costs no attempt, and a stop
+  of the server does not wait for DNS. New setting:
+  `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE_WORKERS` (32).
 
 ### Hosts and agents
 

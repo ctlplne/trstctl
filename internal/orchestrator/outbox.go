@@ -294,6 +294,33 @@ type HandlerFunc func(ctx context.Context, m Message) error
 // Deliver calls f.
 func (f HandlerFunc) Deliver(ctx context.Context, m Message) error { return f(ctx, m) }
 
+// delayedRetryError is a failed attempt whose next one must not come before a
+// given time has passed.
+type delayedRetryError struct {
+	cause   error
+	atLeast time.Duration
+}
+
+func (e *delayedRetryError) Error() string { return e.cause.Error() }
+func (e *delayedRetryError) Unwrap() error { return e.cause }
+
+// RetryNoSoonerThan marks a failure that the receiver counts against a limit of
+// its own: the attempt is used up, and the next one waits at least atLeast.
+func RetryNoSoonerThan(err error, atLeast time.Duration) error {
+	if err == nil {
+		return nil
+	}
+	return &delayedRetryError{cause: err, atLeast: atLeast}
+}
+
+func minimumRetryDelay(err error) time.Duration {
+	var delayed *delayedRetryError
+	if errors.As(err, &delayed) {
+		return delayed.atLeast
+	}
+	return 0
+}
+
 // DeliveryDeferredError means the worker could not start its receiver effect
 // because a local operator-controlled prerequisite is temporarily closed. ELI5:
 // this is a pause, not a failed attempt. The outbox keeps the row pending and
@@ -471,6 +498,7 @@ type Outbox struct {
 	destinationTimeouts       map[string]time.Duration
 	deliveryTimeoutObserver   func(Message)
 	maxInFlightPerDestination int
+	waiting                   *waitingDestination
 	maxInFlightPerTenant      int
 	workerID                  string
 
@@ -974,6 +1002,13 @@ func (o *Outbox) Dispatch(ctx context.Context, h Handler) (int, error) {
 // per-tenant in-flight count, and half-open circuit reservation is scoped to the
 // same family, so a saturated connector lane cannot suppress another lane.
 func (o *Outbox) DispatchScoped(ctx context.Context, h Handler, scope DestinationScope) (int, error) {
+	return o.DispatchScopedFanOut(ctx, h, scope, nil)
+}
+
+// DispatchScopedFanOut is DispatchScoped that calls claimed, when set, before
+// each delivery. A family whose deliveries wait for hours starts its next
+// sweep there, so that one waiting row does not hold back the rows behind it.
+func (o *Outbox) DispatchScopedFanOut(ctx context.Context, h Handler, scope DestinationScope, claimed func()) (int, error) {
 	var err error
 	if scope, err = o.constrainScope(scope); err != nil {
 		return 0, err
@@ -983,11 +1018,11 @@ func (o *Outbox) DispatchScoped(ctx context.Context, h Handler, scope Destinatio
 	seenTenantLanes := make(map[string]bool)
 	processed := 0
 	for {
-		claim, claimed, err := o.claimOne(ctx, cutoff, seenTenants, seenTenantLanes, scope)
+		claim, found, err := o.claimOne(ctx, cutoff, seenTenants, seenTenantLanes, scope)
 		if err != nil {
 			return processed, err
 		}
-		if !claimed {
+		if !found {
 			if len(seenTenants) == 0 && len(seenTenantLanes) == 0 {
 				break
 			}
@@ -999,6 +1034,9 @@ func (o *Outbox) DispatchScoped(ctx context.Context, h Handler, scope Destinatio
 		seenTenants[claim.msg.TenantID] = true
 		seenTenantLanes[tenantEffectiveOutboxLaneKey(claim.msg.TenantID, claim.msg.Destination, claim.msg.EffectLane)] = true
 		processed++
+		if claimed != nil {
+			claimed()
+		}
 		if err := o.dispatchClaim(ctx, h, claim); err != nil {
 			return processed, err
 		}
@@ -1051,6 +1089,8 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		o.finishedDeliveries.Add(1)
 		o.activeDeliveries.Add(-1)
 	}()
+	ctx, leave, refused := o.admitWaiting(ctx, claim)
+	defer leave()
 	// The lease follows this worker while it delivers (A98-L1), so load that
 	// slows the delivery past one lease does not hand the row to a second
 	// delivery.
@@ -1068,11 +1108,18 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 	if o.callBoundedDestinations[claim.msg.Destination] {
 		admitting = store.WithKeyDomainAhead(ctx) // signing holds it from start to end
 	}
-	workCtx, release, admissionErr := o.store.BeginTenantService(admitting, claim.msg.TenantID)
 	var deliverErr error
 	attemptID := "" // set when this attempt's hold is released with its delivery
 	admission := ""
-	if admissionErr != nil {
+	var workCtx context.Context
+	var release func()
+	var admissionErr error
+	if refused == nil {
+		workCtx, release, admissionErr = o.store.BeginTenantService(admitting, claim.msg.TenantID)
+	}
+	if refused != nil {
+		deliverErr = refused
+	} else if admissionErr != nil {
 		deliverErr = DeferDelivery(admissionErr)
 		admission = tenantAdmissionRefusalClass(admissionErr)
 	} else {
@@ -1256,6 +1303,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		    )`, now, scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations)
 
 	leaseUntil := now.Add(o.leaseTTL)
+	waitingName, waitingPerLane, waitingPerTenant := o.waitingClaimLimits()
 	batch.Queue(
 		//trstctl:system-query — the dispatcher fairly drains every tenant's due entries; tenant_id is read back and carried in the Message. Cross-tenant by design (AN-1 exemption).
 		`WITH candidate AS (
@@ -1369,7 +1417,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		               AND p.tenant_id = o.tenant_id
 		               AND COALESCE(NULLIF(p.effect_lane, ''), p.destination) = COALESCE(NULLIF(o.effect_lane, ''), o.destination)
 		               AND p.lease_until > $2
-		        ) < $3
+		        ) < CASE WHEN o.destination = $18::text AND COALESCE(o.vault_recovery_sha256,'') = '' THEN $19::int ELSE $3::int END
 		        AND (
 		            SELECT count(*)
 		              FROM outbox p
@@ -1392,7 +1440,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		                   SELECT 1 FROM unnest($13::text[]) AS excluded(destination)
 		                    WHERE p.destination = excluded.destination
 		               )
-		        ) < $4
+		        ) < CASE WHEN o.destination = $18::text AND COALESCE(o.vault_recovery_sha256,'') = '' THEN $20::int ELSE $4::int END
 		        AND (
 		            -- Secret sync has an immutable event-sequence fence above. Its
 		            -- SQL ids can be reversed when two projections commit out of
@@ -1429,7 +1477,8 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,''),o.outage_attempts`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.WaitingClasses(), freshFirstDestinations)
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.WaitingClasses(), freshFirstDestinations,
+		waitingName, waitingPerLane, waitingPerTenant)
 	// Nothing the worker learns from the claim would stop its commit, so the recovery,
 	// the claim and COMMIT are one round trip.
 	var claim claimedOutboxEntry
@@ -1510,7 +1559,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 		}
 		waits := claim.waitsForOwnSystems(deliverErr)
 		now := o.clockNow()
-		delay := o.retryDelay(claim.attempts - claim.outageAttempts)
+		delay := max(o.retryDelay(claim.attempts-claim.outageAttempts), minimumRetryDelay(deliverErr))
 		if waits {
 			delay = min(delay, ownOutageRecheck)
 		}

@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +32,10 @@ import (
 const dnsChallengeToken = "b7-dns01-token" // #nosec G101 -- fabricated fixture challenge token in a test double; no value is real (CWE-798)
 
 type Server struct {
-	ts        *httptest.Server
-	authority *cryptoca.Authority
+	orderLimit    time.Duration
+	limitedOrders int
+	ts            *httptest.Server
+	authority     *cryptoca.Authority
 
 	mu                sync.Mutex
 	nonce             int
@@ -305,6 +308,8 @@ func (s *Server) Revocations() []string {
 // RequireDomainValidation makes this authority issue PENDING orders with a
 // dns-01 challenge, so a client must actually solve one.
 //
+// An empty identifier asks for each order's own first name.
+//
 // Opt-in rather than the default: the six existing call sites test issuance
 // mechanics, not validation, and forcing DV on them would test the fixture.
 func (s *Server) RequireDomainValidation(identifier string, wildcard bool) {
@@ -313,6 +318,21 @@ func (s *Server) RequireDomainValidation(identifier string, wildcard bool) {
 	s.requireDV = true
 	s.identifier = identifier
 	s.wildcard = wildcard
+}
+
+// LimitNewOrders answers every newOrder with 429 and Retry-After until it is
+// lifted with zero.
+func (s *Server) LimitNewOrders(retryAfter time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.orderLimit = retryAfter
+}
+
+// LimitedNewOrders counts the newOrder requests that were answered with 429.
+func (s *Server) LimitedNewOrders() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.limitedOrders
 }
 
 // EmulateAsyncFinalizeWithoutLocation models authorities such as Pebble that
@@ -407,6 +427,19 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"status":"valid","orders":%q}`, account+"/orders") // #nosec G705 -- test-support package compiled only into test binaries (CWE-79)
 	case r.URL.Path == "/new-order":
 		orderBody, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		s.mu.Lock()
+		limit := s.orderLimit
+		if limit > 0 {
+			s.limitedOrders++
+		}
+		s.mu.Unlock()
+		if limit > 0 {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.Header().Set("Retry-After", strconv.Itoa(int(limit/time.Second)))
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"type":"urn:ietf:params:acme:error:rateLimited","detail":"too many new orders"}`)
+			return
+		}
 		profile := requestedProfile(orderBody)
 		s.mu.Lock()
 		if profile != "" {
@@ -483,7 +516,11 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		requireDV := s.requireDV
 		accepted := s.accepted[r.URL.Path]
 		name := s.orderNames[r.URL.Path]
+		identifier := s.identifier
 		s.mu.Unlock()
+		if identifier == "" {
+			identifier = name
+		}
 		if !requireDV {
 			if name == "" {
 				name = "example.test"
@@ -505,7 +542,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"status":     status,
 			"wildcard":   s.wildcard,
-			"identifier": map[string]string{"type": "dns", "value": s.identifier},
+			"identifier": map[string]string{"type": "dns", "value": identifier},
 			"challenges": []map[string]any{{
 				"type":   "dns-01",
 				"url":    s.u(strings.Replace(r.URL.Path, "/authz/", "/chal/", 1)),

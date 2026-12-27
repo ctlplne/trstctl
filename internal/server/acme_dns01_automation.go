@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,9 +67,15 @@ type servedACMEDNS01Automation struct {
 	cnameResolver acme.CNAMEResolver
 	caaResolver   acme.CAAResolver
 	txtResolvers  []acme.Resolver
-	// dcvPropagationInterval spaces the propagation checks before a vendor
-	// validation (A165-L4); zero uses the checker's default.
-	dcvPropagationInterval time.Duration
+	// zones asks the name servers of a record; nil asks only txtResolvers.
+	zones *acme.AuthoritativeDNS
+	// resolverNamed says that the operator set the validation resolver.
+	resolverNamed bool
+	// propagationInterval spaces the propagation checks; zero uses the default.
+	propagationInterval time.Duration
+	// blind holds the DNS provider entries whose records cannot be seen here
+	// although a CA saw them.
+	blind sync.Map
 }
 
 type acmeDNS01OutboxPayload struct {
@@ -92,6 +99,7 @@ type acmeDNS01OutboxPayload struct {
 	FailureStage                  string          `json:"failure_stage,omitempty"`
 	ErrorCategory                 string          `json:"error_category,omitempty"`
 	RecoveryOf                    string          `json:"recovery_of,omitempty"`
+	LookedAt                      string          `json:"looked_at,omitempty"`
 	// PersistDelegationTarget (P1-L4) is the CNAME target the config's
 	// _validation-persist names point at, when it is not DelegationTarget.
 	PersistDelegationTarget string `json:"persist_delegation_target,omitempty"`
@@ -232,7 +240,8 @@ func dns01Publication(cfg store.ACMEDNS01ProviderConfig, domain, recordName, val
 
 // dns01RecordKept is how long a published record may stand before trstctl removes
 // it on its own, when the order that needed it never asked: after a crash, a
-// restart or an abandoned order. It is longer than any validation waits.
+// restart or an abandoned order. A provider with a long propagation budget
+// keeps its records longer (dns01KeptFor).
 const dns01RecordKept = 15 * time.Minute
 
 // queuePublish records the publish and its removal in one transaction, so no
@@ -242,7 +251,7 @@ func (a *servedACMEDNS01Automation) queuePublish(ctx context.Context, tenantID, 
 	if err != nil {
 		return err
 	}
-	kept := time.Now().UTC().Add(dns01RecordKept)
+	kept := time.Now().UTC().Add(dns01KeptFor(payload.Config))
 	payload.PublishBefore = kept.Unix()
 	publish, err := json.Marshal(payload)
 	if err != nil {
@@ -608,11 +617,8 @@ func (a *servedACMEDNS01Automation) enqueueAndWaitRecord(ctx context.Context, te
 }
 
 func (a *servedACMEDNS01Automation) waitOutboxDeliveredRecord(ctx context.Context, tenantID, destination, idempotencyKey string) (orchestrator.Record, error) {
-	waitCtx := ctx
-	cancel := func() {}
-	if _, ok := ctx.Deadline(); !ok {
-		waitCtx, cancel = context.WithTimeout(ctx, acmeDNS01OutboxWait)
-	}
+	// A delivery to a CA may take hours; one change of the zone may not.
+	waitCtx, cancel := context.WithTimeout(ctx, acmeDNS01OutboxWait)
 	defer cancel()
 
 	ticker := time.NewTicker(acmeDNS01OutboxPollInterval)

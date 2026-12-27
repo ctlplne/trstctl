@@ -254,6 +254,7 @@ export interface ACMEDNS01QualificationRun {
   duration_ms: number;
   error_category?: string;
   id: string;
+  looked_at?: string;
   propagation_status: "not_run" | "pending" | "passed" | "failed";
   provider: string;
   record_name: string;

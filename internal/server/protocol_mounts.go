@@ -379,6 +379,11 @@ func (s *Server) buildServedACME(ctx context.Context, cfg config.Protocols, tena
 			txtResolver = netsec.ExactResolver{}
 		}
 		s.acmeDNS01.txtResolvers = []acme.Resolver{txtResolver}
+		if acmeValidators != nil {
+			// An injected network replaces the DNS that is asked, the zone's
+			// name servers included.
+			s.acmeDNS01.zones = nil
+		}
 		acmeSrv = acmeSrv.WithDNS01Automation(s.acmeDNS01).WithDomainValidationPolicy(s.acmeDNS01)
 	}
 	// P1: persistent DNS validation for standing records that name this CA.

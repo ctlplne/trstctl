@@ -1048,6 +1048,9 @@
             "format": "uuid",
             "type": "string"
           },
+          "looked_at": {
+            "type": "string"
+          },
           "propagation_status": {
             "enum": [
               "not_run",

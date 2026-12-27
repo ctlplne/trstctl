@@ -279,25 +279,62 @@ it to propagate, and hands back a cleanup function; the **validator** looks it u
 checks it equals `base64url(SHA-256(keyAuthorization))` — a value computed inside the
 single isolated cryptography path, so the publish side and verify side can never drift.
 
-Two reliability features matter in practice. A **propagation checker** polls every
-configured resolver until they all see the record (or a budget expires), because DNS is
-eventually-consistent and a too-early check fails spuriously. The **preflight** checks
-policy and currently observed DNS without publishing a TXT record; it does contact DNS
-and records a sanitized audit event. The separate, effect-free **qualification review**
-names what a test would change. The confirmed **provider qualification** then publishes
-a server-generated throwaway probe during
-onboarding, verifies it through the same resolver used by served ACME, and removes it.
-That proves the real provider path before a 3 a.m. renewal. The validator **fails
-closed**: a lookup error, missing record, or mismatch is a failure, never a pass.
+Before trstctl asks an external CA, or a vendor, to check a record, it waits until the CA
+can see it. The **preflight** checks policy and currently observed DNS without publishing a
+TXT record; it does contact DNS and records a sanitized audit event. The separate,
+effect-free **qualification review** names what a test would change. The confirmed
+**provider qualification** then publishes a server-generated throwaway probe during
+onboarding, looks for it the way an order does, and removes it. That proves the real
+provider path before a 3 a.m. renewal. The validator **fails closed**: a lookup error,
+missing record, or mismatch is a failure, never a pass.
 
-A DigiCert or Sectigo validation record is waited for the same way (A165-L4): after the
-provider takes the record, trstctl asks its DNS view until the record shows, within the
-provider config's propagation budget (`config.propagation_timeout_seconds`, 1–3600,
-120 seconds when unset), and only then asks the vendor to check; a record that never
-shows is retracted and the issuance is not completed. The vendor is then checked with
-backoff (starting at the authority's `poll_interval`, doubling to 30 seconds) until it
-reports the domain validated or the authority's `dcv_timeout` runs out (10s–1h, 10
-minutes when unset).
+**How the wait works.** It is the same for an ACME order, a dns-persist-01 record that
+trstctl publishes, and a DigiCert or Sectigo validation.
+
+- trstctl finds the zone of the record and asks each of its name servers directly, without
+  recursion (UDP, TCP for a cut answer). Every server that answers has to show the value. A
+  server that never answers is passed over. A CNAME or a delegation of
+  `_acme-challenge` is followed to the zone where the record is. A resolver is asked only
+  where the zone is: `protocols.acme_validation.resolver`, or the system's.
+- If no name server can be asked directly, for example because outbound port 53 is closed,
+  trstctl asks the resolver. A resolver that remembers "no such name" is first asked after
+  one minute, then every 30 seconds, and its "no" is never final before the time is up. A
+  resolver that serves the zone itself is asked every 2 seconds.
+- If the value disappears during the wait, because another order for the same name wrote
+  the record set anew, trstctl publishes it again.
+- The longest wait is the DNS provider's `config.propagation_timeout_seconds` (1–3600,
+  120 when unset). A record is kept at least 10 minutes longer than that before trstctl
+  removes it on its own.
+
+**When the record never shows.** Without `protocols.acme_validation.resolver`, the CA is
+asked all the same, because its view decides. The order keeps a sentence that names the
+record, how long trstctl waited and where it looked. This happens where your DNS answers
+public names with an internal view. If the CA then accepts, trstctl waits only 15 seconds
+for that DNS provider at the next orders, until it sees a record there, the provider changes
+or the control plane restarts. With `protocols.acme_validation.resolver` set, a record that
+is never seen is removed, the CA is not asked, and the order says why.
+
+**Waiting does not hold other orders up.** With a CA that validates by DNS, up to 8 orders
+for one CA and 16 for one organization run at once, and a waiting order holds no database
+session. A stop of the control plane does not wait for DNS: the order's record is removed,
+no attempt is spent, and the order continues after the start. The exception is DigiCert,
+which has the order before it names the record: an order stopped while it waits there shows
+as an uncertain delivery. trstctl never sends a question to a name server address on this
+machine, a link-local network (the cloud metadata service included), multicast or
+broadcast; private addresses are asked.
+
+**When the CA says "come back later".** A rate limit or a maintenance answer with a long
+`Retry-After` ends the attempt at once. The order shows the CA's words and when trstctl
+tries again, no sooner than the CA asked and within 24 hours. It does not count as a failed
+attempt.
+
+**When the CA says no.** The CA's own words are shown with the order. The next attempt waits
+10 minutes, then twice as long each time, up to 6 hours, so that a public CA's limit on
+failed validations is not used up.
+
+For a vendor, after the wait trstctl asks it to check with backoff (starting at the
+authority's `poll_interval`, doubling to 30 seconds) until it reports the domain validated
+or the authority's `dcv_timeout` runs out (10s–1h, 10 minutes when unset).
 
 Both vendors' validation is proven through the assembled server against stand-ins of
 their APIs (DigiCert in A165, Sectigo in A165-L1): with no DNS-01 provider config that
@@ -350,8 +387,8 @@ The Protocols page also provides a review-before-run provider test:
 2. **Publish, verify, and clean up** calls
    `POST /api/v1/acme/dns-01/provider-configs/{id}/qualification-runs`. The server
    creates the TXT probe, sends publish and cleanup through the production outbox and
-   provider implementation, and verifies propagation through the served ACME
-   resolver. Reusing the same idempotency key returns the original result rather than
+   provider implementation, looks for the probe the way an order does (for at most two
+   minutes), and says where it looked. Reusing the same idempotency key returns the original result rather than
    publishing twice.
 3. **History** calls `GET` on that same `qualification-runs` path. The response is
    rebuilt from tenant-filtered outbox evidence and contains only the provider,
@@ -363,7 +400,8 @@ The Protocols page also provides a review-before-run provider test:
 
 **Records do not stay behind.** The removal of a challenge record is queued
 together with its publication, so it also runs after a refused or cut-off order
-and after a restart, at the latest 15 minutes after the publication. trstctl
+and after a restart, at the latest 15 minutes after the publication (later for a provider
+with a long `propagation_timeout_seconds`). trstctl
 removes only the value that it wrote; other values under the same name stay. For
 that, it reads the TXT record set before it writes: give the credential the right to
 read as well (Route 53 `route53:ListResourceRecordSets`, Azure DNS
@@ -1119,8 +1157,10 @@ tenant cannot read another tenant's certificate identifiers or rotation evidence
 
 - **DNS-01 needs a provider credential** scoped to the (validation) zone; prefer CNAME
   delegation so trstctl never holds production DNS keys.
-- **Propagation takes time.** Use the propagation checker and the preflight so renewals
-  don't fail on a too-early lookup.
+- **Propagation takes time.** An order at an external CA waits for the record, so a slow
+  DNS service makes each order slow; up to 8 orders per CA wait side by side. Raise
+  `propagation_timeout_seconds` for a service that needs more than two minutes, and set
+  `protocols.acme_validation.resolver` where your own DNS shows an internal view.
 - **Wildcards require DNS-01, profile/provider opt-in, and blast-radius acknowledgment**
   — this is deliberate, not a bug.
 - **CAA fails closed** on lookup errors: if your DNS is unreachable, issuance is

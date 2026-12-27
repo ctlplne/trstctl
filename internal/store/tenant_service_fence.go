@@ -216,36 +216,103 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 			fence.active.Store(false)
 			fence.use.Lock()
 			defer fence.use.Unlock()
-			cleanup, stop := context.WithTimeout(context.Background(), time.Second)
-			defer stop()
-			if fence.stacked > 0 {
-				// A lock stacked on this session was not released. Never hand
-				// a session that still holds it back to the pool.
-				_ = conn.Conn().Close(cleanup)
-				conn.Release()
-				return
-			}
-			var released bool
-			var row pgx.Row
-			if exclusive {
-				row = conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, name)
-			} else if domain != nil {
-				row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
-					THEN CASE WHEN pg_advisory_unlock_shared(hashtextextended($2,0))
-					THEN pg_advisory_unlock_shared(hashtextextended($3,0)) ELSE false END ELSE false END`,
-					tenantKeyDomainLockNamespace+tenantID, commitName, name)
-			} else {
-				// Release in reverse order, on the same physical session.
-				row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
-					THEN pg_advisory_unlock_shared(hashtextextended($2,0)) ELSE false END`, commitName, name)
-			}
-			if err := row.Scan(&released); err != nil || !released {
-				_ = conn.Conn().Close(cleanup)
-			}
-			conn.Release()
+			fence.giveBack()
 		})
 	}
 	return context.WithValue(ctx, tenantServiceFenceKey{}, fence), release, nil
+}
+
+// giveBack releases the fence's locks and returns its session. The caller holds
+// use. A fence that has yielded holds neither.
+func (f *tenantServiceFence) giveBack() {
+	conn := f.conn
+	if conn == nil {
+		return
+	}
+	f.conn = nil
+	name := "tenant-service\x1f" + f.tenantID
+	commitName := "tenant-service-commit\x1f" + f.tenantID
+	cleanup, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	defer conn.Release()
+	if f.stacked > 0 {
+		// A lock stacked on this session was not released. Never hand
+		// a session that still holds it back to the pool.
+		_ = conn.Conn().Close(cleanup)
+		return
+	}
+	var released bool
+	var row pgx.Row
+	if f.exclusive {
+		row = conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, name)
+	} else if f.domain != nil {
+		row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
+			THEN CASE WHEN pg_advisory_unlock_shared(hashtextextended($2,0))
+			THEN pg_advisory_unlock_shared(hashtextextended($3,0)) ELSE false END ELSE false END`,
+			tenantKeyDomainLockNamespace+f.tenantID, commitName, name)
+	} else {
+		// Release in reverse order, on the same physical session.
+		row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
+			THEN pg_advisory_unlock_shared(hashtextextended($2,0)) ELSE false END`, commitName, name)
+	}
+	if err := row.Scan(&released); err != nil || !released {
+		_ = conn.Conn().Close(cleanup)
+	}
+}
+
+// YieldTenantService steps out of the shared service fence in ctx for a wait
+// that needs no database: its locks and its session go back. The caller must
+// hold durable evidence that keeps the tenant's lifecycle from changing
+// meanwhile, such as an outbox row's receiver token. outside carries no fence;
+// resume takes the fence again and must succeed before ctx is used. Without a
+// fence in ctx there is nothing to give back.
+func (s *Store) YieldTenantService(ctx context.Context) (outside context.Context, resume func(context.Context) error, err error) {
+	fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
+	if fence == nil {
+		return ctx, func(context.Context) error { return nil }, nil
+	}
+	if fence.store != s || fence.exclusive || fence.domain != nil || !fence.active.Load() {
+		return ctx, nil, errors.New("store: this tenant service fence cannot be given back for a wait")
+	}
+	fence.use.Lock()
+	defer fence.use.Unlock()
+	if fence.stacked > 0 {
+		return ctx, nil, errors.New("store: the tenant service session still holds another lock")
+	}
+	fence.active.Store(false)
+	fence.giveBack()
+	outside = context.WithValue(ctx, tenantServiceFenceKey{}, (*tenantServiceFence)(nil))
+	return outside, fence.resume, nil
+}
+
+// resumeRetryDelay spaces the attempts to take a fence again while somebody
+// else changes the tenant.
+const resumeRetryDelay = 100 * time.Millisecond
+
+func (f *tenantServiceFence) resume(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	for {
+		// A second fence in a context of its own, whose session then becomes
+		// this one's: ctx's holders keep the fence they already have.
+		taken, _, err := f.store.BeginTenantService(context.WithValue(ctx, tenantServiceFenceKey{}, (*tenantServiceFence)(nil)), f.tenantID)
+		if err == nil {
+			fresh := taken.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
+			f.use.Lock()
+			defer f.use.Unlock()
+			f.conn, f.live, f.liveAt = fresh.conn, fresh.live, fresh.liveAt
+			f.active.Store(true)
+			return nil
+		}
+		if !errors.Is(err, ErrTenantServiceBusy) && !errors.Is(err, ErrDatastoreBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(resumeRetryDelay):
+		}
+	}
 }
 
 // shareTenantService tries the shared side of the service fence on conn and, in the

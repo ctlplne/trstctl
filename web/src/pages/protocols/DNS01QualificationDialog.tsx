@@ -267,6 +267,7 @@ export function DNS01QualificationDialog({
                     attempts: run.attempts,
                   })}
                 </p>
+                {run.looked_at && <p className="mt-1 text-sm text-muted-foreground">{t("protocols.dns01.qualification.lookedAt", { where: run.looked_at })}</p>}
                 {run.error_category && <p className="mt-1 font-mono text-xs">{run.error_category}</p>}
               </div>
             </div>

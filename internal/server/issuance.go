@@ -341,6 +341,14 @@ func (d *issuanceDispatcher) Deliver(ctx context.Context, m orchestrator.Message
 	if d.tenantCrypto == nil || m.Destination == store.TenantKeyDomainSealDestination {
 		return d.deliver(ctx, m)
 	}
+	if d.outbox != nil && d.outbox.Waits(m.Destination) && m.VaultRecoverySHA256 == "" {
+		// An order may wait for hours for DNS, so the tenant's key domain is
+		// not held around it: each use takes it, and a seal need not wait.
+		if err := tenantCryptoAvailable(ctx, d.tenantCrypto, d.connectorPayloadKey, m.TenantID); err != nil {
+			return err
+		}
+		return d.deliver(ctx, m)
+	}
 	err := withTenantCipher(ctx, d.tenantCrypto, d.connectorPayloadKey, m.TenantID, func(scoped context.Context, _ tenantseal.Cipher) error {
 		return d.deliver(scoped, m)
 	})

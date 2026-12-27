@@ -4102,6 +4102,7 @@ func componentSchemas() map[string]*Schema {
 		"propagation_status": {Type: "string", Enum: []string{"not_run", "pending", "passed", "failed"}},
 		"cleanup_status":     {Type: "string", Enum: []string{"not_needed", "pending", "delivered", "failed"}},
 		"error_category":     str(), "attempts": {Type: "integer"}, "started_at": timestamp(), "completed_at": timestamp(),
+		"looked_at":   str(),
 		"duration_ms": {Type: "integer"}, "recovery_steps": {Type: "array", Items: str()}, "secret_data_handling": str(),
 	}, "id", "config_id", "config_name", "provider", "domain", "record_name", "status", "stage", "propagation_status", "cleanup_status", "attempts", "started_at", "duration_ms", "recovery_steps", "secret_data_handling")
 	acmeDNS01QualificationRunList := object(map[string]*Schema{
