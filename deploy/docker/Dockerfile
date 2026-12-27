@@ -107,6 +107,12 @@ RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstc
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl-signer   ./cmd/trstctl-signer
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-agent    ./cmd/trstctl-agent
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-operator ./cmd/trstctl-operator
+# License texts, third-party notices and the source address of what the image
+# holds, read from the programs' own build records. The console's packages come
+# from the stage that built the console.
+COPY --from=web-build /src/web/node_modules ./web/node_modules
+RUN GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" GOFIPS140=off go run ./tools/notices \
+      -version "${VERSION}" -commit "${COMMIT}" -console -binary /out/trstctl -binary /out/trstctl-signer -binary /out/trstctl-agent -binary /out/trstctl-operator -out /out/licenses
 RUN if [ "${GOFIPS140}" != "off" ]; then \
       if [ "${TARGETOS}/${TARGETARCH}" = "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" ]; then \
         config="$(/out/trstctl --check-config 2>/dev/null)" && \
@@ -196,6 +202,7 @@ RUN mkdir -p /out/trust \
  && /tmp/trust/trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112
 
 FROM ${BASE_IMAGE} AS runtime
+LABEL org.opencontainers.image.source="https://github.com/ctlplne/trstctl"
 
 # Distroless defaults to /home/nonroot. The application deliberately uses
 # relative data/* defaults for a local binary, while containers mount persistent
@@ -212,6 +219,8 @@ COPY --from=build /out/trstctl-agent    /usr/local/bin/trstctl-agent
 # overriding the entrypoint to /usr/local/bin/trstctl-operator
 # (deploy/operator/operator.yaml). One image still serves every topology (OPS-002).
 COPY --from=build /out/trstctl-operator /usr/local/bin/trstctl-operator
+
+COPY --from=build /out/licenses /usr/share/licenses/trstctl
 
 # The image's only trust file (distroless has no shell and no other store): Mozilla's current websites roots and nothing on the
 # distrust list, built by the trust stage above.

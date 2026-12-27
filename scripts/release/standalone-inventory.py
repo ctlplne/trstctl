@@ -13,6 +13,9 @@ import tarfile
 import tempfile
 
 PROGRAMS = {"trstctl", "trstctl-agent", "trstctl-cli", "trstctl-signer"}
+# Every archive carries these beside the programs; LICENSE.ee when they hold paid code.
+LEGAL = {"licenses/LICENSE", "licenses/NOTICE", "licenses/SOURCE.txt", "licenses/THIRD_PARTY_NOTICES.txt"}
+OPTIONAL_LEGAL = {"licenses/LICENSE.ee"}
 
 
 def digest(stream, copy_to=None):
@@ -29,9 +32,15 @@ def archive_hashes(archive, platform, builds=None):
     # the inventory still describe those programs on the requested platform.
     system, arch = platform.split("_")
     hashes = {}
+    legal = set()
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar:
             name = member.name
+            if name in LEGAL | OPTIONAL_LEGAL:
+                if name in legal or not member.isfile() or member.mode != 0o644 or member.size == 0:
+                    raise ValueError(f"Unexpected standalone archive member {name}")
+                legal.add(name)
+                continue
             if name not in PROGRAMS or name in hashes or not member.isfile() or not member.mode & 0o111:
                 raise ValueError(f"Unexpected standalone archive member {name}")
             with tar.extractfile(member) as stream:
@@ -63,6 +72,8 @@ def archive_hashes(archive, platform, builds=None):
                         raise ValueError(f"Cannot read Go build metadata for {name}") from err
     if hashes.keys() != PROGRAMS:
         raise ValueError("Incomplete standalone archive")
+    if LEGAL - legal:
+        raise ValueError(f"Standalone archive lacks {sorted(LEGAL - legal)}")
     return hashes
 
 

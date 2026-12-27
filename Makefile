@@ -696,7 +696,7 @@ lint: ## Run the full lint gate: gofmt, go vet, architecture lint, golangci-lint
 		$(MAKE) -f $(firstword $(MAKEFILE_LIST)) ee-lint-ratchet; \
 	fi
 
-.PHONY: editions-gate editions-gate-build editions-gate-tests
+.PHONY: editions-gate editions-gate-build editions-gate-tests paid-code-check paid-code-release-check license-keys-check
 # All stock client cases that need only the bundled database. Kubernetes
 # and LocalStack exercise separate substrates and require their own labs.
 VAULT_CLI_CASES := TestVaultCLICompatibilityAgainstServedHandler|TestServedVaultDatabaseCredentialsWithTheStockCLI|TestServedVaultEngineConfigPathsWithTheStockCLIA203L2|TestVaultCLIShowsWhyPKIIssueIsRefused|TestServedDynamicProvidersInRestrictedEnvironmentsA235L2
@@ -751,15 +751,36 @@ ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
 
 editions-gate: editions-gate-build editions-gate-tests ## Prove the editions one-way valve and core-only build
 
-editions-gate-build: ## The editions import guard, the trstctl_core build and its dependency graph (zero ee/, every core family)
+paid-code-check: ## Fail when paid code is outside ee/ without an entry in tools/paidcode/paid-code.yaml
+	@echo ">> paid code list (tools/paidcode/paid-code.yaml)"
+	@$(GO) run ./tools/paidcode -check
+
+paid-code-release-check: ## As paid-code-check, and also fail while anything still has to move (release candidates)
+	@$(GO) run ./tools/paidcode -release
+
+license-keys-check: ## Every recipe that builds a program which checks a license bakes the vendor's public keys in
+	@python3 scripts/release/check-license-keys.py
+	@python3 scripts/release/check-license-keys_selftest.py
+
+editions-gate-build: paid-code-check license-keys-check ## The paid code list, the editions import guard, the trstctl_core build and its dependency graph (zero ee/)
 	@echo ">> editions import guard self-test"
 	@SELFTEST=1 ./scripts/check_editions_imports.sh
 	@echo ">> trstctl_core build"
 	@$(GO) build -tags trstctl_core ./cmd/trstctl
+	@$(GO) build -tags trstctl_core -o /dev/null ./cmd/trstctl-signer
 	@echo ">> trstctl_core dependency graph links zero ee/"
 	@if $(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -E '^$(MODULE)/ee(/|$$)' >/dev/null; then \
 		echo "FAIL: trstctl_core build links ee/ packages" >&2; \
 		$(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -E '^$(MODULE)/ee(/|$$)' >&2; \
+		exit 1; \
+	fi
+	@echo ">> the core signer, the ordinary agent, the command line and the operator link zero ee/"
+	@if $(GO) list -tags trstctl_core -deps ./cmd/trstctl-signer | grep -E '^$(MODULE)/ee(/|$$)'; then \
+		echo "FAIL: the trstctl_core signer links ee/ packages" >&2; \
+		exit 1; \
+	fi
+	@if $(GO) list -deps ./cmd/trstctl-agent ./cmd/trstctl-cli ./cmd/trstctl-operator | grep -E '^$(MODULE)/ee(/|$$)'; then \
+		echo "FAIL: a program without an attach file links ee/ packages" >&2; \
 		exit 1; \
 	fi
 	@echo ">> trstctl_core dependency graph links the core families (PCAS, AGID, XREC, VDEC, PQC)"

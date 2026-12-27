@@ -15,6 +15,10 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" \
     -o /out/nats-server github.com/nats-io/nats-server/v2
+# The license texts and notices of the server and everything linked into it.
+COPY LICENSE NOTICE ./
+COPY tools/notices ./tools/notices
+RUN CGO_ENABLED=0 go run -mod=readonly ./tools/notices -binary /out/nats-server -out /out/licenses
 
 # Every image uses the same checksum-pinned Alpine bundle after the shipped
 # exclusions are applied. The expected count makes any bundle change fail the
@@ -54,6 +58,11 @@ COPY --from=patches /${TARGETARCH}/ /tmp/trstctl-nats-patches/
 RUN --network=none apk add --no-network /tmp/trstctl-nats-patches/*.apk \
     && rm -rf /tmp/trstctl-nats-patches
 COPY --from=build /out/nats-server /usr/local/bin/nats-server
+COPY --from=build /out/licenses /usr/share/licenses/trstctl
+# The packages of this image and where their source is.
+RUN mkdir -p /usr/share/licenses/trstctl \
+ && printf '%s\n' 'Alpine packages in this image (name, origin, license).' 'Source and build files: https://gitlab.alpinelinux.org/alpine/aports (branch of this Alpine release, folder of the origin).' '' > /usr/share/licenses/trstctl/OS_PACKAGES.txt \
+ && apk list --installed | sort >> /usr/share/licenses/trstctl/OS_PACKAGES.txt
 # The image's trust store: Mozilla's current websites roots and nothing on the
 # distrust list, built by the trust stage above.
 COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

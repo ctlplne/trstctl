@@ -60,6 +60,7 @@ for platform in $PLATFORMS; do
 	CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
 		go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
 		-o "${stage}/${name}" ./cmd/trstctl-cli
+	scripts/release/legal-files.sh "$VERSION_INPUT" "${stage}/licenses" "${stage}/${name}"
 
 	if [ "$os" = "windows" ]; then
 		archive="trstctl-cli_${VERSION}_${platform}.zip"
@@ -71,6 +72,11 @@ info.external_attr = 0o755 << 16
 with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
     with open(os.path.join(stage, name), "rb") as src:
         zf.writestr(info, src.read())
+    for legal in sorted(os.listdir(os.path.join(stage, "licenses"))):
+        entry = zipfile.ZipInfo("licenses/" + legal, date_time=(1980, 1, 1, 0, 0, 0))
+        entry.external_attr = 0o644 << 16
+        with open(os.path.join(stage, "licenses", legal), "rb") as src:
+            zf.writestr(entry, src.read())
 PYEOF
 	else
 		archive="trstctl-cli_${VERSION}_${platform}.tar.gz"
@@ -88,10 +94,21 @@ with open(dest, "wb") as raw:
             info.mode = 0o755
             with open(src_path, "rb") as src:
                 tf.addfile(info, src)
+            for legal in sorted(os.listdir(os.path.join(stage, "licenses"))):
+                path = os.path.join(stage, "licenses", legal)
+                entry = tf.gettarinfo(path, arcname="licenses/" + legal)
+                entry.mtime = entry.uid = entry.gid = 0
+                entry.uname = entry.gname = ""
+                entry.mode = 0o644
+                with open(path, "rb") as src:
+                    tf.addfile(entry, src)
 PYEOF
 	fi
 	artifacts+=("$archive")
 done
+
+# The source for somebody without internet access travels with the CLI assets.
+artifacts+=("$(scripts/release/source-archive.sh "$VERSION_INPUT" "$OUT")")
 
 manifest="trstctl-cli_${VERSION}_manifest.json"
 python3 - "${OUT}/${manifest}" "$VERSION_INPUT" "$COMMIT" "$DATE" "${artifacts[@]}" <<'PYEOF'

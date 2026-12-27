@@ -27,6 +27,8 @@
       "compose e2e + PKI conformance (EXC-GATE-01)",
       "vault compat (real openbao client)",
       "ee / unit tests + vdec gates",
+      "core from source (without ee/)",
+      "paid locks removed (core build)",
       "restore rehearsal / full DR loop",
       "federation rehearsal / two installations",
       "reproducible build (byte-identical rebuild)",

@@ -140,6 +140,11 @@ for arch in $arches; do
 				;;
 			*) echo "unsupported package product: $product" >&2; exit 2 ;;
 		esac
+		case "$product" in
+			agent) scripts/release/legal-files.sh "$version_input" "${stage}/licenses" "${stage}/trstctl-agent" ;;
+			server) scripts/release/legal-files.sh "$version_input" "${stage}/licenses" --console \
+				"${stage}/trstctl" "${stage}/trstctl-signer" "${stage}/trstctl-cli" ;;
+		esac
 		deb="${pkg_name}_${version}_${arch}.deb"
 		rpm="${pkg_name}-${version}-1.${rpm_arch}.rpm"
 		# Fill the definition's placeholders ourselves: the output must not depend

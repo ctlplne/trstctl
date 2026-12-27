@@ -24,7 +24,7 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def release(files, tag):
+def release(files, tag, legal=("LICENSE", "NOTICE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt")):
     name = f"trstctl_{tag[1:]}_{target}"
     archive = files / f"{name}.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
@@ -65,6 +65,10 @@ fi
             info = tarfile.TarInfo(program)
             info.mode, info.size = 0o755, len(data)
             tar.addfile(info, io.BytesIO(data))
+        for notice in legal:
+            info = tarfile.TarInfo("licenses/" + notice)
+            info.mode, info.size = 0o644, len(notice)
+            tar.addfile(info, io.BytesIO(notice.encode()))
     sbom = files / f"{name}.cdx.json"
     sbom.write_text('{"bomFormat":"CycloneDX"}\n')
     (files / f"{name}_SHA256SUMS").write_text("".join(f"{sha(p)}  {p.name}\n" for p in (archive, sbom)))
@@ -184,6 +188,12 @@ esac
     assert (root / "bin").resolve() == original and list((root / "versions").iterdir()) == [original]
 
     new = "v0.7.3"
+    release(files, new, legal=("LICENSE",))  # A license list with a part missing.
+    provenance.write_text(f"fixture {new}\n")
+    install(new, ok=False)
+    release(files, new, legal=("LICENSE", "NOTICE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt", "extra"))
+    install(new, ok=False)
+    provenance.write_text(f"fixture {tag}\n")
     archive, sbom = release(files, new)
     install("--start", new, ok=False)  # Previous tag's provenance.
     assert len((files / "server-starts").read_text().splitlines()) == 2

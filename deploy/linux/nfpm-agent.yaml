@@ -20,6 +20,12 @@ vendor: trstctl
 homepage: https://trstctl.com
 license: BUSL-1.1
 contents:
+  # License texts, third-party notices and the source address of these programs.
+  - src: ${PKG_STAGE}/licenses
+    dst: /usr/share/doc/trstctl-agent/licenses
+    type: tree
+    file_info:
+      mode: 0644
   - src: ${PKG_STAGE}/trstctl-agent
     dst: /usr/bin/trstctl-agent
     file_info:

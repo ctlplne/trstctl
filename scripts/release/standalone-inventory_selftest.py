@@ -64,6 +64,10 @@ cat "build-$program.json"
         lib = library("example.org/dependency", "v1.0.2", "h1:abc", "trstctl", "lib")
         components = [lib]
         with tarfile.open(archive, "w:gz") as tar:
+            for name in () if fault == "no license files" else ("LICENSE", "NOTICE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt"):
+                entry = tarfile.TarInfo("licenses/" + name)
+                entry.size, entry.mode = len(name), 0o644
+                tar.addfile(entry, io.BytesIO(name.encode()))
             for name in programs:
                 binary_arch = "arm64" if fault == "mislabeled archive" else arch
                 if platform.startswith("linux"):
@@ -182,7 +186,8 @@ for target in platforms:
     run(target)
     run(target, relative=True)
 for problem in ("wrong binary", "wrong architecture", "missing module", "duplicate file",
-                "wrong source", "wrong version", "wrong tag", "no dependencies", "mislabeled archive", "invalid commit"):
+                "wrong source", "wrong version", "wrong tag", "no dependencies", "mislabeled archive", "invalid commit",
+                  "no license files"):
     run("linux_amd64", problem)
 for problem in ("omit dependency", "dependency version", "dependency location", "dependency checksum",
                 "duplicate dependency", "upstream instead of replacement", "old module instead of replacement",

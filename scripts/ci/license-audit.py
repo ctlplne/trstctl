@@ -18,7 +18,8 @@ Usage:
   scripts/ci/license-audit.py [--json receipt.json] [pkg ...]
 
 With no packages it audits ./cmd/trstctl, ./cmd/trstctl-signer,
-./cmd/trstctl-agent, ./cmd/trstctl-operator. Exit 1 on a finding.
+./cmd/trstctl-agent, ./cmd/trstctl-operator, ./cmd/trstctl-cli,
+./cmd/trstctl-spire-upstream-authority. Exit 1 on a finding.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ DEFAULT_PACKAGES = [
     "./cmd/trstctl-signer",
     "./cmd/trstctl-agent",
     "./cmd/trstctl-operator",
+    "./cmd/trstctl-cli",
+    "./cmd/trstctl-spire-upstream-authority",
 ]
 
 LICENSE_FILENAMES = (

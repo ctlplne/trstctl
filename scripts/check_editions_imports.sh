@@ -9,7 +9,8 @@ module='trstctl.com/trstctl'
 # The core families (PCAS, AGID, XREC, VDEC, PQC) no longer pass through here:
 # they live under internal/ and attach through the untagged attach_families.go
 # files, which import nothing from ee/.
-allowlist='cmd/trstctl/ee_attach.go cmd/trstctl-signer/ee_attach.go'
+agent_seam='cmd/trstctl-agent/ee_attach_hsm.go'
+allowlist="cmd/trstctl/ee_attach.go cmd/trstctl-signer/ee_attach.go ${agent_seam}"
 # Files that mention ee/ import paths only inside string-literal *fixtures*
 # (test data written into a temp tree at runtime), not as real imports of the
 # file's own package. The AST-level licenseboundary analyzer in tools/trstctllint
@@ -60,6 +61,9 @@ check() {
     if is_allowlisted "${f}"; then
       if ! grep -qE '^//go:build .*!trstctl_core' "${f}"; then
         out="${out}${f}: allowlisted ee attach seam MISSING the //go:build !trstctl_core constraint
+"
+      elif [ "${f#./}" = "${agent_seam}" ] && ! grep -qxF '//go:build trstctl_agent_hsm && !trstctl_core' "${f}"; then
+        out="${out}${f}: the agent attach seam must read //go:build trstctl_agent_hsm && !trstctl_core
 "
       fi
     elif is_fixture_excluded "${f}"; then
@@ -115,6 +119,17 @@ EOF
   fi
   restore_seam
   trap - EXIT
+
+  if [ ! -f "${agent_seam}" ]; then
+    trap 'rm -f "${agent_seam}"' EXIT
+    printf '//go:build !trstctl_core\n\npackage main\n\nimport _ "%s/ee"\n' "${module}" > "${agent_seam}"
+    if ! check | grep -q 'must read //go:build trstctl_agent_hsm'; then
+      echo "editions-guard SELF-TEST FAILED: an agent seam without its own build tag was not detected" >&2
+      exit 1
+    fi
+    rm -f "${agent_seam}"
+    trap - EXIT
+  fi
   echo "editions-guard self-test: OK (planted violations detected)"
 fi
 
@@ -124,9 +139,8 @@ if [ -n "${violations}" ]; then
   echo "${violations}" >&2
   echo "" >&2
   echo "Core may never import ee/. The only exceptions are the tagged attach seams" >&2
-  echo "(cmd/trstctl/ee_attach.go, cmd/trstctl-signer/ee_attach.go, and" >&2
-  echo "cmd/trstctl-agent/cosign_attach.go), each of which" >&2
-  echo "must carry //go:build !trstctl_core." >&2
+  echo "(${allowlist})," >&2
+  echo "each of which must carry //go:build !trstctl_core; the agent's also its own tag." >&2
   exit 1
 fi
 

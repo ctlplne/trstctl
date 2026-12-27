@@ -173,6 +173,10 @@ var reviewedExecUses = map[string]map[string]bool{
 	"ee/enterpriseauth/ntlm.go": {
 		"NTLMCommandHelper": true,
 	},
+	// Asks the Go toolchain for one fixed setting while a package is built.
+	"tools/notices/notices.go": {
+		"goEnv": true,
+	},
 	"tools/pqclab/main.go": {
 		"newValidatedCommand": true,
 	},

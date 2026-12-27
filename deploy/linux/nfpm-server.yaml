@@ -25,6 +25,12 @@ license: BUSL-1.1
 depends:
   - ca-certificates
 contents:
+  # License texts, third-party notices and the source address of these programs.
+  - src: ${PKG_STAGE}/licenses
+    dst: /usr/share/doc/trstctl/licenses
+    type: tree
+    file_info:
+      mode: 0644
   # trstctl-signer must stay in the same directory as trstctl: the control plane
   # starts its signer from beside its own executable.
   - src: ${PKG_STAGE}/trstctl

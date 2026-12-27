@@ -2288,6 +2288,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Every request body with an unknown field is refused.
 - The Python SDK's `issue_pki_secret` takes `csr_pem`. An issued request names its certificate in
   `certificate_id`.
+- The Core builds from source with the folder `ee/` deleted, and passes its tests that way in
+  continuous integration: [build the Core from source](docs/build-from-source.md). [What a license
+  covers](docs/paid-features.md) lists each paid feature and where its code is.
 
 ### Operations (install, backup, restore, high availability, performance)
 
@@ -2587,6 +2590,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - `trstctl token create` works with the bundled database and an external event log.
 - Without an Enterprise license, the support page lists no support tiers, response targets or
   services, and says why.
+- Every package and image carries the license texts, the notices of the software in it and the
+  address of its exact source. A release also has a source archive for closed networks.
 
 ### Fixes that fit nowhere else
 

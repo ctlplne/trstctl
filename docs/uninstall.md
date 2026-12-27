@@ -50,6 +50,13 @@ the same directory to resume.
   for program in "${programs[@]}"; do
     rm -- "$target/$program"
   done
+  # The license texts and notices that came with these programs.
+  if [[ -d "$target/licenses" && ! -L "$target/licenses" ]]; then
+    for notice in LICENSE LICENSE.ee NOTICE SOURCE.txt THIRD_PARTY_NOTICES.txt; do
+      rm -f -- "$target/licenses/$notice"
+    done
+    rmdir "$target/licenses" || printf 'Inspect remaining files in %s/licenses\n' "$target"
+  fi
   rmdir "$target" || printf 'Inspect remaining files in %s\n' "$target"
 )
 ```
@@ -57,7 +64,8 @@ the same directory to resume.
 Inspect `versions` for inactive releases after upgrades. Remove only the
 same program names in each confirmed, unused version directory. An unexpected
 file or link warrants inspection. A manually extracted archive has no `bin`
-link. Remove its four executables from the folder where you extracted them.
+link. Remove its four executables and its `licenses` folder from the folder
+where you extracted them.
 
 ### Permanently remove a disposable evaluation
 

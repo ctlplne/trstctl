@@ -63,6 +63,9 @@ if [ -n "${PKG_BINARY_SIGN_IDENTITY:-}" ]; then
 	codesign --force --options runtime --timestamp \
 		--sign "$PKG_BINARY_SIGN_IDENTITY" "$payload/usr/local/bin/trstctl-agent"
 fi
+# License texts, third-party notices and the source address of the agent.
+scripts/release/legal-files.sh "$version_input" "$payload/usr/local/share/trstctl-agent/licenses" \
+	"$payload/usr/local/bin/trstctl-agent"
 install -m 0755 deploy/macos/trstctl-agent-launch "$payload/usr/local/libexec/trstctl-agent-launch"
 install -m 0644 deploy/macos/agent.env "$payload/usr/local/share/trstctl-agent/agent.env.example"
 install -m 0644 deploy/macos/io.trstctl.agent.plist "$payload/Library/LaunchDaemons/io.trstctl.agent.plist"

@@ -149,7 +149,7 @@ func checkCoreImports(pass *analysis.Pass, file *ast.File, filename string) {
 		if isTaggedAttachSeam(filename) {
 			continue
 		}
-		pass.Reportf(imp.Pos(), "core file imports %q; only cmd/trstctl/ee_attach.go may import ee/ behind the tagged attach seam", path)
+		pass.Reportf(imp.Pos(), "core file imports %q; only the tagged attach files (ee_attach.go of trstctl and trstctl-signer, ee_attach_hsm.go of the hardware-token agent) may import ee/", path)
 	}
 }
 
@@ -159,11 +159,13 @@ func isEEPath(filename string) bool {
 
 func isTaggedAttachSeam(filename string) bool {
 	rel := strings.TrimPrefix(shortPath(filename), "/")
-	// The workload agent's co-sign seam (cmd/trstctl-agent/cosign_attach.go) is
-	// no longer listed: PCAS moved into the core on 2026-09-20, so it imports
-	// nothing from ee/ and needs no fence.
+	// The agent's seam is for the image that keeps an offline site's CA key in a
+	// hardware token; its build tags keep ee/ out of every ordinary agent. The
+	// co-sign seam (cmd/trstctl-agent/cosign_attach.go) is not listed: PCAS is
+	// core code and imports nothing from ee/.
 	return rel == "cmd/trstctl/ee_attach.go" ||
-		rel == "cmd/trstctl-signer/ee_attach.go"
+		rel == "cmd/trstctl-signer/ee_attach.go" ||
+		rel == "cmd/trstctl-agent/ee_attach_hsm.go"
 }
 
 func shortPath(filename string) string {

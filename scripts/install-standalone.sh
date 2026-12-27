@@ -335,6 +335,16 @@ printf 'connector-example/%s\n' example-appliance.manifest.json example-applianc
   manifest.schema.json stand-in.py > example-files
 cat expected-files example-files > expected-files-with-example
 tar -tzf "$prefix.tar.gz" > archive-files
+# Releases that carry license files list them last, under licenses/.
+if grep -q '^licenses/' archive-files; then
+  for name in LICENSE NOTICE SOURCE.txt THIRD_PARTY_NOTICES.txt; do
+    grep -qx "licenses/$name" archive-files || fail "The archive is missing licenses/$name."
+  done
+  unknown="$(grep '^licenses/' archive-files | grep -Evx 'licenses/(LICENSE|LICENSE\.ee|NOTICE|SOURCE\.txt|THIRD_PARTY_NOTICES\.txt)' || true)"
+  [[ -z "$unknown" && -z "$(sort archive-files | uniq -d)" ]] || fail "Unexpected standalone archive contents."
+  grep -v '^licenses/' archive-files > unlicensed-files
+  cat unlicensed-files > archive-files
+fi
 cmp -s expected-files archive-files || cmp -s expected-files-with-example archive-files ||
   fail "Unexpected standalone archive contents."
 tar -tvzf "$prefix.tar.gz" | awk 'substr($0,1,1)!="-" {exit 1}' || fail "The archive must contain regular files only."

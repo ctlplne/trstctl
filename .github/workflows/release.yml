@@ -158,6 +158,17 @@ jobs:
       - name: Download and verify Go modules
         run: scripts/ci/go-mod-download.sh && go mod verify
 
+      # A release without the vendor's license public key can never switch a
+      # paid feature on, and a release candidate may not hold paid code that
+      # still has to move.
+      - name: Require the license public keys and a finished paid code list
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          LICENSE_KEYS_B64: ${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+        run: |
+          python3 scripts/release/check-license-keys.py --require
+          go run ./tools/paidcode -release
+
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -958,6 +969,9 @@ jobs:
           build-args: |
             BUILD_IMAGE=${{ steps.hsm_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.hsm_basedigest.outputs.runtime_ref }}
+            VERSION=${{ steps.hsm_tags.outputs.version }}
+            COMMIT=${{ github.sha }}
+            LICENSE_KEYS_B64=${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
 
       - name: Generate HSM signer CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
@@ -1057,6 +1071,8 @@ jobs:
           build-args: |
             BUILD_IMAGE=${{ steps.agent_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.agent_basedigest.outputs.runtime_ref }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
 
       - name: Generate PKCS#11 agent CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0

@@ -1,0 +1,532 @@
+# The list of paid code. Every paid feature of internal/license has an entry:
+# the code under ee/, the signals that make other code look like it, and each
+# file outside ee/ that belongs to it, with the reason. "moves soon" names the
+# change that moves it. Check: make paid-code-check. Page: go run ./tools/paidcode.
+format: trstctl.paid-code.v1
+core_always:
+  - path: internal/projections
+    reason: Core replays and backs up its whole history, so every projection stays.
+  - path: internal/crypto/crewjamsaml
+    reason: A vendored copy of a public SAML library; direct cryptography stays in internal/crypto.
+features:
+  fips:
+    no_code: "A FIPS build artifact (`make fips-build`), never a runtime license switch."
+  ha_support:
+    ee: [ee/federation, ee/support]
+    signals:
+      routes: [/api/v1/support/enterprise]
+      prefixes: [TRSTCTL_FEDERATION]
+    outside:
+      - path: internal/api/enterprise_support.go
+        state: stays
+        reason: The status that the free console and command line read; without ee/support it lists nothing and says why.
+        covers: ["license.FeatureHASupport"]
+      - path: internal/succession/federation
+        state: stays
+        reason: Succession federation is part of the free PCAS family; it only shares its name with ee/federation.
+      - path: internal/api/routes_platform.go
+        state: stays
+        reason: The route table of all features; without the Enterprise code the route refuses.
+        covers: [/api/v1/support/enterprise]
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/support/enterprise*"]
+      - path: internal/config/config.go
+        state: stays
+        reason: Core reads every setting so that it can refuse it in words.
+        covers: ["TRSTCTL_FEDERATION*"]
+  byok:
+    ee: [ee/managedkeys, ee/tenantkek, ee/kms, ee/agenthsm]
+    signals:
+      imports: [github.com/miekg/pkcs11, github.com/aws/aws-sdk-go-v2/service/kms]
+      routes: [/api/v1/managed-keys]
+      names: ["--managed-keys-config", "--tenant-kek-config", "--kms-provider", "--kms-key-ref", "--kms-wrap-command"]
+      prefixes: [TRSTCTL_MANAGED_KEYS, TRSTCTL_TENANT_KEK, TRSTCTL_SIGNER_KMS, TRSTCTL_EDGE_CA_PKCS11]
+    outside:
+      - path: internal/api/managedkeys.go
+        state: stays
+        reason: Routes, refusals and errors; the service behind them is ee/managedkeys.
+        covers: ["/api/v1/managed-keys*", "TRSTCTL_MANAGED_KEYS*"]
+      - path: internal/server/managedkeys.go
+        state: stays
+        reason: Asks the signer for a key that exists, so that it goes on signing after a license lapses; a new key is refused by the signer.
+      - path: internal/server/managed_key_signer_config.go
+        state: stays
+        reason: Asks the signer for a key that exists, so that it goes on signing after a license lapses; a new key is refused by the signer.
+      - path: internal/server/managed_key_readiness.go
+        state: stays
+        reason: Asks the signer for a key that exists, so that it goes on signing after a license lapses; a new key is refused by the signer.
+      - path: internal/server/tenant_kek_signer.go
+        state: stays
+        reason: Asks the signer for a key that exists, so that it goes on signing after a license lapses; a new key is refused by the signer.
+      - path: internal/signing/managedkeys.go
+        state: stays
+        reason: The signer journals, limits and owns a key that a provider holds for it; without a provider from ee/ it refuses every such request.
+      - path: internal/signing/managedkeys_client.go
+        state: stays
+        reason: The signer journals, limits and owns a key that a provider holds for it; without a provider from ee/ it refuses every such request.
+      - path: internal/signing/managedkeys_readiness.go
+        state: stays
+        reason: The signer journals, limits and owns a key that a provider holds for it; without a provider from ee/ it refuses every such request.
+      - path: internal/signing/managedkeys_lock_unix.go
+        state: stays
+        reason: The signer journals, limits and owns a key that a provider holds for it; without a provider from ee/ it refuses every such request.
+      - path: internal/signing/managedkeys_lock_other.go
+        state: stays
+        reason: The signer journals, limits and owns a key that a provider holds for it; without a provider from ee/ it refuses every such request.
+      - path: internal/signing/tenant_kek.go
+        state: stays
+        reason: The signer journals, limits and owns a key that a provider holds for it; without a provider from ee/ it refuses every such request.
+      - path: cmd/trstctl-agent/edgeca_provider.go
+        state: stays
+        reason: Opens a TPM or a software key, which are free, and hands a hardware token to the attach file of its image.
+      - path: cmd/trstctl-agent/edgeca_token_attestation.go
+        state: stays
+        reason: Reads the attestation of a TPM; the token part is in ee/agenthsm.
+      - path: web/src/lib/managedKeyActionIntent.ts
+        state: moves soon
+        order: console panels
+        reason: Paid screens for managed keys leave the Core console.
+      - path: web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx
+        state: moves soon
+        order: console panels
+        reason: Paid screens for managed keys leave the Core console.
+      - path: internal/crypto/byok
+        state: stays
+        reason: Direct use of cryptography stays in internal/crypto; paid code calls it.
+      - path: internal/crypto/kmswrap
+        state: stays
+        reason: Direct use of cryptography stays in internal/crypto; paid code calls it.
+      - path: internal/server/managedkey_seam.go
+        state: stays
+        reason: The Core interface that the Enterprise code fills.
+      - path: internal/store/managed_key.go
+        state: stays
+        reason: Projections call these to replay and back up the history of managed keys.
+      - path: internal/kms/tpm
+        state: stays
+        reason: Every installation uses the TPM for its own keys.
+      - path: internal/agent/discovery/pkcs11_cgo.go
+        state: stays
+        reason: Lists the certificates on a server's own hardware token, which is free.
+        covers: [import github.com/miekg/pkcs11]
+      - path: internal/server/cloud_kms_keys.go
+        state: stays
+        reason: Read-only discovery of cloud KMS keys for the inventory is free.
+      - path: internal/reconcile/managedkeysource.go
+        state: stays
+        reason: Read-only discovery of cloud KMS keys for the inventory is free.
+      - path: internal/reconcile/explain.go
+        state: stays
+        reason: A free message that points to the status of a key operation.
+        covers: ["), whose completion trstctl has not recorded; see GET /api/v1/managed-keys/operations/"]
+      - path: internal/server/run.go
+        state: stays
+        reason: Passes settings through; the signer checks the license.
+        covers: ["--managed-keys-config", "--tenant-kek-config"]
+      - path: internal/operator/reconcile.go
+        state: stays
+        reason: Passes settings through; the signer checks the license.
+        covers: [TRSTCTL_MANAGED_KEYS_ENABLED, TRSTCTL_MANAGED_KEYS_PROVIDER]
+      - path: internal/api/api.go
+        state: stays
+        reason: The route table of all features; without the Enterprise code the route refuses.
+        covers: [/api/v1/managed-keys, /api/v1/managed-keys/approvals, /api/v1/managed-keys/custody, "/api/v1/managed-keys/operations/{operation_id}", /api/v1/managed-keys/preview, /api/v1/managed-keys/revoke, /api/v1/managed-keys/rotate, /api/v1/managed-keys/verify-custody, /api/v1/managed-keys/zeroize, "/api/v1/managed-keys/{provider}/{key_id}"]
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/managed-keys*"]
+      - path: internal/config/config.go
+        state: stays
+        reason: Core reads every setting so that it can refuse it in words.
+        covers: ["TRSTCTL_MANAGED_KEYS*"]
+      - path: web/src/lib/journeyMatrix.ts
+        state: stays
+        reason: A free walkthrough that names the route.
+        covers: [/api/v1/managed-keys/rotate]
+      - path: web/src/pages/CAHierarchy.tsx
+        state: stays
+        reason: A free page that embeds the custody panels until they join the paid console.
+        covers: [import web/src/pages/cahierarchy/CAHierarchyCustodyParts]
+  governance:
+    ee: [ee/governance]
+    signals:
+      routes: [/api/v1/tenant/governance]
+    outside:
+      - path: internal/api/single_operator.go
+        state: stays
+        reason: The single-operator setting is free and read by free approvals.
+        covers: [/api/v1/tenant/governance]
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/tenant/governance*"]
+  enterprise_sso:
+    ee: [ee/enterpriseauth]
+    signals:
+      imports: [github.com/crewjam/saml]
+      routes: [/scim/v2, /auth/saml, /auth/ldap, /api/v1/auth/saml, /api/v1/auth/ldap]
+      prefixes: [TRSTCTL_AUTH_SAML, TRSTCTL_AUTH_LDAP, TRSTCTL_AUTH_SCIM, TRSTCTL_SCIM]
+    outside:
+      - path: internal/api/saml_replay.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise.
+      - path: internal/api/auth_saml_return.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise.
+      - path: internal/api/ldap_account_throttle.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Tenant SAML, LDAP and SCIM sign-in and provisioning are Enterprise.
+      - path: internal/orchestrator/ldap_writeback.go
+        state: stays
+        reason: Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth.
+      - path: internal/orchestrator/scim_writeback.go
+        state: stays
+        reason: Names, formats and results of the queue; what is queued is decided in ee/enterpriseauth.
+      - path: internal/api/auth.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Its SAML and LDAP handlers move; local and OIDC sign-in stay.
+      - path: internal/crypto/samlsp
+        state: stays
+        reason: Parsing and signature checks are direct cryptography.
+        covers: [import github.com/crewjam/saml, import github.com/crewjam/saml/samlsp]
+      - path: internal/api/scim.go
+        state: stays
+        reason: The Core contract that the Enterprise code fills.
+      - path: internal/api/api.go
+        state: stays
+        reason: The route table of all features; without the Enterprise code the route refuses.
+        covers: [/scim/v2/, GET /auth/saml/acs, GET /auth/saml/login, GET /auth/saml/metadata, GET /auth/saml/slo, POST /auth/ldap/login, POST /auth/ldap/password, POST /auth/saml/acs, POST /auth/saml/slo]
+      - path: internal/api/api_admission.go
+        state: stays
+        reason: A shared safety check on request size and origin.
+        covers: [/auth/saml/slo]
+      - path: internal/server/security_headers.go
+        state: stays
+        reason: A shared safety check on request size and origin.
+        covers: [/auth/ldap/login, /auth/ldap/password]
+      - path: internal/server/rehearsal_copy.go
+        state: stays
+        reason: A rehearsal copy switches these sign-ins off, which every build needs.
+        covers: [/auth/ldap/login, /auth/saml/acs, /auth/saml/slo]
+      - path: internal/dynsecret/client_secrets.go
+        state: stays
+        reason: Rotates client secrets in a provider's own directory, which is free.
+        covers: [/scim/v2/ServicePrincipals/]
+      - path: internal/config/config.go
+        state: stays
+        reason: Core reads every setting so that it can refuse it in words.
+        covers: ["TRSTCTL_AUTH_LDAP*", "TRSTCTL_AUTH_SAML*", "TRSTCTL_AUTH_SCIM*"]
+      - path: web/src/pages/login/LDAPLoginForm.tsx
+        state: stays
+        reason: The free sign-in page shows this form only when the server offers LDAP, and the server refuses without a license.
+        covers: [/auth/ldap/password]
+  audit_compliance:
+    ee: [ee/auditcompliance]
+    signals:
+      routes: [/api/v1/audit/anchors, /api/v1/compliance/report-schedules, /api/v1/compliance/report-runs, /api/v1/compliance/report-signing-key]
+    outside:
+      - path: internal/server/audit_anchoring.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/api/audit_anchors.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/api/routes_compliance_reports.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/api/compliance.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/api/compliance_report_runs.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/api/compliance_report_retention.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/api/compliance_scheduled.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/server/compliance_report_retention.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/server/compliance_report_worker.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/orchestrator/compliance_report.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/orchestrator/compliance_report_dispatch.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/orchestrator/compliance_report_retention.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: internal/orchestrator/compliance_report_run.go
+        state: moves soon
+        order: company sign-in and audit retention
+        reason: Audit anchoring, retention and scheduled compliance reports are Enterprise.
+      - path: web/src/pages/audit/AuditAnchoringPanel.tsx
+        state: moves soon
+        order: console panels
+        reason: Paid screens for anchoring and report schedules leave the Core console.
+      - path: web/src/pages/policy/ScheduleReportActions.tsx
+        state: moves soon
+        order: console panels
+        reason: Paid screens for anchoring and report schedules leave the Core console.
+      - path: web/src/pages/policy/ComplianceScheduleParts.tsx
+        state: moves soon
+        order: console panels
+        reason: Paid screens for anchoring and report schedules leave the Core console.
+      - path: internal/store/compliance_report.go
+        state: stays
+        reason: Projections call these to replay and back up reports and anchors.
+      - path: internal/store/compliance_report_retention.go
+        state: stays
+        reason: Projections call these to replay and back up reports and anchors.
+      - path: internal/store/compliance_report_run.go
+        state: stays
+        reason: Projections call these to replay and back up reports and anchors.
+      - path: internal/store/audit_anchor.go
+        state: stays
+        reason: Projections call these to replay and back up reports and anchors.
+      - path: internal/auditanchor
+        state: stays
+        reason: Free audit exports and their verification read the anchors.
+      - path: internal/api/audit_anchor_log.go
+        state: stays
+        reason: Free audit exports and their verification read the anchors.
+      - path: internal/store/audit_anchor_log.go
+        state: stays
+        reason: Free audit exports and their verification read the anchors.
+      - path: internal/api/api.go
+        state: stays
+        reason: The route table of all features; without the Enterprise code the route refuses.
+        covers: [/api/v1/audit/anchors]
+      - path: internal/api/change_set_kinds.go
+        state: stays
+        reason: Names the route that removes an object a change set made.
+        covers: ["created by this apply; a change set does not remove objects: POST /api/v1/compliance/report-schedules/"]
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/audit/anchors*", "/api/v1/compliance/report-runs*", "/api/v1/compliance/report-schedules*", "/api/v1/compliance/report-signing-key*"]
+      - path: web/src/lib/reportsApi.ts
+        state: stays
+        reason: "Mixed client: free on-demand reports and legal holds, and two paid calls that the server refuses without a license."
+        covers: ["/api/v1/compliance/report-schedules/${encodeURIComponent(id)}/run", /api/v1/compliance/report-signing-key]
+      - path: web/src/pages/Policy.tsx
+        state: stays
+        reason: A free page that embeds the schedule panels until they join the paid console.
+        covers: [import web/src/pages/policy/ComplianceScheduleParts]
+      - path: web/src/pages/policy/ComplianceReportingPanels.tsx
+        state: stays
+        reason: Free on-demand reports that embed two paid schedule actions until those join the paid console.
+        covers: [import web/src/pages/policy/ScheduleReportActions]
+  provider_plane:
+    ee: [ee/provider]
+    signals:
+      routes: [/provider/v1, /api/v1/managed-offering]
+      prefixes: [TRSTCTL_PROVIDER]
+    outside:
+      - path: internal/psa
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/rmm
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/docsys
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/server/provider_psa_tickets.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/server/provider_rmm.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/server/provider_doc_records.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/orchestrator/provider_psa_tickets.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/orchestrator/provider_rmm.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/orchestrator/provider_rmm_actions.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/orchestrator/provider_doc_records.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/orchestrator/managed_offering.go
+        state: moves soon
+        order: provider services
+        reason: Managed customer operations are Provider.
+      - path: internal/api/managed_offering.go
+        state: moves soon
+        order: provider services
+        reason: Only provisioning is paid; the status, account check and admission serve free features.
+      - path: internal/store/provider_psa_tickets.go
+        state: stays
+        reason: Projections call these to replay and back up provider history.
+      - path: internal/store/provider_rmm_devices.go
+        state: stays
+        reason: Projections call these to replay and back up provider history.
+      - path: internal/store/provider_doc_records.go
+        state: stays
+        reason: Projections call these to replay and back up provider history.
+      - path: internal/api/provider_access.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/api/provider_permissions.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/api/provider_work.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/api/provider_work_roles.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/api/provider_host_actions.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/api/provider_leaver.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/orchestrator/provider_access.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/orchestrator/provider_permissions.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/orchestrator/provider_host_action.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/store/provider_access.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/store/provider_permissions.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/store/provider_work_bound.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/store/provider_work_privacy.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/store/provider_suspend_commands.go
+        state: stays
+        reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/assurance
+        state: stays
+        reason: A customer's own assurance report is free.
+      - path: internal/api/customer_assurance_report.go
+        state: stays
+        reason: A customer's own assurance report is free.
+      - path: internal/tenancy
+        state: stays
+        reason: Every installation uses these.
+      - path: internal/api/routes_platform.go
+        state: stays
+        reason: The route table of all features; without the Enterprise code the route refuses.
+        covers: [/api/v1/managed-offering/status, /api/v1/managed-offering/tenants]
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/managed-offering*", "/provider/v1*"]
+      - path: internal/config/config.go
+        state: stays
+        reason: Core reads every setting so that it can refuse it in words.
+        covers: ["TRSTCTL_PROVIDER*"]
+      - path: internal/server/provider_billing_sync.go
+        state: moves soon
+        order: provider services
+        reason: Billing sync to a PSA is Provider.
+  metering:
+    ee: [ee/billing]
+    signals:
+      routes: [/provider/v1/billing, /provider/v1/usage]
+      prefixes: [TRSTCTL_PROVIDER_BILLING]
+    outside:
+      - path: internal/server/provider_billing_sync.go
+        state: moves soon
+        order: provider services
+        reason: Billing sync is Provider.
+      - path: internal/orchestrator/provider_billing_sync.go
+        state: moves soon
+        order: provider services
+        reason: Billing sync is Provider.
+      - path: internal/config/config_provider_billing_sync.go
+        state: moves soon
+        order: provider services
+        reason: Billing sync is Provider.
+      - path: internal/store/provider_billing_sync.go
+        state: stays
+        reason: Projections call these to replay and back up billing pushes.
+      - path: internal/usage
+        state: stays
+        reason: Free features count usage here.
+  white_label:
+    ee: [ee/whitelabel]
+    signals:
+      routes: [/provider/v1/brand]
+    outside:
+      - path: internal/branding
+        state: stays
+        reason: Every sign-in page reads the default brand from it.
+      - path: internal/api/branding.go
+        state: stays
+        reason: Every sign-in page reads the default brand from it.
+  siloed_isolation:
+    ee: [ee/silo]
+    signals:
+      routes: [/provider/v1/isolation]
+  pam_recording_search:
+    ee: [ee/pamsearch]
+    signals:
+      routes: [/api/v1/access/recordings/search]
+    outside:
+      - path: internal/api/pam_recording_search.go
+        state: stays
+        reason: Route, answer and refusal; the search is ee/pamsearch.
+        covers: ["/api/v1/access/recordings/search*"]
+      - path: web/src/pages/PAMRecordingSearchPanel.tsx
+        state: moves soon
+        order: console panels
+        reason: Its console panel moves to ee/web.
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/access/recordings/search*"]
+      - path: web/src/pages/AdminAccessJourney.tsx
+        state: stays
+        reason: A free page that embeds the search panel until it joins the paid console.
+        covers: [import web/src/pages/PAMRecordingSearchPanel]

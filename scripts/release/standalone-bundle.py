@@ -18,6 +18,9 @@ EXAMPLE_SOURCE = Path(__file__).resolve().parents[2] / "examples" / "connector-m
 EXAMPLE = tuple(f"connector-example/{name}" for name in (
     "example-appliance.manifest.json", "example-appliance.wasm", "main.go",
     "manifest.schema.json", "stand-in.py"))
+# The license texts, third-party notices and source address of what is inside
+# (tools/notices). LICENSE.ee is there when the programs hold paid code.
+LEGAL = ("LICENSE", "LICENSE.ee", "NOTICE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt")
 
 
 def main():
@@ -46,6 +49,10 @@ def main():
         subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", ldflags,
                         "-o", str(stage), *(f"./cmd/{name}" for name in PROGRAMS)],
                        env=dict(os.environ, CGO_ENABLED="0", GOOS=goos, GOARCH=goarch), check=True)
+        legal = Path(tmp, "licenses")
+        subprocess.run([str(Path(__file__).resolve().parent / "legal-files.sh"), args.tag, str(legal), "--console",
+                        *(str(stage / name) for name in PROGRAMS)], check=True)
+        legal_names = [name for name in LEGAL if (legal / name).is_file()]
         with archive.open("wb") as raw, gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as gz:
             with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:
                 for name in PROGRAMS:
@@ -60,9 +67,14 @@ def main():
                     entry.mode, entry.size = 0o644, source.stat().st_size
                     with source.open("rb") as handle:
                         tar.addfile(entry, handle)
+                for name in legal_names:
+                    entry = tarfile.TarInfo(f"licenses/{name}")
+                    entry.mode, entry.size = 0o644, (legal / name).stat().st_size
+                    with (legal / name).open("rb") as handle:
+                        tar.addfile(entry, handle)
         extracted = Path(tmp, "install")
         with tarfile.open(archive) as tar:
-            if tar.getnames() != list(PROGRAMS + EXAMPLE):
+            if tar.getnames() != list(PROGRAMS + EXAMPLE) + [f"licenses/{name}" for name in legal_names]:
                 raise ValueError("unexpected standalone archive contents")
         extracted.mkdir()
         subprocess.run(["tar", "-xzf", archive, "-C", extracted], check=True)
