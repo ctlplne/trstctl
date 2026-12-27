@@ -2045,6 +2045,7 @@ func (s *Server) configureMutationSpine(
 		// signer under its own pqc-readiness-report key (M1, A28/A29).
 		orchOptions = append(orchOptions, orchestrator.WithPQCPilotReportSigner(pqcPilotReportSigner(d.Signer)))
 	}
+	orchOptions = append(orchOptions, orchestrator.WithTwoPersonRules(d.RequireApproval))
 	orch := orchestrator.NewOrchestrator(
 		d.Log,
 		d.Store,
@@ -6301,7 +6302,7 @@ func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	s.outbox.StopWaiting()
 	// What could not be delivered stays queued, so the stop is still clean.
 	if !s.rehearsalCopy {
-		if err := s.Drain(ctx); err != nil {
+		if err := s.Drain(ctx); err != nil && s.logger != nil {
 			s.logger.Warn("drain outbox: stopped before everything queued was delivered; the rest is delivered after the next start", "error", err.Error())
 		}
 	}

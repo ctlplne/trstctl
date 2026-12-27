@@ -183,6 +183,11 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 			if store.IsNotFound(err) {
 				return 0, nil, errStatus(http.StatusNotFound, "access change request not found")
 			}
+			// A refusal that already says its status, such as who may decide, keeps it.
+			var refused *apiError
+			if errors.As(err, &refused) {
+				return 0, nil, refused
+			}
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		return http.StatusOK, toAccessChangeRequestResponse(updated, true), nil

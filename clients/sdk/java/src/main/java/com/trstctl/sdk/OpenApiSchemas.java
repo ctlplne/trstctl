@@ -415,6 +415,8 @@ public final class OpenApiSchemas {
       "CodeSigningKeyCertificate",
       "CodeSigningKeyCertificateAttach",
       "CodeSigningKeyCertificateDetached",
+      "CodeSigningKeyCreateRequest",
+      "CodeSigningKeyExchangeRequest",
       "CodeSigningKeyIssueRequest",
       "CodeSigningKeyList",
       "CodeSigningKeyStateRequest",

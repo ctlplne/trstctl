@@ -13479,6 +13479,8 @@
                 "attachCodeSigningKeyCertificate",
                 "detachCodeSigningKeyCertificate",
                 "listCodeSigningKeys",
+                "createCodeSigningKey",
+                "exchangeCodeSigningKey",
                 "disableCodeSigningKey",
                 "enableCodeSigningKey",
                 "createCodeSigningKeyCSR",
@@ -13487,6 +13489,8 @@
             ],
             "api_na": "",
             "cli_surface": [
+                "code-signing keys create",
+                "code-signing keys exchange",
                 "code-signing identities",
                 "code-signing keyless",
                 "code-signing keyless-preview",

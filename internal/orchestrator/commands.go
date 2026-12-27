@@ -824,8 +824,8 @@ func (o *Orchestrator) ProfileEditRequiresApproval(ctx context.Context, tenantID
 func (o *Orchestrator) profileEditPolicy(ctx context.Context, tenantID, name string, spec json.RawMessage) (bool, int, error) {
 	active, err := o.store.GetActiveProfile(ctx, tenantID, name)
 	if store.IsNotFound(err) {
-		proposed, err := profileSpecRequiresApproval(spec)
-		return proposed, 0, err
+		gated, err := o.newProfileRequiresApproval(ctx, tenantID, spec)
+		return gated, 0, err
 	}
 	if err != nil {
 		return false, 0, err
@@ -834,6 +834,36 @@ func (o *Orchestrator) profileEditPolicy(ctx context.Context, tenantID, name str
 	// requires_approval field controls each certificate request, not whether an
 	// administrator may alter the rule without independent review.
 	return true, active.Version, nil
+}
+
+// newProfileRequiresApproval reports whether a rule under a new name waits for a second
+// person. It does when it asks for one per certificate, and where two people decide (the
+// installation asks for approval, or a rule does) when it grants more than every rule that
+// exists. Otherwise one person could add a rule beside a reviewed one and issue under it
+// alone. The first rule has nothing to be compared with.
+func (o *Orchestrator) newProfileRequiresApproval(ctx context.Context, tenantID string, spec json.RawMessage) (bool, error) {
+	proposed, err := profileSpecRequiresApproval(spec)
+	if err != nil || proposed {
+		return proposed, err
+	}
+	records, err := o.store.ListProfiles(ctx, tenantID)
+	if err != nil || len(records) == 0 {
+		return false, err
+	}
+	var candidate profile.CertificateProfile
+	if err := json.Unmarshal(spec, &candidate); err != nil {
+		return false, fmt.Errorf("orchestrator: decode the new rule: %w", err)
+	}
+	twoPeople, covered, now := o.twoPersonRules, false, time.Now()
+	for _, record := range records {
+		var existing profile.CertificateProfile
+		if err := json.Unmarshal(record.Spec, &existing); err != nil {
+			return false, fmt.Errorf("orchestrator: decode rule %s: %w", record.Name, err)
+		}
+		twoPeople = twoPeople || existing.RequiresApproval
+		covered = covered || candidate.GrantsWithin(existing, now)
+	}
+	return twoPeople && !covered, nil
 }
 
 func profileSpecRequiresApproval(spec json.RawMessage) (bool, error) {
@@ -1029,6 +1059,9 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 	if approver == "" {
 		return store.ProfileEditApproval{}, fmt.Errorf("orchestrator: profile edit approval requires an authenticated approver")
 	}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return store.ProfileEditApproval{}, err
+	}
 	parked, err := o.GetProfileEditApproval(ctx, tenantID, requestID)
 	if err != nil {
 		return store.ProfileEditApproval{}, err
@@ -1130,6 +1163,12 @@ func (o *Orchestrator) DenyProfileEdit(ctx context.Context, tenantID, requestID,
 	withdrawn, err := o.store.OwnRequest(ctx, tenantID, parked.Requester, subject)
 	if err != nil {
 		return store.ProfileEditApproval{}, err
+	}
+	// Taking a proposal back is the proposer's own act; refusing it is a decision.
+	if !withdrawn {
+		if err := authz.MayDecide(ctx, tenantID); err != nil {
+			return store.ProfileEditApproval{}, err
+		}
 	}
 	payload, err := json.Marshal(projections.ProfileEditApprovalDenied{
 		ID: parked.ID, Approver: subject, Requester: parked.Requester, Resource: "profile:" + parked.Name,

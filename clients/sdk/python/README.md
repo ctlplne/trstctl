@@ -44,6 +44,23 @@ except ProblemError as exc:
 print(issued["serial"], current["version"])
 ```
 
+An owner and a certificate rule:
+
+```python
+owner = client.create_owner({"kind": "team", "name": "release-engineering"}, idempotency_key="owner-release")
+rule = client.create_profile(
+    "web",
+    {"max_validity": "2160h", "allowed_dns_suffixes": ["shop.example.com"], "default_owner_id": owner["id"]},
+    idempotency_key="rule-web-1",
+)
+if "approval_id" in rule:
+    print("a second person approves", rule["approval_id"], "before the rule takes effect")
+```
+
+A change that waits for a second person fails with a `ProblemError` that names the request.
+`wait_for_approval` returns when the request is no longer waiting, however it ended; send the
+change again with the same idempotency key, and the answer says whether it was approved.
+
 Environment variables used by `TrstctlClient.from_env()`:
 
 ```bash

@@ -255,6 +255,11 @@ func (o *Orchestrator) decideIssuanceRequestLocked(ctx context.Context, tenantID
 	}
 	// Expiry is the one transition with no decider: nobody chose it, time ran
 	// out. Every other decision needs a principal who is not the requester.
+	if to == issuancerequest.StateApproved || to == issuancerequest.StateDenied {
+		if err := authz.MayDecide(ctx, tenantID); err != nil {
+			return store.IssuanceRequest{}, err
+		}
+	}
 	if to != issuancerequest.StateExpired && to != issuancerequest.StateIssued {
 		if soleOperator {
 			if err := o.checkIssuanceSoleOperator(ctx, tenantID, current.Requester, decidedBy, to); err != nil {

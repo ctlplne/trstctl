@@ -946,7 +946,7 @@ func dodSecretIntegrationToken(t *testing.T, st *store.Store) string {
 		t.Fatal(err)
 	}
 	if _, err := st.CreateAPIToken(context.Background(), store.APITokenRecord{
-		TenantID: dodSecretIntegrationTenant, TokenHash: hash, Subject: "dod-secret-integrations",
+		TenantID: dodSecretIntegrationTenant, TokenHash: hash, Subject: "dod-secret-integrations", MintedBy: "dod-secret-integrations",
 		Scopes: []string{string(authz.SecretsRead), string(authz.SecretsWrite)},
 	}); err != nil {
 		secret.Wipe(raw)

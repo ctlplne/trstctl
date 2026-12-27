@@ -167,13 +167,22 @@ func classifyApprovalAnswer(body []byte) approvalAnswer {
 	case "denied", "expired", "superseded", "consumed", "drifted":
 		return approvalFinished
 	}
-	if problem.Code == "approval_denied" || approvalEndedInText(problem.Detail) {
+	if approvalEndedCode(problem.Code) || approvalEndedInText(problem.Detail) {
 		return approvalFinished
 	}
 	if problem.RequestID != "" || strings.Contains(problem.Detail, "approval_required:") {
 		return approvalWaiting
 	}
 	return approvalNone
+}
+
+// approvalEndedCode reports the codes of a request that nobody can approve any more.
+func approvalEndedCode(code string) bool {
+	switch code {
+	case "approval_denied", "approval_withdrawn", "approval_expired", "approval_ended":
+		return true
+	}
+	return false
 }
 
 // approvalEndedInText finds the refusals of a key-administration command, which name the end

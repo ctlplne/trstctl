@@ -268,8 +268,8 @@ reviewed resource: `root:<sha256-of-ca-spec>`,
 binding the reviewed chain to the exact signer-held key handle.
 
 Which credential opens or approves a ceremony: a token from `trstctl token create` is
-minted on the deployment host, and once the tenant has a member it can do neither, and it
-cannot switch on single-operator mode. Use the console as a tenant administrator, or an
+minted on the deployment host. It never approves a ceremony, and once the tenant has a member it
+cannot open one or switch on single-operator mode. Use the console as a tenant administrator, or an
 access key made there (**Operations**, **People and roles**, **Sessions and access keys**),
 or a token from `trstctl-cli access tokens create` run with that administrator's credential.
 The refusal names the same credentials.

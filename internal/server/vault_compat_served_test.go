@@ -30,7 +30,7 @@ func TestVaultTokenLookupReportsServedTokenExpiry(t *testing.T) {
 	}
 	expires := time.Now().Add(10 * time.Minute)
 	if _, err := h.store.CreateAPIToken(context.Background(), store.APITokenRecord{
-		TenantID: h.tenant, TokenHash: hash, Subject: "vault-ttl-test",
+		TenantID: h.tenant, TokenHash: hash, Subject: "vault-ttl-test", MintedBy: "vault-ttl-test",
 		Scopes: []string{"secrets:read"}, ExpiresAt: &expires,
 	}); err != nil {
 		t.Fatal(err)

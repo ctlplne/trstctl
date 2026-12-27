@@ -3979,6 +3979,28 @@
    }
   ]
  },
+ "POST /api/v1/code-signing/keys": {
+  "schema": "CodeSigningKeyCreateRequest",
+  "fields": [
+   {
+    "name": "algorithm",
+    "type": "string",
+    "enum": [
+     "ecdsa-p256",
+     "rsa-2048",
+     "rsa-3072",
+     "rsa-4096"
+    ],
+    "description": "default ecdsa-p256"
+   },
+   {
+    "name": "key_id",
+    "type": "string",
+    "required": true,
+    "description": "letters, digits, dots, underscores and hyphens, up to 64"
+   }
+  ]
+ },
  "POST /api/v1/code-signing/keys/{key_id}/certificate-issuances": {
   "schema": "CodeSigningKeyIssueRequest",
   "fields": [
@@ -4035,6 +4057,40 @@
     "type": "string",
     "required": true,
     "description": "why the key is switched off or on again, at most 500 characters"
+   }
+  ]
+ },
+ "POST /api/v1/code-signing/keys/{key_id}/exchange": {
+  "schema": "CodeSigningKeyExchangeRequest",
+  "fields": [
+   {
+    "name": "ca_id",
+    "type": "string",
+    "description": "the trstctl CA that issues the new key's certificate; required when the old key has one"
+   },
+   {
+    "name": "common_name",
+    "type": "string"
+   },
+   {
+    "name": "new_key_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "profile_name",
+    "type": "string",
+    "description": "the code-signing profile; required with ca_id"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "why the key is exchanged, at most 500 characters"
+   },
+   {
+    "name": "ttl_seconds",
+    "type": "integer"
    }
   ]
  },

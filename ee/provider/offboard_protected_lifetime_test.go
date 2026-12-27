@@ -65,7 +65,7 @@ func TestProviderCompletesOffboardOfAnActivelyProtectedCustomer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer secret.Wipe(raw)
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: id, TokenHash: hash, Subject: "retention-admin",
+	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: id, TokenHash: hash, Subject: "retention-admin", MintedBy: "retention-admin",
 		Scopes: []string{"privacy:read", "privacy:write"}}); err != nil {
 		t.Fatal(err)
 	}

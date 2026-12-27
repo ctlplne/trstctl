@@ -647,7 +647,10 @@ func (a *API) authorizeTokenScopeGrant(ctx context.Context, tenantID string, sco
 	}
 	target := authz.Scope{TenantID: tenantID}
 	for _, scope := range scopes {
-		if !principal.Can(authz.Permission(scope), target) {
+		// A token bound to keys mints nothing that signs with another.
+		key, oneKey := authz.SigningKeyOf(authz.Permission(scope))
+		widens := principal.SigningKeys != nil && (authz.Permission(scope) == authz.KeysSign || oneKey && !principal.MaySignWith(key))
+		if widens || !principal.Can(authz.Permission(scope), target) {
 			return errStatus(http.StatusForbidden,
 				"cannot grant a token the scope "+scope+" that you do not hold")
 		}
@@ -671,7 +674,8 @@ func (a *API) validatePermissionScopes(scopes []string) error {
 		if strings.TrimSpace(scope) == "" {
 			return errStatus(http.StatusBadRequest, "scopes must be non-empty")
 		}
-		if !allowed[scope] {
+		key, oneKey := authz.SigningKeyOf(authz.Permission(scope))
+		if boundToKey := oneKey && codeSigningKeyName.MatchString(key); !allowed[scope] && !boundToKey {
 			return errStatus(http.StatusUnprocessableEntity, "unknown permission scope "+scope)
 		}
 	}

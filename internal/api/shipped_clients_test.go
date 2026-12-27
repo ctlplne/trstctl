@@ -80,7 +80,6 @@ func TestEveryShippedClientSendsFieldsItsOperationTakes(t *testing.T) {
 		{demo, "POST", "/api/v1/transit/verify", `{"message":"","signature":"","public_der":""}`},
 		{demo, "POST", "/api/v1/managed-keys", `{"provider":"","algorithm":""}`},
 		{demo, "POST", "/api/v1/managed-keys/rotate", `{"key_id":""}`},
-		{demo, "POST", "/api/v1/managed-keys/approvals", `{"key_id":"","action":"","request_id":"","intent_digest":""}`},
 		{demo, "POST", "/api/v1/access/api-tokens", `{"subject":"","scopes":[""]}`},
 		{demo, "POST", "/api/v1/ephemeral/api-keys", `{"subject":"","scopes":[""],"ttl_seconds":1}`},
 		{demo, "POST", "/api/v1/discovery/sources", `{"name":"","kind":"","config":{}}`},

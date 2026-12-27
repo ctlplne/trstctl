@@ -45,7 +45,8 @@ func (s *servedCodeSigningService) IssueKeyCertificate(ctx context.Context, tena
 	if s.store == nil || s.log == nil {
 		return api.CodeSigningKeyCertificate{}, errors.New("codesign: issuing a certificate needs the store and the event log")
 	}
-	if err := s.refuseDisabledKey(ctx, tenantID, keyID); err != nil {
+	// Asked before the approval: a closed or compromised key gets no certificate.
+	if err := s.refuseClosedKey(ctx, tenantID, keyID); err != nil {
 		return api.CodeSigningKeyCertificate{}, err
 	}
 	// The request is part of the command: the recorded request and chain belong to these exact

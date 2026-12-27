@@ -288,7 +288,9 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/reason", clear)),
 		entry("codesign.signed",
 			catalogPrivacyRule("/principal", exact), catalogPrivacyRule("/key", opaque),
-			catalogPrivacyRule("/artifact_type", opaque), catalogPrivacyRule("/digest", opaque)),
+			catalogPrivacyRule("/artifact_type", opaque), catalogPrivacyRule("/digest", opaque),
+			catalogPrivacyRule("/operation_id", opaque), catalogPrivacyRule("/artifact_name", clear),
+			catalogPrivacyRule("/certificate_serial", opaque), catalogPrivacyRule("/approved_by/*", exact)),
 		// P9: a certificate request signed by a managed code-signing key.
 		entry("codesign.csr_signed",
 			catalogPrivacyRule("/principal", exact), catalogPrivacyRule("/key", opaque),

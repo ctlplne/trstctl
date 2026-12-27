@@ -41,6 +41,11 @@ const (
 	// off and on again. A key that is off refuses to sign.
 	EventCodeSigningKeyDisabled = "codesign.key_disabled"
 	EventCodeSigningKeyEnabled  = "codesign.key_enabled"
+	// EventCodeSigningKeyCreated records a key made through the API, in the signer.
+	EventCodeSigningKeyCreated = "codesign.key_created"
+	// EventCodeSigningKeyRetired closes a key that was exchanged for another: it signs
+	// nothing again, and its certificate still verifies what it signed.
+	EventCodeSigningKeyRetired = "codesign.key_retired"
 	// EventCodeSigningCSRAuthorized consumes the single-use approval for one
 	// certificate request of a key under dual control (C0374). It is recorded
 	// before the key signs the request.
@@ -132,7 +137,29 @@ const (
 	CodeSigningKeyActionDetach           = "detach_certificate"
 	CodeSigningKeyActionDisable          = "disable_key"
 	CodeSigningKeyActionEnable           = "enable_key"
+	CodeSigningKeyActionCreate           = "create_key"
+	// CodeSigningKeyActionExchange covers the new key, its certificate and the old key's end.
+	CodeSigningKeyActionExchange = "exchange_key"
 )
+
+// CodeSigningKeyCreated names a key that the signer holds. Everything in it is public.
+type CodeSigningKeyCreated struct {
+	KeyID        string                      `json:"key_id"`
+	Algorithm    string                      `json:"algorithm"`
+	SignerHandle string                      `json:"signer_handle"`
+	PublicKeyDER []byte                      `json:"public_key_der"`
+	Replaces     string                      `json:"replaces,omitempty"`
+	CreatedBy    string                      `json:"created_by,omitempty"`
+	Approval     *store.OperationApprovalUse `json:"approval,omitempty"`
+}
+
+// CodeSigningKeyRetired closes a key for signing.
+type CodeSigningKeyRetired struct {
+	KeyID      string `json:"key_id"`
+	ReplacedBy string `json:"replaced_by"`
+	Reason     string `json:"reason,omitempty"`
+	RetiredBy  string `json:"retired_by,omitempty"`
+}
 
 // consumeCodeSigningKeyApproval consumes a key-administration approval in the
 // projector's transaction, after checking it is one for the expected action.
@@ -335,6 +362,8 @@ func init() {
 		EventCodeSigningCertificateRequestAuthorized,
 		EventCodeSigningKeyDisabled,
 		EventCodeSigningKeyEnabled,
+		EventCodeSigningKeyCreated,
+		EventCodeSigningKeyRetired,
 		EventCodeSigningTransparencyRecorded,
 	} {
 		knownSchemaVersions[eventType] = map[int]bool{1: true}
@@ -601,6 +630,20 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 			TenantID: event.TenantID, KeyID: payload.KeyID, Disabled: disabled, Reason: payload.Reason,
 			ChangedBy: payload.ChangedBy, ChangedAt: event.Time,
 		}, event.Sequence)
+	case EventCodeSigningKeyCreated:
+		return true, p.applyCodeSigningKeyCreatedTx(ctx, tx, event)
+	case EventCodeSigningKeyRetired:
+		var payload CodeSigningKeyRetired
+		if err := decode(event, &payload); err != nil {
+			return true, err
+		}
+		if strings.TrimSpace(payload.KeyID) == "" || strings.TrimSpace(payload.ReplacedBy) == "" || len(payload.Reason) > 500 {
+			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
+		}
+		return true, p.store.ApplyCodeSigningKeyRetiredTx(ctx, tx, store.CodeSigningKey{
+			TenantID: event.TenantID, KeyID: payload.KeyID, RetiredAt: &event.Time, RetiredBy: payload.RetiredBy,
+			RetiredReason: payload.Reason, ReplacedBy: payload.ReplacedBy,
+		}, event.Sequence)
 	case EventCodeSigningCSRAuthorized, EventCodeSigningCertificateRequestAuthorized:
 		var payload CodeSigningCSRAuthorized
 		if err := decode(event, &payload); err != nil {
@@ -631,4 +674,26 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 	default:
 		return false, nil
 	}
+}
+
+func (p *Projector) applyCodeSigningKeyCreatedTx(ctx context.Context, tx pgx.Tx, event events.Event) error {
+	var payload CodeSigningKeyCreated
+	if err := decode(event, &payload); err != nil {
+		return err
+	}
+	if strings.TrimSpace(payload.KeyID) == "" || strings.TrimSpace(payload.SignerHandle) == "" ||
+		payload.Algorithm == "" || len(payload.PublicKeyDER) == 0 {
+		return fmt.Errorf("projections: %s payload is incomplete", event.Type)
+	}
+	action := CodeSigningKeyActionCreate
+	if payload.Replaces != "" {
+		action = CodeSigningKeyActionExchange
+	}
+	if err := p.consumeCodeSigningKeyApproval(ctx, tx, event, payload.Approval, action); err != nil {
+		return err
+	}
+	return p.store.ApplyCodeSigningKeyCreatedTx(ctx, tx, store.CodeSigningKey{
+		TenantID: event.TenantID, KeyID: payload.KeyID, Algorithm: payload.Algorithm, SignerHandle: payload.SignerHandle,
+		PublicKeyDER: payload.PublicKeyDER, CreatedBy: payload.CreatedBy, CreatedAt: &event.Time, Replaces: payload.Replaces,
+	}, event.Sequence)
 }

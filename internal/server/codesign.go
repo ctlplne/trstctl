@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/codesign"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
@@ -45,7 +46,11 @@ var codeSigningEventNamespace = uuid.MustParse("046f42f9-87a1-5f88-a8e1-f3804ea1
 // no private key or identity proof is persisted in plaintext.
 type CodeSigningConfig struct {
 	Keys codesign.KeyResolver
-	Gate codesign.Gate
+	// GenerateKey and BindKey make and find a key in the signer for the keys that the API
+	// makes; nil leaves only the keys of the configuration.
+	GenerateKey func(ctx context.Context, handle string, algorithm crypto.Algorithm) (crypto.DigestSigner, error)
+	BindKey     func(ctx context.Context, handle string) (crypto.DigestSigner, error)
+	Gate        codesign.Gate
 
 	Attestors          []attest.Attestor
 	AttestorsForTenant func(tenantID string) []attest.Attestor
@@ -218,6 +223,9 @@ func newServedCodeSigningService(cfg CodeSigningConfig, st *store.Store, log *ev
 	var access tenantseal.Access
 	if len(tenantCrypto) > 0 {
 		access = tenantCrypto[0]
+	}
+	if st != nil && cfg.BindKey != nil {
+		cfg.Keys = &apiCodeSigningKeys{configured: cfg.Keys, store: st, bind: cfg.BindKey, bound: map[string]crypto.DigestSigner{}}
 	}
 	return &servedCodeSigningService{cfg: cfg, store: st, log: log, kek: kek, crypto: access, outbox: outbox, wake: wake}, nil
 }
@@ -615,6 +623,12 @@ func (s *servedCodeSigningService) refuseUnsignableCommand(ctx context.Context, 
 	if command.Mode != "key" || command.KeyID == "" {
 		return nil
 	}
+	// A name that is no key is answered before anybody is asked to approve it.
+	if metadata, ok := s.cfg.Keys.(codeSigningPreviewKeyResolver); ok {
+		if _, known := metadata.CodeSigningKeyMetadata(tenantID, command.KeyID); !known {
+			return api.ErrCodeSigningKeyNotFound
+		}
+	}
 	if gate := s.cfg.Gate; gate != nil {
 		if allowed, reason := gate.MaySign(ctx, tenantID, command.Principal, command.KeyID, fmt.Sprintf("%x", command.Digest)); !allowed {
 			return &api.CodeSigningRefusal{Code: api.CodeSigningPolicyDenied, Detail: reason +
@@ -678,7 +692,7 @@ func (s *servedCodeSigningService) authorizeCodeSigningCommand(
 			reason = "the exact code-signing command awaits distinct approval"
 		}
 		return nil, &api.ApprovalRequiredError{Resource: resourceID, RequestID: authority.RequestID,
-			IntentDigest: authority.IntentDigest, Reason: reason, Disposition: authority.Disposition}
+			IntentDigest: authority.IntentDigest, Reason: reason, Disposition: authority.Disposition, Withdrawn: authority.Withdrawn}
 	}
 	if authority.RequestID == "" || authority.IntentDigest == "" ||
 		authority.Requester != command.Principal || authority.ResourceKind != intent.ResourceKind ||
@@ -1239,17 +1253,22 @@ func (s *servedCodeSigningService) executeCommand(ctx context.Context, op store.
 			}
 			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", err
 		}
-		sig, err := svc.Sign(ctx, codesign.SignRequest{
+		request := codesign.SignRequest{
 			OperationID: op.OperationID, Principal: command.Principal,
 			KeyID: command.KeyID, ArtifactType: command.ArtifactType,
-			Digest: command.Digest,
-		})
+			Digest: command.Digest, ArtifactName: command.ArtifactName,
+		}
+		if err := s.describeSignature(ctx, op, &request); err != nil {
+			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", err
+		}
+		sig, err := svc.Sign(ctx, request)
 		if err != nil {
 			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", err
 		}
 		return api.CodeSigningResponse{
 				OperationID: op.OperationID, Algorithm: sig.Algorithm, KeyID: sig.KeyID, ArtifactType: sig.ArtifactType,
 				Digest: fmt.Sprintf("%x", command.Digest), Signature: sig.Value, PublicKeyDER: sig.PublicKeyDER,
+				ArtifactName: request.ArtifactName, CertificateSerial: request.CertificateSerial,
 				TransparencyDestination: s.cfg.RekorDestination,
 			}, codeSigningTransparencyPayload{
 				Mode: "key", Principal: command.Principal, KeyID: sig.KeyID,
@@ -1301,6 +1320,29 @@ func (s *servedCodeSigningService) executeCommand(ctx context.Context, op store.
 	default:
 		return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", terminalCodeSigningDomainError(fmt.Errorf("codesign: unsupported command mode %q", command.Mode))
 	}
+}
+
+// describeSignature adds what a record of the signature should name: the serial number of
+// the key's certificate and who approved.
+func (s *servedCodeSigningService) describeSignature(ctx context.Context, op store.CodeSigningOperation, request *codesign.SignRequest) error {
+	der, err := s.keyLeaf(ctx, op.TenantID, request.KeyID)
+	if err != nil {
+		return fmt.Errorf("codesign: read the certificate of key %s: %w", request.KeyID, err)
+	}
+	if len(der) > 0 {
+		if leaf, err := certinfo.Inspect(der); err == nil {
+			request.CertificateSerial = leaf.SerialNumber
+		}
+	}
+	if op.ApprovalRequestID == "" || s.store == nil {
+		return nil
+	}
+	approvals, err := s.store.OperationApprovalOutcomesByConsumedEvent(ctx, op.TenantID, []string{op.SourceEventID})
+	if err != nil {
+		return fmt.Errorf("codesign: read who approved: %w", err)
+	}
+	request.ApprovedBy = approvals[op.SourceEventID].Approvers
+	return nil
 }
 
 func (s *servedCodeSigningService) recordTerminalFailure(ctx context.Context, op store.CodeSigningOperation, failure error, handles ...string) error {
@@ -1595,6 +1637,7 @@ func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID string) ([]
 			TransparencyError: row.TransparencyError, LastError: row.LastError,
 			KeyID: row.KeyID, ArtifactType: row.ArtifactType, Algorithm: row.Algorithm, Digest: row.Digest,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			ArtifactName: row.ArtifactName, CertificateSerial: row.CertificateSerial,
 		}
 		if approval, ok := approvals[eventIDs[i]]; ok {
 			at := approval.ApprovedAt

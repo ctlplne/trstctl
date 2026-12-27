@@ -144,7 +144,7 @@ func seedServedScopedToken(t *testing.T, st *store.Store, tenant string, scopes 
 	if err != nil {
 		t.Fatalf("generate api token: %v", err)
 	}
-	if _, err := st.CreateAPIToken(context.Background(), store.APITokenRecord{TenantID: tenant, TokenHash: hash, Subject: "writeback-test-operator", Scopes: scopes}); err != nil {
+	if _, err := st.CreateAPIToken(context.Background(), store.APITokenRecord{TenantID: tenant, TokenHash: hash, Subject: "writeback-test-operator", MintedBy: "writeback-test-operator", Scopes: scopes}); err != nil {
 		t.Fatalf("seed api token: %v", err)
 	}
 	token := secrettext.String(raw)

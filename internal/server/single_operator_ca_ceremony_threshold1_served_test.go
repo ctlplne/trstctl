@@ -34,7 +34,7 @@ func TestServedSingleOperatorCeremonyThresholdOneDoesNotStall(t *testing.T) {
 		[]events.OpenOption{events.WithRequiredPrivacyEventPolicies(), staged})
 	registerServedTenant(t, h, "Operating tenant fixture")
 	const soloSubject = "solo-t1@example.test"
-	solo, _ := mintHostToken(t, h, soloSubject, "*")
+	solo := seedServedAPIToken(t, t.Context(), h.store, h.tenant, soloSubject, []string{"*"})
 	if _, err := h.srv.orch.SetSingleOperator(t.Context(), h.tenant, true, soloSubject); err != nil {
 		t.Fatalf("set single-operator mode: %v", err)
 	}

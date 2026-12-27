@@ -11,6 +11,11 @@ const (
 	CodeSigningCertificateNotYetValid = "key_certificate_not_yet_valid"
 	CodeSigningCertificateRevoked     = "key_certificate_revoked"
 	CodeSigningKeyDisabled            = "key_disabled"
+	CodeSigningKeyCompromised         = "key_compromised"
+	CodeSigningKeyRetiredCode         = "key_retired"
+	CodeSigningKeyExists              = "key_exists"
+	CodeSigningCertificateNeeded      = "certificate_needed"
+	CodeSigningAlgorithmUnsupported   = "unsupported_algorithm"
 )
 
 // CodeSigningRefusal is a signing request that cannot succeed, so it is

@@ -102,7 +102,7 @@ var approvalOperations = []ApprovalOperation{
 	{"pki_engine", []string{"issue"}, ApprovalCertificates},
 	{"code_signing", []string{"sign"}, ApprovalCodeSigning},
 	// C0374: changes to the key's certificate belong to key reviewers.
-	{"code_signing", []string{"csr", "issue_certificate", "attach_certificate", "detach_certificate", "disable_key", "enable_key"}, ApprovalManagedKeys},
+	{"code_signing", []string{"csr", "issue_certificate", "attach_certificate", "detach_certificate", "disable_key", "enable_key", "create_key", "exchange_key"}, ApprovalManagedKeys},
 	{"ssh_trust_rollout", []string{"apply"}, ApprovalCertificates},
 	// C0463: adopting a revocation is permanent.
 	{"ssh_krl_adoption", []string{"adopt"}, ApprovalSSHKRL},

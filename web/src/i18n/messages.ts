@@ -15719,6 +15719,46 @@ export const messages = {
   "codesign.transparency.failed": { defaultMessage: "Transparency failed", description: "Failed transparency state." },
   "codesign.transparency.notPublished": { defaultMessage: "Not published", description: "Not-published transparency state." },
   "codesign.workflow.title": { defaultMessage: "Sign an artifact safely", description: "F50 signing workflow title." },
+  "codesign.outcomes.serial": { defaultMessage: "Certificate {serial}", description: "Code signing: the serial number of the certificate that signed." },
+  "protocols.tsaCertificates.state.ended": { defaultMessage: "Ended", description: "Timestamp authority: the current certificate is past its end." },
+  "caHierarchy.custody.compromised": {
+    defaultMessage: "Recorded as stolen or exposed: a certificate for this key was revoked. Make a new key and stop using this one.",
+    description: "Managed key: its certificate was revoked for key compromise.",
+  },
+  "codesign.keys.revoked": { defaultMessage: "Revoked", description: "Code signing: the list of signing keys." },
+  "codesign.keys.retired": { defaultMessage: "Exchanged", description: "Code signing: the list of signing keys." },
+  "codesign.keys.ended": { defaultMessage: "Certificate ended", description: "Code signing: the list of signing keys." },
+  "codesign.keys.notYetValid": { defaultMessage: "Not valid yet", description: "Code signing: the list of signing keys." },
+  "codesign.keys.revokedAt": { defaultMessage: "Certificate revoked {when}: {why}", description: "Code signing: the list of signing keys." },
+  "codesign.keys.noReason": { defaultMessage: "no reason given", description: "Code signing: the list of signing keys." },
+  "codesign.keys.compromised": {
+    defaultMessage: "Recorded as stolen or exposed. It signs nothing again. Exchange it.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.replacedBy": { defaultMessage: "Sign with {key} instead", description: "Code signing: the list of signing keys." },
+  "codesign.keys.endsSoon": { defaultMessage: "The certificate ends soon", description: "Code signing: the list of signing keys." },
+  "codesign.keys.exchange": { defaultMessage: "Exchange", description: "Code signing: the list of signing keys." },
+  "codesign.keys.createName": { defaultMessage: "Name of the new key", description: "Code signing: the list of signing keys." },
+  "codesign.keys.createNameHelp": {
+    defaultMessage: "Letters, digits, dots, underscores and hyphens. Pipelines name the key by it.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.algorithm": { defaultMessage: "Algorithm", description: "Code signing: the list of signing keys." },
+  "codesign.keys.create": { defaultMessage: "Make a key", description: "Code signing: the list of signing keys." },
+  "codesign.keys.createFailed": { defaultMessage: "The key could not be made.", description: "Code signing: the list of signing keys." },
+  "codesign.keys.created": {
+    defaultMessage: "Key {key} is made. Get it a certificate below, then sign with it.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.newName": { defaultMessage: "Name of the key that takes over", description: "Code signing: the list of signing keys." },
+  "codesign.keys.exchangeReason": { defaultMessage: "Why is it exchanged?", description: "Code signing: the list of signing keys." },
+  "codesign.keys.exchangeHelp": {
+    defaultMessage:
+      "The new key gets a certificate and the old one stops signing. The old certificate still verifies what it signed. A key with a certificate needs a certificate authority and a profile here.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.exchangeConfirm": { defaultMessage: "Exchange the key", description: "Code signing: the list of signing keys." },
+  "codesign.keys.exchangeFailed": { defaultMessage: "The key could not be exchanged.", description: "Code signing: the list of signing keys." },
   "codesign.keys.title": { defaultMessage: "Signing keys", description: "Code signing: the list of signing keys." },
   "codesign.keys.description": {
     defaultMessage:
@@ -27982,6 +28022,22 @@ export const messages = {
   "approvals.design.action.codeSigningDisable": {
     defaultMessage: "Switch off code-signing key {resource}",
     description: "Approval title: a code-signing key stops signing.",
+  },
+  "approvals.design.action.codeSigningCreate": {
+    defaultMessage: "Make code-signing key {resource}",
+    description: "Approval title: a new code-signing key is made in the signer.",
+  },
+  "approvals.design.consequence.codeSigningCreate": {
+    defaultMessage: "The signer makes the key. It signs once it has a certificate or a pipeline uses it.",
+    description: "Consequence of making a code-signing key.",
+  },
+  "approvals.design.action.codeSigningExchange": {
+    defaultMessage: "Exchange code-signing key {resource}",
+    description: "Approval title: a code-signing key is replaced by a new one.",
+  },
+  "approvals.design.consequence.codeSigningExchange": {
+    defaultMessage: "A new key takes over with its own certificate. This key stops signing for good; its certificate still verifies what it signed.",
+    description: "Consequence of exchanging a code-signing key.",
   },
   "approvals.design.action.codeSigningEnable": {
     defaultMessage: "Switch on code-signing key {resource}",
@@ -54939,7 +54995,7 @@ export const messages = {
   },
   "codesign.rekor.explain": {
     defaultMessage:
-      "The signing operation is recorded in the public transparency log. The bundle lets standard signing tools check this entry without network access.",
+      "The signing operation is recorded in the transparency log that this installation uses. The bundle lets standard signing tools check this entry without network access.",
     description: "Code signing: transparency log entry and certificate request for a managed key.",
   },
   "codesign.rekor.index": { defaultMessage: "Log index", description: "Code signing: transparency log entry and certificate request for a managed key." },

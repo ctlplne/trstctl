@@ -9,6 +9,8 @@ import type {
   CodeSigningKeyCertificate,
   CodeSigningKeyIssueRequest,
   CodeSigningKeyCSRRequest,
+  CodeSigningKeyCreateRequest,
+  CodeSigningKeyExchangeRequest,
   CodeSigningKeyList,
   CodeSigningKeyStateRequest,
   CodeSigningKeyStatus,
@@ -80,6 +82,12 @@ export const createCodeSigningKeyCSR = (keyID: string, body: CodeSigningKeyCSRRe
 
 export const issueCodeSigningKeyCertificate = (keyID: string, body: CodeSigningKeyIssueRequest, idempotencyKey?: string) =>
   mutate<CodeSigningKeyCertificate>("POST", `/api/v1/code-signing/keys/${enc(keyID)}/certificate-issuances`, body, idempotencyKey);
+
+export const createCodeSigningKey = (body: CodeSigningKeyCreateRequest, idempotencyKey?: string) =>
+  mutate<CodeSigningKeyStatus>("POST", "/api/v1/code-signing/keys", body, idempotencyKey);
+
+export const exchangeCodeSigningKey = (keyID: string, body: CodeSigningKeyExchangeRequest, idempotencyKey?: string) =>
+  mutate<CodeSigningKeyStatus>("POST", `/api/v1/code-signing/keys/${enc(keyID)}/exchange`, body, idempotencyKey);
 
 export const listCodeSigningKeys = (signal?: AbortSignal) => req<CodeSigningKeyList>("/api/v1/code-signing/keys", { signal });
 

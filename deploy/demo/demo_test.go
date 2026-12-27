@@ -1260,35 +1260,16 @@ if (!got.includes("POST /api/v1/test returned 400")) throw new Error("diagnostic
 	}
 }
 
-func TestDemoSeedExercisesManagedKeyDualControl(t *testing.T) {
+// The seed job's token is no person, so it opens a key request and decides nothing.
+func TestDemoSeedLeavesAManagedKeyRequestForAPerson(t *testing.T) {
 	body := read(t, "seed.mjs")
-	for _, want := range []string{
-		`"/api/v1/managed-keys/approvals"`,
-		`"/api/v1/approval-requests?status=pending&limit=100"`,
-		`"demo-key-custodian-one"`,
-		`"demo-key-custodian-two"`,
-		`rotateKey, [403]`,
-		`request.resource_kind === "managed_key"`,
-		`request.resource_id === managedKey.key_id`,
-		`request.action === "managedkey:rotate"`,
-		`request.requester === "demo-seeder"`,
-		`request_id: approvalRequest.id`,
-		`intent_digest: approvalRequest.intent_digest`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("demo managed-key seed missing dual-control proof %q", want)
-		}
+	if want := `api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey, [403])`; !strings.Contains(body, want) {
+		t.Fatalf("demo seed does not open the managed-key request: missing %q", want)
 	}
-	if err := requireSourceOrder(body, []string{
-		`const rotateAttempt = await api("POST", "/api/v1/managed-keys/rotate"`,
-		`if (rotateAttempt?.status === 403)`,
-		`"/api/v1/approval-requests?status=pending&limit=100"`,
-		`matchingRequests.length !== 1`,
-		`request_id: approvalRequest.id`,
-		`for (const [index, subject] of ["demo-key-custodian-one", "demo-key-custodian-two"].entries())`,
-		`await api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey)`,
-	}); err != nil {
-		t.Fatalf("demo managed-key exact approval flow: %v", err)
+	for _, forbidden := range []string{"/api/v1/managed-keys/approvals", "demo-key-custodian"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("demo seed still approves with a token of its own: %q", forbidden)
+		}
 	}
 }
 

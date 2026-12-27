@@ -113,7 +113,11 @@ type CodeSigningResponse struct {
 	KeyID        string `json:"key_id,omitempty"`
 	ArtifactType string `json:"artifact_type"`
 	// Digest is the hex SHA-256 digest that was signed, so a list of signatures can say what each one covers.
-	Digest                  string `json:"digest,omitempty"`
+	Digest string `json:"digest,omitempty"`
+	// ArtifactName is what the caller called the artifact, and CertificateSerial the serial
+	// number of the key's certificate at signing time.
+	ArtifactName            string `json:"artifact_name,omitempty"`
+	CertificateSerial       string `json:"certificate_serial,omitempty"`
 	Signature               []byte `json:"signature"`
 	PublicKeyDER            []byte `json:"public_key_der"`
 	FulcioSAN               string `json:"fulcio_san,omitempty"`
@@ -144,6 +148,9 @@ func mapCodeSigningError(err error) error {
 	if errors.As(err, &waiting) {
 		return waiting.problem()
 	}
+	if errors.Is(err, ErrCodeSigningKeyNotFound) {
+		return errStatus(http.StatusNotFound, "no code-signing key with this id; list the keys with code-signing keys list")
+	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "idempotency key was already used"):
@@ -159,6 +166,20 @@ func mapCodeSigningError(err error) error {
 	default:
 		return err
 	}
+}
+
+// refuseUnboundKey refuses a signature with a key that the caller's token does not name.
+// keyID is empty for keyless signing, which a token bound to keys cannot do at all.
+func refuseUnboundKey(ctx context.Context, keyID string) error {
+	principal, err := requestAuthzPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	if principal.MaySignWith(keyID) {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, "this token signs only with "+strings.Join(principal.SigningKeys, ", ")+
+		"; use a token for the key you asked for")
 }
 
 const codeSigningPreviewDomain = "trstctl.api.code-signing-preview.f50.v1"
@@ -259,6 +280,10 @@ func (a *API) previewCodeArtifact(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := refuseUnboundKey(r.Context(), req.KeyID); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.previewCodeSigning(w, r, "key", req.KeyID, "", req.ArtifactType, req.Digest, codeSigningPreviewRequest(req))
 }
 
@@ -276,6 +301,10 @@ func (a *API) previewCodeArtifactKeyless(w http.ResponseWriter, r *http.Request)
 	defer secret.Wipe(req.IdentityPayload)
 	normalizeCodeSigningKeylessRequest(&req)
 	if err := validateCodeSigningKeylessRequest(req); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := refuseUnboundKey(r.Context(), ""); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -381,6 +410,10 @@ func (a *API) signCodeArtifact(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := refuseUnboundKey(r.Context(), req.KeyID); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	principal, err := requestPrincipalSubject(r.Context())
 	if err != nil {
 		a.writeError(w, err)
@@ -437,6 +470,10 @@ func (a *API) signCodeArtifactKeyless(w http.ResponseWriter, r *http.Request) {
 	defer secret.Wipe(req.IdentityPayload)
 	normalizeCodeSigningKeylessRequest(&req)
 	if err := validateCodeSigningKeylessRequest(req); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := refuseUnboundKey(r.Context(), ""); err != nil {
 		a.writeError(w, err)
 		return
 	}

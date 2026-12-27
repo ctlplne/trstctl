@@ -996,6 +996,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			handler = a.refuseDelegatedMutation(r.perm, handler)
 		}
 		if r.mutation {
+			handler = a.requirePersonRoute(r.opID, handler)
 			handler = a.refuseHostTokenRoute(r.opID, r.approval, handler)
 			handler = a.providerWorkRoute(r, handler)
 		}

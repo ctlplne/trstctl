@@ -1061,7 +1061,7 @@ func dodSeedConnectorToken(t *testing.T, st *store.Store) string {
 		t.Fatal(err)
 	}
 	if _, err := st.CreateAPIToken(context.Background(), store.APITokenRecord{
-		TenantID: dodConnectorTenant, TokenHash: hash, Subject: "dod-connector-operator",
+		TenantID: dodConnectorTenant, TokenHash: hash, Subject: "dod-connector-operator", MintedBy: "dod-connector-operator",
 		Scopes: []string{
 			string(authz.OwnersRead), string(authz.OwnersWrite),
 			string(authz.IdentitiesRead), string(authz.IdentitiesWrite),

@@ -146,6 +146,8 @@ func (a *API) refuseHostTokenOnClaimedTenant(ctx context.Context, tenantID, what
 // them: a change set, a baseline or an assistant's call writes members and policy as the
 // direct routes do.
 func (a *API) barProviderWrites(ctx context.Context, principal authz.Principal) context.Context {
+	// Who may change and who may decide are asked at the same places.
+	ctx = a.barDecisions(ctx, principal)
 	if principal.ProviderWork {
 		return authz.WithWriteBar(ctx, func(_ context.Context, _, what string) error {
 			return errStatus(http.StatusForbidden, "a provider's work session cannot change "+what+"; ask one of the customer's administrators")

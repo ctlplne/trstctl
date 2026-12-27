@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/approvalresource"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
@@ -301,6 +302,9 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 	decision.ExpectedResourceKind = strings.TrimSpace(decision.ExpectedResourceKind)
 	decision.ExpectedResourceID = strings.TrimSpace(decision.ExpectedResourceID)
 	decision.ExpectedAction = strings.TrimSpace(decision.ExpectedAction)
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return store.OperationApprovalRequest{}, err
+	}
 
 	// This first read is only a lock-order hint. Identity execution locks the target
 	// before the approval row, so the decision path does the same. Every field is read

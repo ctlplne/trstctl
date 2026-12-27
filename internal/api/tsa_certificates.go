@@ -18,7 +18,8 @@ import (
 
 // TSACertificate is one certificate the timestamping authority signs or
 // signed under (A145). State is "active" for the one tokens are issued under,
-// "retired" for one rotated out without revocation, and "revoked".
+// "retired" for one rotated out without revocation, "revoked", and "ended" for the current one
+// past its end.
 type TSACertificate struct {
 	Serial     string     `json:"serial"`
 	State      string     `json:"state"`

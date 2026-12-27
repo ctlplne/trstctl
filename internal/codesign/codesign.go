@@ -109,6 +109,11 @@ type SignRequest struct {
 	KeyID        string
 	ArtifactType string // "blob" | "oci-image" | "sbom"
 	Digest       []byte // sha256 of the artifact (e.g. the OCI image manifest digest)
+	// ArtifactName is what the caller called the artifact, CertificateSerial the serial of
+	// the key's certificate at signing time, and ApprovedBy who approved; all go on record.
+	ArtifactName      string
+	CertificateSerial string
+	ApprovedBy        []string
 }
 
 // Signature is an issued signature.
@@ -157,11 +162,15 @@ func (s *Service) Sign(ctx context.Context, req SignRequest) (Signature, error) 
 	pub := signer.Public()
 	if auditErr := auditsink.Emit(ctx, s.cfg.Audit, nil, "codesign.signed", s.cfg.TenantID,
 		auditJSON(struct {
-			Principal    string `json:"principal"`
-			Key          string `json:"key"`
-			ArtifactType string `json:"artifact_type"`
-			Digest       string `json:"digest"`
-		}{req.Principal, req.KeyID, req.ArtifactType, digestHex})); auditErr != nil {
+			Principal         string   `json:"principal"`
+			Key               string   `json:"key"`
+			ArtifactType      string   `json:"artifact_type"`
+			Digest            string   `json:"digest"`
+			OperationID       string   `json:"operation_id,omitempty"`
+			ArtifactName      string   `json:"artifact_name,omitempty"`
+			CertificateSerial string   `json:"certificate_serial,omitempty"`
+			ApprovedBy        []string `json:"approved_by,omitempty"`
+		}{req.Principal, req.KeyID, req.ArtifactType, digestHex, req.OperationID, req.ArtifactName, req.CertificateSerial, req.ApprovedBy})); auditErr != nil {
 		secret.Wipe(value)
 		return Signature{}, &auditUnavailableError{auditErr}
 	}

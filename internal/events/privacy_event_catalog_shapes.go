@@ -345,7 +345,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "codesign.refused":
 		return shape(`{"principal":"","key":"","reason":""}`), true
 	case "codesign.signed":
-		return shape(`{"principal":"","key":"","artifact_type":"","digest":""}`), true
+		return shape(`{"principal":"","key":"","artifact_type":"","digest":"","operation_id":"","artifact_name":"","certificate_serial":"","approved_by":[""]}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/operation_id", "/artifact_name", "/certificate_serial", "/approved_by"}}), true
 	case "codesign.csr_signed":
 		return shape(`{"principal":"","key":"","csr_sha256":""}`), true
 	case "codesign.issuance_step":

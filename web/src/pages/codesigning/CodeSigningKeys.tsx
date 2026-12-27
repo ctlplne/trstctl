@@ -10,23 +10,25 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 import { listCodeSigningKeys, setCodeSigningKeyState } from "@/lib/heldActionsApi";
 import { useApiQuery } from "@/lib/query";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { CodeSigningKeyCreateForm, CodeSigningKeyExchangeForm } from "@/pages/codesigning/CodeSigningKeyAdmin";
 
 /** The code-signing keys of the tenant with their state, where each is held, the
- * certificate that names it and when it last signed. A key can be switched off
- * and on again here; where two people must approve key changes, the change waits
+ * certificate that names it and when it last signed. A key can be made, exchanged,
+ * switched off and on again here; where two people must approve key changes, the change waits
  * for the second person and the same button finishes it. */
 export function CodeSigningKeys() {
   const { t, formatDateTime } = useTranslation();
   const canWrite = useCan("keys:write");
   const keys = useApiQuery(["code-signing", "keys"], ({ signal }) => listCodeSigningKeys(signal), { live: { intervalMs: 30_000 } });
   const [asking, setAsking] = useState<string | null>(null);
+  const [exchanging, setExchanging] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const retry = useRetryKey();
 
   async function change(key: CodeSigningKeyStatus) {
-    const disable = key.state !== "disabled";
+    const disable = !switchedOff(key);
     const body = { reason: reason.trim() };
     setBusy(true);
     setError(null);
@@ -46,9 +48,17 @@ export function CodeSigningKeys() {
   if (keys.loading) return <LoadingState>{t("codesign.keys.loading")}</LoadingState>;
   if (keys.error) return <ErrorState title={t("codesign.keys.failed")}>{keys.error}</ErrorState>;
   const items = keys.data?.items ?? [];
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">{t("codesign.keys.none")}</p>;
+  const create = <CodeSigningKeyCreateForm canWrite={canWrite} onDone={() => keys.refetch()} />;
+  if (items.length === 0)
+    return (
+      <div className="grid gap-3">
+        <p className="text-sm text-muted-foreground">{t("codesign.keys.none")}</p>
+        {create}
+      </div>
+    );
   return (
     <div className="grid gap-3">
+      {create}
       {error ? <ErrorState title={t("codesign.keys.failed")}>{error}</ErrorState> : null}
       <div className="min-w-0 overflow-x-auto rounded-panel border border-border">
         <table aria-label={t("codesign.keys.table")} className="ui-table min-w-full">
@@ -64,7 +74,7 @@ export function CodeSigningKeys() {
           </thead>
           <tbody>
             {items.map((key) => {
-              const off = key.state === "disabled";
+              const off = switchedOff(key);
               return (
                 <tr key={key.key_id}>
                   <td className="font-mono text-xs">
@@ -72,11 +82,7 @@ export function CodeSigningKeys() {
                     <div className="text-muted-foreground">{key.algorithm}</div>
                   </td>
                   <td>
-                    <StatusBadge
-                      value={off ? "disabled" : "active"}
-                      label={off ? t("codesign.keys.off") : t("codesign.keys.on")}
-                      tone={off ? "warning" : "success"}
-                    />
+                    <KeyState item={key} />
                     {off && key.disabled_reason ? <div className="text-caption text-muted-foreground">{key.disabled_reason}</div> : null}
                   </td>
                   <td>{key.location === "signer" ? t("codesign.keys.signer") : key.location}</td>
@@ -115,10 +121,26 @@ export function CodeSigningKeys() {
                           {t("codesign.keys.cancel")}
                         </Button>
                       </div>
+                    ) : exchanging === key.key_id ? (
+                      <CodeSigningKeyExchangeForm
+                        item={key}
+                        onCancel={() => setExchanging(null)}
+                        onDone={() => {
+                          setExchanging(null);
+                          keys.refetch();
+                        }}
+                      />
                     ) : (
-                      <Button type="button" size="sm" variant="outline" onClick={() => setAsking(key.key_id)}>
-                        {off ? t("codesign.keys.switchOn") : t("codesign.keys.switchOff")}
-                      </Button>
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="button" size="sm" variant="outline" onClick={() => setAsking(key.key_id)}>
+                          {off ? t("codesign.keys.switchOn") : t("codesign.keys.switchOff")}
+                        </Button>
+                        {key.state === "retired" ? null : (
+                          <Button type="button" size="sm" variant="outline" onClick={() => setExchanging(key.key_id)}>
+                            {t("codesign.keys.exchange")}
+                          </Button>
+                        )}
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -128,5 +150,43 @@ export function CodeSigningKeys() {
         </table>
       </div>
     </div>
+  );
+}
+
+const switchedOff = (key: CodeSigningKeyStatus) => key.state === "disabled" || Boolean(key.disabled_at);
+
+/** Whether the key signs, and if not why: what closed it, when, and what to use instead. */
+function KeyState({ item }: { item: CodeSigningKeyStatus }) {
+  const { t, formatDateTime } = useTranslation();
+  const labels = {
+    active: t("codesign.keys.on"),
+    disabled: t("codesign.keys.off"),
+    revoked: t("codesign.keys.revoked"),
+    retired: t("codesign.keys.retired"),
+    ended: t("codesign.keys.ended"),
+    not_yet_valid: t("codesign.keys.notYetValid"),
+  };
+  const tone = item.state === "active" ? "success" : item.state === "revoked" || item.state === "ended" ? "critical" : "warning";
+  const notes: string[] = [];
+  if (item.certificate_revoked_at)
+    notes.push(
+      t("codesign.keys.revokedAt", {
+        when: formatDateTime(item.certificate_revoked_at),
+        why: item.certificate_revocation_reason || t("codesign.keys.noReason"),
+      }),
+    );
+  if (item.compromised) notes.push(t("codesign.keys.compromised"));
+  if (item.replaced_by) notes.push(t("codesign.keys.replacedBy", { key: item.replaced_by }));
+  if (item.certificate_ends_soon && item.state === "active") notes.push(t("codesign.keys.endsSoon"));
+  if (switchedOff(item) && item.disabled_reason) notes.push(item.disabled_reason);
+  return (
+    <>
+      <StatusBadge value={item.state} label={labels[item.state]} tone={tone} />
+      {notes.map((note) => (
+        <div key={note} className="text-caption text-muted-foreground">
+          {note}
+        </div>
+      ))}
+    </>
   );
 }

@@ -170,7 +170,9 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 	} else if rekor, err = rekorHandlerFromConfig(cfg.Rekor, guard); err != nil {
 		return CodeSigningConfig{}, err
 	}
+	generateKey, bindKey := signerCodeSigningKeys(client)
 	return CodeSigningConfig{
+		GenerateKey: generateKey, BindKey: bindKey,
 		Keys: resolver, KeyCertificates: certificates, KeyIssuerPins: issuerPins,
 		AttestorsForTenant: func(tenantID string) []attest.Attestor {
 			return append([]attest.Attestor(nil), attestors[strings.TrimSpace(tenantID)]...)

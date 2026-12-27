@@ -36,6 +36,18 @@ helm get values trstctl -n trstctl -o yaml > trstctl-values.before.yaml
 Read this list before you upgrade an installation of 0.7.5 or earlier. Try your scripts and
 pipelines on a test installation first.
 
+- **Only a person approves or refuses.** A script or pipeline that approves with a token from
+  `trstctl token create`, with a machine sign-in's key or with any key that its holder did not
+  make while signed in is refused (`403`). Invite the second person and let them decide in
+  the console, or give the script an access key that this person made for themselves. One
+  person alone uses single-operator mode. An access key so old that it records no maker counts for nobody:
+  make new ones for people who approve from a script. See
+  [who counts as a person](../features/policy-and-governance.md#who-counts-as-a-person).
+- **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
+  rules; a script that creates rules has to handle the `202` answer.
+- **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of
+  `codesign_approval_required`, and a key's `state` can be `revoked`, `retired`, `ended` or `not_yet_valid`. Keys made
+  through the API are not there after a return to 0.7.5, and an exchanged key from the configuration signs again there.
 - **An agent ID belongs to one workload, and a shared issuer needs a bound.** See the
   "Before you upgrade" list in the changelog: register the agent IDs that wait, add
   `bound_subjects`, or `bound_claims` on a claim that names you (such as `repository_owner`),

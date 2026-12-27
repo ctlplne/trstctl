@@ -76,7 +76,7 @@ func TestProviderStatusContainsExistingCustomerCredential(t *testing.T) {
 			}
 			defer secret.Wipe(raw)
 			if _, err := st.CreateAPIToken(ctx, corestore.APITokenRecord{TenantID: id, TokenHash: hash,
-				Subject: "customer-automation", Scopes: []string{"owners:read", "owners:write"}}); err != nil {
+				Subject: "customer-automation", MintedBy: "customer-automation", Scopes: []string{"owners:read", "owners:write"}}); err != nil {
 				t.Fatal(err)
 			}
 			customer := api.New(st, idem, orch, api.WithTenantServiceCheck(NewPGStore(st).RequireCustomerService))

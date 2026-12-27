@@ -465,9 +465,10 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// for them make 960. Taking services of a CA compromise run back, revoking what it
 	// replaced and removing the anchors of the CA make 963. Reading every change of a
 	// provider's work session makes 964. Asking a CA for a renewal window now makes 965.
-	// Listing, putting back and handing over changed host files make 968.
-	if len(out) != 968 {
-		t.Fatalf("OpenAPI operationIds = %d, want 968", len(out))
+	// Listing, putting back and handing over changed host files make 968. Making and
+	// exchanging a code-signing key make 970.
+	if len(out) != 970 {
+		t.Fatalf("OpenAPI operationIds = %d, want 970", len(out))
 	}
 	return out
 }

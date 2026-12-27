@@ -203,13 +203,20 @@ func assertAccessMemberEvidenceOrderAUD68(
 	}
 }
 
+// seedServedAPIToken seeds the access key that a person made for themselves.
 func seedServedAPIToken(t *testing.T, ctx context.Context, st *store.Store, tenantID, subject string, scopes []string) string {
+	t.Helper()
+	return seedTokenRecord(t, ctx, st, store.APITokenRecord{TenantID: tenantID, Subject: subject, MintedBy: subject, Scopes: scopes})
+}
+
+func seedTokenRecord(t *testing.T, ctx context.Context, st *store.Store, record store.APITokenRecord) string {
 	t.Helper()
 	raw, hash, err := auth.GenerateAPIToken()
 	if err != nil {
 		t.Fatalf("generate API token: %v", err)
 	}
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantID, TokenHash: hash, Subject: subject, Scopes: scopes}); err != nil {
+	record.TokenHash = hash
+	if _, err := st.CreateAPIToken(ctx, record); err != nil {
 		t.Fatalf("seed API token: %v", err)
 	}
 	token := secrettext.String(raw)

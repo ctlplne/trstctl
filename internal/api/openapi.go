@@ -628,7 +628,7 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "label", "passed", "detail")
 	tsaCertificate := object(map[string]*Schema{
 		"serial":      {Type: "string", Description: "Lowercase hex serial, as the CA's CRL and OCSP responder name it."},
-		"state":       {Type: "string", Enum: []string{"active", "retired", "revoked"}, Description: "active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked."},
+		"state":       {Type: "string", Enum: []string{"active", "retired", "revoked", "ended"}, Description: "active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked; ended: the certificate tokens would be issued under is past its end, so rotate."},
 		"not_before":  timestamp(),
 		"not_after":   timestamp(),
 		"cert_sha256": str(),
@@ -4838,7 +4838,7 @@ func componentSchemas() map[string]*Schema {
 		"transparency":       {Type: "string", Enum: []string{"verified", "pending", "failed", "not-published", "not_logged"}},
 		"transparency_error": str(), "transparency_hint": str(), "last_error": str(),
 		"key_id": str(), "artifact_type": str(), "algorithm": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
-		"requested_by": str(), "approved_by": {Type: "array", Items: str()}, "approved_at": timestamp(),
+		"requested_by": str(), "approved_by": {Type: "array", Items: str()}, "approved_at": timestamp(), "artifact_name": str(), "certificate_serial": str(),
 		"created_at": timestamp(), "updated_at": timestamp(),
 	}, "operation_id", "mode", "status", "request_hash", "transparency", "created_at", "updated_at")
 	// P9-L2: a signing operation's recorded Rekor entry and its cosign bundle.
@@ -9551,13 +9551,29 @@ func componentSchemas() map[string]*Schema {
 		"key_id": str(), "leaf_fingerprint": str(), "configured_chain_served": {Type: "boolean"},
 	}, "key_id", "leaf_fingerprint", "configured_chain_served")
 	codeSigningKeyStatus := object(map[string]*Schema{
-		"key_id": str(), "state": {Type: "string", Enum: []string{"active", "disabled"}}, "algorithm": str(),
+		"key_id": str(), "state": {Type: "string", Enum: []string{"active", "disabled", "revoked", "retired", "ended", "not_yet_valid"}, Description: "only an active key signs"}, "algorithm": str(),
+		"source":                 {Type: "string", Enum: []string{"configuration", "api"}},
+		"compromised":            {Type: "boolean", Description: "a certificate for the key was revoked, or is being revoked, for keyCompromise"},
+		"certificate_revoked_at": timestamp(), "certificate_revocation_reason": str(), "certificate_ends_soon": {Type: "boolean"},
+		"replaces": str(), "replaced_by": str(), "retired_at": timestamp(),
 		"location":    {Type: "string", Description: "signer for a key held in the isolated signer, or the name of the HSM or KMS provider that holds it"},
 		"disabled_by": str(), "disabled_reason": str(), "disabled_at": timestamp(),
 		"certificate_source":  {Type: "string", Enum: []string{"attached", "configured"}},
 		"certificate_subject": str(), "certificate_issuer": str(), "certificate_fingerprint": str(),
 		"certificate_not_after": timestamp(), "last_used_at": timestamp(),
-	}, "key_id", "state", "algorithm", "location")
+	}, "key_id", "state", "algorithm", "source", "location")
+	codeSigningKeyCreateRequest := object(map[string]*Schema{
+		"key_id":    {Type: "string", Description: "letters, digits, dots, underscores and hyphens, up to 64"},
+		"algorithm": {Type: "string", Enum: []string{"ecdsa-p256", "rsa-2048", "rsa-3072", "rsa-4096"}, Description: "default ecdsa-p256"},
+	}, "key_id")
+	codeSigningKeyExchangeRequest := object(map[string]*Schema{
+		"new_key_id":   str(),
+		"reason":       {Type: "string", Description: "why the key is exchanged, at most 500 characters"},
+		"ca_id":        {Type: "string", Description: "the trstctl CA that issues the new key's certificate; required when the old key has one"},
+		"profile_name": {Type: "string", Description: "the code-signing profile; required with ca_id"},
+		"common_name":  str(),
+		"ttl_seconds":  {Type: "integer"},
+	}, "new_key_id", "reason")
 	codeSigningKeyList := object(map[string]*Schema{
 		"items": {Type: "array", Items: &Schema{Ref: "#/components/schemas/CodeSigningKeyStatus"}},
 	}, "items")
@@ -9572,7 +9588,7 @@ func componentSchemas() map[string]*Schema {
 	codeSigningKeyCSR := object(map[string]*Schema{"key_id": str(), "csr_pem": str()}, "key_id", "csr_pem")
 	codeSigningSignature := object(map[string]*Schema{
 		"operation_id": {Type: "string", Description: "the signing operation; read its transparency entry by it (P9-L2)"},
-		"algorithm":    str(), "key_id": str(), "artifact_type": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
+		"algorithm":    str(), "key_id": str(), "artifact_name": str(), "certificate_serial": str(), "artifact_type": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
 		"signature": {Type: "string", Format: "byte"}, "public_key_der": {Type: "string", Format: "byte"},
 		"fulcio_san": str(), "fulcio_issuer": str(), "transparency_destination": str(),
 		"transparency": {Type: "string", Enum: []string{"not_logged"}, Description: "present when the installation publishes to no transparency log"},
@@ -9650,6 +9666,7 @@ func componentSchemas() map[string]*Schema {
 			Description: "When the provider itself created the key, as a lifecycle result reported it (cloud KMS providers); absent until one does."},
 		"provider_deletion_at": {Type: "string", Format: "date-time",
 			Description: "When the provider will destroy the key's material, once destruction is scheduled (cloud KMS providers)."},
+		"compromised": {Type: "boolean", Description: "a certificate for the key was revoked, or is being revoked, for keyCompromise"},
 	}, "provider", "key_id", "algorithm", "version", "state", "extractable", "created_at", "updated_at", "custody_status")
 	managedKeyRecordList := object(map[string]*Schema{
 		"items": {Type: "array", Items: ref("ManagedKeyRecord")}, "next_cursor": str(),
@@ -11507,6 +11524,8 @@ func componentSchemas() map[string]*Schema {
 		"CodeSigningKeyStatus":               codeSigningKeyStatus,
 		"CodeSigningKeyList":                 codeSigningKeyList,
 		"CodeSigningKeyStateRequest":         codeSigningKeyStateRequest,
+		"CodeSigningKeyCreateRequest":        codeSigningKeyCreateRequest,
+		"CodeSigningKeyExchangeRequest":      codeSigningKeyExchangeRequest,
 		"CodeSigningKeyCSR":                  codeSigningKeyCSR,
 		"ManagedKeyCustodyRequirement":       managedKeyCustodyRequirement,
 		"ManagedKeyCustodyProvider":          managedKeyCustodyProvider,

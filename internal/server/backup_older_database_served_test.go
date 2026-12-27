@@ -31,7 +31,7 @@ func TestFullBackupOfAnOlderDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: info.Tenant, Subject: "older-database", TokenHash: strings.Repeat("h", 32)}); err != nil {
+	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: info.Tenant, Subject: "older-database", MintedBy: "older-database", TokenHash: strings.Repeat("h", 32)}); err != nil {
 		t.Fatal(err)
 	}
 	// Take the schema back to what release 0.7.5 left, as far as the export sees it:

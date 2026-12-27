@@ -110,6 +110,14 @@ func (s *servedCodeSigningService) attachKeyCertificate(ctx context.Context, ten
 	if s.store == nil || s.log == nil {
 		return api.CodeSigningKeyCertificate{}, errors.New("codesign: attaching a chain needs the store and the event log")
 	}
+	compromised, err := s.compromisedKey(ctx, tenantID, keyID)
+	if err != nil {
+		return api.CodeSigningKeyCertificate{}, err
+	}
+	if compromised {
+		return api.CodeSigningKeyCertificate{}, fmt.Errorf("%w: key %s is recorded as stolen or exposed; move to a new key with code-signing keys exchange",
+			api.ErrCodeSigningChainInvalid, keyID)
+	}
 	chain, err := loadCodeSigningKeyChain([]byte(chainPEM), signer)
 	if err != nil {
 		return api.CodeSigningKeyCertificate{}, fmt.Errorf("%w: %v", api.ErrCodeSigningChainInvalid, err)
@@ -246,7 +254,7 @@ func (s *servedCodeSigningService) authorizeKeyAdmin(ctx context.Context, tenant
 			why = "this exact code-signing key change awaits a second member's approval"
 		}
 		return nil, false, &api.ApprovalRequiredError{Resource: resourceID, RequestID: authority.RequestID,
-			IntentDigest: authority.IntentDigest, Reason: why, Disposition: authority.Disposition}
+			IntentDigest: authority.IntentDigest, Reason: why, Disposition: authority.Disposition, Withdrawn: authority.Withdrawn}
 	}
 	return &store.OperationApprovalUse{
 		RequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
@@ -306,8 +314,8 @@ func (s *servedCodeSigningService) KeyCSR(ctx context.Context, tenantID, princip
 	if err != nil {
 		return nil, err
 	}
-	// Switched off means that the key signs nothing, a certificate request included.
-	if err := s.refuseDisabledKey(ctx, tenantID, keyID); err != nil {
+	// A closed key signs nothing, a certificate request included.
+	if err := s.refuseClosedKey(ctx, tenantID, keyID); err != nil {
 		return nil, err
 	}
 	// C0374: under dual control one approval covers one request for one

@@ -5597,7 +5597,9 @@ CodeSigningIdentity = TypedDict(
         'algorithm': str,
         'approved_at': str,
         'approved_by': list[str],
+        'artifact_name': str,
         'artifact_type': str,
+        'certificate_serial': str,
         'created_at': str,
         'digest': str,
         'key_id': str,
@@ -5680,6 +5682,28 @@ CodeSigningKeyCertificateDetached = TypedDict(
     total=False,
 )
 
+CodeSigningKeyCreateRequest = TypedDict(
+    'CodeSigningKeyCreateRequest',
+    {
+        'algorithm': str,
+        'key_id': str,
+    },
+    total=False,
+)
+
+CodeSigningKeyExchangeRequest = TypedDict(
+    'CodeSigningKeyExchangeRequest',
+    {
+        'ca_id': str,
+        'common_name': str,
+        'new_key_id': str,
+        'profile_name': str,
+        'reason': str,
+        'ttl_seconds': int,
+    },
+    total=False,
+)
+
 CodeSigningKeyIssueRequest = TypedDict(
     'CodeSigningKeyIssueRequest',
     {
@@ -5711,17 +5735,25 @@ CodeSigningKeyStatus = TypedDict(
     'CodeSigningKeyStatus',
     {
         'algorithm': str,
+        'certificate_ends_soon': bool,
         'certificate_fingerprint': str,
         'certificate_issuer': str,
         'certificate_not_after': str,
+        'certificate_revocation_reason': str,
+        'certificate_revoked_at': str,
         'certificate_source': str,
         'certificate_subject': str,
+        'compromised': bool,
         'disabled_at': str,
         'disabled_by': str,
         'disabled_reason': str,
         'key_id': str,
         'last_used_at': str,
         'location': str,
+        'replaced_by': str,
+        'replaces': str,
+        'retired_at': str,
+        'source': str,
         'state': str,
     },
     total=False,
@@ -5805,7 +5837,9 @@ CodeSigningSignature = TypedDict(
     'CodeSigningSignature',
     {
         'algorithm': str,
+        'artifact_name': str,
         'artifact_type': str,
+        'certificate_serial': str,
         'digest': str,
         'fulcio_issuer': str,
         'fulcio_san': str,
@@ -11634,6 +11668,7 @@ ManagedKeyRecord = TypedDict(
     'ManagedKeyRecord',
     {
         'algorithm': str,
+        'compromised': bool,
         'created_at': str,
         'custody_checked_at': str,
         'custody_status': str,

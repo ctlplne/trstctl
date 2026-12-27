@@ -256,7 +256,7 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 				return fmt.Errorf("%w: the automatic review rule's author is this requester", api.ErrPAMRejected)
 			}
 		}
-		approval, err = s.orch.RecordOperationApprovalDecision(system, tenantID, decision)
+		approval, err = s.orch.RecordOperationApprovalDecision(authz.WithoutDecisionBar(system), tenantID, decision)
 		if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
 			return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
 		}
@@ -450,7 +450,7 @@ func (s *pamService) pamApproveUnderStandingApproval(work context.Context, tenan
 		decision.Reason += "; single-operator approval of the granter's own run"
 		decisionCtx = events.ContextWithActor(work, events.Actor{Subject: intent.Requester, Roles: []string{"operator"}})
 	}
-	approval, err := s.orch.RecordOperationApprovalDecision(decisionCtx, tenantID, decision)
+	approval, err := s.orch.RecordOperationApprovalDecision(authz.WithoutDecisionBar(decisionCtx), tenantID, decision)
 	if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
 		return approval, fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
 	}

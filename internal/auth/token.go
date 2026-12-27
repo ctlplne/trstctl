@@ -87,10 +87,11 @@ func (t APIToken) Principal() authz.Principal {
 		limit = authz.TokenLimit{AuthorityID: t.AuthorityID, ProfileName: t.ProfileName}
 	}
 	return authz.Principal{
-		TenantID:   t.TenantID,
-		Subject:    t.Subject,
-		Grants:     []authz.Grant{{Role: role, Scope: scope}},
-		Delegated:  t.Delegated,
-		TokenLimit: limit,
+		TenantID:    t.TenantID,
+		Subject:     t.Subject,
+		Grants:      []authz.Grant{{Role: role, Scope: scope}},
+		Delegated:   t.Delegated,
+		TokenLimit:  limit,
+		SigningKeys: authz.SigningKeysOf(perms),
 	}
 }

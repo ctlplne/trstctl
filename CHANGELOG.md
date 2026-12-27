@@ -310,6 +310,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   custodian, or a person under `requesters` in the offline policy. Add the names before you need
   them, so that nobody can approve their own request under another spelling. The team is told when
   such a certificate is reconciled.
+- **Only a person approves or refuses.** A token that was made on the server's host, the key of a
+  machine's sign-in and a key that somebody else made decide nothing, at every gate. Sign in, or
+  use an access key that you made for yourself while signed in. A script that approved with a host
+  token has to change; one person alone uses single-operator mode. See [who counts as a
+  person](docs/features/policy-and-governance.md#who-counts-as-a-person).
+- **A new certificate rule does not go around the second person.** Where two people decide, a rule
+  under a new name that allows more than the existing rules waits for approval (`202`), as a
+  change does.
+- **A signing request that ended answers with a code of its own** (`approval_withdrawn`,
+  `approval_expired`, `approval_ended`), and an unknown `key_id` is refused at once.
 
 ### Certificates and renewals
 
@@ -1860,6 +1870,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Asking for a password before its approval answers with the approval's ID and digest.
 - `protocols.ssh_user_certificate_rules` says who may ask the direct SSH route for which login
   names and for how long.
+- **Code-signing keys are made and exchanged without editing a file**, in the console, the API and
+  with `trstctl-cli code-signing keys create` and `exchange`. The signer holds them, and a second
+  person approves where two people decide.
+- A signing key that was revoked, exchanged or has ended says so in the list, with when and why. A
+  compromised key gets no new certificate, and a managed key shows `compromised`.
+- A token can be bound to one signing key (`keys:sign:<key_id>`) and then reads only the records
+  of that key. Signing records name the artifact, the certificate's serial, who asked and who
+  approved.
 
 ### Risk, compliance and audit
 

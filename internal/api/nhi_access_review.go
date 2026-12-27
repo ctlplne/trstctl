@@ -257,6 +257,10 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 			if store.IsNotFound(err) {
 				return 0, nil, errStatus(http.StatusNotFound, "NHI access review item not found")
 			}
+			var refused *apiError
+			if errors.As(err, &refused) {
+				return 0, nil, refused
+			}
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		return http.StatusOK, toNHIReviewCampaignResponse(campaign, true), nil

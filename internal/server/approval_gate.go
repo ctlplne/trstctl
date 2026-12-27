@@ -184,6 +184,7 @@ func (c storeApprovalChecker) AuthorizeApproval(ctx context.Context, intent api.
 		Reason: request.Reason, EvidenceRefs: append([]string(nil), request.EvidenceRefs...),
 		Issuance:    use.Issuance,
 		Disposition: operationApprovalDisposition(request, time.Now().UTC()),
+		Withdrawn:   request.Status == store.ApprovalStatusSuperseded && request.EndedReason == store.EndedReasonWithdrawn,
 	}
 	if authority.Disposition == api.ApprovalDispositionDenied {
 		// The requester may learn who denied the request and why: the answer

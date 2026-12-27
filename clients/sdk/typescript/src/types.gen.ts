@@ -4544,7 +4544,8 @@ export interface paths {
         /** List the code-signing keys with their state, where each is held, the certificate that names it and when it last signed */
         get: operations["listCodeSigningKeys"];
         put?: never;
-        post?: never;
+        /** Make a code-signing key in the signer under a new name, without editing the configuration */
+        post: operations["createCodeSigningKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4632,6 +4633,23 @@ export interface paths {
         put?: never;
         /** Switch a code-signing key on again */
         post: operations["enableCodeSigningKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code-signing/keys/{key_id}/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange a code-signing key: make a new key, get it a certificate from one of the tenant's CAs, and close the old key for signing while its certificate keeps verifying */
+        post: operations["exchangeCodeSigningKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16979,7 +16997,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -16993,7 +17011,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -20441,7 +20459,9 @@ export interface components {
             /** Format: date-time */
             approved_at?: string;
             approved_by?: string[];
+            artifact_name?: string;
             artifact_type?: string;
+            certificate_serial?: string;
             /** Format: date-time */
             created_at: string;
             /** @description the signed digest in hex */
@@ -20502,6 +20522,26 @@ export interface components {
             key_id: string;
             leaf_fingerprint: string;
         };
+        CodeSigningKeyCreateRequest: {
+            /**
+             * @description default ecdsa-p256
+             * @enum {string}
+             */
+            algorithm?: "ecdsa-p256" | "rsa-2048" | "rsa-3072" | "rsa-4096";
+            /** @description letters, digits, dots, underscores and hyphens, up to 64 */
+            key_id: string;
+        };
+        CodeSigningKeyExchangeRequest: {
+            /** @description the trstctl CA that issues the new key's certificate; required when the old key has one */
+            ca_id?: string;
+            common_name?: string;
+            new_key_id: string;
+            /** @description the code-signing profile; required with ca_id */
+            profile_name?: string;
+            /** @description why the key is exchanged, at most 500 characters */
+            reason: string;
+            ttl_seconds?: number;
+        };
         CodeSigningKeyIssueRequest: {
             /** @description the trstctl CA that issues the certificate */
             ca_id: string;
@@ -20521,13 +20561,19 @@ export interface components {
         };
         CodeSigningKeyStatus: {
             algorithm: string;
+            certificate_ends_soon?: boolean;
             certificate_fingerprint?: string;
             certificate_issuer?: string;
             /** Format: date-time */
             certificate_not_after?: string;
+            certificate_revocation_reason?: string;
+            /** Format: date-time */
+            certificate_revoked_at?: string;
             /** @enum {string} */
             certificate_source?: "attached" | "configured";
             certificate_subject?: string;
+            /** @description a certificate for the key was revoked, or is being revoked, for keyCompromise */
+            compromised?: boolean;
             /** Format: date-time */
             disabled_at?: string;
             disabled_by?: string;
@@ -20537,8 +20583,17 @@ export interface components {
             last_used_at?: string;
             /** @description signer for a key held in the isolated signer, or the name of the HSM or KMS provider that holds it */
             location: string;
+            replaced_by?: string;
+            replaces?: string;
+            /** Format: date-time */
+            retired_at?: string;
             /** @enum {string} */
-            state: "active" | "disabled";
+            source: "configuration" | "api";
+            /**
+             * @description only an active key signs
+             * @enum {string}
+             */
+            state: "active" | "disabled" | "revoked" | "retired" | "ended" | "not_yet_valid";
         };
         CodeSigningKeylessRequest: {
             artifact_type: string;
@@ -20610,7 +20665,9 @@ export interface components {
         };
         CodeSigningSignature: {
             algorithm: string;
+            artifact_name?: string;
             artifact_type: string;
+            certificate_serial?: string;
             /** @description the signed digest in hex */
             digest?: string;
             fulcio_issuer?: string;
@@ -26681,6 +26738,8 @@ export interface components {
         };
         ManagedKeyRecord: {
             algorithm: string;
+            /** @description a certificate for the key was revoked, or is being revoked, for keyCompromise */
+            compromised?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -30979,7 +31038,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -35038,10 +35097,10 @@ export interface components {
             /** @description Lowercase hex serial, as the CA's CRL and OCSP responder name it. */
             serial: string;
             /**
-             * @description active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked.
+             * @description active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked; ended: the certificate tokens would be issued under is past its end, so rotate.
              * @enum {string}
              */
-            state: "active" | "retired" | "revoked";
+            state: "active" | "retired" | "revoked" | "ended";
         };
         TSACertificateList: {
             /** @description Where the issuing CA publishes the CRL that lists revoked TSA certificates. */
@@ -49662,6 +49721,51 @@ export interface operations {
             };
         };
     };
+    createCodeSigningKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeSigningKeyCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeSigningKeyStatus"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getCodeSigningKeyCertificate: {
         parameters: {
             query?: never;
@@ -49955,6 +50059,54 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CodeSigningKeyStateRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeSigningKeyStatus"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exchangeCodeSigningKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Code-signing key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeSigningKeyExchangeRequest"];
             };
         };
         responses: {

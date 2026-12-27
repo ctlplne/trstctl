@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/projections"
 )
 
@@ -55,6 +56,9 @@ func (o *Orchestrator) ConsentProviderAccess(ctx context.Context, tenantID, gran
 	}
 	if !approve && strings.TrimSpace(reason) == "" {
 		return projections.ProviderAccessConsented{}, ErrProviderAccessReasonRequired
+	}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return projections.ProviderAccessConsented{}, err
 	}
 	payload := projections.ProviderAccessConsented{GrantID: grantID, Subject: subject, Approve: approve, Reason: strings.TrimSpace(reason), DecidedAt: time.Now().UTC()}
 	raw, err := json.Marshal(payload)

@@ -112,7 +112,7 @@ func TestLicensedAssemblyRetentionSurvivesCoreDowngrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer secret.Wipe(raw)
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantA, TokenHash: hash, Subject: "auditor", Scopes: []string{"audit:read"}}); err != nil {
+	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantA, TokenHash: hash, Subject: "auditor", MintedBy: "auditor", Scopes: []string{"audit:read"}}); err != nil {
 		t.Fatal(err)
 	}
 	key, err := jose.GenerateRSASigningKey("downgrade-audit")

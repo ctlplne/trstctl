@@ -633,8 +633,10 @@ setup. The Compose example uses a different ID. Passing an unknown UUID to
 `--tenant` can create a separate workspace with an empty inventory.
 
 **Which credential does what.** A token from `trstctl token create` is minted on the
-deployment host. It is the right credential for reading and for scripted issuance, but once
-the tenant has a member it cannot open or approve a CA ceremony, and it cannot switch on
+deployment host. It is the right credential for reading and for scripted issuance, but it
+approves and refuses nothing: a decision comes from a person (see
+[who counts as a person](features/policy-and-governance.md#who-counts-as-a-person)). Once
+the tenant has a member it also cannot open a CA ceremony, and it cannot switch on
 single-operator mode. Those answer only to a credential that this tenant minted: an access
 key that a tenant administrator makes in the console (**Operations**, **People and roles**,
 **Sessions and access keys**), or a token from `trstctl-cli access tokens create` run with
@@ -676,7 +678,7 @@ If `ca.policy.require_approval` is on (`TRSTCTL_CA_POLICY_ENABLED=true` and
 with `identity_approval_required`, and an approval request is opened. That
 approval is bound to the request's `Idempotency-Key`: retrying with a **new** key
 opens a **new** approval, so repeat the request with the same key after approving.
-A lone operator approves with
+A lone operator, signed in or with an access key made while signed in, approves with
 `POST /api/v1/approval-requests/{id}/approvals` carrying the `intent_digest` and
 `"single_operator": true` once single-operator mode is on (see
 [single-operator mode](features/policy-and-governance.md#single-operator-mode)).
@@ -804,7 +806,7 @@ certificate. Check the root name, signing algorithm and approval threshold.
 Start the reviewed ceremony, then share its ID with the independent custodians.
 If your tenant permits single-operator approval, its sole operator can confirm
 that approval explicitly. A token from the host command (`trstctl token create`)
-cannot open or approve the ceremony or switch single-operator mode on; sign in to the
+cannot approve the ceremony, and on a claimed tenant cannot open it or switch single-operator mode on; sign in to the
 console as the administrator, or use an access key you made there (see
 [which credential does what](#optional-cli-token-for-the-bare-binary)). Refresh approvals and choose **Create approved root
 CA**. The guide checks the new root in the tenant's active CA inventory before

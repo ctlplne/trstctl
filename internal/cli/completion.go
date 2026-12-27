@@ -45,6 +45,10 @@ func writeCompletion(args []string, globals *flag.FlagSet, out, stderr io.Writer
 			tree[key] = append(tree[key], "--reason")
 		case bodyRoleAnswer:
 			tree[key] = append(tree[key], "--answer", "--reason", "--role")
+		case bodyNewSigningKey:
+			tree[key] = append(tree[key], "--name", "--algorithm")
+		case bodyKeyExchange:
+			tree[key] = append(tree[key], "--new-key", "--reason")
 		case bodyUncertainRelease:
 			tree[key] = append(tree[key], "--reason", "--acknowledge", "--approval-request-id")
 		}

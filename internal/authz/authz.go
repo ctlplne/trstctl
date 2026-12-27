@@ -279,6 +279,9 @@ func KnownPermissions() []string {
 
 // KnownPermission reports whether p is one of KnownPermissions.
 func KnownPermission(p string) bool {
+	if _, oneKey := SigningKeyOf(Permission(p)); oneKey {
+		return true
+	}
 	known := KnownPermissions()
 	i := sort.SearchStrings(known, p)
 	return i < len(known) && known[i] == p
@@ -297,6 +300,10 @@ type Role struct {
 // DecoysRead and SecretsWrite includes DecoysWrite (N0083).
 func (r Role) Allows(p Permission) bool {
 	for _, have := range r.Permissions {
+		if _, oneKey := SigningKeyOf(have); oneKey && p == KeysSign {
+			// Enough to reach the signing routes, which then check the key.
+			return true
+		}
 		if have == Wildcard || have == p || includes(have, p) {
 			return true
 		}
@@ -315,9 +322,13 @@ func includes(have, p Permission) bool {
 	case SecretsWrite:
 		return p == DecoysWrite
 	case KeysWrite:
-		return p == KeysSign
+		if p == KeysSign {
+			return true
+		}
 	}
-	return false
+	// A right to sign includes the right to sign with one named key.
+	_, oneKey := SigningKeyOf(p)
+	return oneKey && (have == KeysSign || have == KeysWrite)
 }
 
 // BuiltinRoles returns the platform's built-in roles: human/operator roles plus
@@ -525,6 +536,8 @@ type Principal struct {
 	// host's credential, not the tenant's: once the tenant has a member it
 	// may not change the tenant's own trust switches.
 	HostOrigin bool
+	// SigningKeys binds a token to these code-signing keys; nil binds it to none.
+	SigningKeys []string
 	// ProviderWork marks the browser session of a provider's operator working in the tenant.
 	ProviderWork bool
 	// ProviderWorkID and ProviderWorkEnds name that work session and when it runs out.

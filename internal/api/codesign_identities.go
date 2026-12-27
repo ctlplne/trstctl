@@ -6,6 +6,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // B-4: code signing served the two mutations (sign with a managed key, sign
@@ -43,6 +45,10 @@ type CodeSigningIdentity struct {
 	Algorithm    string `json:"algorithm,omitempty"`
 	// Digest is the hex digest that was signed.
 	Digest string `json:"digest,omitempty"`
+	// ArtifactName is what the caller called the artifact, and CertificateSerial the serial
+	// number of the key's certificate when it signed.
+	ArtifactName      string `json:"artifact_name,omitempty"`
+	CertificateSerial string `json:"certificate_serial,omitempty"`
 	// RequestedBy, ApprovedBy and ApprovedAt come from the approval the command
 	// consumed; they are empty when it needed none.
 	RequestedBy string     `json:"requested_by,omitempty"`
@@ -92,6 +98,12 @@ type CodeSigningCountsProvider func(ctx context.Context, tenantID string) (CodeS
 // CodeSigningIdentityProvider is the server-side seam over the store join.
 type CodeSigningIdentityProvider func(ctx context.Context, tenantID string) ([]CodeSigningIdentity, error)
 
+// ownSigningRecord says whether the caller may read a signing record. A token bound to
+// keys reads the signatures it asked for with them, and no others.
+func ownSigningRecord(principal authz.Principal, item CodeSigningIdentity) bool {
+	return principal.SigningKeys == nil || item.RequestedBy == principal.Subject && principal.MaySignWith(item.KeyID)
+}
+
 func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
@@ -108,7 +120,12 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	list := CodeSigningIdentityList{Enabled: a.CodeSigningServed(), Items: []CodeSigningIdentity{}}
+	// The route guard authenticated the caller; only a token bound to keys sees less.
+	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
 	for _, item := range items {
+		if !ownSigningRecord(principal, item) {
+			continue
+		}
 		item.TransparencyHint = TransparencyHint(item.TransparencyError)
 		item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
 		list.Items = append(list.Items, item)
@@ -125,7 +142,7 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 			list.FailedCount++
 		}
 	}
-	if a.codeSigningCounts != nil {
+	if a.codeSigningCounts != nil && principal.SigningKeys == nil {
 		counts, err := a.codeSigningCounts(r.Context(), tenantID)
 		if err != nil {
 			a.writeError(w, err)

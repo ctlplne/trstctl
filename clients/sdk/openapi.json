@@ -10363,6 +10363,8 @@
               "detach_certificate",
               "disable_key",
               "enable_key",
+              "create_key",
+              "exchange_key",
               "apply",
               "adopt",
               "release",
@@ -10459,6 +10461,8 @@
               "detach_certificate",
               "disable_key",
               "enable_key",
+              "create_key",
+              "exchange_key",
               "apply",
               "adopt",
               "release",
@@ -22340,7 +22344,13 @@
             },
             "type": "array"
           },
+          "artifact_name": {
+            "type": "string"
+          },
           "artifact_type": {
+            "type": "string"
+          },
+          "certificate_serial": {
             "type": "string"
           },
           "created_at": {
@@ -22552,6 +22562,58 @@
         ],
         "type": "object"
       },
+      "CodeSigningKeyCreateRequest": {
+        "properties": {
+          "algorithm": {
+            "description": "default ecdsa-p256",
+            "enum": [
+              "ecdsa-p256",
+              "rsa-2048",
+              "rsa-3072",
+              "rsa-4096"
+            ],
+            "type": "string"
+          },
+          "key_id": {
+            "description": "letters, digits, dots, underscores and hyphens, up to 64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id"
+        ],
+        "type": "object"
+      },
+      "CodeSigningKeyExchangeRequest": {
+        "properties": {
+          "ca_id": {
+            "description": "the trstctl CA that issues the new key's certificate; required when the old key has one",
+            "type": "string"
+          },
+          "common_name": {
+            "type": "string"
+          },
+          "new_key_id": {
+            "type": "string"
+          },
+          "profile_name": {
+            "description": "the code-signing profile; required with ca_id",
+            "type": "string"
+          },
+          "reason": {
+            "description": "why the key is exchanged, at most 500 characters",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new_key_id",
+          "reason"
+        ],
+        "type": "object"
+      },
       "CodeSigningKeyIssueRequest": {
         "properties": {
           "ca_id": {
@@ -22608,6 +22670,9 @@
           "algorithm": {
             "type": "string"
           },
+          "certificate_ends_soon": {
+            "type": "boolean"
+          },
           "certificate_fingerprint": {
             "type": "string"
           },
@@ -22615,6 +22680,13 @@
             "type": "string"
           },
           "certificate_not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "certificate_revocation_reason": {
+            "type": "string"
+          },
+          "certificate_revoked_at": {
             "format": "date-time",
             "type": "string"
           },
@@ -22627,6 +22699,10 @@
           },
           "certificate_subject": {
             "type": "string"
+          },
+          "compromised": {
+            "description": "a certificate for the key was revoked, or is being revoked, for keyCompromise",
+            "type": "boolean"
           },
           "disabled_at": {
             "format": "date-time",
@@ -22649,10 +22725,32 @@
             "description": "signer for a key held in the isolated signer, or the name of the HSM or KMS provider that holds it",
             "type": "string"
           },
+          "replaced_by": {
+            "type": "string"
+          },
+          "replaces": {
+            "type": "string"
+          },
+          "retired_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "configuration",
+              "api"
+            ],
+            "type": "string"
+          },
           "state": {
+            "description": "only an active key signs",
             "enum": [
               "active",
-              "disabled"
+              "disabled",
+              "revoked",
+              "retired",
+              "ended",
+              "not_yet_valid"
             ],
             "type": "string"
           }
@@ -22661,6 +22759,7 @@
           "key_id",
           "state",
           "algorithm",
+          "source",
           "location"
         ],
         "type": "object"
@@ -22917,7 +23016,13 @@
           "algorithm": {
             "type": "string"
           },
+          "artifact_name": {
+            "type": "string"
+          },
           "artifact_type": {
+            "type": "string"
+          },
+          "certificate_serial": {
             "type": "string"
           },
           "digest": {
@@ -44146,6 +44251,10 @@
           "algorithm": {
             "type": "string"
           },
+          "compromised": {
+            "description": "a certificate for the key was revoked, or is being revoked, for keyCompromise",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -59389,6 +59498,8 @@
               "detach_certificate",
               "disable_key",
               "enable_key",
+              "create_key",
+              "exchange_key",
               "apply",
               "adopt",
               "release",
@@ -59592,7 +59703,9 @@
             "attach_certificate",
             "detach_certificate",
             "disable_key",
-            "enable_key"
+            "enable_key",
+            "create_key",
+            "exchange_key"
           ],
           "ephemeral": [
             "issue"
@@ -74060,11 +74173,12 @@
             "type": "string"
           },
           "state": {
-            "description": "active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked.",
+            "description": "active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked; ended: the certificate tokens would be issued under is past its end, so rotate.",
             "enum": [
               "active",
               "retired",
-              "revoked"
+              "revoked",
+              "ended"
             ],
             "type": "string"
           }
@@ -98753,6 +98867,72 @@
         ],
         "summary": "List the code-signing keys with their state, where each is held, the certificate that names it and when it last signed",
         "x-trstctl-permission": "keys:read"
+      },
+      "post": {
+        "operationId": "createCodeSigningKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeSigningKeyCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSigningKeyStatus"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Make a code-signing key in the signer under a new name, without editing the configuration",
+        "x-trstctl-permission": "keys:write"
       }
     },
     "/api/v1/code-signing/keys/{key_id}/certificate": {
@@ -99258,6 +99438,83 @@
           }
         ],
         "summary": "Switch a code-signing key on again",
+        "x-trstctl-permission": "keys:write"
+      }
+    },
+    "/api/v1/code-signing/keys/{key_id}/exchange": {
+      "post": {
+        "operationId": "exchangeCodeSigningKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Code-signing key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeSigningKeyExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSigningKeyStatus"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Exchange a code-signing key: make a new key, get it a certificate from one of the tenant's CAs, and close the old key for signing while its certificate keeps verifying",
         "x-trstctl-permission": "keys:write"
       }
     },

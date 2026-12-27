@@ -107,7 +107,7 @@ func TestOneContradictingCommandHoldsOnlyItself(t *testing.T) {
 	token := func() string {
 		t.Helper()
 		record, err := h.store.CreateAPIToken(ctx, store.APITokenRecord{
-			TenantID: h.tenant, TokenHash: uuid.NewString(), Subject: "revoked", Scopes: []string{"certs:read"},
+			TenantID: h.tenant, TokenHash: uuid.NewString(), Subject: "revoked", MintedBy: "revoked", Scopes: []string{"certs:read"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -215,7 +215,7 @@ func TestOneUnrevocableTokenDoesNotKeepOthersFromExpiring(t *testing.T) {
 		t.Helper()
 		expires := time.Now().UTC().Add(-age)
 		record, err := h.store.CreateAPIToken(ctx, store.APITokenRecord{
-			TenantID: tenantID, TokenHash: uuid.NewString(), Subject: "expiring", Scopes: []string{"certs:read"}, ExpiresAt: &expires,
+			TenantID: tenantID, TokenHash: uuid.NewString(), Subject: "expiring", MintedBy: "expiring", Scopes: []string{"certs:read"}, ExpiresAt: &expires,
 		})
 		if err != nil {
 			t.Fatal(err)

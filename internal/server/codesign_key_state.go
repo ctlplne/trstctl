@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -62,14 +65,29 @@ func (s *servedCodeSigningService) SetKeyDisabled(ctx context.Context, tenantID,
 	return s.keyStatus(ctx, tenantID, keyID)
 }
 
-// ListKeys returns the tenant's configured keys. It reads the read models in
-// one transaction and never asks the signer.
+// ListKeys returns the tenant's keys: those of the configuration, those made through the
+// API and those that were exchanged. It reads the read models and never asks the signer to
+// sign.
 func (s *servedCodeSigningService) ListKeys(ctx context.Context, tenantID string) ([]api.CodeSigningKeyStatus, error) {
 	lister, ok := s.cfg.Keys.(codeSigningKeyLister)
 	if !ok || s.store == nil {
 		return []api.CodeSigningKeyStatus{}, nil
 	}
+	made, err := s.store.ListCodeSigningKeys(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	recorded := make(map[string]store.CodeSigningKey, len(made))
+	for _, key := range made {
+		recorded[key.KeyID] = key
+	}
 	infos := lister.CodeSigningKeys(tenantID)
+	for _, key := range made {
+		if key.SignerHandle != "" {
+			infos = append(infos, codeSigningKeyInfo{ID: key.KeyID, Algorithm: key.Algorithm})
+		}
+	}
+	slices.SortFunc(infos, func(a, b codeSigningKeyInfo) int { return strings.Compare(a.ID, b.ID) })
 	ids := make([]string, 0, len(infos))
 	for _, info := range infos {
 		ids = append(ids, info.ID)
@@ -79,10 +97,108 @@ func (s *servedCodeSigningService) ListKeys(ctx context.Context, tenantID string
 		return nil, err
 	}
 	out := make([]api.CodeSigningKeyStatus, 0, len(infos))
+	leaves := make([]*certinfo.Info, len(infos))
+	var fingerprints []string
 	for i, info := range infos {
 		out = append(out, s.describeKey(tenantID, info, records[i]))
+		if leaf := s.listedLeaf(tenantID, info.ID, records[i]); leaf != nil {
+			leaves[i] = leaf
+			fingerprints = append(fingerprints, leaf.SHA256Fingerprint)
+		}
+	}
+	certificates, err := s.store.CertificatesByFingerprints(ctx, tenantID, fingerprints)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock()
+	for i := range out {
+		key := recorded[out[i].KeyID]
+		if key.SignerHandle != "" {
+			out[i].Source = api.CodeSigningKeyFromAPI
+		}
+		compromised, err := s.compromisedKey(ctx, tenantID, out[i].KeyID)
+		if err != nil {
+			return nil, err
+		}
+		var known *store.Certificate
+		if leaves[i] != nil {
+			if certificate, ok := certificates[leaves[i].SHA256Fingerprint]; ok {
+				known = &certificate
+			}
+		}
+		settleKeyState(&out[i], key, leaves[i], known, compromised, now)
 	}
 	return out, nil
+}
+
+func (s *servedCodeSigningService) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *servedCodeSigningService) listedLeaf(tenantID, keyID string, rec store.CodeSigningKeyRecord) *certinfo.Info {
+	der := rec.LeafDER
+	if len(der) == 0 {
+		if chain := s.cfg.KeyCertificates[codeSigningKeyIdentity(tenantID, keyID)]; len(chain) > 0 {
+			der = chain[0]
+		}
+	}
+	if len(der) == 0 {
+		return nil
+	}
+	leaf, err := certinfo.Inspect(der)
+	if err != nil {
+		return nil
+	}
+	return &leaf
+}
+
+// compromisedKey reports whether the key is recorded as stolen or exposed: a certificate
+// that carried it was revoked, or is being revoked, for keyCompromise.
+func (s *servedCodeSigningService) compromisedKey(ctx context.Context, tenantID, keyID string) (bool, error) {
+	keys, ok := s.cfg.Keys.(codeSigningPublicKeys)
+	if !ok || s.store == nil {
+		return false, nil
+	}
+	public, found := keys.CodeSigningPublicKey(ctx, tenantID, keyID)
+	if !found {
+		return false, nil
+	}
+	err := orchestrator.RefuseCompromisedSubjectKeyIn(ctx, s.store, tenantID, public)
+	if errors.Is(err, crypto.ErrCompromisedKey) {
+		return true, nil
+	}
+	return false, err
+}
+
+// keyEndsSoon is how long before its end a certificate is shown as ending soon.
+const keyEndsSoon = 30 * 24 * time.Hour
+
+// settleKeyState sets what a key's list entry says about signing: what closes it for good
+// comes first, then the switch, then the dates of its certificate.
+func settleKeyState(out *api.CodeSigningKeyStatus, key store.CodeSigningKey, leaf *certinfo.Info, known *store.Certificate,
+	compromised bool, now time.Time,
+) {
+	out.Replaces, out.ReplacedBy, out.RetiredAt = key.Replaces, key.ReplacedBy, key.RetiredAt
+	revoked := known != nil && known.Status == "revoked"
+	if revoked {
+		out.CertificateRevokedAt, out.CertificateRevocationReason = known.RevokedAt, known.RevocationReason
+	}
+	out.Compromised = compromised
+	switch {
+	case revoked || compromised:
+		out.State = api.CodeSigningKeyRevoked
+	case key.RetiredAt != nil:
+		out.State = api.CodeSigningKeyRetired
+	case out.State == api.CodeSigningKeyOff:
+	case leaf != nil && now.After(leaf.NotAfter):
+		out.State = api.CodeSigningKeyEnded
+	case leaf != nil && now.Before(leaf.NotBefore):
+		out.State = api.CodeSigningKeyNotYetValid
+	}
+	out.CertificateEndsSoon = leaf != nil && !now.After(leaf.NotAfter) && leaf.NotAfter.Sub(now) <= keyEndsSoon
 }
 
 func (s *servedCodeSigningService) keyStatus(ctx context.Context, tenantID, keyID string) (api.CodeSigningKeyStatus, error) {
@@ -99,13 +215,14 @@ func (s *servedCodeSigningService) keyStatus(ctx context.Context, tenantID, keyI
 }
 
 func (s *servedCodeSigningService) describeKey(tenantID string, info codeSigningKeyInfo, rec store.CodeSigningKeyRecord) api.CodeSigningKeyStatus {
-	status := api.CodeSigningKeyStatus{KeyID: info.ID, State: "active", Algorithm: info.Algorithm, Location: "signer", LastUsedAt: rec.LastUsedAt}
+	status := api.CodeSigningKeyStatus{KeyID: info.ID, State: api.CodeSigningKeyActive, Source: api.CodeSigningKeyFromConfiguration,
+		Algorithm: info.Algorithm, Location: "signer", LastUsedAt: rec.LastUsedAt}
 	if info.Provider != "" {
 		status.Location = info.Provider
 	}
 	if rec.State != nil && rec.State.Disabled {
 		at := rec.State.ChangedAt
-		status.State, status.DisabledBy, status.DisabledReason, status.DisabledAt = "disabled", rec.State.ChangedBy, rec.State.Reason, &at
+		status.State, status.DisabledBy, status.DisabledReason, status.DisabledAt = api.CodeSigningKeyOff, rec.State.ChangedBy, rec.State.Reason, &at
 	}
 	leaf, source := rec.LeafDER, "attached"
 	if len(leaf) == 0 {
@@ -138,51 +255,101 @@ func (s *servedCodeSigningService) refuseDisabledKey(ctx context.Context, tenant
 	return nil
 }
 
+// refuseClosedKey refuses a key that signs nothing, whatever its certificate says: it is
+// switched off, exchanged, or recorded as compromised.
+func (s *servedCodeSigningService) refuseClosedKey(ctx context.Context, tenantID, keyID string) error {
+	if err := s.refuseDisabledKey(ctx, tenantID, keyID); err != nil {
+		return err
+	}
+	if s.store == nil {
+		return nil
+	}
+	compromised, err := s.compromisedKey(ctx, tenantID, keyID)
+	if err != nil {
+		return fmt.Errorf("codesign: read whether key %s is compromised: %w", keyID, err)
+	}
+	if compromised {
+		return &api.CodeSigningRefusal{Code: api.CodeSigningKeyCompromised, Detail: "key " + keyID +
+			" is recorded as stolen or exposed (a certificate for it was revoked for keyCompromise). It signs nothing again and gets no new certificate. " +
+			"Move to a new key with code-signing keys exchange."}
+	}
+	key, found, err := s.store.GetCodeSigningKey(ctx, tenantID, keyID)
+	if err != nil {
+		return fmt.Errorf("codesign: read whether key %s was exchanged: %w", keyID, err)
+	}
+	if found && key.RetiredAt != nil {
+		return codeSigningKeyRetiredRefusal(keyID, key)
+	}
+	return nil
+}
+
+func codeSigningKeyRetiredRefusal(keyID string, key store.CodeSigningKey) *api.CodeSigningRefusal {
+	return &api.CodeSigningRefusal{Code: api.CodeSigningKeyRetiredCode, Detail: fmt.Sprintf(
+		"key %s was exchanged for %s on %s and signs nothing again. Sign with %s. The certificate of %s still verifies what it signed.",
+		keyID, key.ReplacedBy, key.RetiredAt.UTC().Format(time.RFC3339), key.ReplacedBy, keyID)}
+}
+
 // refuseUnusableKey refuses a key that is switched off, or whose certificate
 // has ended, has not begun or is revoked in trstctl. It runs before anybody is
 // asked to approve a signature and again when the worker signs, because an
 // approval can take days. An error that is not a refusal says that a fact could
 // not be read; the worker then tries again later and signs nothing.
 func (s *servedCodeSigningService) refuseUnusableKey(ctx context.Context, tenantID, keyID string) error {
-	if err := s.refuseDisabledKey(ctx, tenantID, keyID); err != nil {
-		return err
+	// A revoked certificate is named as such, ahead of the compromise it may report.
+	closed := s.refuseClosedKey(ctx, tenantID, keyID)
+	var refusal *api.CodeSigningRefusal
+	compromisedOnly := errors.As(closed, &refusal) && refusal.Code == api.CodeSigningKeyCompromised
+	if closed != nil && !compromisedOnly {
+		return closed
 	}
 	der, err := s.keyLeaf(ctx, tenantID, keyID)
 	if err != nil {
 		return fmt.Errorf("codesign: read the certificate of key %s: %w", keyID, err)
 	}
 	if len(der) == 0 {
-		return nil
+		return closed
 	}
 	leaf, err := certinfo.Inspect(der)
 	if err != nil {
-		return nil
+		return closed
 	}
-	now := time.Now()
-	if s.now != nil {
-		now = s.now()
+	now := s.clock()
+	if s.store != nil {
+		found, err := s.store.CertificatesByFingerprints(ctx, tenantID, []string{leaf.SHA256Fingerprint})
+		if err != nil {
+			return fmt.Errorf("codesign: read whether the certificate of key %s is revoked: %w", keyID, err)
+		}
+		if certificate := found[leaf.SHA256Fingerprint]; certificate.Status == "revoked" {
+			return codeSigningRevokedRefusal(keyID, certificate, closed != nil)
+		}
+	}
+	if closed != nil {
+		return closed
 	}
 	switch {
 	case now.After(leaf.NotAfter):
 		return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateExpired, Detail: fmt.Sprintf(
-			"the certificate of key %s ended on %s. Get a new certificate for the key and attach it with code-signing keys attach-certificate, then sign again.",
+			"the certificate of key %s ended on %s. Get a new certificate for the key with code-signing keys issue-certificate or attach-certificate, or move to a new key with code-signing keys exchange, then sign again.",
 			keyID, leaf.NotAfter.UTC().Format(time.RFC3339))}
 	case now.Before(leaf.NotBefore):
 		return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateNotYetValid, Detail: fmt.Sprintf(
 			"the certificate of key %s is valid from %s. Sign again from then, or attach a certificate that is valid now.",
 			keyID, leaf.NotBefore.UTC().Format(time.RFC3339))}
 	}
-	if s.store == nil {
-		return nil
-	}
-	found, err := s.store.CertificatesByFingerprints(ctx, tenantID, []string{leaf.SHA256Fingerprint})
-	if err != nil {
-		return fmt.Errorf("codesign: read whether the certificate of key %s is revoked: %w", keyID, err)
-	}
-	if found[leaf.SHA256Fingerprint].Status == "revoked" {
-		return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateRevoked, Detail: fmt.Sprintf(
-			"the certificate of key %s is revoked. Get a new certificate for the key, or move to a new key, and attach it with code-signing keys attach-certificate, then sign again.",
-			keyID)}
-	}
 	return nil
+}
+
+// codeSigningRevokedRefusal offers only what can work: a compromised key gets no new
+// certificate.
+func codeSigningRevokedRefusal(keyID string, certificate store.Certificate, compromised bool) *api.CodeSigningRefusal {
+	why := ""
+	if certificate.RevocationReason != "" {
+		why = " (" + certificate.RevocationReason + ")"
+	}
+	way := "Get a new certificate for the key with code-signing keys issue-certificate, or move to a new key with code-signing keys exchange."
+	if compromised {
+		way = "The key is recorded as stolen or exposed, so it gets no new certificate. Move to a new key with code-signing keys exchange."
+	}
+	return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateRevoked,
+		Detail: "the certificate of key " + keyID + " is revoked" + why + ". " + way}
 }

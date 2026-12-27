@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -75,6 +76,9 @@ func (o *Orchestrator) CreateAccessChangeRequest(ctx context.Context, tenantID s
 }
 
 func (o *Orchestrator) DecideAccessChangeRequest(ctx context.Context, tenantID, requestID string, in AccessChangeDecisionRequest) (store.AccessChangeRequest, error) {
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return store.AccessChangeRequest{}, err
+	}
 	requestID = strings.TrimSpace(requestID)
 	req, err := o.store.GetAccessChangeRequest(ctx, tenantID, requestID)
 	if err != nil {

@@ -112,6 +112,8 @@ type ApprovalAuthority struct {
 	// requester of a denied authority. They are empty for any other state.
 	DeniedBy     string
 	DenialReason string
+	// Withdrawn says that the requester took a superseded request back.
+	Withdrawn bool
 }
 
 // ApprovalDeniedCode is the problem code of every refusal that answers a
@@ -146,16 +148,42 @@ const CodeSigningApprovalCode = "codesign_approval_required"
 type ApprovalRequiredError struct {
 	Resource, RequestID, IntentDigest, Reason string
 	Disposition                               ApprovalDisposition
+	// Withdrawn says that the requester took the request back.
+	Withdrawn bool
+}
+
+// The codes of an approval request that nobody can approve any more. A pipeline stops
+// waiting on them; the same command under a new idempotency key asks again.
+const (
+	ApprovalWithdrawnCode = "approval_withdrawn"
+	ApprovalExpiredCode   = "approval_expired"
+	ApprovalEndedCode     = "approval_ended"
+)
+
+// code is the problem code of the refusal.
+func (e *ApprovalRequiredError) code() string {
+	switch {
+	case e.Withdrawn:
+		return ApprovalWithdrawnCode
+	case e.Disposition == ApprovalDispositionExpired:
+		return ApprovalExpiredCode
+	case e.Disposition.Terminal():
+		return ApprovalEndedCode
+	}
+	return CodeSigningApprovalCode
 }
 
 func (e *ApprovalRequiredError) Error() string {
+	if e.code() != CodeSigningApprovalCode {
+		return fmt.Sprintf("codesign: request_id=%s: %s. Nobody can approve this request any more; to ask again, send the command with a new idempotency key", e.RequestID, e.Reason)
+	}
 	return fmt.Sprintf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s", e.Resource, e.RequestID, e.IntentDigest, e.Reason)
 }
 
 // problem renders the 403 with the members that name the waiting request.
 func (e *ApprovalRequiredError) problem() *apiError {
 	refusal := errStatusFrom(http.StatusForbidden, e)
-	refusal.ext = approvalRefusalExtension(CodeSigningApprovalCode,
+	refusal.ext = approvalRefusalExtension(e.code(),
 		&ApprovalAuthority{RequestID: e.RequestID, Disposition: e.Disposition}, map[string]any{"intent_digest": e.IntentDigest})
 	return refusal
 }

@@ -104,6 +104,9 @@ func (o *Orchestrator) StartNHIReviewCampaign(ctx context.Context, tenantID stri
 }
 
 func (o *Orchestrator) DecideNHIReviewItem(ctx context.Context, tenantID, campaignID, itemID string, in NHIReviewDecisionRequest) (store.NHIReviewCampaign, error) {
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return store.NHIReviewCampaign{}, err
+	}
 	campaign, err := o.store.GetNHIReviewCampaign(ctx, tenantID, strings.TrimSpace(campaignID))
 	if err != nil {
 		return store.NHIReviewCampaign{}, err

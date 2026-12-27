@@ -37,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/signing"
+	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/tools/dodcensus/proof"
 )
 
@@ -1699,12 +1700,17 @@ func (r *dodManagedKeyRuntime) bootstrapToken() {
 		r.t.Fatal("bootstrap returned an empty API token")
 	}
 	r.approvalSubjects = []string{"dod-hsm-custodian-one", "dod-hsm-custodian-two"}
-	for index, subject := range r.approvalSubjects {
-		token := r.control.CreateToken(r.dir, r.env, "token", "create", "--tenant", tenant, "--tenant-name", "DoD managed keys", "--subject", subject, "--scopes", "keys:approve")
-		if token == "" {
-			r.t.Fatalf("bootstrap returned an empty API token for approver %d", index+1)
-		}
-		r.approvalTokens = append(r.approvalTokens, token)
+	// A custodian is a person, and a token of the host is not. Each custodian holds the key
+	// that a person makes for themselves; the fixture records it directly.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	database, err := store.Open(ctx, r.artifacts.postgresDSN)
+	if err != nil {
+		r.t.Fatalf("open the database for the custodians' keys: %v", err)
+	}
+	defer database.Close()
+	for _, subject := range r.approvalSubjects {
+		r.approvalTokens = append(r.approvalTokens, seedServedAPIToken(r.t, ctx, database, tenant, subject, []string{"keys:approve"}))
 	}
 }
 

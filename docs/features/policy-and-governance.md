@@ -1468,8 +1468,8 @@ API: `GET` and `PUT /api/v1/tenant/single-operator`.
 
 A lone operator also needs a token that can do all of this. The default scopes of
 `trstctl token create` exclude `certs:issue`, so the first token cannot issue a
-certificate or approve one; create it with `--scopes '*'` (the administrator
-permission), which also covers turning single-operator mode on.
+certificate. A token of the host approves nothing; to approve your own request, sign in or
+use an access key that you made while signed in.
 
 When a single-operator approval is refused, the answer says why. It tells you whether the tenant has not
 turned the mode on, or somebody else can decide that kind of request (it names them: "Ana can also decide certificate
@@ -1478,6 +1478,34 @@ the person who is the only one who can decide it; in the last case it names both
 `trstctl token create --claimed` makes for the deployment host belongs to the subject `bootstrap-admin`, not to you:
 approve with your own sign-in or a token created for your own subject. To approve a CA ceremony that you opened, run
 `trstctl-cli ca ceremonies approve <id> --single-operator=true` while the mode is on.
+
+#### A new certificate rule
+
+A change of a certificate rule always waits for a second person. A rule under a new name waits
+too when it asks for approval itself, or when two people decide in this organization (the
+installation asks for approval, or one of its rules does) and the new rule allows more than
+every rule that exists: no approval where they ask for one, other names, a longer life, another
+CA, another usage, a weaker key or more protocols. A rule that fits within an existing one takes
+effect at once, as does the first rule.
+
+#### Who counts as a person
+
+A decision (approve or refuse) comes from a person, at every gate: certificate requests and
+rules, code signing, key ceremonies, stored secrets, managed keys, privileged access, access
+requests and reviews, assistant tool calls, and a customer's consent to a provider. Two
+credentials count:
+
+- a sign-in in the browser;
+- an access key that this person made for themselves while signed in (**Operations**,
+  **People and roles**, **Sessions and access keys**), and a key made with such a key.
+
+A token made on the server's host (`trstctl token create`), the key of a machine sign-in, an
+access run's key, a key that somebody else made for the name on it, and a workload's proof
+decide nothing, whatever their scopes say. They can still ask, read and sign what was
+approved. The refusal says so. To get a second person, invite them
+(**Operations**, **People and roles**) and let them sign in; if you are the only one, turn on
+single-operator mode. A second token under another name is not a second person.
+Automatic review rules that people saved keep answering as before.
 
 #### Approving your own request
 

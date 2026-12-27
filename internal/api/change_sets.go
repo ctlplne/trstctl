@@ -475,7 +475,7 @@ func (a *API) changeProfileStep(tenantID string, p BaselineProfile) changeStep {
 				return err
 			}
 			if gated {
-				item.Approvals = []string{"a second operator approves this profile version before it becomes active (requires_approval)"}
+				item.Approvals = []string{"a second operator approves this profile version before it becomes active"}
 				item.Effects = []string{projections.EventProfileEditApprovalRequested}
 			}
 			return nil

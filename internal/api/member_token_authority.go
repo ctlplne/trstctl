@@ -71,6 +71,8 @@ func (a *API) memberTokenPrincipal(ctx context.Context, rec store.APITokenRecord
 		}
 	}
 	out := tokenPrincipal(rec, effective)
+	// The member's own right to sign does not widen a token that names its keys.
+	out.SigningKeys = token.SigningKeys
 	return withMemberRoleNames(out, roles), nil
 }
 

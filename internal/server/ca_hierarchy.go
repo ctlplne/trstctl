@@ -480,6 +480,9 @@ func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id s
 	if custodian == "" {
 		return api.CAKeyCeremony{}, store.ErrAnonymousApproval
 	}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return api.CAKeyCeremony{}, err
+	}
 	// WithTenantEvent binds the append to this transaction: the served log stages
 	// the event in the producer's tenant transaction, and a staged apply on a
 	// second session would wait on the ceremony row lock held here.

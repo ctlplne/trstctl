@@ -63,7 +63,7 @@ func TestProviderWorkSessionInACustomerWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer secret.Wipe(raw)
-	if _, err := st.CreateAPIToken(ctx, corestore.APITokenRecord{TenantID: customer, TokenHash: hash, Subject: "customer-admin",
+	if _, err := st.CreateAPIToken(ctx, corestore.APITokenRecord{TenantID: customer, TokenHash: hash, Subject: "customer-admin", MintedBy: "customer-admin",
 		Scopes: []string{"access:read", "provider-permissions:write"}}); err != nil {
 		t.Fatal(err)
 	}

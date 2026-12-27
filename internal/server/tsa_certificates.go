@@ -175,6 +175,9 @@ func tsaCertificateView(c store.TSACertificate, activeSerial string) api.TSACert
 	}
 	if c.Serial == activeSerial {
 		view.State = "active"
+		if time.Now().After(c.NotAfter) {
+			view.State = "ended"
+		}
 	}
 	if c.RevokedAt != nil {
 		view.State = "revoked"

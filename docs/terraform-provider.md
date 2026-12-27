@@ -99,6 +99,11 @@ writes the mirror, the configuration file and the `required_providers` block:
 
 `make build` also builds the provider next to the other programs.
 
+No published archive is needed for this way: the source checkout of the version you run is
+enough. It needs Go (the version in `clients/terraform/go.mod` or newer) and, the first time,
+a download of the Go modules. OpenTofu reads the same mirror: use the same
+`TF_CLI_CONFIG_FILE` with `tofu init`.
+
 ## Provider configuration
 
 The provider uses the same connection contract as `trstctl-cli`:

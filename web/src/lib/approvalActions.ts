@@ -73,6 +73,12 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   detach_certificate: {
     code_signing: ["approvals.design.action.codeSigningDetach", "approvals.design.consequence.codeSigningDetach"],
   },
+  create_key: {
+    code_signing: ["approvals.design.action.codeSigningCreate", "approvals.design.consequence.codeSigningCreate"],
+  },
+  exchange_key: {
+    code_signing: ["approvals.design.action.codeSigningExchange", "approvals.design.consequence.codeSigningExchange"],
+  },
   disable_key: {
     code_signing: ["approvals.design.action.codeSigningDisable", "approvals.design.consequence.codeSigningDisable"],
   },

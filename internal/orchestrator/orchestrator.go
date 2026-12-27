@@ -121,6 +121,9 @@ type Orchestrator struct {
 	// ownershipLapseStopsRenewal refuses to start the renewal of a certificate
 	// whose owner record nobody confirmed in time.
 	ownershipLapseStopsRenewal bool
+	// twoPersonRules is set where the installation asks a second person for privileged
+	// actions; a new certificate rule that grants more than the others then waits too.
+	twoPersonRules bool
 	// claimableAgentJobKinds is the server-owned dispatch allowlist. The
 	// configured bit distinguishes legacy embedded orchestrators (which did not
 	// supply this production concern) from a served agent channel whose explicit
@@ -168,6 +171,11 @@ func WithProjector(projector *projections.Projector) OrchestratorOption {
 			orchestrator.proj = projector
 		}
 	}
+}
+
+// WithTwoPersonRules says that the installation asks a second person for privileged actions.
+func WithTwoPersonRules(on bool) OrchestratorOption {
+	return func(orchestrator *Orchestrator) { orchestrator.twoPersonRules = on }
 }
 
 // WithDurableIdempotency supplies the production result-protected recorder used

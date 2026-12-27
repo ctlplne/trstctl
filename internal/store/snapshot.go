@@ -467,9 +467,11 @@ import (
 // them, the plain words and the certificate request that a person reads beside an approval
 // request, which certificates a person imported, and which trust source each agent ID is bound to.
 // Version 177 keeps who was taken out of the writers of a secrets project, and by whom. An
-// earlier snapshot would let the remover approve alone again. It also keeps what an organization
-// decided about the access keys that its people make for themselves. It also keeps every
-// change of a provider's work session.
+// earlier snapshot would let the remover approve alone again. It keeps the code-signing keys
+// made through the API and which keys were exchanged; without them an exchanged key would sign
+// again. It also keeps what an organization decided about the access keys that its people make
+// for themselves, every change of a provider's work session, and installed files that changed
+// on a host.
 const SnapshotFormatVersion = 177
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
@@ -584,6 +586,8 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"mdm_check_in_waves",
 	// Format 123: P9-L1's code-signing key chains attached through the API.
 	"code_signing_key_certificates", "code_signing_key_states", "host_file_changes", "code_signing_transparency_entries",
+	// Format 177: code-signing keys made through the API, and exchanged keys.
+	"code_signing_keys",
 	// Format 87: P12's factory batches and their birth certificates.
 	"factory_batches", "factory_birth_certificates",
 	// Format 88: P13's incident closures.
@@ -1089,6 +1093,7 @@ SELECT jsonb_build_object(
   'pam_session_approval_links', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_session_approval_links t),
   'pam_account_health_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_account_health_checks t),
   'agent_certificate_bindings', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM agent_certificate_bindings t),
+  'code_signing_keys', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_keys t),
   'projection_applied_event_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM projection_applied_event_receipts t),
   'kubernetes_cluster_controllers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM kubernetes_cluster_controllers t),
   'ca_crl_parts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_crl_parts t),

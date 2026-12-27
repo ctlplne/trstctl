@@ -58,7 +58,7 @@ func seedM1Token(t *testing.T, h *servedHarness, subject string, scopes ...strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, err := h.store.CreateAPIToken(context.Background(), store.APITokenRecord{TenantID: h.tenant, TokenHash: hash, Subject: subject, Scopes: scopes})
+	rec, err := h.store.CreateAPIToken(context.Background(), store.APITokenRecord{TenantID: h.tenant, TokenHash: hash, Subject: subject, MintedBy: subject, Scopes: scopes})
 	if err != nil {
 		t.Fatal(err)
 	}

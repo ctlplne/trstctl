@@ -691,6 +691,14 @@ export const apiWorkflowCoverage = [
     rationale: "Code signing shows the transparency log entry of a signing operation and downloads its bundle for offline checking.",
   },
   {
+    path: "/api/v1/code-signing/keys/{key_id}/exchange",
+    route: "/codesign",
+    owner: "SURFACE/codesign",
+    kind: "console-flow",
+    workflow: "Exchange a signing key",
+    rationale: "Code signing exchanges a key for a new one with its certificate and closes the old one for signing.",
+  },
+  {
     path: "/api/v1/code-signing/keys/{key_id}/csr",
     route: "/codesign",
     owner: "SURFACE/codesign",

@@ -306,7 +306,13 @@ function SigningOutcomes({ items, serverCut }: { items: CodeSigningIdentity[]; s
               <tr key={item.operation_id} {...more.itemProps(index)}>
                 <td className="font-mono text-xs">{item.operation_id}</td>
                 <td className="font-mono text-xs">{item.key_id || "-"}</td>
-                <td>{item.artifact_type || "-"}</td>
+                <td>
+                  {item.artifact_name ? <div>{item.artifact_name}</div> : null}
+                  <div>{item.artifact_type || "-"}</div>
+                  {item.certificate_serial ? (
+                    <div className="text-caption text-muted-foreground">{t("codesign.outcomes.serial", { serial: item.certificate_serial })}</div>
+                  ) : null}
+                </td>
                 <td className="text-sm">
                   {item.requested_by ? <div>{t("codesign.outcomes.askedBy", { name: item.requested_by })}</div> : null}
                   <div className="text-muted-foreground">

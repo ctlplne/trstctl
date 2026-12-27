@@ -236,7 +236,9 @@ type CodeSigningIdentityRow struct {
 	ArtifactType string
 	Algorithm    string
 	// Digest is the hex digest the signature covers; it is empty for an answer stored before it was kept.
-	Digest string
+	Digest            string
+	ArtifactName      string
+	CertificateSerial string
 }
 
 // CodeSigningOperationCounts counts a tenant's signing operations.
@@ -321,9 +323,13 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 				Algorithm    string `json:"algorithm"`
 				Digest       string `json:"digest"`
 				Transparency string `json:"transparency"`
+
+				ArtifactName      string `json:"artifact_name"`
+				CertificateSerial string `json:"certificate_serial"`
 			}
 			if len(response) > 0 && json.Unmarshal(response, &answer) == nil {
 				row.KeyID, row.ArtifactType, row.Algorithm, row.Digest = answer.KeyID, answer.ArtifactType, answer.Algorithm, answer.Digest
+				row.ArtifactName, row.CertificateSerial = answer.ArtifactName, answer.CertificateSerial
 				if answer.Transparency != "" && row.Transparency == "not-published" {
 					row.Transparency = answer.Transparency // signed while logging was off
 				}

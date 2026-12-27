@@ -797,6 +797,39 @@ func secretStorePath(name string) string {
 	return "/api/v1/secrets/store/" + strings.Join(parts, "/")
 }
 
+// codeSigningKeyBody builds the body of the commands that make, certify and exchange a
+// code-signing key from their flags, and takes those flags out of the query.
+func codeSigningKeyBody(cmd Command, query url.Values) ([]byte, error) {
+	required := map[bodyMode][]string{
+		bodyKeyCertificate: {"ca", "profile"}, bodyNewSigningKey: {"name"}, bodyKeyExchange: {"new_key", "reason"},
+	}
+	for _, name := range required[cmd.Body] {
+		if strings.TrimSpace(query.Get(name)) == "" {
+			return nil, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), strings.ReplaceAll(name, "_", "-"))
+		}
+	}
+	fields := map[string]string{
+		"ca": "ca_id", "profile": "profile_name", "common_name": "common_name", "name": "key_id", "algorithm": "algorithm",
+		"new_key": "new_key_id", "reason": "reason",
+	}
+	body := map[string]any{}
+	for flagName, field := range fields {
+		if value := strings.TrimSpace(query.Get(flagName)); value != "" {
+			body[field] = value
+		}
+		query.Del(flagName)
+	}
+	if ttl := strings.TrimSpace(query.Get("ttl")); ttl != "" {
+		seconds, err := parseCertificateTTL(ttl)
+		if err != nil {
+			return nil, err
+		}
+		body["ttl_seconds"] = seconds
+	}
+	query.Del("ttl")
+	return json.Marshal(body)
+}
+
 // buildRequest resolves the path (substituting path params), query string, and
 // request body for a command from its arguments.
 func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, query url.Values, body []byte, force bool, err error) {
@@ -815,6 +848,12 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	}
 	if cmd.Body == bodyRoleAnswer {
 		queryNames = append(append([]string(nil), cmd.Query...), "answer", "reason", "role")
+	}
+	if cmd.Body == bodyNewSigningKey {
+		queryNames = append(append([]string(nil), cmd.Query...), "name", "algorithm")
+	}
+	if cmd.Body == bodyKeyExchange {
+		queryNames = append(append([]string(nil), cmd.Query...), "new_key", "reason")
 	}
 	if cmd.Body == bodyIntentDigest {
 		queryNames = append(append([]string(nil), queryNames...), "reason")
@@ -890,28 +929,8 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 			return "", nil, nil, false, err
 		}
 	}
-	if cmd.Body == bodyKeyCertificate {
-		for _, name := range []string{"ca", "profile"} {
-			if strings.TrimSpace(query.Get(name)) == "" {
-				return "", nil, nil, false, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), name)
-			}
-		}
-		issue := map[string]any{"ca_id": strings.TrimSpace(query.Get("ca")), "profile_name": strings.TrimSpace(query.Get("profile"))}
-		if name := strings.TrimSpace(query.Get("common_name")); name != "" {
-			issue["common_name"] = name
-		}
-		if ttl := strings.TrimSpace(query.Get("ttl")); ttl != "" {
-			seconds, err := parseCertificateTTL(ttl)
-			if err != nil {
-				return "", nil, nil, false, err
-			}
-			issue["ttl_seconds"] = seconds
-		}
-		for _, name := range []string{"ca", "profile", "common_name", "ttl"} {
-			query.Del(name)
-		}
-		body, err = json.Marshal(issue)
-		if err != nil {
+	if cmd.Body == bodyKeyCertificate || cmd.Body == bodyKeyExchange || cmd.Body == bodyNewSigningKey {
+		if body, err = codeSigningKeyBody(cmd, query); err != nil {
 			return "", nil, nil, false, err
 		}
 	}
@@ -1342,6 +1361,12 @@ func commandUsage(w io.Writer, cmd Command) {
 	if cmd.Body == bodyRoleAnswer {
 		_, _ = fmt.Fprint(w, " --answer accepted|declined [--reason text] [--role owner|backup]")
 	}
+	if cmd.Body == bodyNewSigningKey {
+		_, _ = fmt.Fprint(w, " --name key-id [--algorithm ecdsa-p256]")
+	}
+	if cmd.Body == bodyKeyExchange {
+		_, _ = fmt.Fprint(w, " --new-key key-id --reason text")
+	}
 	if cmd.Body == bodyUncertainRelease {
 		_, _ = fmt.Fprint(w, " (--reason text --acknowledge text | --approval-request-id id)")
 	}
@@ -1430,6 +1455,12 @@ func commandExample(cmd Command) string {
 	if cmd.Body == bodyRoleAnswer {
 		parts = append(parts, "--answer", "declined", "--reason", "\"my team does not run it\"")
 	}
+	if cmd.Body == bodyNewSigningKey {
+		parts = append(parts, "--name", "release-2027")
+	}
+	if cmd.Body == bodyKeyExchange {
+		parts = append(parts, "--new-key", "release-2028", "--reason", "\"yearly exchange\"")
+	}
 	if cmd.Body == bodyUncertainRelease {
 		parts = append(parts, "--reason", "\"the CA was decommissioned\"", "--acknowledge", "\"the remote system may have completed this work\"")
 	}
@@ -1502,7 +1533,7 @@ func approvalIsWaiting(body []byte) bool {
 		Detail            string `json:"detail"`
 		ApprovalRequestID string `json:"approval_request_id"`
 	}
-	if json.Unmarshal(body, &problem) != nil || problem.Code == "approval_denied" || approvalEndedInText(problem.Detail) {
+	if json.Unmarshal(body, &problem) != nil || approvalEndedCode(problem.Code) || approvalEndedInText(problem.Detail) {
 		return false
 	}
 	return problem.ApprovalRequestID != "" || strings.Contains(problem.Detail, "approval_required:")

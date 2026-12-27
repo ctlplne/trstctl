@@ -765,6 +765,9 @@ renewal at a certain time.
 Migration 0712 adds `host_file_changes`: installed files that a host agent found changed, with what
 was done about them. It fills from the event history.
 
+Migration 0713 adds `code_signing_keys`: the code-signing keys that were made through the API, and
+the ones that were exchanged. It fills from the event history.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

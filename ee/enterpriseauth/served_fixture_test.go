@@ -246,7 +246,7 @@ func seedServedAPIToken(t *testing.T, ctx context.Context, st *store.Store, tena
 	if err != nil {
 		t.Fatalf("generate API token: %v", err)
 	}
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantID, TokenHash: hash, Subject: subject, Scopes: scopes}); err != nil {
+	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: subject, Scopes: scopes}); err != nil {
 		t.Fatalf("seed API token: %v", err)
 	}
 	token := secrettext.String(raw)

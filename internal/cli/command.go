@@ -27,6 +27,8 @@ const (
 	bodyUncertainRelease                   // --reason, --acknowledge and --approval-request-id wrapped as an uncertain-delivery release
 	bodyRoleAnswer                         // --answer, --reason and --role wrapped as an answer to an owner record
 	bodyKeyCertificate                     // --ca, --profile, --common-name and --ttl wrapped as a code-signing key certificate request
+	bodyNewSigningKey                      // --name and --algorithm wrapped as a new code-signing key
+	bodyKeyExchange                        // --new-key, --reason and the certificate flags wrapped as a key exchange
 )
 
 // Command maps a CLI invocation to one API operation, so the command set is
@@ -1155,6 +1157,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"code-signing", "keys", "detach-certificate"}, Method: "DELETE", Path: "/api/v1/code-signing/keys/{key_id}/certificate", Summary: "Remove the certificate chain attached to a managed code-signing key; the configured chain, if any, is served again"},
 	{Name: []string{"code-signing", "keys", "list"}, Method: "GET", Path: "/api/v1/code-signing/keys", Summary: "List the code-signing keys: state, where each is held, the certificate that names it and when it last signed"},
 	{Name: []string{"code-signing", "keys", "issue-certificate"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/certificate-issuances", Query: []string{"ca", "profile", "common_name", "ttl"}, Body: bodyKeyCertificate, Summary: "Get the certificate of a code-signing key from one of your CAs: the key signs a request, the CA issues it under the profile, and the certificate is attached to the key"},
+	{Name: []string{"code-signing", "keys", "create"}, Method: "POST", Path: "/api/v1/code-signing/keys", Body: bodyNewSigningKey, Summary: "Make a code-signing key in the signer, without editing the configuration"},
+	{Name: []string{"code-signing", "keys", "exchange"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/exchange", Query: []string{"ca", "profile", "common_name", "ttl"}, Body: bodyKeyExchange, Summary: "Exchange a code-signing key: make a new one, get it a certificate from your CA, and close the old one for signing; its certificate keeps verifying"},
 	{Name: []string{"code-signing", "keys", "disable"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/disable", Body: bodyReasonFlag, Summary: "Switch a code-signing key off: it refuses to sign until it is switched on again"},
 	{Name: []string{"code-signing", "keys", "enable"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/enable", Body: bodyReasonFlag, Summary: "Switch a code-signing key on again"},
 	{Name: []string{"code-signing", "keys", "csr"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/csr", Body: bodyFile, Summary: "Get a certificate request signed by a managed code-signing key inside the signer"},

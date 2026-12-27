@@ -1083,7 +1083,7 @@ var mcpTwoDecisionLimits = func() map[string]string {
 	const own = "This call needs two decisions: the approval of the call, and then an approval of the change itself by a second person. After the first, the repeated call answers a proposal that names the request (approval_request_id); after the second, repeat it once more with the same arguments and Idempotency-Key."
 	limits := map[string]string{}
 	for _, op := range []string{"createCodeSigningKeyCSR", "attachCodeSigningKeyCertificate", "detachCodeSigningKeyCertificate",
-		"enableCodeSigningKey", "disableCodeSigningKey", "startMigrationRun", "executeKeyCompromise", "createEndpointBinding"} {
+		"enableCodeSigningKey", "disableCodeSigningKey", "createCodeSigningKey", "exchangeCodeSigningKey", "startMigrationRun", "executeKeyCompromise", "createEndpointBinding"} {
 		limits[op] = own
 	}
 	limits["createProfile"] = "Where profile changes need a second person, the answer names the request (approval_request_id), and the change takes effect when that person approves it."

@@ -252,8 +252,6 @@ function plannedAPICalls(history) {
     "POST /api/v1/transit/sign",
     "POST /api/v1/transit/verify",
     "POST /api/v1/managed-keys",
-    "POST /api/v1/managed-keys/approvals",
-    "POST /api/v1/managed-keys/approvals",
     "POST /api/v1/managed-keys/rotate",
     "POST /api/v1/access/api-tokens",
     "POST /api/v1/ephemeral/api-keys",
@@ -1417,43 +1415,12 @@ async function main() {
   if (managedKey?.key_id) {
     const rotateBody = { key_id: managedKey.key_id };
     const rotateKey = stableKey("managed-key-rsa-rotate");
-    // The first attempt opens the request and proves that destructive key actions
-    // fail closed. Two separately authenticated principals then approve the exact
-    // key/action pair before the original requester retries it.
-    const rotateAttempt = await api("POST", "/api/v1/managed-keys/rotate", {
-      key_id: managedKey.key_id,
-    }, rotateKey, [403]);
-    if (rotateAttempt?.status === 403) {
-      const queue = await api("GET", "/api/v1/approval-requests?status=pending&limit=100");
-      const matchingRequests = (queue?.items || []).filter((request) =>
-        request.resource_kind === "managed_key" &&
-        request.resource_id === managedKey.key_id &&
-        request.action === "managedkey:rotate" &&
-        request.requester === "demo-seeder"
-      );
-      if (matchingRequests.length !== 1 || !matchingRequests[0].id || !matchingRequests[0].intent_digest) {
-        throw new Error("managed-key rotate did not expose one exact immutable approval request");
-      }
-      const approvalRequest = matchingRequests[0];
-      const approvalBody = {
-        key_id: managedKey.key_id,
-        action: "rotate",
-        request_id: approvalRequest.id,
-        intent_digest: approvalRequest.intent_digest,
-      };
-      for (const [index, subject] of ["demo-key-custodian-one", "demo-key-custodian-two"].entries()) {
-        const approverBearer = mintBootstrapToken(subject);
-        await api(
-          "POST",
-          "/api/v1/managed-keys/approvals",
-          approvalBody,
-          stableKey(`managed-key-rsa-rotate-approval-${index + 1}`),
-          [],
-          approverBearer,
-        );
-      }
+    // The first attempt opens a request: a key action waits for a second person. The seed
+    // job's own token is no person, so it leaves the request for whoever signs in to decide.
+    const rotate = await api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey, [403]);
+    if (rotate?.status === 403) {
+      console.log("A managed-key rotation waits for a second person. Sign in and decide it under Policy, Approvals.");
     }
-    await api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey);
   }
 
   const apiTokenItems = await listAll("/api/v1/access/api-tokens?subject=ci-release-bot");

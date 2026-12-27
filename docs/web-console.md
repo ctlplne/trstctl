@@ -905,6 +905,10 @@ remain UTC.
   (`keys:write`; with dual control also `keys:approve`) asks the signer to sign a request
   with a managed key, for a name of up to 64 characters, and offers **Copy** and **Download**.
   The private key never leaves the signer, and each request is recorded as a use of the key.
+  **Signing keys** (`keys:write` to change) has **Make a key**, and per key **Switch off** and
+  **Exchange**, which makes the successor, gets it a certificate and closes the old key. A key
+  whose certificate is revoked or ended, or that was exchanged, says so instead of **On**, with
+  when and why.
 - **Held requests at a Windows CA** (CA hierarchy → **Held for CA approval**) — each
   request that a Windows CA (AD CS) holds for a manager has **Decide** (`certs:issue`).
   Choose approve or deny and give a reason of up to 200 characters; a second person

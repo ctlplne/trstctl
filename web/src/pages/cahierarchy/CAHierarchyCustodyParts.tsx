@@ -733,6 +733,9 @@ function ManagedKeyPanel({
         <Fact label={t("caHierarchy.custody.extractable")} value={managedKey.extractable ? t("platform.idempotency.yes") : t("platform.idempotency.no")} />
       </dl>
       {deletionPending ? <p className="mt-3 text-sm text-status-warning">{t("caHierarchy.custody.deletionPendingDetail")}</p> : null}
+      {"compromised" in managedKey && managedKey.compromised ? (
+        <p className="mt-3 text-sm text-status-warning">{t("caHierarchy.custody.compromised")}</p>
+      ) : null}
     </section>
   );
 }

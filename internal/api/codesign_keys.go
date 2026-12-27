@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,11 +46,39 @@ type CodeSigningKeyService interface {
 	KeyAdminApprovalEnforced() bool
 }
 
-// CodeSigningKeyStatus is one configured key as the list shows it.
+// The states of a key in the list. Only an active key signs.
+const (
+	CodeSigningKeyActive      = "active"
+	CodeSigningKeyOff         = "disabled"
+	CodeSigningKeyRevoked     = "revoked"
+	CodeSigningKeyRetired     = "retired"
+	CodeSigningKeyEnded       = "ended"
+	CodeSigningKeyNotYetValid = "not_yet_valid"
+)
+
+// Where a key was named.
+const (
+	CodeSigningKeyFromConfiguration = "configuration"
+	CodeSigningKeyFromAPI           = "api"
+)
+
+// CodeSigningKeyStatus is one key as the list shows it.
 type CodeSigningKeyStatus struct {
 	KeyID     string `json:"key_id"`
 	State     string `json:"state"`
 	Algorithm string `json:"algorithm"`
+	// Source is "configuration" or "api".
+	Source string `json:"source"`
+	// Compromised says that a certificate for the key was revoked, or is being revoked, for
+	// keyCompromise.
+	Compromised                 bool       `json:"compromised,omitempty"`
+	CertificateRevokedAt        *time.Time `json:"certificate_revoked_at,omitempty"`
+	CertificateRevocationReason string     `json:"certificate_revocation_reason,omitempty"`
+	CertificateEndsSoon         bool       `json:"certificate_ends_soon,omitempty"`
+	// Replaces and ReplacedBy link the keys of an exchange.
+	Replaces   string     `json:"replaces,omitempty"`
+	ReplacedBy string     `json:"replaced_by,omitempty"`
+	RetiredAt  *time.Time `json:"retired_at,omitempty"`
 	// Location is "signer" or the name of the HSM or KMS provider that holds the key.
 	Location       string     `json:"location"`
 	DisabledBy     string     `json:"disabled_by,omitempty"`
@@ -94,6 +124,175 @@ func CodeSigningKeyDisabledRefusal(keyID, reason string) *CodeSigningRefusal {
 	}
 	return &CodeSigningRefusal{Code: CodeSigningKeyDisabled, Detail: detail +
 		". Switch it on with code-signing keys enable, or sign with another key."}
+}
+
+// CodeSigningKeyCreateRequest names a key to make in the signer.
+type CodeSigningKeyCreateRequest struct {
+	KeyID string `json:"key_id"`
+	// Algorithm is ecdsa-p256 (the default), rsa-2048, rsa-3072 or rsa-4096.
+	Algorithm string `json:"algorithm,omitempty"`
+}
+
+// CodeSigningKeyExchangeRequest asks for a new key in place of one.
+type CodeSigningKeyExchangeRequest struct {
+	NewKeyID string `json:"new_key_id"`
+	Reason   string `json:"reason"`
+	// CAID and ProfileName get the new key its certificate. A key that has a certificate
+	// needs both.
+	CAID        string `json:"ca_id,omitempty"`
+	ProfileName string `json:"profile_name,omitempty"`
+	CommonName  string `json:"common_name,omitempty"`
+	TTLSeconds  int64  `json:"ttl_seconds,omitempty"`
+}
+
+// CodeSigningKeyAdministration is implemented by a code-signing service that makes and
+// exchanges keys. Where two-person control is on, each consumes a single-use approval.
+type CodeSigningKeyAdministration interface {
+	CreateKey(ctx context.Context, tenantID, principal string, req CodeSigningKeyCreateRequest, idempotencyKey string) (CodeSigningKeyStatus, error)
+	ExchangeKey(ctx context.Context, tenantID, principal, keyID string, req CodeSigningKeyExchangeRequest, idempotencyKey string,
+		issue func(ctx context.Context, csrPEM string) (chainPEM string, err error)) (CodeSigningKeyStatus, error)
+}
+
+// codeSigningKeyName is what a new key may be called: it appears in commands, paths and
+// records.
+var codeSigningKeyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+const codeSigningKeyNameRule = "must start with a letter or digit and hold up to 64 letters, digits, dots, underscores and hyphens"
+
+func (a *API) codeSigningKeyAdministration() (CodeSigningKeyAdministration, bool) {
+	svc, ok := a.codeSigning.(CodeSigningKeyAdministration)
+	return svc, ok && a.codeSigning != nil
+}
+
+func (a *API) createCodeSigningKey(w http.ResponseWriter, r *http.Request) {
+	svc, ok := a.codeSigningKeyAdministration()
+	if !ok {
+		a.writeError(w, codeSigningDisabledProblem())
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))
+		return
+	}
+	var req CodeSigningKeyCreateRequest
+	if err := decodeJSON(r, &req); err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	req.KeyID, req.Algorithm = strings.TrimSpace(req.KeyID), strings.ToLower(strings.TrimSpace(req.Algorithm))
+	if !codeSigningKeyName.MatchString(req.KeyID) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "key_id "+codeSigningKeyNameRule))
+		return
+	}
+	if req.Algorithm != "" && !slices.Contains(codeSigningKeyAlgorithms, req.Algorithm) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "algorithm is one of "+strings.Join(codeSigningKeyAlgorithms, ", ")))
+		return
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.gateCodeSigningKeyAdmin(r, req.KeyID, "create_key", map[string]any{"algorithm": req.Algorithm}); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		status, err := svc.CreateKey(ctx, tenantID, principal, req, idempotencyKey)
+		if err != nil {
+			return 0, nil, mapCodeSigningKeyAdminError(err)
+		}
+		return http.StatusCreated, status, nil
+	})
+}
+
+var codeSigningKeyAlgorithms = []string{"ecdsa-p256", "rsa-2048", "rsa-3072", "rsa-4096"}
+
+// exchangeCodeSigningKey makes a new key in place of one, certifies it and closes the old
+// one. The CA issues through the same gate as any managed-CA leaf.
+func (a *API) exchangeCodeSigningKey(w http.ResponseWriter, r *http.Request) {
+	svc, ok := a.codeSigningKeyAdministration()
+	if !ok {
+		a.writeError(w, codeSigningDisabledProblem())
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))
+		return
+	}
+	var req CodeSigningKeyExchangeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	req, err := a.completeKeyExchange(r, req)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	keyID := strings.TrimSpace(r.PathValue("key_id"))
+	if err := a.gateCodeSigningKeyAdmin(r, keyID, "exchange_key", map[string]any{
+		"new_key_id": req.NewKeyID, "ca_id": req.CAID, "profile": req.ProfileName,
+	}); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		status, err := svc.ExchangeKey(ctx, tenantID, principal, keyID, req, idempotencyKey,
+			func(ctx context.Context, csrPEM string) (string, error) {
+				issued, err := a.issueManagedLeaf(ctx, tenantID, req.CAID, caIssueLeafJSON{
+					CSRPem: csrPEM, TTLSeconds: req.TTLSeconds, ProfileName: req.ProfileName,
+				}, nil)
+				return issued.CertificatePEM, err
+			})
+		switch {
+		case errors.Is(err, ErrCodeSigningKeyNotFound):
+			return 0, nil, errStatus(http.StatusNotFound, "no code-signing key with this id")
+		case errors.Is(err, ErrCodeSigningChainInvalid):
+			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
+		case err != nil:
+			return 0, nil, mapCodeSigningKeyAdminError(err)
+		}
+		return http.StatusOK, status, nil
+	})
+}
+
+// completeKeyExchange checks the request and fills what the profile can say, before anybody
+// is asked to approve.
+func (a *API) completeKeyExchange(r *http.Request, req CodeSigningKeyExchangeRequest) (CodeSigningKeyExchangeRequest, error) {
+	req.NewKeyID, req.Reason = strings.TrimSpace(req.NewKeyID), strings.TrimSpace(req.Reason)
+	req.CAID, req.ProfileName = strings.TrimSpace(req.CAID), strings.TrimSpace(req.ProfileName)
+	if !codeSigningKeyName.MatchString(req.NewKeyID) {
+		return req, errStatus(http.StatusBadRequest, "new_key_id "+codeSigningKeyNameRule)
+	}
+	if req.Reason == "" || len(req.Reason) > maxCodeSigningKeyReason {
+		return req, errStatus(http.StatusBadRequest, "a reason of 1 to 500 characters is required: say why the key is exchanged")
+	}
+	if req.CAID == "" && req.ProfileName == "" {
+		return req, nil
+	}
+	if a.caHierarchy == nil {
+		return req, ErrCAHierarchyUnavailable
+	}
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		return req, errStatus(http.StatusUnauthorized, "missing or invalid tenant")
+	}
+	filled, err := a.completeKeyIssueRequest(r.Context(), tenantID, CodeSigningKeyIssueRequest{
+		CAID: req.CAID, ProfileName: req.ProfileName, CommonName: req.CommonName, TTLSeconds: req.TTLSeconds,
+	})
+	if err != nil {
+		return req, err
+	}
+	req.CommonName, req.TTLSeconds = filled.CommonName, filled.TTLSeconds
+	return req, nil
 }
 
 func (a *API) codeSigningKeyOperations() (CodeSigningKeyOperations, bool) {

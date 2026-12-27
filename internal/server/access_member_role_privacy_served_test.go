@@ -81,7 +81,7 @@ func runServedPendingMemberRolePrivacyCase(t *testing.T, name string, projected,
 		t.Fatalf("old browser session: %v", err)
 	}
 	oldToken, err := st.CreateAPIToken(ctx, store.APITokenRecord{
-		TenantID: tenantID, Subject: subject, TokenHash: strings.Repeat("c", 64), Scopes: []string{"certificates:read"},
+		TenantID: tenantID, Subject: subject, MintedBy: subject, TokenHash: strings.Repeat("c", 64), Scopes: []string{"certificates:read"},
 	})
 	if err != nil {
 		t.Fatalf("old subject token: %v", err)
@@ -160,7 +160,7 @@ func runServedPendingMemberRolePrivacyCase(t *testing.T, name string, projected,
 		t.Fatalf("fresh post-rehire browser session: %v", err)
 	}
 	newToken, err := st.CreateAPIToken(ctx, store.APITokenRecord{
-		TenantID: tenantID, Subject: subject, TokenHash: strings.Repeat("d", 64), Scopes: []string{"certificates:read"},
+		TenantID: tenantID, Subject: subject, MintedBy: subject, TokenHash: strings.Repeat("d", 64), Scopes: []string{"certificates:read"},
 	})
 	if err != nil {
 		t.Fatalf("fresh post-rehire token: %v", err)
