@@ -67,6 +67,10 @@ const (
 	HostHeldKeyUnsupportedDetail = "this agent build or connector cannot prove that the host holds the key of the certificate that it reported"
 )
 
+// HeldKeyUnvouchedReason begins the reason of a refusal where the host did hold the key and
+// only nobody vouches for the certificate. That is a question for a person, not an incident.
+const HeldKeyUnvouchedReason = "the host holds the key of the certificate that it reported, but no authority that you know signed it"
+
 const heldKeyRefusedReason = "HOST_HELD_KEY_NOT_PROVEN"
 
 // HeldKeyRefusedError refuses a signing request whose proof is missing or wrong.

@@ -22,7 +22,6 @@ import (
 	"trstctl.com/trstctl/internal/connector/native"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
-	"trstctl.com/trstctl/internal/heldkey"
 	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -217,17 +216,19 @@ type identityConnectorTargetRequest struct {
 }
 
 type endpointBindingRequest struct {
-	PoolIdentityID      string                   `json:"pool_identity_id,omitempty"`
-	SubjectKeyAlgorithm string                   `json:"subject_key_algorithm,omitempty"`
-	OwnerID             string                   `json:"owner_id"`
-	ReplaceIdentityID   string                   `json:"replace_identity_id,omitempty"`
-	IdentityName        string                   `json:"identity_name"`
-	ProfileName         string                   `json:"profile_name,omitempty"`
-	TargetID            string                   `json:"target_id"`
-	Target              *deploymentTargetRequest `json:"target"`
-	Issuer              endpointIssuerRequest    `json:"issuer"`
-	Reason              string                   `json:"reason"`
-	PreviewFingerprint  string                   `json:"preview_fingerprint"`
+	PoolIdentityID      string `json:"pool_identity_id,omitempty"`
+	SubjectKeyAlgorithm string `json:"subject_key_algorithm,omitempty"`
+	OwnerID             string `json:"owner_id"`
+	// ConfirmedCertificate is the person's answer about the certificate that the preview showed.
+	ConfirmedCertificate string                   `json:"confirmed_certificate_sha256,omitempty"`
+	ReplaceIdentityID    string                   `json:"replace_identity_id,omitempty"`
+	IdentityName         string                   `json:"identity_name"`
+	ProfileName          string                   `json:"profile_name,omitempty"`
+	TargetID             string                   `json:"target_id"`
+	Target               *deploymentTargetRequest `json:"target"`
+	Issuer               endpointIssuerRequest    `json:"issuer"`
+	Reason               string                   `json:"reason"`
+	PreviewFingerprint   string                   `json:"preview_fingerprint"`
 	// WildcardAcknowledged is a person's acceptance that one key then works for
 	// every host directly under the domain.
 	WildcardAcknowledged bool `json:"wildcard_blast_radius_acknowledged,omitempty"`
@@ -306,12 +307,14 @@ type endpointBindingPreviewResponse struct {
 	Target                  endpointBindingTargetSummary `json:"target"`
 	Custody                 endpointBindingCustody       `json:"custody"`
 	Changes                 []string                     `json:"changes"`
-	QueuedLifecycleIntents  []string                     `json:"queued_lifecycle_intents"`
-	RecoverySteps           []string                     `json:"recovery_steps"`
-	RecoveryReadiness       *endpointRecoveryReadiness   `json:"recovery_readiness,omitempty"`
-	VerificationSteps       []string                     `json:"verification_steps"`
-	PreviewWrites           []string                     `json:"preview_writes"`
-	PreviewExternalEffects  []string                     `json:"preview_external_effects"`
+	// DestinationCertificate is set when a person has to say that a certificate is theirs.
+	DestinationCertificate *endpointDestinationCertificate `json:"destination_certificate,omitempty"`
+	QueuedLifecycleIntents []string                        `json:"queued_lifecycle_intents"`
+	RecoverySteps          []string                        `json:"recovery_steps"`
+	RecoveryReadiness      *endpointRecoveryReadiness      `json:"recovery_readiness,omitempty"`
+	VerificationSteps      []string                        `json:"verification_steps"`
+	PreviewWrites          []string                        `json:"preview_writes"`
+	PreviewExternalEffects []string                        `json:"preview_external_effects"`
 }
 
 type connectorTargetActionRequest struct {
@@ -1303,6 +1306,13 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 				endpointOwnerReadinessMessage(owner, why))
 		}
 	}
+	continuedFailed, resumes, err := a.continuedInstall(ctx, tenantID, req)
+	if err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
+	if resumes {
+		req.TargetID, req.Target = continuedFailed.TargetID, nil
+	}
 	target, err := a.endpointBindingPreviewTarget(ctx, tenantID, req)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1316,7 +1326,8 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if err != nil {
 		return endpointBindingPreviewResponse{}, errWithStatus(http.StatusUnprocessableEntity, err)
 	}
-	if err := a.requireProvableTakeover(ctx, tenantID, agentID, req.IdentityName, target); err != nil {
+	certificate, err := a.reviewDestinationCertificate(ctx, tenantID, agentID, req.IdentityName, req.ConfirmedCertificate, target)
+	if err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
 	if err := a.validateEndpointExecutionReady(ctx, tenantID, target); err != nil {
@@ -1393,10 +1404,12 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		if existing.Name != req.IdentityName {
 			return endpointBindingPreviewResponse{}, errStatus(http.StatusConflict, "existing identity changed during preview; preview again")
 		}
-		if err := store.ValidateIdentityEndpointIssuer(existing, store.IdentityEndpointIssuer{
-			OwnerID: req.OwnerID, Source: issuer.Source, ID: issuer.ID, Name: issuer.Name, SubjectKeyAlgorithm: req.SubjectKeyAlgorithm,
-		}); err != nil {
-			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
+		if !resumes {
+			if err := store.ValidateIdentityEndpointIssuer(existing, store.IdentityEndpointIssuer{
+				OwnerID: req.OwnerID, Source: issuer.Source, ID: issuer.ID, Name: issuer.Name, SubjectKeyAlgorithm: req.SubjectKeyAlgorithm,
+			}); err != nil {
+				return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
+			}
 		}
 		resp, err := a.observedIdentity(ctx, tenantID, existing)
 		if err != nil {
@@ -1404,6 +1417,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		}
 		existingResp = &resp
 		identityChange = "Continue with the existing X.509 identity " + existing.ID + " for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
+		if resumes {
+			identityChange = "Try the failed installation of " + req.IdentityName + " on " + target.Name + " again, under the request that was accepted before."
+		}
 		current, err := a.orch.IdentityProfileName(ctx, tenantID, existing)
 		if err != nil {
 			return endpointBindingPreviewResponse{}, err
@@ -1460,7 +1476,8 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		ReplacedVersion         uint64                                  `json:"replaced_identity_version,omitempty"`
 		PoolDigest              string                                  `json:"pool_digest,omitempty"`
 		WildcardAcknowledged    bool                                    `json:"wildcard_blast_radius_acknowledged,omitempty"`
-	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest, wildcard}
+		Certificate             *endpointDestinationCertificate         `json:"destination_certificate,omitempty"`
+	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest, wildcard, certificate}
 	raw, err := json.Marshal(fingerprintInput)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1518,6 +1535,9 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		changes[len(changes)-3] = "Write the new certificate and its key to " + target.Name + " through " + target.Connector + ". If it refuses them, it keeps what it has, and trstctl tries again by itself."
 		changes[len(changes)-1] = "trstctl makes the key and sends it to " + target.Connector + ". No server makes a key of its own here."
 	}
+	if certificate != nil && certificate.Confirmed {
+		changes = append(changes, destinationCertificateFact(certificate))
+	}
 	if wildcard {
 		changes = append(changes, "The certificate and its key work for every host directly under "+strings.TrimPrefix(req.IdentityName, "*.")+". Somebody who takes the key from this server can pretend to be any of them.")
 	}
@@ -1548,17 +1568,18 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		ReplacedIdentityVersion: replacedVersion,
 		replacementSource:       replaced,
 		PoolIdentityID:          req.PoolIdentityID, poolDigest: poolDigest,
-		Capability:         "endpoint_binding",
-		Ready:              true,
-		EffectFree:         true,
-		RequestFingerprint: fingerprint,
-		OwnerID:            req.OwnerID,
-		IdentityName:       req.IdentityName,
-		Issuer:             issuer,
-		Target:             target,
-		Custody:            custodySummary,
-		Changes:            changes,
-		CurrentKey:         currentKey, NewKey: newKey,
+		Capability:             "endpoint_binding",
+		Ready:                  certificate == nil || certificate.Confirmed,
+		DestinationCertificate: certificate,
+		EffectFree:             true,
+		RequestFingerprint:     fingerprint,
+		OwnerID:                req.OwnerID,
+		IdentityName:           req.IdentityName,
+		Issuer:                 issuer,
+		Target:                 target,
+		Custody:                custodySummary,
+		Changes:                changes,
+		CurrentKey:             currentKey, NewKey: newKey,
 		QueuedLifecycleIntents: []string{"ca.issue", "connector.deploy"},
 		RecoverySteps: []string{
 			"Stop or disable the destination before retrying if deployment is unsafe.",
@@ -1652,20 +1673,6 @@ func (a *API) endpointBindingPreviewTarget(ctx context.Context, tenantID string,
 	return endpointBindingTargetSummary{
 		Name: req.Target.Name, Connector: req.Target.Connector, Config: req.Target.Config, Enabled: true,
 	}, nil
-}
-
-// requireProvableTakeover stops a binding whose first certificate would need a proof that
-// the host cannot give, and says what a person can do instead.
-func (a *API) requireProvableTakeover(ctx context.Context, tenantID, agentID, name string, target endpointBindingTargetSummary) error {
-	if agentID == "" {
-		return nil
-	}
-	why, err := heldkey.Unprovable(ctx, a.store, tenantID, store.DeploymentTarget{ID: target.ID, Type: target.Connector, Config: target.Config}, agentID, []string{name})
-	if err != nil || why == "" {
-		return err
-	}
-	return errStatus(http.StatusUnprocessableEntity, "the host's own scan reported a certificate in a file of this destination, so the host has to prove that it holds its key, and "+
-		why+". If the old key is lost and this host is to get a certificate all the same, set \"old_key_lost\": true in the destination's settings")
 }
 
 func (a *API) resolveEndpointIssuer(ctx context.Context, tenantID string, req endpointIssuerRequest) (endpointIssuerSummary, error) {

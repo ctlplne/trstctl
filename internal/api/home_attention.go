@@ -190,9 +190,17 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	asked := make(map[string]*identityInstallRefusal, len(installs))
+	for _, site := range installs {
+		asked[site.IdentityID] = installRefusalOf(site)
+	}
+	if err := a.askAboutDestinations(r.Context(), tenantID, asked); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	for _, site := range installs {
 		out.InstallationsRefused = append(out.InstallationsRefused, homeRefusedInstallation{
-			IdentityID: site.IdentityID, Name: site.Name, identityInstallRefusal: *installRefusalOf(site)})
+			IdentityID: site.IdentityID, Name: site.Name, identityInstallRefusal: *asked[site.IdentityID]})
 	}
 	refused, err := a.store.ExternalCAWaitingRefusals(r.Context(), tenantID)
 	if err != nil {

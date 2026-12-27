@@ -15,6 +15,8 @@ type RenewalHealth struct {
 	Failing int64 // the last renewal failed
 	Overdue int64 // under a sixth of its life is left, or it was revoked, and nothing replaced it
 	Expired int64 // it has expired
+	// Uninstalled counts installations that failed: the new certificate is not there.
+	Uninstalled int64
 }
 
 // RenewalHealth reads the counts as of now. The scheduler starts a renewal in
@@ -43,5 +45,9 @@ func (s *Store) RenewalHealth(ctx context.Context, now time.Time) (RenewalHealth
 		        AND replacement.attributes->>'endpoint_replaces_identity_id' = i.id::text
 		        AND replacement.status IN ('issued', 'deployed', 'renewing', 'renewal_failed'))`, now.UTC()).
 		Scan(&out.Failing, &out.Overdue, &out.Expired)
+	if err != nil {
+		return out, err
+	}
+	out.Uninstalled, err = s.countFailedInstallations(ctx)
 	return out, err
 }

@@ -1,3 +1,4 @@
+import { useFailedInstallations } from "@/lib/useFailedInstallations";
 import { onlyTrstctlCertificates } from "@/lib/kubernetesProvenance";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
@@ -234,6 +235,7 @@ export function outcomeData(
   succeededLabel: string,
   failedLabel: string,
   now: number,
+  failedInstallationsAt: string[] = [],
 ): StackedTimeBarDatum[] {
   const dayNumber = calendarDays(timeZone);
   const today = dayNumber(now);
@@ -255,6 +257,7 @@ export function outcomeData(
     if (succeeded) buckets[index]!.success += 1;
     else buckets[index]!.failure += 1;
   };
+  for (const at of failedInstallationsAt) add(at, false);
   for (const run of runs) {
     if (run.status !== "succeeded" && run.status !== "failed") continue;
     add(run.completed_at || run.updated_at || run.created_at, run.status === "succeeded");
@@ -295,6 +298,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
   const { user } = useAuth();
   const canVisit = (path: string) => hasAnyPermission(user, permissionAnyForPath(path));
   const { t, locale, timeZone, formatDateTime, formatNumber } = useTranslation();
+  const installations = useFailedInstallations();
   const { certificates, onExpiryBoundary } = props;
   const [now, setNow] = useState(Date.now);
   const [showAllActions, setShowAllActions] = useState(false);
@@ -506,16 +510,29 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       latestDeliveryByTarget.set(key, delivery);
     }
   }
+  // A failed installation has no certificate to scope it by: it counts as the server lists it.
+  const uninstalled = new Set(installations.map((site) => site.identity_id));
   const deploymentIssues = [...latestDeliveryByTarget.values()]
+    .filter((delivery) => !uninstalled.has(delivery.identity_id ?? ""))
     .map((delivery) => deliveryIssue(delivery, now))
-    .filter((issue): issue is NonNullable<ReturnType<typeof deliveryIssue>> => issue !== null);
+    .filter((issue): issue is NonNullable<ReturnType<typeof deliveryIssue>> => issue !== null)
+    .concat(installations.map(() => "failed" as const));
   const deploymentFailures = deploymentIssues.length;
   const onlyExplicitDeploymentFailures = deploymentIssues.length > 0 && deploymentIssues.every((issue) => issue === "failed");
   const arrivalRange = (start: number, end: number) => t("certificateCockpit.arrival.range", { start: String(start), end: String(end) });
   const arrival = props.health.expiring_by_15_days
     ? props.health.expiring_by_15_days.map((value, index) => ({ label: arrivalRange(index * 15, index * 15 + 14), value, tone: "warning" as const }))
     : workArrivalData(props.certificates, now, arrivalRange);
-  const outcomes = outcomeData(scopedRuns, scopedDeliveries, locale, timeZone, t("audit.design.result.succeeded"), t("audit.design.result.failed"), now);
+  const outcomes = outcomeData(
+    scopedRuns,
+    scopedDeliveries.filter((delivery) => !uninstalled.has(delivery.identity_id ?? "")),
+    locale,
+    timeZone,
+    t("audit.design.result.succeeded"),
+    t("audit.design.result.failed"),
+    now,
+    installations.map((site) => site.at),
+  );
   const deadUrgent = (props.notifications ?? []).filter(
     (notification) =>
       notification.status === "dead" &&

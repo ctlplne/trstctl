@@ -183,7 +183,7 @@ func ValidateIdentityEndpointIssuer(identity Identity, issuer IdentityEndpointIs
 	}
 	// The served identity API also accepts the historical "x509" spelling.
 	if x509 := identity.Kind == KindX509Certificate || identity.Kind == "x509"; x509 && identity.Status != "requested" {
-		return fmt.Errorf("%w: %s is set up already as identity %s (%s). To change its owner, CA, profile or key, name that identity in replace_identity_id; to add a server for the same name, name it in pool_identity_id; a plain renewal needs neither",
+		return fmt.Errorf("%w: %s is set up already as identity %s (%s). Open it under Machine identities. To change its owner, CA, rule or key, replace that managed certificate on the Destinations page; to serve the same name from another host, add a server there; a plain renewal needs neither",
 			ErrIdentityEnrollmentConflict, identity.Name, identity.ID, identity.Status)
 	}
 	if (identity.Kind != KindX509Certificate && identity.Kind != "x509") || identity.Status != "requested" || identity.OwnerID != issuer.OwnerID {

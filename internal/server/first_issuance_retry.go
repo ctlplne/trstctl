@@ -44,6 +44,15 @@ func (s *Server) retryWithVaultIntent(ctx context.Context, tenantID, identityID,
 	} else if found && note.Waiting() && pin == "" {
 		return d.retryAfterRefusedCertificate(ctx, tenantID, note, requestKey, retryKey, reason)
 	}
+	if pin == "" {
+		failed, found, err := s.store.FailedHostInstall(ctx, tenantID, identityID)
+		if err != nil {
+			return store.FirstIssuanceRetryReceipt{}, err
+		}
+		if found && (requestKey == "" || requestKey == failed.RequestKey) {
+			return d.retryHostInstall(ctx, tenantID, identityID, retryKey, reason, failed)
+		}
+	}
 	if requestKey == "" {
 		return store.FirstIssuanceRetryReceipt{}, fmt.Errorf("%w: no refused certificate waits for this identity; give the request_key of the failed issuance", store.ErrIssuanceRetryUnavailable)
 	}
@@ -73,6 +82,12 @@ func (s *Server) FirstIssuanceRetryReadiness(ctx context.Context, tenantID, iden
 		return result, err
 	} else if found && note.Waiting() {
 		result.Allowed, result.Reason = true, note.Sentence()
+		return result, nil
+	}
+	if _, found, err := d.store.FailedHostInstall(ctx, tenantID, identityID); err != nil {
+		return result, err
+	} else if found {
+		result.Allowed, result.Reason = true, "The installation ended without a certificate at its destination. Correct what it names, then choose Try again."
 		return result, nil
 	}
 	var command store.FirstIssuanceRetryCommand

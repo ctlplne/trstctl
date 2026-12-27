@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type Agent } from "@/lib/api";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { TryInstallAgain } from "@/components/certs/TryInstallAgain";
 import { channelReason } from "@/lib/notificationAttention";
 import { dismissWarningsReminder, warningChannelReady, warningsReminderDismissed } from "@/lib/warningsReminder";
 
@@ -141,7 +143,7 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
   });
   const data = read.data;
   if (!data) return null;
-  const rows: Array<{ key: string; text: string; to: string; show?: string }> = [];
+  const rows: Array<{ key: string; text: string; to: string; show?: string; action?: ReactNode }> = [];
   if (lines.includes("ended") && data.ended_served && data.ended_served.count > 0) {
     const first = data.ended_served.first_ends_at;
     rows.push({
@@ -224,6 +226,7 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
         to: `/identities?identity=${encodeURIComponent(site.identity_id)}`,
         show: t("home.attention.showSite"),
         text: t(key, { name: site.name, destination: site.destination, detail: site.detail }),
+        action: <TryInstallAgain identityId={site.identity_id} refusal={site} />,
       });
     }
   }
@@ -257,6 +260,7 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
           <Link to={row.to} className="font-semibold text-brand-accent underline">
             {row.show ?? t("home.attention.show")}
           </Link>
+          {row.action}
         </li>
       ))}
     </ul>

@@ -38,6 +38,8 @@ type firstIssuanceRetryRequest struct {
 	RequestKey         string `json:"request_key"`
 	Reason             string `json:"reason"`
 	VaultRefusalSHA256 string `json:"vault_refusal_sha256,omitempty"`
+	// ConfirmedCertificate answers the question about a certificate on the destination.
+	ConfirmedCertificate string `json:"confirmed_certificate_sha256,omitempty"`
 }
 
 type firstIssuanceRetryResponse struct {
@@ -106,6 +108,11 @@ func (a *API) retryFirstIssuance(w http.ResponseWriter, r *http.Request) {
 		}
 		var receipt store.FirstIssuanceRetryReceipt
 		var err error
+		if req.VaultRefusalSHA256 == "" {
+			if err := a.answerBeforeInstallRetry(ctx, tenantID, r.PathValue("id"), idempotencyKey, req.ConfirmedCertificate); err != nil {
+				return 0, nil, err
+			}
+		}
 		if req.VaultRefusalSHA256 != "" {
 			service, ok := a.firstIssuanceRetry.(vaultRefusalService)
 			if !ok {

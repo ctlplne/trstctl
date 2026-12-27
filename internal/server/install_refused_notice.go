@@ -51,7 +51,7 @@ func (a *agentService) noticeRefusedInstallation(ctx context.Context, tenantID, 
 		Kind: notify.KindRenewalFailed, TenantID: tenantID, OperationID: key, IdentityID: identityID, Subject: ident.Name,
 		OwnerID: ident.OwnerID, Severity: notify.AlertSeverityWarning,
 		Detail: what + ": the host refused it. It said: " + store.HostSaid(detail) +
-			". Repair that on the host. See /identities?identity=" + identityID + ".",
+			". " + refusalNextStep(detail) + " See /identities?identity=" + identityID + ".",
 	}
 	if owner, err := a.store.GetOwner(ctx, tenantID, ident.OwnerID); err == nil {
 		alert.OwnerName, alert.OwnerEmail = owner.Name, owner.Email
@@ -105,4 +105,12 @@ func (a *agentService) warnRefusedInstallation(ctx context.Context, tenantID, id
 		a.logger.Warn("the notice of a refused installation could not be queued",
 			slog.String("tenant_id", tenantID), slog.String("identity_id", identityID), slog.String("error", err.Error()))
 	}
+}
+
+// refusalNextStep says in the notice what a person does about the refusal.
+func refusalNextStep(detail string) string {
+	if strings.HasPrefix(store.HostSaid(detail), transport.HeldKeyUnvouchedReason) {
+		return "If your team made that certificate, choose Try again on the installation and confirm that it is yours; if nobody did, treat this as an incident."
+	}
+	return "Repair that on the host, then open the installation: it says whether it is tried again by itself or waits for Try again."
 }

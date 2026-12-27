@@ -1383,11 +1383,15 @@ func componentSchemas() map[string]*Schema {
 		}, "destination"),
 		"replaced_by_identity_id": {Type: "string", Description: "On lists: the identity whose certificate this site serves now, after a move or another reviewed replacement. This record is history."},
 		"install_refusal": object(map[string]*Schema{
-			"destination": {Type: "string", Description: "The deployment target whose agent could not install the certificate."},
-			"renewal":     {Type: "boolean", Description: "An earlier certificate is installed there and stays. False: nothing has been installed there yet."},
-			"detail":      {Type: "string", Description: "What the host said."},
-			"at":          timestamp(),
-		}, "destination", "renewal", "detail", "at"),
+			"destination":             {Type: "string", Description: "The deployment target whose agent could not install the certificate."},
+			"renewal":                 {Type: "boolean", Description: "An earlier certificate is installed there and stays. False: nothing has been installed there yet."},
+			"detail":                  {Type: "string", Description: "What the host said."},
+			"at":                      timestamp(),
+			"ended":                   {Type: "boolean", Description: "Nothing more happens by itself: ask for another try."},
+			"next_attempt_at":         timestamp(),
+			"question":                {Type: "boolean", Description: "Say that the certificate on the destination is yours when you try again."},
+			"destination_certificate": ref("EndpointDestinationCertificate"),
+		}, "destination", "renewal", "detail", "at", "ended"),
 		"renewal_blocked": {Type: "string", Description: "Why nothing can carry out a renewal now, and what to do: the destination is switched off or removed, its agent was removed, or the CA or certificate rule is retired."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
@@ -2640,7 +2644,7 @@ func componentSchemas() map[string]*Schema {
 		"identity_id": uuid(), "read_at": timestamp(),
 		"receipt": ref("ConnectorDelivery"), "certificate": ref("Certificate"),
 	}, "identity_id", "read_at")
-	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str(), "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "reason")
+	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str(), "confirmed_certificate_sha256": {Type: "string", Description: "After a failed first installation: your answer about the certificate on the destination, as for an enrollment. Leave request_key empty then."}, "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "reason")
 	firstIssuanceRetryRequest.Description = "request_key names the failed issuance. Leave it out after a CA sent a certificate that the rule refused: the identity names the order, and one more is made."
 	firstIssuanceRetry := object(map[string]*Schema{
 		"identity_id": uuid(), "request_key": str(), "retry_event_id": str(),
@@ -4309,6 +4313,7 @@ func componentSchemas() map[string]*Schema {
 		"availability": str(),
 	}, "source", "id")
 	endpointBindingPlanReq := object(map[string]*Schema{
+		"confirmed_certificate_sha256":       {Type: "string", Description: "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to."},
 		"wildcard_blast_radius_acknowledged": {Type: "boolean", Description: "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from."},
 		"pool_identity_id":                   {Type: "string", Format: "uuid", Description: "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id."},
 		"subject_key_algorithm":              {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
@@ -4322,6 +4327,7 @@ func componentSchemas() map[string]*Schema {
 		"reason":                             str(),
 	}, "owner_id", "identity_name", "issuer")
 	endpointBindingReq := object(map[string]*Schema{
+		"confirmed_certificate_sha256":       {Type: "string", Description: "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to."},
 		"wildcard_blast_radius_acknowledged": {Type: "boolean", Description: "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from."},
 		"pool_identity_id":                   {Type: "string", Format: "uuid", Description: "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id."},
 		"subject_key_algorithm":              {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
@@ -4339,6 +4345,12 @@ func componentSchemas() map[string]*Schema {
 		"id": uuid(), "name": str(), "connector": str(), "config": {Type: "object"},
 		"enabled": {Type: "boolean"}, "revision": str(),
 	}, "name", "connector", "config", "enabled")
+	endpointDestinationCertificate := object(map[string]*Schema{
+		"host": str(), "path": str(), "certificate_sha256": str(), "names": {Type: "array", Items: str()}, "issuer": str(),
+		"self_signed": {Type: "boolean"}, "authority_known": {Type: "boolean", Description: "An authority that you know signed the certificate."},
+		"host_can_prove_key": {Type: "boolean", Description: "False when only your word can settle it."},
+		"question":           str(), "confirmed": {Type: "boolean", Description: "The answer is given. Without it the preview is not ready and nothing is queued."},
+	}, "host", "path", "certificate_sha256", "self_signed", "authority_known", "host_can_prove_key", "question", "confirmed")
 	endpointBindingCustody := object(map[string]*Schema{
 		"key_origin": str(), "private_key_enters_control_plane": {Type: "boolean"}, "detail": str(),
 	}, "key_origin", "private_key_enters_control_plane", "detail")
@@ -4375,6 +4387,7 @@ func componentSchemas() map[string]*Schema {
 		"replaced_identity":         ref("Identity"),
 		"replaced_identity_version": {Type: "integer"},
 		"recovery_readiness":        ref("EndpointRecoveryReadiness"),
+		"destination_certificate":   ref("EndpointDestinationCertificate"),
 		"issuer":                    ref("EndpointIssuer"), "target": ref("EndpointBindingTarget"), "custody": ref("EndpointBindingCustody"),
 		"changes": {Type: "array", Items: str()}, "queued_lifecycle_intents": {Type: "array", Items: str()},
 		"recovery_steps": {Type: "array", Items: str()}, "verification_steps": {Type: "array", Items: str()},
@@ -4652,7 +4665,8 @@ func componentSchemas() map[string]*Schema {
 		"refused_certificates":    {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
 		"installations_refused": {Type: "array", Description: "Sites whose certificate an agent could not install, the longest waiting first.", Items: object(map[string]*Schema{
 			"identity_id": uuid(), "name": str(), "destination": str(), "renewal": {Type: "boolean"}, "detail": str(), "at": timestamp(),
-		}, "identity_id", "name", "destination", "renewal", "detail", "at")},
+			"ended": {Type: "boolean"}, "next_attempt_at": timestamp(), "question": {Type: "boolean"}, "destination_certificate": ref("EndpointDestinationCertificate"),
+		}, "identity_id", "name", "destination", "renewal", "detail", "at", "ended")},
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
 		"deliveries_failed":         {Type: "integer", Description: "Sites whose first delivery to their destination failed, so nothing is installed."},
 		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
@@ -10109,6 +10123,7 @@ func componentSchemas() map[string]*Schema {
 		"CBOMImportDocument":                    cbomImportDocument,
 		"CBOMImport":                            cbomImport,
 		"IdentityIssuanceResult":                identityIssuanceResult,
+		"EndpointDestinationCertificate":        endpointDestinationCertificate,
 		"FirstIssuanceRetryRequest":             firstIssuanceRetryRequest,
 		"FirstIssuanceRetry":                    firstIssuanceRetry,
 		"IdentityDeploymentEvidence":            identityDeploymentEvidence,

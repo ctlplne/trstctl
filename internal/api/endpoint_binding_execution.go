@@ -203,6 +203,11 @@ func (a *API) bindEndpoint(ctx context.Context, tenantID string, req endpointBin
 			return none, prepared, err
 		}
 	}
+	if continued, found, err := a.continuedInstall(ctx, tenantID, req); err != nil {
+		return none, prepared, err
+	} else if found {
+		return a.continueInstall(ctx, tenantID, req, key, continued)
+	}
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	requestJSON, err := json.Marshal(struct {
 		Subject string
@@ -263,6 +268,9 @@ func (a *API) endpointEnrollmentSnapshot(ctx context.Context, tenantID, keyDiges
 		preview, err := a.endpointBindingPreview(ctx, tenantID, req)
 		if err != nil {
 			return nil, err
+		}
+		if !preview.Ready {
+			return nil, unansweredDestination(preview.DestinationCertificate)
 		}
 		if req.PreviewFingerprint == "" {
 			return nil, errStatus(http.StatusConflict, "preview_fingerprint is required; preview the exact endpoint before enrollment; nothing was queued or changed")
@@ -330,6 +338,9 @@ func (a *API) validateEndpointEnrollmentSnapshot(ctx context.Context, tenantID s
 		return errStatus(http.StatusConflict, "endpoint certificate profile or approval policy changed after review; build a fresh preview with a new request key")
 	}
 	if err := a.endpointIssuanceRefusal(ctx, tenantID, snapshot.Preview.Target, snapshot.Preview.ExistingIdentity); err != nil {
+		return err
+	}
+	if err := a.validateReviewedDestinationCertificate(ctx, tenantID, req, snapshot.Preview); err != nil {
 		return err
 	}
 	if req.TargetID != "" {
@@ -412,6 +423,9 @@ func (a *API) prepareEndpointEnrollment(ctx context.Context, tenantID, keyDigest
 		}
 		identity, version, err := a.store.IdentityApprovalTarget(ctx, tenantID, identity.ID)
 		if err != nil {
+			return nil, err
+		}
+		if err := a.recordDestinationAnswer(ctx, tenantID, keyDigest, req, target.ID, snapshot.Preview.DestinationCertificate); err != nil {
 			return nil, err
 		}
 		return json.Marshal(endpointEnrollmentPrepared{Identity: identity, Version: version, Target: target})

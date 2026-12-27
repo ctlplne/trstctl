@@ -8076,6 +8076,7 @@ EndpointBindingCustody = TypedDict(
 EndpointBindingPlanRequest = TypedDict(
     'EndpointBindingPlanRequest',
     {
+        'confirmed_certificate_sha256': str,
         'identity_name': str,
         'issuer': dict[str, Any],
         'owner_id': str,
@@ -8099,6 +8100,7 @@ EndpointBindingPreview = TypedDict(
         'changes': list[str],
         'current_key': str,
         'custody': dict[str, Any],
+        'destination_certificate': dict[str, Any],
         'effect_free': bool,
         'existing_identity': dict[str, Any],
         'existing_identity_version': int,
@@ -8128,6 +8130,7 @@ EndpointBindingPreview = TypedDict(
 EndpointBindingRequest = TypedDict(
     'EndpointBindingRequest',
     {
+        'confirmed_certificate_sha256': str,
         'identity_name': str,
         'issuer': dict[str, Any],
         'owner_id': str,
@@ -8205,6 +8208,23 @@ EndpointCustodySummary = TypedDict(
         'host_generated': int,
         'migrated_percent': int,
         'targets': int,
+    },
+    total=False,
+)
+
+EndpointDestinationCertificate = TypedDict(
+    'EndpointDestinationCertificate',
+    {
+        'authority_known': bool,
+        'certificate_sha256': str,
+        'confirmed': bool,
+        'host': str,
+        'host_can_prove_key': bool,
+        'issuer': str,
+        'names': list[str],
+        'path': str,
+        'question': str,
+        'self_signed': bool,
     },
     total=False,
 )
@@ -9479,6 +9499,7 @@ FirstIssuanceRetry = TypedDict(
 FirstIssuanceRetryRequest = TypedDict(
     'FirstIssuanceRetryRequest',
     {
+        'confirmed_certificate_sha256': str,
         'reason': str,
         'request_key': str,
         'vault_refusal_sha256': str,

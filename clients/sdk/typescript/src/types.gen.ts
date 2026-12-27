@@ -23605,6 +23605,8 @@ export interface components {
             private_key_enters_control_plane: boolean;
         };
         EndpointBindingPlanRequest: {
+            /** @description Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to. */
+            confirmed_certificate_sha256?: string;
             identity_name: string;
             issuer: components["schemas"]["EndpointIssuer"];
             /** Format: uuid */
@@ -23637,6 +23639,7 @@ export interface components {
             /** @description The key the site has now, such as RSA 2048, when the inventory holds the certificate that the destination serves. */
             current_key?: string;
             custody: components["schemas"]["EndpointBindingCustody"];
+            destination_certificate?: components["schemas"]["EndpointDestinationCertificate"];
             effect_free: boolean;
             existing_identity?: components["schemas"]["Identity"];
             existing_identity_version?: number;
@@ -23677,6 +23680,8 @@ export interface components {
             wildcard_blast_radius_acknowledged?: boolean;
         };
         EndpointBindingRequest: {
+            /** @description Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to. */
+            confirmed_certificate_sha256?: string;
             identity_name: string;
             issuer: components["schemas"]["EndpointIssuer"];
             /** Format: uuid */
@@ -23754,6 +23759,21 @@ export interface components {
             host_generated: number;
             migrated_percent: number;
             targets: number;
+        };
+        EndpointDestinationCertificate: {
+            /** @description An authority that you know signed the certificate. */
+            authority_known: boolean;
+            certificate_sha256: string;
+            /** @description The answer is given. Without it the preview is not ready and nothing is queued. */
+            confirmed: boolean;
+            host: string;
+            /** @description False when only your word can settle it. */
+            host_can_prove_key: boolean;
+            issuer?: string;
+            names?: string[];
+            path: string;
+            question: string;
+            self_signed: boolean;
         };
         EndpointHostReadiness: {
             /** Format: date-time */
@@ -24858,6 +24878,8 @@ export interface components {
         };
         /** @description request_key names the failed issuance. Leave it out after a CA sent a certificate that the rule refused: the identity names the order, and one more is made. */
         FirstIssuanceRetryRequest: {
+            /** @description After a failed first installation: your answer about the certificate on the destination, as for an enrollment. Leave request_key empty then. */
+            confirmed_certificate_sha256?: string;
             reason: string;
             request_key?: string;
             /** @description Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery. */
@@ -25266,10 +25288,15 @@ export interface components {
                 /** Format: date-time */
                 at: string;
                 destination: string;
+                destination_certificate?: components["schemas"]["EndpointDestinationCertificate"];
                 detail: string;
+                ended: boolean;
                 /** Format: uuid */
                 identity_id: string;
                 name: string;
+                /** Format: date-time */
+                next_attempt_at?: string;
+                question?: boolean;
                 renewal: boolean;
             }[];
             /** @description Sites whose installed certificate no check has found at its listener yet. */
@@ -25465,8 +25492,15 @@ export interface components {
                 at: string;
                 /** @description The deployment target whose agent could not install the certificate. */
                 destination: string;
+                destination_certificate?: components["schemas"]["EndpointDestinationCertificate"];
                 /** @description What the host said. */
                 detail: string;
+                /** @description Nothing more happens by itself: ask for another try. */
+                ended: boolean;
+                /** Format: date-time */
+                next_attempt_at?: string;
+                /** @description Say that the certificate on the destination is yours when you try again. */
+                question?: boolean;
                 /** @description An earlier certificate is installed there and stays. False: nothing has been installed there yet. */
                 renewal: boolean;
             };

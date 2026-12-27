@@ -1340,6 +1340,7 @@ type Server struct {
 	mLifecycleFailures *observ.Counter
 	mLifecycleLastOK   *observ.Gauge
 	mRenewalsFailing   *observ.Gauge
+	mUninstalled       *observ.Gauge
 	mTokensEnding      *observ.Gauge
 	mCAClientExpiry    *observ.GaugeVec
 	caClientCerts      map[string]string // files of the certificates shown to external CAs, by CA
@@ -3500,6 +3501,7 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mLifecycleLastOK = s.registry.Gauge("trstctl_lifecycle_scheduler_last_success_timestamp_seconds", "Unix timestamp of the last successful lifecycle scheduler sweep.")
 	s.mLifecycleFailures = s.registry.CounterVec("trstctl_lifecycle_scheduler_failures_total", "Lifecycle scheduler sweeps that failed.", nil).WithLabelValues()
 	s.mRenewalsFailing = s.registry.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.")
+	s.mUninstalled = s.registry.Gauge("trstctl_installations_failed", "Sites where an agent could not install the new certificate, as Home lists them.")
 	s.mTokensEnding = s.registry.Gauge("trstctl_api_tokens_ending", "API tokens to replace now: they end within 14 days, or a quarter of their life if that is shorter.")
 	for _, external := range d.ExternalCAs {
 		if external.ClientCertFile != "" {
@@ -4987,6 +4989,7 @@ func (s *Server) sampleRenewalHealth(ctx context.Context) error {
 		return err
 	}
 	s.mRenewalsFailing.Set(float64(health.Failing))
+	s.mUninstalled.Set(float64(health.Uninstalled))
 	s.mRenewalsOverdue.Set(float64(health.Overdue))
 	s.mServedExpired.Set(float64(health.Expired))
 	return nil

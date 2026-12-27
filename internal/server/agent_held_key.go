@@ -40,6 +40,9 @@ func (a *agentService) checkHeldKey(ctx context.Context, info mtls.PeerCertInfo,
 	})
 	var refusal *heldkey.Refusal
 	if errors.As(err, &refusal) {
+		if err := a.store.NoteAgentJobRefusal(ctx, info.TenantID, req.JobID, refusal.Reason); err != nil {
+			return "", status.Error(codes.Unavailable, "the refusal could not be recorded; retry later")
+		}
 		a.reportUnprovenKey(ctx, info, req.JobID, intent, refusal.Reason)
 		return "", transport.HeldKeyRefusedError("no certificate was signed: " + refusal.Reason)
 	}
@@ -63,11 +66,15 @@ func (a *agentService) reportUnprovenKey(ctx context.Context, info mtls.PeerCert
 		return
 	}
 	key := "held-key:" + strconv.FormatInt(jobID, 10)
+	severity, next := notify.AlertSeverityCritical, "Treat this as a security incident until you know why the host reported that certificate."
+	if (&heldkey.Refusal{Reason: reason}).Question() {
+		severity, next = notify.AlertSeverityWarning, "If your team made that certificate, for example a placeholder, choose Try again on the installation and confirm that it is yours. If nobody on your team made it, treat this as an incident."
+	}
 	payload, err := json.Marshal(notify.Alert{
 		Kind: notify.KindHeldKeyNotProven, TenantID: info.TenantID, OperationID: key, Subject: info.CommonName,
-		Severity: notify.AlertSeverityCritical,
+		Severity: severity,
 		Detail: "Agent " + info.CommonName + " was asked to prove that it holds the key of a certificate that it reported: " + reason +
-			". No certificate was signed for it. Treat this as a security incident until you know why the host reported that certificate.",
+			". No certificate was signed for it. " + next,
 	})
 	if err == nil {
 		err = a.store.WithTenant(ctx, info.TenantID, func(tx pgx.Tx) error {

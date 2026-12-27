@@ -84,6 +84,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { ReadinessPanel, ValidityReadinessPanel, DeploymentReceipts, RenewalHistory, AssuranceRecordPanel } from "@/components/certs";
 import { backendReviewPath } from "@/lib/backendReview";
 import { LifecycleCockpit } from "@/components/certs/LifecycleCockpit";
+import { FailedInstallations } from "@/components/certs/FailedInstallations";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 import type { GridViewPrimitive } from "@/lib/gridViews";
 import { revocationReasons } from "@/lib/revocation";
@@ -1460,6 +1461,7 @@ function CertificateWorkspace() {
           )}
           {tab === "inventory" && (
             <div {...tabPanelProps("certs", "inventory")} className="grid min-w-0 max-w-full gap-4">
+              <FailedInstallations />
               {!health && healthQuery.error && <ErrorState title={t("certificateCockpit.snapshot.unavailable")} />}
               {health && (
                 <LifecycleCockpit

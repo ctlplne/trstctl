@@ -1019,6 +1019,10 @@ func (a *agentService) recordAgentConnectorDelivery(
 		fingerprint = ""
 		detail = "attempt failed on enrolled agent " + info.CommonName + "; delivery is not confirmed"
 		if safe := a.agentDetailForHistory(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), req); safe != "" {
+			safe, err := a.withOwnReason(ctx, info.TenantID, req.JobID, safe)
+			if err != nil {
+				return err
+			}
 			detail += ": " + safe
 		}
 	}
@@ -2642,4 +2646,18 @@ func roleRefusalKey(tenantID, agent string, roles, refused []string) string {
 	k := slices.Clone(refused)
 	slices.Sort(k)
 	return tenantID + "\x00" + agent + "\x00" + strings.Join(r, ",") + "\x00" + strings.Join(k, ",")
+}
+
+// withOwnReason replaces the host's lines under a refused proof with the control plane's
+// own reason, which the host's fixed phrase does not carry.
+func (a *agentService) withOwnReason(ctx context.Context, tenantID string, jobID int64, detail string) (string, error) {
+	phrase, _ := transport.SplitHostDetail(detail)
+	if phrase != transport.HostHeldKeyRefusedDetail || a.store == nil {
+		return detail, nil
+	}
+	reason, err := a.store.AgentJobRefusal(ctx, tenantID, jobID)
+	if err != nil || reason == "" {
+		return detail, err
+	}
+	return transport.JoinHostDetail(phrase, []string{reason}), nil
 }

@@ -141,6 +141,12 @@ type Request struct {
 // Refusal is why a proof is not accepted, in words for the person who reads the alert.
 type Refusal struct{ Reason string }
 
+// Question reports a refusal that a person can lift by saying that the certificate is
+// theirs: the host does hold its key.
+func (r *Refusal) Question() bool {
+	return strings.HasPrefix(r.Reason, transport.HeldKeyUnvouchedReason)
+}
+
 func (r *Refusal) Error() string { return r.Reason }
 
 func refuse(format string, args ...any) error { return &Refusal{fmt.Sprintf(format, args...)} }
@@ -186,7 +192,7 @@ func Check(ctx context.Context, st *store.Store, tenantID string, platformDER []
 		return "", refuse("the certificate it reported was not signed by %s, although it says so", info.Issuer)
 	case crypto.IssuerUnknown:
 		if demand.IssuerSignatureRequired {
-			return "", refuse("no known certificate of %s signed the certificate it reported", info.Issuer)
+			return "", refuse("%s: it says that %s issued it", transport.HeldKeyUnvouchedReason, info.Issuer)
 		}
 	}
 	return reliedOn, nil
@@ -237,8 +243,27 @@ var ErrUnreadableSettings = errors.New("heldkey: the destination settings cannot
 
 // ForTarget returns what a job for this destination asks the host to prove, or nil. names
 // are the DNS names the job may certify. Whether to ask follows from where the destination
-// writes and what has been put there, never from what the host announces or leaves out.
+// writes and what has been put there, never from what the host announces or leaves out. A
+// person's answer about exactly the certificate that is asked about changes the demand.
 func ForTarget(ctx context.Context, st *store.Store, tenantID string, target store.DeploymentTarget, agentID string, names []string) (*transport.HeldKeyDemand, error) {
+	demand, _, err := demanded(ctx, st, tenantID, target, agentID, names)
+	if err != nil || demand == nil || target.ID == "" {
+		return demand, err
+	}
+	answer, err := st.TargetCertificateAnswer(ctx, tenantID, target.ID)
+	if err != nil || !sameDigest(answer.CertificateSHA256, demand.CertificateSHA256) {
+		return demand, err
+	}
+	if answer.WordOnly {
+		return nil, nil
+	}
+	demand.IssuerSignatureRequired = false
+	return demand, nil
+}
+
+// demanded is what the destination asks for before anybody answered, with the settings
+// paths of the files concerned.
+func demanded(ctx context.Context, st *store.Store, tenantID string, target store.DeploymentTarget, agentID string, names []string) (*transport.HeldKeyDemand, []string, error) {
 	var config struct {
 		Demand          *transport.HeldKeyDemand `json:"possession_proof"`
 		OldKeyLost      bool                     `json:"old_key_lost"`
@@ -250,60 +275,174 @@ func ForTarget(ctx context.Context, st *store.Store, tenantID string, target sto
 		VerifyAddress   string                   `json:"verify_address"`
 	}
 	if len(target.Config) > 0 && json.Unmarshal(target.Config, &config) != nil {
-		return nil, ErrUnreadableSettings
+		return nil, nil, ErrUnreadableSettings
 	}
 	if config.OldKeyLost {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// Files that trstctl wrote hold trstctl's certificate, not the one a scan found.
 	if target.ID != "" {
 		delivered, err := st.TargetDelivered(ctx, tenantID, target.ID)
 		if err != nil || delivered {
-			return nil, err
+			return nil, nil, err
+		}
+	}
+	var paths []string
+	for _, path := range []string{config.CertPath, config.CRTPath, config.PostfixCertPath, config.DovecotCertPath, config.BundlePath} {
+		if path != "" {
+			paths = append(paths, path)
 		}
 	}
 	demand := config.Demand
 	if demand == nil {
-		var paths []string
-		for _, path := range []string{config.CertPath, config.CRTPath, config.PostfixCertPath, config.DovecotCertPath, config.BundlePath} {
-			if path != "" {
-				paths = append(paths, path)
-			}
-		}
 		var err error
 		if demand, err = scanned(ctx, st, tenantID, agentID, paths, names); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if demand != nil {
 			if err := seenThere(ctx, st, tenantID, agentID, paths, config.VerifyAddress, demand); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
 	if demand != nil {
 		demand.Organization, demand.Agent = tenantID, agentID
 	}
-	return demand, nil
+	return demand, paths, nil
 }
 
-// Unprovable says why the host cannot give the proof that a job for this destination
-// would ask for, or "" when it asks for none or the host can give it.
-func Unprovable(ctx context.Context, st *store.Store, tenantID string, target store.DeploymentTarget, agentID string, names []string) (string, error) {
-	demand, err := ForTarget(ctx, st, tenantID, target, agentID, names)
-	if err != nil || demand == nil {
-		return "", err
+// Sighting is the certificate that stands where a destination is going to write, as the
+// person who enrolls needs to see it.
+type Sighting struct {
+	Path              string
+	CertificateSHA256 string
+	Names             []string
+	Issuer            string
+	SelfSigned        bool
+	// VouchedBy says what vouches for the authority that signed it, or is "" when no
+	// known authority did.
+	VouchedBy string
+	// Unprovable says why the host cannot prove that it holds the key, or is "".
+	Unprovable string
+	// Host is the name of the agent whose scan saw the file.
+	Host string
+}
+
+// NeedsWord reports whether only a person can say that this certificate is theirs: a proof
+// of the key alone would be refused, or cannot be had.
+func (s *Sighting) NeedsWord() bool { return s != nil && (s.VouchedBy == "" || s.Unprovable != "") }
+
+// Look returns what the scan saw in the destination's files, or nil when a job for this
+// destination asks no proof that depends on the issuer. It does not read earlier answers.
+func Look(ctx context.Context, st *store.Store, tenantID string, platformDER []byte,
+	target store.DeploymentTarget, agentID string, names []string) (*Sighting, error) {
+	demand, paths, err := demanded(ctx, st, tenantID, target, agentID, names)
+	if err != nil || demand == nil || !demand.IssuerSignatureRequired {
+		return nil, err
 	}
 	agent, err := st.GetAgent(ctx, tenantID, agentID)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	seen := &Sighting{CertificateSHA256: demand.CertificateSHA256, Issuer: demand.Issuer, Host: agent.Name}
+	if err := seen.describe(ctx, st, tenantID, platformDER, agent.Name, paths); err != nil {
+		return nil, err
 	}
 	switch {
 	case !relay.CanProveHeldKey(target.Type):
-		return "a host cannot prove the key of a certificate for this service", nil
+		seen.Unprovable = "a host cannot prove the key of a certificate for this service"
 	case !AgentProves(agent):
-		return "the agent " + agent.Name + " does not report that it can prove the key; upgrade it", nil
+		seen.Unprovable = "the agent " + agent.Name + " does not report that it can prove the key"
 	}
-	return "", nil
+	return seen, nil
+}
+
+// describe adds the file, the names and the issuer: from the certificate itself where the
+// inventory has its bytes, and from the scan's report otherwise. A report carries no
+// signature, so without the bytes a known authority of the issuer's name counts: the job
+// still checks the signature itself.
+func (s *Sighting) describe(ctx context.Context, st *store.Store, tenantID string, platformDER []byte, agentName string, paths []string) error {
+	reports, err := st.AgentFileCertificates(ctx, tenantID, agentName, paths)
+	if err != nil {
+		return err
+	}
+	if len(paths) > 0 {
+		s.Path = paths[0]
+	}
+	for _, report := range reports {
+		if sameDigest(report.Fingerprint, s.CertificateSHA256) {
+			s.Path = report.Path
+			meta := readReport(report.Metadata)
+			s.Names, s.Issuer = meta.names(), meta.Issuer
+			s.SelfSigned = meta.Subject != "" && meta.Subject == meta.Issuer
+			break
+		}
+	}
+	der, err := inventoried(ctx, st, tenantID, s.CertificateSHA256)
+	if err != nil {
+		return err
+	}
+	info, err := certinfo.Inspect(der)
+	if err != nil {
+		info = certinfo.Info{Issuer: s.Issuer}
+		der = nil
+	} else {
+		s.Issuer, s.Names = info.Issuer, info.DNSNames
+		if len(s.Names) == 0 {
+			s.Names = []string{commonName(info.Subject)}
+		}
+		s.SelfSigned = crypto.StandingUnder(der, [][]byte{der}) == crypto.IssuerSigned
+	}
+	authorities, err := Authorities(ctx, st, tenantID, info.Issuer, platformDER)
+	if err != nil {
+		return err
+	}
+	switch {
+	case der != nil:
+		if standing, reliedOn := signer(der, authorities); standing == crypto.IssuerSigned {
+			s.VouchedBy = reliedOn
+		}
+	case !s.SelfSigned && len(authorities) > 0:
+		s.VouchedBy = authorities[0].Source
+	}
+	return nil
+}
+
+// inventoried returns the bytes of a certificate that the inventory holds, or nil.
+func inventoried(ctx context.Context, st *store.Store, tenantID, fingerprint string) ([]byte, error) {
+	record, err := st.GetCertificateByFingerprint(ctx, tenantID, fingerprint)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if der, err := certinfo.LeafDER(record.CertificatePEM); err == nil {
+		return der, nil
+	}
+	return record.CertificateDER, nil
+}
+
+// fileReport is what a scan says about one certificate file.
+type fileReport struct {
+	Subject string `json:"subject"`
+	SPKI    string `json:"spki_sha256"`
+	Issuer  string `json:"issuer"`
+	SANs    string `json:"sans"`
+	IsCA    string `json:"is_ca"`
+}
+
+// readReport reads a report. One that cannot be read still says that a certificate is there.
+func readReport(metadata []byte) fileReport {
+	var out fileReport
+	_ = json.Unmarshal(metadata, &out)
+	return out
+}
+
+func (r fileReport) names() []string {
+	var out []string
+	_ = json.Unmarshal([]byte(r.SANs), &out)
+	return out
 }
 
 // scanned is the demand for a destination that writes to a file in which the host's own
@@ -330,16 +469,8 @@ func scanned(ctx context.Context, st *store.Store, tenantID, agentID string, pat
 	var demand *transport.HeldKeyDemand
 	best := 0
 	for _, report := range reports {
-		var meta struct {
-			SPKI   string `json:"spki_sha256"`
-			Issuer string `json:"issuer"`
-			SANs   string `json:"sans"`
-			IsCA   string `json:"is_ca"`
-		}
-		// A report that cannot be read still says that a certificate is there.
-		_ = json.Unmarshal(report.Metadata, &meta)
-		var reported []string
-		_ = json.Unmarshal([]byte(meta.SANs), &reported)
+		meta := readReport(report.Metadata)
+		reported := meta.names()
 		rank := 1
 		if meta.IsCA != "true" {
 			rank = 2

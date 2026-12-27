@@ -282,19 +282,22 @@ const (
 // repetition repairs, or "" for any other text. text is the host's phrase, or a sentence of the
 // delivery history that ends with it.
 func HostRefusalAdvice(text string) string {
+	text, lines := SplitHostDetail(text)
 	switch {
+	case strings.HasSuffix(text, HostHeldKeyRefusedDetail) && len(lines) > 0 && strings.HasPrefix(lines[0], HeldKeyUnvouchedReason):
+		return "If your team made that certificate, for example a placeholder, choose Try again and confirm that it is yours (command line: trstctl-cli identities issuance-retry). If nobody on your team made it, treat this as an incident."
 	case strings.HasSuffix(text, HostHeldKeyNotHeldDetail), strings.HasSuffix(text, HostHeldKeyRefusedDetail):
-		return "Treat this as a security incident until you know why the host reported a certificate that is not its own. If the host should serve this name although the old key is lost, add it as a new destination with old_key_lost in its settings."
+		return "Treat this as a security incident until you know why the host reported a certificate that is not its own. When you know, choose Try again."
 	case strings.HasSuffix(text, HostHeldKeyChangedDetail):
-		return "Scan the host again, then review the site again."
+		return "Scan the host again, then choose Try again."
 	case strings.HasSuffix(text, HostHeldKeyUnreadableDetail), strings.HasSuffix(text, HostHeldKeyEncryptedDetail):
-		return "Give the site one unencrypted key file that the agent may read, not a link, then retry. If the old key is lost, add the host as a new destination with old_key_lost in its settings."
+		return "Give the site one unencrypted key file that the agent may read, not a link, then choose Try again. If the old key is lost, confirm the certificate as yours when you try again."
 	case strings.HasSuffix(text, HostHeldKeyUnsupportedDetail):
-		return "Upgrade the agent on this host, or choose a connector that installs one certificate file and one key file, then retry."
+		return "Upgrade the agent on this host, or choose a connector that installs one certificate file and one key file, then choose Try again."
 	case strings.HasSuffix(text, RenewInstallRefusedWrite), strings.HasSuffix(text, HostRenewNoExecProfileDetail):
-		return "Add the directory of the target's certificate and key files to allowed_roots in the host profile of the agent, check that no part of the path is a symlink and that the agent may write there, then retry the renewal of the identity."
+		return "Add the directory of the target's certificate and key files to allowed_roots in the host profile of the agent, check that no part of the path is a symlink and that the agent may write there, then choose Try again, or for a renewal, retry the renewal."
 	case strings.HasSuffix(text, RenewInstallRefusedMaterial):
-		return "Read the agent's log for the reason, correct it on the host, then retry the renewal of the identity."
+		return "Read the agent's log for the reason, correct it on the host, then choose Try again, or for a renewal, retry the renewal."
 	case strings.HasSuffix(text, RenewRefusedNoPQCProbe):
 		return "Install the present version of the agent on this host: it checks an ML-DSA certificate itself. An older version, and any version for a composite certificate, needs tls_probe_openssl in its host profile, set to the absolute path of an OpenSSL that supports ML-DSA (the path itself, not a symbolic link), restart the agent, then retry the renewal of the identity."
 	}

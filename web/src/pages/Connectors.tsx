@@ -1,3 +1,4 @@
+import { FailedInstallations } from "@/components/certs/FailedInstallations";
 import { ChangedHostFiles } from "@/components/ChangedHostFiles";
 import { useIdentityNames } from "@/components/identityNames";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -576,6 +577,7 @@ export function Connectors() {
         }
       />
 
+      <FailedInstallations />
       {error && <ErrorState title={translateNow("source.connector.workflow.failed.9b83125cd7")}>{error}</ErrorState>}
       {(!catalog || !targets) && !error ? (
         <LoadingState>{t("connectors.design.checking")}</LoadingState>

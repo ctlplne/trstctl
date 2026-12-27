@@ -105,7 +105,10 @@ func (a *API) previewBatchSite(r *http.Request, tenantID string, index int, raw 
 	if err != nil {
 		return refused(err)
 	}
-	site.Movable, site.Preview = true, &preview
+	site.Movable, site.Preview = preview.Ready, &preview
+	if !preview.Ready {
+		site.Reason = preview.DestinationCertificate.Question
+	}
 	site.CurrentKey, site.NewKey = preview.CurrentKey, preview.NewKey
 	var cfg struct {
 		AgentID  string `json:"required_agent_id"`

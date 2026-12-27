@@ -34,6 +34,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
   run is no longer `partial` for that site, and the new algorithm and key exchange group show in
   the list of cryptography and on the readiness page.
+- A web server with a temporary certificate that a scan has seen can be set up: the review asks whether that certificate is yours. A failed installation now says why, when it is tried again or offers **Try again**, counts as failed on every page and in `trstctl_installations_failed`, and enrolling the same site again continues it.
 - Certificates that trstctl signs for itself, including the built-in issuing CA, the agent CA and each SPIFFE CA, now renew instead of ending 90 days after the first start.
 - A revoked certificate that a site still serves is replaced, and an expiry warning now follows the certificate that is in service.
 - Every approval gate takes the requester plus one other person by default, and a workspace's only operator can approve alone in single-operator mode.

@@ -1,3 +1,4 @@
+import { FailedInstallations } from "@/components/certs/FailedInstallations";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { activeStatuses, failureStatuses } from "@/lib/operationStatus";
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, XCircle } from "lucide-react";
@@ -266,6 +267,7 @@ function ScopedOperations({ scope }: { scope: string }) {
       {notice && <OperationNotice notice={notice} onDismiss={() => setNotice(null)} />}
       {error && <ErrorState title={translateNow("source.operations.unavailable.b176555a53")}>{error.message}</ErrorState>}
       {!error && loadError && <ErrorState title={translateNow("source.operations.unavailable.b176555a53")}>{loadError}</ErrorState>}
+      <FailedInstallations />
 
       <section aria-labelledby="operations-attention-heading" className="ui-panel grid gap-4 p-comfortable">
         <div className="flex items-start gap-3">

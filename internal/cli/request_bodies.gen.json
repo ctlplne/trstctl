@@ -5907,6 +5907,11 @@
   "schema": "FirstIssuanceRetryRequest",
   "fields": [
    {
+    "name": "confirmed_certificate_sha256",
+    "type": "string",
+    "description": "After a failed first installation: your answer about the certificate on the destination, as for an enrollment"
+   },
+   {
     "name": "reason",
     "type": "string",
     "required": true
@@ -6777,6 +6782,11 @@
   "schema": "EndpointBindingRequest",
   "fields": [
    {
+    "name": "confirmed_certificate_sha256",
+    "type": "string",
+    "description": "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours"
+   },
+   {
     "name": "identity_name",
     "type": "string",
     "required": true
@@ -6903,6 +6913,11 @@
  "POST /api/v1/lifecycle/endpoint-bindings/preview": {
   "schema": "EndpointBindingPlanRequest",
   "fields": [
+   {
+    "name": "confirmed_certificate_sha256",
+    "type": "string",
+    "description": "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours"
+   },
    {
     "name": "identity_name",
     "type": "string",

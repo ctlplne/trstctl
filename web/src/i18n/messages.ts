@@ -3712,6 +3712,49 @@ export const messages = {
     defaultMessage: "The renewed certificate of {name} is not installed on {destination}. The host said: {detail}",
     description: "Home line for a renewal that the host refused.",
   },
+  "installQuestion.seen": {
+    defaultMessage: "{host} already has a certificate in {path}, where the new one goes.",
+    description: "Opens the question about a certificate that a scan saw at the destination.",
+  },
+  "installQuestion.names": { defaultMessage: "Names: {names}", description: "Names in the certificate that the scan saw." },
+  "installQuestion.selfSigned": { defaultMessage: "Issued by: it signed itself.", description: "A self-signed certificate at the destination." },
+  "installQuestion.knownIssuer": {
+    defaultMessage: "Issued by: {issuer}, an authority that you know.",
+    description: "Issuer of the certificate at the destination.",
+  },
+  "installQuestion.unknownIssuer": {
+    defaultMessage: "Issued by: {issuer}. No authority that you know signed it.",
+    description: "Issuer of the certificate at the destination.",
+  },
+  "installQuestion.fingerprint": { defaultMessage: "SHA-256: {fingerprint}", description: "Fingerprint of the certificate at the destination." },
+  "installQuestion.hostProves": {
+    defaultMessage: "The host still has to prove that it holds the key of exactly this certificate.",
+    description: "What the answer does not replace.",
+  },
+  "installQuestion.hostCannotProve": {
+    defaultMessage: "The host cannot prove that it holds the key, so your answer stands alone.",
+    description: "The answer is the only evidence.",
+  },
+  "installQuestion.yours": {
+    defaultMessage: "This certificate is ours, for example a placeholder that our team made.",
+    description: "Checkbox that answers the question. Saved in the history with the person's name.",
+  },
+  "installQuestion.ifNot": {
+    defaultMessage: "If nobody on your team made it, leave this empty and treat it as an incident.",
+    description: "What to do when the certificate is not yours.",
+  },
+  "installRetry.title": { defaultMessage: "Failed installations", description: "Label of the list of failed installations." },
+  "installRetry.countOne": { defaultMessage: "1 installation failed", description: "Heading of the failed installations." },
+  "installRetry.countMany": { defaultMessage: "{count} installations failed", description: "Heading of the failed installations." },
+  "installRetry.site": { defaultMessage: "{name} on {destination}", description: "One failed installation." },
+  "installRetry.next": { defaultMessage: "Tried again by itself at {time}.", description: "When the next attempt is." },
+  "installRetry.running": { defaultMessage: "An attempt is under way.", description: "The job is queued or running now." },
+  "installRetry.renewal": { defaultMessage: "Retry the renewal", description: "Link to the identity of a failed renewal." },
+  "installRetry.done": { defaultMessage: "Queued again. The result shows here.", description: "After Try again was accepted." },
+  "installRetry.reason": {
+    defaultMessage: "Tried again from the console after the cause was corrected.",
+    description: "Reason recorded in the history.",
+  },
   "home.attention.showSite": { defaultMessage: "See what to do", description: "Link from a Home line to the certificate." },
   "home.attention.refusedCertificate": {
     defaultMessage: "A certificate was refused. {detail}",

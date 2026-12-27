@@ -23,6 +23,7 @@ import type {
   EndpointRecoveryReadiness,
   Identity,
 } from "@/lib/api-types.gen";
+import { DestinationCertificateQuestion } from "@/components/certs/DestinationCertificateQuestion";
 import { EndpointRecoveryReadinessPanel } from "./EndpointRecoveryReadinessPanel";
 import { useTranslation } from "@/i18n/I18nProvider";
 
@@ -64,8 +65,9 @@ function nameCovers(name: string, host: string): boolean {
   return name === host || (isWildcard(name) && wildcardFor(host) === name);
 }
 
-function bindingPlan(values: FormValues, issuer: EndpointBindingPlanRequest["issuer"]): EndpointBindingPlanRequest {
+function bindingPlan(values: FormValues, issuer: EndpointBindingPlanRequest["issuer"], confirmed = ""): EndpointBindingPlanRequest {
   return {
+    ...(confirmed ? { confirmed_certificate_sha256: confirmed } : {}),
     ...(values.mode === "pool" ? { pool_identity_id: values.source_id } : values.mode === "replace" ? { replace_identity_id: values.source_id } : {}),
     owner_id: values.owner_id.trim(),
     identity_name: values.identity_name.trim(),
@@ -115,6 +117,8 @@ export function EndpointBindingWorkflow({
   const issuerWarning = privateQuery.error ? t("connectors.binding.privateUnavailable") : null;
   const owners = ownerQuery.data;
   const [preview, setPreview] = useState<EndpointBindingPreview | null>(null);
+  // The answer about a certificate that the scan saw, as the SHA-256 of that certificate.
+  const [confirmed, setConfirmed] = useState("");
   const [recovery, setRecovery] = useState<EndpointRecoveryReadiness | null>(null);
   const [busy, setBusy] = useState<"preview" | "execute" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -322,6 +326,13 @@ export function EndpointBindingWorkflow({
       return;
     }
     if (!(await trigger(["issuer_key", "profile_name", "subject_key_algorithm"]))) return;
+    await review("");
+  }
+
+  // review asks the server about the plan, with the answer about the destination's certificate.
+  async function review(answer: string) {
+    setActionError(null);
+    setConfirmed(answer);
     const values = getValues();
     const issuer = decodeIssuer(values.issuer_key);
     if (!issuer || !issuerOptions.some((option) => option.available && encodeIssuer(option) === values.issuer_key)) {
@@ -330,9 +341,7 @@ export function EndpointBindingWorkflow({
     }
     setBusy("preview");
     try {
-      const reviewed = await api.previewEndpointBinding({
-        ...bindingPlan(values, issuer),
-      });
+      const reviewed = await api.previewEndpointBinding(bindingPlan(values, issuer, answer));
       const effectFree = reviewed.effect_free && reviewed.preview_writes.length === 0 && reviewed.preview_external_effects.length === 0;
       // A210: a contained listener's replacement waits for the host's recovery check.
       if (effectFree && reviewed.recovery_readiness && reviewed.recovery_readiness.state !== "ready") {
@@ -340,7 +349,7 @@ export function EndpointBindingWorkflow({
         return;
       }
       setRecovery(null);
-      if (!reviewed.ready || !effectFree) {
+      if ((!reviewed.ready && !reviewed.destination_certificate) || !effectFree) {
         throw new Error(t("connectors.binding.previewUnsafe"));
       }
       if (values.subject_key_algorithm && reviewed.subject_key_algorithm !== values.subject_key_algorithm) {
@@ -363,7 +372,7 @@ export function EndpointBindingWorkflow({
       ) {
         throw new Error(t("connectors.binding.poolPreviewMissing"));
       }
-      const earlier = findPendingBinding(scope, bindingPlan(values, issuer));
+      const earlier = findPendingBinding(scope, bindingPlan(values, issuer, answer));
       setResumed(earlier ? { key: earlier.key, fingerprint: earlier.request.preview_fingerprint } : null);
       setRequestKey(earlier?.key ?? newIdempotencyKey());
       setAttempted(Boolean(earlier));
@@ -392,7 +401,7 @@ export function EndpointBindingWorkflow({
       setBusy("execute");
     }
     setAttempted(true);
-    const request = { ...bindingPlan(values, issuer), preview_fingerprint: resumed?.fingerprint ?? preview.request_fingerprint };
+    const request = { ...bindingPlan(values, issuer, confirmed), preview_fingerprint: resumed?.fingerprint ?? preview.request_fingerprint };
     try {
       const binding = await api.createEndpointBinding(request, requestKey);
       forgetPendingBinding(scope, requestKey);
@@ -724,6 +733,14 @@ export function EndpointBindingWorkflow({
                 </p>
               ) : null}
             </div>
+            {preview.destination_certificate && !completed && !attempted ? (
+              <DestinationCertificateQuestion
+                certificate={preview.destination_certificate}
+                checked={preview.destination_certificate.confirmed}
+                disabled={Boolean(busy)}
+                onChange={(yours) => void review(yours ? (preview.destination_certificate?.certificate_sha256 ?? "") : "")}
+              />
+            ) : null}
             <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
               <Fact label={t("connectors.binding.destination")} value={`${preview.target.name} — ${preview.target.connector}`} />
               <Fact label={t("connectors.binding.issuer")} value={`${sourceLabel(preview.issuer.source, t)}: ${preview.issuer.name ?? preview.issuer.id}`} />
@@ -836,7 +853,7 @@ export function EndpointBindingWorkflow({
                 </div>
               </div>
             ) : (
-              <Button type="button" onClick={() => void execute()} disabled={Boolean(busy)}>
+              <Button type="button" onClick={() => void execute()} disabled={Boolean(busy) || !preview.ready}>
                 {busy === "execute" ? t("connectors.binding.queueing") : t(attempted ? "connectors.binding.retry" : "connectors.binding.authorize")}
               </Button>
             )}

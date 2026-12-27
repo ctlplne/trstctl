@@ -21,6 +21,7 @@ import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { useProtocolOperation } from "@/lib/useProtocolOperation";
 import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery } from "@/lib/query";
+import { useFailedInstallations } from "@/lib/useFailedInstallations";
 import { EphemeralCredentialWorkflow } from "@/pages/workloads/EphemeralCredentialWorkflow";
 import { AttestedSVIDWorkflow } from "@/pages/workloads/AttestedSVIDWorkflow";
 import { BrokerIdentityWorkflow } from "@/pages/workloads/BrokerIdentityWorkflow";
@@ -160,6 +161,7 @@ const attesterMethods: Array<{ value: TrustSourceMethod; labelKey: MessageKey }>
 
 export function Workloads() {
   const { t, formatDateTime: formatDate } = useTranslation();
+  const installations = useFailedInstallations();
   const canManageTrust = useCan("issuers:write");
   const canIssueLeases = useCan("secrets:write");
   const canIssueCertificates = useCan("certs:issue");
@@ -534,10 +536,12 @@ export function Workloads() {
   });
   const failedDeliveries = (overview.deliveries ?? []).filter(
     (delivery) =>
+      !installations.some((site) => site.identity_id === delivery.identity_id) &&
       Boolean(delivery.identity_id && identityIDs.has(delivery.identity_id)) &&
       ["failed", "verify_failed", "rollback_failed"].includes(connectorReceiptStatus(delivery)),
   );
   const failedRotations = (overview.rotations ?? []).filter((rotation) => identityIDs.has(rotation.identity_id) && rotation.status === "failed");
+  const failedCount = failedDeliveries.length + failedRotations.length + installations.length;
   const identityHealthAvailable = overview.identities !== null && overview.risks !== null;
   const agentHealthAvailable = overview.agents !== null;
   // A deployment without SSH certificates has no SSH workflow to read, which is no failure.
@@ -601,6 +605,16 @@ export function Workloads() {
       owner: agent.presence?.detail ?? "",
       to: "/agents",
       action: t("workloads.overview.reviewAgent"),
+    });
+  }
+  for (const site of installations) {
+    attentionRows.push({
+      id: `installation:${site.identity_id}`,
+      name: site.name,
+      detail: site.detail,
+      owner: t("workloads.overview.deliveryConsequence"),
+      to: `/identities?identity=${encodeURIComponent(site.identity_id)}`,
+      action: t("workloads.overview.reviewDelivery"),
     });
   }
   for (const delivery of failedDeliveries) {
@@ -758,12 +772,10 @@ export function Workloads() {
                 icon={<ShieldAlert className="h-4 w-4" aria-hidden="true" />}
                 label={
                   deliveryHealthAvailable
-                    ? t(failedDeliveries.length + failedRotations.length === 1 ? "workloads.overview.deliveriesOne" : "workloads.overview.deliveriesMany", {
-                        count: String(failedDeliveries.length + failedRotations.length),
-                      })
+                    ? t(failedCount === 1 ? "workloads.overview.deliveriesOne" : "workloads.overview.deliveriesMany", { count: String(failedCount) })
                     : t("workloads.overview.deliveriesUnavailable")
                 }
-                urgent={deliveryHealthAvailable && failedDeliveries.length + failedRotations.length > 0}
+                urgent={deliveryHealthAvailable && failedCount > 0}
               />
             </ul>
             <p className="text-sm text-muted-foreground">

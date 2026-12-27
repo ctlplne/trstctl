@@ -85,6 +85,8 @@ The control plane emits, at minimum:
   once a minute, so a change can take that long to show. The counts cover
   every tenant and carry no names: `GET /api/v1/lifecycle/automation-plan` and the
   Certificates page list the certificates of one tenant with their expiry.
+- `trstctl_installations_failed` — sites where an agent could not install a new certificate.
+  It is the list that Home, the Certificates page and the API show.
 - `trstctl_event_log_replicas_desired` and `trstctl_event_log_replicas_actual` —
   configured vs. observed JetStream replicas; actual below desired is a
   durability incident with a shipped alert.

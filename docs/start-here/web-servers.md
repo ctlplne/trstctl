@@ -58,7 +58,9 @@ and who declined. Each person answers on Home or Alerts, or with
    server needs some certificate at those paths to start; a temporary self-signed
    one is fine. The connector test reports that it is not yet valid for
    `verify_server_name` and still passes: the deploy replaces it and then requires a
-   certificate valid for that name on fresh connections.
+   certificate valid for that name on fresh connections. If the host's own scan has
+   already reported that file, the review in the next click asks whether it is yours:
+   see [when a scan has seen the placeholder](#when-a-scan-has-seen-the-placeholder).
 4. **Endpoint lifecycle** on the same page: destination, owner, identity name (pinned
    to `verify_server_name`), CA → **Build safe preview**. The preview refuses anything
    deployment would refuse later — control-plane custody with an asynchronous CA, an
@@ -477,6 +479,47 @@ else
   echo "The new certificate is not in service ($placement). The old one stays valid." >&2
 fi
 ```
+
+### When a scan has seen the placeholder
+
+An agent that scans the folder of your certificate files (`--inventory-cert-roots`) reports
+the temporary certificate before you enroll the site. A certificate that signed itself, or
+that no authority you know has signed, could be anybody's public certificate that a host only
+claims as its own. So trstctl asks you once.
+
+In the console, **Build safe preview** shows the file, the names, who issued it and its
+SHA-256 fingerprint. If your team made it, tick **This certificate is ours**, then
+authorize. Without the tick nothing is queued. The answer counts for that one certificate on
+that one destination, the history keeps it with your name, and the host still has to prove
+that it holds the key of exactly that certificate. If the host reports another certificate
+later, the question is asked again. If nobody on your team made it, leave the box empty and
+treat it as an incident.
+
+On the command line or the API, the preview answers `"ready": false` with a
+`destination_certificate` that holds the question. Check the fingerprint on the host, then
+add it to the request, preview again and create with that preview:
+
+```bash
+openssl x509 -in /etc/nginx/tls/server.crt -noout -fingerprint -sha256
+jq '. + {confirmed_certificate_sha256: "<fingerprint, lower case, no colons>"}' binding.json > answered.json
+trstctl-cli lifecycle endpoint-bindings preview -f answered.json > preview.json
+jq --slurpfile p preview.json '. + {preview_fingerprint: $p[0].request_fingerprint}' answered.json |
+  trstctl-cli lifecycle endpoint-bindings create -f -
+```
+
+### When an installation failed
+
+The failure shows on Home, on the identity, on the Certificates and Destinations pages and
+in Jobs, with what the host said. While a job is still being tried, the line says when the
+next attempt is. When the work has ended, correct what the line names and choose **Try
+again**; if it asks about a certificate, answer the question first. Enrolling the same name
+on the same destination again continues it too. On the command line:
+
+```bash
+printf '{"reason":"cause corrected"}' | trstctl-cli identities issuance-retry "$IDENTITY" -f -
+```
+
+Add `"confirmed_certificate_sha256"` to that request when it asks about a certificate.
 
 ### When the host is rebuilt
 

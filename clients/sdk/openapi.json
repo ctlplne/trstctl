@@ -31355,6 +31355,10 @@
       },
       "EndpointBindingPlanRequest": {
         "properties": {
+          "confirmed_certificate_sha256": {
+            "description": "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to.",
+            "type": "string"
+          },
           "identity_name": {
             "type": "string"
           },
@@ -31430,6 +31434,9 @@
           },
           "custody": {
             "$ref": "#/components/schemas/EndpointBindingCustody"
+          },
+          "destination_certificate": {
+            "$ref": "#/components/schemas/EndpointDestinationCertificate"
           },
           "effect_free": {
             "type": "boolean"
@@ -31572,6 +31579,10 @@
       },
       "EndpointBindingRequest": {
         "properties": {
+          "confirmed_certificate_sha256": {
+            "description": "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to.",
+            "type": "string"
+          },
           "identity_name": {
             "type": "string"
           },
@@ -31816,6 +31827,57 @@
           "host_generated",
           "control_plane_generated",
           "migrated_percent"
+        ],
+        "type": "object"
+      },
+      "EndpointDestinationCertificate": {
+        "properties": {
+          "authority_known": {
+            "description": "An authority that you know signed the certificate.",
+            "type": "boolean"
+          },
+          "certificate_sha256": {
+            "type": "string"
+          },
+          "confirmed": {
+            "description": "The answer is given. Without it the preview is not ready and nothing is queued.",
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "host_can_prove_key": {
+            "description": "False when only your word can settle it.",
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "self_signed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "path",
+          "certificate_sha256",
+          "self_signed",
+          "authority_known",
+          "host_can_prove_key",
+          "question",
+          "confirmed"
         ],
         "type": "object"
       },
@@ -35804,6 +35866,10 @@
       "FirstIssuanceRetryRequest": {
         "description": "request_key names the failed issuance. Leave it out after a CA sent a certificate that the rule refused: the identity names the order, and one more is made.",
         "properties": {
+          "confirmed_certificate_sha256": {
+            "description": "After a failed first installation: your answer about the certificate on the destination, as for an enrollment. Leave request_key empty then.",
+            "type": "string"
+          },
           "reason": {
             "type": "string"
           },
@@ -37344,8 +37410,14 @@
                 "destination": {
                   "type": "string"
                 },
+                "destination_certificate": {
+                  "$ref": "#/components/schemas/EndpointDestinationCertificate"
+                },
                 "detail": {
                   "type": "string"
+                },
+                "ended": {
+                  "type": "boolean"
                 },
                 "identity_id": {
                   "format": "uuid",
@@ -37353,6 +37425,13 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "next_attempt_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "question": {
+                  "type": "boolean"
                 },
                 "renewal": {
                   "type": "boolean"
@@ -37364,7 +37443,8 @@
                 "destination",
                 "renewal",
                 "detail",
-                "at"
+                "at",
+                "ended"
               ],
               "type": "object"
             },
@@ -38015,9 +38095,24 @@
                 "description": "The deployment target whose agent could not install the certificate.",
                 "type": "string"
               },
+              "destination_certificate": {
+                "$ref": "#/components/schemas/EndpointDestinationCertificate"
+              },
               "detail": {
                 "description": "What the host said.",
                 "type": "string"
+              },
+              "ended": {
+                "description": "Nothing more happens by itself: ask for another try.",
+                "type": "boolean"
+              },
+              "next_attempt_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "question": {
+                "description": "Say that the certificate on the destination is yours when you try again.",
+                "type": "boolean"
               },
               "renewal": {
                 "description": "An earlier certificate is installed there and stays. False: nothing has been installed there yet.",
@@ -38028,7 +38123,8 @@
               "destination",
               "renewal",
               "detail",
-              "at"
+              "at",
+              "ended"
             ],
             "type": "object"
           },

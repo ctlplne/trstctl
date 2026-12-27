@@ -5840,6 +5840,7 @@ export interface EndpointBindingCustody {
 }
 
 export interface EndpointBindingPlanRequest {
+  confirmed_certificate_sha256?: string;
   identity_name: string;
   issuer: EndpointIssuer;
   owner_id: string;
@@ -5859,6 +5860,7 @@ export interface EndpointBindingPreview {
   changes: string[];
   current_key?: string;
   custody: EndpointBindingCustody;
+  destination_certificate?: EndpointDestinationCertificate;
   effect_free: boolean;
   existing_identity?: Identity;
   existing_identity_version?: number;
@@ -5884,6 +5886,7 @@ export interface EndpointBindingPreview {
 }
 
 export interface EndpointBindingRequest {
+  confirmed_certificate_sha256?: string;
   identity_name: string;
   issuer: EndpointIssuer;
   owner_id: string;
@@ -5945,6 +5948,19 @@ export interface EndpointCustodySummary {
   host_generated: number;
   migrated_percent: number;
   targets: number;
+}
+
+export interface EndpointDestinationCertificate {
+  authority_known: boolean;
+  certificate_sha256: string;
+  confirmed: boolean;
+  host: string;
+  host_can_prove_key: boolean;
+  issuer?: string;
+  names?: string[];
+  path: string;
+  question: string;
+  self_signed: boolean;
 }
 
 export interface EndpointHostReadiness {
@@ -6859,6 +6875,7 @@ export interface FirstIssuanceRetry {
 }
 
 export interface FirstIssuanceRetryRequest {
+  confirmed_certificate_sha256?: string;
   reason: string;
   request_key?: string;
   vault_refusal_sha256?: string;
@@ -7131,7 +7148,7 @@ export interface HomeAttention {
   agents_to_replace?: { agent_name: string; agent_release: string; ends_at: string; identity_id: string; name: string }[];
   deliveries_failed?: number;
   ended_served?: HomeCount;
-  installations_refused?: { at: string; destination: string; detail: string; identity_id: string; name: string; renewal: boolean }[];
+  installations_refused?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; identity_id: string; name: string; next_attempt_at?: string; question?: boolean; renewal: boolean }[];
   installations_unconfirmed?: number;
   lapsed_sites?: number;
   old_agents?: { count: number; ends_at: string; names: string[] };
@@ -7256,7 +7273,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
-  install_refusal?: { at: string; destination: string; detail: string; renewal: boolean };
+  install_refusal?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; next_attempt_at?: string; question?: boolean; renewal: boolean };
   installation_check?: { address?: string; checked_at?: string; destination?: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
   installed_on?: { address?: string; destination: string; server?: string };
   inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";

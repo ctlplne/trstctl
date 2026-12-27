@@ -129,6 +129,7 @@ func (s *Store) CertificatesSeenAtDestination(ctx context.Context, tenantID, age
 type AgentFileCertificate struct {
 	Fingerprint string
 	Metadata    []byte
+	Path        string
 }
 
 // maxAgentFileCertificates bounds the reports of one destination's files that are read.
@@ -139,7 +140,7 @@ const maxAgentFileCertificates = 200
 func (s *Store) AgentFileCertificates(ctx context.Context, tenantID, agentName string, paths []string) ([]AgentFileCertificate, error) {
 	var out []AgentFileCertificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT fingerprint, metadata FROM discovery_findings
+		rows, err := tx.Query(ctx, `SELECT fingerprint, metadata, ref FROM discovery_findings
 			 WHERE tenant_id = $1 AND kind = 'x509_certificate' AND ref = ANY($3::text[])
 			   AND source_id IN (SELECT id FROM discovery_sources WHERE tenant_id = $1 AND kind = 'agent'
 			         AND config->>'agent' = $2 AND config->>'source_kind' = 'filesystem')
