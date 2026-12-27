@@ -189,6 +189,21 @@ func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, r
 		}
 	}
 	if held {
+		waiting, found, err := s.store.IdentityWaitingDelivery(ctx, tenantID, row.IdentityID)
+		if err != nil {
+			return api.LifecycleAutomationItem{}, err
+		}
+		if found {
+			held, due = false, false
+			if row.LatestRunStatus == "succeeded" {
+				row.LatestRunStatus = "waiting"
+			}
+			source = "delivery_waiting"
+			explanation = "The new certificate is not at its destination yet. It is delivered again by itself, and renewed at the usual time."
+			blockers = append(blockers, "Delivery to "+waiting.Target+" waits: "+waiting.Detail+" Repair that, and use Retry delivery to try at once.")
+		}
+	}
+	if held {
 		due = false
 		source = "unverified_delivery"
 		explanation = "Delivery or verification failed. The certificate the endpoint serves is still unconfirmed."

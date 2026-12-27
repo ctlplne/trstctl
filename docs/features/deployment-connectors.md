@@ -1661,7 +1661,49 @@ own protocol on any port. Otherwise the port of `verify_address` decides: 25 and
 that is not so, set `verify_protocol` to `smtp`, `imap`, `pop3`, `ldap`, `postgresql`,
 `mysql` or `tls`.
 
-**AWS Certificate Manager targets.** The access key needs `acm:ImportCertificate`.
+**Rights in the AWS account.** Give each credential only the row for what it does.
+
+| What trstctl does | Actions the credential needs |
+| --- | --- |
+| Find certificates in Certificate Manager | `acm:ListCertificates`, `acm:GetCertificate` |
+| Find certificates kept in Secrets Manager | `secretsmanager:ListSecrets`, `secretsmanager:GetSecretValue` |
+| Find IAM access keys and their last use | `iam:ListUsers`, `iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed` |
+| Retire an access key | `iam:UpdateAccessKey` |
+| Find KMS keys | `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus` |
+| Deliver a certificate, with the target test | `acm:ImportCertificate`, `acm:ListCertificates` |
+| Deliver to a load balancer listener | `acm:ImportCertificate`, `acm:AddTagsToCertificate`, `acm:ListCertificates`, `acm:ListTagsForCertificate`, `acm:GetCertificate`, `elasticloadbalancing:DescribeListeners`, `elasticloadbalancing:ModifyListener` |
+| Keep secrets in step, with read back | `secretsmanager:GetSecretValue`, `secretsmanager:PutSecretValue`, `secretsmanager:CreateSecret`, `secretsmanager:ListSecrets`, and `secretsmanager:DeleteSecret` for a sync that deletes |
+| Plant and retire a decoy key | `iam:CreateUser`, `iam:TagUser`, `iam:PutUserPolicy`, `iam:CreateAccessKey`, `iam:GetUser`, `iam:ListUserTags`, `iam:GetUserPolicy`, `iam:ListAccessKeys`, `iam:DeleteAccessKey`, `iam:DeleteUserPolicy`, `iam:DeleteUser` |
+| Watch the trail for a use of a decoy | `cloudtrail:LookupEvents` |
+| Read a trail's log files for a use of a decoy | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `s3:GetObject` |
+
+As a policy that you can paste, for delivery to Certificate Manager (change the actions to the
+rows you need, and narrow `Resource` where AWS lets you):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["acm:ImportCertificate", "acm:ListCertificates"],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+**When a delivery fails.** A target that trstctl reaches itself (Certificate Manager, Key Vault,
+Google Certificate Manager, and the appliances without a network relay) keeps its delivery for as
+long as the certificate is wanted there. The pauses grow from 10 seconds to 5 minutes and get
+shorter as the certificate in service runs out; a passing target test and a save of the target try
+at once, and so does **Retry delivery** on the receipt. The receipt says what the target answered,
+the renewal reads `waiting`, one alert names the target and the end of the certificate in service,
+and renewal goes on at its usual time. After a lost answer trstctl reads the target before it
+writes again. An F5, NetScaler, A10, Cisco or Palo Alto target that cannot be read after a lost
+answer still waits for a person.
+
+**AWS Certificate Manager targets.** The access key needs `acm:ImportCertificate` and, for the target test, `acm:ListCertificates`.
 A `listener_arn` target also needs `acm:AddTagsToCertificate`,
 `acm:ListCertificates`, `acm:ListTagsForCertificate`, `acm:GetCertificate`,
 `elasticloadbalancing:DescribeListeners` and `elasticloadbalancing:ModifyListener`:

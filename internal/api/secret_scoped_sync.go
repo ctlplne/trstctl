@@ -751,11 +751,19 @@ func scopedSyncDestinationKey(d store.SecretScopedSync, rel string, flat bool) s
 func (a *API) planSecretScopedSync(ctx context.Context, tenantID string, d store.SecretScopedSync) (secretScopedSyncPlan, error) {
 	ctx, cancel := context.WithTimeout(ctx, scopedSyncPlanTimeout)
 	defer cancel()
-	plan := secretScopedSyncPlan{SyncID: d.ID, Name: d.Name, Target: d.Target, Items: []secretScopedSyncItem{}}
 	scoped, err := a.scopedSyncTarget(tenantID, d.Target, d.AdoptExisting)
 	if err != nil {
-		return plan, err
+		return secretScopedSyncPlan{}, err
 	}
+	plan, err := a.planScopedSyncAt(ctx, tenantID, d, scoped)
+	if target := a.secrets.syncTargets(tenantID)[d.Target]; err != nil && d.AdoptExisting && d.DeleteScope == "none" && target.ReceiptsSuffice(err) {
+		return a.planScopedSyncAt(ctx, tenantID, d, target.ScopedFromReceipts())
+	}
+	return plan, err
+}
+
+func (a *API) planScopedSyncAt(ctx context.Context, tenantID string, d store.SecretScopedSync, scoped secretsync.ScopedTarget) (secretScopedSyncPlan, error) {
+	plan := secretScopedSyncPlan{SyncID: d.ID, Name: d.Name, Target: d.Target, Items: []secretScopedSyncItem{}}
 	receiptOnly := !secretsync.ScopedListsKeys(scoped)
 	allowed, hidden, err := a.scopedSyncSourceScope(ctx, tenantID, d)
 	if err != nil {
@@ -773,7 +781,7 @@ func (a *API) planSecretScopedSync(ctx context.Context, tenantID string, d store
 	}
 	existing, err := scoped.ListKeys(ctx, d.DestinationPrefix, scopedSyncDestinationLimit)
 	if errors.Is(err, secretsync.ErrScopedListLimit) {
-		return plan, errStatus(http.StatusBadRequest, "the destination scope exceeds the key or folder listing budget; narrow its prefix")
+		return plan, &apiError{status: http.StatusBadRequest, detail: "the destination scope exceeds the key or folder listing budget; narrow its prefix", cause: err}
 	}
 	if err != nil {
 		return plan, scopedSyncTargetError("the target's keys could not be listed", err)
@@ -1506,12 +1514,17 @@ func scopedSyncTargetError(what string, err error) error {
 	if text == "" {
 		return errStatus(http.StatusBadGateway, what)
 	}
-	return &apiError{status: http.StatusBadGateway, detail: what + ": " + text, ext: map[string]any{"cause": cause}}
+	refusal := &apiError{status: http.StatusBadGateway, detail: what + ": " + text, ext: map[string]any{"cause": cause}}
+	if cause == secretsync.CauseRightMissing {
+		refusal.cause = err
+	}
+	return refusal
 }
 
 var scopedSyncCauseTexts = map[string]string{
 	secretsync.CauseCredentialRefused: "the target refused the credential, or none was sent; check the sync target's token or keys",
 	secretsync.CauseMountMissing:      "the target says the mount or path does not exist; check the mount name and the destination prefix",
+	secretsync.CauseRightMissing:      "the target knows the credential, but its policy lacks a right; docs/features/deployment-connectors.md lists the rights that each use needs",
 	secretsync.CauseUnreachable:       "the target could not be reached; check its address and the network path",
 }
 

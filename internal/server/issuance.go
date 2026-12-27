@@ -1247,6 +1247,18 @@ func (d *issuanceDispatcher) activeRenewalCertificates(ctx context.Context, tena
 	if err != nil {
 		return nil, fmt.Errorf("server: find issued certs for identity %s: %w", ident.ID, err)
 	}
+	// A certificate that waits to be delivered is the one that the next renewal replaces.
+	waiting, isWaiting, err := d.store.IdentityWaitingDelivery(ctx, tenantID, ident.ID)
+	if err != nil {
+		return nil, fmt.Errorf("server: resolve waiting delivery for identity %s: %w", ident.ID, err)
+	}
+	if isWaiting {
+		cert, err := d.store.GetCertificateByFingerprint(ctx, tenantID, waiting.Fingerprint)
+		if err != nil {
+			return nil, fmt.Errorf("server: load waiting certificate for identity %s: %w", ident.ID, err)
+		}
+		return []store.Certificate{cert}, nil
+	}
 	deployedFingerprint, deployed, err := d.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, ident.ID)
 	if err != nil {
 		return nil, fmt.Errorf("server: resolve deployed certificate for identity %s: %w", ident.ID, err)
@@ -1612,9 +1624,12 @@ func (d *issuanceDispatcher) enqueueCredentialDeploy(ctx context.Context, tenant
 	if d.outbox == nil || d.store == nil || identityID == "" || fingerprint == "" {
 		return nil
 	}
+	return d.enqueueCredentialDeployKeyed(ctx, tenantID, identityID, "credential-deploy:"+identityID+":"+fingerprint, payload)
+}
+
+func (d *issuanceDispatcher) enqueueCredentialDeployKeyed(ctx context.Context, tenantID, identityID, idemKey string, payload []byte) error {
 	// Classify the claim demand from the raw payload BEFORE sealing makes the
-	// connector name unreadable (epic A3) — the same classifier the transition
-	// path uses, so the two enqueue routes cannot disagree about a target.
+	// connector name unreadable.
 	requiredAgentRole := connectorSideEffectRoleClassifier(d.connectorRegistry, relayPluginCarrierFor(d.store))(ctx, tenantID, "connector.deploy", payload)
 	requiredAgentID := ""
 	if requiredAgentRole == "host" {
@@ -1628,7 +1643,6 @@ func (d *issuanceDispatcher) enqueueCredentialDeploy(ctx context.Context, tenant
 			return err
 		}
 	}
-	idemKey := "credential-deploy:" + identityID + ":" + fingerprint
 	sealedPayload, err := d.sealConnectorDeployBytes(ctx, tenantID, "connector.deploy", idemKey, payload)
 	if err != nil {
 		return err
@@ -1712,9 +1726,19 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 				"native_payload_missing_fingerprint", "native connector payload is missing its public fingerprint",
 				orchestrator.DefiniteNoEffect(errors.New("server: native connector payload is missing its fingerprint")))
 		}
+		safety := d.connectorRegistry.ReplaySafetyFor(p.Connector)
+		tracked := trackedDelivery(p, identityID)
+		if tracked && m.Attempts > 1 {
+			if handled, err := d.redeliveryStep(ctx, m, &p, receipt, safety); handled || err != nil {
+				return err
+			}
+		}
+		var reason, why string
 		effect := func(ctx context.Context) ([]byte, error) {
 			if derr := d.connectorRegistry.Deploy(ctx, p); derr != nil {
-				return nil, d.failNativeDelivery(ctx, m.TenantID, receipt, derr)
+				var err error
+				reason, why, err = d.failNativeDelivery(ctx, m.TenantID, receipt, derr, tracked)
+				return nil, err
 			}
 			receipt.Detail = "delivered by served native connector registry"
 			receipt.RollbackRef = "restore previous certificate for " + p.Target
@@ -1728,7 +1752,11 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 			}
 			return []byte("deployed:" + p.Connector), nil
 		}
-		return d.closeCloudStoreGate(ctx, m, &p, d.runConnectorEffect(ctx, m, receipt, d.connectorRegistry.ReplaySafetyFor(p.Connector), effect))
+		err := d.runConnectorEffect(ctx, m, receipt, safety, effect)
+		if err != nil && tracked && reason != "" && reason != "native_delivery_failed" {
+			return d.holdDelivery(ctx, m, p, receipt, why, err)
+		}
+		return d.closeCloudStoreGate(ctx, m, &p, err)
 	}
 	// A63: a plugin-backed row stamped for a relay belongs to the relay that
 	// reported carrying the plugin. While one is enrolled the control plane
@@ -1881,28 +1909,49 @@ func (d *issuanceDispatcher) runConnectorEffect(ctx context.Context, m orchestra
 	return err
 }
 
-// failNativeDelivery records why a served native connector did not deliver. An
-// attempt that never contacted the target also releases its at-most-once claim:
-// a store that was unreachable, or a credential or setting fixed since, lets the
-// next attempt run. A failure after contact keeps the claim, because the target
-// may have taken the certificate.
-func (d *issuanceDispatcher) failNativeDelivery(ctx context.Context, tenantID string, receipt connectorDeliveryEvidence, cause error) error {
-	reason, uncontacted := connector.NotContacted(cause)
-	if !uncontacted {
-		return d.failConnectorDelivery(ctx, tenantID, receipt,
-			"native_delivery_failed", "served native connector reported a deployment failure", cause)
+// failNativeDelivery records why a served native connector did not deliver, and returns the
+// receipt's reason and the sentence that goes with it. An attempt that certainly left the
+// target as it was releases its at-most-once claim: a store that was unreachable or that
+// refused, or a setting fixed since, lets the next attempt run. Any other failure keeps the
+// claim, because the target may have taken the certificate.
+func (d *issuanceDispatcher) failNativeDelivery(ctx context.Context, tenantID string, receipt connectorDeliveryEvidence, cause error, tracked bool) (string, string, error) {
+	answer := connector.Answer(cause)
+	why := "the connector reported a failed delivery."
+	if answer != "" {
+		why = "the target answered " + strings.TrimSuffix(answer, ".") + "."
 	}
-	class, detail := "target_not_contacted", "the delivery stopped before contacting the target, so nothing changed there and it is retried: "+reason
-	if refusal, refused := connector.RefusedTargetConfig(cause); refused {
-		class, detail = "target_config_refused", "the connector refused the target's saved configuration, so nothing was sent: "+refusal
+	again := ""
+	if tracked {
+		again = " It is delivered again by itself."
 	}
-	return orchestrator.ConfirmedNoMutation(orchestrator.NoRequestSent(
-		d.failConnectorDelivery(ctx, tenantID, receipt, class, clipDeliveryDetail(detail), cause)))
+	reason, detail, unchanged := "native_delivery_failed", why, false
+	uncontacted, notContacted := connector.NotContacted(cause)
+	switch refusal, refused := connector.RefusedTargetConfig(cause); {
+	case notContacted && refused:
+		reason, unchanged = store.DeliveryReasonConfigRefused, true
+		why = "the connector refused the target's saved settings: " + refusal
+		detail = "the connector refused the target's saved configuration, so nothing was sent: " + refusal
+	case notContacted:
+		reason, unchanged = store.DeliveryReasonNotContacted, true
+		why = "the target could not be reached: " + uncontacted
+		detail = "the delivery stopped before contacting the target, so nothing changed there and it is retried: " + uncontacted
+	case connector.Unchanged(cause):
+		reason, unchanged = store.DeliveryReasonRefused, true
+		detail = "nothing changed at the target: " + why + again
+	case tracked:
+		reason = store.DeliveryReasonUncertain
+		detail = "it is not known what the target took: " + why + " It is read before anything is sent again."
+	}
+	err := d.failConnectorDelivery(ctx, tenantID, receipt, reason, clipDeliveryDetail(detail), cause)
+	if unchanged {
+		err = orchestrator.ConfirmedNoMutation(orchestrator.NoRequestSent(err))
+	}
+	return reason, clipDeliveryDetail(why), err
 }
 
 // clipDeliveryDetail keeps one receipt line readable and bounded.
 func clipDeliveryDetail(detail string) string {
-	const limit = 400
+	const limit = 600
 	detail = strings.Join(strings.Fields(detail), " ")
 	if len(detail) <= limit {
 		return detail

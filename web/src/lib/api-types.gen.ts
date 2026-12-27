@@ -7689,7 +7689,7 @@ export interface LifecycleAutomationItem {
   owner_id: string;
   owner_name: string;
   reason: string;
-  renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
+  renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "delivery_waiting" | "paused_by_operator_rollback";
   rollback_ref?: string;
   rule_ends_at?: string;
   rule_ends_before_renewal?: boolean;
@@ -12645,7 +12645,7 @@ export interface RotationRun {
   predecessor_fingerprint?: string;
   reason?: string;
   rollback_ref?: string;
-  status: "running" | "succeeded" | "failed" | "cancelled";
+  status: "running" | "succeeded" | "failed" | "waiting" | "cancelled";
   successor_fingerprint?: string;
   tenant_id: string;
   trigger: string;

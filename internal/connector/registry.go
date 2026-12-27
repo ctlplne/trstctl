@@ -531,7 +531,7 @@ func (r *Registry) Deploy(ctx context.Context, p DeployPayload) error {
 	if ops == nil {
 		return fmt.Errorf("connector: no ops configured for %q", p.Connector)
 	}
-	return contactTraced(ctx, ops, func(ctx context.Context, ops Ops) error {
+	return traceExchange(ctx, ops, func(ctx context.Context, ops Ops) error {
 		_, err := Run(ctx, c, ops, Deployment{
 			Target: p.Target, CertPEM: p.CertPEM, KeyPEM: p.KeyPEM, Fingerprint: p.Fingerprint, Redelivery: p.Redelivery,
 		})
@@ -583,7 +583,12 @@ func (r *Registry) Preview(ctx context.Context, p DeployPayload) (Preview, error
 	if ops == nil {
 		return Preview{}, fmt.Errorf("connector: no ops configured for %q", p.Connector)
 	}
-	return RunPreview(ctx, c, ops, p.Target)
+	var preview Preview
+	err = traceExchange(ctx, ops, func(ctx context.Context, ops Ops) (err error) {
+		preview, err = RunPreview(ctx, c, ops, p.Target)
+		return err
+	})
+	return preview, err
 }
 
 // Rollback constructs the same tenant-scoped target connector a deployment
@@ -606,7 +611,7 @@ func (r *Registry) Rollback(ctx context.Context, p DeployPayload, rb Rollback) (
 	}
 	defer cleanup()
 	var result RollbackResult
-	err = contactTraced(ctx, ops, func(ctx context.Context, ops Ops) error {
+	err = traceExchange(ctx, ops, func(ctx context.Context, ops Ops) error {
 		var err error
 		_, result, err = RunRollbackWithResult(ctx, c, ops, rb)
 		return err
@@ -633,7 +638,12 @@ func (r *Registry) Readback(ctx context.Context, p DeployPayload) (Installed, er
 		return Installed{}, err
 	}
 	defer cleanup()
-	return RunReadback(ctx, c, ops, p.Target)
+	var installed Installed
+	err = traceExchange(ctx, ops, func(ctx context.Context, ops Ops) (err error) {
+		installed, err = RunReadback(ctx, c, ops, p.Target)
+		return err
+	})
+	return installed, err
 }
 
 // resolveForTarget builds the connector and ops a target's payload selects:

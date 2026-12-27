@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { Link } from "react-router-dom";
-import { HostDeliveryRecovery, failedHostCheck } from "@/pages/connectors/HostDeliveryRecovery";
+import { HostDeliveryRecovery, retryableDelivery } from "@/pages/connectors/HostDeliveryRecovery";
 import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { CredentialChip } from "@/components/CredentialChip";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -64,7 +64,7 @@ export function IdentityCertificateEvidence({ identityId }: { identityId: string
             {t("identities.certificate.receipt", { at: formatDateTime(receipt.updated_at), connector: receipt.connector, target: receipt.target })}{" "}
             <StatusBadge vocabulary="delivery" value={connectorReceiptStatus(receipt)} />
           </p>
-          {failedHostCheck(receipt) && certificate?.status === "active" && receipt.fingerprint && (
+          {retryableDelivery(receipt) && certificate?.status === "active" && receipt.fingerprint && (
             <HostDeliveryRecovery key={receipt.id + ":" + receipt.attempts} initial={receipt} onResult={refresh} />
           )}
           {!certificate ? (

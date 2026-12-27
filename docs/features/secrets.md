@@ -3118,7 +3118,12 @@ The plan is value-free and lists every destination key with its action: `create`
 `update` (named drift when the destination changed outside the sync), `unchanged`
 (on a receipt-only target, when this source version's delivery job succeeded: the
 target can't show a change made outside the sync, and the plan says so),
-`delete`, `orphaned`, `unmanaged` or `blocked`. A key the sync didn't write is never
+`delete`, `orphaned`, `unmanaged` or `blocked`. AWS Secrets Manager is read back with
+`secretsmanager:ListSecrets` and `secretsmanager:GetSecretValue`. When the role lacks them, or the
+account holds more keys than a plan lists, a definition with `adopt_existing` and no deletion goes
+on from its delivery receipts, and the plan says `receipt-only`. A new secret there holds text in
+`SecretString`, and other bytes in `SecretBinary`; a secret that exists keeps its kind. A role that
+may not read writes `SecretBinary`. A key the sync didn't write is never
 touched: it's listed as `unmanaged`, and if a source maps onto it the item is blocked
 until the definition sets `adopt_existing`. Deletes follow the reviewed delete scope:
 `none` keeps a managed key whose source is gone (`orphaned`), `managed` deletes it,
@@ -4469,6 +4474,9 @@ A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowl
   manage their own KMIP clients with client registrations — see
   [Current limitations](../limitations.md).
 - **Sync is push + drift-detect**, not a two-way merge — trstctl is the source of truth.
+  Only a scoped sync to a target that can be read back detects drift. The target list marks each
+  one `value`, `digest` or `receipt-only`; a `receipt-only` target never shows its value, so a
+  change made there is not seen. A one-time sync job does not look again.
 
 ## Reference
 

@@ -770,6 +770,15 @@ func (i *Idempotency) recordMissingCompletion(ctx context.Context, tenantID, key
 // releaseClaim drops this caller's pending claim after fn failed, so a retry can
 // try the command again. It runs on a detached, bounded context: the release
 // must happen even when the request context is already gone.
+// ReleaseSettledEffect gives up the claim of an at-most-once effect whose outcome the caller
+// has since established at the receiver itself: a read showed that it was not applied.
+func (i *Idempotency) ReleaseSettledEffect(ctx context.Context, tenantID, key string) error {
+	if i == nil || i.store == nil {
+		return nil
+	}
+	return i.releaseClaim(ctx, tenantID, key, "")
+}
+
 func (i *Idempotency) releaseClaim(ctx context.Context, tenantID, key, binding string) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {

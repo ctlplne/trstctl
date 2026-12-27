@@ -32,6 +32,10 @@ import (
 // first learns the gateway's SSH host key through that verified tunnel and
 // writes it to a known_hosts file for the ssh command it prints.
 func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stderr io.Writer, server, token, tenant, caFile string) int {
+	if commandHelpRequested(args) {
+		_, _ = fmt.Fprintln(stdout, "usage: trstctl-cli access sessions connect <session-id> --ticket-file FILE [--listen 127.0.0.1:PORT]")
+		return 0
+	}
 	fs := flag.NewFlagSet("access sessions connect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	ticketFile := fs.String("ticket-file", "", "file holding the session's one-time ticket (from the open)")

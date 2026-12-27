@@ -220,6 +220,8 @@ type TargetResult struct {
 	Cursor        int64
 	Error         string
 	RefusedOrigin string `json:"-"`
+	// Said is what a cloud provider answered about its own refusal, already cleaned.
+	Said string `json:"-"`
 }
 
 type config struct {

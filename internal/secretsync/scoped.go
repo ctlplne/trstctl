@@ -107,6 +107,15 @@ func (r receiptScoped) ValidKey(key string) error {
 // list its keys (A237-L2).
 func (t *Target) ScopedFromReceipts() ScopedTarget { return receiptScoped{pusher: t.pusher} }
 
+// ReceiptsSuffice reports whether a sync that accepts to work from its delivery receipts
+// goes on that way after err. A store that is read back since a later release may have a
+// role that may only write, or hold more than is listed; the syncs that were defined
+// before must not stop for it.
+func (t *Target) ReceiptsSuffice(err error) bool {
+	since, ok := t.pusher.(interface{ WorkedFromReceipts() bool })
+	return ok && since.WorkedFromReceipts() && (RightMissing(err) || errors.Is(err, ErrScopedListLimit))
+}
+
 // ScopedListsKeys reports whether t lists its keys; false is a receipt-only
 // destination whose plan knows only the keys the sync delivered (A237-L2).
 func ScopedListsKeys(t ScopedTarget) bool {

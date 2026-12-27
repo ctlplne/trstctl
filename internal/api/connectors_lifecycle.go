@@ -476,6 +476,24 @@ func toRotationRunResponse(r store.RotationRun) rotationRunResponse {
 	}
 }
 
+// rotationRunAsDelivered is a run as a person has to read it: a renewal whose certificate is
+// not at its destination has not succeeded, whatever it recorded when it queued the delivery.
+func (a *API) rotationRunAsDelivered(ctx context.Context, tenantID string, r store.RotationRun) (rotationRunResponse, error) {
+	response := toRotationRunResponse(r)
+	if r.Status != "succeeded" || r.SuccessorFingerprint == "" {
+		return response, nil
+	}
+	receipt, found, err := a.store.IdentityNewestDelivery(ctx, tenantID, r.IdentityID, r.SuccessorFingerprint)
+	if err != nil || !found || receipt.Status != "failed" {
+		return response, err
+	}
+	response.Status, response.Error, response.CompletedAt = "failed", receipt.Detail, nil
+	if store.WaitingDelivery(receipt) {
+		response.Status = "waiting"
+	}
+	return response, nil
+}
+
 var servedConnectorCatalog = []connectorCatalogItem{
 	{Name: "nginx", Kind: "file/process", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore previous fullchain/key pair and reload nginx"},
 	{Name: "apache", Kind: "file/process", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore previous SSLCertificateFile and graceful reload"},
@@ -710,6 +728,10 @@ func (a *API) updateConnectorTarget(w http.ResponseWriter, r *http.Request) {
 			Enabled: enabled, EnabledSet: true,
 		})
 		if err != nil {
+			return 0, nil, err
+		}
+		// What waits for this target takes the saved settings at once.
+		if err := a.store.WakeTargetDeliveries(ctx, tenantID, target.ID); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusOK, toDeploymentTargetResponse(target), nil
@@ -1468,6 +1490,11 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		"The certificate it replaces is not revoked. It stays valid at its own CA until it ends or somebody revokes it there.",
 		"Every server makes its own key. Servers that share a name each need their own destination and their own certificate.",
 	}
+	// A store that the control plane writes to has no server of its own and takes the key.
+	if connector.ControlPlaneCarriesNatively(target.Connector) {
+		changes[len(changes)-3] = "Write the new certificate and its key to " + target.Name + " through " + target.Connector + ". If it refuses them, it keeps what it has, and trstctl tries again by itself."
+		changes[len(changes)-1] = "trstctl makes the key and sends it to " + target.Connector + ". No server makes a key of its own here."
+	}
 	if wildcard {
 		changes = append(changes, "The certificate and its key work for every host directly under "+strings.TrimPrefix(req.IdentityName, "*.")+". Somebody who takes the key from this server can pretend to be any of them.")
 	}
@@ -2202,6 +2229,12 @@ func (a *API) getConnectorDelivery(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
+	} else if row.Status == "failed" {
+		response.Retry, err = a.store.ServerDeliveryRetryReview(r.Context(), tenantID, row.ID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	a.writeJSON(w, http.StatusOK, response)
 }
@@ -2234,7 +2267,12 @@ func (a *API) listRotationRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]rotationRunResponse, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, toRotationRunResponse(row))
+		item, err := a.rotationRunAsDelivered(r.Context(), tenantID, row)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		items = append(items, item)
 	}
 	next := ""
 	if len(rows) == limit {
@@ -2254,7 +2292,11 @@ func (a *API) getRotationRun(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := toRotationRunResponse(row)
+	response, err := a.rotationRunAsDelivered(r.Context(), tenantID, row)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	job, err := a.store.RotationRunHostJob(r.Context(), tenantID, row)
 	if err != nil {
 		a.writeError(w, err)

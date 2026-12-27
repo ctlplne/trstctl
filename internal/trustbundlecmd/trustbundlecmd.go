@@ -36,7 +36,11 @@ const Name = "trstctl-cli trust-bundle"
 // Main runs the command with the process's arguments (without the program name
 // or the trust-bundle word) and returns the exit status.
 func Main(args []string, name string, stdout, stderr io.Writer) int {
-	if err := Run(args, name, stdout); err != nil {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		_, _ = fmt.Fprintf(stdout, "Usage: %s filter|probe|list|audit\n", name)
+		return 0
+	}
+	if err := Run(args, name, stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
 		_, _ = fmt.Fprintln(stderr, name+":", err)
 		return 1
 	}

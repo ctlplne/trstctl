@@ -3,14 +3,13 @@
 package ca
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -128,48 +127,9 @@ func AnswerText(err error) string {
 // line, bounded, without the values that were sent and without anything long
 // enough to be a token or a key.
 func CleanAnswer(text string, sent ...[]byte) string {
-	raw := []byte(text)
-	for _, value := range sent {
-		if value = bytes.TrimSpace(value); len(value) >= 6 {
-			raw = bytes.ReplaceAll(raw, value, []byte("[removed]"))
-		}
-	}
-	words := strings.Fields(strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return ' '
-	}, strings.ToValidUTF8(string(raw), " ")))
-	for i, word := range words {
-		if looksOpaque(word) {
-			words[i] = "[removed]"
-		}
-	}
-	clean := strings.Join(words, " ")
+	clean := cloudanswer.Clean(text, sent...)
 	if len(clean) > maxAnswerBytes {
 		clean = strings.ToValidUTF8(clean[:maxAnswerBytes], "") + "…"
 	}
 	return clean
-}
-
-// looksOpaque reports a word that holds a long unbroken run of letters and
-// digits, as a token, a key or a PEM line does and a name or a sentence does not.
-func looksOpaque(word string) bool {
-	run, letters, digits := 0, 0, 0
-	for _, r := range word {
-		switch {
-		case unicode.IsLetter(r):
-			letters++
-		case unicode.IsDigit(r):
-			digits++
-		case r == '+' || r == '/' || r == '=' || r == '_' || r == '-':
-		default:
-			run, letters, digits = 0, 0, 0
-			continue
-		}
-		if run++; run >= 32 && letters > 0 && digits > 0 {
-			return true
-		}
-	}
-	return false
 }

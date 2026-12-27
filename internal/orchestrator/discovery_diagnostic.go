@@ -65,7 +65,10 @@ type DiscoveryDiagnosticAuthority struct {
 	ProviderFailures                 []netscan.ProviderFailure
 	WeakKeysOmitted                  int
 	RefusedOrigins                   map[string]string
-	refusedOrigin                    string
+	// ProviderReasons holds, by target, what the provider itself said: the missing right and
+	// the resource, taken from the named fields of its answer.
+	ProviderReasons map[string]string
+	refusedOrigin   string
 }
 
 // SanitizeDiscoveryRunError classifies a single diagnostic, including rows
@@ -496,7 +499,9 @@ func (authority DiscoveryDiagnosticAuthority) providerFailureSummary(prefix stri
 		}
 		var statusError interface{ HTTPStatusCode() int }
 		var reason string
-		if errors.As(failure.Err, &statusError) {
+		if said := ProviderReason(failure.Err); said != "" {
+			reason = shortReason(said)
+		} else if errors.As(failure.Err, &statusError) {
 			reason = discoveryHTTPFailure(statusError.HTTPStatusCode())
 		} else {
 			reason = providerAuthority.classify(failure.Err.Error())
@@ -567,7 +572,11 @@ func (authority DiscoveryDiagnosticAuthority) failedTargets(prefix string, targe
 		}
 		targetAuthority := authority
 		targetAuthority.refusedOrigin = authority.RefusedOrigins[target.Target]
-		if reason := targetAuthority.classify(target.Error); reason != "" {
+		reason := targetAuthority.classify(target.Error)
+		if said := authority.ProviderReasons[target.Target]; said != "" {
+			reason = shortReason(said)
+		}
+		if reason != "" {
 			label += " (" + reason + ")"
 		}
 		// Reserve space for the prefix, separators and omitted-target count.
@@ -614,4 +623,24 @@ func publicDiscoveryTarget(target store.DiscoveryTargetResult) string {
 		}
 	}
 	return ""
+}
+
+// maxProviderReason keeps three reasons inside one run's summary.
+const maxProviderReason = 260
+
+// ProviderReason is what the provider said about a failed read, or "". The error that carries
+// it built it from named fields of the answer, without anything that was sent.
+func ProviderReason(err error) string {
+	var said interface{ ProviderReason() string }
+	if errors.As(err, &said) {
+		return said.ProviderReason()
+	}
+	return ""
+}
+
+func shortReason(said string) string {
+	if len(said) <= maxProviderReason {
+		return said
+	}
+	return strings.ToValidUTF8(said[:maxProviderReason], "") + "…"
 }

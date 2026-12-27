@@ -51,12 +51,14 @@ export function AllIdentities() {
   const ownerName = (id?: string) => owners.data?.find((candidate: Owner) => candidate.id === id)?.name ?? id ?? "";
   const kindName = (value: string) => (kindKeys[value] ? t(kindKeys[value]) : value);
   const since = unusedSince ? Date.parse(`${unusedSince}T00:00:00Z`) : null;
-  const shown = items.filter(
+  const matching = items.filter(
     (item) =>
       (!kind || item.kind === kind) &&
       (!owner || (owner === "missing" ? !item.owner_id : item.owner_id === owner)) &&
       (since === null || item.last_used === "never" || (item.last_used_at !== undefined && Date.parse(item.last_used_at) < since)),
   );
+  // Asked for what is unused, what was never used comes first.
+  const shown = since === null ? matching : [...matching].sort((a, b) => Number(b.last_used === "never") - Number(a.last_used === "never"));
   const lastUsed = (item: NHIInventoryItem) => {
     if (item.last_used_at) return formatDateTime(item.last_used_at);
     return item.last_used === "never" ? t("allIdentities.never") : t("allIdentities.notRecorded");

@@ -50,6 +50,10 @@ func renewalPairsSQL(tenant, fixed, ari string) string {
 		    SELECT r.tenant_id, r.identity_id, due.id
 		      FROM due JOIN connector_delivery_receipts r ON r.tenant_id = due.tenant_id AND r.fingerprint = due.fingerprint
 		     WHERE r.identity_id IS NOT NULL AND ` + unconfirmedReceiptSQL + `
+		    UNION -- issued and waiting for its target: it is renewed on time all the same
+		    SELECT r.tenant_id, r.identity_id, due.id
+		      FROM due JOIN connector_delivery_receipts r ON r.tenant_id = due.tenant_id AND r.fingerprint = due.fingerprint
+		     WHERE r.identity_id IS NOT NULL AND ` + waitingDeliverySQL("r") + `
 		    UNION -- a rollback put a superseded certificate back in service
 		    SELECT served.tenant_id, served.identity_id, c.id
 		      FROM connector_delivery_receipts served JOIN certificates c ON c.tenant_id = served.tenant_id AND c.fingerprint = served.fingerprint

@@ -1023,6 +1023,7 @@ func (f *awsSecretsManagerSyncFixture) handle(w http.ResponseWriter, r *http.Req
 		Name         string `json:"Name"`
 		SecretID     string `json:"SecretId"`
 		SecretBinary string `json:"SecretBinary"`
+		SecretString string `json:"SecretString"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		http.Error(w, "json", http.StatusBadRequest)
@@ -1032,6 +1033,18 @@ func (f *awsSecretsManagerSyncFixture) handle(w http.ResponseWriter, r *http.Req
 	// existing secret; CreateSecret names it with Name.
 	name := req.SecretID
 	switch r.Header.Get("X-Amz-Target") {
+	case "secretsmanager.GetSecretValue":
+		f.mu.Lock()
+		held, found := f.values[name]
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		if !found {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"__type":"ResourceNotFoundException"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"SecretString": held})
+		return
 	case "secretsmanager.PutSecretValue":
 		if req.SecretID == "" || req.Name != "" {
 			w.Header().Set("Content-Type", "application/x-amz-json-1.1")
@@ -1053,6 +1066,9 @@ func (f *awsSecretsManagerSyncFixture) handle(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		http.Error(w, "SecretBinary", http.StatusBadRequest)
 		return
+	}
+	if req.SecretString != "" {
+		decoded = []byte(req.SecretString)
 	}
 	f.mu.Lock()
 	f.values[name] = string(decoded)

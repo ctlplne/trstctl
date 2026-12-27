@@ -27,6 +27,10 @@ func runAccessWatch(ctx context.Context, args []string, env Env, stdout, stderr 
 	if len(args) == 2 && args[1] == "--raw" {
 		raw, args = true, args[:1]
 	}
+	if commandHelpRequested(args) {
+		_, _ = fmt.Fprintln(stdout, "usage: trstctl-cli access sessions watch <session-id> [--raw]")
+		return 0
+	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		_, _ = fmt.Fprintln(stderr, "usage: trstctl-cli access sessions watch <session-id> [--raw]")
 		return 2

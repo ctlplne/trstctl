@@ -164,6 +164,9 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	if err == nil || IsDeliveryDeferred(err) || c.waitsForOwnSystems(err) || isReceiverWait(err) {
 		return false
 	}
+	if _, waits := targetWaitOf(err); waits && c.retryAttemptLimit == 0 {
+		return false
+	}
 	if c.retryAttemptLimit == 0 && keepsTrying(err) && !c.msg.QueuedAt.IsZero() && time.Since(c.msg.QueuedAt) < keepTryingFor {
 		return false
 	}
@@ -1577,6 +1580,10 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			delay = noReceiverRecheck
 		}
 		next := now.Add(delay)
+		resume, forTarget := targetWaitOf(deliverErr)
+		if forTarget {
+			next = resume
+		}
 		if deferred && deferredResumeAt(deliverErr).After(next) {
 			next = deferredResumeAt(deliverErr)
 		}
@@ -1603,7 +1610,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			    AND tenant_id = $2
 			    AND status = 'processing'
 			    AND worker_id = $3`,
-			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits,
+			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits || forTarget,
 				failureFactsJSON(deliverErr)},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
@@ -1629,7 +1636,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			if answered {
 				o.recordCircuitSuccess(claim.msg, now)
 			}
-		} else if !deferred && !IsDefiniteNoEffect(deliverErr) && (waits || !o.callBoundedDestinations[claim.msg.Destination]) {
+		} else if !forTarget && !deferred && !IsDefiniteNoEffect(deliverErr) && (waits || !o.callBoundedDestinations[claim.msg.Destination]) {
 			// A definite no-effect failure returned before any receiver I/O
 			// (a local refusal, a missing configuration, a policy gate), so it
 			// says nothing about the receiver's health; counting it would let
@@ -1926,6 +1933,9 @@ func tenantAdmissionRefusalClass(err error) string {
 func persistedDeliveryError(err error) string {
 	if class := ownOutageClass(err); class != "" {
 		return class
+	}
+	if _, waits := targetWaitOf(err); waits {
+		return TargetWaitClass
 	}
 	if class, ok := safePersistableDeliveryClass(err); ok {
 		return class

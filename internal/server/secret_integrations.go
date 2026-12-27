@@ -1374,7 +1374,7 @@ func newConfiguredSyncPusher(cfg config.SecretSyncTargetConfig, credentials inte
 func (p *configuredSyncPusher) ReconcilesReceiver() bool {
 	switch p.cfg.Type {
 	case "vault-kv-v2", "terraform-cloud-opentofu", "gcp-secret-manager", "azure-key-vault", "kubernetes-secrets",
-		"aws-parameter-store":
+		"aws-parameter-store", "aws-secrets-manager":
 		return true
 	default:
 		readBack := secretsync.HostedReadBack(p.cfg.Type)
@@ -1406,10 +1406,15 @@ func (p *configuredSyncPusher) ReconcileOperation(ctx context.Context, key strin
 }
 
 // ScopedKeys reports whether this target's receiver lists, reads back and
-// deletes keys for a scoped sync (A237): KV v2 and the hosted targets (A241).
+// deletes keys for a scoped sync (A237): KV v2, the two AWS stores and the hosted
+// targets (A241).
 func (p *configuredSyncPusher) ScopedKeys() bool {
+	switch p.cfg.Type {
+	case "vault-kv-v2", "aws-parameter-store", "aws-secrets-manager":
+		return true
+	}
 	_, hosted := synctarget.Lookup(p.cfg.Type)
-	return p.cfg.Type == "vault-kv-v2" || p.cfg.Type == "aws-parameter-store" || hosted
+	return hosted
 }
 
 // FlatKeys, ValidKey, ReadsBack and DigestOf answer a scoped sync's questions
@@ -1436,6 +1441,9 @@ func (p *configuredSyncPusher) ValidKey(key string) error {
 	}
 	return nil
 }
+
+// WorkedFromReceipts names the type that a scoped sync only wrote to up to 0.7.5.
+func (p *configuredSyncPusher) WorkedFromReceipts() bool { return p.cfg.Type == "aws-secrets-manager" }
 
 func (p *configuredSyncPusher) ReadsBack() bool {
 	return secretsync.HostedReadBack(p.cfg.Type) != secretsync.ReadBackReceiptOnly

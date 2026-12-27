@@ -34,11 +34,36 @@ func awsHoneyScanEventID(tenantID string, command awsHoneyScanCommand) string {
 	return "honey-aws-scan:" + crypto.SHA256Hex(material)
 }
 
-// scanAWSHoneyToken is the only path that calls CloudTrail. Its request is a
+// decoyUnwatchedAfter is how many lookups in a row may fail before people are told.
+const decoyUnwatchedAfter = 3
+
+// scanAWSHoneyToken reads one page of CloudTrail for a decoy. A lookup that fails is tried
+// again for as long as such work is kept, and after a few failures it is an alert of its own:
+// a decoy that nobody watches must not look like one that nobody has used.
+func (d *secretIntegrationOutboxDispatcher) scanAWSHoneyToken(ctx context.Context, m orchestrator.Message) error {
+	err := d.scanAWSHoneyPage(ctx, m)
+	var command awsHoneyScanCommand
+	if err == nil || orchestrator.IsDeliveryDeferred(err) || json.Unmarshal(m.Payload, &command) != nil || d.store == nil {
+		return err
+	}
+	if m.Attempts >= decoyUnwatchedAfter {
+		why := orchestrator.ProviderReason(err)
+		if why == "" {
+			why = "the account's trail could not be read"
+		}
+		if noticeErr := d.store.EnqueueDecoyUnwatched(ctx, m.TenantID, command.ID, command.Region, command.Cycle, why); noticeErr != nil {
+			return errors.Join(err, noticeErr)
+		}
+	}
+	// One account that refuses says nothing about the lookups of the others.
+	return orchestrator.KeepTrying(orchestrator.CommandFailure(err, false))
+}
+
+// scanAWSHoneyPage is the only path that calls CloudTrail. Its request is a
 // tenant-scoped outbox row created by an event projection, never by an HTTP
 // handler. Each read-only page becomes one immutable event before the next page
 // is queued, so a crash or overlapping lookup cannot lose or duplicate alerts.
-func (d *secretIntegrationOutboxDispatcher) scanAWSHoneyToken(ctx context.Context, m orchestrator.Message) error {
+func (d *secretIntegrationOutboxDispatcher) scanAWSHoneyPage(ctx context.Context, m orchestrator.Message) error {
 	if d.store == nil || d.log == nil || d.awsHoneyAccounts == nil {
 		return errors.New("server: AWS honeytoken monitor is not configured")
 	}

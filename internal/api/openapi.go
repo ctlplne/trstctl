@@ -4988,7 +4988,7 @@ func componentSchemas() map[string]*Schema {
 	}, "served", "pools")
 	rotationRun := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "identity_id": uuid(), "outbox_id": {Type: "integer"},
-		"status":  {Type: "string", Enum: []string{"running", "succeeded", "failed", "cancelled"}, Description: "Canceled means retained identity revocation or retirement stopped queued issuance work; it does not undo an external effect."},
+		"status":  {Type: "string", Enum: []string{"running", "succeeded", "failed", "waiting", "cancelled"}, Description: "Waiting means the new certificate is not at its destination yet and is delivered again by itself. Canceled means retained identity revocation or retirement stopped queued issuance work; it does not undo an external effect."},
 		"trigger": str(), "reason": str(), "predecessor_fingerprint": str(),
 		"successor_fingerprint": str(), "rollback_ref": str(), "error": str(),
 		"idempotency_key": str(), "created_at": timestamp(), "updated_at": timestamp(),
@@ -5014,7 +5014,7 @@ func componentSchemas() map[string]*Schema {
 	lifecycleAutomationItem := object(map[string]*Schema{
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"owner_id": uuid(), "owner_name": str(), "certificate_id": uuid(), "not_after": timestamp(),
-		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "revoked", "not_due", "in_flight", "target_conflict", "unverified_delivery", "paused_by_operator_rollback"}},
+		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "revoked", "not_due", "in_flight", "target_conflict", "unverified_delivery", "delivery_waiting", "paused_by_operator_rollback"}},
 		"reason": str(), "rule_name": str(), "rule_ends_at": {Type: "string", Format: "date-time"}, "rule_ends_before_renewal": {Type: "boolean"},
 		"latest_run_id": uuid(), "latest_run_status": str(), "rollback_ref": str(),
 		"blockers": {Type: "array", Items: str()},

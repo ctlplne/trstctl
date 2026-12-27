@@ -14,11 +14,15 @@ const (
 	CauseCredentialRefused = "credential_refused" // #nosec G101 -- the name of a cause, not a credential (CWE-798)
 	CauseMountMissing      = "mount_missing"
 	CauseUnreachable       = "target_unreachable"
+	CauseRightMissing      = "right_missing"
 )
 
 // FailureCause names why a destination call failed, or "" when the error
 // does not say.
 func FailureCause(err error) string {
+	if RightMissing(err) {
+		return CauseRightMissing
+	}
 	switch statusCode(err) {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return CauseCredentialRefused

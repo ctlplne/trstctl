@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/netsec"
 )
@@ -252,12 +253,16 @@ func (r *Reader) rotation(ctx context.Context, k Key) Rotation {
 	return rot
 }
 
-// apiError is a KMS error answer: its code and HTTP status, never its message.
+// apiError is a KMS error answer: its code, HTTP status and cleaned reason.
 type apiError struct {
 	Op     string
 	Status int
 	Code   string
+	Reason string
 }
+
+// ProviderReason is what KMS said, or "".
+func (e *apiError) ProviderReason() string { return e.Reason }
 
 func (e *apiError) Error() string {
 	return fmt.Sprintf("awskms: %s: status %d %s (response body redacted)", e.Op, e.Status, e.Code)
@@ -295,7 +300,8 @@ func (r *Reader) call(ctx context.Context, op string, in, out any) error {
 		if i := strings.LastIndex(code, "#"); i >= 0 {
 			code = code[i+1:]
 		}
-		return &apiError{Op: op, Status: resp.StatusCode, Code: code}
+		return &apiError{Op: op, Status: resp.StatusCode, Code: code,
+			Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, raw, []byte(req.Header.Get("Authorization")), []byte(req.Header.Get("X-Amz-Security-Token")))}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("awskms: %s: decode response: %w", op, err)

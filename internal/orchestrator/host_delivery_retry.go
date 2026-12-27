@@ -24,10 +24,16 @@ func (o *Orchestrator) RetryHostDelivery(ctx context.Context, tenantID, receiptI
 		return err
 	}
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		if err := o.store.RequeueHostDeliveryTx(ctx, tx, tenantID, receiptID, review); err != nil {
+		server, err := o.store.RequeueServerDeliveryTx(ctx, tx, tenantID, receiptID, review)
+		if err != nil {
 			return err
 		}
-		_, err := o.log.Append(ctx, events.Event{Type: EventHostDeliveryRetryRequested, TenantID: tenantID, Data: data})
+		if !server {
+			if err := o.store.RequeueHostDeliveryTx(ctx, tx, tenantID, receiptID, review); err != nil {
+				return err
+			}
+		}
+		_, err = o.log.Append(ctx, events.Event{Type: EventHostDeliveryRetryRequested, TenantID: tenantID, Data: data})
 		return err
 	})
 }

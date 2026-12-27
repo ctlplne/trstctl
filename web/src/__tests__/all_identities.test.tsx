@@ -148,4 +148,25 @@ describe("the list of every non-human identity", () => {
       ),
     );
   });
+
+  it("shows the never used first among the unused", async () => {
+    apiMock.owners.mockResolvedValue([]);
+    apiMock.nhiInventory.mockResolvedValue({
+      items_total: 3,
+      items: [
+        row({ id: "old", display_name: "old-key", last_used: "recorded", last_used_at: "2025-01-02T00:00:00Z" }),
+        row({ id: "fresh", display_name: "fresh-key", last_used: "recorded", last_used_at: "2026-12-01T00:00:00Z" }),
+        row({ id: "idle", display_name: "idle-key", last_used: "never" }),
+      ],
+    });
+    render(page);
+    await screen.findByRole("row", { name: /old-key/ });
+    fireEvent.change(screen.getByLabelText("Unused since"), { target: { value: "2026-06-01" } });
+    const names = within(screen.getByRole("table"))
+      .getAllByRole("rowheader")
+      .map((cell) => cell.textContent);
+    expect(names).toHaveLength(2);
+    expect(names[0]).toContain("idle-key");
+    expect(names[1]).toContain("old-key");
+  });
 });

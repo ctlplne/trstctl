@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/discovery/lbtls"
 	"trstctl.com/trstctl/internal/netsec"
@@ -244,7 +245,8 @@ func (r *Reader) get(ctx context.Context, pathAndQuery string) ([]byte, error) {
 		return nil, fmt.Errorf("bigip: read response: %w", err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, &lbtls.HTTPStatusError{Status: resp.StatusCode, Diagnostic: fmt.Sprintf("bigip: GET %s: status %d (response body redacted)", strings.SplitN(pathAndQuery, "?", 2)[0], resp.StatusCode)}
+		said, _ := io.ReadAll(io.LimitReader(resp.Body, cloudanswer.ReadLimit))
+		return nil, &lbtls.HTTPStatusError{Status: resp.StatusCode, Diagnostic: fmt.Sprintf("bigip: GET %s: status %d (response body redacted)", strings.SplitN(pathAndQuery, "?", 2)[0], resp.StatusCode), Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, said)}
 	}
 	return raw, nil
 }

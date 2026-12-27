@@ -209,6 +209,12 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorTest(ctx context.Context
 		// outbox row can be acknowledged because no mutation was attempted.
 		return recordBlocked("preview blocked: " + err.Error())
 	}
+	// The target answers: what waits for it need not wait for its next try.
+	if payload.TargetID != "" {
+		if err := d.store.WakeTargetDeliveries(ctx, m.TenantID, payload.TargetID); err != nil {
+			return err
+		}
+	}
 	receipt.Detail = plan.Detail + ". A later authorized deploy would: " + strings.Join(plan.WouldMutate, "; ")
 	return d.recordConnectorDelivery(ctx, m.TenantID, receipt, servedstatus.ConnectorTestPlanned, "dry_run_planned")
 }

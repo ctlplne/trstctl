@@ -34530,6 +34530,31 @@ export const messages = {
     defaultMessage: "Retry delivery",
     description: "Host certificate delivery recovery in the connector receipt dialog.",
   },
+  "connectors.retry.ownTitle": {
+    defaultMessage: "The new certificate waits to be delivered",
+    description: "Certificate delivery that trstctl makes itself and keeps trying, in the connector receipt dialog.",
+  },
+  "connectors.retry.ownHelp": {
+    defaultMessage: "trstctl delivers this certificate to {target} again by itself. Repair what the target refused, then choose Retry delivery to try now.",
+    description: "Certificate delivery that trstctl makes itself and keeps trying, in the connector receipt dialog.",
+  },
+  "connectors.retry.stoppedTitle": {
+    defaultMessage: "The new certificate did not arrive",
+    description: "Certificate delivery that trstctl makes itself, in the connector receipt dialog.",
+  },
+  "connectors.retry.stoppedHelp": {
+    defaultMessage: "trstctl stopped delivering this certificate to {target}. Repair what the target refused, then choose Retry delivery.",
+    description: "Certificate delivery that trstctl makes itself, in the connector receipt dialog.",
+  },
+  "connectors.retry.ownWaiting": {
+    defaultMessage: "The delivery is queued. The previous failure stays open until the target has the certificate.",
+    description: "Certificate delivery that trstctl makes itself, in the connector receipt dialog.",
+  },
+  "connectors.retry.ownUnavailable": {
+    defaultMessage:
+      "This delivery cannot be repeated. The certificate is no longer the one wanted there, or the target is turned off. The next renewal delivers a new one.",
+    description: "Certificate delivery that trstctl makes itself, in the connector receipt dialog.",
+  },
   "connectors.retry.check": {
     defaultMessage: "Check result",
     description: "Host certificate delivery recovery in the connector receipt dialog.",
@@ -51184,6 +51209,10 @@ export const messages = {
     description: "Application view of one certificate in identity detail.",
   },
   "identities.application.next.retry": { defaultMessage: "Retry the failed renewal", description: "Application view of one certificate in identity detail." },
+  "identities.application.next.deliveryRetry": {
+    defaultMessage: "Deliver the new certificate again, by itself",
+    description: "Application view of one certificate while its delivery waits for the destination.",
+  },
   "identities.application.next.blocked": {
     defaultMessage: "Blocked until the failed prerequisites below are fixed",
     description: "Application view of one certificate in identity detail.",

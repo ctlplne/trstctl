@@ -373,7 +373,7 @@ func ProviderCatalog() []ProviderCatalogEntry {
 			Platform:     "aws",
 			DeliveryMode: "secretsmanager.PutSecretValue over HTTPS",
 			AuthMode:     "AWS SigV4 access key, secret access key, optional session token",
-			WireFormat:   "SecretBinary base64 payload",
+			WireFormat:   "SecretString for a text, SecretBinary otherwise; an existing secret keeps its kind",
 			Capabilities: []string{"cloud-secret-manager", "binary-secret", "sigv4", "outbox-delivery"},
 			Proof:        ProofStandIn,
 		},

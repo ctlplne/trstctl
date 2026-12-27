@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/oneline"
 )
 
 const AWSHoneyScanDestination = "honey.aws.scan"
@@ -332,4 +333,29 @@ func (s *Store) ApplyAWSHoneyScanPageTx(ctx context.Context, tx pgx.Tx, tenantID
 	}
 	return enqueueAWSHoneyScanTx(ctx, tx, tenantID, page.HoneyID, page.Region,
 		page.Cycle+1, 0, at.Add(time.Duration(pollSeconds)*time.Second))
+}
+
+// EnqueueDecoyUnwatched queues, once per scan cycle, the alert that nobody is watching a
+// decoy: its CloudTrail lookup keeps failing.
+func (s *Store) EnqueueDecoyUnwatched(ctx context.Context, tenantID, id, region string, cycle int64, why string) error {
+	key := fmt.Sprintf("honeytoken.unwatched:%s:%s:%d", id, region, cycle)
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var name, placement string
+		if err := tx.QueryRow(ctx, `SELECT name, placement FROM honey_tokens WHERE tenant_id = $1 AND id = $2`,
+			tenantID, id).Scan(&name, &placement); err != nil {
+			return err
+		}
+		alert, err := json.Marshal(map[string]any{
+			"kind": "honeytoken.triggered", "tenant_id": tenantID, "operation_id": key, "subject": name, "severity": "critical",
+			"detail": "Nobody is watching this decoy: the lookup of its use in " + region + " keeps failing (" + oneline.Text(why, 400) +
+				"). A use of the key at " + placement + " would not be seen. Repair the right or the connection; trstctl goes on trying.",
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key)
+			SELECT $1, 'notification.honeytoken', $2, $3
+			 WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE tenant_id = $1 AND idempotency_key = $3)`, tenantID, alert, key)
+		return err
+	})
 }

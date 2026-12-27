@@ -136,6 +136,18 @@ pipelines on a test installation first.
   or close a site first if it must not be.
 - **A move takes over a certificate file only when the host proves that it holds the old key.**
   Hosts with an agent of 0.7.5 or earlier wait for your confirmation.
+- **A failed delivery to a cloud certificate store or an appliance is tried again by itself**, and
+  the renewal reads `waiting` until it arrives. Earlier releases gave up after ten attempts within
+  minutes and called the renewal `succeeded`. What was given up stays given up, and holds the
+  renewal of that site: look at **Connectors** for failed deliveries, repair what the target
+  refused, and choose **Retry delivery**.
+- **A scoped sync to AWS Secrets Manager reads the destination** when its role has
+  `secretsmanager:ListSecrets` and `secretsmanager:GetSecretValue`. An automatic sync then writes
+  over a value that somebody changed in the account. A role without these rights goes on as before.
+  A new secret there holds text in `SecretString`, not in `SecretBinary`; one that exists keeps its
+  kind.
+- **A cloud discovery source refuses a `secret://` credential** (`400`). It never worked: every run
+  failed, because these sources read `env:` names.
 - **Alerts and failed deliveries can carry the last lines of a host's failed command.** A
   receiver that reads the text gets more of it.
 - **Provider edition:** a customer is claimed by its first administrative sign-in.

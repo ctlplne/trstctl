@@ -30,7 +30,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
 import { PendingEndpointRequests } from "@/pages/connectors/PendingEndpointRequests";
-import { HostDeliveryRecovery, failedHostCheck } from "@/pages/connectors/HostDeliveryRecovery";
+import { HostDeliveryRecovery, retryableDelivery } from "@/pages/connectors/HostDeliveryRecovery";
 import { RecoveryResult } from "@/pages/connectors/RecoveryResult";
 import { EndpointContainment } from "@/pages/connectors/EndpointContainment";
 import { EndpointPurge } from "@/pages/connectors/EndpointPurge";
@@ -1790,7 +1790,7 @@ export function Connectors() {
               {t("parity.fullConnectorDeliveryReceiptEvidenceIncluding_080df5")} {t("connectors.receipt.zone", { zone: timeZone })}
             </p>
           </header>
-          {failedHostCheck(deliveryDetail) && (
+          {retryableDelivery(deliveryDetail) && (
             <HostDeliveryRecovery
               key={deliveryDetail.id + ":" + deliveryDetail.attempts}
               initial={deliveryDetail}

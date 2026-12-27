@@ -2788,3 +2788,39 @@ func TestComplianceEvidencePackPreservesExactSignedBytes(t *testing.T) {
 		t.Fatalf("evidence pack request = %s %s", captured.Method, captured.Path)
 	}
 }
+
+// Every command that the full list names answers --help: the local ones too.
+func TestEveryListedCommandAnswersHelp(t *testing.T) {
+	code, list, stderr := run(t, []string{"help", "--all"}, cli.Env{}, "")
+	if code != 0 {
+		t.Fatalf("help --all exit = %d, stderr = %q", code, stderr)
+	}
+	walked := 0
+	for _, line := range strings.Split(list, "\n") {
+		if !strings.HasPrefix(line, "  ") {
+			continue
+		}
+		var name []string
+		for _, word := range strings.Fields(line) {
+			// The summary starts at the first capitalized word.
+			if strings.ToLower(word[:1]) != word[:1] {
+				break
+			}
+			name = append(name, word)
+		}
+		// trust-bundle is offline and the binary's entry point runs it before this package.
+		if len(name) == 0 || name[0] == "trust-bundle" {
+			continue
+		}
+		walked++
+		for _, form := range []string{"--help", "-h"} {
+			code, out, stderr := run(t, append(append([]string{}, name...), form), cli.Env{}, "")
+			if code != 0 || out == "" {
+				t.Errorf("%s %s exit = %d, stderr = %q", strings.Join(name, " "), form, code, stderr)
+			}
+		}
+	}
+	if walked < len(cli.Commands()) {
+		t.Fatalf("walked %d commands of at least %d", walked, len(cli.Commands()))
+	}
+}

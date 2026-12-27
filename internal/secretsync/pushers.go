@@ -17,11 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/secrettext"
 )
 
@@ -176,13 +178,15 @@ func (p *AWSSecretsManagerPusher) Push(ctx context.Context, key string, value []
 		return err
 	}
 	token := operationIDFromContext(ctx)
+	asText, err := p.writesText(ctx, key, value)
+	if err != nil {
+		return err
+	}
 	// PutSecretValue names the secret with SecretId; only CreateSecret takes
 	// Name. AWS refuses a put without SecretId as a validation error.
-	put, err := json.Marshal(struct {
-		SecretID           string `json:"SecretId"`
-		SecretBinary       []byte `json:"SecretBinary"`
-		ClientRequestToken string `json:"ClientRequestToken,omitempty"`
-	}{SecretID: key, SecretBinary: value, ClientRequestToken: token})
+	request := secretsManagerWrite{SecretID: key, ClientRequestToken: token}
+	request.set(value, asText)
+	put, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
@@ -194,11 +198,8 @@ func (p *AWSSecretsManagerPusher) Push(ctx context.Context, key string, value []
 	// PutSecretValue updates an existing secret but cannot create the first
 	// version. CreateSecret makes the target a real upsert instead of a fixture-
 	// only write. A concurrent creator is handled by retrying the put.
-	create, err := json.Marshal(struct {
-		Name               string `json:"Name"`
-		SecretBinary       []byte `json:"SecretBinary"`
-		ClientRequestToken string `json:"ClientRequestToken,omitempty"`
-	}{Name: key, SecretBinary: value, ClientRequestToken: token})
+	request.SecretID, request.Name = "", key
+	create, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
@@ -208,6 +209,43 @@ func (p *AWSSecretsManagerPusher) Push(ctx context.Context, key string, value []
 		return p.call(ctx, "secretsmanager.PutSecretValue", put)
 	}
 	return err
+}
+
+// secretsManagerWrite is a PutSecretValue or CreateSecret request. A value goes into one of
+// its two fields: SecretString, which is what applications read, or SecretBinary.
+type secretsManagerWrite struct {
+	SecretID           string                 `json:"SecretId,omitempty"`
+	Name               string                 `json:"Name,omitempty"`
+	SecretString       secretjson.StringBytes `json:"SecretString,omitempty"`
+	SecretBinary       []byte                 `json:"SecretBinary,omitempty"`
+	ClientRequestToken string                 `json:"ClientRequestToken,omitempty"`
+}
+
+func (w *secretsManagerWrite) set(value []byte, asText bool) {
+	if asText {
+		w.SecretString = value
+		return
+	}
+	w.SecretBinary = value
+}
+
+// writesText decides which field takes the value. A secret that exists keeps its kind, so
+// that whoever reads it goes on reading it; a new one holds text as text.
+func (p *AWSSecretsManagerPusher) writesText(ctx context.Context, key string, value []byte) (bool, error) {
+	if len(value) == 0 || !utf8.Valid(value) || bytes.IndexByte(value, 0) >= 0 {
+		return false, nil
+	}
+	current, found, err := p.readValue(ctx, key)
+	if RightMissing(err) {
+		// A role that may only write gets what it always got, so that a sync which worked
+		// before the value was read goes on.
+		return false, nil
+	}
+	if err != nil || !found {
+		return err == nil, err
+	}
+	defer current.wipe()
+	return len(current.SecretBinary) == 0, nil
 }
 
 func (p *AWSSecretsManagerPusher) call(ctx context.Context, target string, body []byte) error {
@@ -1002,6 +1040,7 @@ const (
 	responseStatusGeneric responseStatusKind = iota
 	responseStatusAWSMissing
 	responseStatusAWSAlreadyExists
+	responseStatusAWSDenied
 )
 
 func (e *responseStatusError) Error() string {
@@ -1026,6 +1065,13 @@ func isAWSAlreadyExists(err error) bool {
 	return errors.As(err, &status) && status.kind == responseStatusAWSAlreadyExists
 }
 
+// RightMissing reports that AWS knows the credential and refused the call because its
+// policy lacks the right. AWS answers this with HTTP 400, so the status does not tell.
+func RightMissing(err error) bool {
+	var status *responseStatusError
+	return errors.As(err, &status) && status.kind == responseStatusAWSDenied
+}
+
 func readJSON2xx(doer HTTPDoer, req *http.Request, out any) error {
 	if operationID := operationIDFromContext(req.Context()); operationID != "" {
 		req.Header.Set("Idempotency-Key", operationID)
@@ -1047,6 +1093,8 @@ func readJSON2xx(doer HTTPDoer, req *http.Request, out any) error {
 			kind = responseStatusAWSMissing
 		} else if bytes.Contains(raw, []byte("ResourceExistsException")) {
 			kind = responseStatusAWSAlreadyExists
+		} else if bytes.Contains(raw, []byte("AccessDeniedException")) {
+			kind = responseStatusAWSDenied
 		}
 		secret.Wipe(raw)
 		// A receiver may echo the submitted secret. Retain only a closed status

@@ -97,8 +97,9 @@ func TestServedAWSFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("drain federated AWS sync: %v", err)
 	}
-	if fixture.stsCalls.Load() != 1 || fixture.secretManagerCalls.Load() != 1 {
-		t.Fatalf("outbox delivery calls: sts=%d secretsmanager=%d, want 1/1",
+	// One read, to keep the kind of an existing secret, and one write.
+	if fixture.stsCalls.Load() != 1 || fixture.secretManagerCalls.Load() != 2 {
+		t.Fatalf("outbox delivery calls: sts=%d secretsmanager=%d, want 1/2",
 			fixture.stsCalls.Load(), fixture.secretManagerCalls.Load())
 	}
 	if got := fixture.value("prod/payments/db-password"); got != "federated-sync-value" {
@@ -336,9 +337,17 @@ func (f *awsFederatedSecretSyncFixture) handleSecretManager(w http.ResponseWrite
 		Name         string `json:"Name"`
 		SecretID     string `json:"SecretId"`
 		SecretBinary string `json:"SecretBinary"`
+		SecretString string `json:"SecretString"`
 	}
 	if err := json.Unmarshal(raw, &request); err != nil {
 		http.Error(w, "invalid AWS secret request", http.StatusBadRequest)
+		return
+	}
+	// The write reads first, to keep the kind of a secret that exists.
+	if strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".GetSecretValue") {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"__type":"ResourceNotFoundException"}`))
 		return
 	}
 	// As in AWS: PutSecretValue names the secret by SecretId, CreateSecret by Name.
@@ -356,6 +365,9 @@ func (f *awsFederatedSecretSyncFixture) handleSecretManager(w http.ResponseWrite
 	if err != nil {
 		http.Error(w, "invalid secret bytes", http.StatusBadRequest)
 		return
+	}
+	if request.SecretString != "" {
+		value = []byte(request.SecretString)
 	}
 	f.mu.Lock()
 	f.values[request.Name] = string(value)

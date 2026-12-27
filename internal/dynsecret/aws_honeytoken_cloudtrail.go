@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
@@ -124,7 +125,8 @@ func (c *AWSHoneyCloudTrail) LookupManagementPage(ctx context.Context, keyID str
 	}
 	defer secret.Wipe(raw)
 	if response.StatusCode/100 != 2 {
-		return nil, "", &cloudhttp.StatusError{StatusCode: response.StatusCode}
+		return nil, "", &cloudhttp.StatusError{StatusCode: response.StatusCode, Reason: cloudanswer.Reason(response.StatusCode, response.Header, raw,
+			[]byte(request.Header.Get("Authorization")), []byte(request.Header.Get("X-Amz-Security-Token")))}
 	}
 	var page struct {
 		Events []struct {

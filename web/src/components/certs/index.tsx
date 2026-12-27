@@ -64,6 +64,7 @@ export function ReadinessPanel({
 function runTone(status: RotationRun["status"]): StatusTone {
   if (status === "succeeded") return "success";
   if (status === "failed") return "critical";
+  if (status === "waiting") return "warning";
   return "info";
 }
 

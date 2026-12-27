@@ -192,6 +192,14 @@ func (d *issuanceDispatcher) discoveryDiagnosticAuthority(ctx context.Context, t
 			authority.RefusedOrigins[target.Target] = target.RefusedOrigin
 		}
 	}
+	for _, target := range targets {
+		if target.Said != "" {
+			if authority.ProviderReasons == nil {
+				authority.ProviderReasons = make(map[string]string)
+			}
+			authority.ProviderReasons[target.Target] = target.Said
+		}
+	}
 	if src.Kind != k8stls.SourceKind {
 		return authority
 	}
@@ -373,6 +381,7 @@ func (d *issuanceDispatcher) executeCloudCertificateDiscoveryRun(ctx context.Con
 		outcomes = append(outcomes, cloudProviderOutcome{
 			Provider: o.Provider, Status: o.Status, Error: orchestrator.SanitizeDiscoveryRunError(o.Error),
 			RefusedOrigin: outboundcred.RefusedDestinationOrigin(o.Cause),
+			Said:          orchestrator.ProviderReason(o.Cause),
 		})
 	}
 	sortCloudProviderOutcomes(outcomes)
@@ -419,6 +428,7 @@ func (d *issuanceDispatcher) executeCloudSecretDiscoveryRun(ctx context.Context,
 		outcomes = append(outcomes, cloudProviderOutcome{
 			Provider: o.Provider, Status: o.Status, Error: secretStoreProviderDiagnostic(o.Cause, o.Error),
 			RefusedOrigin: outboundcred.RefusedDestinationOrigin(o.Cause),
+			Said:          orchestrator.ProviderReason(o.Cause),
 		})
 	}
 	sortCloudProviderOutcomes(outcomes)
@@ -502,6 +512,8 @@ type cloudProviderOutcome struct {
 	Status        string
 	Error         string
 	RefusedOrigin string
+	// Said is what the provider itself answered.
+	Said string
 }
 
 // cloudProviderTargetResults carries provider outcomes into the completion
@@ -523,7 +535,7 @@ func cloudProviderTargetResults(outcomes []cloudProviderOutcome) []netscan.Targe
 		if n := seen[target]; n > 1 {
 			target = fmt.Sprintf("%s#%d", target, n)
 		}
-		out = append(out, netscan.TargetResult{Kind: "cloud_provider", Target: target, Status: o.Status, Error: o.Error, RefusedOrigin: o.RefusedOrigin})
+		out = append(out, netscan.TargetResult{Kind: "cloud_provider", Target: target, Status: o.Status, Error: o.Error, RefusedOrigin: o.RefusedOrigin, Said: o.Said})
 	}
 	return out
 }

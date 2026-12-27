@@ -51,6 +51,7 @@ const nextCopy = {
   "issue on request": "identities.application.next.issue",
   none: "identities.application.next.none",
   "renewal retry": "identities.application.next.retry",
+  "delivery retry": "identities.application.next.deliveryRetry",
   blocked: "identities.application.next.blocked",
   "renew now": "identities.application.next.renewNow",
   "renew before expiry": "identities.application.next.renewBeforeExpiry",

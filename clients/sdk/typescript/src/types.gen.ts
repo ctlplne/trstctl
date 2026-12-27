@@ -25429,7 +25429,7 @@ export interface components {
             owner_name: string;
             reason: string;
             /** @enum {string} */
-            renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
+            renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "delivery_waiting" | "paused_by_operator_rollback";
             rollback_ref?: string;
             /** Format: date-time */
             rule_ends_at?: string;
@@ -31866,10 +31866,10 @@ export interface components {
             reason?: string;
             rollback_ref?: string;
             /**
-             * @description Canceled means retained identity revocation or retirement stopped queued issuance work; it does not undo an external effect.
+             * @description Waiting means the new certificate is not at its destination yet and is delivered again by itself. Canceled means retained identity revocation or retirement stopped queued issuance work; it does not undo an external effect.
              * @enum {string}
              */
-            status: "running" | "succeeded" | "failed" | "cancelled";
+            status: "running" | "succeeded" | "failed" | "waiting" | "cancelled";
             successor_fingerprint?: string;
             /** Format: uuid */
             tenant_id: string;

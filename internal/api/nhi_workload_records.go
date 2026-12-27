@@ -173,7 +173,9 @@ func describeNHIRecord(item *nhiInventoryItem) {
 	switch {
 	case item.LastUsedAt != nil:
 		item.LastUsed = nhiLastUsedRecorded
-	case item.Source == "access_api_token" && meta["usage_tracked_since"] != nil,
+	// The scan asked the provider and it knows of no use at all. That is an answer, not a gap.
+	case meta["never_used"] == true,
+		item.Source == "access_api_token" && meta["usage_tracked_since"] != nil,
 		item.Source == nhiSourceWorkloadAPI, item.Source == nhiSourceBrokerAgent:
 		item.LastUsed = nhiLastUsedNever
 	}

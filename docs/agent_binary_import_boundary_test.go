@@ -112,6 +112,10 @@ func TestConnectorCoreStaysHostNeutral(t *testing.T) {
 		// this core could stay on the agent side of the line. observ/otlp is NOT
 		// allowed here, and the prefix match below is written to exclude it.
 		"trstctl.com/trstctl/internal/observ",
+		// cloudanswer: the named reason taken out of a target's refusal, so
+		// that a relay and the control plane say the same. Imports only the
+		// standard library.
+		"trstctl.com/trstctl/internal/cloudanswer",
 	}
 	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		dep = strings.TrimSpace(dep)

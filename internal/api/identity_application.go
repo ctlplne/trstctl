@@ -651,6 +651,9 @@ func (a *API) identityApplicationRest(r *http.Request, tenantID string, view ide
 		view.Alerts, view.AlertsNextCursor = alerts, next
 	}
 	view.Actions = applicationActions(identity)
+	if view.Renewal.Source == "delivery_waiting" {
+		sayDeliveryWaits(view.Actions)
+	}
 	view.ReviewPlan = applicationReviewPlan(identity.Status, view)
 	if err := a.previewApplicationPlan(ctx, tenantID, identity.ID, identity.Status, view, view.ReviewPlan); err != nil {
 		return identityApplicationView{}, err
@@ -889,6 +892,8 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 		return "none"
 	case status == "renewal_failed" && renewal.Source != "unconfirmed_installation":
 		return "renewal retry"
+	case renewal.Source == "delivery_waiting":
+		return "delivery retry"
 	case len(renewal.Blockers) > 0:
 		return "blocked"
 	case renewal.Due:
@@ -897,6 +902,15 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 		return "renew before expiry"
 	default:
 		return "none scheduled"
+	}
+}
+
+// sayDeliveryWaits replaces "nothing to recover" while a delivery is still owed.
+func sayDeliveryWaits(actions []applicationAction) {
+	for i := range actions {
+		if actions[i].Action == "recover" && !actions[i].Available {
+			actions[i].Reason = "the new certificate waits to be delivered; it is tried again by itself, and Retry delivery on its receipt tries now"
+		}
 	}
 }
 

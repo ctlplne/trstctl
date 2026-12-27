@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/netsec"
 )
@@ -197,12 +198,16 @@ type getAccessKeyLastUsedResponse struct {
 	Region       string `xml:"GetAccessKeyLastUsedResult>AccessKeyLastUsed>Region"`
 }
 
-// StatusError is IAM's refusal of one call, by HTTP status; the body is
-// never kept (M3-L4).
+// StatusError is IAM's refusal of one call: its HTTP status and the named
+// reason it gave. The body is never kept (M3-L4).
 type StatusError struct {
 	Action string
 	Status int
+	Reason string
 }
+
+// ProviderReason is what IAM said, or "".
+func (e *StatusError) ProviderReason() string { return e.Reason }
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("awsiamkeys: %s: status %d (response body redacted)", e.Action, e.Status)
@@ -242,7 +247,8 @@ func (r *Reader) call(ctx context.Context, params url.Values, out any) error {
 		return fmt.Errorf("awsiamkeys: %s: read response: %w", params.Get("Action"), err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return &StatusError{Action: params.Get("Action"), Status: resp.StatusCode}
+		return &StatusError{Action: params.Get("Action"), Status: resp.StatusCode,
+			Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, raw, []byte(req.Header.Get("Authorization")), []byte(req.Header.Get("X-Amz-Security-Token")))}
 	}
 	if err := xml.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("awsiamkeys: %s: decode response: %w", params.Get("Action"), err)

@@ -1253,6 +1253,7 @@ function RotationRunDetailRow({ children, mono = false, term }: { term: string; 
 function rotationRunTone(status: RotationRun["status"]) {
   if (status === "succeeded") return "success";
   if (status === "failed") return "critical";
+  if (status === "waiting") return "warning";
   if (status === "cancelled") return "neutral";
   return "info";
 }

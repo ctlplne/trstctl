@@ -2097,6 +2097,16 @@ func (a *API) requireDiscoveryCredentialRefsBound(tenantID, kind string, cfg jso
 	return a.requireDiscoveryCredentialRefsBoundValue(tenantID, kind, "config", decoded)
 }
 
+// environmentRefsOnly names the cloud kinds whose runs resolve env: references and nothing
+// else. A secret:// reference is refused when it is entered, not on every run.
+func environmentRefsOnly(kind string) bool {
+	switch kind {
+	case "cloud_certificate", "cloud_secret", "cloud_access_key", "cloud_kms_key", "load_balancer_tls", "cloud_network_path":
+		return true
+	}
+	return false
+}
+
 // awsIAMSourceEndpoint is the IAM endpoint a cloud_machine_entitlement source and
 // its reviewed changes are sent to: the configured one or the AWS default.
 func awsIAMSourceEndpoint(source assessment.SourceConfig) string {
@@ -2124,6 +2134,9 @@ func (a *API) requireDiscoveryCredentialRefsBoundValue(tenantID, kind, path stri
 			childPath := path + "." + key
 			if strings.HasSuffix(key, "_ref") {
 				if ref, ok := child.(string); ok {
+					if environmentRefsOnly(kind) && strings.HasPrefix(strings.TrimSpace(ref), "secret://") {
+						return errStatus(http.StatusBadRequest, childPath+": this source reads its credential from the server's environment, not from the secret store. Use env:NAME and bind the name to this workspace.")
+					}
 					if err := a.requireOutboundEnvCredentialRefBound(tenantID, kind, ref, childPath, destinations...); err != nil {
 						return err
 					}

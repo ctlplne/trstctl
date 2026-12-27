@@ -121,4 +121,24 @@ describe("host delivery recovery", () => {
     await screen.findByRole("alert");
     expect(screen.queryByText(/Waiting for a new listener check/)).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["target_refused", "The new certificate waits to be delivered", /again by itself/],
+    ["native_delivery_failed", "The new certificate did not arrive", /stopped delivering/],
+  ])("offers a retry of a delivery that trstctl makes itself (%s)", async (reason, title, help) => {
+    const own: ConnectorDelivery = { ...stale, connector: "aws-acm", target: "shop", status: "failed", reason };
+    vi.mocked(api.connectorDelivery).mockResolvedValue({ ...own, retry: review });
+    vi.mocked(api.retryHostDelivery).mockResolvedValue(accepted);
+    render(
+      <AppQueryProvider>
+        <HostDeliveryRecovery initial={own} onResult={vi.fn()} />
+      </AppQueryProvider>,
+    );
+    expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    expect(await screen.findByText(help)).toBeInTheDocument();
+    vi.mocked(api.connectorDelivery).mockResolvedValue({ ...own, retry_pending: true });
+    await userEvent.click(screen.getByRole("button", { name: "Retry delivery" }));
+    expect(api.retryHostDelivery).toHaveBeenCalledWith(own.id, review, expect.any(String));
+    expect(await screen.findByText(/until the target has the certificate/)).toBeInTheDocument();
+  });
 });

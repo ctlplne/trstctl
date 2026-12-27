@@ -16,7 +16,7 @@ const completionUsage = "Usage: trstctl-cli completion <bash|zsh>"
 // Emit a static command tree. Pressing Tab never reads a token, a file or a
 // server, and no words entered by the operator are passed to another process.
 func writeCompletion(args []string, globals *flag.FlagSet, out, stderr io.Writer) int {
-	if commandHelpRequested(args) {
+	if len(args) > 0 && commandHelpRequested(args[len(args)-1:]) {
 		_, _ = fmt.Fprintln(out, completionUsage)
 		return 0
 	}

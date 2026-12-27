@@ -46,6 +46,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A new `files` destination puts certificates on a service that has no connector of its own, such
   as Redis, OpenLDAP or Mosquitto: you name the files and, if you like, an action that tests and
   one that reloads.
+- A certificate whose delivery to Certificate Manager, Key Vault or an appliance fails is
+  delivered again until it arrives, and the receipt says why it waits.
 
 ### Before you upgrade
 
@@ -510,6 +512,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - One `Idempotency-Key` runs one command, also when a client asks again while the first request is
   still at work, on this replica or another one. The second request waits and gets the same
   answer; it read `409` although the command had succeeded.
+- **A renewed certificate no longer stays undelivered after an outage.** A delivery that the
+  control plane makes itself is tried again for as long as the certificate is wanted, after 10
+  seconds at first and then up to every 5 minutes, more often as the certificate in service runs
+  out. The target is read before anything is sent again. The receipt has the target's own answer,
+  the responsible people get one alert, a corrected target takes effect at once, and **Retry
+  delivery** tries now. Until then the renewal reads `waiting`, not `succeeded`.
 
 ### Certificate authorities
 
@@ -966,6 +974,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   after half a minute.
 - The Certificate Transparency watch says why a run failed, accepts the CA certificate of a log of
   your own, names the serial and the next step on each finding, and alerts the owner of the name.
+- An access key that was never used reads **Never** and comes first among the unused.
+- A cloud discovery source that names its credential with `secret://` is refused when it is
+  entered, because those sources read the server's environment. Until now every run failed.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -1578,6 +1589,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   application-secret command", although the key was new.
 - Deleting and restoring a secret keep their request across a reload of the page.
 - One role that a secret provider refuses no longer pauses the provider's other roles.
+- A refused cloud call says which right is missing and on which resource, in deliveries, target
+  tests, the discovery of certificates and access keys, and KMS scans.
+- A scoped sync to AWS Secrets Manager reads the destination back, so a value that somebody
+  changed in the account shows as drift and is written over. A role that may only write goes on as
+  before, from the delivery receipts. A new secret holds text in `SecretString`, which
+  applications read, and a secret that exists keeps its kind.
+- The rights that trstctl needs in an AWS account stand in one table with a policy to paste.
 
 ### Privileged access, SSH and code signing
 
@@ -1779,6 +1797,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A new page, All non-human identities, lists every identity, key and token with its owner, what
   it may do, when it was last used and what ends it. Owners can be assigned there, and identities
   retired after a preview.
+- The alert of an AWS decoy key says when, from where, which call, region, key and account, and
+  what to do. A trail that cannot be read is an alert of its own, and the lookup goes on.
 
 ### Assistant interface (MCP)
 
@@ -2000,6 +2020,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   whose confirmation has ended.
 - Every example of a request body that the command line prints is accepted as it stands; a test
   sends each to the server.
+- `--help` answers on `completion`, `access sessions connect`, `access sessions watch` and
+  `trust-bundle`.
 
 ### API and SDKs
 

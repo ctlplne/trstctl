@@ -5469,6 +5469,15 @@ func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant s
 	}
 	// The query selects a revoked certificate only while its endpoint serves it.
 	revoked := candidate.Certificate.Status == "revoked"
+	// A certificate that waits to be delivered is the one wanted at the target: it is renewed at
+	// its own time, so an outage does not stop renewal and does not renew at every check.
+	waiting, isWaiting, err := s.store.IdentityWaitingDelivery(ctx, tenant, identityID)
+	if err != nil {
+		return none, "", false, err
+	}
+	if isWaiting {
+		return candidate.Certificate, waiting.Fingerprint, candidate.Certificate.Fingerprint == waiting.Fingerprint, nil
+	}
 	uninstalled, found := store.UninstalledRenewal{}, false
 	if !deployed && !revoked {
 		hasHistory, err := s.store.HasConnectorDeliveryHistoryForIdentity(ctx, tenant, identityID)

@@ -13,6 +13,23 @@ export function failedHostCheck(receipt: ConnectorDelivery) {
   return receipt.destination === "connector.deploy" && connectorReceiptStatus(receipt) === "verify_failed";
 }
 
+// A delivery that trstctl makes itself, to a cloud certificate store or an appliance, and
+// keeps trying. A person may have it tried at once.
+const waitingReasons = ["target_not_contacted", "target_config_refused", "target_refused", "target_uncertain"];
+
+export function waitingDelivery(receipt: ConnectorDelivery) {
+  return receipt.destination === "connector.deploy" && receipt.status === "failed" && waitingReasons.includes(receipt.reason ?? "");
+}
+
+// One that trstctl gave up, as every failed one was before it kept trying.
+function stoppedDelivery(receipt: ConnectorDelivery) {
+  return receipt.destination === "connector.deploy" && receipt.status === "failed" && receipt.reason === "native_delivery_failed";
+}
+
+export function retryableDelivery(receipt: ConnectorDelivery) {
+  return failedHostCheck(receipt) || waitingDelivery(receipt) || stoppedDelivery(receipt);
+}
+
 function sameReview(left: HostDeliveryRetry, right: HostDeliveryRetry) {
   return (
     left.target_id === right.target_id &&
@@ -52,7 +69,7 @@ export function HostDeliveryRecovery({ initial, onResult }: { initial: Connector
         row.fingerprint !== initial.fingerprint ||
         row.attempts < initial.attempts ||
         (retry &&
-          (!failedHostCheck(row) ||
+          (!retryableDelivery(row) ||
             retry.attempt !== row.attempts ||
             retry.identity_id !== row.identity_id ||
             retry.fingerprint !== row.fingerprint ||
@@ -74,6 +91,8 @@ export function HostDeliveryRecovery({ initial, onResult }: { initial: Connector
   // A queued command can be cancelled if the destination changes before pickup.
   const pending = current?.retry_pending;
   const retry = current?.retry;
+  const stopped = stoppedDelivery(initial);
+  const own = stopped || waitingDelivery(initial);
   async function send() {
     if (sending || pending || newer || !permitted || !retry) return;
     if (!attempt.current || !sameReview(attempt.current.review, retry)) attempt.current = { review: retry, key: newIdempotencyKey() };
@@ -93,7 +112,7 @@ export function HostDeliveryRecovery({ initial, onResult }: { initial: Connector
   return (
     <section aria-labelledby="host-retry-title" className="mx-5 mt-4 grid gap-2 rounded-control border border-border bg-muted/30 p-4 text-sm">
       <h3 id="host-retry-title" className="font-semibold">
-        {t("connectors.retry.title")}
+        {t(stopped ? "connectors.retry.stoppedTitle" : own ? "connectors.retry.ownTitle" : "connectors.retry.title")}
       </h3>
       {read.isError || (uncertain && !pending && !newer) ? (
         <p role="alert" className="text-status-warning">
@@ -101,10 +120,14 @@ export function HostDeliveryRecovery({ initial, onResult }: { initial: Connector
         </p>
       ) : null}
       {pending ? (
-        <p role="status">{t("connectors.retry.waiting")}</p>
+        <p role="status">{t(own ? "connectors.retry.ownWaiting" : "connectors.retry.waiting")}</p>
       ) : current && !newer ? (
         <p className="break-words">
-          {!retry ? t("connectors.retry.unavailable") : !permitted ? t("connectors.retry.readOnly") : t("connectors.retry.help", { target: current.target })}
+          {!retry
+            ? t(own ? "connectors.retry.ownUnavailable" : "connectors.retry.unavailable")
+            : !permitted
+              ? t("connectors.retry.readOnly")
+              : t(stopped ? "connectors.retry.stoppedHelp" : own ? "connectors.retry.ownHelp" : "connectors.retry.help", { target: current.target })}
         </p>
       ) : null}
       {retry && permitted && !pending && !newer ? <p className="break-all font-mono text-xs">{retry.fingerprint}</p> : null}

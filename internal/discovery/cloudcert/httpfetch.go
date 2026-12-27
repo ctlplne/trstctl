@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"trstctl.com/trstctl/internal/cloudanswer"
 )
 
 // maxBody caps a provider response body.
@@ -29,7 +31,11 @@ func DefaultRetry() RetryPolicy { return RetryPolicy{Max: 4, Base: 200 * time.Mi
 type HTTPStatusError struct {
 	StatusCode int
 	error
+	reason string
 }
+
+// ProviderReason is what the provider said, cleaned and bounded.
+func (e *HTTPStatusError) ProviderReason() string { return e.reason }
 
 // Fetch issues req (cloning it per attempt and replaying body) and returns the
 // response body, retrying on 429/503 up to the policy, honoring a Retry-After
@@ -73,6 +79,7 @@ func Fetch(ctx context.Context, hc *http.Client, req *http.Request, body []byte,
 			return nil, &HTTPStatusError{
 				StatusCode: resp.StatusCode,
 				error:      fmt.Errorf("cloudcert: status %d: %s", resp.StatusCode, bytes.TrimSpace(data)),
+				reason:     cloudanswer.Reason(resp.StatusCode, resp.Header, data, []byte(r.Header.Get("Authorization"))),
 			}
 		}
 		return data, nil
