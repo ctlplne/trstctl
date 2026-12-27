@@ -5,6 +5,7 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"slices"
 	"strings"
@@ -78,14 +79,40 @@ func ownName(ctx context.Context, address string) bool {
 		return false
 	}
 	for _, ip := range found {
-		if !slices.ContainsFunc(own, func(a net.Addr) bool {
-			network, ok := a.(*net.IPNet)
-			return ok && network.IP.Equal(ip.IP)
-		}) {
+		if !interfaceAddress(own, ip.IP) {
 			return false
 		}
 	}
 	return true
+}
+
+func interfaceAddress(own []net.Addr, ip net.IP) bool {
+	return slices.ContainsFunc(own, func(a net.Addr) bool {
+		network, ok := a.(*net.IPNet)
+		return ok && network.IP.Equal(ip)
+	})
+}
+
+// ownMachineOnly refuses a connection that would leave this machine. It sees the address
+// that the socket connects to, whatever a name resolved to a moment before.
+func ownMachineOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	host, _, _ = strings.Cut(host, "%")
+	ip := net.ParseIP(host)
+	if ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return nil
+	}
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		return err
+	}
+	if ip == nil || !interfaceAddress(own, ip) {
+		return errors.New("a host checks only listeners of its own machine")
+	}
+	return nil
 }
 
 // EndpointVerifyIntent is the payload for one verification sweep.
@@ -219,7 +246,10 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 	}
 
 	var dialControl func(string, string, syscall.RawConn) error
-	if intent.Exposure != nil {
+	switch {
+	case job.Kind == KindEndpointLocalVerify:
+		dialControl = ownMachineOnly
+	case intent.Exposure != nil:
 		dialControl = netsec.SafeDialControl
 	}
 	out := EndpointVerifyReport{Results: make([]EndpointVerifyResult, 0, len(intent.Endpoints))}

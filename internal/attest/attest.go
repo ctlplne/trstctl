@@ -34,6 +34,10 @@ type Attestation struct {
 	Selectors  []string          `json:"selectors"` // attributes derived from the proof, for entry matching
 	Claims     map[string]string `json:"claims"`    // method-specific verified attributes
 	VerifiedAt time.Time         `json:"verified_at"`
+	// TrustSource is the ID of the tenant's trust source whose keys verified the proof,
+	// set by whoever resolved the source. It tells two platforms apart that name
+	// themselves with the same issuer text.
+	TrustSource string `json:"trust_source,omitempty"`
 }
 
 // Attestor verifies a proof payload from one source. It implements ONLY

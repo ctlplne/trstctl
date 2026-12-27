@@ -3330,6 +3330,7 @@ BrokerAgent = TypedDict(
         'state': str,
         'subject': str,
         'subject_pattern': bool,
+        'trust_source': str,
         'updated_at': str,
         'updated_by': str,
     },
@@ -3484,6 +3485,7 @@ BrokerAgentRegistrationRequest = TypedDict(
         'requesters': list[str],
         'scopes': list[str],
         'subject': str,
+        'trust_source': str,
     },
     total=False,
 )
@@ -3501,6 +3503,8 @@ BrokerAgentResult = TypedDict(
     {
         'agent': dict[str, Any],
         'revoked_certificates': int,
+        'runs': list[str],
+        'sessions': list[dict[str, Any]],
     },
     total=False,
 )

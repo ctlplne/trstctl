@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -90,6 +91,34 @@ func (o *Orchestrator) closeRequest(ctx context.Context, tenantID, ticketID stri
 	return request, row, nil
 }
 
+// maxTicketCloseRequests bounds how often one ticket is asked to be closed.
+const maxTicketCloseRequests = 1000
+
+// ticketCloseRequest is the event ID of the close that this call speaks of, and its event
+// where it exists. The requests of a ticket are numbered. An open ticket takes a new one:
+// it was never asked, its last close failed, or somebody opened it again. Otherwise the
+// last request stands, so that repeating it changes nothing.
+func (o *Orchestrator) ticketCloseRequest(ctx context.Context, tenantID, ticketID, status string) (string, events.Event, bool, error) {
+	var lastID string
+	var last events.Event
+	id := ticketCloseEventID(tenantID, ticketID)
+	for n := 1; n <= maxTicketCloseRequests; n++ {
+		event, found, err := o.log.EventByID(ctx, id)
+		if err != nil {
+			return "", events.Event{}, false, err
+		}
+		if !found {
+			if lastID != "" && status != store.ITSMTicketOpen {
+				return lastID, last, true, nil
+			}
+			return id, events.Event{}, false, nil
+		}
+		lastID, last = id, event
+		id = uuid.NewSHA1(uuid.NameSpaceOID, []byte(ticketCloseEventID(tenantID, ticketID)+"\x00"+strconv.Itoa(n))).String()
+	}
+	return "", events.Event{}, false, fmt.Errorf("%w: the ticket was asked to close %d times", ErrTicketCloseConflict, maxTicketCloseRequests)
+}
+
 // CloseTicket queues the close of a ticket that trstctl opened. The system, the record
 // and the credential come from the ticket's own record, never from the caller, so a
 // close reaches only that record. A second close with the same notes changes nothing;
@@ -108,19 +137,15 @@ func (o *Orchestrator) CloseTicket(ctx context.Context, tenantID, ticketID, clos
 	if err != nil {
 		return ITSMTicketQueued{}, err
 	}
-	id := ticketCloseEventID(tenantID, ticketID)
-	if row.Reason != "" && row.Status != store.ITSMTicketClosing {
-		// The last close failed; this is a new request.
-		id = uuid.NewSHA1(uuid.NameSpaceOID, []byte(id+"\x00"+row.UpdatedAt.UTC().String())).String()
-	}
 	var ev events.Event
 	var outboxID int64
-	key := ticketCloseKey(ticketID, id, tenantID)
+	var key string
 	err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		retained, found, err := o.log.EventByID(ctx, id)
+		id, retained, found, err := o.ticketCloseRequest(ctx, tenantID, ticketID, row.Status)
 		if err != nil {
 			return err
 		}
+		key = ticketCloseKey(ticketID, id, tenantID)
 		if found {
 			if string(retained.Data) != string(payload) {
 				return ErrTicketCloseConflict

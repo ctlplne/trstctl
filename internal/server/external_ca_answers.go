@@ -167,6 +167,28 @@ func (r *externalCARegistry) DeliverExternalCARevokeRefused(ctx context.Context,
 		projections.ExternalCARefusedRevoked{OperationKey: payload.OperationKey, Serial: payload.Serial})
 }
 
+// noteRevocationGivenUp records, with the CA's words, that the revocation of a
+// refused certificate will not be tried again.
+func (r *externalCARegistry) noteRevocationGivenUp(ctx context.Context, m orchestrator.Message, cause error) error {
+	var payload orchestrator.ExternalCARevokeRefused
+	if err := json.Unmarshal(m.Payload, &payload); err != nil || r.orch == nil {
+		return nil
+	}
+	current, found, err := r.store.ExternalCAOrderNote(ctx, m.TenantID, payload.OperationKey)
+	if err != nil || !found || current.Serial != payload.Serial || current.Revocation != store.ExternalCARevocationRequested {
+		return err
+	}
+	answer := ca.AnswerText(cause)
+	if answer == "" && cause != nil {
+		answer = cause.Error()
+	}
+	detail := ca.CleanSentence(current.Detail + " The CA did not revoke it: " + ca.CleanAnswer(answer))
+	return r.orch.RecordExternalCAOrderNoted(ctx, m.TenantID, projections.ExternalCAOrderNoted{
+		AuthorityID: current.AuthorityID, OperationKey: current.OperationKey, IdentityID: current.IdentityID,
+		Kind: current.Kind, Detail: detail, Serial: current.Serial, Revocation: store.ExternalCARevocationDeclined,
+		Generation: current.Generation}, nil)
+}
+
 // refusedCertificateReason is CRL reason 5, cessationOfOperation: the
 // certificate is never put to use.
 const refusedCertificateReason = 5

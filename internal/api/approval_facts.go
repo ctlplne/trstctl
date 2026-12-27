@@ -4,9 +4,11 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/crypto"
 )
 
@@ -110,28 +112,40 @@ func migrationMember(ref string) (identityID, profile string) {
 	return identityID, profile
 }
 
-// maxFactNames bounds how many secrets one request names to its reviewer.
-const maxFactNames = 20
+// promotionAsked names, without its value, what a promotion does to each secret. What stays as it
+// is says nothing to the person who decides.
+func promotionAsked(items []secretPromotionItem) approvalresource.Asked {
+	var changes []string
+	for _, item := range items {
+		if item.Action != secretPromotionUnchanged {
+			target := item.TargetName
+			if item.TargetVersion > 0 {
+				target += fmt.Sprintf(" (now version %d)", item.TargetVersion)
+			}
+			changes = append(changes, fmt.Sprintf("%s %s from %s (version %d)", item.Action, target, item.SourceName, item.SourceVersion))
+		}
+	}
+	var asked approvalresource.Asked
+	asked.Each("secret", changes, "none")
+	return asked
+}
 
-// secretsAsked names, without their values, what a promotion or a sync would do to each secret. It
-// is part of the request's digest: the plan that a reviewer read is the plan that is applied.
-func secretsAsked(changes [][2]string) []string {
-	var lines []string
-	more := 0
-	for _, change := range changes {
-		if change[1] == "unchanged" {
+// scopedSyncAsked is promotionAsked for the plan of a scoped sync.
+func scopedSyncAsked(items []secretScopedSyncItem) approvalresource.Asked {
+	var changes []string
+	for _, item := range items {
+		if item.Action == scopedSyncUnchanged {
 			continue
 		}
-		if len(lines) == maxFactNames {
-			more++
-			continue
+		line := item.Action + " " + item.Key
+		if item.SourceName != "" {
+			line += fmt.Sprintf(" from %s (version %d)", item.SourceName, item.SourceVersion)
 		}
-		lines = append(lines, askedPrefix+"secret "+strconv.Itoa(len(lines)+1)+": "+mcpPlainText(change[1]+" "+change[0]))
+		changes = append(changes, line)
 	}
-	if more > 0 {
-		lines = append(lines, askedPrefix+"more secrets: "+strconv.Itoa(more))
-	}
-	return lines
+	var asked approvalresource.Asked
+	asked.Each("key", changes, "none")
+	return asked
 }
 
 // keyAsked says which key a managed-key request is about: its evidence holds only digests.

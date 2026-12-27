@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"trstctl.com/trstctl/internal/oneline"
 )
 
 type jiraStatus struct {
@@ -26,7 +28,8 @@ type jiraIssue struct {
 }
 
 func (i jiraIssue) record() Record {
-	return Record{ID: i.ID, Number: i.Key, State: i.Fields.Status.Name, Done: i.Fields.Status.Category.Key == "done"}
+	return Record{ID: i.ID, Number: oneline.Text(i.Key, maxNumber), State: oneline.Text(i.Fields.Status.Name, maxState),
+		Done: i.Fields.Status.Category.Key == "done"}
 }
 
 func (c Conn) api(path string) string {

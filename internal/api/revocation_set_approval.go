@@ -13,6 +13,7 @@ import (
 	googleuuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/oneline"
@@ -125,7 +126,7 @@ func (a *API) certificateSetApproval(ctx context.Context, tenantID, commandKey s
 			return nil, err
 		}
 	}
-	name, err := a.certificateSetReview(ctx, tenantID, found, len(selected))
+	name, asked, err := a.certificateSetReview(ctx, tenantID, found, len(selected))
 	if err != nil {
 		return nil, err
 	}
@@ -136,20 +137,20 @@ func (a *API) certificateSetApproval(ctx context.Context, tenantID, commandKey s
 		}
 		name += " " + caReview + "."
 	}
-	return a.requireSetApproval(ctx, tenantID, commandKey, principal, action, request.Reason, name, members)
+	return a.requireSetApproval(ctx, tenantID, commandKey, principal, action, request.Reason, name, asked, members)
 }
 
 // certificateSetReview is the line reviewers read: how many certificates, the
 // most widely served of them by name with serial number and issuing CA, and which endpoints
-// still serve one of them.
-func (a *API) certificateSetReview(ctx context.Context, tenantID string, found []store.Certificate, selected int) (string, error) {
+// still serve one of them. The facts beside it name every member and every endpoint.
+func (a *API) certificateSetReview(ctx context.Context, tenantID string, found []store.Certificate, selected int) (string, approvalresource.Asked, error) {
 	ids := make([]string, 0, len(found))
 	for _, certificate := range found {
 		ids = append(ids, certificate.ID)
 	}
 	serving, err := a.store.IdentitiesServing(ctx, tenantID, ids)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// The names that fit are those of the certificates that most endpoints serve, so that the
 	// ones whose revocation reaches furthest are not hidden behind "and 95 more".
@@ -160,6 +161,13 @@ func (a *API) certificateSetReview(ctx context.Context, tenantID string, found [
 		named = append(named, fmt.Sprintf("%s (serial %s, issued by %s)", oneline.Text(certificate.Subject, reviewedText),
 			store.DisplaySerial(certificate.Serial), oneline.Text(certificate.Issuer, reviewedText)))
 	}
+	members := make([]string, 0, len(found))
+	for _, certificate := range found {
+		members = append(members, fmt.Sprintf("%s (serial %s, issued by %s)", certificate.Subject,
+			store.DisplaySerial(certificate.Serial), certificate.Issuer))
+	}
+	var asked approvalresource.Asked
+	asked.Each("certificate", members, "none")
 	review := fmt.Sprintf("%d %s: %s", selected, plural(selected, "certificate"), strings.Join(named, "; "))
 	if more := len(found) - len(named); more > 0 {
 		review += fmt.Sprintf("; and %d more", more)
@@ -170,20 +178,24 @@ func (a *API) certificateSetReview(ctx context.Context, tenantID string, found [
 	var endpoints []string
 	for _, id := range ids {
 		for _, name := range serving[id] {
-			if name = oneline.Text(name, reviewedText); !slices.Contains(endpoints, name) {
+			if !slices.Contains(endpoints, name) {
 				endpoints = append(endpoints, name)
 			}
 		}
 	}
 	if len(endpoints) == 0 {
-		return review + ". No endpoint serves one of them.", nil
+		return review + ". No endpoint serves one of them.", asked, nil
 	}
-	shown := endpoints[:min(len(endpoints), namedMembersInReview)]
+	asked.Each("still served by", endpoints, "")
+	shown := make([]string, 0, namedMembersInReview)
+	for _, name := range endpoints[:min(len(endpoints), namedMembersInReview)] {
+		shown = append(shown, oneline.Text(name, reviewedText))
+	}
 	review += ". Still served by " + strings.Join(shown, ", ")
 	if more := len(endpoints) - len(shown); more > 0 {
 		review += fmt.Sprintf(" and %d more", more)
 	}
-	return review + "; revoking does not take a certificate off an endpoint.", nil
+	return review + "; revoking does not take a certificate off an endpoint.", asked, nil
 }
 
 func plural(n int, one string, many ...string) string {
@@ -199,7 +211,7 @@ func plural(n int, one string, many ...string) string {
 // requireSetApproval opens the approval request of a set, or reads the one that
 // exists for it, and returns the authority to spend once it is approved. The
 // refusal that waits for reviewers is a *gateError carrying the request.
-func (a *API) requireSetApproval(ctx context.Context, tenantID, commandKey string, principal authz.Principal, action, reason, review string, members []projections.RevocationSetMember) (*store.OperationApprovalUse, error) {
+func (a *API) requireSetApproval(ctx context.Context, tenantID, commandKey string, principal authz.Principal, action, reason, review string, asked approvalresource.Asked, members []projections.RevocationSetMember) (*store.OperationApprovalUse, error) {
 	resourceID, bound := projections.RevocationSetBinding(action, members)
 	evidence := append(bound, "idempotency-key-sha256:"+crypto.SHA256Hex([]byte(commandKey)))
 	state := "inventory"
@@ -212,7 +224,7 @@ func (a *API) requireSetApproval(ctx context.Context, tenantID, commandKey strin
 	}
 	authority, err := a.gate.requireApproval(ctx, principal, tenantID, resourceID, policy.Action(action), &ApprovalIntent{
 		ResourceKind: projections.RevocationSetApprovalKind, ResourceName: review,
-		FromState: state, ToState: "revoked", TargetVersion: 1, Reason: reason, EvidenceRefs: evidence,
+		FromState: state, ToState: "revoked", TargetVersion: 1, Reason: reason, EvidenceRefs: evidence, Facts: asked,
 	})
 	if err != nil {
 		return nil, err
@@ -224,7 +236,9 @@ func (a *API) requireSetApproval(ctx context.Context, tenantID, commandKey strin
 // reviewAlreadyAsked keeps the wording of a request that is still open for the
 // same set, state and key. Which endpoints serve a certificate changes on its
 // own, and a changed sentence would replace an approval that reviewers already gave.
-func (a *API) reviewAlreadyAsked(ctx context.Context, tenantID string, principal authz.Principal, action, resourceID, reason string, evidence []string, review string) (string, error) {
+func (a *API) reviewAlreadyAsked(ctx context.Context, tenantID string, principal authz.Principal, action, resourceID, reason string, evidence []string,
+	review string,
+) (string, error) {
 	want := slices.Clone(evidence)
 	sort.Strings(want)
 	err := a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -308,18 +322,25 @@ func (a *API) identitySetApproval(ctx context.Context, tenantID, commandKey stri
 	if err != nil {
 		return nil, err
 	}
+	review, asked := identitySetReview(found, len(selected))
 	return a.requireSetApproval(ctx, tenantID, commandKey, principal, projections.RevocationSetActionIdentities,
-		reason, identitySetReview(found, len(selected)), members)
+		reason, review, asked, members)
 }
 
-func identitySetReview(found []store.Identity, selected int) string {
+func identitySetReview(found []store.Identity, selected int) (string, approvalresource.Asked) {
 	named := make([]string, 0, namedMembersInReview)
 	for _, identity := range found[:min(len(found), namedMembersInReview)] {
 		named = append(named, fmt.Sprintf("%s (%s)", oneline.Text(identity.Name, reviewedText), identity.Status))
 	}
+	all := make([]string, 0, len(found))
+	for _, identity := range found {
+		all = append(all, fmt.Sprintf("%s (%s)", identity.Name, identity.Status))
+	}
+	var asked approvalresource.Asked
+	asked.Each("identity", all, "none")
 	review := fmt.Sprintf("%d %s: %s", selected, plural(selected, "identity", "identities"), strings.Join(named, "; "))
 	if more := len(found) - len(named); more > 0 {
 		review += fmt.Sprintf("; and %d more", more)
 	}
-	return review + ". Revoking an identity revokes its certificate and tells its deployments."
+	return review + ". Revoking an identity revokes its certificate and tells its deployments.", asked
 }

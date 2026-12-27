@@ -138,7 +138,8 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 			"this renewal job names no subject, so there is nothing it authorizes")
 	}
 
-	if err := a.checkHeldKey(ctx, info, job, req, wireJobID, permitted, permittedIPs); err != nil {
+	checkedAgainst, err := a.checkHeldKey(ctx, info, job, req, wireJobID, permitted, permittedIPs)
+	if err != nil {
 		return nil, err
 	}
 
@@ -147,10 +148,14 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 		a.logUnsignedRequest(info, job, req.JobID, err)
 		return nil, err
 	}
-	a.recordAgentJobEvent(ctx, info.TenantID, "agent.jobs.csr_signed", map[string]any{
+	signed := map[string]any{
 		"agent": info.CommonName, "job_id": req.JobID,
 		"names": append(append(append(append([]string(nil), permitted...), permittedIPs...), permittedEmails...), permittedURIs...), "fingerprint": resp.Fingerprint,
-	})
+	}
+	if checkedAgainst != "" {
+		signed["old_certificate_checked_against"] = checkedAgainst
+	}
+	a.recordAgentJobEvent(ctx, info.TenantID, "agent.jobs.csr_signed", signed)
 	return resp, nil
 }
 

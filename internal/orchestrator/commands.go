@@ -2446,6 +2446,7 @@ func certificateRecordedPayload(id string, in store.Certificate, approval *store
 		NotBefore: in.NotBefore, NotAfter: in.NotAfter,
 		ValidityAnchor:     in.ValidityAnchor,
 		DeploymentLocation: in.DeploymentLocation, Source: in.Source, ObservationOnly: in.ObservationOnly,
+		Imported:               in.Imported,
 		CertificateDER:         in.CertificateDER,
 		CertificatePEM:         in.CertificatePEM,
 		IssuanceIdempotencyKey: in.IssuanceIdempotencyKey,
@@ -2721,6 +2722,9 @@ var ErrReservedMemberSubject = fmt.Errorf("orchestrator: member subjects startin
 // UpsertTenantMemberWithAdmission checks tenant API authority in the durable
 // command claim, where the target member cannot change between read and claim.
 func (o *Orchestrator) UpsertTenantMemberWithAdmission(ctx context.Context, tenantID string, member store.TenantMember, admit store.TenantMemberAdmission) (store.TenantMember, error) {
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.TenantMember{}, err
+	}
 	if admit == nil {
 		return store.TenantMember{}, errors.New("orchestrator: member admission is required")
 	}
@@ -2823,6 +2827,9 @@ func (o *Orchestrator) OffboardTenantMember(ctx context.Context, tenantID, subje
 // OffboardTenantMemberWithAdmission checks tenant API authority under the
 // durable member command lock before a retirement event can be claimed.
 func (o *Orchestrator) OffboardTenantMemberWithAdmission(ctx context.Context, tenantID, subject, reason string, admit store.TenantMemberAdmission) (store.TenantMember, int, error) {
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.TenantMember{}, 0, err
+	}
 	if admit == nil {
 		return store.TenantMember{}, 0, errors.New("orchestrator: member admission is required")
 	}

@@ -497,8 +497,8 @@ func (a *API) decodeACMEDNS01ProviderConfigRequest(r *http.Request) (dns01Provid
 		return dns01ProviderConfigRequest{}, errStatus(http.StatusBadRequest, "DNS-01 provider configs accept credential references, not inline secret values")
 	}
 	var req dns01ProviderConfigRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return dns01ProviderConfigRequest{}, errStatus(http.StatusBadRequest, "invalid DNS-01 provider config request")
+	if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+		return dns01ProviderConfigRequest{}, errStatus(http.StatusBadRequest, "invalid DNS-01 provider config request: "+err.Error())
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Provider = strings.TrimSpace(req.Provider)

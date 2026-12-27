@@ -15,6 +15,7 @@ import (
 
 	guuid "github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/policy"
 )
@@ -506,6 +507,9 @@ func (a *API) liveLifecyclePolicy() (liveLifecyclePolicy, bool) {
 }
 
 func (a *API) appendPolicyVersionEvent(ctx context.Context, tenantID, eventType string, payload []byte) (events.Event, error) {
+	if err := authz.MayWrite(ctx, tenantID, "the policy"); err != nil {
+		return events.Event{}, err
+	}
 	if a.log == nil {
 		return events.Event{}, errStatus(http.StatusServiceUnavailable, "policy version event log is not configured")
 	}

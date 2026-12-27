@@ -1546,7 +1546,9 @@ type CertificateRecorded struct {
 	DeploymentLocation string     `json:"deployment_location"`
 	Source             string     `json:"source"`
 	ObservationOnly    bool       `json:"observation_only,omitempty"`
-	ReplacesID         *string    `json:"replaces_id,omitempty"`
+	// Imported marks an import by a person, under whatever source label they gave.
+	Imported   bool    `json:"imported,omitempty"`
+	ReplacesID *string `json:"replaces_id,omitempty"`
 	// RetiresIDs names earlier certificates of the same host site that were signed
 	// and never installed. The projection supersedes those that are still active, in
 	// the transaction that supersedes the predecessor. Schema versions 1, 4 and 6 carry it.
@@ -8165,6 +8167,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			KeyOriginProofEventID: proofEventID,
 			EnrollmentProtocol:    pl.EnrollmentProtocol,
 			IssuanceProfile:       pl.IssuanceProfile,
+			Imported:              importedByAPerson(pl),
 		}); err != nil {
 			return err
 		}

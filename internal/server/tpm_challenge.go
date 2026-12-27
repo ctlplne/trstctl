@@ -169,6 +169,10 @@ func tpmChallengeChecker(st *store.Store, tenantID string, now func() time.Time)
 func withTPMRequest(attestors []attest.Attestor, st *store.Store, tenantID string, publicKey []byte) []attest.Attestor {
 	out := make([]attest.Attestor, 0, len(attestors))
 	for _, a := range attestors {
+		source, sourced := a.(trustSourceAttestor)
+		if sourced {
+			a = source.Attestor
+		}
 		if tpm, ok := a.(*tpmquote.Attestor); ok && tpm != nil {
 			bound := *tpm
 			bound.PublicKey = append([]byte(nil), publicKey...)
@@ -176,6 +180,9 @@ func withTPMRequest(attestors []attest.Attestor, st *store.Store, tenantID strin
 				bound.Challenge = tpmChallengeChecker(st, tenantID, bound.Now)
 			}
 			a = &bound
+		}
+		if sourced {
+			source.Attestor, a = a, source
 		}
 		out = append(out, a)
 	}

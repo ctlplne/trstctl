@@ -4,6 +4,7 @@ package connector
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -58,10 +59,10 @@ func NamesSecret(name string) bool { return secretName.MatchString(name) }
 
 // withoutOwnSecrets takes the secrets that the profile itself gave an action out of what the
 // action wrote: a program may repeat its password, or its whole command line, when it fails. A
-// value that is a path says where the secret is, and stays.
+// value that names a file says where the secret is, and stays.
 func withoutOwnSecrets(output string, a LocalAction) string {
 	hide := func(name, value string) {
-		if NamesSecret(name) && len(value) >= 4 && !filepath.IsAbs(value) {
+		if NamesSecret(name) && len(value) >= 4 && !NamesFile(value) {
 			output = strings.ReplaceAll(output, value, "[redacted]")
 		}
 	}
@@ -79,6 +80,16 @@ func withoutOwnSecrets(output string, a LocalAction) string {
 		hide(name, value)
 	}
 	return output
+}
+
+// NamesFile reports whether value is the path of a file that exists. A secret can begin
+// with a slash too, so the slash alone does not make it a path.
+func NamesFile(value string) bool {
+	if !filepath.IsAbs(value) {
+		return false
+	}
+	_, err := os.Stat(value)
+	return err == nil
 }
 
 // withActionEnv adds the action's own variables after the fixed ones, so a

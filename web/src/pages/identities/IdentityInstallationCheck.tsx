@@ -6,6 +6,13 @@ import { translateNow } from "@/i18n/I18nProvider";
 export function IdentityInstallationCheck({ identity }: { identity: Identity }) {
   const check = identity.installation_check;
   if (!check) return null;
+  if (!check.destination) {
+    return (
+      <p role="status" className="mt-2 rounded-md bg-muted px-3 py-2 text-xs font-medium text-foreground">
+        {translateNow("identities.installationCheck.unnamed")}
+      </p>
+    );
+  }
   const address = check.address ?? "";
   const seen =
     check.found === "unreachable"

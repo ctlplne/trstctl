@@ -2374,6 +2374,7 @@ export interface BrokerAgent {
   state: "active" | "released" | "withdrawn" | "waiting";
   subject: string;
   subject_pattern: boolean;
+  trust_source: string;
   updated_at?: string;
   updated_by: string;
 }
@@ -2492,6 +2493,7 @@ export interface BrokerAgentRegistrationRequest {
   requesters?: string[];
   scopes: string[];
   subject: string;
+  trust_source?: string;
 }
 
 export interface BrokerAgentReleaseRequest {
@@ -2501,6 +2503,8 @@ export interface BrokerAgentReleaseRequest {
 export interface BrokerAgentResult {
   agent: BrokerAgent;
   revoked_certificates: number;
+  runs: string[];
+  sessions: { id: string; role: string; status: string; target_id: string; target_type: string }[];
 }
 
 export interface BrokerAgentWithdrawRequest {
@@ -6713,7 +6717,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
-  installation_check?: { address?: string; checked_at?: string; destination: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
+  installation_check?: { address?: string; checked_at?: string; destination?: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
   installed_on?: { address?: string; destination: string; server?: string };
   inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
   issuance_failure_code?: string;
@@ -12268,8 +12272,8 @@ export interface RenewalSLO {
 }
 
 export interface RenewalWait {
-  agent_id: string;
-  agent_name: string;
+  agent_id?: string;
+  agent_name?: string;
   detail: string;
   identity_id: string;
   name: string;

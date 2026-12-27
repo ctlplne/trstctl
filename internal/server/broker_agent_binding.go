@@ -134,7 +134,7 @@ func (s *agentBrokerService) claimAgent(ctx context.Context, tenantID, agentID s
 	agent, held := admission.agent, admission.held
 	if !held {
 		if err := s.orch.RecordBrokerAgentBound(ctx, tenantID, projections.BrokerAgentBound{AgentID: agentID, Method: att.Method,
-			Subject: att.Subject, Issuer: attestedIssuer(att), Source: store.BrokerAgentFromFirstUse}); err != nil {
+			Subject: att.Subject, Issuer: attestedIssuer(att), TrustSource: att.TrustSource, Source: store.BrokerAgentFromFirstUse}); err != nil {
 			return err
 		}
 		var err error
@@ -142,16 +142,28 @@ func (s *agentBrokerService) claimAgent(ctx context.Context, tenantID, agentID s
 			return err
 		}
 	}
-	if !held || !agent.Admits(att.Method, att.Subject, attestedIssuer(att)) {
+	if !held || !agent.Admits(att.Method, att.Subject, attestedIssuer(att), att.TrustSource) {
 		return agentBelongsElsewhere(agentID)
 	}
+	return s.settleAgent(ctx, tenantID, agent, att)
+}
+
+// settleAgent fills in what a binding from before does not name, from the proof that
+// it just admitted, so that the next proof is held to it.
+func (s *agentBrokerService) settleAgent(ctx context.Context, tenantID string, agent store.BrokerAgent, att attest.Attestation) error {
 	// Certificates from before the binding name no issuer, so the same subject
 	// of another cluster would pass too. The next proof settles which it is.
 	if issuer := attestedIssuer(att); agent.BoundSource == store.BrokerAgentFromHistory && agent.Issuer == "" && issuer != "" {
-		return s.orch.RecordBrokerAgentBound(ctx, tenantID, projections.BrokerAgentBound{AgentID: agent.AgentID,
-			Method: agent.Method, Subject: agent.Subject, Issuer: issuer, Source: store.BrokerAgentFromHistory})
+		if err := s.orch.RecordBrokerAgentBound(ctx, tenantID, projections.BrokerAgentBound{AgentID: agent.AgentID,
+			Method: agent.Method, Subject: agent.Subject, Issuer: issuer, TrustSource: att.TrustSource, Source: store.BrokerAgentFromHistory}); err != nil {
+			return err
+		}
 	}
-	return nil
+	if agent.TrustSource != "" || att.TrustSource == "" {
+		return nil
+	}
+	return s.orch.RecordBrokerAgentBound(ctx, tenantID, projections.BrokerAgentBound{AgentID: agent.AgentID,
+		Method: agent.Method, Subject: agent.Subject, TrustSource: att.TrustSource, Source: store.BrokerAgentSourceSettled})
 }
 
 // auditAgentRefusal records who was refused an ID and why.

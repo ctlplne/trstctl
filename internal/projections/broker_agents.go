@@ -40,7 +40,10 @@ type BrokerAgentBound struct {
 	Method  string `json:"method"`
 	Subject string `json:"subject"`
 	Issuer  string `json:"issuer,omitempty"`
-	Source  string `json:"source"`
+	// TrustSource is the ID of the trust source that verified the proof. Source is how
+	// the binding came to be.
+	TrustSource string `json:"trust_source,omitempty"`
+	Source      string `json:"source"`
 }
 
 // BrokerAgentRegistration is what a person decides about an ID.
@@ -50,6 +53,7 @@ type BrokerAgentRegistration struct {
 	Subject        string   `json:"subject"`
 	SubjectPattern bool     `json:"subject_pattern,omitempty"`
 	Issuer         string   `json:"issuer,omitempty"`
+	TrustSource    string   `json:"trust_source,omitempty"`
 	Scopes         []string `json:"scopes"`
 	MaxTTLSeconds  int64    `json:"max_ttl_seconds,omitempty"`
 	Requesters     []string `json:"requesters,omitempty"`
@@ -129,8 +133,11 @@ func (p *Projector) applyBrokerAgentTx(ctx context.Context, tx pgx.Tx, e events.
 		if err := json.Unmarshal(e.Data, &d); err != nil {
 			return true, fmt.Errorf("projections: decode %s: %w", e.Type, err)
 		}
+		if d.Source == store.BrokerAgentSourceSettled {
+			return true, p.store.SettleBrokerAgentSourceTx(ctx, tx, e.TenantID, d.AgentID, d.TrustSource, e.Time, e.Sequence)
+		}
 		return true, p.store.BindBrokerAgentTx(ctx, tx, e.TenantID, store.BrokerAgent{AgentID: d.AgentID, Method: d.Method,
-			Subject: d.Subject, Issuer: d.Issuer, BoundSource: d.Source, UpdatedAt: e.Time}, e.Sequence)
+			Subject: d.Subject, Issuer: d.Issuer, TrustSource: d.TrustSource, BoundSource: d.Source, UpdatedAt: e.Time}, e.Sequence)
 	case EventBrokerAgentRegistered:
 		var d BrokerAgentRegistered
 		if err := json.Unmarshal(e.Data, &d); err != nil {
@@ -141,7 +148,7 @@ func (p *Projector) applyBrokerAgentTx(ctx context.Context, tx pgx.Tx, e events.
 			return true, err
 		}
 		return true, p.store.UpsertBrokerAgentTx(ctx, tx, e.TenantID, store.BrokerAgent{AgentID: r.AgentID, State: store.BrokerAgentActive,
-			Registered: true, Method: r.Method, Subject: r.Subject, SubjectPattern: r.SubjectPattern, Issuer: r.Issuer,
+			Registered: true, Method: r.Method, Subject: r.Subject, SubjectPattern: r.SubjectPattern, Issuer: r.Issuer, TrustSource: r.TrustSource,
 			Scopes: r.Scopes, MaxTTLSeconds: r.MaxTTLSeconds, Requesters: r.Requesters, Principals: r.Principals,
 			BoundSource: store.BrokerAgentFromRegistration, UpdatedBy: d.UpdatedBy, UpdatedAt: e.Time}, e.Sequence)
 	case EventBrokerAgentReleased:
@@ -191,11 +198,11 @@ func addBrokerAgentPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 	)
 	policies[privacyEventPolicyKey{EventBrokerAgentBound, 1}] = privacyRules(
 		privacyRule("/agent_id", token), privacyRule("/method", opaque), privacyRule("/subject", token),
-		privacyRule("/issuer", opaque), privacyRule("/source", opaque))
+		privacyRule("/issuer", opaque), privacyRule("/trust_source", opaque), privacyRule("/source", opaque))
 	registered := []events.PrivacyFieldRule{
 		privacyRule("/registration/agent_id", token), privacyRule("/registration/method", opaque),
 		privacyRule("/registration/subject", token), privacyRule("/registration/subject_pattern", opaque),
-		privacyRule("/registration/issuer", opaque), privacyRule("/registration/scopes/*", token),
+		privacyRule("/registration/issuer", opaque), privacyRule("/registration/trust_source", opaque), privacyRule("/registration/scopes/*", token),
 		privacyRule("/registration/max_ttl_seconds", opaque), privacyRule("/registration/requesters/*", exact),
 		privacyRule("/registration/principals/*", exact), privacyRule("/updated_by", exact),
 	}

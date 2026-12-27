@@ -492,8 +492,8 @@ func decodeMDMSCEPPolicyRequest(r *http.Request) (mdmSCEPPolicyRequest, error) {
 		return mdmSCEPPolicyRequest{}, errStatus(http.StatusBadRequest, "MDM SCEP policies accept reference fields, not inline secret values")
 	}
 	var req mdmSCEPPolicyRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return mdmSCEPPolicyRequest{}, errStatus(http.StatusBadRequest, "invalid MDM SCEP policy request")
+	if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+		return mdmSCEPPolicyRequest{}, errStatus(http.StatusBadRequest, "invalid MDM SCEP policy request: "+err.Error())
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Provider = strings.TrimSpace(req.Provider)

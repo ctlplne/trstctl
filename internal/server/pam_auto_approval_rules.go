@@ -49,6 +49,9 @@ func pamAutoApprovalList(values []string) ([]string, error) {
 }
 
 func (s *pamService) SavePAMAutoApprovalRule(ctx context.Context, tenantID, actor string, in api.PAMAutoApprovalRule) (api.PAMAutoApprovalRule, error) {
+	if err := authz.MayWrite(ctx, tenantID, "what is approved automatically"); err != nil {
+		return api.PAMAutoApprovalRule{}, err
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	if actor == "" || !validUUID(in.ID) || in.Name == "" || utf8.RuneCountInString(in.Name) > 120 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
 		return api.PAMAutoApprovalRule{}, fmt.Errorf("%w: author, rule UUID and a name up to 120 characters are required", api.ErrPAMInvalid)
@@ -231,6 +234,9 @@ func (s *pamService) ListPAMAutoApprovalRules(ctx context.Context, tenantID stri
 	return out, nil
 }
 func (s *pamService) DeletePAMAutoApprovalRule(ctx context.Context, tenantID, actor, id string, revision int64) error {
+	if err := authz.MayWrite(ctx, tenantID, "what is approved automatically"); err != nil {
+		return err
+	}
 	if actor == "" || !validUUID(id) {
 		return fmt.Errorf("%w: an author and rule UUID are required", api.ErrPAMInvalid)
 	}

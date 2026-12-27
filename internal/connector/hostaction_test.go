@@ -155,17 +155,21 @@ func TestRefusedPathsAreNamed(t *testing.T) {
 // A program may repeat the password that the profile gave it, or its whole command line. The
 // place of a password file is what a person needs, and stays.
 func TestAnActionDoesNotTellItsOwnSecrets(t *testing.T) {
+	passwordFile := filepath.Join(t.TempDir(), "tool.pw")
+	if err := os.WriteFile(passwordFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	action := LocalAction{
-		Args: []string{"--user", "admin", "--admin-password", "open-sesame", "--token=tok-12345", "--password-file", "/etc/tool.pw"},
+		Args: []string{"--user", "admin", "--admin-password", "open-sesame", "--token=tok-12345", "--password-file", passwordFile},
 		Env:  map[string]string{"REDISCLI_AUTH": "swordfish", "HOME": "/var/lib/tool"},
 	}
-	said := withoutOwnSecrets("tool --user admin --admin-password open-sesame --token=tok-12345 --password-file /etc/tool.pw: AUTH swordfish refused, HOME=/var/lib/tool", action)
+	said := withoutOwnSecrets("tool --user admin --admin-password open-sesame --token=tok-12345 --password-file "+passwordFile+": AUTH swordfish refused, HOME=/var/lib/tool", action)
 	for _, secret := range []string{"open-sesame", "tok-12345", "swordfish"} {
 		if strings.Contains(said, secret) {
 			t.Errorf("%q survived in %q", secret, said)
 		}
 	}
-	for _, useful := range []string{"--user admin", "/etc/tool.pw", "/var/lib/tool", "refused"} {
+	for _, useful := range []string{"--user admin", passwordFile, "/var/lib/tool", "refused"} {
 		if !strings.Contains(said, useful) {
 			t.Errorf("%q was lost: %q", useful, said)
 		}

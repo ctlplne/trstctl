@@ -231,9 +231,13 @@ func issuerSiteRequest(req issuerMoveRequest, site issuerSite, choice issuerMove
 	config := map[string]any{"executor": "agent", "required_agent_id": site.AgentID, "required_agent_role": "host",
 		"profile": firstNonEmpty(choice.HostProfile, req.HostProfile, "default"), "cert_path": certPath, "key_path": keyPath}
 	// A host that can prove the key is asked to, also when a person confirmed the site.
-	if site.hostProves && relay.CanProveHeldKey(service) {
+	switch {
+	case site.hostProves && relay.CanProveHeldKey(service):
 		config[heldkey.ConfigDemand] = transport.HeldKeyDemand{CertificateSHA256: site.Fingerprint, SPKISHA256: site.spki,
 			Issuer: site.issuerName, IssuerSignatureRequired: !choice.Confirmed}
+	case choice.Confirmed:
+		// No proof can be had, so the person's word stands in its place.
+		config[heldkey.ConfigOldKeyLost] = true
 	}
 	wildcard := strings.HasPrefix(site.Name, "*.")
 	if wildcard && !choice.WildcardAcknowledged {

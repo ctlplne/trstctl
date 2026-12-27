@@ -38,7 +38,8 @@ pipelines on a test installation first.
 
 - **An agent ID belongs to one workload, and a shared issuer needs a bound.** See the
   "Before you upgrade" list in the changelog: register the agent IDs that wait, add
-  `bound_subjects` or `bound_claims` to shared issuers, and update receivers that compare a
+  `bound_subjects`, or `bound_claims` on a claim that names you (such as `repository_owner`),
+  to shared issuers, and update receivers that compare a
   SPIFFE ID with punctuation in it.
 - **`trstctl-cli tenant single-operator set --enabled=true` needs `--yes`.** Without it the
   command shows what would change and ends with exit code 2.

@@ -300,10 +300,10 @@ func (s *agentBrokerService) issueForAgent(ctx context.Context, tenantID, idempo
 	// and before the key signs, so a policy denial on the attested subject,
 	// selectors and requester mints nothing.
 	var gate *broker.Broker
-	var proofIssuer string
+	var proofIssuer, proofSource string
 	var refused error
 	authorizeAttested := func(ctx context.Context, att attest.Attestation) error {
-		proofIssuer = attestedIssuer(att)
+		proofIssuer, proofSource = attestedIssuer(att), att.TrustSource
 		return gate.AuthorizeAttested(ctx, broker.IssueRequest{AgentID: req.AgentID, Method: req.Method,
 			Scopes: append([]string(nil), req.Scopes...), Requester: requester}, att)
 	}
@@ -406,6 +406,7 @@ func (s *agentBrokerService) issueForAgent(ctx context.Context, tenantID, idempo
 			EffectiveTTLSeconds: int64(ttl / time.Second),
 			RequestedBy:         requester,
 			Issuer:              proofIssuer,
+			TrustSource:         proofSource,
 		},
 		// The agent supplied only its public key. Do not invent a storage,
 		// exportability, or hardware-security claim for the unseen private key.
@@ -444,7 +445,7 @@ func (s *agentBrokerService) reverifyRecoveredBrokerIdentity(ctx context.Context
 	if att.Subject != facts.Subject || att.Method != facts.Method || hex.EncodeToString(taskDigest) != facts.TaskEnvelopeDigest {
 		return api.BrokerAgentIdentity{}, fmt.Errorf("%w: current verification no longer matches the recorded broker identity or task", api.ErrBrokerRejected)
 	}
-	if !admission.agent.Admits(att.Method, att.Subject, attestedIssuer(att)) {
+	if !admission.agent.Admits(att.Method, att.Subject, attestedIssuer(att), att.TrustSource) {
 		return api.BrokerAgentIdentity{}, agentBelongsElsewhere(req.AgentID)
 	}
 	resp, err := brokerResponseFromCertificate(facts.AgentID, facts.OwnerID, facts.Scopes, certificate, att)

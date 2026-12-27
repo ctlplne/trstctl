@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -64,11 +65,27 @@ func (s *Server) RequestADCSDecisionApproval(ctx context.Context, tenantID, requ
 	if required <= 0 {
 		required = defaultRequiredApprovals
 	}
+	pending, err := s.store.GetADCSPendingRequests(ctx, tenantID, route.CAConfig)
+	if err != nil && !errors.Is(err, store.ErrADCSPendingRequestsNotRead) {
+		return api.ADCSDecisionApproval{}, err
+	}
+	// The request number says nothing about what is asked for, so the facts that the CA
+	// gave about it stand beside it.
+	var asked approvalresource.Asked
+	asked.Add("certificate authority", route.CAConfig)
+	asked.Add("request number", strconv.Itoa(requestID))
+	for _, waiting := range pending.Requests {
+		if waiting.RequestID == requestID {
+			asked.Add("name requested", waiting.CommonName)
+			asked.Add("template", waiting.Template)
+			asked.Add("asked at the CA by", waiting.Requester)
+		}
+	}
 	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{
 		ResourceKind: "adcs_request", ResourceID: adcsRequestResourceID(issuerID, route.CAConfig, requestID),
 		ResourceName: fmt.Sprintf("%s request %d", route.CAConfig, requestID), Action: input.Decision, Requester: requester,
 		FromState: "pending", ToState: adcsDecisionToState(input.Decision), TargetVersion: 1, Reason: input.Reason,
-		EvidenceRefs: []string{"adcs-request:" + issuerID + ":" + strconv.Itoa(requestID)}, RequiredApprovals: required,
+		EvidenceRefs: []string{"adcs-request:" + issuerID + ":" + strconv.Itoa(requestID)}, Facts: asked, RequiredApprovals: required,
 		TTL: adcsDecisionApprovalTTL,
 	})
 	if err != nil {

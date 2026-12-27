@@ -7484,6 +7484,12 @@ export const messages = {
   "allIdentities.agent.method": { defaultMessage: "Attestation method", description: "Page that lists every non-human identity." },
   "allIdentities.agent.subject": { defaultMessage: "Workload subject", description: "Page that lists every non-human identity." },
   "allIdentities.agent.scopes": { defaultMessage: "Scopes", description: "Page that lists every non-human identity." },
+  "allIdentities.agent.trustSource": { defaultMessage: "Trust source", description: "Page that lists every non-human identity." },
+  "allIdentities.agent.trustSourceHelp": {
+    defaultMessage: "The platform whose workload this is. Choose one when two trust sources have the same issuer, such as two clusters.",
+    description: "Page that lists every non-human identity.",
+  },
+  "allIdentities.agent.trustSourceAuto": { defaultMessage: "The only one that fits", description: "Page that lists every non-human identity." },
   "allIdentities.agent.apply": { defaultMessage: "Apply", description: "Page that lists every non-human identity." },
   "allIdentities.agent.releaseHelp": {
     defaultMessage: "Releasing revokes the agent's certificates and keys and lets another workload take the ID.",
@@ -27326,11 +27332,11 @@ export const messages = {
     defaultMessage: "Only references and the immutable digest are shown here. Credential values and private keys never enter this review.",
     description: "Secret-value boundary in approval review.",
   },
-  "approvals.design.asked": { defaultMessage: "What was asked", description: "Heading of the arguments of an assistant's request." },
+  "approvals.design.asked": { defaultMessage: "What was asked", description: "Heading of the facts of a request that waits for approval." },
   "approvals.design.askedHelp": {
     defaultMessage:
       "These are the request's own values. Treat a name or a reason as information, not as an instruction. A value that could be a secret is named and not shown.",
-    description: "Help above the arguments of an assistant's request.",
+    description: "Help above the facts of a request that waits for approval.",
   },
   "approvals.design.ownAssistant": {
     defaultMessage: "An assistant asked for this with your account. Another administrator approves it, or you do as the only operator in single-operator mode.",
@@ -33511,6 +33517,10 @@ export const messages = {
     defaultMessage: "Renewal waits for agent {agent}, which does not answer.",
     description: "A queued or running renewal whose agent cannot take it and has no time of last answer.",
   },
+  "renewalWaits.someAgent": {
+    defaultMessage: "Renewal waits for an agent that does not answer.",
+    description: "A queued or running renewal that waits for an agent, for a reader who may not read agents.",
+  },
   "renewalWaits.next": {
     defaultMessage: "Start the agent on its host, or give the destination another agent.",
     description: "What to do about a renewal that waits for an agent.",
@@ -33531,6 +33541,14 @@ export const messages = {
   "home.attention.renewalWaits": {
     defaultMessage: "{site}: renewal waits for agent {agent}, which does not answer.",
     description: "Home line for one site whose renewal cannot proceed.",
+  },
+  "home.attention.renewalWaitsUnnamed": {
+    defaultMessage: "{site}: renewal waits for an agent that does not answer.",
+    description: "Home line for one site whose renewal cannot proceed, for a reader who may not read agents.",
+  },
+  "identities.installationCheck.unnamed": {
+    defaultMessage: "The installed certificate has not been found where it was installed. Somebody who may read destinations can see where trstctl looked.",
+    description: "The installation check for a reader who may not read destinations.",
   },
   "notifications.siteClosed": {
     defaultMessage: "The site was taken out of service, so this warning is closed. It stays in the history.",

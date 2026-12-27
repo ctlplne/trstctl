@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,7 +58,8 @@ func TestServedCertificatesNameTheAgentThatARenewalWaitsFor(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "identities:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "identities:read", "agents:read")
+	withoutAgents := seedScopedToken(t, h.store, h.tenant, "certs:read", "identities:read")
 	read := func(path string, into any) {
 		t.Helper()
 		status, body := secretsReq(t, h, http.MethodGet, path, tok, nil)
@@ -99,6 +101,19 @@ func TestServedCertificatesNameTheAgentThatARenewalWaitsFor(t *testing.T) {
 	if len(home) != 1 || home[0].AgentName != "web3" {
 		t.Fatalf("Home lists %+v, want the site that waits", home)
 	}
+	// A reader who may not read agents learns that the renewal waits, not for which.
+	all := tok
+	tok = withoutAgents
+	detail, listed, home = waits()
+	for _, wait := range []*servedRenewalWait{detail, listed} {
+		if wait == nil || wait.IdentityID != identity.ID || wait.AgentName != "" || wait.Since != nil || strings.Contains(wait.Detail, "web3") {
+			t.Fatalf("without agents:read the certificate reads %+v", wait)
+		}
+	}
+	if len(home) != 1 || home[0].AgentName != "" || strings.Contains(home[0].Detail, "web3") {
+		t.Fatalf("without agents:read Home lists %+v", home)
+	}
+	tok = all
 
 	now := time.Now().UTC()
 	agent.LastSeenAt = &now

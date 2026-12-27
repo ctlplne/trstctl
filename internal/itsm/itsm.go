@@ -41,6 +41,14 @@ const (
 // maxAnswer bounds one answer that is read.
 const maxAnswer = 1 << 20
 
+// What is kept of an answer goes into events that stay for good and to every reader of the
+// list, so each value is one short line without characters that hide or reorder others.
+const (
+	maxNumber     = 64
+	maxState      = 120
+	maxCloseNotes = 2000
+)
+
 // Doer is the HTTP client, which the caller has guarded against forbidden addresses.
 type Doer interface {
 	Do(*http.Request) (*http.Response, error)

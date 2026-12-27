@@ -261,7 +261,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "agent.jobs.envelope_refused":
 		return shape(`{"agent":"","job_id":1,"kind":""}`), true
 	case "agent.jobs.csr_signed":
-		return shape(`{"agent":"","job_id":1,"names":[""],"fingerprint":""}`), true
+		return shape(`{"agent":"","job_id":1,"names":[""],"fingerprint":"","old_certificate_checked_against":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/old_certificate_checked_against"}}), true
 	case "agent.jobs.key_proof_refused":
 		return shape(`{"agent":"","job_id":1,"identity_id":"","fingerprint":"","reason":""}`), true
 	case "agent.jobs.signed_result_recovered":
@@ -306,8 +307,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "attestation.rejected":
 		return shape(`{"method":"","error":""}`), true
 	case "attestation.verified":
-		return shape(`{"id":"","method":"","subject":"","selectors":[""],"claims":{"key":""},"verified_at":""}`,
-			catalogPrivacyShapeOptions{DynamicObject: []string{"/claims"}, Nullable: []string{"/claims"}}), true
+		return shape(`{"id":"","method":"","subject":"","selectors":[""],"claims":{"key":""},"verified_at":"","trust_source":""}`,
+			catalogPrivacyShapeOptions{DynamicObject: []string{"/claims"}, Nullable: []string{"/claims"}, Optional: []string{"/trust_source"}}), true
 	case "auth.rejected":
 		return shape(`{"method":"","issuer":"","subject":"","claim":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/issuer", "/subject", "/claim"}}), true

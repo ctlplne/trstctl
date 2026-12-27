@@ -702,6 +702,16 @@ Migration 0699 adds `facts` to `operation_approval_requests`: the plain words th
 reads beside a request whose evidence holds only digests. They are no part of what is
 approved.
 
+Migration 0700 marks the certificates that a person imported. A CA certificate that a host or
+a scan reported never vouches for another certificate. Rows from before the upgrade are marked
+where the record shows an import.
+
+Migration 0701 adds the trust source to `broker_agents`: two clusters can call themselves by the
+same issuer name. A binding from before takes the source of the workload's next proof.
+
+Migration 0702 lets the notes on an order at an external CA record that trstctl gave a
+revocation up.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

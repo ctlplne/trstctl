@@ -260,6 +260,13 @@ func (h *healingHost) warned(label, found string) {
 		(want == 1 && (page.Check.Found != found || list.Items[0].Check == nil || page.Check.Address != h.configured("verify_address"))) {
 		h.t.Fatalf("%s: home %d, list %+v, page %+v; want %q", label, home.Unconfirmed, list.Items, page.Check, found)
 	}
+	// A reader who may not read destinations learns that the site is unconfirmed, not where
+	// trstctl looked.
+	reader := seedScopedToken(h.t, h.store, h.tenant, "identities:read")
+	code, body := secretsReq(h.t, h.servedHarness, http.MethodGet, "/api/v1/identities/"+h.identityID, reader, nil)
+	if address := h.configured("verify_address"); code != http.StatusOK || address != "" && strings.Contains(string(body), address) {
+		h.t.Fatalf("%s: without connectors:read the site reads %d %s", label, code, body)
+	}
 }
 
 // A service that was still starting when its certificate was installed is looked at again,

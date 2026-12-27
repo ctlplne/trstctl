@@ -1278,7 +1278,7 @@ function ReviewedTarget({ row }: { row: ApprovalQueueRow }) {
   );
 }
 
-/** What an assistant asked for, one argument at a time. The texts come from its request. */
+/** What was asked for, one fact at a time. The texts come from the request. */
 function AskedList({ asked }: { asked: { argument: string; text: string }[] }) {
   const { t } = useTranslation();
   if (asked.length === 0) return null;
@@ -1289,8 +1289,8 @@ function AskedList({ asked }: { asked: { argument: string; text: string }[] }) {
       </h3>
       <p className="text-caption text-muted-foreground">{t("approvals.design.askedHelp")}</p>
       <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(8rem,auto)_1fr]">
-        {asked.map(({ argument, text }) => (
-          <Fragment key={argument}>
+        {asked.map(({ argument, text }, index) => (
+          <Fragment key={`${index} ${argument}`}>
             <dt className="text-caption font-medium text-muted-foreground">{argument}</dt>
             <dd className="wrap-anywhere text-sm">
               <bdi>{text}</bdi>

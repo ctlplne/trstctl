@@ -45,7 +45,11 @@ func TestSharedIssuersNeedABoundSubjectOrClaim(t *testing.T) {
 		if got := check(m); !strings.Contains(got, "set bound_subjects") {
 			t.Errorf("%s bounded by the audience and issuer alone: %q", issuer, got)
 		}
-		m.BoundClaims = map[string][]string{"repository_owner": {"acme"}}
+		m.BoundClaims = map[string][]string{map[string]string{
+			"GitHub Actions": "repository_owner", "GitLab.com": "namespace_path", "Google": "hd",
+			"a common Microsoft endpoint": "tid", "HCP Terraform": "terraform_organization_name",
+			"Buildkite": "organization_slug", "CircleCI": "oidc.circleci.com/project-id",
+		}[SharedIssuer(issuer)]: {"acme"}}
 		if got := check(m); got != "" {
 			t.Errorf("%s with a claim bound: %q", issuer, got)
 		}
@@ -69,7 +73,11 @@ func TestSharedIssuersNeedABoundSubjectOrClaim(t *testing.T) {
 				t.Errorf("%s with %q: %q", issuer, open, got)
 			}
 		}
-		m.BoundClaims = map[string][]string{"namespace": {"acme"}}
+		m.BoundClaims = map[string][]string{map[string]string{
+			"https://token.actions.githubusercontent.com": "repository_owner", "https://gitlab.com": "namespace_path",
+			"https://app.terraform.io": "terraform_organization_name", "https://agent.buildkite.com": "organization_slug",
+			"https://oidc.circleci.com/org/0f8f6a2e": "oidc.circleci.com/project-id",
+		}[issuer]: {"acme"}}
 		if got := check(m); got != "" {
 			t.Errorf("%s with an open subject under a claim bound: %q", issuer, got)
 		}

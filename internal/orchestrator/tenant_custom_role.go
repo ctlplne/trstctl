@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -24,6 +25,9 @@ func (e *InvalidTenantCustomRoleError) Error() string { return "orchestrator: " 
 // DefineTenantCustomRole records a custom role definition and returns the role
 // as projected.
 func (o *Orchestrator) DefineTenantCustomRole(ctx context.Context, tenantID string, def projections.TenantCustomRoleUpserted) (store.TenantCustomRole, error) {
+	if err := authz.MayWrite(ctx, tenantID, "what a role allows"); err != nil {
+		return store.TenantCustomRole{}, err
+	}
 	if err := projections.ValidateTenantCustomRole(def); err != nil {
 		return store.TenantCustomRole{}, &InvalidTenantCustomRoleError{Reason: err.Error()}
 	}
@@ -42,6 +46,9 @@ func (o *Orchestrator) DefineTenantCustomRole(ctx context.Context, tenantID stri
 // gains the role in a race keeps only a name that grants nothing: role
 // resolution ignores names that are neither built in nor defined.
 func (o *Orchestrator) DeleteTenantCustomRole(ctx context.Context, tenantID, name string) error {
+	if err := authz.MayWrite(ctx, tenantID, "what a role allows"); err != nil {
+		return err
+	}
 	if err := projections.ValidateTenantCustomRoleName(name); err != nil {
 		return &InvalidTenantCustomRoleError{Reason: err.Error()}
 	}

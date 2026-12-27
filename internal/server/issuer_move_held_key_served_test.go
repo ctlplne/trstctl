@@ -137,7 +137,7 @@ func TestServedAHostProvesTheKeyBeforeItGetsACertificate(t *testing.T) {
 		t.Fatalf("review: %+v, want both sites chosen without a confirmation", preview)
 	}
 	for _, item := range preview.Items {
-		if item.Proof != "host" || !strings.HasSuffix(item.ProofNote, "the host proves the key before it gets a certificate.") {
+		if item.Proof != "host" || !strings.Contains(item.ProofNote, "the host proves the key before it gets a certificate. The old certificate is checked against ") {
 			t.Fatalf("review says %+v", item)
 		}
 	}
@@ -274,9 +274,12 @@ func TestServedAHostProvesTheKeyBeforeItGetsACertificate(t *testing.T) {
 	if !demandOf(`{"cert_path":"/srv/tls/pay.crt"}`, "pay.move.test") {
 		t.Fatal("a destination at a scanned file asks for no proof")
 	}
-	if demandOf(`{"cert_path":"/srv/tls/pay.crt","old_key_lost":true}`, "pay.move.test") ||
-		demandOf(`{"cert_path":"/srv/tls/pay.crt"}`, "new.move.test") || demandOf(`{"cert_path":"/srv/tls/new.crt"}`, "pay.move.test") {
+	if demandOf(`{"cert_path":"/srv/tls/pay.crt","old_key_lost":true}`, "pay.move.test") || demandOf(`{"cert_path":"/srv/tls/new.crt"}`, "pay.move.test") {
 		t.Fatal("a new site is held to the proof of a takeover")
+	}
+	// The names in the report are the host's word, so they do not decide whether it is asked.
+	if !demandOf(`{"cert_path":"/srv/tls/pay.crt"}`, "new.move.test") {
+		t.Fatal("a destination at a scanned file asks for no proof when the report names somebody else")
 	}
 
 	// A certificate that its holder signed itself passes only where a person confirmed the site.
@@ -303,7 +306,7 @@ func TestServedAHostProvesTheKeyBeforeItGetsACertificate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = heldkey.Check(ctx, h.store, h.tenant, nil, demand, &transport.HeldKeyProof{CertificateDER: self.CertificateDER, Signature: signature},
+		_, err = heldkey.Check(ctx, h.store, h.tenant, nil, demand, &transport.HeldKeyProof{CertificateDER: self.CertificateDER, Signature: signature},
 			heldkey.Request{JobID: 1, Attempt: 1, CSRDER: []byte("csr"), DNSNames: []string{"pay.move.test"}})
 		var refusal *heldkey.Refusal
 		if unconfirmed != errors.As(err, &refusal) {

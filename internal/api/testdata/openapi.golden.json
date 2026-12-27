@@ -13387,6 +13387,10 @@
           "subject_pattern": {
             "type": "boolean"
           },
+          "trust_source": {
+            "description": "the ID of the trust source whose keys verified the workload, the one platform the ID is bound to; empty until the next proof for a binding made before sources were kept",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "type": "string"
@@ -13403,6 +13407,7 @@
           "subject",
           "subject_pattern",
           "issuer",
+          "trust_source",
           "scopes",
           "max_ttl_seconds",
           "requesters",
@@ -13956,6 +13961,10 @@
           "subject": {
             "description": "the attested subject, or a pattern in which * stands for any characters",
             "type": "string"
+          },
+          "trust_source": {
+            "description": "the ID of the trust source whose workload you mean; needed when two enabled sources of the method have the same issuer, such as two clusters",
+            "type": "string"
           }
         },
         "required": [
@@ -13984,11 +13993,53 @@
           },
           "revoked_certificates": {
             "type": "integer"
+          },
+          "runs": {
+            "description": "access bundle runs given out under the agent's ID, revoked by this command",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sessions": {
+            "description": "live privileged sessions opened under the agent's ID, revoked by this command",
+            "items": {
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string"
+                },
+                "target_type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "target_type",
+                "target_id",
+                "role",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
           "agent",
-          "revoked_certificates"
+          "revoked_certificates",
+          "runs",
+          "sessions"
         ],
         "type": "object"
       },
@@ -34951,7 +35002,7 @@
             "description": "Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time.",
             "properties": {
               "address": {
-                "description": "Where trstctl looked. Absent when the failed check left no observation.",
+                "description": "Where trstctl looked. Absent when the failed check left no observation, and for a caller without connectors:read.",
                 "type": "string"
               },
               "checked_at": {
@@ -34959,7 +35010,7 @@
                 "type": "string"
               },
               "destination": {
-                "description": "The deployment target the certificate was installed on.",
+                "description": "The deployment target the certificate was installed on. Absent for a caller without connectors:read.",
                 "type": "string"
               },
               "found": {
@@ -34977,7 +35028,6 @@
               }
             },
             "required": [
-              "destination",
               "found",
               "since"
             ],
@@ -61973,9 +62023,11 @@
       "RenewalWait": {
         "properties": {
           "agent_id": {
+            "description": "Left out for a caller without agents:read.",
             "type": "string"
           },
           "agent_name": {
+            "description": "Left out for a caller without agents:read.",
             "type": "string"
           },
           "detail": {
@@ -61990,7 +62042,7 @@
             "type": "string"
           },
           "since": {
-            "description": "When the agent stopped answering. Left out for an agent that never answered.",
+            "description": "When the agent stopped answering. Left out for an agent that never answered, and for a caller without agents:read.",
             "format": "date-time",
             "type": "string"
           }
@@ -61998,8 +62050,6 @@
         "required": [
           "identity_id",
           "name",
-          "agent_id",
-          "agent_name",
           "detail"
         ],
         "type": "object"

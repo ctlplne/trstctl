@@ -150,7 +150,7 @@ func (s *agentBrokerService) previewDecision(ctx context.Context, tenantID, requ
 	}
 	att.Method = req.Method
 	out.attestation, out.subject = "passed", att.Subject
-	if admission.held && !admission.agent.Admits(att.Method, att.Subject, attestedIssuer(att)) {
+	if admission.held && !admission.agent.Admits(att.Method, att.Subject, attestedIssuer(att), att.TrustSource) {
 		out.blockers = append(out.blockers, brokerBlocker(agentBelongsElsewhere(req.AgentID)))
 		return out, nil
 	}

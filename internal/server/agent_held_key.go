@@ -21,31 +21,32 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-// checkHeldKey signs nothing for a job that asks its host to prove a key until it has.
+// checkHeldKey signs nothing for a job that asks its host to prove a key until it has. It
+// returns what vouched for the authority that the old certificate was checked against.
 func (a *agentService) checkHeldKey(ctx context.Context, info mtls.PeerCertInfo, job store.AgentJobForRedemption,
-	req *transport.SignJobCSRRequest, wireJobID int64, dnsNames, ipAddresses []string) error {
+	req *transport.SignJobCSRRequest, wireJobID int64, dnsNames, ipAddresses []string) (string, error) {
 	var intent RelayDeployIntent
 	if err := json.Unmarshal(job.Payload, &intent); err != nil {
-		return status.Error(codes.Internal, "decode renewal job payload")
+		return "", status.Error(codes.Internal, "decode renewal job payload")
 	}
 	if intent.HeldKey == nil {
-		return nil
+		return "", nil
 	}
 	demand := *intent.HeldKey
 	// Who has to answer comes from the authenticated connection, never from the job.
 	demand.Organization, demand.Agent = info.TenantID, agentRowID(info.TenantID, info.CommonName)
-	err := heldkey.Check(ctx, a.store, info.TenantID, a.platformCADER, demand, req.HeldKeyProof, heldkey.Request{
+	reliedOn, err := heldkey.Check(ctx, a.store, info.TenantID, a.platformCADER, demand, req.HeldKeyProof, heldkey.Request{
 		JobID: wireJobID, Attempt: req.Attempt, CSRDER: req.CSRDER, DNSNames: dnsNames, IPAddresses: ipAddresses,
 	})
 	var refusal *heldkey.Refusal
 	if errors.As(err, &refusal) {
 		a.reportUnprovenKey(ctx, info, req.JobID, intent, refusal.Reason)
-		return transport.HeldKeyRefusedError("no certificate was signed: " + refusal.Reason)
+		return "", transport.HeldKeyRefusedError("no certificate was signed: " + refusal.Reason)
 	}
 	if err != nil {
-		return status.Error(codes.Unavailable, "the proof that the host holds the key could not be checked; retry later")
+		return "", status.Error(codes.Unavailable, "the proof that the host holds the key could not be checked; retry later")
 	}
-	return nil
+	return reliedOn, nil
 }
 
 // reportUnprovenKey records that a host claimed a certificate it could not prove and tells

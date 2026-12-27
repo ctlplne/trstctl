@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,6 +83,19 @@ func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict
 		return errStatus(http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 	}
 	return nil
+}
+
+// decodeStrictRaw decodes a body that a handler read whole first, to look for inline
+// secrets or to see which fields were written. It refuses a field v does not have, as
+// decodeJSON does: encoding/json ignores DisallowUnknownFields for a raw message.
+func decodeStrictRaw(ctx context.Context, raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if name, unknown := unknownJSONField(err); unknown {
+		return refuseUnknownField(ctx, raw, v, name)
+	}
+	return err
 }
 
 func jsonBodyStringField(r *http.Request, field string) (string, error) {

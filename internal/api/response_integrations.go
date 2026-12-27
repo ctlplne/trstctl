@@ -78,8 +78,8 @@ func (a *API) dispatchResponseIntegrations(w http.ResponseWriter, r *http.Reques
 			return 0, nil, errStatus(http.StatusBadRequest, "request may contain credential references, not inline secret values")
 		}
 		var req responseIntegrationDispatchRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid response integration dispatch request")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid response integration dispatch request: "+err.Error())
 		}
 		cmd, err := a.responseIntegrationDispatchCommand(ctx, tenantID, req)
 		if err != nil {

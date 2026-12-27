@@ -7,6 +7,7 @@ export function renewalWaitText(
   formatDateTime: (value?: string) => string,
   wait: NonNullable<Certificate["renewal_waits"]>,
 ): string {
+  if (!wait.agent_name) return t("renewalWaits.someAgent");
   return wait.since
     ? t("renewalWaits.since", { agent: wait.agent_name, date: formatDateTime(wait.since) })
     : t("renewalWaits.never", { agent: wait.agent_name });

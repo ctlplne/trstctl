@@ -277,7 +277,7 @@ func redactFailure(text string, material Material) string {
 	out = urlUserinfoPattern.ReplaceAllString(out, "$1[redacted]@")
 	out = secretOptionPattern.ReplaceAllStringFunc(out, func(option string) string {
 		name, value, _ := strings.Cut(strings.TrimLeft(option, " \t"), " ")
-		if value = strings.TrimLeft(value, " \t"); filepath.IsAbs(value) {
+		if value = strings.TrimLeft(value, " \t"); connector.NamesFile(value) {
 			return option // where the secret is, not the secret
 		}
 		return " " + name + " [redacted]"

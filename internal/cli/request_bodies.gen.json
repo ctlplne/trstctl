@@ -11879,6 +11879,11 @@
     "type": "string",
     "required": true,
     "description": "the attested subject, or a pattern in which * stands for any characters"
+   },
+   {
+    "name": "trust_source",
+    "type": "string",
+    "description": "the ID of the trust source whose workload you mean; needed when two enabled sources of the method have the same issuer, such as two clusters"
    }
   ]
  },

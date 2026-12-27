@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/native"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/heldkey"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/plugincensus"
@@ -1272,8 +1273,12 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		return endpointBindingPreviewResponse{}, err
 	}
 	target.Config = cfg
-	if _, err := a.store.ValidateHostTargetAssignment(ctx, tenantID, target.Connector, target.Config); err != nil {
+	agentID, err := a.store.ValidateHostTargetAssignment(ctx, tenantID, target.Connector, target.Config)
+	if err != nil {
 		return endpointBindingPreviewResponse{}, errWithStatus(http.StatusUnprocessableEntity, err)
+	}
+	if err := a.requireProvableTakeover(ctx, tenantID, agentID, req.IdentityName, target); err != nil {
+		return endpointBindingPreviewResponse{}, err
 	}
 	if err := a.validateEndpointExecutionReady(ctx, tenantID, target); err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1599,6 +1604,20 @@ func (a *API) endpointBindingPreviewTarget(ctx context.Context, tenantID string,
 	}, nil
 }
 
+// requireProvableTakeover stops a binding whose first certificate would need a proof that
+// the host cannot give, and says what a person can do instead.
+func (a *API) requireProvableTakeover(ctx context.Context, tenantID, agentID, name string, target endpointBindingTargetSummary) error {
+	if agentID == "" {
+		return nil
+	}
+	why, err := heldkey.Unprovable(ctx, a.store, tenantID, store.DeploymentTarget{ID: target.ID, Type: target.Connector, Config: target.Config}, agentID, []string{name})
+	if err != nil || why == "" {
+		return err
+	}
+	return errStatus(http.StatusUnprocessableEntity, "the host's own scan reported a certificate in a file of this destination, so the host has to prove that it holds its key, and "+
+		why+". If the old key is lost and this host is to get a certificate all the same, set \"old_key_lost\": true in the destination's settings")
+}
+
 func (a *API) resolveEndpointIssuer(ctx context.Context, tenantID string, req endpointIssuerRequest) (endpointIssuerSummary, error) {
 	switch req.Source {
 	case endpointIssuerPlatform:
@@ -1809,12 +1828,18 @@ func decodeDeploymentTargetRequest(r *http.Request) (deploymentTargetRequest, er
 	if err := decodeJSON(r, &raw); err != nil {
 		return deploymentTargetRequest{}, errWithStatus(http.StatusBadRequest, err)
 	}
-	return parseDeploymentTargetRequest(raw)
+	return parseDeploymentTargetRequestIn(r.Context(), raw)
 }
 
 // parseDeploymentTargetRequest validates one connector target definition,
 // whether an operator's request or a tenant baseline names it.
 func parseDeploymentTargetRequest(raw json.RawMessage) (deploymentTargetRequest, error) {
+	return parseDeploymentTargetRequestIn(context.Background(), raw)
+}
+
+// parseDeploymentTargetRequestIn is parseDeploymentTargetRequest for the body of a request,
+// whose route says which fields of an answer may be sent back.
+func parseDeploymentTargetRequestIn(ctx context.Context, raw json.RawMessage) (deploymentTargetRequest, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "request body must be a JSON object")
@@ -1823,8 +1848,8 @@ func parseDeploymentTargetRequest(raw json.RawMessage) (deploymentTargetRequest,
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "connector targets accept credential references, not inline secret values")
 	}
 	var req deploymentTargetRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "invalid connector target request")
+	if err := decodeStrictRaw(ctx, raw, &req); err != nil {
+		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "invalid connector target request: "+err.Error())
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Connector = strings.TrimSpace(req.Connector)
@@ -1884,12 +1909,16 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 	if err := decodeJSON(r, &raw); err != nil {
 		return endpointBindingRequest{}, errWithStatus(http.StatusBadRequest, err)
 	}
-	return parseEndpointBindingRequest(raw)
+	return parseEndpointBindingRequestIn(r.Context(), raw)
 }
 
 // parseEndpointBindingRequest checks one endpoint binding request, as a single request or as a
 // site of a batch.
 func parseEndpointBindingRequest(raw json.RawMessage) (endpointBindingRequest, error) {
+	return parseEndpointBindingRequestIn(context.Background(), raw)
+}
+
+func parseEndpointBindingRequestIn(ctx context.Context, raw json.RawMessage) (endpointBindingRequest, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "request body must be a JSON object")
@@ -1904,8 +1933,8 @@ func parseEndpointBindingRequest(raw json.RawMessage) (endpointBindingRequest, e
 		}
 	}
 	var req endpointBindingRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "invalid endpoint binding request")
+	if err := decodeStrictRaw(ctx, raw, &req); err != nil {
+		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "invalid endpoint binding request: "+err.Error())
 	}
 	req.OwnerID = strings.TrimSpace(req.OwnerID)
 	req.ReplaceIdentityID = strings.TrimSpace(req.ReplaceIdentityID)

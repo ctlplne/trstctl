@@ -72,8 +72,8 @@ func (a *API) createAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 			return 0, nil, errStatus(http.StatusBadRequest, "access change requests accept PR/change/evidence references, not inline credential or token values")
 		}
 		var req orchestrator.AccessChangeRequestCreateRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change request")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change request: "+err.Error())
 		}
 		// C0367: a client-supplied ID that already names a request is refused
 		// before any event is appended, so no second "created" event is logged
@@ -157,8 +157,8 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 			return 0, nil, errStatus(http.StatusBadRequest, "access change decisions accept evidence references, not inline credential or token values")
 		}
 		var req orchestrator.AccessChangeDecisionRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change decision")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change decision: "+err.Error())
 		}
 		if req.SingleOperator && a.regulatedGovernance {
 			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")

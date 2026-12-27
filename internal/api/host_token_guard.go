@@ -5,6 +5,8 @@ package api
 import (
 	"context"
 	"net/http"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // hostTokenRouteRefusals names, by operation, what a token of the deployment
@@ -33,6 +35,29 @@ var hostTokenRouteRefusals = map[string]string{
 	"createAPIToken":                    "another access key",
 	"issueEphemeralAPIKey":              "another access key",
 	"issueAccessRun":                    "another access key",
+
+	"putSecretProjectMember":    "who reads a secret project",
+	"deleteSecretProjectMember": "who reads a secret project",
+	"deleteAccessBundle":        "what an access bundle grants",
+	"ungrantAccessBundle":       "who holds an access bundle",
+	"deletePAMAutoApprovalRule": "what is approved automatically",
+	"createEnrollmentToken":     "which agents may enroll",
+	"registerBrokerAgent":       "which workload an agent ID belongs to",
+	"releaseBrokerAgent":        "which workload an agent ID belongs to",
+
+	"createSecretProject":             "a secret project and who reads it",
+	"renameSecretProject":             "a secret project and who reads it",
+	"addSecretProjectEnvironment":     "a secret project and who reads it",
+	"renameSecretProjectEnvironment":  "a secret project and who reads it",
+	"createPolicyVersion":             "the policy",
+	"activatePolicyVersion":           "the policy",
+	"rollbackPolicyVersion":           "the policy",
+	"grantAgentRoles":                 "what an agent may do",
+	"executeCloudMachineChange":       "what a cloud machine may do",
+	"putControlPlaneKeygen":           "where keys are generated",
+	"applySecretMigrationPermissions": "who reads a secret project",
+	"startSSHTrustFleet":              "which authorities your hosts trust",
+	"recordSSHTrustRollout":           "which authorities your hosts trust",
 }
 
 // refuseHostTokenRoute applies hostTokenRouteRefusals to one route. approval
@@ -86,6 +111,28 @@ func (a *API) refuseHostTokenOnClaimedTenant(ctx context.Context, tenantID, what
 		what+" can be changed only with a credential this tenant minted: an access key that a tenant administrator makes in the console (Operations, People and roles, Sessions and access keys), "+
 		"or a token from trstctl-cli access tokens create, run with that administrator's credential. "+
 		"A provider that needs to act asks the tenant for consent or for emergency access")
+}
+
+// barProviderWrites makes the writes of a provider's work session and of a token of the
+// deployment host answer to the same rule as the guarded routes, whichever route reaches
+// them: a change set, a baseline or an assistant's call writes members and policy as the
+// direct routes do.
+func (a *API) barProviderWrites(ctx context.Context, principal authz.Principal) context.Context {
+	if principal.ProviderWork {
+		return authz.WithWriteBar(ctx, func(_ context.Context, _, what string) error {
+			return errStatus(http.StatusForbidden, "a provider's work session cannot change "+what+"; ask one of the customer's administrators")
+		})
+	}
+	if !principal.HostOrigin {
+		return ctx
+	}
+	return authz.WithWriteBar(ctx, func(ctx context.Context, tenantID, what string) error {
+		customer, err := a.store.ProviderCustomer(ctx, tenantID)
+		if err != nil || !customer {
+			return err
+		}
+		return a.refuseHostTokenOnClaimedTenant(ctx, tenantID, what)
+	})
 }
 
 // hostTokenGuarded names, by operation, what each operation that

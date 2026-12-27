@@ -88,8 +88,8 @@ func (a *API) startNHIReviewCampaign(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "NHI access reviews are not configured")
 		}
 		var req orchestrator.NHIReviewCampaignStartRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid NHI access review campaign request")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid NHI access review campaign request: "+err.Error())
 		}
 		campaign, err := a.beginNHIReviewCampaign(ctx, tenantID, req)
 		if err != nil {
@@ -211,8 +211,8 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusBadRequest, "NHI access reviews accept evidence references, not inline credential or token values")
 		}
 		var req orchestrator.NHIReviewDecisionRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid NHI access review decision request")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid NHI access review decision request: "+err.Error())
 		}
 		if strings.EqualFold(strings.TrimSpace(req.Decision), "certified") {
 			if err := a.checkNHIReviewKeep(ctx, tenantID, campaignID, itemID); err != nil {

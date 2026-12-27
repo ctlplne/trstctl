@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -22,7 +23,9 @@ var notBounds = []string{"iss", "aud", "exp", "iat", "nbf", "jti"}
 
 // Bounded reports whether the method limits which of its issuer's workloads may
 // use it: by subject patterns that are each more than "*", or by a claim whose
-// patterns each are.
+// patterns each are. Where many customers share the issuer, only a claim that names
+// the customer counts: every other one, such as the branch or the event, is carried by
+// other people's workloads too.
 func (m MachineAuthMethod) Bounded() bool {
 	return m.boundBySubject() || m.boundByClaim()
 }
@@ -36,12 +39,55 @@ func boundsEach(patterns []string) bool {
 func (m MachineAuthMethod) boundBySubject() bool { return boundsEach(m.BoundSubjects) }
 
 func (m MachineAuthMethod) boundByClaim() bool {
+	platform := SharedIssuer(m.Issuer)
 	for claim, patterns := range m.BoundClaims {
-		if !slices.Contains(notBounds, claim) && boundsEach(patterns) {
+		if slices.Contains(notBounds, claim) || !boundsEach(patterns) {
+			continue
+		}
+		if platform == "" || namesCustomer(platform, claim, patterns) {
 			return true
 		}
 	}
 	return false
+}
+
+// The forms of a claim value that names one customer. A * may stand only after the
+// customer's own name is written out in full.
+var (
+	wholeName   = regexp.MustCompile(`^[^*]+$`)
+	firstOfPath = regexp.MustCompile(`^[^/*]+/`)
+	afterTheAt  = regexp.MustCompile(`@[^*@]+$`)
+)
+
+// customerClaims are the claims of each shared issuer that name the customer, or one of
+// the customer's own objects, as the platforms document them.
+var customerClaims = map[string]map[string]*regexp.Regexp{
+	"GitHub Actions": {"repository_owner": wholeName, "repository_owner_id": wholeName, "repository": firstOfPath,
+		"repository_id": wholeName, "workflow_ref": firstOfPath, "job_workflow_ref": firstOfPath,
+		"enterprise": wholeName, "enterprise_id": wholeName},
+	"GitLab.com": {"namespace_path": regexp.MustCompile(`^[^*]+(/.*)?$`), "namespace_id": wholeName,
+		"project_path": firstOfPath, "project_id": wholeName},
+	"Google":                      {"email": afterTheAt, "hd": wholeName, "azp": wholeName},
+	"a common Microsoft endpoint": {"tid": wholeName, "oid": wholeName, "appid": wholeName, "azp": wholeName},
+	"HCP Terraform": {"terraform_organization_name": wholeName, "terraform_organization_id": wholeName,
+		"terraform_workspace_id": wholeName, "terraform_project_id": wholeName},
+	"Buildkite": {"organization_slug": wholeName, "organization_id": wholeName, "pipeline_id": wholeName},
+	"CircleCI":  {"oidc.circleci.com/project-id": wholeName},
+}
+
+// namesCustomer reports whether every pattern of the claim names the customer. A bound on
+// the subject itself follows the rule for subjects.
+func namesCustomer(platform, claim string, patterns []string) bool {
+	form := customerClaims[platform][claim]
+	if claim == "sub" {
+		if subject, known := customerParts[platform]; known {
+			form = subject.form
+		} else {
+			form = wholeName
+		}
+		return !slices.ContainsFunc(patterns, func(p string) bool { return strings.Contains(p, "*") && !form.MatchString(p) })
+	}
+	return form != nil && !slices.ContainsFunc(patterns, func(p string) bool { return !form.MatchString(p) })
 }
 
 // customerParts is how the subjects of a shared issuer begin when they name the
@@ -134,11 +180,15 @@ func validateMachineAuthBounds(i int, name string, m MachineAuthMethod) []error 
 	switch pattern, example := m.openSubject(platform); {
 	case platform == "":
 	case !m.Bounded():
-		fail(" trusts %s, which many customers share: set bound_subjects (for example \"repo:your-org/your-repo:*\") or bound_claims to name your own workloads", platform)
+		fail(" trusts %s, which many customers share: set bound_subjects (for example \"repo:your-org/your-repo:*\") or bound_claims on a claim that names you (%s) to name your own workloads", platform, claimNames(platform))
 	case pattern != "" && !m.boundByClaim():
 		fail(".bound_subjects %q also admits other customers of %s: write the pattern out up to the end of your own name, as in %q", pattern, platform, example)
 	}
 	return errs
+}
+
+func claimNames(platform string) string {
+	return strings.Join(slices.Sorted(maps.Keys(customerClaims[platform])), ", ")
 }
 
 // UnboundedMachineAuth lists the oidc and jwt methods that accept every subject

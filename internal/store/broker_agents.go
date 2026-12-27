@@ -26,6 +26,9 @@ const (
 	BrokerAgentFromFirstUse     = "first_use"
 	BrokerAgentFromHistory      = "history"
 	BrokerAgentFromRegistration = "registration"
+	// BrokerAgentSourceSettled marks an event that only names the trust source of a
+	// binding made before sources were kept.
+	BrokerAgentSourceSettled = "trust_source"
 )
 
 // BrokerAgent is one row of broker_agents.
@@ -37,15 +40,18 @@ type BrokerAgent struct {
 	Subject        string
 	SubjectPattern bool
 	Issuer         string
-	Scopes         []string
-	MaxTTLSeconds  int64
-	Requesters     []string
-	Principals     []string
-	BoundSource    string
-	UpdatedBy      string
-	Reason         string
-	UpdatedAt      time.Time
-	Revision       int64
+	// TrustSource is the ID of the trust source that verified the workload. It is empty
+	// until the next proof for a binding that was made before sources were kept.
+	TrustSource   string
+	Scopes        []string
+	MaxTTLSeconds int64
+	Requesters    []string
+	Principals    []string
+	BoundSource   string
+	UpdatedBy     string
+	Reason        string
+	UpdatedAt     time.Time
+	Revision      int64
 }
 
 // BrokerAgentFold is the form of an agent ID that two spellings of it share.
@@ -58,11 +64,11 @@ func BrokerAgentFence(agentID string) string {
 }
 
 // Admits reports whether a freshly verified workload is the one the ID belongs to.
-func (a BrokerAgent) Admits(method, subject, issuer string) bool {
+func (a BrokerAgent) Admits(method, subject, issuer, trustSource string) bool {
 	if a.State != BrokerAgentActive || a.Method == "" || a.Method != method || subject == "" {
 		return false
 	}
-	if a.Issuer != "" && a.Issuer != issuer {
+	if a.Issuer != "" && a.Issuer != issuer || a.TrustSource != "" && a.TrustSource != trustSource {
 		return false
 	}
 	if a.SubjectPattern {
@@ -81,16 +87,20 @@ func (a BrokerAgent) OwnsIssuance(m *BrokerIssuance) bool {
 	if issuer == "" {
 		issuer = a.Issuer
 	}
-	return a.Admits(m.Method, m.Subject, issuer)
+	source := m.TrustSource
+	if source == "" {
+		source = a.TrustSource
+	}
+	return a.Admits(m.Method, m.Subject, issuer, source)
 }
 
 const brokerAgentColumns = `agent_id, state, registered, method, subject, subject_pattern, issuer, scopes,
-	max_ttl_seconds, requesters, principals, bound_source, updated_by, reason, updated_at, revision`
+	max_ttl_seconds, requesters, principals, bound_source, updated_by, reason, updated_at, revision, trust_source`
 
 func scanBrokerAgent(row pgx.Row) (BrokerAgent, error) {
 	var a BrokerAgent
 	err := row.Scan(&a.AgentID, &a.State, &a.Registered, &a.Method, &a.Subject, &a.SubjectPattern, &a.Issuer, &a.Scopes,
-		&a.MaxTTLSeconds, &a.Requesters, &a.Principals, &a.BoundSource, &a.UpdatedBy, &a.Reason, &a.UpdatedAt, &a.Revision)
+		&a.MaxTTLSeconds, &a.Requesters, &a.Principals, &a.BoundSource, &a.UpdatedBy, &a.Reason, &a.UpdatedAt, &a.Revision, &a.TrustSource)
 	return a, err
 }
 
@@ -276,18 +286,19 @@ func (s *Store) BrokerAgentRequestedBy(ctx context.Context, tenantID string, pri
 func (s *Store) UpsertBrokerAgentTx(ctx context.Context, tx pgx.Tx, tenantID string, a BrokerAgent, sequence uint64) error {
 	_, err := tx.Exec(ctx, `INSERT INTO broker_agents (tenant_id, agent_key, agent_id, state, registered, method, subject,
 			subject_pattern, issuer, scopes, max_ttl_seconds, requesters, principals, bound_source, updated_by, reason,
-			updated_at, revision, event_sequence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1, $18)
+			updated_at, revision, event_sequence, trust_source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1, $18, $19)
 		ON CONFLICT (tenant_id, agent_key) DO UPDATE SET agent_id = EXCLUDED.agent_id, state = EXCLUDED.state,
 			registered = EXCLUDED.registered, method = EXCLUDED.method, subject = EXCLUDED.subject,
 			subject_pattern = EXCLUDED.subject_pattern, issuer = EXCLUDED.issuer, scopes = EXCLUDED.scopes,
 			max_ttl_seconds = EXCLUDED.max_ttl_seconds, requesters = EXCLUDED.requesters, principals = EXCLUDED.principals,
 			bound_source = EXCLUDED.bound_source, updated_by = EXCLUDED.updated_by, reason = EXCLUDED.reason,
-			updated_at = EXCLUDED.updated_at, revision = broker_agents.revision + 1, event_sequence = EXCLUDED.event_sequence
+			updated_at = EXCLUDED.updated_at, revision = broker_agents.revision + 1, event_sequence = EXCLUDED.event_sequence,
+			trust_source = EXCLUDED.trust_source
 		WHERE broker_agents.event_sequence < EXCLUDED.event_sequence`,
 		tenantID, BrokerAgentFold(a.AgentID), a.AgentID, a.State, a.Registered, a.Method, a.Subject, a.SubjectPattern,
 		a.Issuer, nonNilStrings(a.Scopes), a.MaxTTLSeconds, nonNilStrings(a.Requesters), nonNilStrings(a.Principals),
-		a.BoundSource, a.UpdatedBy, a.Reason, a.UpdatedAt, sequence)
+		a.BoundSource, a.UpdatedBy, a.Reason, a.UpdatedAt, sequence, a.TrustSource)
 	return err
 }
 
@@ -297,16 +308,25 @@ func (s *Store) UpsertBrokerAgentTx(ctx context.Context, tx pgx.Tx, tenantID str
 // proof and holds it.
 func (s *Store) BindBrokerAgentTx(ctx context.Context, tx pgx.Tx, tenantID string, a BrokerAgent, sequence uint64) error {
 	_, err := tx.Exec(ctx, `INSERT INTO broker_agents (tenant_id, agent_key, agent_id, state, method, subject, issuer,
-			bound_source, updated_at, revision, event_sequence)
-		VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, 1, $9)
+			bound_source, updated_at, revision, event_sequence, trust_source)
+		VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, 1, $9, $10)
 		ON CONFLICT (tenant_id, agent_key) DO UPDATE SET agent_id = EXCLUDED.agent_id, state = 'active',
 			method = EXCLUDED.method, subject = EXCLUDED.subject, subject_pattern = false, issuer = EXCLUDED.issuer,
 			bound_source = EXCLUDED.bound_source, updated_by = '', reason = '', updated_at = EXCLUDED.updated_at,
-			revision = broker_agents.revision + 1, event_sequence = EXCLUDED.event_sequence
+			revision = broker_agents.revision + 1, event_sequence = EXCLUDED.event_sequence, trust_source = EXCLUDED.trust_source
 		WHERE broker_agents.event_sequence < EXCLUDED.event_sequence AND (broker_agents.state = 'released'
 			OR (broker_agents.state = 'active' AND broker_agents.bound_source = 'history' AND broker_agents.issuer = ''
 				AND EXCLUDED.issuer <> '' AND broker_agents.method = EXCLUDED.method AND broker_agents.subject = EXCLUDED.subject))`,
-		tenantID, BrokerAgentFold(a.AgentID), a.AgentID, a.Method, a.Subject, a.Issuer, a.BoundSource, a.UpdatedAt, sequence)
+		tenantID, BrokerAgentFold(a.AgentID), a.AgentID, a.Method, a.Subject, a.Issuer, a.BoundSource, a.UpdatedAt, sequence, a.TrustSource)
+	return err
+}
+
+// SettleBrokerAgentSourceTx gives a binding that names no trust source the one that
+// verified the workload's next proof. It changes nothing else.
+func (s *Store) SettleBrokerAgentSourceTx(ctx context.Context, tx pgx.Tx, tenantID, agentID, trustSource string, at time.Time, sequence uint64) error {
+	_, err := tx.Exec(ctx, `UPDATE broker_agents SET trust_source = $3, updated_at = $4, revision = revision + 1, event_sequence = $5
+		WHERE tenant_id = $1 AND agent_key = $2 AND state = 'active' AND trust_source = '' AND event_sequence < $5`,
+		tenantID, BrokerAgentFold(agentID), trustSource, at, sequence)
 	return err
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/projections"
 )
 
@@ -33,6 +34,13 @@ func (o *Orchestrator) RecordBrokerAgentWithdrawn(ctx context.Context, tenantID 
 }
 
 func (o *Orchestrator) recordBrokerAgent(ctx context.Context, eventType, tenantID string, payload any) error {
+	// A withdrawal stops an agent and a binding follows from the workload's own proof. The
+	// other two say which workload may have an identity.
+	if eventType == projections.EventBrokerAgentRegistered || eventType == projections.EventBrokerAgentReleased {
+		if err := authz.MayWrite(ctx, tenantID, "which workload an agent ID belongs to"); err != nil {
+			return err
+		}
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err

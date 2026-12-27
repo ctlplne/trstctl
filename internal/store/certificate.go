@@ -88,6 +88,9 @@ type Certificate struct {
 	// was kept, or observed or imported rather than enrolled here. The first
 	// recorded path stays.
 	EnrollmentProtocol string
+	// Imported marks a certificate that a person imported. It is written by the projection
+	// and stays set, so that a later scan of the same certificate does not take it away.
+	Imported bool
 	// IssuanceProfile is the certificate profile that the enrollment protocol applied. Empty
 	// means unknown.
 	IssuanceProfile string

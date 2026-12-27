@@ -5,24 +5,30 @@ package api
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 )
 
-// A reviewer of a promotion or a sync reads which secrets change, never their values, and a long
-// plan says how many more there are.
-func TestSecretsAskedNamesTheChanges(t *testing.T) {
-	got := secretsAsked([][2]string{{"prod/db/password", "create"}, {"prod/db/user", "unchanged"}, {"prod/api/key", "update"}})
-	want := []string{"asks:secret 1: create prod/db/password", "asks:secret 2: update prod/api/key"}
+// A reviewer of a promotion or a sync reads which secrets change, from which version, and never
+// their values. What stays as it is is left out.
+func TestPlansNameTheirChanges(t *testing.T) {
+	got := promotionAsked([]secretPromotionItem{
+		{SourceName: "dev/db/password", SourceVersion: 4, TargetName: "prod/db/password", Action: "create"},
+		{SourceName: "dev/db/user", SourceVersion: 1, TargetName: "prod/db/user", TargetVersion: 1, Action: secretPromotionUnchanged},
+		{SourceName: "dev/api/key", SourceVersion: 7, TargetName: "prod/api/key", TargetVersion: 6, Action: "update"},
+	})
+	want := []string{"asks:secret 1 of 2: create prod/db/password from dev/db/password (version 4)",
+		"asks:secret 2 of 2: update prod/api/key (now version 6) from dev/api/key (version 7)"}
 	if !slices.Equal(got, want) {
-		t.Fatalf("= %q", got)
+		t.Fatalf("promotion = %q", got)
 	}
-	var many [][2]string
-	for range maxFactNames + 3 {
-		many = append(many, [2]string{"s", "create"})
-	}
-	if long := secretsAsked(many); len(long) != maxFactNames+1 || !strings.HasSuffix(long[maxFactNames], "more secrets: 3") {
-		t.Fatalf("= %q", long)
+	got = scopedSyncAsked([]secretScopedSyncItem{
+		{Key: "DB_PASSWORD", SourceName: "prod/db/password", SourceVersion: 4, Action: "update"},
+		{Key: "DB_USER", SourceName: "prod/db/user", SourceVersion: 1, Action: scopedSyncUnchanged},
+		{Key: "OLD_KEY", Action: "delete"},
+	})
+	want = []string{"asks:key 1 of 2: update DB_PASSWORD from prod/db/password (version 4)", "asks:key 2 of 2: delete OLD_KEY"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("sync = %q", got)
 	}
 }
 

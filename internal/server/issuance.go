@@ -655,6 +655,11 @@ func (d *issuanceDispatcher) DeliverTerminalFailure(ctx context.Context, m orche
 		return d.failPSATicketTerminal(ctx, m, cause)
 	}
 	switch m.Destination {
+	case orchestrator.DestinationExternalCARevokeRefused:
+		if d.externalCAs == nil {
+			return nil
+		}
+		return d.externalCAs.noteRevocationGivenUp(ctx, m, cause)
 	case orchestrator.DestinationITSMServiceNow:
 		var p orchestrator.ServiceNowTicketRequest
 		if json.Unmarshal(m.Payload, &p) != nil {

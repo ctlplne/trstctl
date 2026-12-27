@@ -1363,12 +1363,12 @@ func componentSchemas() map[string]*Schema {
 		}(),
 		"installation_check": func() *Schema {
 			s := object(map[string]*Schema{
-				"destination": {Type: "string", Description: "The deployment target the certificate was installed on."},
-				"address":     {Type: "string", Description: "Where trstctl looked. Absent when the failed check left no observation."},
+				"destination": {Type: "string", Description: "The deployment target the certificate was installed on. Absent for a caller without connectors:read."},
+				"address":     {Type: "string", Description: "Where trstctl looked. Absent when the failed check left no observation, and for a caller without connectors:read."},
 				"found":       {Type: "string", Enum: []string{"unreachable", "another_certificate", "not_checked"}, Description: "What it saw there."},
 				"since":       timestamp(),
 				"checked_at":  timestamp(),
-			}, "destination", "found", "since")
+			}, "found", "since")
 			s.Description = "Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time."
 			return s
 		}(),
@@ -1448,13 +1448,14 @@ func componentSchemas() map[string]*Schema {
 		"subject":         {Type: "string", Description: "the attested subject, or a pattern with * that a person registered"},
 		"subject_pattern": {Type: "boolean"},
 		"issuer":          {Type: "string", Description: "the issuer the workload's proof must name; empty admits any issuer of a configured trust source"},
+		"trust_source":    {Type: "string", Description: "the ID of the trust source whose keys verified the workload, the one platform the ID is bound to; empty until the next proof for a binding made before sources were kept"},
 		"scopes":          brokerAgentStrings("the scopes the registration allows; empty when not registered"),
 		"max_ttl_seconds": {Type: "integer", Description: "the longest lifetime the registration allows; 0 is the broker's limit"},
 		"requesters":      brokerAgentStrings("who may ask for this agent; empty is anybody who may issue certificates"),
 		"principals":      brokerAgentStrings("the sign-ins the agent itself uses, to find what it asked for"),
 		"bound_source":    {Type: "string", Enum: []string{"", "first_use", "history", "registration"}},
 		"updated_by":      str(), "reason": str(), "updated_at": timestamp(),
-	}, "agent_id", "state", "registered", "method", "subject", "subject_pattern", "issuer", "scopes", "max_ttl_seconds",
+	}, "agent_id", "state", "registered", "method", "subject", "subject_pattern", "issuer", "trust_source", "scopes", "max_ttl_seconds",
 		"requesters", "principals", "bound_source", "updated_by", "reason")
 	brokerAgentList := object(map[string]*Schema{
 		"items": {Type: "array", Items: ref("BrokerAgent")}, "next_cursor": str(),
@@ -1463,6 +1464,7 @@ func componentSchemas() map[string]*Schema {
 		"method":          {Type: "string", Description: "the attestation method the workload proves itself with"},
 		"subject":         {Type: "string", Description: "the attested subject, or a pattern in which * stands for any characters"},
 		"issuer":          {Type: "string", Description: "the issuer the proof must name; leave empty to accept any configured trust source of the method"},
+		"trust_source":    {Type: "string", Description: "the ID of the trust source whose workload you mean; needed when two enabled sources of the method have the same issuer, such as two clusters"},
 		"scopes":          brokerAgentStrings("the scopes the agent may ask for"),
 		"max_ttl_seconds": {Type: "integer", Description: "the longest lifetime; 0 or absent is the broker's limit"},
 		"requesters":      brokerAgentStrings("who may ask; absent is anybody who may issue certificates"),
@@ -1477,7 +1479,11 @@ func componentSchemas() map[string]*Schema {
 	}, "reason")
 	brokerAgentResult := object(map[string]*Schema{
 		"agent": ref("BrokerAgent"), "revoked_certificates": {Type: "integer"},
-	}, "agent", "revoked_certificates")
+		"runs": {Type: "array", Items: uuid(), Description: "access bundle runs given out under the agent's ID, revoked by this command"},
+		"sessions": {Type: "array", Description: "live privileged sessions opened under the agent's ID, revoked by this command", Items: object(map[string]*Schema{
+			"id": uuid(), "target_type": str(), "target_id": str(), "role": str(), "status": str(),
+		}, "id", "target_type", "target_id", "role", "status")},
+	}, "agent", "revoked_certificates", "runs", "sessions")
 	brokerAgentWithdrawal := object(map[string]*Schema{
 		"agents": {Type: "array", Items: ref("BrokerAgent")}, "revoked_certificates": {Type: "integer"},
 	}, "agents", "revoked_certificates")
@@ -2437,10 +2443,12 @@ func componentSchemas() map[string]*Schema {
 	inventoryStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "expired", "not_yet_valid", "not_found", "trust_anchor"}, Description: "Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment."}
 	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "not_found", "trust_anchor"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
 	renewalWaitSchema := object(map[string]*Schema{
-		"identity_id": uuid(), "name": str(), "agent_id": str(), "agent_name": str(),
-		"since":  {Type: "string", Format: "date-time", Description: "When the agent stopped answering. Left out for an agent that never answered."},
-		"detail": {Type: "string", Description: "Who the renewal waits for, why, and what to do."},
-	}, "identity_id", "name", "agent_id", "agent_name", "detail")
+		"identity_id": uuid(), "name": str(),
+		"agent_id":   {Type: "string", Description: "Left out for a caller without agents:read."},
+		"agent_name": {Type: "string", Description: "Left out for a caller without agents:read."},
+		"since":      {Type: "string", Format: "date-time", Description: "When the agent stopped answering. Left out for an agent that never answered, and for a caller without agents:read."},
+		"detail":     {Type: "string", Description: "Who the renewal waits for, why, and what to do."},
+	}, "identity_id", "name", "detail")
 	certificate := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "owner_id": uuid(), "subject": str(),
 		"renewal_waits":         ref("RenewalWait"),

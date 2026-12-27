@@ -66,8 +66,9 @@ type issuerSite struct {
 	ProofNote string `json:"proof_note,omitempty"`
 
 	// What the scan and the inventory know for the proof; none of it is shown.
-	hostProves  bool
-	issuerKnown bool
+	hostProves bool
+	// issuerCheck says what vouches for the known authority, or is "" when none is known.
+	issuerCheck string
 	issuerName  string
 	spki        string
 }
@@ -457,7 +458,7 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 	if err != nil {
 		return out, err
 	}
-	known := map[string]bool{}
+	known := map[string]string{}
 	for _, fingerprint := range fingerprints {
 		cert, seen := certs[fingerprint], places[fingerprint]
 		if seen.authority {
@@ -490,9 +491,9 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 				if err != nil {
 					return out, err
 				}
-				known[cert.Issuer] = len(authorities) > 0
+				known[cert.Issuer] = vouchedBy(authorities)
 			}
-			site.issuerKnown = known[cert.Issuer]
+			site.issuerCheck = known[cert.Issuer]
 			if site.Name == "" {
 				site.Kind, site.Reason = issuerSiteCannotMove, "The certificate names no DNS name, so a replacement cannot be requested for it. Set up the replacement on the Destinations page."
 			}
@@ -533,10 +534,21 @@ func issuerSiteProof(site issuerSite, connectorName string) (string, string) {
 		return issuerProofPerson, reported + ", whose agent cannot prove the key. Upgrade that agent, or confirm that this host serves the site."
 	case connectorName != "" && !relay.CanProveHeldKey(connectorName):
 		return issuerProofPerson, reported + ". The host cannot prove a key for this service. Confirm that this host serves the site."
-	case !site.issuerKnown:
+	case site.issuerCheck == "":
 		return issuerProofPerson, reported + "; the host proves the key, but trstctl has no certificate of the issuing authority to check that this certificate is genuine. Import that authority certificate, or confirm that this host serves the site."
 	}
-	return issuerProofHost, reported + "; the host proves the key before it gets a certificate."
+	return issuerProofHost, reported + "; the host proves the key before it gets a certificate. The old certificate is checked against " + site.issuerCheck + "."
+}
+
+// vouchedBy names, in words, what vouches for the certificates of an issuer.
+func vouchedBy(authorities []heldkey.Authority) string {
+	var words []string
+	for _, authority := range authorities {
+		if name := heldkey.SourceInWords(authority.Source); !slices.Contains(words, name) {
+			words = append(words, name)
+		}
+	}
+	return strings.Join(words, " or ")
 }
 
 func (a *API) platformCADER() []byte {

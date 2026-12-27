@@ -211,8 +211,8 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 			available = append(available, candidate)
 		}
 	}
-	method, issuer := exchangeMethodFor(available, []byte(subject))
-	if method == nil {
+	candidates, issuer := exchangeMethodsFor(available, []byte(subject))
+	if len(candidates) == 0 {
 		// The issuer is unverified here, so only the fact is recorded.
 		if err := s.recordExchangeRefusal(r.Context(), tenantID, "", &authmethod.RejectionError{Claim: "iss"}); err != nil {
 			return tokenExchangeResponse{}, err
@@ -221,10 +221,9 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	}
 	// Verify first (no single-use record yet), check the whole request, and
 	// record the single use last, so a refused request never uses up the token.
-	method = withReplayGuard(method, nil)
-	principal, granted, err := method.Authenticate(r.Context(), []byte(subject))
+	method, principal, granted, refusedBy, err := authenticateExchange(r.Context(), candidates, []byte(subject))
 	if err != nil {
-		if auditErr := s.recordExchangeRefusal(r.Context(), tenantID, method.Name(), err); auditErr != nil {
+		if auditErr := s.recordExchangeRefusal(r.Context(), tenantID, refusedBy, err); auditErr != nil {
 			return tokenExchangeResponse{}, auditErr
 		}
 		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was not accepted")
@@ -308,9 +307,10 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	}, nil
 }
 
-// exchangeMethodFor picks the JWT-family login method whose issuer the subject
-// token names. The unverified issuer only selects; the method then verifies.
-func exchangeMethodFor(methods []authmethod.Method, token []byte) (authmethod.Method, string) {
+// exchangeMethodsFor picks the JWT-family login methods whose issuer the subject
+// token names. The unverified issuer only selects; a method then verifies. Two
+// platforms can name themselves alike, so each method of the name is a candidate.
+func exchangeMethodsFor(methods []authmethod.Method, token []byte) ([]authmethod.Method, string) {
 	parts := bytes.Split(token, []byte("."))
 	if len(parts) != 3 {
 		return nil, ""
@@ -326,12 +326,28 @@ func exchangeMethodFor(methods []authmethod.Method, token []byte) (authmethod.Me
 	if json.Unmarshal(payload[:n], &claims) != nil || claims.Iss == "" {
 		return nil, ""
 	}
+	var out []authmethod.Method
 	for _, m := range methods {
 		if jwtMethodIssuer(m) == claims.Iss {
-			return m, claims.Iss
+			out = append(out, m)
 		}
 	}
-	return nil, ""
+	return out, claims.Iss
+}
+
+// authenticateExchange verifies the token with the candidate whose keys and bounds
+// accept it. refusedBy names the last candidate that did not, for the audit record.
+func authenticateExchange(ctx context.Context, candidates []authmethod.Method, token []byte) (
+	method authmethod.Method, principal string, granted []string, refusedBy string, err error,
+) {
+	for _, candidate := range candidates {
+		guardless := withReplayGuard(candidate, nil)
+		if principal, granted, err = guardless.Authenticate(ctx, token); err == nil {
+			return guardless, principal, granted, "", nil
+		}
+		refusedBy = candidate.Name()
+	}
+	return nil, "", nil, refusedBy, err
 }
 
 func jwtMethodIssuer(m authmethod.Method) string {

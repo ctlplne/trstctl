@@ -16,9 +16,10 @@ import (
 )
 
 func TestFailedActionDetailHasNoSecretInIt(t *testing.T) {
-	toolFile := "/etc/tool.pw"
-	if runtime.GOOS == "windows" {
-		toolFile = `C:\ProgramData\tool.pw`
+	// A path is kept because the file is there.
+	toolFile := filepath.Join(t.TempDir(), "tool.pw")
+	if err := os.WriteFile(toolFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	said := strings.Join([]string{
 		"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ", "-----END PRIVATE KEY-----",

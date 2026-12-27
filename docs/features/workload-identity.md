@@ -1161,8 +1161,13 @@ through the sign-ins in `principals`, the agent ID itself and `--requester`.
 **Installations from before this binding.** An ID that already has certificates belongs
 to the workload they name, and that is recorded at its next request. Those certificates
 name no issuer: the next identity issued for the ID records the issuer its proof names,
-and the ID holds it from then on. If two clusters that you trust have the same service
-account, register the ID with its `issuer` instead of relying on who asks first. Where the earlier
+and the ID holds it from then on.
+
+**Two clusters.** An ID is bound to the trust source that verified the proof, not only to the
+issuer text: clusters set up with kubeadm, k3s, RKE2 or kind all have the same issuer. An ID
+from before takes the source of its next proof. When two enabled trust sources of a method have
+the same issuer, a registration names the one you mean with `trust_source` (the source's ID);
+the list and the approval request show it. Where the earlier
 certificates name more than one workload, or none, `trstctl-cli broker agents list` shows
 the ID as `waiting`: it issues nothing and publishes no key until you register it.
 

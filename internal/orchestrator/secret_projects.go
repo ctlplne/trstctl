@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/projections"
 )
 
@@ -59,6 +60,9 @@ func (o *Orchestrator) EndSecretProjectMemberships(ctx context.Context, tenantID
 }
 
 func (o *Orchestrator) emitSecretProjectEvent(ctx context.Context, tenantID, eventType string, payload any) error {
+	if err := authz.MayWrite(ctx, tenantID, "a secret project and who reads it"); err != nil {
+		return err
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err

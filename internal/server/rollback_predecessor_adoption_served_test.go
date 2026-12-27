@@ -348,10 +348,11 @@ func TestServedFirstHostDeployReportsAdoptedPredecessorAndRollsBackToIt(t *testi
 	}
 }
 
-// A45, the two shapes a pre-trstctl pair takes in practice: a self-signed
-// certificate that carries CA:TRUE (what a default openssl req -x509 makes),
-// and a leaf the inventory already knows from another target. Both are
-// accepted as the adopted predecessor; the known leaf is not recorded twice.
+// A45, two shapes a pre-trstctl pair takes: a self-signed server certificate,
+// and a leaf the inventory already knows from another target. Both are accepted
+// as the adopted predecessor; the known leaf is not recorded twice. A CA
+// certificate is never adopted: the agent does not offer one, and the control
+// plane does not take one.
 func TestServedAdoptionAcceptsSelfSignedAndAlreadyKnownPredecessors(t *testing.T) {
 	ctx := context.Background()
 	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "connector.rollback")
@@ -452,19 +453,19 @@ func TestServedAdoptionAcceptsSelfSignedAndAlreadyKnownPredecessors(t *testing.T
 		}
 	}
 
-	// A self-signed CA:TRUE pair, reported with its own chain behind the leaf.
+	// A self-signed pair, reported with its own chain behind the leaf.
 	selfKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer selfKey.Destroy()
-	selfDER, err := crypto.SelfSignedCACert(selfKey, "selfsigned.a45.test", 48*time.Hour)
+	selfDER, err := crypto.SelfSignedTransportCert(selfKey, "selfsigned.a45.test", 48*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	selfInfo, err := certinfo.Inspect(selfDER)
-	if err != nil || !selfInfo.IsCA {
-		t.Fatalf("fixture is not a self-signed CA certificate: %+v err=%v", selfInfo, err)
+	if err != nil || selfInfo.IsCA {
+		t.Fatalf("fixture is not a self-signed server certificate: %+v err=%v", selfInfo, err)
 	}
 	selfFP := strings.ToLower(selfInfo.SHA256Fingerprint)
 	selfPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: selfDER})

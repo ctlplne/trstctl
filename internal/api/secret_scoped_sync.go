@@ -59,6 +59,8 @@ const (
 	// scopedSyncAwaitingApproval is the reconcile status of an approved
 	// definition whose current plan waits for its approvers.
 	scopedSyncAwaitingApproval = "awaiting_approval"
+	// scopedSyncUnchanged is a key, or a whole plan, that already is as wanted.
+	scopedSyncUnchanged = "unchanged"
 )
 
 // validScopedSyncMode is a mode a definition can hold.
@@ -838,7 +840,7 @@ func (a *API) planSecretScopedSync(ctx context.Context, tenantID string, d store
 				item.Reason = "receipt-only: the source changed since its last delivery; the destination's value can't be read back"
 			case action == "update" && managed[key].SourceVersion == srcs[0].Version:
 				item.Reason = "drift: the destination changed outside this sync"
-			case action == "unchanged" && !secretsync.ScopedReadsBack(scoped):
+			case action == scopedSyncUnchanged && !secretsync.ScopedReadsBack(scoped):
 				item.Reason = "receipt-only: this version was delivered; the destination's value can't be read back, so a change made outside this sync can't be seen"
 			}
 		}
@@ -1023,7 +1025,7 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 				return "", err
 			}
 			if err == nil && job.Status == store.SecretSyncJobDelivered {
-				return "unchanged", nil
+				return scopedSyncUnchanged, nil
 			}
 		}
 		return "update", nil
@@ -1056,7 +1058,7 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 	}
 	defer secret.Wipe(plain)
 	if current != "" && crypto.ConstantTimeEqual([]byte(current), []byte(secretsync.ScopedDigestOf(scoped, plain))) {
-		return "unchanged", nil
+		return scopedSyncUnchanged, nil
 	}
 	return "update", nil
 }
@@ -1332,7 +1334,7 @@ func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.
 	case plan.Blocked > 0:
 		return "blocked", strconv.Itoa(plan.Blocked) + " blocked items; review the plan and apply it yourself", plan.PlanDigest
 	case plan.Changes == 0:
-		return "unchanged", "", plan.PlanDigest
+		return scopedSyncUnchanged, "", plan.PlanDigest
 	}
 	if _, err := a.executeSecretScopedSync(ctx, tenantID, d, plan.PlanDigest); err != nil {
 		var wait *scopedSyncApprovalWait
@@ -1426,10 +1428,6 @@ func requireScopedSyncGateAuthority(ctx context.Context, tenantID, what string) 
 // naming the request.
 func (a *API) authorizeScopedSyncApply(ctx context.Context, tenantID string, d store.SecretScopedSync, plan secretScopedSyncPlan) (*store.OperationApprovalUse, error) {
 	planDigest := plan.PlanDigest
-	changes := make([][2]string, 0, len(plan.Items))
-	for _, item := range plan.Items {
-		changes = append(changes, [2]string{item.Key, item.Action})
-	}
 	if a.gate.Checker == nil {
 		return nil, errStatus(http.StatusForbidden, "an approval-gated scoped sync needs the approval store, and none is configured")
 	}
@@ -1451,7 +1449,7 @@ func (a *API) authorizeScopedSyncApply(ctx context.Context, tenantID string, d s
 		FromState: "plan:" + planDigest, ToState: destination, TargetVersion: 1,
 		Reason:       "apply scoped sync " + d.Name + " by the plan " + planDigest,
 		EvidenceRefs: []string{"plan_digest:" + planDigest, scopedSyncSourceEvidence + d.SourcePrefix},
-		Facts:        secretsAsked(changes),
+		Facts:        scopedSyncAsked(plan.Items),
 	}
 	authority, approved, reason := exact.AuthorizeApproval(ctx, intent)
 	if authority.Failure != nil {

@@ -527,7 +527,7 @@ func (a *API) ingestCertificate(w http.ResponseWriter, r *http.Request) {
 				OwnerID: ownerID, Subject: info.Subject, SANs: sansOf(info),
 				Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 				KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,
-				DeploymentLocation: deploymentLocation, Source: source, ObservationOnly: true,
+				DeploymentLocation: deploymentLocation, Source: source, ObservationOnly: true, Imported: true,
 				CertificateDER: leafDER,
 			})
 		}

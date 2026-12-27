@@ -180,7 +180,8 @@ type identityInstallPlaceResponse struct {
 // identityInstallationCheckResponse says where trstctl looked for an installed certificate
 // and what it found there.
 type identityInstallationCheckResponse struct {
-	Destination string     `json:"destination"`
+	// Destination and Address are said to a reader who may read destinations.
+	Destination string     `json:"destination,omitempty"`
 	Address     string     `json:"address,omitempty"`
 	Found       string     `json:"found"`
 	Since       time.Time  `json:"since"`
@@ -197,6 +198,7 @@ func (a *API) installationChecks(ctx context.Context, tenantID string, ids []str
 	if err != nil {
 		return nil, err
 	}
+	namesDestinations := applicationSectionAllowed(ctx, tenantID, authz.ConnectorsRead)
 	for _, site := range sites {
 		if site.Seen {
 			continue
@@ -209,6 +211,9 @@ func (a *API) installationChecks(ctx context.Context, tenantID string, ids []str
 			check.Found = "unreachable"
 		default:
 			check.Found = "another_certificate"
+		}
+		if !namesDestinations {
+			check.Destination, check.Address = "", ""
 		}
 		out[site.IdentityID] = check
 	}

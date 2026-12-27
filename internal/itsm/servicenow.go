@@ -8,8 +8,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/oneline"
 )
 
 type serviceNowRow struct {
@@ -24,7 +27,8 @@ const serviceNowFields = "sys_id,number,state,close_notes,sys_created_on"
 
 func (r serviceNowRow) record() Record {
 	created, _ := time.Parse(time.DateTime, r.CreatedOn)
-	return Record{ID: r.SysID, Number: r.Number, State: r.State, CloseNotes: r.CloseNotes, CreatedAt: created,
+	return Record{ID: r.SysID, Number: oneline.Text(r.Number, maxNumber), State: oneline.Text(r.State, maxState),
+		CloseNotes: oneline.Text(r.CloseNotes, maxCloseNotes), CreatedAt: created,
 		Done: r.State == ServiceNowResolved || r.State == serviceNowClosed}
 }
 
@@ -124,7 +128,14 @@ func (c Conn) readRecord(ctx context.Context, id string) (Record, error) {
 	return answer.Result.record(), nil
 }
 
+var codeTag = regexp.MustCompile(`(?i)\[(/?code)\]`)
+
+// PlainNotes breaks the tags between which ServiceNow shows a note as HTML. A note carries
+// text that somebody else chose, such as the subject of a certificate on a scanned server.
+func PlainNotes(text string) string { return codeTag.ReplaceAllString(text, "[ $1]") }
+
 func (c Conn) resolveRecord(ctx context.Context, id, notes string) error {
+	notes = PlainNotes(notes)
 	return c.call(ctx, http.MethodPatch, c.tableURL(id),
 		map[string]string{"state": ServiceNowResolved, "close_code": "Solved (Permanently)", "close_notes": notes}, nil)
 }
@@ -144,5 +155,5 @@ func (c Conn) noteRecord(ctx context.Context, id, ref, text string) error {
 	if strings.Contains(answer.Result.WorkNotes, ref) {
 		return nil
 	}
-	return c.call(ctx, http.MethodPatch, c.tableURL(id), map[string]string{"work_notes": text}, nil)
+	return c.call(ctx, http.MethodPatch, c.tableURL(id), map[string]string{"work_notes": PlainNotes(text)}, nil)
 }

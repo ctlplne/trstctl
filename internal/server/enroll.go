@@ -10,6 +10,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/enroll"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
@@ -138,6 +139,10 @@ type storeTokenStore struct {
 var _ enroll.TokenRedemptionValidator = storeTokenStore{}
 
 func (s storeTokenStore) Save(ctx context.Context, t enroll.MintedToken) error {
+	// The token is a credential with which a new agent joins the tenant.
+	if err := authz.MayWrite(ctx, t.TenantID, "which agents may enroll"); err != nil {
+		return err
+	}
 	_, err := s.st.CreateBootstrapToken(ctx, store.BootstrapTokenRecord{
 		TenantID:        t.TenantID,
 		TokenHash:       t.TokenHash,

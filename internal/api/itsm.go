@@ -83,8 +83,8 @@ func (a *API) createServiceNowTicket(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusBadRequest, "request may contain credential references, not inline secret values")
 		}
 		var req serviceNowTicketRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid ServiceNow ticket request")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid ServiceNow ticket request: "+err.Error())
 		}
 		table, ok := orchestrator.NormalizeServiceNowTable(req.Table)
 		if !ok {

@@ -357,7 +357,7 @@ func resolveWorkloadAttestors(ctx context.Context, st *store.Store, processAttes
 			if err != nil {
 				return nil, err
 			}
-			candidates = append(candidates, a)
+			candidates = append(candidates, trustSourceAttestor{Attestor: a, id: source.ID})
 		}
 	}
 	switch len(candidates) {
@@ -368,6 +368,20 @@ func resolveWorkloadAttestors(ctx context.Context, st *store.Store, processAttes
 	default:
 		return []attest.Attestor{multiAttestor{method: method, attestors: candidates}}, nil
 	}
+}
+
+// trustSourceAttestor names the trust source in what it verifies.
+type trustSourceAttestor struct {
+	attest.Attestor
+	id string
+}
+
+func (t trustSourceAttestor) Attest(ctx context.Context, payload []byte) (attest.Attestation, error) {
+	att, err := t.Attestor.Attest(ctx, payload)
+	if err == nil {
+		att.TrustSource = t.id
+	}
+	return att, err
 }
 
 type multiAttestor struct {

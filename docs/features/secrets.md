@@ -3286,6 +3286,11 @@ out your own name up to its separator, or `bound_claims` must limit the method t
 `organization:<name>:` (HCP Terraform, Buildkite) and `org/<id>/` or `org:<id>:`
 (CircleCI). `repo:your-org*` would also admit `your-org-other`.
 
+For these issuers only a claim that names you counts as a bound, such as `repository_owner`,
+`repository` or `enterprise` (GitHub Actions), `namespace_path` or `project_path` (GitLab.com),
+`terraform_organization_name` or `organization_slug`, with the same rule for `*`. A claim such
+as `ref` or `event_name` limits further, and every other customer carries it too.
+
 An issuer that many customers share (GitHub Actions, GitLab.com, Google, Microsoft's
 common endpoints, HCP Terraform, Buildkite, CircleCI) without a bound is refused by
 `--check-config` and at the start. Another issuer without one starts with a warning, and

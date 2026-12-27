@@ -397,6 +397,28 @@ type changeStep struct {
 	restore func(current any, rb *ChangeSet) string
 }
 
+// mayWriteChangeSet refuses a whole set that holds something the caller may not write,
+// so that no part of it is applied first.
+func mayWriteChangeSet(ctx context.Context, tenantID string, cs ChangeSet) error {
+	for _, kind := range []struct {
+		present bool
+		what    string
+	}{
+		{len(cs.Members) > 0, "who is a member"},
+		{cs.Policy != nil, "the policy"},
+		{len(cs.AgentRoles) > 0, "what an agent may do"},
+		{len(cs.SecretProjects) > 0, "a secret project and who reads it"},
+	} {
+		if !kind.present {
+			continue
+		}
+		if err := authz.MayWrite(ctx, tenantID, kind.what); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *API) changeSteps(tenantID string, cs ChangeSet) []changeStep {
 	var steps []changeStep
 	name := strings.TrimSpace(cs.Name)
@@ -703,6 +725,9 @@ type plannedChange struct {
 // planChangeSet validates the set, checks principal may write every object,
 // and reads each one's current revision into the plan.
 func (a *API) planChangeSet(ctx context.Context, principal authz.Principal, tenantID string, cs ChangeSet) (ChangePlan, []plannedChange, error) {
+	if err := mayWriteChangeSet(ctx, tenantID, cs); err != nil {
+		return ChangePlan{}, nil, err
+	}
 	if err := a.validateChangeSet(cs); err != nil {
 		return ChangePlan{}, nil, err
 	}

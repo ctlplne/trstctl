@@ -36,6 +36,7 @@ export function BrokerAgentActions({ agentID, onDone }: { agentID: string; onDon
   const [method, setMethod] = useState("");
   const [subject, setSubject] = useState("");
   const [scopes, setScopes] = useState("");
+  const [trustSource, setTrustSource] = useState("");
   const [requester, setRequester] = useState("");
   const [searched, setSearched] = useState("");
   const [also, setAlso] = useState<string[]>([]);
@@ -48,11 +49,14 @@ export function BrokerAgentActions({ agentID, onDone }: { agentID: string; onDon
   });
   const current = useApiQuery(["broker-agent", agentID], () => currentAgent(agentID), { enabled: action === "register", retry: false });
   const agent = current.data;
+  const sources = useApiQuery(["workload-trust-sources"], () => api.workloadAttesterTrustSources(), { enabled: action === "register", retry: false });
+  const fitting = (sources.data?.items ?? []).filter((source) => source.method === method.trim() && source.enabled);
   useEffect(() => {
     if (!agent) return;
     setMethod(agent.method);
     setSubject(agent.subject);
     setScopes(agent.scopes.join(" "));
+    setTrustSource(agent.trust_source);
   }, [agent]);
   // Nothing is sent before the registration as it stands was read.
   const ready = action === "register" ? current.data !== undefined && method.trim() && subject.trim() && words(scopes).length > 0 : confirmed;
@@ -65,6 +69,8 @@ export function BrokerAgentActions({ agentID, onDone }: { agentID: string; onDon
       subject: subject.trim(),
       scopes: words(scopes),
       issuer: agent?.issuer || undefined,
+      // A source of another method belongs to the binding that is being replaced.
+      trust_source: fitting.some((source) => source.id === trustSource) ? trustSource : undefined,
       max_ttl_seconds: agent?.max_ttl_seconds || undefined,
       requesters: agent?.requesters,
       principals: agent?.principals,
@@ -108,6 +114,18 @@ export function BrokerAgentActions({ agentID, onDone }: { agentID: string; onDon
           </Field>
           <Field label={t("allIdentities.agent.subject")} required>
             {(control) => <Input {...control} value={subject} onChange={(event) => setSubject(event.target.value)} />}
+          </Field>
+          <Field label={t("allIdentities.agent.trustSource")} description={t("allIdentities.agent.trustSourceHelp")}>
+            {(control) => (
+              <Select {...control} value={trustSource} onChange={(event) => setTrustSource(event.target.value)}>
+                <option value="">{t("allIdentities.agent.trustSourceAuto")}</option>
+                {fitting.map((source) => (
+                  <option key={source.id} value={source.id}>
+                    {source.name}
+                  </option>
+                ))}
+              </Select>
+            )}
           </Field>
           <Field label={t("allIdentities.agent.scopes")} required>
             {(control) => <Input {...control} value={scopes} onChange={(event) => setScopes(event.target.value)} />}

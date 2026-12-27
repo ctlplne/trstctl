@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -1079,7 +1082,9 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	}
 	intent := &ApprovalIntent{
 		ResourceKind: "ca_authority", ResourceID: evaluation.CAID,
-		ResourceName: evaluation.CAID, FromState: "active", ToState: "issued", TargetVersion: 1,
+		// The evidence of this request is fixed by what an older replica checks, so the names
+		// that the request stands for are said here, whole.
+		ResourceName: managedLeafReview(evaluation.CAID, csr.Info, req.TTLSeconds, gate.Profile), FromState: "active", ToState: "issued", TargetVersion: 1,
 		Reason: "managed CA leaf issuance",
 		EvidenceRefs: caevent.ManagedLeafApprovalEvidence(csrDigest, req.TTLSeconds,
 			gate.Profile, profileRequirement.ProfileID, profileRequirement.ProfileVersion,
@@ -1443,4 +1448,26 @@ func (a *API) leafLifetimeSeconds(ctx context.Context, tenantID, profileName str
 		return 0, err
 	}
 	return requirement.EffectiveTTLSeconds, nil
+}
+
+// managedLeafReview says what a certificate from a managed CA would certify, so that the
+// second person does not approve the digest of a request.
+func managedLeafReview(caID string, info crypto.CSRInfo, ttlSeconds int64, profileName string) string {
+	var facts []string
+	for _, fact := range []struct {
+		name   string
+		values []string
+	}{
+		{"common name", []string{info.CommonName}},
+		{"DNS names", info.DNSNames},
+		{"IP addresses", info.IPAddresses},
+		{"email addresses", info.EmailAddresses},
+		{"URIs", info.URIs},
+		{"extended key usages", info.RequestedEKUs},
+	} {
+		if value := oneline.Text(strings.Join(fact.values, " "), math.MaxInt32); value != "" {
+			facts = append(facts, fact.name+" "+value)
+		}
+	}
+	return fmt.Sprintf("Certificate from %s for %d seconds, profile %s: %s", caID, ttlSeconds, profileName, strings.Join(facts, "; "))
 }

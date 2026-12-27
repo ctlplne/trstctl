@@ -44,36 +44,88 @@ func AgentProves(agent store.Agent) bool {
 	return ships(relay.KindEndpointRenew) && ships(transport.ExecutorKindHeldKeyProof)
 }
 
-// Authorities returns the certificates trstctl knows for one issuer name, from a source a
-// scanned host cannot write: its own authorities and the certificates it read or a person
-// imported. platformDER is the built-in issuing CA.
-func Authorities(ctx context.Context, st *store.Store, tenantID, issuer string, platformDER []byte) ([][]byte, error) {
-	var raw [][]byte
+// What vouches for an authority certificate that this installation runs itself.
+const (
+	IssuerFromPlatform  = "platform_ca"
+	IssuerFromHierarchy = "certificate_authority"
+)
+
+// Authority is one certificate of an issuer and what vouches for it.
+type Authority struct {
+	DER    []byte
+	Source string
+}
+
+// SourceInWords says for a person what vouches for an authority certificate.
+func SourceInWords(source string) string {
+	switch source {
+	case IssuerFromPlatform:
+		return "this installation's own issuing CA"
+	case IssuerFromHierarchy:
+		return "one of your certificate authorities"
+	case store.IssuerFromImport:
+		return "an authority certificate that a person imported"
+	case store.IssuerFromSubordinate:
+		return "a subordinate authority that this installation signed"
+	case store.IssuerFromExternalChain:
+		return "the certificate that your external CA returned as its issuer"
+	}
+	return source
+}
+
+// Authorities returns the certificates of one issuer name that somebody vouches for: the
+// installation's own authorities, what a person imported and what a connected external CA
+// named as its issuer. A certificate that only a host or a scan reported is not among them.
+// platformDER is the built-in issuing CA.
+func Authorities(ctx context.Context, st *store.Store, tenantID, issuer string, platformDER []byte) ([]Authority, error) {
+	var candidates []store.VouchedCertificate
 	if len(platformDER) > 0 {
-		raw = append(raw, platformDER)
+		candidates = append(candidates, store.VouchedCertificate{Raw: platformDER, Source: IssuerFromPlatform})
 	}
 	own, err := st.ListCAAuthorities(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	for _, authority := range own {
-		raw = append(raw, []byte(authority.CertificatePEM))
+		candidates = append(candidates, store.VouchedCertificate{Raw: []byte(authority.CertificatePEM), Source: IssuerFromHierarchy})
 	}
-	recorded, err := st.CertificatesNamed(ctx, tenantID, issuer)
+	recorded, err := st.VouchedIssuerCertificates(ctx, tenantID, issuer)
 	if err != nil {
 		return nil, err
 	}
-	var out [][]byte
-	for _, candidate := range append(raw, recorded...) {
-		der, err := certinfo.LeafDER(candidate)
-		if err != nil {
-			continue
-		}
-		if info, err := certinfo.Inspect(der); err == nil && info.IsCA && info.Subject == issuer {
-			out = append(out, der)
+	var out []Authority
+	for _, candidate := range append(candidates, recorded...) {
+		for _, der := range certificatesIn(candidate.Raw) {
+			if info, err := certinfo.Inspect(der); err == nil && info.IsCA && info.Subject == issuer {
+				out = append(out, Authority{DER: der, Source: candidate.Source})
+			}
 		}
 	}
 	return out, nil
+}
+
+// certificatesIn returns each certificate of a DER certificate or a PEM chain.
+func certificatesIn(raw []byte) [][]byte {
+	if chain, err := certinfo.CertificateChainDER(raw); err == nil {
+		return chain
+	}
+	if der, err := certinfo.LeafDER(raw); err == nil {
+		return [][]byte{der}
+	}
+	return nil
+}
+
+// signer says what vouches for the authority that signed certDER, and how the
+// certificate stands under all of them.
+func signer(certDER []byte, authorities []Authority) (crypto.IssuerStanding, string) {
+	all := make([][]byte, 0, len(authorities))
+	for _, authority := range authorities {
+		if crypto.StandingUnder(certDER, [][]byte{authority.DER}) == crypto.IssuerSigned {
+			return crypto.IssuerSigned, authority.Source
+		}
+		all = append(all, authority.DER)
+	}
+	return crypto.StandingUnder(certDER, all), ""
 }
 
 // Request is the signing request a proof has to answer.
@@ -95,46 +147,49 @@ func refuse(format string, args ...any) error { return &Refusal{fmt.Sprintf(form
 
 // Check accepts a proof only when the certificate is the one the job names, its key signed
 // this very request, it names everything the job would certify, and no known certificate
-// of its issuer disowns it. A *Refusal says why not; any other error is a failed read.
+// of its issuer disowns it. It returns what vouched for the authority certificate that
+// signed the old certificate, or "" when none was needed and none is known. A *Refusal
+// says why not; any other error is a failed read.
 func Check(ctx context.Context, st *store.Store, tenantID string, platformDER []byte,
-	demand transport.HeldKeyDemand, proof *transport.HeldKeyProof, req Request) error {
+	demand transport.HeldKeyDemand, proof *transport.HeldKeyProof, req Request) (string, error) {
 	if proof == nil {
-		return refuse("it sent no proof that it holds the key")
+		return "", refuse("it sent no proof that it holds the key")
 	}
 	if len(proof.CertificateDER) > crypto.MaxHeldKeyCertificateBytes {
-		return refuse("the certificate it sent is too large")
+		return "", refuse("the certificate it sent is too large")
 	}
 	info, err := certinfo.Inspect(proof.CertificateDER)
 	if err != nil {
-		return refuse("the certificate it sent cannot be read")
+		return "", refuse("the certificate it sent cannot be read")
 	}
 	if !sameDigest(info.SHA256Fingerprint, demand.CertificateSHA256) ||
 		demand.SPKISHA256 != "" && !sameDigest(info.SPKISHA256, demand.SPKISHA256) {
-		return refuse("it sent another certificate than the one it reported")
+		return "", refuse("it sent another certificate than the one it reported")
 	}
 	statement := transport.HeldKeyStatement(demand, req.JobID, req.Attempt, req.CSRDER)
 	if err := crypto.VerifyHeldKeyProof(proof.CertificateDER, statement, proof.Signature); err != nil {
-		return refuse("it does not hold the key of the certificate that it reported")
+		return "", refuse("it does not hold the key of the certificate that it reported")
 	}
 	if demand.Issuer != "" && info.Issuer != demand.Issuer {
-		return refuse("the certificate it holds has another issuer than the one it reported")
+		return "", refuse("the certificate it holds has another issuer than the one it reported")
 	}
 	if name, ok := covers(info, req.DNSNames, req.IPAddresses); !ok {
-		return refuse("the certificate it holds does not name %s", name)
+		return "", refuse("the certificate it holds does not name %s", name)
 	}
 	authorities, err := Authorities(ctx, st, tenantID, info.Issuer, platformDER)
 	if err != nil {
-		return err
+		return "", err
 	}
-	switch crypto.StandingUnder(proof.CertificateDER, authorities) {
+	standing, reliedOn := signer(proof.CertificateDER, authorities)
+	switch standing {
 	case crypto.IssuerForged:
-		return refuse("the certificate it reported was not signed by %s, although it says so", info.Issuer)
+		return "", refuse("the certificate it reported was not signed by %s, although it says so", info.Issuer)
 	case crypto.IssuerUnknown:
 		if demand.IssuerSignatureRequired {
-			return refuse("no known certificate of %s signed the certificate it reported", info.Issuer)
+			return "", refuse("no known certificate of %s signed the certificate it reported", info.Issuer)
 		}
 	}
-	return nil
+	return reliedOn, nil
 }
 
 // covers reports the first requested name that the certificate does not carry.
@@ -181,7 +236,8 @@ func sameDigest(a, b string) bool {
 var ErrUnreadableSettings = errors.New("heldkey: the destination settings cannot be read")
 
 // ForTarget returns what a job for this destination asks the host to prove, or nil. names
-// are the DNS names the job may certify.
+// are the DNS names the job may certify. Whether to ask follows from where the destination
+// writes and what has been put there, never from what the host announces or leaves out.
 func ForTarget(ctx context.Context, st *store.Store, tenantID string, target store.DeploymentTarget, agentID string, names []string) (*transport.HeldKeyDemand, error) {
 	var config struct {
 		Demand          *transport.HeldKeyDemand `json:"possession_proof"`
@@ -189,22 +245,32 @@ func ForTarget(ctx context.Context, st *store.Store, tenantID string, target sto
 		CertPath        string                   `json:"cert_path"`
 		CRTPath         string                   `json:"crt_path"`
 		PostfixCertPath string                   `json:"postfix_cert_path"`
+		DovecotCertPath string                   `json:"dovecot_cert_path"`
+		BundlePath      string                   `json:"bundle_path"`
 	}
 	if len(target.Config) > 0 && json.Unmarshal(target.Config, &config) != nil {
 		return nil, ErrUnreadableSettings
 	}
+	if config.OldKeyLost {
+		return nil, nil
+	}
 	// Files that trstctl wrote hold trstctl's certificate, not the one a scan found.
-	delivered, err := st.TargetDelivered(ctx, tenantID, target.ID)
-	if err != nil || delivered || config.OldKeyLost {
-		return nil, err
+	if target.ID != "" {
+		delivered, err := st.TargetDelivered(ctx, tenantID, target.ID)
+		if err != nil || delivered {
+			return nil, err
+		}
 	}
 	demand := config.Demand
 	if demand == nil {
-		if !relay.CanProveHeldKey(target.Type) {
-			return nil, nil
+		var paths []string
+		for _, path := range []string{config.CertPath, config.CRTPath, config.PostfixCertPath, config.DovecotCertPath, config.BundlePath} {
+			if path != "" {
+				paths = append(paths, path)
+			}
 		}
-		demand, err = scanned(ctx, st, tenantID, agentID, firstPath(config.CertPath, config.CRTPath, config.PostfixCertPath), names)
-		if err != nil {
+		var err error
+		if demand, err = scanned(ctx, st, tenantID, agentID, paths, names); err != nil {
 			return nil, err
 		}
 	}
@@ -214,68 +280,71 @@ func ForTarget(ctx context.Context, st *store.Store, tenantID string, target sto
 	return demand, nil
 }
 
-func firstPath(paths ...string) string {
-	for _, path := range paths {
-		if path != "" {
-			return path
-		}
+// Unprovable says why the host cannot give the proof that a job for this destination
+// would ask for, or "" when it asks for none or the host can give it.
+func Unprovable(ctx context.Context, st *store.Store, tenantID string, target store.DeploymentTarget, agentID string, names []string) (string, error) {
+	demand, err := ForTarget(ctx, st, tenantID, target, agentID, names)
+	if err != nil || demand == nil {
+		return "", err
 	}
-	return ""
+	agent, err := st.GetAgent(ctx, tenantID, agentID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case !relay.CanProveHeldKey(target.Type):
+		return "a host cannot prove the key of a certificate for this service", nil
+	case !AgentProves(agent):
+		return "the agent " + agent.Name + " does not report that it can prove the key; upgrade it", nil
+	}
+	return "", nil
 }
 
-// scanned is the demand for a destination a person pointed at a certificate file that the
-// host's own scan reported: the certificate there for one of the names being issued. A file
-// that holds another name's certificate is the person's choice to overwrite, and the host's
-// report had no part in it. An agent that cannot prove is not asked.
-func scanned(ctx context.Context, st *store.Store, tenantID, agentID, path string, names []string) (*transport.HeldKeyDemand, error) {
-	if path == "" || agentID == "" {
+// scanned is the demand for a destination that writes to a file in which the host's own
+// scan reported a certificate. The report of the file decides only that a proof is asked
+// for and of which certificate: a host that reports other names, or none, is asked all the
+// same. Among several the one for a name being issued is meant, then any end certificate.
+func scanned(ctx context.Context, st *store.Store, tenantID, agentID string, paths, names []string) (*transport.HeldKeyDemand, error) {
+	if len(paths) == 0 || agentID == "" {
 		return nil, nil
 	}
 	agent, err := st.GetAgent(ctx, tenantID, agentID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil // an agent nobody has heard from can prove nothing
+		return nil, nil // an agent nobody has heard from has reported nothing
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !AgentProves(agent) {
-		return nil, nil
-	}
-	findings, err := st.ListDiscoveryFindingsFiltered(ctx, tenantID, store.DiscoveryFindingFilter{
-		Kind: "x509_certificate", Ref: path, State: "open"}, store.ZeroUUID, 100)
+	reports, err := st.AgentFileCertificates(ctx, tenantID, agent.Name, paths)
 	if err != nil {
 		return nil, err
 	}
-	// The newest report of the file speaks for what it holds now.
-	slices.SortStableFunc(findings, func(a, b store.DiscoveryFinding) int { return b.LastSeenAt.Compare(a.LastSeenAt) })
-	for _, finding := range findings {
-		source, err := st.GetDiscoverySource(ctx, tenantID, finding.SourceID)
-		if err != nil {
-			return nil, err
-		}
-		var from struct {
-			Agent      string `json:"agent"`
-			SourceKind string `json:"source_kind"`
-		}
-		if source.Kind != "agent" || json.Unmarshal(source.Config, &from) != nil || from.Agent != agent.Name || from.SourceKind != "filesystem" {
-			continue
-		}
+	var demand *transport.HeldKeyDemand
+	best := 0
+	for _, report := range reports {
 		var meta struct {
 			SPKI   string `json:"spki_sha256"`
 			Issuer string `json:"issuer"`
 			SANs   string `json:"sans"`
 			IsCA   string `json:"is_ca"`
 		}
-		if json.Unmarshal(finding.Metadata, &meta) != nil || meta.IsCA == "true" {
-			continue
-		}
+		// A report that cannot be read still says that a certificate is there.
+		_ = json.Unmarshal(report.Metadata, &meta)
 		var reported []string
 		_ = json.Unmarshal([]byte(meta.SANs), &reported)
-		if slices.ContainsFunc(names, func(name string) bool {
-			return slices.ContainsFunc(reported, func(have string) bool { return strings.EqualFold(name, have) })
-		}) {
-			return &transport.HeldKeyDemand{CertificateSHA256: finding.Fingerprint, SPKISHA256: meta.SPKI, Issuer: meta.Issuer}, nil
+		rank := 1
+		if meta.IsCA != "true" {
+			rank = 2
+			if slices.ContainsFunc(names, func(name string) bool {
+				return slices.ContainsFunc(reported, func(have string) bool { return strings.EqualFold(name, have) })
+			}) {
+				rank = 3
+			}
+		}
+		if rank > best {
+			best = rank
+			demand = &transport.HeldKeyDemand{CertificateSHA256: report.Fingerprint, SPKISHA256: meta.SPKI, Issuer: meta.Issuer}
 		}
 	}
-	return nil, nil
+	return demand, nil
 }

@@ -15,6 +15,7 @@ import (
 
 	googleuuid "github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/oneline"
@@ -53,6 +54,7 @@ type brokerAgentView struct {
 	Subject        string     `json:"subject"`
 	SubjectPattern bool       `json:"subject_pattern"`
 	Issuer         string     `json:"issuer"`
+	TrustSource    string     `json:"trust_source"`
 	Scopes         []string   `json:"scopes"`
 	MaxTTLSeconds  int64      `json:"max_ttl_seconds"`
 	Requesters     []string   `json:"requesters"`
@@ -67,6 +69,7 @@ type brokerAgentRegistrationRequest struct {
 	Method        string   `json:"method"`
 	Subject       string   `json:"subject"`
 	Issuer        string   `json:"issuer,omitempty"`
+	TrustSource   string   `json:"trust_source,omitempty"`
 	Scopes        []string `json:"scopes"`
 	MaxTTLSeconds int64    `json:"max_ttl_seconds,omitempty"`
 	Requesters    []string `json:"requesters,omitempty"`
@@ -81,6 +84,10 @@ type brokerAgentEndRequest struct {
 type brokerAgentResult struct {
 	Agent               brokerAgentView `json:"agent"`
 	RevokedCertificates int             `json:"revoked_certificates"`
+	// Runs and Sessions are the access that had been handed out under the ID and that the
+	// command ended, because the workload that held it holds it no longer.
+	Runs     []string                  `json:"runs"`
+	Sessions []brokerAgentSessionEnded `json:"sessions"`
 }
 
 type brokerAgentWithdrawal struct {
@@ -128,7 +135,7 @@ func (a *API) brokerAgentRoutes() []route {
 
 func viewBrokerAgent(agent store.BrokerAgent) brokerAgentView {
 	view := brokerAgentView{AgentID: agent.AgentID, State: agent.State, Registered: agent.Registered, Method: agent.Method,
-		Subject: agent.Subject, SubjectPattern: agent.SubjectPattern, Issuer: agent.Issuer,
+		Subject: agent.Subject, SubjectPattern: agent.SubjectPattern, Issuer: agent.Issuer, TrustSource: agent.TrustSource,
 		Scopes: append([]string{}, agent.Scopes...), MaxTTLSeconds: agent.MaxTTLSeconds,
 		Requesters: append([]string{}, agent.Requesters...), Principals: append([]string{}, agent.Principals...),
 		BoundSource: agent.BoundSource, UpdatedBy: agent.UpdatedBy, Reason: agent.Reason}
@@ -226,7 +233,8 @@ func brokerAgentValues(values []string, field string) ([]string, error) {
 
 func brokerAgentRegistrationFrom(agentID string, req brokerAgentRegistrationRequest) (projections.BrokerAgentRegistration, error) {
 	out := projections.BrokerAgentRegistration{AgentID: agentID, Method: strings.TrimSpace(req.Method),
-		Subject: strings.TrimSpace(req.Subject), Issuer: strings.TrimSpace(req.Issuer), MaxTTLSeconds: req.MaxTTLSeconds}
+		Subject: strings.TrimSpace(req.Subject), Issuer: strings.TrimSpace(req.Issuer),
+		TrustSource: strings.TrimSpace(req.TrustSource), MaxTTLSeconds: req.MaxTTLSeconds}
 	if !brokerAgentMethodForm.MatchString(out.Method) {
 		return out, errStatus(http.StatusBadRequest, "method is required: the attestation method that the workload proves itself with, such as k8s_sat")
 	}
@@ -256,15 +264,126 @@ func brokerAgentRegistrationFrom(agentID string, req brokerAgentRegistrationRequ
 
 func sameBrokerRegistration(agent store.BrokerAgent, want projections.BrokerAgentRegistration) bool {
 	return agent.State == store.BrokerAgentActive && agent.Registered && agent.AgentID == want.AgentID &&
-		agent.Method == want.Method && agent.Subject == want.Subject && agent.Issuer == want.Issuer &&
+		agent.Method == want.Method && agent.Subject == want.Subject && agent.Issuer == want.Issuer && agent.TrustSource == want.TrustSource &&
 		agent.MaxTTLSeconds == want.MaxTTLSeconds && slices.Equal(agent.Scopes, want.Scopes) &&
 		slices.Equal(agent.Requesters, want.Requesters) && slices.Equal(agent.Principals, want.Principals)
+}
+
+// brokerAgentTrustSource is the trust source that a registration binds the ID to: the one
+// the person names, else the one the ID is bound to already, else the only one that could
+// verify the workload. Two sources with one issuer are two platforms that nothing but a
+// person can tell apart. Sources with their own issuers are told apart by the first proof.
+func (a *API) brokerAgentTrustSource(ctx context.Context, tenantID string, current store.BrokerAgent,
+	want projections.BrokerAgentRegistration,
+) (string, error) {
+	if want.TrustSource == "" && current.State == store.BrokerAgentActive && current.Method == want.Method &&
+		current.Subject == want.Subject && current.Issuer == want.Issuer && current.TrustSource != "" {
+		return current.TrustSource, nil
+	}
+	sources, err := a.store.ListWorkloadAttesterTrustSources(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	var fits, names []string
+	issuers, alike := map[string]bool{}, false
+	for _, source := range sources {
+		if source.Method != want.Method || !source.Enabled || source.RevokedAt != nil ||
+			want.Issuer != "" && source.Issuer != "" && source.Issuer != want.Issuer {
+			continue
+		}
+		if source.ID == want.TrustSource {
+			return source.ID, nil
+		}
+		alike = alike || issuers[source.Issuer]
+		issuers[source.Issuer] = true
+		fits, names = append(fits, source.ID), append(names, fmt.Sprintf("%s (%s)", oneline.Text(source.Name, brokerAgentReviewMax), source.ID))
+	}
+	switch {
+	case want.TrustSource != "":
+		return "", errStatus(http.StatusUnprocessableEntity, "trust_source is not an enabled trust source for this method and issuer. List the trust sources and use the ID of one of them")
+	case len(fits) == 1:
+		return fits[0], nil
+	case alike:
+		return "", errStatus(http.StatusUnprocessableEntity, "more than one trust source could verify this workload: "+strings.Join(names, ", ")+". Set trust_source to the ID of the one whose workload you mean")
+	}
+	return "", nil
+}
+
+// askedRegistration says each fact of a registration, and of a change also what the ID has
+// now, so that the second person sees what they give and what they replace.
+func (a *API) askedRegistration(ctx context.Context, tenantID string, want projections.BrokerAgentRegistration,
+	current store.BrokerAgent, known bool,
+) (approvalresource.Asked, error) {
+	sources, err := a.store.ListWorkloadAttesterTrustSources(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	source := func(id string) string {
+		if id == "" {
+			return "the one that verifies the workload's next proof"
+		}
+		for _, s := range sources {
+			if s.ID == id {
+				return s.Name + " (" + id + ")"
+			}
+		}
+		return id
+	}
+	issuer := func(v string) string {
+		if v == "" {
+			return "the trust source's own"
+		}
+		return v
+	}
+	lifetime := func(seconds int64) string {
+		if seconds == 0 {
+			return "the broker's limit"
+		}
+		return fmt.Sprintf("%d seconds", seconds)
+	}
+	var asked approvalresource.Asked
+	asked.Add("agent ID", want.AgentID)
+	asked.Add("method", want.Method)
+	asked.Add("workload", want.Subject)
+	asked.Add("issuer", issuer(want.Issuer))
+	asked.Add("trust source", source(want.TrustSource))
+	asked.Each("scope", want.Scopes, "none")
+	asked.Add("longest lifetime", lifetime(want.MaxTTLSeconds))
+	asked.Each("who may ask", want.Requesters, "anybody who may issue certificates")
+	asked.Each("sign-in of the agent", want.Principals, "none named")
+	if !known {
+		return asked, nil
+	}
+	asked.Add("now state", current.State)
+	asked.Add("now method", current.Method)
+	asked.Add("now workload", current.Subject)
+	asked.Add("now issuer", issuer(current.Issuer))
+	asked.Add("now trust source", source(current.TrustSource))
+	if current.Registered {
+		asked.Each("now scope", current.Scopes, "none")
+		asked.Add("now longest lifetime", lifetime(current.MaxTTLSeconds))
+		asked.Each("now who may ask", current.Requesters, "anybody who may issue certificates")
+		asked.Each("now sign-in of the agent", current.Principals, "none named")
+	} else {
+		asked.Add("now limits", "not registered, so no limits")
+	}
+	return asked, nil
+}
+
+func askedRelease(current store.BrokerAgent, reason string) approvalresource.Asked {
+	var asked approvalresource.Asked
+	asked.Add("agent ID", current.AgentID)
+	asked.Add("method", current.Method)
+	asked.Add("workload", current.Subject)
+	asked.Add("issuer", current.Issuer)
+	asked.Add("revocation reason", reason)
+	return asked
 }
 
 // brokerAgentApproval asks for, or spends, the second person's approval of
 // exactly this command where the deployment requires one.
 func (a *API) brokerAgentApproval(ctx context.Context, tenantID, commandKey string, principal authz.Principal,
-	action string, command any, review, reason string, from store.BrokerAgent, toState string,
+	action string, command any, review string, asked approvalresource.Asked, reason string, from store.BrokerAgent, toState string,
 ) (*store.OperationApprovalUse, error) {
 	if !a.gate.RequireApproval {
 		return nil, nil
@@ -281,6 +400,7 @@ func (a *API) brokerAgentApproval(ctx context.Context, tenantID, commandKey stri
 		ResourceKind: projections.BrokerAgentApprovalKind, ResourceName: review, FromState: fromState, ToState: toState,
 		TargetVersion: uint64(max(from.Revision, 0)) + 1, Reason: reason,
 		EvidenceRefs: []string{evidence, "idempotency-key-sha256:" + crypto.SHA256Hex([]byte(commandKey))},
+		Facts:        asked,
 	})
 	var denial *gateError
 	if errors.As(err, &denial) {
@@ -406,15 +526,21 @@ func (a *API) registerBrokerAgent(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
+			want := want
+			if want.TrustSource, err = a.brokerAgentTrustSource(ctx, tenantID, current, want); err != nil {
+				return err
+			}
 			if !sameBrokerRegistration(current, want) {
 				action := projections.BrokerAgentActionRegister
 				if known {
 					action = projections.BrokerAgentActionChange
 				}
-				review := fmt.Sprintf("%s agent %s for %s %s, scopes %s", map[bool]string{true: "Change", false: "Register"}[known],
-					oneline.Text(agentID, brokerAgentReviewMax), want.Method, oneline.Text(want.Subject, brokerAgentReviewMax),
-					oneline.Text(strings.Join(want.Scopes, " "), brokerAgentReviewMax))
-				approval, err := a.brokerAgentApproval(ctx, tenantID, key, principal, action, want, review,
+				review := map[bool]string{true: "Change", false: "Register"}[known] + " agent " + oneline.Text(agentID, brokerAgentReviewMax)
+				asked, err := a.askedRegistration(ctx, tenantID, want, current, known)
+				if err != nil {
+					return err
+				}
+				approval, err := a.brokerAgentApproval(ctx, tenantID, key, principal, action, want, review, asked,
 					"register an agent for a workload", current, "registered")
 				if err != nil {
 					return err
@@ -431,7 +557,17 @@ func (a *API) registerBrokerAgent(w http.ResponseWriter, r *http.Request) {
 			// A certificate of the workload that no longer holds the ID still
 			// names the agent, so it ends now.
 			revoked, err := a.revokeBrokerAgentCertificates(ctx, tenantID, key, principal, agentID, "affiliationChanged", agent.OwnsIssuance)
-			out = brokerAgentResult{Agent: viewBrokerAgent(agent), RevokedCertificates: revoked}
+			if err != nil {
+				return err
+			}
+			out = brokerAgentResult{Agent: viewBrokerAgent(agent), RevokedCertificates: revoked, Runs: []string{}, Sessions: []brokerAgentSessionEnded{}}
+			// So does the access that it was given under the ID. A repeat of the command finds
+			// the binding changed already, and then the certificates it had still show it.
+			former := known && current.State == store.BrokerAgentActive && current.Method != "" &&
+				!agent.Admits(current.Method, current.Subject, current.Issuer, current.TrustSource)
+			if former || revoked > 0 {
+				out.Runs, out.Sessions, err = a.endAgentAccess(ctx, tenantID, agent.AgentID, principal.Subject, "affiliationChanged", key)
+			}
 			return err
 		})
 		return out, err
@@ -465,7 +601,7 @@ func (a *API) releaseBrokerAgent(w http.ResponseWriter, r *http.Request) {
 			if current.State != store.BrokerAgentReleased {
 				ended := projections.BrokerAgentEnded{AgentID: current.AgentID, Reason: reason}
 				approval, err := a.brokerAgentApproval(ctx, tenantID, key, principal, projections.BrokerAgentActionRelease, ended,
-					"Release agent "+oneline.Text(current.AgentID, brokerAgentReviewMax)+" and withdraw its certificates", reason,
+					"Release agent "+oneline.Text(current.AgentID, brokerAgentReviewMax)+" and withdraw its certificates", askedRelease(current, reason), reason,
 					current, store.BrokerAgentReleased)
 				if err != nil {
 					return err
@@ -479,11 +615,12 @@ func (a *API) releaseBrokerAgent(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			if _, _, err := a.endAgentAccess(ctx, tenantID, current.AgentID, principal.Subject, reason, key); err != nil {
+			runs, sessions, err := a.endAgentAccess(ctx, tenantID, current.AgentID, principal.Subject, reason, key)
+			if err != nil {
 				return err
 			}
 			agent, _, err := a.store.GetBrokerAgent(ctx, tenantID, agentID)
-			out = brokerAgentResult{Agent: viewBrokerAgent(agent), RevokedCertificates: revoked}
+			out = brokerAgentResult{Agent: viewBrokerAgent(agent), RevokedCertificates: revoked, Runs: runs, Sessions: sessions}
 			return err
 		})
 		return out, err
@@ -528,9 +665,16 @@ func (a *API) withdrawBrokerAgent(w http.ResponseWriter, r *http.Request) {
 		var approval *store.OperationApprovalUse
 		command := projections.BrokerAgentEnded{AgentID: current[0].AgentID, Reason: reason, AlsoAgentIDs: ids[1:]}
 		if !done {
+			var asked approvalresource.Asked
+			for i, agent := range current {
+				name := fmt.Sprintf("agent %d of %d", i+1, len(current))
+				asked.Add(name, agent.AgentID)
+				asked.Add(name+" workload", agent.Subject)
+			}
+			asked.Add("revocation reason", reason)
 			if approval, err = a.brokerAgentApproval(ctx, tenantID, key, principal, projections.BrokerAgentActionWithdraw, command,
 				fmt.Sprintf("Withdraw %d %s: %s", len(ids), plural(len(ids), "agent"), oneline.Text(strings.Join(ids, ", "), 3*brokerAgentReviewMax)),
-				reason, current[0], store.BrokerAgentWithdrawn); err != nil {
+				asked, reason, current[0], store.BrokerAgentWithdrawn); err != nil {
 				return nil, err
 			}
 		}

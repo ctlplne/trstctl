@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -14,8 +15,9 @@ import (
 type renewalWait struct {
 	IdentityID string `json:"identity_id"`
 	Name       string `json:"name"`
-	AgentID    string `json:"agent_id"`
-	AgentName  string `json:"agent_name"`
+	// AgentID, AgentName and Since are said to a reader who may read agents.
+	AgentID   string `json:"agent_id,omitempty"`
+	AgentName string `json:"agent_name,omitempty"`
 	// Since is when the agent stopped answering. It is left out for an agent that never answered.
 	Since  *time.Time `json:"since,omitempty"`
 	Detail string     `json:"detail"`
@@ -28,9 +30,14 @@ func (a *API) renewalWaits(ctx context.Context, tenantID string, identityIDs []s
 	if err != nil {
 		return nil, err
 	}
+	namesAgents := applicationSectionAllowed(ctx, tenantID, authz.AgentsRead)
 	var out []renewalWait
 	for _, site := range sites {
 		if wait, waits := a.renewalWaitFor(site, at); waits {
+			if !namesAgents {
+				wait = renewalWait{IdentityID: wait.IdentityID, Name: wait.Name,
+					Detail: "The renewal waits for an agent that does not answer. Somebody who may read agents can see which one."}
+			}
 			out = append(out, wait)
 		}
 	}

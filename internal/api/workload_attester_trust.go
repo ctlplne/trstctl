@@ -566,8 +566,8 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 		return workloadAttesterTrustSourceRequest{}, errStatus(http.StatusBadRequest, "workload attester trust sources accept public trust material and references, not inline secrets")
 	}
 	var req workloadAttesterTrustSourceRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return workloadAttesterTrustSourceRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source request")
+	if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+		return workloadAttesterTrustSourceRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source request: "+err.Error())
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Method = strings.TrimSpace(req.Method)
@@ -821,8 +821,8 @@ func decodeWorkloadAttesterTrustSourceRotateRequest(r *http.Request, existing st
 		}
 	}
 	var req workloadAttesterTrustSourceRotateRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return workloadAttesterTrustSourceRotateRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source rotation request")
+	if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+		return workloadAttesterTrustSourceRotateRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source rotation request: "+err.Error())
 	}
 	req.Issuer = coalesceTrimmed(req.Issuer, existing.Issuer)
 	req.Audience = coalesceTrimmed(req.Audience, existing.Audience)

@@ -419,6 +419,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/broker_issuance/scopes/*", token),
 		privacyRule("/broker_issuance/task_envelope_digest", opaque),
 		privacyRule("/broker_issuance/issuer", opaque),
+		privacyRule("/broker_issuance/trust_source", opaque),
 		privacyRule("/broker_issuance/requested_ttl_seconds", opaque),
 		privacyRule("/broker_issuance/effective_ttl_seconds", opaque), privacyRule("/broker_issuance/requested_by", exact),
 	)
@@ -429,7 +430,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	anchoredCertificate := certificateRecorded
 	anchoredCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/validity_anchor", opaque), privacyRule("/retires_ids/*", opaque))
 	observedCertificate := certificateRecorded
-	observedCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/observation_only", opaque), privacyRule("/retires_ids/*", opaque))
+	observedCertificate.Rules = append(append([]events.PrivacyFieldRule{}, certificateRecorded.Rules...), privacyRule("/observation_only", opaque), privacyRule("/imported", opaque), privacyRule("/retires_ids/*", opaque))
 	certificateCustodyAttested := privacyRules(
 		privacyRule("/fingerprint", opaque), privacyRule("/key_origin", opaque),
 		privacyRule("/key_storage", opaque), privacyRule("/key_exportable", opaque),
@@ -1747,6 +1748,7 @@ type privacyCertificateRecordedV4 struct {
 type privacyCertificateObservedV5 struct {
 	privacyCertificateRecordedV1
 	ObservationOnly bool `json:"observation_only"`
+	Imported        bool `json:"imported,omitempty"`
 }
 
 type privacySubjectErasedV1 struct {

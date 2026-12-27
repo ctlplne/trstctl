@@ -221,6 +221,8 @@ var providerWorkRefusedPermissions = []authz.Permission{
 func (a *API) providerWorkRoute(rt route, next http.HandlerFunc) http.HandlerFunc {
 	_, listed := hostTokenRouteRefusals[rt.opID]
 	_, guarded := hostTokenGuarded[rt.opID]
+	// An enrollment token of a work session ends with the session, one of the host does not.
+	listed = listed && rt.opID != "createEnrollmentToken"
 	refused := rt.approval || listed || guarded || slices.Contains(providerWorkRefusedPermissions, rt.perm)
 	preview := strings.Contains(strings.ToLower(rt.opID), "preview")
 	return func(w http.ResponseWriter, r *http.Request) {

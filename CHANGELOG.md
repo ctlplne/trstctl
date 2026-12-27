@@ -259,6 +259,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   after 24 hours, unless the customer allows longer. The host commands `trstctl token create`,
   `trstctl admin local-signin reset` and `trstctl provider-grant` need a `--reason` for such a
   customer.
+- A login method for an issuer that many customers share (GitHub Actions, GitLab.com, Google and
+  others) counts as bound only by a claim that names you, such as `repository_owner`; `trstctl
+  --check-config` says which ones are not. Where two trust sources have the same issuer, a
+  registration of an agent ID names its `trust_source`. Import an authority certificate again if a
+  scan had seen it before you imported it.
 
 ### Certificates and renewals
 
@@ -621,6 +626,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   puts an ended certificate back into service.
 - A run can move services to an issuing CA: it distributes the root above it, or nothing where the
   host trusts that root already, and a trust file that the host refuses is explained.
+- A revocation that an external CA does not carry out stays on record with the CA's words and what
+  to do, until somebody tries again.
 
 ### Hosts and agents
 
@@ -801,6 +808,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   report was lost at once.
 - A renewal that an agent of 0.7.5 or earlier cannot finish says so on the identity, on Home and
   in the alert, with the host and how to replace its agent.
+- A host cannot vouch for itself: only your own authorities, certificates that a person imported
+  and the chain of a connected external CA check the old certificate of a site, and the proof is
+  asked for wherever a scan reported a file of the destination.
+- A purge looks at every file of a destination, and says for each of them what it did.
 
 ### Discovery and inventory
 
@@ -1091,6 +1102,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - `trstctl-cli agent-delegation build` signs a delegation chain from a small file, and the guide
   runs from the first key to the receiving service. Chain-bound issuance refuses an agent ID that
   the agent broker holds for another workload.
+- An agent ID belongs to the trust source that verified its workload, so two clusters that call
+  themselves by the same issuer no longer share IDs. Giving an ID to another workload ends the
+  access runs and privileged sessions of the former one.
 
 ### Notifications and ownership
 
@@ -1230,6 +1244,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A notice that is no longer needed, because its approval was answered or its site was closed,
   ends as canceled. It counted as a failed delivery.
 - A revocation list that could not be published shows on Home and in the provider's overview.
+- A ticket whose closing was refused once can be closed again.
 
 ### Approvals and access control
 
@@ -1426,6 +1441,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Switching on SCIM keeps the grants of the operators that the identity provider pushes under the
   same subject, and a preview says who would lose access. A refused Provider sign-in shows a page
   that says why.
+- A token made on the provider's host cannot change members, roles, policy, secrets projects,
+  bundles, approval rules or agents of a customer that has an administrator of its own, whichever
+  way it tries: change sets and baselines are covered too.
+- A revocation of several certificates, a rollout of SSH trust, a change of an agent's identity
+  and a decision on a request at an AD CS name each thing that is approved on a line of its own.
+- Readers without `agents:read` or `connectors:read` no longer see the names of agents and
+  destinations in other answers.
 
 ### Secrets and connectors
 
@@ -1970,6 +1992,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the old one is revoked only when the host serves the new one. A destroy says in the plan whether
   the site stays in service (the default) or is closed. The provider page has a full example.
 - The Terraform provider has a `trstctl_discovery_segment` resource.
+- Every request body with an unknown field is refused.
 
 ### Operations (install, backup, restore, high availability, performance)
 

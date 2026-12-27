@@ -25,6 +25,9 @@ const (
 	ExternalCARevocationRequested = "requested"
 	ExternalCARevocationDone      = "revoked"
 	ExternalCARevocationByHand    = "by_hand"
+	// ExternalCARevocationDeclined is a revocation that trstctl gave up: the
+	// certificate is valid until somebody revokes it at the CA.
+	ExternalCARevocationDeclined = "declined"
 )
 
 // ExternalCAOrderNote is what a CA answered to one order.
@@ -59,6 +62,8 @@ func (n ExternalCAOrderNote) Sentence() string {
 		return n.Detail + " trstctl revoked that certificate (serial " + n.Serial + ") at the CA. Correct the rule or the CA, then try again."
 	case ExternalCARevocationRequested:
 		return n.Detail + " trstctl is revoking that certificate (serial " + n.Serial + ") at the CA. Correct the rule or the CA, then try again."
+	case ExternalCARevocationDeclined:
+		return n.Detail + " trstctl gave up revoking that certificate: revoke serial " + n.Serial + " at the CA. Then correct the rule or the CA and try again."
 	default:
 		return n.Detail + " trstctl cannot revoke at this CA: revoke serial " + n.Serial + " there. Then correct the rule or the CA and try again."
 	}
@@ -173,9 +178,12 @@ func (s *Store) ApplyExternalCARetryAllowedTx(ctx context.Context, tx pgx.Tx, te
 }
 
 // ApplyExternalCAOrdersClearedTx forgets the answers about an identity once a
-// CA has given it a certificate that keeps the rule.
+// CA has given it a certificate that keeps the rule. A refused certificate that
+// is still valid stays on record: until the CA has revoked it, or a person who
+// read that trstctl gave up has tried again.
 func (s *Store) ApplyExternalCAOrdersClearedTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM external_ca_order_notes WHERE tenant_id = $1 AND identity_id = $2 AND identity_id <> ''`,
+	_, err := tx.Exec(ctx, `DELETE FROM external_ca_order_notes WHERE tenant_id = $1 AND identity_id = $2 AND identity_id <> ''
+		AND NOT (kind = 'refused_certificate' AND (revocation = 'requested' OR revocation = 'declined' AND NOT retry_allowed))`,
 		tenantID, identityID)
 	return err
 }

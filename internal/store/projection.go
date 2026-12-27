@@ -515,17 +515,17 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		         key_origin, key_storage, key_exportable, key_generated_by, validity_anchor, issuing_external_ca_id,
 		         key_origin_derivation, key_origin_proof_event_id,
 		         -- A244-L4: the enrollment path that issued it.
-		         enrollment_protocol, key_bits, signature_algorithm, issuance_profile)
+		         enrollment_protocol, key_bits, signature_algorithm, issuance_profile, imported)
 		 -- The owner that the event names may be deleted by now, for example while the request
 		 -- waited at an external CA. The certificate is real either way: it is recorded without an
 		 -- owner and is listed as one that nobody answers for. The event keeps the owner it named.
-		 VALUES ($1, $2, (SELECT o.id FROM owners o WHERE o.tenant_id = $2 AND o.id = $3::uuid), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
+		 VALUES ($1, $2, (SELECT o.id FROM owners o WHERE o.tenant_id = $2 AND o.id = $3::uuid), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
 		 ON CONFLICT DO NOTHING`,
 		c.ID, c.TenantID, c.OwnerID, c.Subject, sans, c.Issuer, c.Serial, c.Fingerprint,
 		c.KeyAlgorithm, c.NotBefore, c.NotAfter, c.DeploymentLocation, c.Source, certDER, certPEM, issuanceResponse,
 		c.IssuanceIdempotencyKey, c.IssuanceRequestBinding, c.ReplacesID, c.CreatedAt,
 		c.KeyOrigin, c.KeyStorage, c.KeyExportable, c.KeyGeneratedBy, c.ValidityAnchor, c.IssuingExternalCAID,
-		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.KeyBits, c.SignatureAlgorithm, c.IssuanceProfile)
+		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.KeyBits, c.SignatureAlgorithm, c.IssuanceProfile, c.Imported)
 	if err != nil {
 		return err
 	}
@@ -588,7 +588,8 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		        enrollment_protocol = CASE WHEN enrollment_protocol = '' AND $27::text <> '' THEN $27 ELSE enrollment_protocol END,
 		        key_bits = CASE WHEN key_bits = 0 THEN $29::integer ELSE key_bits END,
 		        signature_algorithm = CASE WHEN signature_algorithm = '' THEN $30::text ELSE signature_algorithm END,
-		        issuance_profile = CASE WHEN issuance_profile = '' AND $31::text <> '' THEN $31 ELSE issuance_profile END
+		        issuance_profile = CASE WHEN issuance_profile = '' AND $31::text <> '' THEN $31 ELSE issuance_profile END,
+		        imported = CASE WHEN $32::boolean THEN true ELSE imported END
 		  WHERE tenant_id = $1 AND fingerprint = $7
 		    AND (issuance_idempotency_key NOT LIKE 'broker-issue:%'
 		      OR (($16::text = '' OR issuance_idempotency_key = $16)
@@ -607,7 +608,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		c.IssuanceIdempotencyKey, c.IssuanceRequestBinding, c.ReplacesID,
 		c.KeyOrigin, c.KeyStorage, c.KeyExportable, c.KeyGeneratedBy, c.ValidityAnchor, c.IssuingExternalCAID,
 		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.ObservationOnly,
-		c.KeyBits, c.SignatureAlgorithm, c.IssuanceProfile)
+		c.KeyBits, c.SignatureAlgorithm, c.IssuanceProfile, c.Imported)
 	if err != nil {
 		return err
 	}

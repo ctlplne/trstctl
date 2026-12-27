@@ -15,12 +15,13 @@ import (
 	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/aimodel"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/store"
 )
 
 // askedPrefix marks the evidence of an approval request that says in plain words what was
-// asked. It is part of the reviewed digest, so what a person read is what they approved.
-const askedPrefix = "asks:"
+// asked.
+const askedPrefix = approvalresource.AskedPrefix
 
 // The approval of an assistant's request is a person's only look at it. They see the
 // operation and each argument by its name; objects come with the names people know them by.

@@ -26,7 +26,9 @@ type BrokerIssuance struct {
 	// Issuer is the issuer the proof was verified against, where the proof
 	// names one: the same service account name in another cluster is another
 	// workload.
-	Issuer              string `json:"issuer,omitempty"`
+	Issuer string `json:"issuer,omitempty"`
+	// TrustSource is the ID of the trust source that verified the proof.
+	TrustSource         string `json:"trust_source,omitempty"`
 	RequestedTTLSeconds int64  `json:"requested_ttl_seconds"`
 	EffectiveTTLSeconds int64  `json:"effective_ttl_seconds"`
 	// RequestedBy is the authenticated principal that asked for the identity:

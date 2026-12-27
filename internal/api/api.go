@@ -2511,7 +2511,7 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 			return
 		}
 		// A route scope may need to know whose token is asking (a limited token).
-		r = r.WithContext(context.WithValue(r.Context(), principalCtxKey, principal))
+		r = r.WithContext(a.barProviderWrites(context.WithValue(r.Context(), principalCtxKey, principal), principal))
 		if principal.TokenLimit.IsSet() && perm != authz.CertsIssue {
 			// A limited token holds nothing else, so the request is not read for it.
 			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, perm))
@@ -2573,7 +2573,7 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 			return
 		}
 		defer release()
-		ctx := context.WithValue(historyCtx, principalCtxKey, principal)
+		ctx := a.barProviderWrites(context.WithValue(historyCtx, principalCtxKey, principal), principal)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		h(w, r.WithContext(ctx))
 	}

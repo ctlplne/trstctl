@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1942,6 +1943,11 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	if err != nil || strings.ToLower(leaf.SHA256Fingerprint) != fingerprint {
 		return "", errors.New("adopted predecessor leaf does not match the signed fingerprint")
 	}
+	// A host serves an end-entity certificate. A CA certificate here would let the host
+	// name an authority of its own, so it is not adopted; the delivery it reports stands.
+	if leaf.IsCA {
+		return "", nil
+	}
 	if a.orch == nil {
 		return "", errors.New("adopted predecessor recording is not configured")
 	}
@@ -1970,7 +1976,7 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 		Serial: leaf.SerialNumber, Fingerprint: fingerprint, KeyAlgorithm: leaf.KeyAlgorithm,
 		NotBefore: &notBefore, NotAfter: &notAfter,
 		DeploymentLocation: intent.Target, Source: "host-adopted:" + intent.Connector,
-		ObservationOnly: true, CertificateDER: der, CertificatePEM: append([]byte(nil), req.AdoptedPredecessorPEM...),
+		ObservationOnly: true, CertificateDER: der, CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		IssuanceIdempotencyKey: "host-adopted:" + intent.TargetID + ":" + fingerprint,
 	}); err != nil {
 		return "", fmt.Errorf("record adopted predecessor: %w", err)

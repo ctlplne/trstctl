@@ -863,7 +863,10 @@ it against the certificate that was reported. The key stays on the host. The pro
 organization, the job, the attempt, the agent and the new certificate request, so it answers
 nothing else. A found site whose agent can do this is selected for you, when trstctl also holds a
 certificate of the issuing authority to check that the old certificate is genuine (one of its own
-authorities, or one that you imported). Otherwise the page says which of the two is missing:
+authorities, one that you imported, or one that a connected external CA returned as its issuer).
+The review says which. A certificate that a host or a scan reported never counts, also when you
+import it only afterwards on an installation from before this rule: import it again then.
+Otherwise the page says which of the two is missing:
 upgrade that agent, import the authority certificate, or select the site yourself when you know
 that the host serves it. The proof covers connectors that install one certificate file and one
 key file, and RSA, ECDSA, Ed25519, ML-DSA and composite keys in unencrypted files.
@@ -873,8 +876,10 @@ an event `agent.jobs.key_proof_refused` is recorded, and your notification chann
 Treat that as a security incident until you know why the host reported a certificate that is not
 its own.
 
-The same applies when you point a destination at a certificate file that its host's scan reported
-and bind a site of the same name to it. If the old key is lost and the host should serve the name
+The same applies when you point a destination at a file in which its host's scan reported a
+certificate, whatever names the report gives. What the host says about itself later does not
+switch it off: if its agent cannot prove the key, or the service is one for which no host can,
+the binding is refused and says why. If the old key is lost and the host should serve the name
 anyway, add `"old_key_lost": true` to the destination's settings. That makes it a new site, with
 the ordinary reviews of one, and not a takeover.
 

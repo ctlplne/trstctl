@@ -351,8 +351,8 @@ func decodePQCCampaignRequestWithOptionalBody(r *http.Request, dst any, optional
 	if containsInlineSecret(obj) {
 		return errStatus(http.StatusBadRequest, "PQC migration campaigns accept evidence references and digests, not inline credential or token values")
 	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return errStatus(http.StatusBadRequest, "invalid PQC migration campaign request")
+	if err := decodeStrictRaw(r.Context(), raw, dst); err != nil {
+		return errStatus(http.StatusBadRequest, "invalid PQC migration campaign request: "+err.Error())
 	}
 	return nil
 }

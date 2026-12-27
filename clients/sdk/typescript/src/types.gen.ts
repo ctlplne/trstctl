@@ -17558,6 +17558,8 @@ export interface components {
             /** @description the attested subject, or a pattern with * that a person registered */
             subject: string;
             subject_pattern: boolean;
+            /** @description the ID of the trust source whose keys verified the workload, the one platform the ID is bound to; empty until the next proof for a binding made before sources were kept */
+            trust_source: string;
             /** Format: date-time */
             updated_at?: string;
             updated_by: string;
@@ -17720,6 +17722,8 @@ export interface components {
             scopes: string[];
             /** @description the attested subject, or a pattern in which * stands for any characters */
             subject: string;
+            /** @description the ID of the trust source whose workload you mean; needed when two enabled sources of the method have the same issuer, such as two clusters */
+            trust_source?: string;
         };
         BrokerAgentReleaseRequest: {
             /** @description an RFC 5280 revocation reason such as affiliationChanged or keyCompromise */
@@ -17728,6 +17732,17 @@ export interface components {
         BrokerAgentResult: {
             agent: components["schemas"]["BrokerAgent"];
             revoked_certificates: number;
+            /** @description access bundle runs given out under the agent's ID, revoked by this command */
+            runs: string[];
+            /** @description live privileged sessions opened under the agent's ID, revoked by this command */
+            sessions: {
+                /** Format: uuid */
+                id: string;
+                role: string;
+                status: string;
+                target_id: string;
+                target_type: string;
+            }[];
         };
         BrokerAgentWithdrawRequest: {
             /** @description other agents to withdraw in the same step, such as those the preview names */
@@ -23728,12 +23743,12 @@ export interface components {
             id: string;
             /** @description Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time. */
             installation_check?: {
-                /** @description Where trstctl looked. Absent when the failed check left no observation. */
+                /** @description Where trstctl looked. Absent when the failed check left no observation, and for a caller without connectors:read. */
                 address?: string;
                 /** Format: date-time */
                 checked_at?: string;
-                /** @description The deployment target the certificate was installed on. */
-                destination: string;
+                /** @description The deployment target the certificate was installed on. Absent for a caller without connectors:read. */
+                destination?: string;
                 /**
                  * @description What it saw there.
                  * @enum {string}
@@ -31336,8 +31351,10 @@ export interface components {
             window_days: number;
         };
         RenewalWait: {
-            agent_id: string;
-            agent_name: string;
+            /** @description Left out for a caller without agents:read. */
+            agent_id?: string;
+            /** @description Left out for a caller without agents:read. */
+            agent_name?: string;
             /** @description Who the renewal waits for, why, and what to do. */
             detail: string;
             /** Format: uuid */
@@ -31345,7 +31362,7 @@ export interface components {
             name: string;
             /**
              * Format: date-time
-             * @description When the agent stopped answering. Left out for an agent that never answered.
+             * @description When the agent stopped answering. Left out for an agent that never answered, and for a caller without agents:read.
              */
             since?: string;
         };

@@ -193,7 +193,9 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
       rows.push({
         key: "waits-" + wait.identity_id,
         to: `/identities?identity=${encodeURIComponent(wait.identity_id)}`,
-        text: t("home.attention.renewalWaits", { site: wait.name, agent: wait.agent_name }),
+        text: wait.agent_name
+          ? t("home.attention.renewalWaits", { site: wait.name, agent: wait.agent_name })
+          : t("home.attention.renewalWaitsUnnamed", { site: wait.name }),
       });
     }
   }
