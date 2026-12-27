@@ -24436,8 +24436,9 @@ export interface components {
             fingerprint: string;
             host: string;
             id: string;
+            /** @description Whether the file is the key file of the pair. No key material leaves the host. */
+            key_file: boolean;
             path: string;
-            private_key: boolean;
             /** @enum {string} */
             put_back: "same_certificate" | "new_key";
             /** @enum {string} */
@@ -24458,8 +24459,9 @@ export interface components {
                 fingerprint: string;
                 host: string;
                 id: string;
+                /** @description Whether the file is the key file of the pair. No key material leaves the host. */
+                key_file: boolean;
                 path: string;
-                private_key: boolean;
                 /** @enum {string} */
                 put_back: "same_certificate" | "new_key";
                 /** @enum {string} */

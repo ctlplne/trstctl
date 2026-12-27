@@ -6866,8 +6866,8 @@ export interface HostFileChange {
   fingerprint: string;
   host: string;
   id: string;
+  key_file: boolean;
   path: string;
-  private_key: boolean;
   put_back: "same_certificate" | "new_key";
   status: "open" | "resolved" | "handed_over";
   target?: string;
@@ -6875,7 +6875,7 @@ export interface HostFileChange {
 }
 
 export interface HostFileChangeList {
-  items: ({ agent_id: string; certificate_id?: string; connector: string; consequence: string; detected_at: string; difference: string; differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[]; fingerprint: string; host: string; id: string; path: string; private_key: boolean; put_back: "same_certificate" | "new_key"; status: "open" | "resolved" | "handed_over"; target?: string; target_id: string })[];
+  items: ({ agent_id: string; certificate_id?: string; connector: string; consequence: string; detected_at: string; difference: string; differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[]; fingerprint: string; host: string; id: string; key_file: boolean; path: string; put_back: "same_certificate" | "new_key"; status: "open" | "resolved" | "handed_over"; target?: string; target_id: string })[];
 }
 
 export interface HostKeyAttestationPolicy {

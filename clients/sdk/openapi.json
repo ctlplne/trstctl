@@ -36083,11 +36083,12 @@
           "id": {
             "type": "string"
           },
+          "key_file": {
+            "description": "Whether the file is the key file of the pair. No key material leaves the host.",
+            "type": "boolean"
+          },
           "path": {
             "type": "string"
-          },
-          "private_key": {
-            "type": "boolean"
           },
           "put_back": {
             "enum": [
@@ -36119,7 +36120,7 @@
           "connector",
           "path",
           "fingerprint",
-          "private_key",
+          "key_file",
           "differences",
           "difference",
           "consequence",
@@ -36176,11 +36177,12 @@
                 "id": {
                   "type": "string"
                 },
+                "key_file": {
+                  "description": "Whether the file is the key file of the pair. No key material leaves the host.",
+                  "type": "boolean"
+                },
                 "path": {
                   "type": "string"
-                },
-                "private_key": {
-                  "type": "boolean"
                 },
                 "put_back": {
                   "enum": [
@@ -36212,7 +36214,7 @@
                 "connector",
                 "path",
                 "fingerprint",
-                "private_key",
+                "key_file",
                 "differences",
                 "difference",
                 "consequence",

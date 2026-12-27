@@ -25,7 +25,7 @@ type hostFileChange struct {
 	Path          string    `json:"path"`
 	Fingerprint   string    `json:"fingerprint"`
 	CertificateID string    `json:"certificate_id,omitempty"`
-	PrivateKey    bool      `json:"private_key"`
+	KeyFile       bool      `json:"key_file"`
 	Differences   []string  `json:"differences"`
 	Difference    string    `json:"difference"`
 	Consequence   string    `json:"consequence"`
@@ -62,13 +62,13 @@ func hostFileSchemas() map[string]*Schema {
 	str := func() *Schema { return &Schema{Type: "string"} }
 	change := &Schema{Type: "object", Properties: map[string]*Schema{
 		"id": str(), "agent_id": str(), "host": str(), "target_id": str(), "target": str(), "connector": str(), "path": str(),
-		"fingerprint": str(), "certificate_id": str(), "private_key": {Type: "boolean"},
+		"fingerprint": str(), "certificate_id": str(), "key_file": {Type: "boolean", Description: "Whether the file is the key file of the pair. No key material leaves the host."},
 		"differences": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"missing", "content", "mode", "owner", "not_a_file", "unreadable"}}},
 		"difference":  str(), "consequence": str(),
 		"put_back":    {Type: "string", Enum: []string{hostFileSameCertificate, hostFileNewKey}},
 		"detected_at": {Type: "string", Format: "date-time"},
 		"status":      {Type: "string", Enum: []string{"open", "resolved", "handed_over"}},
-	}, Required: []string{"id", "agent_id", "host", "target_id", "connector", "path", "fingerprint", "private_key", "differences", "difference", "consequence", "put_back", "detected_at", "status"}}
+	}, Required: []string{"id", "agent_id", "host", "target_id", "connector", "path", "fingerprint", "key_file", "differences", "difference", "consequence", "put_back", "detected_at", "status"}}
 	return map[string]*Schema{
 		"HostFileChange":     change,
 		"HostFileChangeList": {Type: "object", Properties: map[string]*Schema{"items": {Type: "array", Items: change}}, Required: []string{"items"}},
@@ -77,7 +77,7 @@ func hostFileSchemas() map[string]*Schema {
 
 func (a *API) hostFileResponse(ctx context.Context, tenantID string, c store.HostFileChange) (hostFileChange, error) {
 	out := hostFileChange{ID: c.ID, AgentID: c.AgentID, Host: c.AgentName, TargetID: c.TargetID, Target: c.TargetName,
-		Connector: c.Connector, Path: c.Path, Fingerprint: c.Fingerprint, PrivateKey: c.PrivateKey, Differences: c.Differences,
+		Connector: c.Connector, Path: c.Path, Fingerprint: c.Fingerprint, KeyFile: c.PrivateKey, Differences: c.Differences,
 		Difference:  projections.HostFileDifference(c.Differences, c.Mode, c.WantMode),
 		Consequence: projections.HostFileConsequence(c.Differences, c.PrivateKey),
 		PutBack:     hostFileNewKey, DetectedAt: c.DetectedAt, Status: "open"}

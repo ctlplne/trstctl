@@ -23,7 +23,7 @@ describe("changed files on hosts", () => {
           connector: "nginx",
           path: "/etc/nginx/tls/shop.key",
           fingerprint: "ab",
-          private_key: true,
+          key_file: true,
           differences: ["missing"],
           difference: "it is gone (deleted or moved)",
           consequence: "Its next reload or restart will fail.",
