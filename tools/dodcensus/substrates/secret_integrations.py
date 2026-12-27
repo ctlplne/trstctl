@@ -1503,10 +1503,16 @@ def _webhook_sync_impl(handler, body: bytes) -> None:
 def _parameter_store_sync_impl(handler, parsed, body: bytes) -> None:
     if (not handler._verify_sigv4(parsed, body, "AKIADODSSM", "dod-aws-ssm-secret", "us-east-1", "ssm", ("content-type", "x-amz-target"))
             or handler.headers.get("Content-Type") != "application/x-amz-json-1.1"
-            or handler.headers.get("X-Amz-Target") != "AmazonSSM.PutParameter"):
+            or handler.headers.get("X-Amz-Target") not in ("AmazonSSM.PutParameter", "AmazonSSM.GetParameter")):
         handler.send_body(401); return
     payload = json.loads(body)
     name = payload.get("Name", "")
+    if handler.headers.get("X-Amz-Target") == "AmazonSSM.GetParameter":
+        # A one-time delivery reads what is there before it writes.
+        if name[1:] not in handler.state.values or payload.get("WithDecryption") is not True:
+            handler.send_body(400, b'{"__type":"ParameterNotFound"}', "application/x-amz-json-1.1"); return
+        handler.send_body(200, json.dumps({"Parameter": {"Name": name, "Type": "SecureString",
+            "Value": handler.state.values[name[1:]].decode()}}).encode(), "application/x-amz-json-1.1"); return
     if not name.startswith("/") or payload.get("Type") != "SecureString" or payload.get("Overwrite") is not True:
         handler.send_body(400, b'{"__type":"ValidationException"}'); return
     key = name[1:]
