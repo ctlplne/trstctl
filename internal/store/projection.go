@@ -169,6 +169,23 @@ func (s *Store) ApplyAgentUpgradeCampaignOpenedTx(ctx context.Context, tx pgx.Tx
 	return err
 }
 
+// ApplyAgentUpgradeReportedTx records an agent's upgrade self-report.
+func (s *Store) ApplyAgentUpgradeReportedTx(ctx context.Context, tx pgx.Tx, tenantID, agentID string, report []byte) error {
+	_, err := tx.Exec(ctx, `UPDATE agents SET upgrade_report = $3 WHERE tenant_id = $1 AND id = $2`, tenantID, agentID, report)
+	return err
+}
+
+// ApplyAgentUpgradeCampaignPacingTx records how a campaign paces itself, as
+// its opening event says.
+func (s *Store) ApplyAgentUpgradeCampaignPacingTx(ctx context.Context, tx pgx.Tx, tenantID, id string, batch int, windows []byte, previous string) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE agent_upgrade_campaigns
+		    SET batch_size = nullif($3, 0), windows = $4, previous_version = nullif($5, '')
+		  WHERE tenant_id = $1 AND id = $2`,
+		tenantID, id, batch, windows, previous)
+	return err
+}
+
 // ApplyAgentUpgradeCampaignAdvancedTx projects a campaign state change (A5).
 //
 // halted_at_ring is only ever SET, never cleared by an advance: it is the
@@ -192,6 +209,7 @@ func (s *Store) ApplyAgentUpgradeCampaignAdvancedTx(ctx context.Context, tx pgx.
 	_, err := tx.Exec(ctx,
 		`UPDATE agent_upgrade_campaigns
 		    SET status = $3, current_ring = $4,
+		        generation = CASE WHEN status = 'halted' AND $3 = 'running' THEN coalesce(dispatch_round, 0) + 1 ELSE generation END,
 		        halted_at_ring = CASE WHEN $5 <> '' THEN $5 ELSE halted_at_ring END,
 		        dispatched_ring = CASE WHEN $3 = 'running' AND NOT (current_ring IN ('', $4) AND status IN ($3, 'pending'))
 		                               THEN NULL ELSE dispatched_ring END,
@@ -226,9 +244,13 @@ func (s *Store) ApplyAgentUpgradeRingDispatchedTx(ctx context.Context, tx pgx.Tx
 	}
 	_, err := tx.Exec(ctx,
 		`UPDATE agent_upgrade_campaigns
-		    SET dispatch_round = $3, dispatched_ring = $4, status = 'running',
-		        current_ring = $4, updated_at = now()
-		  WHERE tenant_id = $1 AND id = $2 AND coalesce(dispatch_round, 0) < $3`,
+		    SET dispatch_round = $3, dispatched_ring = $4,
+		        -- Orders are leaving, so a recorded reason to wait is over.
+		        reason = '',
+		        status = CASE WHEN status = 'complete' THEN status ELSE 'running' END,
+		        current_ring = CASE WHEN status = 'complete' THEN current_ring ELSE $4 END,
+		        updated_at = CASE WHEN dispatch_round = $3 AND current_ring = $4 THEN updated_at ELSE now() END
+		  WHERE tenant_id = $1 AND id = $2 AND coalesce(dispatch_round, 0) <= $3`,
 		tenantID, campaignID, round, ring)
 	return err
 }

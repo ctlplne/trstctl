@@ -30968,6 +30968,33 @@ export const messages = {
   "agents.rollout.signature": { defaultMessage: "Publisher signature (base64)", description: "Staged agent upgrade workflow." },
   "agents.rollout.add": { defaultMessage: "Add another platform", description: "Staged agent upgrade workflow." },
   "agents.rollout.remove": { defaultMessage: "Remove platform", description: "Staged agent upgrade workflow." },
+  "agents.rollout.machines": {
+    defaultMessage:
+      "{upgraded} upgraded, {upgrading} upgrading, {queued} waiting their turn, {off} switched off, {held} held back, {failed} failed, {silent} silent.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.holding": { defaultMessage: "Machines not on the target version", description: "Staged agent upgrade workflow." },
+  "agents.rollout.back": { defaultMessage: "Review going back to {version}", description: "Staged agent upgrade workflow." },
+  "agents.rollout.backPlan": {
+    defaultMessage: "End the rollout to {target} and start a new one that returns agents to {version}, ring by ring.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.release": { defaultMessage: "Official release", description: "Staged agent upgrade workflow." },
+  "agents.rollout.official": { defaultMessage: "Deliver an official release", description: "Staged agent upgrade workflow." },
+  "agents.rollout.batch": { defaultMessage: "Machines changing at once (0 for 50)", description: "Staged agent upgrade workflow." },
+  "agents.rollout.windowDay": { defaultMessage: "Maintenance day (UTC)", description: "Staged agent upgrade workflow." },
+  "agents.rollout.anyTime": { defaultMessage: "Any time", description: "Staged agent upgrade workflow." },
+  "agents.rollout.windowStart": { defaultMessage: "Window starts (HH:MM, UTC)", description: "Staged agent upgrade workflow." },
+  "agents.rollout.windowMinutes": { defaultMessage: "Window length (minutes)", description: "Staged agent upgrade workflow." },
+  "agents.rollout.paceError": { defaultMessage: "Check the number of machines and the maintenance window.", description: "Staged agent upgrade workflow." },
+  "agents.rollout.pacePlan": {
+    defaultMessage: "At most {batch} machines change at once. Machines that are switched off upgrade when they return.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.windowPlan": {
+    defaultMessage: "Orders leave only on {day} from {start} UTC for {minutes} minutes.",
+    description: "Staged agent upgrade workflow.",
+  },
   "agents.rollout.artifactError": {
     defaultMessage: "Check every platform, HTTP or HTTPS URL, 64-digit hexadecimal digest and base64 publisher signature. Each platform must be unique.",
     description: "Staged agent upgrade workflow.",

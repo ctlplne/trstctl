@@ -24,6 +24,9 @@ env:
   GHCR_IMAGE: ghcr.io/${{ github.repository }}
   DOCKERHUB_IMAGE: docker.io/${{ vars.DOCKERHUB_ORG || 'trstctl' }}/trstctl
   NPM_AUDIT_VERSION: "11.16.0"
+  # The public half of the agent release key, which official agents trust. The
+  # private half is a secret that only the package job reads.
+  AGENT_RELEASE_PUBLIC_KEY_B64: ${{ vars.AGENT_RELEASE_PUBLIC_KEY_B64 }}
   # Decimal-byte cap for the exported runtime filesystem, shared with the
   # standard and FIPS CI gates. Five static binaries and the embedded console
   # serve every topology.
@@ -686,6 +689,21 @@ jobs:
 
       - name: Install the pinned nfpm
         run: TRSTCTL_NFPM_INSTALL_DIR="${RUNNER_TEMP}/nfpm" scripts/release/install-nfpm.sh
+
+      # Fails the release when no official agent release key is set: agents
+      # built without one would trust no publisher.
+      - name: Set the agent release signing key
+        env:
+          AGENT_RELEASE_PRIVATE_KEY: ${{ secrets.AGENT_RELEASE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AGENT_RELEASE_PRIVATE_KEY" ] || [ -z "$AGENT_RELEASE_PUBLIC_KEY_B64" ]; then
+            echo "::error::set the AGENT_RELEASE_PRIVATE_KEY secret and the AGENT_RELEASE_PUBLIC_KEY_B64 variable (docs/install.md, Official agent builds)"
+            exit 1
+          fi
+          ( umask 077; printf '%s\n' "$AGENT_RELEASE_PRIVATE_KEY" >"${RUNNER_TEMP}/agent-release.key" )
+          echo "AGENT_RELEASE_KEY_FILE=${RUNNER_TEMP}/agent-release.key" >> "$GITHUB_ENV"
+          echo "TRSTCTL_REQUIRE_AGENT_KEY=1" >> "$GITHUB_ENV"
 
       - name: Build the exact-commit Linux packages
         env:

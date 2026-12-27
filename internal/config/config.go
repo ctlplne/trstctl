@@ -4205,6 +4205,9 @@ type AgentChannel struct {
 	// every artifact a staged upgrade campaign publishes (A68). Empty, the default,
 	// accepts the operator-supplied sha256 pin alone.
 	UpgradePublisherKeyFile string `json:"upgrade_publisher_key_file,omitempty"`
+	// ReleasesDir holds official agent releases, one folder per version, which
+	// campaigns roll out and agents download from this control plane.
+	ReleasesDir string `json:"releases_dir,omitempty"`
 	// ClockSkewWarning is how far an agent's clock may be from the control
 	// plane's, measured on each heartbeat, before the agent is flagged (A194):
 	// a Go duration, default "2m". The agent still times its own certificate
@@ -4849,6 +4852,7 @@ func applyAgentChannelEnv(getenv func(string) string, a *AgentChannel) {
 	setCSV(getenv, "TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS", &a.ClaimableJobKinds)
 	setInt(getenv, "TRSTCTL_AGENT_CHANNEL_MAX_LIVE_CLAIMS_PER_AGENT", &a.MaxLiveClaimsPerAgent)
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_UPGRADE_PUBLISHER_KEY_FILE", &a.UpgradePublisherKeyFile)
+	setString(getenv, "TRSTCTL_AGENT_CHANNEL_RELEASES_DIR", &a.ReleasesDir)
 	setBool(getenv, "TRSTCTL_AGENT_CHANNEL_PROBE_SCANNED_CERTIFICATES", &a.ProbeScannedCertificates)
 }
 

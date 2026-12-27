@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/servicedependents"
@@ -531,6 +532,9 @@ type Deps struct {
 	// AgentUpgradePublisherKeyFile pins the Ed25519 public key every upgrade artifact
 	// must be signed with (A68); empty accepts the sha256 pin alone.
 	AgentUpgradePublisherKeyFile string
+	// AgentReleasesDir holds the official agent releases to serve; empty means
+	// the packaged folder, when it exists.
+	AgentReleasesDir string
 	// LifecycleLeafValidity is the reference leaf lifetime the CA calendar (H5)
 	// measures a parent authority's remaining horizon against, so it can say
 	// "this parent can no longer issue a full-length leaf" before anyone notices
@@ -1053,8 +1057,11 @@ type Server struct {
 	// agentUpgradePublisherKeyDER is the pinned upgrade publisher key (A68), loaded
 	// from Deps.AgentUpgradePublisherKeyFile; nil accepts the sha256 pin alone.
 	agentUpgradePublisherKeyDER []byte
-	agentMetrics                *agentChannelMetrics
-	agentEnroll                 *enroll.Authority // the agent bootstrap-enrollment authority (signs through the agent CA when the channel is on)
+	agentReleases               fleet.Releases
+	// upgradeVerifyGrace overrides campaignVerifyGrace in tests.
+	upgradeVerifyGrace time.Duration
+	agentMetrics       *agentChannelMetrics
+	agentEnroll        *enroll.Authority // the agent bootstrap-enrollment authority (signs through the agent CA when the channel is on)
 
 	// revoc is the served revocation surface (EXC-REVOKE-01): the OCSP responder,
 	// the CRL endpoint, and the CRL freshness scheduler, all signing through the
@@ -2102,6 +2109,7 @@ func (s *Server) configureAgentEnrollment(ctx context.Context, d Deps) error {
 			return errors.New("server: agent channel enabled but the agent CA could not be provisioned")
 		}
 	}
+	s.agentReleases = releasesFolder(d.AgentReleasesDir)
 	if d.AgentUpgradePublisherKeyFile != "" {
 		raw, err := os.ReadFile(d.AgentUpgradePublisherKeyFile) // #nosec G304 -- operator-configured key file path (CWE-22)
 		if err != nil {
@@ -2405,6 +2413,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithAgentClockSkewWarning(s.clockSkewWarning()),
 		api.WithAgentClaimQuota(d.AgentMaxLiveClaimsPerAgent),
 		api.WithAgentUpgradePublisherKey(s.agentUpgradePublisherKeyDER),
+		api.WithAgentReleases(s.agentReleases),
 		api.WithAgentEnroller(ea), api.WithAgentEnrollmentObserver(s.observeAgentEnrollment),
 		api.WithAttestedIssuer(s),
 		api.WithAttestationPrincipalResolver(s),
@@ -3669,6 +3678,7 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	mux.Handle("POST /api/v1/switching/imports", switchingImports)
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/v1/", apiHandler)
+	mux.Handle("GET "+fleet.ReleasePath+"{version}/{file}", publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, releaseDownloads(s.agentReleases))))
 	mux.Handle("/auth/", publicHandler)
 	// Only the status route: /setup itself is the console page that claims the install.
 	mux.Handle("GET /setup/status", publicHandler)

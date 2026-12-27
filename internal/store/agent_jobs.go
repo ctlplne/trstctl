@@ -371,6 +371,14 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			           AND (c.claimed_by_agent_id IS NULL OR c.claim_expires_at < $5)
 			           AND (c.required_agent_role = '' OR c.required_agent_role = ANY($7::text[]))
 			           AND (c.required_agent_id IS NULL OR c.required_agent_id = $2::uuid)
+			           -- An upgrade order is fetched only while its rollout runs or
+			           -- has finished: a paused, halted or superseded one stays
+			           -- queued, also for a machine that returns later.
+			           AND (c.destination <> 'agent.upgrade' OR split_part(c.idempotency_key, ':', 2) = ANY(ARRAY(
+			                 SELECT newest.id::text FROM (
+			                        SELECT u.id, u.status FROM agent_upgrade_campaigns AS u
+			                         WHERE u.tenant_id = $1 ORDER BY u.created_at DESC, u.id DESC LIMIT 1) AS newest
+			                  WHERE newest.status IN ('running', 'complete'))))
 			           -- Unassigned host work must never be won by an arbitrary machine.
 			           -- Retained legacy rows stay pending until explicitly recovered.
 			           AND (c.required_agent_id IS NOT NULL OR

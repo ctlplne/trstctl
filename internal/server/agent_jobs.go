@@ -307,6 +307,10 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 			limit = remaining
 		}
 	}
+	kinds, err = a.withholdUpgradeOutsideWindow(ctx, info.TenantID, kinds)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "rollout maintenance windows are unavailable")
+	}
 	claimed, err := a.store.ClaimAgentJobs(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), kinds, info.Roles, limit, lease, time.Now().UTC())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "claim agent jobs: %v", err)

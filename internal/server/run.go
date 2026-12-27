@@ -1255,6 +1255,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		EnableAgentChannel: cfg.AgentChannel.Enabled, AgentChannelAddr: cfg.AgentChannel.Addr, AgentChannelPublicAddress: cfg.AgentChannel.PublicAddress, AgentHTTPRenewalAddr: cfg.AgentChannel.HTTPRenewalAddr, ESTMTLSAddr: cfg.Protocols.ESTMTLSAddr, ServerTLS: cfg.Server.TLS,
 		AgentClaimableJobKinds: cfg.AgentChannel.ClaimableJobKinds, AgentMaxLiveClaimsPerAgent: cfg.AgentChannel.MaxLiveClaimsPerAgent,
 		AgentUpgradePublisherKeyFile: cfg.AgentChannel.UpgradePublisherKeyFile,
+		AgentReleasesDir:             cfg.AgentChannel.ReleasesDir,
 		AgentCACertFile:              AgentCACertFile(cfg), AgentHeartbeatInterval: agentHeartbeatInterval(cfg), AgentChannelServerName: cfg.AgentChannel.ServerName,
 		AgentClockSkewWarning: agentClockSkewWarning(cfg), AgentRenewExpiredFor: agentRenewExpiredFor(cfg), ProbeScannedCertificates: cfg.AgentChannel.ProbeScannedCertificates,
 	}, nil

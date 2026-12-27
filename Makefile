@@ -35,6 +35,7 @@ LDFLAGS   := -s -w \
 	-X $(BUILDINFO).version=$(VERSION) \
 	-X $(BUILDINFO).commit=$(COMMIT) \
 	-X $(BUILDINFO).date=$(DATE) \
+	-X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 	-X $(LICENSEINFO).builtinPubKeysB64=$(LICENSE_KEYS_B64)
 GO_BUILD  := CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -ldflags '$(LDFLAGS)'
 # The Terraform provider is its own MPL-2.0 module under clients/terraform (see its

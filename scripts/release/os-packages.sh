@@ -52,6 +52,8 @@ date="$(git log -1 --format=%cI "$commit")"
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$commit")"
 export SOURCE_DATE_EPOCH
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
+# The official agent release publisher, which official agents trust.
+ldflags="${ldflags} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64:-}"
 license_ldflags="${ldflags} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:-}"
 arches="${TRSTCTL_PKG_ARCHES:-amd64 arm64}"
 products="${TRSTCTL_PKG_PRODUCTS:-agent server}"
@@ -60,6 +62,15 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# The signed agent builds that the control plane serves for upgrades. A release
+# must have them (TRSTCTL_REQUIRE_AGENT_KEY=1); other builds only when given a
+# publisher key.
+releases=""
+if [ "$prior" != 1 ] && { [ "${TRSTCTL_REQUIRE_AGENT_KEY:-0}" = 1 ] || [ -n "${AGENT_RELEASE_KEY_FILE:-}" ]; }; then
+	releases="${work}/agent-releases"
+	scripts/release/agent-upgrade-bundle.sh "$version_input" "$releases"
+fi
 
 # Fill the maintainer-script templates for one product.
 render_scripts() {
@@ -105,8 +116,9 @@ for arch in $arches; do
 					-o "${stage}/trstctl-agent" ./cmd/trstctl-agent
 				cp deploy/linux/systemd/trstctl-agent.service "${stage}/trstctl-agent.service"
 				cp deploy/linux/systemd/trstctl-agent-root.conf "${stage}/trstctl-agent-root.conf"
+				cp deploy/linux/systemd/trstctl-agent-upgrade.service deploy/linux/systemd/trstctl-agent-upgrade.path "${stage}/"
 				cp deploy/linux/scripts/agent-enable-root.sh "${stage}/agent-enable-root.sh"
-				for helper in agent-allow-service agent-service-action agent-publish-postgresql agent-check-postgresql; do
+				for helper in agent-allow-service agent-service-action agent-publish-postgresql agent-check-postgresql agent-upgrade-guard; do
 					cp "deploy/linux/scripts/${helper}.sh" "${stage}/${helper}.sh"
 				done
 				chmod 0755 "${stage}"/agent-*.sh
@@ -149,7 +161,14 @@ for arch in $arches; do
 		rpm="${pkg_name}-${version}-1.${rpm_arch}.rpm"
 		# Fill the definition's placeholders ourselves: the output must not depend
 		# on how a given nfpm release expands environment variables.
+		# The server package carries the signed builds, for a control plane
+		# without internet access.
+		entry=""
+		if [ "$product" = server ] && [ -n "$releases" ]; then
+			entry="  - src: ${releases}/\n    dst: /usr/share/trstctl/agent-releases/\n    type: tree"
+		fi
 		sed \
+			-e "s|^# @AGENT_RELEASES@\$|${entry}|" \
 			-e "s|\${PKG_STAGE}|${stage}|g" \
 			-e "s|\${PKG_ARCH}|${arch}|g" \
 			-e "s|\${PKG_VERSION}|${pkg_version}|g" \

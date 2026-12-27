@@ -234,3 +234,26 @@ func TestServerServiceReadsTheAccountsFilesAsTheAccount(t *testing.T) {
 		}
 	}
 }
+
+// The guard is the only part of the agent package with the rights to replace
+// the program, so what ships, what it may write and how it goes away are held.
+func TestUpgradeGuardIsShippedConsentedAndRemoved(t *testing.T) {
+	def := read(t, "nfpm-agent.yaml")
+	requireAll(t, "nfpm-agent.yaml", def, "dst: /usr/lib/trstctl-agent/upgrade-guard",
+		"dst: /usr/lib/systemd/system/trstctl-agent-upgrade.service", "dst: /usr/lib/systemd/system/trstctl-agent-upgrade.path")
+	unit := read(t, "systemd/trstctl-agent-upgrade.service")
+	requireAll(t, "trstctl-agent-upgrade.service", unit, "ProtectSystem=strict",
+		"ReadWritePaths=/usr/bin /var/lib/trstctl-agent-upgrade\n", "CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER\n",
+		"ConditionPathExists=|/var/lib/trstctl-agent-upgrade/state/journal.json")
+	requireAll(t, "trstctl-agent.service", read(t, "systemd/trstctl-agent.service"),
+		"ReadWritePaths=-/var/lib/trstctl-agent-upgrade/inbox\n")
+	requireAll(t, "postinstall.sh", read(t, "scripts/postinstall.sh"), "TRSTCTL_AGENT_UPGRADES", "upgrade-setup --allow", "^allow=yes")
+	requireAll(t, "preremove.sh", read(t, "scripts/preremove.sh"), "trstctl-agent-upgrade.path", "find /var/lib/trstctl-agent-upgrade -type f -delete")
+	requireAll(t, "os-packages.sh", read(t, "../../scripts/release/os-packages.sh"),
+		"trstctl-agent-upgrade.service", "agent-upgrade-guard", "officialPublisherKeysB64")
+	requireAll(t, "macos-pkg.sh", read(t, "../../scripts/release/macos-pkg.sh"),
+		"io.trstctl.agent.upgrade.plist", "trstctl-agent-upgrade-guard", "officialPublisherKeysB64")
+	requireAll(t, "agent-upgrade-bundle.sh", read(t, "../../scripts/release/agent-upgrade-bundle.sh"),
+		"no official agent release key", "git grep -qF", "upgrade-keys")
+	requireAll(t, "release.yml", read(t, "../../.github/workflows/release.yml"), "TRSTCTL_REQUIRE_AGENT_KEY=1")
+}

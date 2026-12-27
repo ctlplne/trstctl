@@ -42,9 +42,9 @@ import (
 	"trstctl.com/trstctl/internal/agent/secretinject"
 	"trstctl.com/trstctl/internal/agent/sshdiscovery"
 	"trstctl.com/trstctl/internal/agent/transport"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/connector"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -64,6 +64,25 @@ const exitSettings = 78
 func main() {
 	// The runtime distrust list guards the process default transport too (eMudhra, Part 2).
 	netsec.HardenProcessDefaults()
+	if len(os.Args) > 1 && os.Args[1] == "upgrade-keys" {
+		upgradeKeysCommand(os.Stdout)
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "upgrade-guard" || os.Args[1] == "upgrade-setup") {
+		var err error
+		if os.Args[1] == "upgrade-guard" {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			err = upgradeGuardCommand(ctx, os.Args[2:], os.Stdout)
+			stop()
+		} else {
+			err = upgradeSetupCommand(os.Args[2:], os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	// The connector module author's commands need no enrollment and no flags of
 	// the running agent.
 	if len(os.Args) > 1 && os.Args[1] == "module" {
@@ -118,8 +137,10 @@ func main() {
 	inventoryPrivateKeyRoots := flag.String("inventory-private-key-roots", "", "comma-separated directories whose private-key material the agent locates and classifies without sending key bytes")
 	relayClaim := flag.Bool("relay-claim", false, "claim certificate lifecycle jobs allowed by this agent's enrolled roles: host agents execute destinations assigned to their agent ID using --host-exec-profile; network agents execute appliance work in their segment. Off by default; enable deliberately because jobs may redeem credentials")
 	adcsCertutil := flag.String("adcs-certutil", relay.CertutilPath, "path of certutil.exe for AD CS CA database reads on a domain-joined Windows relay (A162): the relay runs it as its own domain identity and returns per-disposition counts only. Defaults to certutil.exe on Windows; empty disables the reads")
-	upgradePublisherKeyFile := flag.String("upgrade-publisher-key", "", "path to the upgrade publisher's Ed25519 public key (PEM) this agent pins (A68); required with --self-upgrade, and every staged artifact must carry its signature")
-	selfUpgrade := flag.Bool("self-upgrade", false, "claim this agent's own agent.upgrade jobs from staged rollout campaigns (epic A5): download the campaign's artifact for this platform, verify its sha256, swap the binary, and restart. Off by default because it replaces this executable — the control-plane operator starts the campaign, but replacing the binary on THIS machine is this machine's operator's decision. The previous binary is kept beside it as .old")
+	upgradePublisherKeyFile := flag.String("upgrade-publisher-key", "", "public key (PEM) of the release publisher this agent trusts instead of the official one; for builds that you make yourself")
+	selfUpgrade := flag.Bool("self-upgrade", false, "take part in staged rollouts: the machine owner's consent for an agent that is started by hand. Installed agents get it from the consent file that upgrade-setup writes. A signed build replaces this program through the upgrade guard, which takes it back when it does not work")
+	upgradeDir := flag.String("upgrade-dir", "", "folder of the upgrade guard (default: the platform's)")
+	upgradeConsentFile := flag.String("upgrade-consent-file", "", "the machine owner's upgrade consent file (default: the platform's)")
 	hostExecProfile := flag.String("host-exec-profile", "", "path to this host's connector exec profile: the operator-owned allowlist of directories a deploy may write and commands it may run (epic D1). A file rather than flags, because it is the boundary that stops a compromised control plane running arbitrary commands here — and because it describes THIS machine's paths and binaries. Without it the agent claims no file/reload deploys")
 	hostRollbackDir := flag.String("host-rollback-dir", "", "directory for this agent's encrypted, two-generation connector predecessor bundles (AUD32/G1): a host agent's deploys and a host or network relay's Envoy TLS posture (A104). Empty stores them beside --key under host-rollbacks. The bundles never return to the control plane and are required for rollback after restart")
 	enrollProxyListen := flag.String("enroll-proxy-listen", "", "serve a LAN-local ACME/EST/SCEP proxy on this address for hosts and devices in this segment that have no route to the control plane (epic A4). The proxy is pass-through: it forwards protocol traffic unaltered, adds no credential of its own, and makes no trust decision — the control plane's validators and policy still decide. Empty disables it")
@@ -620,6 +641,8 @@ func main() {
 		relayClaim:                        *relayClaim,
 		adcsCertutil:                      strings.TrimSpace(*adcsCertutil),
 		selfUpgrade:                       *selfUpgrade,
+		upgradeDir:                        strings.TrimSpace(*upgradeDir),
+		upgradeConsentFile:                strings.TrimSpace(*upgradeConsentFile),
 		upgradePublisherKeyFile:           strings.TrimSpace(*upgradePublisherKeyFile),
 		workloadAPISocket:                 *workloadAPISocket,
 		enrollProxyListen:                 *enrollProxyListen,
@@ -787,6 +810,8 @@ type agentOptions struct {
 	// this machine's operator's decision, made here, not implied by a
 	// control-plane campaign alone.
 	selfUpgrade bool
+	// upgradeDir and upgradeConsentFile override the platform's places.
+	upgradeDir, upgradeConsentFile string
 	// upgradePublisherKeyFile pins the publisher key an artifact's signature must
 	// verify against (A68); empty keeps the digest pin as the only control.
 	upgradePublisherKeyFile string
@@ -873,8 +898,8 @@ var errAgentIdentityRotated = errors.New("agent identity rotated; reconnect the 
 // channel and every client derived from it, then dials again with the new key and
 // certificate before another heartbeat, job, or renewal is attempted.
 func runAgent(ctx context.Context, o agentOptions) error {
-	if o.selfUpgrade && strings.TrimSpace(o.upgradePublisherKeyFile) == "" {
-		return errors.New("--self-upgrade requires --upgrade-publisher-key; a campaign-supplied sha256 cannot authorize a new executable")
+	if o.selfUpgrade && o.upgradePublisherKeyFile == "" && len(fleet.OfficialPublisherKeys()) == 0 {
+		return fmt.Errorf("--self-upgrade: %w", fleet.ErrNoPublisherKey)
 	}
 	if waitsAsOffboarded(o) {
 		return waitOffboarded(ctx, os.Stderr, o)
@@ -977,6 +1002,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		}
 	}
 
+	upgrades := upgradeSetting(o)
 	a, err := bootstrapAgent(ctx, o, agent.Config{
 		CommonName:     o.commonName,
 		BootstrapToken: token,
@@ -1054,6 +1080,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		revocationIssuedAt: &atomic.Int64{},
 		executors: func() *transport.ExecutorReport {
 			report := executorCensus(o, relayCAStatus)
+			report.Upgrade = upgrades.report()
 			report.SSHTrust = sshFleet.Readiness()
 			if reason := pendingReportError.Load(); reason != nil {
 				report.PendingReportError = *reason
@@ -1157,6 +1184,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// actually carries the network role — a host agent that turned the flag on
 	// would poll forever and be handed nothing, which reads as a stalled fabric
 	// instead of a misconfiguration.
+	// A machine that is ready for upgrades claims its own orders, whether the
+	// consent came from the file or from --self-upgrade.
+	o.selfUpgrade = len(upgrades.keys) > 0
 	relayTimer, relayCh, hostProfile := relayLoopFor(o, a, conn)
 	claimsEnabled := relayCh != nil
 	// The gateway claims its own session jobs through the report store, with no
@@ -1244,31 +1274,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if relayTimer != nil {
 		defer relayTimer.Stop()
 	}
-	// A5: this agent's own upgrade executor. Built once — the executable path
-	// and version do not change for the life of the process, and a nil selfUp
+	// A5: this agent's own upgrade executor. Built once per session, and nil
 	// means the claim loop never asks for the kind.
-	var selfUp *relay.SelfUpgrade
-	if o.selfUpgrade {
-		if exe, exeErr := os.Executable(); exeErr != nil {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: --self-upgrade disabled: cannot locate own executable:", exeErr)
-		} else {
-			selfUp = &relay.SelfUpgrade{
-				ExecutablePath:  exe,
-				CurrentVersion:  buildinfo.Version(),
-				PublisherKeyDER: upgradePublisherKey(o.upgradePublisherKeyFile),
-				// Private ranges allowed, deliberately: this agent lives inside
-				// the customer network and an air-gapped estate's artifact
-				// mirror is RFC1918 by construction. The agent checks the
-				// pinned publisher signature before fetching, then checks the
-				// digest before staging. Loopback, link-local and other SSRF classes
-				// stay blocked.
-				Client: netsec.SafeClientWithOptions(5*time.Minute, netsec.SafeClientOptions{
-					AllowPrivateCIDRs: rfc1918AndULA(),
-				}),
-				Restart: restartSelf,
-			}
-		}
-	}
+	selfUp := upgrades.executor(o)
 
 	// B3: the SPIFFE Workload API, served on this host for the workloads that
 	// run on it. Its own goroutine because it is a listener rather than a
@@ -1321,6 +1329,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 					fmt.Println(notice)
 				}
 				heartbeatFailures = 0
+				upgrades.heartbeatAccepted(time.Duration(resp.NextHeartbeatSeconds) * time.Second)
 				journalUploader.afterHeartbeat(ctx, ch.c, reconnected)
 				renewer.afterHeartbeat(ctx, ch.c)
 				resetTimer(heartbeatTimer, heartbeatDelaySeconds(resp.NextHeartbeatSeconds, defaultHeartbeatInterval, rng))
@@ -2425,27 +2434,6 @@ func nextRotationDelay(rotateEvery time.Duration, notAfter, now time.Time, rng *
 		target = time.Second
 	}
 	return target
-}
-
-// upgradePublisherKey reads the pinned upgrade publisher key (A68). An
-// unreadable or non-public-key file is fatal: an operator who pinned a key
-// meant it, and silently falling back to the digest pin would be the opposite
-// of what they configured.
-func upgradePublisherKey(path string) []byte {
-	if path == "" {
-		return nil
-	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-named key file (CWE-22)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: --upgrade-publisher-key:", err)
-		os.Exit(2)
-	}
-	key, err := crypto.ParsePublicKeyPEM(raw)
-	if err != nil || key.Algorithm != crypto.Ed25519 {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: --upgrade-publisher-key must be one Ed25519 PUBLIC KEY PEM block:", err)
-		os.Exit(2)
-	}
-	return key.DER
 }
 
 // windowsFileCustody refuses, on Windows, a file the agent is about to trust

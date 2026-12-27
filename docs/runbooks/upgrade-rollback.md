@@ -56,6 +56,11 @@ pipelines on a test installation first.
 - **An offline site's CA key in an HSM needs an Enterprise license**, like the other keys that an
   HSM or a cloud KMS holds. Without one the control plane refuses the site's next delegation and
   says so; a TPM or software custody stays free.
+- **`--self-upgrade` alone no longer replaces an agent.** The upgrade guard does it, and it takes
+  back a build that does not work. Run `sudo trstctl-agent upgrade-setup --allow` once on each
+  such machine, after its agent package was upgraded; with a key of your own, add
+  `--key publisher.pub`. See
+  [upgrade agents from the control plane](../install.md#upgrade-agents-from-the-control-plane).
 - **An agent ID belongs to one workload, and a shared issuer needs a bound.** See the
   "Before you upgrade" list in the changelog: register the agent IDs that wait, add
   `bound_subjects`, or `bound_claims` on a claim that names you (such as `repository_owner`),

@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/agent/upgradeguard"
 	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/netsec"
@@ -29,31 +31,46 @@ const KindAgentUpgrade = "agent.upgrade"
 // and either way the answer is a refusal, not a full disk (AN-7 in miniature).
 const maxUpgradeArtifactBytes = 512 << 20
 
-// SelfUpgrade is what the executor needs to replace this agent's binary. nil
-// disables the kind entirely — the loop does not even ask for it.
+// SelfUpgrade is what the executor needs to hand a new build to the upgrade
+// guard. nil disables the kind entirely: the loop does not even ask for it.
 type SelfUpgrade struct {
-	// ExecutablePath is this process's own binary, from os.Executable().
-	ExecutablePath string
+	// Guard names the folders of the upgrade guard, which alone replaces the
+	// program, so that an agent without root can be upgraded and a build that
+	// does not come back is taken back.
+	Guard upgradeguard.Layout
 	// CurrentVersion is buildinfo.Version(); a job targeting it is already
 	// satisfied and reports executed without downloading anything.
 	CurrentVersion string
+	// PublisherKeys are the Ed25519 public keys (PKIX DER) that this machine
+	// trusts. An artifact that none of them signed is refused before any
+	// download. The guard checks again with its own reading of the keys.
+	PublisherKeys [][]byte
 	// Client fetches artifacts. The agent binary injects one whose egress
-	// posture matches the deployment (private mirrors allowed — an air-gapped
+	// posture matches the deployment (private mirrors allowed: an air-gapped
 	// estate's artifact host is RFC1918 by construction). Nil falls back to
-	// the SSRF-safe public-only client, which is the right default for any
-	// caller that did not think about egress.
+	// the SSRF-safe public-only client.
 	Client *http.Client
-	// Restart hands control to the new binary after a successful stage:
-	// exec on Unix, exit-for-the-service-manager on Windows. It runs AFTER
-	// the executed report has been delivered, because exec never returns and
-	// an unreported success would read as silence — the exact signal that
-	// halts the ring. Nil skips the restart (tests, and "stage now, restart
-	// in the window" setups).
-	// PublisherKeyDER pins the upgrade publisher's Ed25519 public key (PKIX DER,
-	// A68). An artifact whose signature does not verify is refused before any
-	// download or binary swap. Nil disables executable staging.
-	PublisherKeyDER []byte
-	Restart         func() error
+	// ControlPlaneURL and ControlPlaneClient fetch the builds that the control
+	// plane serves itself, under the address this agent already enrolls at.
+	ControlPlaneURL    string
+	ControlPlaneClient *http.Client
+	// ControlPlane is the agent channel address, which the guard probes to
+	// tell a broken build from a control plane that is down.
+	ControlPlane string
+	// Start wakes the guard after the request is written, where no service
+	// manager watches for it.
+	Start func() error
+}
+
+// source picks the address and client for one artifact. A build served by the
+// control plane is fetched from the address that this agent knows it by,
+// whatever host name the campaign was opened with.
+func (su *SelfUpgrade) source(artifactURL string) (string, *http.Client) {
+	if u, err := url.Parse(artifactURL); err == nil && strings.HasPrefix(u.Path, fleet.ReleasePath) &&
+		su.ControlPlaneURL != "" && su.ControlPlaneClient != nil {
+		return strings.TrimRight(su.ControlPlaneURL, "/") + u.Path, su.ControlPlaneClient
+	}
+	return artifactURL, su.client()
 }
 
 func (su *SelfUpgrade) client() *http.Client {
@@ -68,13 +85,12 @@ func (su *SelfUpgrade) client() *http.Client {
 }
 
 // runSelfUpgrade executes one agent.upgrade job: pick this platform's
-// artifact, download, verify the digest, swap the binary, report, restart.
+// artifact, download, verify it, report, and hand it to the upgrade guard.
 //
-// Report BEFORE restart, always: exec replaces the process image and an
-// unsent report is a silent ring. The receipt therefore means "the new binary
-// is staged and verified, restart initiated" — the campaign's proof the new
-// build actually RUNS is the version the reconnected agent reports, not this
-// receipt, and the sweep scores exactly that.
+// Report BEFORE the hand-over, always: the guard restarts this agent. The
+// receipt therefore means "the new build is checked and handed over". That the
+// build actually runs is the version the reconnected agent reports, and that it
+// was taken back is what the guard tells the next heartbeats.
 func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) bool {
 	if su == nil {
 		// Defensive: the kind is only claimed when su != nil, but a report is
@@ -83,7 +99,7 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 		report(ctx, ch, job, OutcomeFailed, "self-upgrade is not enabled on this agent")
 		return false
 	}
-	if len(su.PublisherKeyDER) == 0 {
+	if len(su.PublisherKeys) == 0 {
 		report(ctx, ch, job, OutcomeFailed, "upgrade publisher key is not pinned on this agent")
 		return false
 	}
@@ -103,6 +119,13 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 		report(ctx, ch, job, OutcomeExecuted, "already on the target version")
 		return true
 	}
+	// A redelivery of an order that the guard has already settled here. The
+	// same round would only fail the same way.
+	if last, ok := su.Guard.LatestResult(); ok && last.CampaignID == intent.CampaignID && last.Round == intent.Round &&
+		last.Status != upgradeguard.ResultUpgraded {
+		report(ctx, ch, job, OutcomeFailed, "the upgrade was already tried and taken back on this machine")
+		return false
+	}
 	artifact, ok := fleet.ArtifactFor(intent.Artifacts, runtime.GOOS, runtime.GOARCH)
 	if !ok {
 		// The campaign published builds, none for this platform. The closed
@@ -111,14 +134,16 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 		report(ctx, ch, job, OutcomeFailed, "no artifact published for this agent's platform")
 		return false
 	}
-	if err := fleet.VerifyArtifactSignature(fleet.Artifact{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: artifact.SHA256, Signature: artifact.Signature},
-		intent.TargetVersion, su.PublisherKeyDER); err != nil {
+	if err := fleet.VerifyWithAnyKey(fleet.Artifact{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: artifact.SHA256, Signature: artifact.Signature},
+		intent.TargetVersion, su.PublisherKeys); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: self-upgrade:", err)
 		report(ctx, ch, job, OutcomeFailed, upgradePublisherRefusal)
 		return false
 	}
 
-	staged, err := downloadUpgradeArtifact(ctx, su.client(), artifact, su.ExecutablePath)
+	address, client := su.source(artifact.URL)
+	artifact.URL = address
+	staged, err := downloadUpgradeArtifact(ctx, client, artifact, su.Guard.Staged())
 	if err != nil {
 		// The error detail stays local (stderr); the report carries a closed
 		// phrase. A download error can echo URLs with embedded tokens, and
@@ -127,23 +152,23 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 		report(ctx, ch, job, OutcomeFailed, upgradeFailurePhrase(err))
 		return false
 	}
-	if err := swapBinary(su.ExecutablePath, staged); err != nil {
+	if err := os.Rename(staged, su.Guard.Staged()); err != nil {
 		_ = os.Remove(staged)
 		fmt.Fprintln(os.Stderr, "trstctl-agent: self-upgrade:", err)
-		report(ctx, ch, job, OutcomeFailed, "could not stage the new binary over the running one")
+		report(ctx, ch, job, OutcomeFailed, "could not hand the new build to the upgrade guard")
 		return false
 	}
 
-	report(ctx, ch, job, OutcomeExecuted, "staged "+intent.TargetVersion+"; restarting to load it")
-	if su.Restart != nil {
-		if err := su.Restart(); err != nil {
-			// The report is already gone and cannot be amended — which is the
-			// honest shape: the stage DID succeed. If this process never
-			// comes back on the new version, the ring's grace expires and the
-			// campaign halts on silence, which is the correct verdict for an
-			// agent that could not restart itself.
-			fmt.Fprintln(os.Stderr, "trstctl-agent: self-upgrade restart failed:", err)
-		}
+	report(ctx, ch, job, OutcomeExecuted, "checked "+intent.TargetVersion+"; the upgrade guard installs it")
+	err = su.Guard.Submit(upgradeguard.Request{CampaignID: intent.CampaignID, Round: intent.Round,
+		Version: intent.TargetVersion, Signature: artifact.Signature, ControlPlane: su.ControlPlane})
+	if err == nil && su.Start != nil {
+		err = su.Start()
+	}
+	if err != nil {
+		// The report is already gone. The machine stays on its old build, and
+		// the campaign halts when the new version never appears.
+		fmt.Fprintln(os.Stderr, "trstctl-agent: self-upgrade: the upgrade guard was not started:", err)
 	}
 	return true
 }
@@ -164,10 +189,9 @@ func upgradeFailurePhrase(err error) string {
 	return "artifact download failed"
 }
 
-// downloadUpgradeArtifact fetches the artifact next to the executable (same
-// filesystem, so the final rename is atomic) and verifies its digest before
-// anything touches the running binary. It returns the staged temp path.
-func downloadUpgradeArtifact(ctx context.Context, client *http.Client, artifact fleet.Artifact, exePath string) (string, error) {
+// downloadUpgradeArtifact fetches the artifact next to its destination and
+// verifies its digest. It returns the staged temp path.
+func downloadUpgradeArtifact(ctx context.Context, client *http.Client, artifact fleet.Artifact, destination string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, artifact.URL, nil)
 	if err != nil {
 		return "", fmt.Errorf("build artifact request: %w", err)
@@ -181,10 +205,10 @@ func downloadUpgradeArtifact(ctx context.Context, client *http.Client, artifact 
 		return "", fmt.Errorf("fetch artifact: unexpected status %d", resp.StatusCode)
 	}
 
-	dir := filepath.Dir(exePath)
+	dir := filepath.Dir(destination)
 	tmp, err := os.CreateTemp(dir, ".trstctl-agent-upgrade-*")
 	if err != nil {
-		return "", fmt.Errorf("stage artifact beside the executable: %w", err)
+		return "", fmt.Errorf("stage artifact: %w", err)
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() {
@@ -221,39 +245,9 @@ func downloadUpgradeArtifact(ctx context.Context, client *http.Client, artifact 
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	if err := os.Chmod(tmpPath, 0o755); err != nil { // #nosec G302 -- the file IS the executable being installed; 0755 is its required mode (CWE-276)
+	if err := os.Chmod(tmpPath, 0o700); err != nil { // #nosec G302 -- the guard copies it before it installs it; 0700 keeps it private until then (CWE-276)
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
 	return tmpPath, nil
-}
-
-// swapBinary moves the running executable aside and the staged one into place.
-//
-// Two renames, not a copy: renames are atomic on one filesystem and the temp
-// file was created beside the executable for exactly that reason. The old
-// binary stays as <exe>.old — deliberately, because a machine whose new build
-// cannot start needs something a human can put back without a download.
-//
-// This works on Windows too: a RUNNING executable's file can be renamed (its
-// image is mapped), it just cannot be deleted or overwritten in place — which
-// is why the sequence is rename-away then rename-in, never copy-over.
-func swapBinary(exePath, staged string) error {
-	old := exePath + ".old"
-	// A leftover .old from the previous upgrade is expected; on Windows it can
-	// linger while unmapped. Best-effort removal — if it cannot be removed the
-	// rename below fails and reports honestly.
-	_ = os.Remove(old)
-	if err := os.Rename(exePath, old); err != nil {
-		return fmt.Errorf("move the running binary aside: %w", err)
-	}
-	if err := os.Rename(staged, exePath); err != nil {
-		// Put the world back: the running binary must keep its name, or the
-		// next service-manager restart finds nothing to start.
-		if restoreErr := os.Rename(old, exePath); restoreErr != nil {
-			return fmt.Errorf("install the new binary: %v; AND restoring the old one failed: %w", err, restoreErr)
-		}
-		return fmt.Errorf("install the new binary: %w", err)
-	}
-	return nil
 }

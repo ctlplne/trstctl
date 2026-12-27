@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Agent, AgentUpgradeCampaign } from "@/lib/api";
-import type { AgentRingInput, AgentRingAutoAssignInput, AgentRingAutoAssignment } from "@/lib/api-types.gen";
+import type { AgentRingInput, AgentRingAutoAssignInput, AgentRingAutoAssignment, AgentUpgradeCampaignInput } from "@/lib/api-types.gen";
 
 export type RolloutAgent = Agent & { upgrade_ring?: string };
 export type RolloutSnapshot = AgentUpgradeCampaign & { review_revision?: string };
@@ -97,17 +97,38 @@ const artifact = z.object({
     .trim()
     .regex(/^[A-Za-z0-9+/]{86}==$/),
 });
+export const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export const rolloutInput = z
   .object({
-    mode: z.enum(["observe", "dispatch"]),
-    target_version: z.string().trim().min(1),
+    mode: z.enum(["observe", "dispatch", "release"]),
+    target_version: z.string().trim(),
+    release: z.string(),
     soak_seconds: z.number().int().min(0).max(604800),
+    batch_size: z.number().int().min(0).max(1000),
+    window_day: z.enum([...days, ""]),
+    window_start: z.string(),
+    window_minutes: z.number().int().min(15).max(1440),
     artifacts: z.array(artifact),
   })
+  .refine(({ mode, release }) => mode !== "release" || release !== "", { path: ["release"] })
+  .refine(({ mode, target_version }) => mode === "release" || target_version !== "", { path: ["target_version"] })
+  .refine(({ window_day, window_start }) => window_day === "" || /^([01]\d|2[0-3]):[0-5]\d$/.test(window_start), { path: ["window_start"] })
   .refine(
     ({ mode, artifacts }) =>
-      mode === "observe"
+      mode !== "dispatch"
         ? artifacts.length === 0
         : artifacts.length > 0 && new Set(artifacts.map((a) => JSON.stringify([a.os.toLowerCase(), a.arch.toLowerCase()]))).size === artifacts.length,
     { path: ["artifacts"] },
   );
+
+// startRequest is the exact request a reviewed start sends.
+export function startRequest(input: z.infer<typeof rolloutInput>): AgentUpgradeCampaignInput {
+  const { mode, artifacts, release, target_version, soak_seconds, batch_size, window_day, window_start, window_minutes } = input;
+  return {
+    soak_seconds,
+    ...(mode === "release" ? { release } : { target_version }),
+    ...(mode === "dispatch" ? { artifacts } : {}),
+    ...(batch_size > 0 ? { batch_size } : {}),
+    ...(window_day ? { maintenance_windows: [{ days: [window_day], start: window_start, minutes: window_minutes }] } : {}),
+  };
+}

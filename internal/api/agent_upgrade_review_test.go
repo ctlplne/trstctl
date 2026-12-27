@@ -61,16 +61,20 @@ func (m unavailableUpgradeMetric) AgentRingCounts(context.Context, string) (map[
 func (m unavailableUpgradeMetric) AgentVersionHistogram(context.Context, string) (map[string]int, error) {
 	return map[string]int{}, m.failure("version counts")
 }
-func (m unavailableUpgradeMetric) ActiveAgentUpgradeCampaign(context.Context, string) (store.AgentUpgradeCampaign, bool, error) {
+func (m unavailableUpgradeMetric) LatestAgentUpgradeCampaign(context.Context, string) (store.AgentUpgradeCampaign, bool, error) {
 	return store.AgentUpgradeCampaign{ID: "test", Status: "running"}, true, nil
 }
 func (m unavailableUpgradeMetric) AgentSelfCheckSummaryByPrefix(context.Context, string, string) (store.AgentSelfCheckSummary, error) {
 	return store.AgentSelfCheckSummary{}, m.failure("functional checks")
 }
 
+func (m unavailableUpgradeMetric) AgentUpgradeMachines(context.Context, string, string) ([]store.UpgradeMachine, error) {
+	return nil, m.failure("machine states")
+}
+
 func TestUpgradeReviewRejectsPartialReads(t *testing.T) {
 	a := New(nil, nil, nil)
-	for _, failure := range []string{"ring counts", "version counts", "functional checks"} {
+	for _, failure := range []string{"ring counts", "version counts", "machine states", "functional checks"} {
 		w := httptest.NewRecorder()
 		a.serveUpgradeReview(w, t.Context(), "fixture", unavailableUpgradeMetric(failure))
 		body := w.Body.String()

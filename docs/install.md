@@ -748,6 +748,9 @@ unset TRSTCTL_TOKEN
 
 ## Kubernetes (agent)
 
+Upgrade these agents with the DaemonSet or Helm rollout. Staged rollouts from the control
+plane are for [installed agents](#upgrade-agents-from-the-control-plane).
+
 In a cluster, the agent runs as a **DaemonSet**, so that every node is covered. A
 Deployment beside it issues certificates for the cluster: for trstctl's own
 `Certificate` objects, for cert-manager, and for approved Kubernetes
@@ -1310,6 +1313,79 @@ the new unit limits. `enable-root --off` undoes it.
 
 Remove the packages as [uninstall](uninstall.md#linux-packages) describes.
 
+### Upgrade agents from the control plane
+
+Staged rollouts (**Agents**, *Staged agent upgrades*; `trstctl-cli agents upgrade-campaign`)
+replace the agent on machines whose owner allowed it. Without that consent nothing on a
+machine changes.
+
+**Allow it at installation**, also unattended:
+
+| Platform | At installation | Later |
+|---|---|---|
+| Linux packages | `sudo TRSTCTL_AGENT_UPGRADES=yes apt install ./trstctl-agent_*.deb` (or `dnf`), or put `/etc/trstctl-agent/upgrade.conf` with `allow=yes` there first | `sudo trstctl-agent upgrade-setup --allow` |
+| macOS package | put `/etc/trstctl-agent/upgrade.conf` with `allow=yes` there first | `sudo trstctl-agent upgrade-setup --allow` |
+| Windows MSI | `msiexec /i trstctl-agent.msi ... ALLOWUPGRADES=1` | install the MSI again with `ALLOWUPGRADES=1` |
+
+`upgrade-setup --off` withdraws it. Official packages trust the official release key. For builds
+that you make yourself, add `--key publisher.pub` (or `publisher_key_file=` in `upgrade.conf`,
+or `TRSTCTL_AGENT_UPGRADE_KEY` at a Linux installation).
+
+**How a machine replaces its agent.** The agent, which keeps running without root on Linux,
+only checks the signature, downloads the build and hands it over. The *upgrade guard*, a small
+unit of its own (`trstctl-agent-upgrade.path` and `.service`; on macOS the daemon
+`io.trstctl.agent.upgrade`; on Windows a separate process and a start-up task), checks the
+signature again with the key in the administrator's file, keeps the running build, puts the new
+one in place and restarts the agent. It installs only a build newer than the installed one, or
+one that this machine ran before. It takes nothing else from the agent.
+
+**Healthy** means that the new build started, read its identity, reached the control plane over
+its mutually authenticated channel and had its heartbeats accepted for one minute in one
+process. A build that is not healthy within 3 minutes is replaced by the previous one, which
+reports it, and the rollout halts. While the control plane does not answer at all, the guard
+waits, up to 30 minutes. The guard itself is always the build that worked before. It writes
+down every step first: after a power cut it finishes or undoes the upgrade at the next start,
+and after three starts without a healthy build it goes back.
+
+The identity key, certificate and local state stay where they are. Every release keeps the
+format that the release before it reads, so the previous build can read what the new one wrote.
+
+**During a rollout** the broad ring goes out in batches (`batch_size`, 50 unless you say), only
+inside the maintenance windows if you set them (`maintenance_windows`, in UTC). A machine that
+was switched off when its turn came is counted apart and upgrades when it returns. A machine
+that took the update and went quiet, and every failure, halts the rollout. The page and
+`upgrade-campaign show` name each machine that is not on the target version and why.
+**Going back** (`{"go_back": true}`, or the button) ends the rollout and returns the fleet to
+the release it came from, ring by ring.
+
+An agent of release 0.7.5 or earlier can be upgraded only where it was started with
+`--self-upgrade`; it cannot go back by itself, and the rollout view says so.
+
+**Kubernetes** agents are not upgraded this way: roll them out with the DaemonSet or Helm
+release, as any workload.
+
+#### Official agent builds
+
+A release signs one agent build per platform with the agent release key and puts them into the
+control-plane packages under `/usr/share/trstctl/agent-releases/<version>/`, so that a control
+plane without internet access can serve them. Open a rollout with `{"release": "v0.8.0"}`, or
+choose *Deliver an official release*. To add a release by hand, copy its folder into the folder
+named by `TRSTCTL_AGENT_CHANNEL_RELEASES_DIR`. The control plane holds no signing key: whoever
+takes it over can offer only builds that the publisher signed.
+
+The release owner creates the key once, on a machine that is not part of any deployment:
+
+```sh
+openssl genpkey -algorithm ed25519 -out agent-release.key
+openssl pkey -in agent-release.key -pubout -out agent-release.pub
+openssl base64 -A -in agent-release.pub
+```
+
+The base64 line goes into the repository variable `AGENT_RELEASE_PUBLIC_KEY_B64`, the content of
+`agent-release.key` into the secret `AGENT_RELEASE_PRIVATE_KEY`. Keep the only other copy of the
+private key offline. The release fails when either is missing, when the public key is one that
+appears in the repository, or when a build trusts anything else.
+
 ### Upgrade, back up and restore
 
 [Upgrading the Linux packages](runbooks/upgrade-packages.md)
@@ -1397,6 +1473,9 @@ sudo systemctl enable --now trstctl-agent
 
 ## macOS (agent)
 
+To let the control plane upgrade it, see
+[upgrade agents from the control plane](#upgrade-agents-from-the-control-plane).
+
 Each tagged release publishes `trstctl-agent_<version>_darwin_universal.pkg`
 (Intel and Apple silicon) with a `trstctl-agent-macos_<version>_SHA256SUMS` file
 and SLSA provenance (`trstctl-agent-macos.intoto.jsonl`). Install and upgrade
@@ -1442,6 +1521,9 @@ The agent installs certificates into the login/keychain destinations you
 configure and never moves private keys off the host.
 
 ## Windows (agent)
+
+To let the control plane upgrade it, add `ALLOWUPGRADES=1`; see
+[upgrade agents from the control plane](#upgrade-agents-from-the-control-plane).
 
 On Windows the agent runs as a **Service Control Manager (SCM) service** and
 installs certificates into the Windows certificate store (CryptoAPI / CNG).

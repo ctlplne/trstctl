@@ -394,9 +394,13 @@ func TestServedDispatchedSilenceHaltsAfterGrace(t *testing.T) {
 		t.Fatalf("status = %q inside the grace window, want running — a slow download is not a "+
 			"verdict", view.Status)
 	}
-	// Age the dispatch past the grace; the agent never reported and never
-	// arrived on the target version.
+	// The agent fetched the order, which is taking the update. Age the dispatch
+	// past the grace; it never reported and never arrived on the target version.
 	if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(),
+			`UPDATE outbox SET claim_attempts = 1 WHERE tenant_id = $1 AND destination = 'agent.upgrade'`, h.tenant); err != nil {
+			return err
+		}
 		_, err := tx.Exec(t.Context(),
 			`UPDATE agent_upgrade_dispatches SET dispatched_at = dispatched_at - interval '30 minutes'
 			  WHERE tenant_id = $1`, h.tenant)

@@ -5,6 +5,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Highlights
 
+- A whole fleet of agents upgrades from the console, API or command line. Installers take the
+  machine owner's consent, a build that does not work is taken back by the machine itself and
+  halts the rollout, switched-off machines upgrade when they return, and releases carry signed
+  agent builds. `--self-upgrade` now needs the upgrade guard: run
+  `trstctl-agent upgrade-setup --allow`.
 - A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
   run is no longer `partial` for that site, and the new algorithm and key exchange group show in
   the list of cryptography and on the readiness page.

@@ -1815,13 +1815,32 @@
     "type": "array of UpgradeArtifact"
    },
    {
+    "name": "batch_size",
+    "type": "integer"
+   },
+   {
+    "name": "expected_revision",
+    "type": "string"
+   },
+   {
+    "name": "go_back",
+    "type": "boolean"
+   },
+   {
+    "name": "maintenance_windows",
+    "type": "array of UpgradeWindow"
+   },
+   {
+    "name": "release",
+    "type": "string"
+   },
+   {
     "name": "soak_seconds",
     "type": "integer"
    },
    {
     "name": "target_version",
-    "type": "string",
-    "required": true
+    "type": "string"
    }
   ]
  },

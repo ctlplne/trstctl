@@ -8109,6 +8109,9 @@
           "active": {
             "type": "boolean"
           },
+          "batch_size": {
+            "type": "integer"
+          },
           "current_ring": {
             "type": "string"
           },
@@ -8143,15 +8146,78 @@
           "halted_at_ring": {
             "type": "string"
           },
+          "holding": {
+            "items": {
+              "properties": {
+                "agent_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "ring": {
+                  "type": "string"
+                },
+                "self_healing": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "enum": [
+                    "upgrading",
+                    "off",
+                    "held",
+                    "failed",
+                    "silent"
+                  ],
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agent_id",
+                "name",
+                "ring",
+                "version",
+                "state",
+                "self_healing"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
           },
+          "machines": {
+            "type": "object"
+          },
+          "maintenance_windows": {
+            "items": {
+              "$ref": "#/components/schemas/UpgradeWindow"
+            },
+            "type": "array"
+          },
           "observe_only": {
             "type": "boolean"
           },
+          "previous_version": {
+            "type": "string"
+          },
           "reason": {
             "type": "string"
+          },
+          "releases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "review_revision": {
             "description": "Active campaign GET only. Return this value in expected_revision when pausing or resuming.",
@@ -8197,6 +8263,24 @@
             },
             "type": "array"
           },
+          "batch_size": {
+            "type": "integer"
+          },
+          "expected_revision": {
+            "type": "string"
+          },
+          "go_back": {
+            "type": "boolean"
+          },
+          "maintenance_windows": {
+            "items": {
+              "$ref": "#/components/schemas/UpgradeWindow"
+            },
+            "type": "array"
+          },
+          "release": {
+            "type": "string"
+          },
           "soak_seconds": {
             "type": "integer"
           },
@@ -8204,9 +8288,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "target_version"
-        ],
         "type": "object"
       },
       "AgentWorkloadAPIStatus": {
@@ -77784,6 +77865,37 @@
           "blockers",
           "warnings",
           "rollback"
+        ],
+        "type": "object"
+      },
+      "UpgradeWindow": {
+        "properties": {
+          "days": {
+            "items": {
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minutes": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "start",
+          "minutes"
         ],
         "type": "object"
       },

@@ -22,6 +22,17 @@ fi
 # single services, and the drop-in that runs it as root. Its state goes back to its
 # own account, so that a later installation can read it.
 if [ "@KIND@" = agent ]; then
+	# The upgrade guard goes with the agent. Its folder holds builds, no keys.
+	if command -v systemctl >/dev/null 2>&1; then
+		if [ -d /run/systemd/system ]; then
+			systemctl stop trstctl-agent-upgrade.path trstctl-agent-upgrade.service >/dev/null 2>&1 || true
+		fi
+		systemctl disable trstctl-agent-upgrade.path trstctl-agent-upgrade.service >/dev/null 2>&1 || true
+	fi
+	if [ -d /var/lib/trstctl-agent-upgrade ]; then
+		find /var/lib/trstctl-agent-upgrade -type f -delete || true
+		find /var/lib/trstctl-agent-upgrade -depth -type d -exec rmdir {} + 2>/dev/null || true
+	fi
 	for record in /etc/trstctl-agent/services/*; do
 		name="${record##*/}"
 		case "$name" in *.sudo | profile.sha256) continue ;; esac

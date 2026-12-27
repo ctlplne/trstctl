@@ -38,7 +38,19 @@ func (e *AgentUpgradeCampaignActiveError) Error() string {
 // rings on the versions the fleet reports while something else moves agents —
 // the only mode that existed before dispatch was built. With artifacts, the
 // sweep dispatches agent.upgrade jobs ring by ring and the fleet moves itself.
-func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, targetVersion, createdBy string, artifacts []fleet.Artifact, soakSeconds int) (store.AgentUpgradeCampaign, error) {
+func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, targetVersion, createdBy string, artifacts []fleet.Artifact, soakSeconds int, pacing ...UpgradePacing) (store.AgentUpgradeCampaign, error) {
+	var pace UpgradePacing
+	if len(pacing) > 0 {
+		pace = pacing[0]
+	}
+	if err := fleet.ValidatePacing(pace.BatchSize, pace.Windows); err != nil {
+		return store.AgentUpgradeCampaign{}, fmt.Errorf("orchestrator: %w", err)
+	}
+	versions, err := o.store.AgentVersionHistogram(ctx, tenantID)
+	if err != nil {
+		return store.AgentUpgradeCampaign{}, err
+	}
+	previous := commonestRelease(versions, strings.TrimSpace(targetVersion))
 	if strings.TrimSpace(targetVersion) == "" {
 		return store.AgentUpgradeCampaign{}, fmt.Errorf("orchestrator: an upgrade campaign needs a target version")
 	}
@@ -52,6 +64,7 @@ func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, t
 	payload, err := json.Marshal(projections.AgentUpgradeCampaignOpened{
 		ID: id, TargetVersion: strings.TrimSpace(targetVersion), CreatedBy: createdBy,
 		Artifacts: artifacts, SoakSeconds: soakSeconds,
+		BatchSize: pace.BatchSize, Windows: pace.Windows, PreviousVersion: previous,
 	})
 	if err != nil {
 		return store.AgentUpgradeCampaign{}, err
@@ -96,6 +109,24 @@ func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, t
 	}, nil
 }
 
+// UpgradePacing is how many machines a rollout changes at once, and when.
+type UpgradePacing struct {
+	BatchSize int
+	Windows   []fleet.Window
+}
+
+// commonestRelease is what going back from target returns to: the release that
+// most machines run now, the newest name winning a tie.
+func commonestRelease(versions map[string]int, target string) string {
+	best, count := "", 0
+	for v, n := range versions {
+		if v != target && v != "unknown" && (n > count || (n == count && v > best)) {
+			best, count = v, n
+		}
+	}
+	return best
+}
+
 // ErrAgentUpgradeCampaignChanged asks a caller to load the campaign again.
 var ErrAgentUpgradeCampaignChanged = errors.New("the rollout changed after review. Refresh the campaign and review its new state")
 
@@ -122,7 +153,7 @@ func (o *Orchestrator) checkUpgradeCampaignTx(ctx context.Context, tx pgx.Tx, te
 	if err := lockUpgradeCampaign(ctx, tx, tenantID); err != nil {
 		return err
 	}
-	current, found, err := o.store.ActiveAgentUpgradeCampaignTx(ctx, tx, tenantID)
+	current, found, err := o.store.LatestAgentUpgradeCampaignTx(ctx, tx, tenantID)
 	if err != nil {
 		return err
 	}
@@ -170,7 +201,8 @@ func (o *Orchestrator) DispatchAgentUpgradeRing(
 		if err := o.checkUpgradeCampaignTx(ctx, tx, tenantID, c); err != nil {
 			return err
 		}
-		if !fleet.CanDispatch(c.Status) {
+		// A finished rollout still orders the machines that were switched off.
+		if !fleet.CanDispatch(c.Status) && c.Status != fleet.StateComplete {
 			return ErrAgentUpgradeCampaignChanged
 		}
 		ev, err := o.log.Append(ctx, events.Event{
@@ -297,4 +329,64 @@ func (o *Orchestrator) AutoAssignAgentUpgradeRings(ctx context.Context, tenantID
 		}
 	}
 	return plan, nil
+}
+
+// UpgradeMachines turns what the store holds into what fleet.Classify judges.
+// The sweep and the operator's view share it, so that both say the same.
+func UpgradeMachines(c store.AgentUpgradeCampaign, rows []store.UpgradeMachine, quietSince time.Time) []fleet.Machine {
+	generation := max(c.Generation, 1)
+	out := make([]fleet.Machine, 0, len(rows))
+	for _, row := range rows {
+		m := fleet.Machine{ID: row.ID, Name: row.Name, Ring: fleet.Ring(row.Ring), Version: row.Version, LastSeen: row.LastSeen}
+		if row.Round >= generation {
+			m.Dispatched, m.DispatchedAt, m.Claimed = true, row.DispatchedAt, row.Claimed
+			m.ReportedFailed = row.ReceiptOutcome == "failed"
+		} else if row.Round > 0 && row.Version == c.TargetVersion && row.CheckOutcome != "executed" {
+			m.Reorder = true
+		}
+		var report *fleet.Report
+		if len(row.Report) > 0 && json.Unmarshal(row.Report, &report) == nil && report != nil {
+			m.Ready, m.NotReady = &report.Ready, report.Reason
+			if last := report.Last; last != nil && last.CampaignID == c.ID && last.Round >= generation &&
+				(last.Status == "rolled_back" || last.Status == "refused") {
+				m.Guard, m.GuardReason = last.Status, last.Reason
+			}
+			// An agent with a guard is upgraded once the guard says so. The
+			// wait is bounded: after the grace, its heartbeats and self-check
+			// decide, so that a result that never comes stalls nothing.
+			settled := report.Last != nil && report.Last.CampaignID == c.ID && report.Last.Status == "upgraded"
+			m.Unproven = report.Ready && m.Claimed && !settled && m.DispatchedAt.After(quietSince)
+		}
+		switch {
+		case row.CheckOutcome == "executed":
+			m.Check = fleet.CheckPassed
+		case row.CheckOutcome == "failed":
+			m.Check = fleet.CheckFailed
+		case row.CheckQueuedAt != nil && row.CheckQueuedAt.Before(quietSince):
+			m.Check = fleet.CheckSilent
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// RecordAgentUpgradeReport records an agent's upgrade self-report when it says
+// something that the recorded one did not.
+func (o *Orchestrator) RecordAgentUpgradeReport(ctx context.Context, tenantID, agentID string, report fleet.Report) error {
+	recorded, err := o.store.AgentUpgradeReport(ctx, tenantID, agentID)
+	if err != nil {
+		return err
+	}
+	var before *fleet.Report
+	if len(recorded) > 0 && json.Unmarshal(recorded, &before) == nil && before != nil &&
+		before.Ready == report.Ready && before.Reason == report.Reason &&
+		(before.Last == nil) == (report.Last == nil) && (before.Last == nil || *before.Last == *report.Last) {
+		return nil
+	}
+	payload, err := json.Marshal(projections.AgentUpgradeReported{AgentID: agentID, Report: report})
+	if err != nil {
+		return err
+	}
+	_, err = o.emit(ctx, projections.EventAgentUpgradeReported, tenantID, payload)
+	return err
 }

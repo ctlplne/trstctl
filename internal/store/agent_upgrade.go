@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/agentupgrade"
 )
 
 // AgentUpgradeCampaign is a staged rollout of an agent version (A5).
@@ -35,19 +37,29 @@ type AgentUpgradeCampaign struct {
 	// SoakSeconds is how long a verified ring must stay healthy before the next
 	// ring is dispatched (A70). Zero advances at once.
 	SoakSeconds int
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// BatchSize is how many machines change at once; zero means the default.
+	BatchSize int
+	// WindowsJSON holds the maintenance windows, nil for none.
+	WindowsJSON []byte
+	// Generation is the first dispatch round that counts since a resume.
+	Generation int
+	// PreviousVersion is what going back returns to.
+	PreviousVersion string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 const campaignCols = `id::text, tenant_id::text, target_version, status, current_ring,
 	halted_at_ring, reason, created_by, artifacts, coalesce(dispatch_round, 0),
-	coalesce(dispatched_ring, ''), created_at, updated_at, coalesce(soak_seconds, 0)`
+	coalesce(dispatched_ring, ''), created_at, updated_at, coalesce(soak_seconds, 0),
+	coalesce(batch_size, 0), windows, coalesce(generation, 1), coalesce(previous_version, '')`
 
 func scanCampaign(row pgx.Row) (AgentUpgradeCampaign, error) {
 	var c AgentUpgradeCampaign
 	err := row.Scan(&c.ID, &c.TenantID, &c.TargetVersion, &c.Status, &c.CurrentRing,
 		&c.HaltedAtRing, &c.Reason, &c.CreatedBy, &c.ArtifactsJSON, &c.DispatchRound,
-		&c.DispatchedRing, &c.CreatedAt, &c.UpdatedAt, &c.SoakSeconds)
+		&c.DispatchedRing, &c.CreatedAt, &c.UpdatedAt, &c.SoakSeconds,
+		&c.BatchSize, &c.WindowsJSON, &c.Generation, &c.PreviousVersion)
 	return c, err
 }
 
@@ -166,67 +178,6 @@ func (s *Store) AgentsInRing(ctx context.Context, tenantID, ring string) ([]Agen
 	return out, err
 }
 
-// UpgradeDispatchStatus is one dispatched agent's progress through a round, as
-// the sweep reads it: the dispatch, the latest verified receipt for its job (if
-// any), and the agent's currently observed state.
-type UpgradeDispatchStatus struct {
-	AgentID      string
-	DispatchedAt time.Time
-	// JobKey is the dispatched upgrade job's outbox key; the functional
-	// self-check that follows it is keyed from it (A71).
-	JobKey string
-	// ReceiptOutcome is the outcome field of the newest signature-verified
-	// receipt for the dispatched job: 'executed', 'failed', or '' when no
-	// verified receipt exists. Rejected receipts are excluded on purpose — a
-	// claim whose signature did not check out is not evidence of anything.
-	ReceiptOutcome string
-	AgentVersion   string
-	AgentLastSeen  *time.Time
-}
-
-// AgentUpgradeDispatchStatuses reads one round's dispatches joined to their
-// receipts and to the agents' live state. The dispatch rows are the
-// denominator: an agent moved into the ring after dispatch is not scored, and
-// one moved out is still scored — it was told to upgrade.
-func (s *Store) AgentUpgradeDispatchStatuses(ctx context.Context, tenantID, campaignID string, round int) ([]UpgradeDispatchStatus, error) {
-	var out []UpgradeDispatchStatus
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT d.agent_id::text, d.dispatched_at, d.job_key,
-			        coalesce(r.outcome, ''), coalesce(a.version, ''), a.last_seen_at
-			   FROM agent_upgrade_dispatches d
-			   LEFT JOIN outbox o
-			     ON o.tenant_id = d.tenant_id
-			    AND o.idempotency_key = d.job_key
-			    AND o.destination = 'agent.upgrade'
-			   LEFT JOIN LATERAL (
-			        SELECT outcome FROM agent_job_receipts r
-			         WHERE r.tenant_id = d.tenant_id AND r.job_id = o.id
-			           AND r.state = 'verified'
-			         ORDER BY r.attempt DESC, r.observed_at DESC
-			         LIMIT 1
-			   ) r ON true
-			   LEFT JOIN agents a ON a.tenant_id = d.tenant_id AND a.id = d.agent_id
-			  WHERE d.tenant_id = $1 AND d.campaign_id = $2 AND d.round = $3
-			  ORDER BY d.agent_id`,
-			tenantID, campaignID, round)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var st UpgradeDispatchStatus
-			if err := rows.Scan(&st.AgentID, &st.DispatchedAt, &st.JobKey, &st.ReceiptOutcome,
-				&st.AgentVersion, &st.AgentLastSeen); err != nil {
-				return err
-			}
-			out = append(out, st)
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
 // UnassignedUpgradeCandidates lists the tenant's agents with no rollout ring
 // that are still in service (A69): identity, version, enrollment time and
 // last heartbeat, which is all the automatic placement needs. Offboarded
@@ -322,6 +273,147 @@ func (s *Store) AgentSelfCheckSummaryByPrefix(ctx context.Context, tenantID, pre
 			   ) r ON true
 			  WHERE o.tenant_id = $1 AND o.destination = $2 AND o.idempotency_key LIKE $3`,
 			tenantID, AgentSelfCheckDestination, prefix+"%").Scan(&out.Pending, &out.Passed, &out.Failed)
+	})
+	return out, err
+}
+
+// LatestAgentUpgradeCampaignTx is LatestAgentUpgradeCampaign inside the
+// caller's tenant transaction.
+func (s *Store) LatestAgentUpgradeCampaignTx(ctx context.Context, tx pgx.Tx, tenantID string) (AgentUpgradeCampaign, bool, error) {
+	c, err := scanCampaign(tx.QueryRow(ctx,
+		`SELECT `+campaignCols+` FROM agent_upgrade_campaigns
+		  WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, tenantID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AgentUpgradeCampaign{}, false, nil
+	}
+	return c, err == nil, err
+}
+
+// LatestAgentUpgradeCampaign returns the newest campaign whatever its state: a
+// finished one still orders the machines that were switched off when it ran.
+func (s *Store) LatestAgentUpgradeCampaign(ctx context.Context, tenantID string) (AgentUpgradeCampaign, bool, error) {
+	var out AgentUpgradeCampaign
+	found := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		out, found, err = s.LatestAgentUpgradeCampaignTx(ctx, tx, tenantID)
+		return err
+	})
+	return out, found, err
+}
+
+// UpgradeMachine is one in-service agent as a rollout sees it: its ring and
+// release, its latest order of the campaign and what it reported.
+type UpgradeMachine struct {
+	ID, Name, Ring, Version string
+	LastSeen                *time.Time
+	// Report is the agent's upgrade self-report, nil from an older agent.
+	Report []byte
+	// Round is zero when the campaign never ordered this machine.
+	Round          int
+	DispatchedAt   time.Time
+	JobKey         string
+	Claimed        bool
+	ReceiptOutcome string
+	// CheckQueuedAt and CheckOutcome are the machine's self-check.
+	CheckQueuedAt *time.Time
+	CheckOutcome  string
+}
+
+// AgentUpgradeMachines reads every in-service agent that has a ring, with its
+// newest order of the campaign.
+func (s *Store) AgentUpgradeMachines(ctx context.Context, tenantID, campaignID string) ([]UpgradeMachine, error) {
+	var out []UpgradeMachine
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`WITH latest AS (
+			    SELECT DISTINCT ON (agent_id) agent_id, round, dispatched_at, job_key
+			      FROM agent_upgrade_dispatches
+			     WHERE tenant_id = $1 AND campaign_id = $2
+			     ORDER BY agent_id, round DESC
+			 ), orders AS (
+			    SELECT l.agent_id, l.round, l.dispatched_at, l.job_key,
+			           coalesce(o.claim_attempts, 0) > 0 AS claimed, o.id AS job_id
+			      FROM latest l
+			      LEFT JOIN outbox o
+			        ON o.tenant_id = $1 AND o.idempotency_key = l.job_key AND o.destination = 'agent.upgrade'
+			 ), receipts AS (
+			    SELECT DISTINCT ON (r.job_id) r.job_id, r.outcome
+			      FROM agent_job_receipts r
+			     WHERE r.tenant_id = $1 AND r.state = 'verified'
+			       AND r.job_id = ANY(ARRAY(SELECT job_id FROM orders))
+			     ORDER BY r.job_id, r.attempt DESC, r.observed_at DESC
+			 ), checks AS (
+			    SELECT o.idempotency_key, o.id, o.created_at
+			      FROM outbox o
+			     WHERE o.tenant_id = $1 AND o.destination = $3
+			 ), check_receipts AS (
+			    SELECT DISTINCT ON (r.job_id) r.job_id, r.outcome
+			      FROM agent_job_receipts r
+			     WHERE r.tenant_id = $1 AND r.state = 'verified'
+			       AND r.job_id = ANY(ARRAY(SELECT id FROM checks))
+			     ORDER BY r.job_id, r.attempt DESC, r.observed_at DESC
+			 )
+			 SELECT a.id::text, a.name, a.upgrade_ring, coalesce(a.version, ''), a.last_seen_at, a.upgrade_report,
+			        coalesce(d.round, 0), coalesce(d.dispatched_at, 'epoch'), coalesce(d.job_key, ''),
+			        coalesce(d.claimed, false), coalesce(r.outcome, ''), c.created_at, coalesce(cr.outcome, '')
+			   FROM agents a
+			   LEFT JOIN orders d ON d.agent_id = a.id
+			   LEFT JOIN receipts r ON r.job_id = d.job_id
+			   LEFT JOIN checks c ON c.idempotency_key = CASE WHEN d.job_key IS NOT NULL THEN d.job_key || ':selfcheck'
+			        ELSE 'agent-selfcheck:' || $2 || ':' || a.upgrade_ring || ':' || a.id::text END
+			   LEFT JOIN check_receipts cr ON cr.job_id = c.id
+			  WHERE a.tenant_id = $1 AND coalesce(a.upgrade_ring, '') <> ''
+			    AND a.offboarded_at IS NULL AND lower(a.status) <> 'offboarded'
+			  ORDER BY a.upgrade_ring, a.id`,
+			tenantID, campaignID, AgentSelfCheckDestination)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m UpgradeMachine
+			if err := rows.Scan(&m.ID, &m.Name, &m.Ring, &m.Version, &m.LastSeen, &m.Report, &m.Round,
+				&m.DispatchedAt, &m.JobKey, &m.Claimed, &m.ReceiptOutcome,
+				&m.CheckQueuedAt, &m.CheckOutcome); err != nil {
+				return err
+			}
+			out = append(out, m)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// AgentUpgradeArtifactsFor returns the builds that the newest campaign of one
+// target release published, for going back to it.
+func (s *Store) AgentUpgradeArtifactsFor(ctx context.Context, tenantID, version string) ([]agentupgrade.Artifact, error) {
+	var raw []byte
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`SELECT artifacts FROM agent_upgrade_campaigns
+			  WHERE tenant_id = $1 AND target_version = $2 AND artifacts IS NOT NULL
+			  ORDER BY created_at DESC LIMIT 1`, tenantID, version).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return agentupgrade.DecodeArtifacts(raw)
+}
+
+// AgentUpgradeReport reads what an agent last said about its upgrades.
+func (s *Store) AgentUpgradeReport(ctx context.Context, tenantID, agentID string) ([]byte, error) {
+	var out []byte
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT upgrade_report FROM agents WHERE tenant_id = $1 AND id = $2`, tenantID, agentID).Scan(&out)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
 	})
 	return out, err
 }

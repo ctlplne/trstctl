@@ -19,6 +19,7 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
 fi
 
 if [ "$1" = purge ]; then
+	rm -f "$confdir/upgrade.conf"
 	rmdir "$confdir" 2>/dev/null || true
 fi
 

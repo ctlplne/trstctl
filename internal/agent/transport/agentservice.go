@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 
 	"google.golang.org/grpc"
@@ -172,8 +173,17 @@ type ManagedFileRelease struct {
 	DeliveredAt time.Time `json:"delivered_at"`
 }
 
+// UpgradeReport and UpgradeOutcome are an agent's account of its upgrades.
+type (
+	UpgradeReport  = agentupgrade.Report
+	UpgradeOutcome = agentupgrade.Outcome
+)
+
 // ExecutorReport is one agent process's executor census.
 type ExecutorReport struct {
+	// Upgrade says whether this machine can be upgraded, and what became of the
+	// latest upgrade. Nil means an older agent that cannot say.
+	Upgrade  *UpgradeReport             `json:"upgrade,omitempty"`
 	SSHTrust *sshtrustrollout.Readiness `json:"ssh_trust,omitempty"`
 	// Version is the agent build version the census belongs to.
 	Version string `json:"version"`

@@ -7435,6 +7435,16 @@ func componentSchemas() map[string]*Schema {
 		// dispatched_ring / dispatch_round are the live dispatch state.
 		"soak_seconds":    {Type: "integer"},
 		"dispatched_ring": str(), "dispatch_round": {Type: "integer"},
+		"batch_size":          {Type: "integer"},
+		"maintenance_windows": {Type: "array", Items: ref("UpgradeWindow")},
+		"previous_version":    str(),
+		"releases":            {Type: "array", Items: str()},
+		"machines":            {Type: "object"},
+		"holding": {Type: "array", Items: object(map[string]*Schema{
+			"agent_id": uuid(), "name": str(), "ring": str(), "version": str(),
+			"state":  {Type: "string", Enum: []string{"upgrading", "off", "held", "failed", "silent"}},
+			"reason": str(), "self_healing": {Type: "boolean"},
+		}, "agent_id", "name", "ring", "version", "state", "self_healing")},
 		// functional_checks (A71): the live round's post-upgrade self-checks.
 		"functional_checks": object(map[string]*Schema{
 			"pending": {Type: "integer"}, "passed": {Type: "integer"}, "failed": {Type: "integer"},
@@ -7463,8 +7473,18 @@ func componentSchemas() map[string]*Schema {
 		// dispatches: one build per platform. Omitted = observe-only. A named
 		// component ref, not an inline object: generated clients get a real
 		// type and the contract-drift parser reads a parseable field.
-		"artifacts": {Type: "array", Items: ref("UpgradeArtifact")},
-	}, "target_version")
+		"artifacts":           {Type: "array", Items: ref("UpgradeArtifact")},
+		"release":             str(),
+		"batch_size":          {Type: "integer"},
+		"maintenance_windows": {Type: "array", Items: ref("UpgradeWindow")},
+		"go_back":             {Type: "boolean"},
+		"expected_revision":   str(),
+	})
+	upgradeWindowSchema := object(map[string]*Schema{
+		"days":    {Type: "array", Items: &Schema{Type: "string", Enum: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}}},
+		"start":   str(),
+		"minutes": {Type: "integer"},
+	}, "days", "start", "minutes")
 	agentRingInput := object(map[string]*Schema{
 		"agent_id": uuid(),
 		"ring":     {Type: "string", Enum: []string{"canary", "early", "broad", ""}},
@@ -11107,6 +11127,7 @@ func componentSchemas() map[string]*Schema {
 		"AgentUpgradeCampaign":          agentUpgradeCampaignSchema,
 		"AgentUpgradeCampaignInput":     agentUpgradeCampaignInput,
 		"UpgradeArtifact":               upgradeArtifactSchema,
+		"UpgradeWindow":                 upgradeWindowSchema,
 		"AgentRingInput":                agentRingInput,
 		"AgentRingAutoAssignInput":      agentRingAutoAssignInput,
 		"IdentityRenewalPause":          identityRenewalPause,

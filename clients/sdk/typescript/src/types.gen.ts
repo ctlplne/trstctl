@@ -16612,6 +16612,7 @@ export interface components {
         };
         AgentUpgradeCampaign: {
             active: boolean;
+            batch_size?: number;
             current_ring?: string;
             dispatch_round?: number;
             dispatched_ring?: string;
@@ -16622,10 +16623,25 @@ export interface components {
             };
             guidance: string;
             halted_at_ring?: string;
+            holding?: {
+                /** Format: uuid */
+                agent_id: string;
+                name: string;
+                reason?: string;
+                ring: string;
+                self_healing: boolean;
+                /** @enum {string} */
+                state: "upgrading" | "off" | "held" | "failed" | "silent";
+                version: string;
+            }[];
             /** Format: uuid */
             id?: string;
+            machines?: Record<string, never>;
+            maintenance_windows?: components["schemas"]["UpgradeWindow"][];
             observe_only?: boolean;
+            previous_version?: string;
             reason?: string;
+            releases?: string[];
             /** @description Active campaign GET only. Return this value in expected_revision when pausing or resuming. */
             review_revision?: string;
             rings: Record<string, never>;
@@ -16637,8 +16653,13 @@ export interface components {
         };
         AgentUpgradeCampaignInput: {
             artifacts?: components["schemas"]["UpgradeArtifact"][];
+            batch_size?: number;
+            expected_revision?: string;
+            go_back?: boolean;
+            maintenance_windows?: components["schemas"]["UpgradeWindow"][];
+            release?: string;
             soak_seconds?: number;
-            target_version: string;
+            target_version?: string;
         };
         AgentWorkloadAPIStatus: {
             detail: string;
@@ -36374,6 +36395,11 @@ export interface components {
                 code: string;
                 detail: string;
             }[];
+        };
+        UpgradeWindow: {
+            days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+            minutes: number;
+            start: string;
         };
         UrgentRiskProjectionSummary: {
             analyzed: number;

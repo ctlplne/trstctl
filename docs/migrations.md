@@ -784,6 +784,12 @@ a revocation opens one, so that revocations from before the upgrade open none, n
 model is rebuilt. Migration 0718 adds `breakglass_offline_receipts`: emergency certificates of a
 disconnected signer that were reconciled. All of it fills from the event history.
 
+Migration 0719 gives `agent_upgrade_campaigns` the pace of a rollout (`batch_size`, `windows`), the
+round that counts since a resume (`generation`) and the release to go back to
+(`previous_version`). Migration 0720 adds `upgrade_report` to `agents`: whether a machine allows
+upgrades, and what its upgrade guard last did. Release 0.7.5 does not know that report and leaves
+it out.
+
 Migration 940001 adds `provider_dns_names`, a table of the Provider plane: the DNS names that a
 provider recorded for a customer, the names it asked for, and the names taken away. It fills from
 the event history. Release 0.7.5 does not know the three events and leaves the names out: after

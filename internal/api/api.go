@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/projections"
 
 	"trstctl.com/trstctl/internal/api/problem"
@@ -155,6 +156,7 @@ type API struct {
 	agentClockSkewWarning    time.Duration
 	agentClaimQuota          int
 	agentUpgradePublisherKey []byte
+	agentReleases            fleet.Releases
 	agentEnroller            BootstrapEnroller
 	agentEnrollmentObserver  func(result string)
 	rateLimiter              RateLimiter
@@ -402,6 +404,7 @@ type config struct {
 	agentClockSkewWarning      time.Duration
 	agentClaimQuota            int
 	agentUpgradePublisherKey   []byte
+	agentReleases              fleet.Releases
 	agentEnroller              BootstrapEnroller
 	agentEnrollmentObserver    func(result string)
 	rateLimiter                RateLimiter
@@ -782,6 +785,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		agentClockSkewWarning:       cfg.agentClockSkewWarning,
 		agentClaimQuota:             cfg.agentClaimQuota,
 		agentUpgradePublisherKey:    cfg.agentUpgradePublisherKey,
+		agentReleases:               cfg.agentReleases,
 		agentEnroller:               cfg.agentEnroller,
 		agentEnrollmentObserver:     cfg.agentEnrollmentObserver,
 		rateLimiter:                 cfg.rateLimiter,

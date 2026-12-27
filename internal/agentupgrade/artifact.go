@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -169,17 +170,19 @@ func VerifyArtifactSignature(a Artifact, version string, publisherKeyDER []byte)
 }
 
 // ValidateArtifactSignatures refuses a campaign whose artifacts are not all
-// signed by the pinned publisher key. An observe-only campaign needs no key,
-// but a campaign publishing executable artifacts fails closed without one.
-func ValidateArtifactSignatures(artifacts []Artifact, version string, publisherKeyDER []byte) error {
+// signed by a trusted publisher: the key the operator pinned, or else the
+// official release keys. An observe-only campaign needs no key, but a campaign
+// publishing executable artifacts fails closed without one.
+func ValidateArtifactSignatures(artifacts []Artifact, version string, publisherKeyDER ...[]byte) error {
 	if len(artifacts) == 0 {
 		return nil
 	}
-	if len(publisherKeyDER) == 0 {
+	keys := slices.DeleteFunc(slices.Clone(publisherKeyDER), func(k []byte) bool { return len(k) == 0 })
+	if len(keys) == 0 {
 		return fmt.Errorf("agentupgrade: a staged upgrade requires a configured publisher key; the campaign's own sha256 cannot authorize executable code")
 	}
 	for i, a := range artifacts {
-		if err := VerifyArtifactSignature(a, version, publisherKeyDER); err != nil {
+		if err := VerifyWithAnyKey(a, version, keys); err != nil {
 			return fmt.Errorf("artifact %d: %w; this control plane pins an upgrade publisher key, so every artifact must carry that publisher's Ed25519 signature for this target version, platform and sha256", i, err)
 		}
 	}

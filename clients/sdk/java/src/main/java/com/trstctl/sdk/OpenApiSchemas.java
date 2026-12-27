@@ -1517,6 +1517,7 @@ public final class OpenApiSchemas {
       "UnvaultedSecretVaultProvider",
       "UpgradeArtifact",
       "UpgradePreflight",
+      "UpgradeWindow",
       "UrgentRiskProjectionSummary",
       "UrgentRiskSummary",
       "UsageMeterDefinition",

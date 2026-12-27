@@ -5,9 +5,12 @@ package api
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	googleuuid "github.com/google/uuid"
 
@@ -27,6 +30,16 @@ type upgradeCampaignBody struct {
 	// SoakSeconds keeps a verified ring under observation for this long before
 	// the next ring is dispatched (A70). Zero, the default, advances at once.
 	SoakSeconds int `json:"soak_seconds,omitempty"`
+	// Release opens the campaign with the official builds that this control
+	// plane serves; it names the target release and needs no artifacts.
+	Release string `json:"release,omitempty"`
+	// BatchSize limits how many machines change at once; Windows limits when.
+	BatchSize int            `json:"batch_size,omitempty"`
+	Windows   []fleet.Window `json:"maintenance_windows,omitempty"`
+	// GoBack ends the current campaign and returns the fleet to the release it
+	// came from. ExpectedRevision names the reviewed campaign.
+	GoBack           bool   `json:"go_back,omitempty"`
+	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 
 type ringAssignBody struct {
@@ -67,7 +80,32 @@ type upgradeCampaignResponse struct {
 	// live dispatch round (or the current ring, observe-only): an agent on the
 	// target build is verified only once its check passed.
 	FunctionalChecks *store.AgentSelfCheckSummary `json:"functional_checks,omitempty"`
-	Guidance         string                       `json:"guidance"`
+	// BatchSize, Windows and PreviousVersion are the campaign's pacing and
+	// what going back returns to.
+	BatchSize       int            `json:"batch_size,omitempty"`
+	Windows         []fleet.Window `json:"maintenance_windows,omitempty"`
+	PreviousVersion string         `json:"previous_version,omitempty"`
+	// Releases are the official releases this control plane can roll out.
+	Releases []string `json:"releases"`
+	// Machines counts the ringed machines by state; Holding names those that
+	// are not on the target release, with the reason, bounded.
+	Machines map[string]int       `json:"machines,omitempty"`
+	Holding  []upgradeHeldMachine `json:"holding,omitempty"`
+	Guidance string               `json:"guidance"`
+}
+
+// maxHeldMachines bounds the list in one answer; the counts cover everybody.
+const maxHeldMachines = 200
+
+type upgradeHeldMachine struct {
+	AgentID string `json:"agent_id"`
+	Name    string `json:"name"`
+	Ring    string `json:"ring"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Reason  string `json:"reason,omitempty"`
+	// SelfHealing is false for an agent too old to take a bad build back.
+	SelfHealing bool `json:"self_healing"`
 }
 
 const upgradeGuidance = "A staged rollout halts AUTOMATICALLY when a ring fails: one unhealthy " +
@@ -93,8 +131,9 @@ func (a *API) getUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 type upgradeReviewReader interface {
 	AgentRingCounts(context.Context, string) (map[string]int, error)
 	AgentVersionHistogram(context.Context, string) (map[string]int, error)
-	ActiveAgentUpgradeCampaign(context.Context, string) (store.AgentUpgradeCampaign, bool, error)
+	LatestAgentUpgradeCampaign(context.Context, string) (store.AgentUpgradeCampaign, bool, error)
 	AgentSelfCheckSummaryByPrefix(context.Context, string, string) (store.AgentSelfCheckSummary, error)
+	AgentUpgradeMachines(context.Context, string, string) ([]store.UpgradeMachine, error)
 }
 
 func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, tenantID string, reader upgradeReviewReader) {
@@ -110,11 +149,23 @@ func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, ten
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "Agent rollout version counts are unavailable. Refresh before acting."))
 		return
 	}
-	out := upgradeCampaignResponse{Guidance: upgradeGuidance, Rings: rings, Versions: versions}
-	c, active, err := reader.ActiveAgentUpgradeCampaign(ctx, tenantID)
+	out := upgradeCampaignResponse{Guidance: upgradeGuidance, Rings: rings, Versions: versions, Releases: a.agentReleases.Versions()}
+	if out.Releases == nil {
+		out.Releases = []string{}
+	}
+	c, found, err := reader.LatestAgentUpgradeCampaign(ctx, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	// A finished campaign stays visible while machines still have to return to it.
+	active := found && c.Status != fleet.StateComplete && c.Status != fleet.StateCancelled
+	if found && c.Status != fleet.StateCancelled {
+		if err := describeMachines(ctx, reader, tenantID, c, &out); err != nil {
+			a.writeError(w, errStatus(http.StatusServiceUnavailable, "Agent rollout machine states are unavailable. Refresh before acting."))
+			return
+		}
+		out.PreviousVersion = c.PreviousVersion
 	}
 	if active {
 		out.Active = true
@@ -124,6 +175,13 @@ func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, ten
 		out.ObserveOnly = len(c.ArtifactsJSON) == 0
 		out.DispatchedRing, out.DispatchRound = c.DispatchedRing, c.DispatchRound
 		out.SoakSeconds = c.SoakSeconds
+		out.BatchSize = c.BatchSize
+		if len(c.WindowsJSON) > 0 {
+			if err := json.Unmarshal(c.WindowsJSON, &out.Windows); err != nil {
+				a.writeError(w, err)
+				return
+			}
+		}
 		if prefix := selfCheckPrefixForCampaign(c); prefix != "" {
 			summary, err := reader.AgentSelfCheckSummaryByPrefix(ctx, tenantID, prefix)
 			if err != nil {
@@ -134,6 +192,105 @@ func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, ten
 		}
 	}
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// describeMachines counts the campaign's machines and names what holds the
+// rest back, the same way the sweep judges them.
+func describeMachines(ctx context.Context, reader upgradeReviewReader, tenantID string, c store.AgentUpgradeCampaign, out *upgradeCampaignResponse) error {
+	rows, err := reader.AgentUpgradeMachines(ctx, tenantID, c.ID)
+	if err != nil {
+		return err
+	}
+	quiet := time.Now().UTC().Add(-fleet.VerifyGrace)
+	out.Machines = map[string]int{}
+	for _, m := range orchestrator.UpgradeMachines(c, rows, quiet) {
+		s := fleet.Classify(m, c.TargetVersion, quiet)
+		out.Machines[string(s.State)]++
+		if s.State != fleet.MachineUpgraded && s.State != fleet.MachineQueued && len(out.Holding) < maxHeldMachines {
+			held := upgradeHeldMachine{AgentID: s.ID, Name: s.Name, Ring: string(s.Ring), Version: s.Version,
+				State: string(s.State), Reason: s.Reason, SelfHealing: s.Ready != nil}
+			if s.Ready == nil && held.Reason == "" {
+				held.Reason = "an older agent: it cannot return to its previous release by itself"
+			}
+			out.Holding = append(out.Holding, held)
+		}
+	}
+	return nil
+}
+
+// upgradePublisherKeys is what a campaign's builds must be signed by.
+func (a *API) upgradePublisherKeys() [][]byte {
+	if len(a.agentUpgradePublisherKey) > 0 {
+		return [][]byte{a.agentUpgradePublisherKey}
+	}
+	return fleet.OfficialPublisherKeys()
+}
+
+// releaseArtifacts are an official release's builds, served under the address
+// this request came to. An agent fetches them from the address it enrolls at.
+func (a *API) releaseArtifacts(r *http.Request, release string) ([]fleet.Artifact, error) {
+	if err := a.agentReleases.Check(release, a.upgradePublisherKeys()); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, errStatus(http.StatusNotFound, "This control plane does not hold release "+release+". Add it to the agent releases folder.")
+		}
+		return nil, errWithStatus(http.StatusUnprocessableEntity, err)
+	}
+	m, err := a.agentReleases.Manifest(release)
+	if err != nil {
+		return nil, err
+	}
+	scheme := "https"
+	if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" {
+		scheme = "http"
+	}
+	return m.CampaignArtifacts(scheme + "://" + r.Host), nil
+}
+
+// goBack ends the current campaign and prepares one that returns to the release
+// the fleet came from, with the builds of that release.
+func (a *API) goBack(r *http.Request, ctx context.Context, tenantID string, body *upgradeCampaignBody) error {
+	c, found, err := a.store.LatestAgentUpgradeCampaign(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !found || c.Status == fleet.StateCancelled {
+		return errStatus(http.StatusNotFound, "There is no rollout to go back from.")
+	}
+	if body.ExpectedRevision != "" && body.ExpectedRevision != orchestrator.AgentUpgradeReview(c) {
+		return errStatusFrom(http.StatusConflict, orchestrator.ErrAgentUpgradeCampaignChanged)
+	}
+	if body.TargetVersion == "" {
+		body.TargetVersion = c.PreviousVersion
+	}
+	if body.TargetVersion == "" {
+		return errStatus(http.StatusConflict, "The rollout recorded no earlier release. Name one in target_version.")
+	}
+	if len(body.Artifacts) == 0 && len(c.ArtifactsJSON) > 0 && body.Release == "" {
+		if _, err := a.agentReleases.Manifest(body.TargetVersion); err == nil {
+			body.Release = body.TargetVersion
+		} else if body.Artifacts, err = a.store.AgentUpgradeArtifactsFor(ctx, tenantID, body.TargetVersion); err != nil {
+			return err
+		}
+		if body.Release == "" && len(body.Artifacts) == 0 {
+			return errStatus(http.StatusConflict, "No build of "+body.TargetVersion+" is known. Supply its signed artifacts.")
+		}
+	}
+	if body.BatchSize == 0 {
+		body.BatchSize = c.BatchSize
+	}
+	if len(body.Windows) == 0 && len(c.WindowsJSON) > 0 {
+		if err := json.Unmarshal(c.WindowsJSON, &body.Windows); err != nil {
+			return err
+		}
+	}
+	if c.Status != fleet.StateComplete {
+		d := fleet.Decision{NextState: fleet.StateCancelled, NextRing: fleet.Ring(c.CurrentRing),
+			Reason: "Ended by " + principalSubject(ctx) + " to go back to " + body.TargetVersion + "."}
+		if err := a.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c, d, ""); err != nil {
+			return errStatusFrom(http.StatusConflict, err)
+		}
+	}
+	return nil
 }
 
 func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
@@ -147,17 +304,36 @@ func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
+		if body.GoBack {
+			if err := a.goBack(r, ctx, tenantID, &body); err != nil {
+				return 0, nil, err
+			}
+		}
+		if body.Release != "" {
+			if len(body.Artifacts) > 0 || (body.TargetVersion != "" && body.TargetVersion != body.Release) {
+				return 0, nil, errStatus(http.StatusBadRequest, "release names the target release and its builds; send no artifacts and no other target_version")
+			}
+			artifacts, err := a.releaseArtifacts(r, body.Release)
+			if err != nil {
+				return 0, nil, err
+			}
+			body.TargetVersion, body.Artifacts = body.Release, artifacts
+		}
+		if err := fleet.ValidatePacing(body.BatchSize, body.Windows); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
 		if err := fleet.ValidateArtifacts(body.Artifacts); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		// A68: with a publisher key pinned, the digest pin alone is refused.
-		if err := fleet.ValidateArtifactSignatures(body.Artifacts, body.TargetVersion, a.agentUpgradePublisherKey); err != nil {
+		if err := fleet.ValidateArtifactSignatures(body.Artifacts, body.TargetVersion, a.upgradePublisherKeys()...); err != nil {
 			return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
 		}
 		if err := fleet.ValidateSoak(body.SoakSeconds); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		c, err := a.orch.OpenAgentUpgradeCampaign(ctx, tenantID, body.TargetVersion, principalSubject(ctx), body.Artifacts, body.SoakSeconds)
+		c, err := a.orch.OpenAgentUpgradeCampaign(ctx, tenantID, body.TargetVersion, principalSubject(ctx), body.Artifacts, body.SoakSeconds,
+			orchestrator.UpgradePacing{BatchSize: body.BatchSize, Windows: body.Windows})
 		if err != nil {
 			var active *orchestrator.AgentUpgradeCampaignActiveError
 			if errors.As(err, &active) {
@@ -168,8 +344,8 @@ func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 		return http.StatusCreated, upgradeCampaignResponse{
 			ID: c.ID, TargetVersion: c.TargetVersion, Active: true, Status: c.Status,
 			ObserveOnly: len(body.Artifacts) == 0,
-			SoakSeconds: body.SoakSeconds,
-			Rings:       map[string]int{}, Versions: map[string]int{}, Guidance: upgradeGuidance,
+			SoakSeconds: body.SoakSeconds, BatchSize: body.BatchSize, Windows: body.Windows, Releases: []string{},
+			Rings: map[string]int{}, Versions: map[string]int{}, Guidance: upgradeGuidance,
 		}, nil
 	})
 }
@@ -273,7 +449,7 @@ func (a *API) campaignControl(action string) http.HandlerFunc {
 				ID: c.ID, TargetVersion: c.TargetVersion, Active: d.NextState != fleet.StateCancelled, Status: d.NextState,
 				ObserveOnly: len(c.ArtifactsJSON) == 0, SoakSeconds: c.SoakSeconds, DispatchRound: c.DispatchRound,
 				CurrentRing: string(d.NextRing), HaltedAtRing: c.HaltedAtRing, Reason: d.Reason,
-				Rings: map[string]int{}, Versions: map[string]int{}, Guidance: upgradeGuidance,
+				Rings: map[string]int{}, Versions: map[string]int{}, Guidance: upgradeGuidance, Releases: []string{},
 			}, nil
 		})
 	}

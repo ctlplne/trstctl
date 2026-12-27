@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/projections"
 
 	"net"
@@ -169,6 +170,12 @@ func WithAgentClockSkewWarning(d time.Duration) Option {
 // claim is withheld. Zero means no quota.
 func WithAgentClaimQuota(quota int) Option {
 	return func(c *config) { c.agentClaimQuota = quota }
+}
+
+// WithAgentReleases names the folder of official agent releases that the
+// control plane serves and campaigns may roll out.
+func WithAgentReleases(releases fleet.Releases) Option {
+	return func(c *config) { c.agentReleases = releases }
 }
 
 // WithAgentUpgradePublisherKey pins the Ed25519 public key (PKIX DER) every

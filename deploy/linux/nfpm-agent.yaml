@@ -34,6 +34,18 @@ contents:
     dst: /usr/lib/systemd/system/trstctl-agent.service
     file_info:
       mode: 0644
+  - src: ${PKG_STAGE}/trstctl-agent-upgrade.service
+    dst: /usr/lib/systemd/system/trstctl-agent-upgrade.service
+    file_info:
+      mode: 0644
+  - src: ${PKG_STAGE}/trstctl-agent-upgrade.path
+    dst: /usr/lib/systemd/system/trstctl-agent-upgrade.path
+    file_info:
+      mode: 0644
+  - src: ${PKG_STAGE}/agent-upgrade-guard.sh
+    dst: /usr/lib/trstctl-agent/upgrade-guard
+    file_info:
+      mode: 0755
   - src: ${PKG_STAGE}/trstctl-agent-root.conf
     dst: /usr/share/trstctl-agent/root.conf
     file_info:

@@ -1530,15 +1530,21 @@ export interface AgentSitesServed {
 
 export interface AgentUpgradeCampaign {
   active: boolean;
+  batch_size?: number;
   current_ring?: string;
   dispatch_round?: number;
   dispatched_ring?: string;
   functional_checks?: { failed: number; passed: number; pending: number };
   guidance: string;
   halted_at_ring?: string;
+  holding?: ({ agent_id: string; name: string; reason?: string; ring: string; self_healing: boolean; state: "upgrading" | "off" | "held" | "failed" | "silent"; version: string })[];
   id?: string;
+  machines?: Record<string, unknown>;
+  maintenance_windows?: UpgradeWindow[];
   observe_only?: boolean;
+  previous_version?: string;
   reason?: string;
+  releases?: string[];
   review_revision?: string;
   rings: Record<string, unknown>;
   soak_seconds?: number;
@@ -1549,8 +1555,13 @@ export interface AgentUpgradeCampaign {
 
 export interface AgentUpgradeCampaignInput {
   artifacts?: UpgradeArtifact[];
+  batch_size?: number;
+  expected_revision?: string;
+  go_back?: boolean;
+  maintenance_windows?: UpgradeWindow[];
+  release?: string;
   soak_seconds?: number;
-  target_version: string;
+  target_version?: string;
 }
 
 export interface AgentWorkloadAPIStatus {
@@ -15395,6 +15406,12 @@ export interface UpgradePreflight {
   rollback: { detail: string; method: "none" | "rerun" | "redeploy_previous_binary" | "restore_backup" };
   schema_version: number;
   warnings: { code: string; detail: string }[];
+}
+
+export interface UpgradeWindow {
+  days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+  minutes: number;
+  start: string;
 }
 
 export interface UrgentRiskProjectionSummary {

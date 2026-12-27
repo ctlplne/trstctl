@@ -886,6 +886,11 @@ func (a *agentService) admittedAgent(ctx context.Context, info mtls.PeerCertInfo
 // recordHeartbeat records a heartbeat and what it says about installed files.
 func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo, known store.Agent) (*transport.HeartbeatResponse, error) {
 	response, err := a.recordBeat(ctx, req, info, known)
+	if err == nil && req.Executors != nil && req.Executors.Upgrade != nil {
+		if err := a.recordUpgradeReport(ctx, info, req.Executors.Upgrade); err != nil {
+			return nil, err
+		}
+	}
 	if err != nil || req.ManagedFiles == nil {
 		return response, err
 	}

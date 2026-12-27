@@ -637,9 +637,9 @@ never live in the API process. What you can do end to end against the running bi
   agent built before this release sends no reading.
   A5's other items have since landed and their honest scope lives with the
   staged-upgrade entry below: rings run as dispatched, per-agent-targeted jobs
-  when a campaign publishes artifacts; the agent's `-self-upgrade` executor
-  verifies the pinned publisher signature and sha256, keeps the previous binary as `.old`, reports a
-  signed receipt and restarts; and `--demo` exists. Agent/control-plane version
+  when a campaign publishes artifacts; the agent's upgrade executor
+  verifies the publisher signature and sha256 and hands the build to the upgrade
+  guard; and `--demo` exists. Agent/control-plane version
   skew IS enforced — `agentProtocolInterceptor` refuses a handshake outside
   `MinSupportedVersion..MaxSupportedVersion` — and was met before this
   program, so it is not claimed as new work.
@@ -4765,22 +4765,21 @@ than sending an operator looking for a credential that was never there.
   `broad`, and the console counts unassigned separately. Halted and paused are
   distinct states: one is the machine's finding, the other a person's decision.
   A campaign started WITH per-platform artifacts (`artifacts: [{os, arch, url,
-  sha256}]`) DISPATCHES: the sweep hands every agent in the active ring its own
-  `agent.upgrade` job through the A1 ledger, each row narrowed to that one
-  agent by `required_agent_id` (the control-plane dispatcher structurally
-  refuses such rows — only the named agent's claim can reach them). The agent —
-  with the `-self-upgrade` opt-in, which is the MACHINE operator's consent and
-  is off by default — downloads its platform's artifact, verifies the pinned
-  sha256 (a mismatch is refused and reported; the artifact host is a mirror,
-  not a trusted party), swaps its binary keeping the previous one as `.old`,
-  reports a SIGNED receipt, and restarts (exec on Unix; on Windows the process
-  exits and relies on the service's recovery action — an agent that stays down
-  reads as silence and halts the ring, which is the correct verdict). The ring
-  is then scored against the DISPATCH LEDGER: a signed failed receipt halts
-  immediately with no grace; an agent observed running the target version
-  verifies (the executed receipt alone means "staged" — the reconnected
-  version report is the proof the new build runs); an agent that neither
-  failed nor arrived within the 10-minute grace is silent, and silence halts.
+  sha256, signature}]`) or with an official `release` DISPATCHES: the sweep hands
+  agents their own `agent.upgrade` job through the A1 ledger, at most
+  `batch_size` (50) changing at once and only inside the campaign's maintenance
+  windows, each row narrowed to one agent. An agent takes part only with its
+  owner's consent, checks the publisher signature and digest, and hands the
+  build to the upgrade guard, which keeps the previous build and returns to it
+  when the new one does not stay connected ([how](install.md#upgrade-agents-from-the-control-plane)).
+  A signed failed receipt, a rollback reported by the agent, or a machine that
+  took the update and stayed quiet for 10 minutes halts. A machine that was
+  switched off is counted apart and ordered when it returns, also after the
+  rollout finished; a running machine that does not take its order is shown as
+  held back, and a ring in which no machine can upgrade halts.
+  Not proven: the Windows guard runs only in builds and unit tests of its shared
+  logic, not on a Windows machine. The macOS guard was not run as a system
+  LaunchDaemon. An observe-only campaign still scores a quiet machine as silence.
   Resume re-dispatches the halted ring as a NEW round, so the failed round's
   receipts stop counting against the retry.
   Scope, stated exactly: a campaign with NO artifacts is OBSERVE-ONLY — the
@@ -4789,15 +4788,10 @@ than sending an operator looking for a credential that was never there.
   since" and nothing is pushed; the console says which mode a campaign is in.
   The artifact sha256 is operator-supplied and pins the downloaded bytes. A
   staged campaign also requires a publisher Ed25519 signature that names the
-  product, the target version, the platform and that digest, so a signature
-  for one build cannot be reused under another version or platform:
-  the control plane must pin `agent_channel.upgrade_publisher_key_file`, and
-  every self-upgrading agent must pin the publisher's public key with
-  `--upgrade-publisher-key`. Without the control-plane key, an artifact campaign
-  is refused; an observe-only campaign remains available. Without an agent key,
-  `--self-upgrade` fails at startup, and the executor refuses an upgrade job
-  before fetching any binary. Publisher verification happens before the download;
-  the digest check happens before binary replacement. Ring assignment is
+  product, the target version, the platform and that digest. The trusted key is
+  `agent_channel.upgrade_publisher_key_file` where set, else the official key of
+  the build; agents trust the key in their administrator's consent file, else the
+  official one. Ring assignment is
   by hand per agent (`POST /api/v1/agents/upgrade-ring`) or by one deterministic
   placement (`POST /api/v1/agents/upgrade-rings/auto-assign`, `trstctl-cli agents
   upgrade-rings auto`). Manual assignment requires an existing agent's UUID;

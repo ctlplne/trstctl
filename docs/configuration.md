@@ -7140,7 +7140,8 @@ interrupts agent claims and application-certificate delivery. The agent CA itsel
 | `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` | `0` (never) | How long after its certificate has ended an agent may still renew it, at most `720h`. The agent can do nothing else with that certificate, and only its latest one counts. Off, an agent that was cut off for more than a day [enrolls again with a new token](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off). Set it to bring a whole fleet back after an outage, or for hosts that are often off for days. |
 | `TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS` | empty | Comma-separated, explicit allowlist of estate-touching jobs agents may claim. Empty fails closed. |
 | `TRSTCTL_AGENT_CHANNEL_MAX_LIVE_CLAIMS_PER_AGENT` | `0` (no quota) | Most leases one agent may hold at once. At the cap the channel withholds new claims for that agent until a lease completes, fails or lapses; the Agents page shows the held count against it. The shared agent bulkhead still bounds the channel as a whole. |
-| `TRSTCTL_AGENT_CHANNEL_UPGRADE_PUBLISHER_KEY_FILE` | empty | Path to the upgrade publisher's Ed25519 public key (one `PUBLIC KEY` PEM block). Empty permits observe-only campaigns but refuses staged campaigns with executable artifacts. Each artifact must carry a signature over its sha256. Self-upgrading agents pin the same key with `--upgrade-publisher-key`. |
+| `TRSTCTL_AGENT_CHANNEL_UPGRADE_PUBLISHER_KEY_FILE` | empty | Path to the upgrade publisher's Ed25519 public key (one `PUBLIC KEY` PEM block). Empty permits observe-only campaigns but refuses staged campaigns with executable artifacts. Each artifact must carry a signature over its sha256. Without it, official builds of the control plane trust the official agent release key. |
+| `TRSTCTL_AGENT_CHANNEL_RELEASES_DIR` | `/usr/share/trstctl/agent-releases` when present | Folder of official agent releases, one folder per version, that campaigns roll out and agents download from this control plane. See [official agent builds](install.md#official-agent-builds). |
 | `TRSTCTL_AGENT_CHANNEL_PROBE_SCANNED_CERTIFICATES` | `false` | Keep the public bytes of certificates relays find in network scans, with the first issuers served after them, and check each such certificate's own serial at its CRL and OCSP endpoints during revocation health probing. Adds outbound CRL and OCSP requests from relays. |
 
 **Which work agents may claim.** `agent_channel.claimable_job_kinds`, or its
@@ -7182,8 +7183,9 @@ version for one platform; the same digest under another version or platform
 label is refused, by the control plane and by the agent, which checks its own
 platform. A signature over the digest alone, the earlier form, is refused:
 re-sign published artifacts. An observe-only campaign has
-no artifacts and needs no key. Each self-upgrading agent must pin the same key
-with `--upgrade-publisher-key <pem>`; without it the agent fails at startup.
+no artifacts and needs no key. Each agent trusts the key in its
+owner's consent file, else the official one
+([upgrade agents](install.md#upgrade-agents-from-the-control-plane)).
 The agent verifies the signature before fetching and the digest before staging.
 Opening or resuming a campaign and assigning rollout rings require
 `agents:relay.grant`; routine `agents:write` can pause a running campaign but

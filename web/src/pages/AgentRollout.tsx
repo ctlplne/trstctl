@@ -19,6 +19,8 @@ import {
   assignmentReadback,
   autoReadback,
   rolloutInput,
+  startRequest,
+  days,
   type RolloutAgent,
   type RolloutSnapshot,
 } from "./agentRolloutReview";
@@ -29,7 +31,7 @@ type Command =
   | { kind: "assign"; input: z.infer<typeof placement>; name: string; before: string }
   | { kind: "auto"; input: z.infer<typeof automatic>; count: number }
   | { kind: "start"; input: z.infer<typeof rolloutInput> }
-  | { kind: "pause" | "resume" | "cancel"; revision: string };
+  | { kind: "pause" | "resume" | "cancel" | "back"; revision: string };
 
 type Props = { campaign: RolloutSnapshot; agents: RolloutAgent[]; reload: (verified?: boolean) => void };
 type Editor = "assign" | "auto" | "start";
@@ -126,6 +128,7 @@ function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me 
           {!control && (canManage || canPause) && <p>{t("agents.rollout.unknown")}</p>}
         </>
       )}
+      <Machines campaign={c} />
       {feedback && <p role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}
       {feedback && !feedback.ok && (
         <Button type="button" variant="outline" onClick={() => reload()}>
@@ -142,6 +145,11 @@ function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me 
           {canCancel(c) && c.review_revision && canPause && (
             <Button type="button" variant="outline" onClick={() => prepare({ kind: "cancel", revision: c.review_revision! })}>
               {t("agents.rollout.cancelReview")}
+            </Button>
+          )}
+          {canManage && c.previous_version && c.review_revision && (
+            <Button type="button" variant="outline" onClick={() => prepare({ kind: "back", revision: c.review_revision! })}>
+              {t("agents.rollout.back", { version: c.previous_version })}
             </Button>
           )}
           {allowPlacement && (
@@ -168,7 +176,7 @@ function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me 
       {allowPlacement && !review && !form && <p>{t("agents.rollout.shape", { count: String(count) })}</p>}
       {form && !review && (
         <>
-          {form === "start" && <StartRollout prepare={prepare} />}
+          {form === "start" && <StartRollout prepare={prepare} releases={c.releases ?? []} />}
           {form === "assign" && <PlaceAgent prepare={prepare} members={members} />}
           {form === "auto" && <AutoPlace prepare={prepare} count={count} />}
         </>
@@ -224,15 +232,23 @@ async function applyRollout(c: RolloutSnapshot, { command: cmd, key }: Decision,
       return "verified";
     }
     case "start": {
-      const { mode, artifacts, ...input } = cmd.input;
-      const receipt = await api.openAgentUpgradeCampaign({ ...input, ...(mode === "dispatch" ? { artifacts } : {}) }, key, account, signal);
+      const input = startRequest(cmd.input);
+      const target = input.release ?? input.target_version;
+      const receipt = await api.openAgentUpgradeCampaign(input, key, account, signal);
       const matches = (out: RolloutSnapshot) =>
         out.active &&
         out.id &&
         out.id === receipt.id &&
-        out.target_version === input.target_version &&
-        out.observe_only === (mode === "observe") &&
+        out.target_version === target &&
+        out.observe_only === (cmd.input.mode === "observe") &&
         out.soak_seconds === input.soak_seconds;
+      if (signal.aborted || !matches(receipt)) return "unverified";
+      return matches(await api.agentUpgradeCampaign()) ? "verified" : "unverified";
+    }
+    case "back": {
+      if (cmd.revision !== latest.review_revision) return "changed";
+      const receipt = await api.openAgentUpgradeCampaign({ go_back: true, expected_revision: cmd.revision }, key, account, signal);
+      const matches = (out: RolloutSnapshot) => out.active && out.id === receipt.id && out.id !== c.id && out.target_version === c.previous_version;
       if (signal.aborted || !matches(receipt)) return "unverified";
       return matches(await api.agentUpgradeCampaign()) ? "verified" : "unverified";
     }
@@ -279,6 +295,8 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
       );
     case "cancel":
       return <p>{t("agents.rollout.cancelPlan")}</p>;
+    case "back":
+      return <p>{t("agents.rollout.backPlan", { version: c.previous_version ?? "—", target: c.target_version ?? "—" })}</p>;
     case "pause":
       return <p>{t("agents.rollout.pausePlan", { ring: resumeRing(c) ?? "—" })}</p>;
     case "resume":
@@ -286,8 +304,23 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
     case "start":
       return (
         <>
-          <p>{t("agents.rollout.startPlan", { target: cmd.input.target_version, soak: String(cmd.input.soak_seconds) })}</p>
-          <p>{t(cmd.input.mode === "dispatch" ? "agents.rollout.dispatchHelp" : "agents.rollout.observeHelp")}</p>
+          <p>
+            {t("agents.rollout.startPlan", {
+              target: cmd.input.mode === "release" ? cmd.input.release : cmd.input.target_version,
+              soak: String(cmd.input.soak_seconds),
+            })}
+          </p>
+          <p>{t(cmd.input.mode === "observe" ? "agents.rollout.observeHelp" : "agents.rollout.dispatchHelp")}</p>
+          <p>{t("agents.rollout.pacePlan", { batch: String(cmd.input.batch_size || 50) })}</p>
+          {cmd.input.window_day && (
+            <p>
+              {t("agents.rollout.windowPlan", {
+                day: cmd.input.window_day,
+                start: cmd.input.window_start,
+                minutes: String(cmd.input.window_minutes),
+              })}
+            </p>
+          )}
           {cmd.input.artifacts.map((build) => (
             <p key={build.os + "/" + build.arch} className="break-all font-mono text-xs">
               {build.os}/{build.arch} · {build.url} · {build.sha256} · {build.signature}
@@ -296,6 +329,37 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
         </>
       );
   }
+}
+
+// Machines counts where the fleet stands and names what holds the rest back.
+function Machines({ campaign: c }: { campaign: RolloutSnapshot }) {
+  const { t } = useTranslation();
+  if (!c.machines) return null;
+  const count = (state: string) => String(Number(c.machines?.[state] ?? 0));
+  return (
+    <>
+      <p>
+        {t("agents.rollout.machines", {
+          upgraded: count("upgraded"),
+          upgrading: count("upgrading"),
+          queued: count("queued"),
+          off: count("off"),
+          held: count("held"),
+          failed: count("failed"),
+          silent: count("silent"),
+        })}
+      </p>
+      {c.holding && c.holding.length > 0 && (
+        <ul className="grid gap-1" aria-label={t("agents.rollout.holding")}>
+          {c.holding.map((m) => (
+            <li key={m.agent_id} className="break-words">
+              {[m.name, m.version || "—", m.state, m.reason].filter(Boolean).join(" · ")}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }
 
 type Prepare = { prepare: (command: Command) => void };
@@ -382,7 +446,7 @@ function AutoPlace({ count, prepare }: Prepare & { count: number }) {
 }
 
 const blankBuild = { os: "", arch: "", url: "", signature: "", sha256: "" };
-function StartRollout({ prepare }: Prepare) {
+function StartRollout({ prepare, releases }: Prepare & { releases: string[] }) {
   const { t } = useTranslation();
   const {
     register,
@@ -391,17 +455,41 @@ function StartRollout({ prepare }: Prepare) {
     control,
   } = useForm<z.infer<typeof rolloutInput>>({
     resolver: zodResolver(rolloutInput),
-    defaultValues: { mode: "observe", artifacts: [], soak_seconds: 0, target_version: "" },
+    defaultValues: {
+      mode: "observe",
+      artifacts: [],
+      soak_seconds: 0,
+      target_version: "",
+      release: "",
+      batch_size: 0,
+      window_day: "",
+      window_start: "",
+      window_minutes: 240,
+    },
   });
   const { fields, append, remove, replace } = useFieldArray({ control, name: "artifacts" });
   const mode = useWatch({ control, name: "mode" });
   return (
     <form noValidate className="grid gap-3" onSubmit={handleSubmit((input) => prepare({ kind: "start", input }))}>
-      <label>
-        {t("agents.rollout.target")}
-        <Input {...register("target_version")} aria-invalid={!!errors.target_version} />
-      </label>
-      {errors.target_version && <p role="alert">{t("agents.rollout.targetError")}</p>}
+      {mode === "release" ? (
+        <label>
+          {t("agents.rollout.release")}
+          <Select {...register("release")} aria-invalid={!!errors.release}>
+            <option value="">{t("agents.rollout.choose")}</option>
+            {releases.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </Select>
+        </label>
+      ) : (
+        <label>
+          {t("agents.rollout.target")}
+          <Input {...register("target_version")} aria-invalid={!!errors.target_version} />
+        </label>
+      )}
+      {(errors.target_version || errors.release) && <p role="alert">{t("agents.rollout.targetError")}</p>}
       <label>
         {t("agents.rollout.soak")}
         <Input type="number" min="0" max="604800" aria-invalid={!!errors.soak_seconds} {...register("soak_seconds", { valueAsNumber: true })} />
@@ -412,9 +500,34 @@ function StartRollout({ prepare }: Prepare) {
         <Select {...register("mode", { onChange: (e) => replace(e.target.value === "dispatch" ? [blankBuild] : []) })}>
           <option value="observe">{t("agents.rollout.observe")}</option>
           <option value="dispatch">{t("agents.rollout.dispatch")}</option>
+          {releases.length > 0 && <option value="release">{t("agents.rollout.official")}</option>}
         </Select>
       </label>
-      <p>{t(mode === "dispatch" ? "agents.rollout.dispatchHelp" : "agents.rollout.observeHelp")}</p>
+      <p>{t(mode === "observe" ? "agents.rollout.observeHelp" : "agents.rollout.dispatchHelp")}</p>
+      <label>
+        {t("agents.rollout.batch")}
+        <Input type="number" min="0" max="1000" aria-invalid={!!errors.batch_size} {...register("batch_size", { valueAsNumber: true })} />
+      </label>
+      <label>
+        {t("agents.rollout.windowDay")}
+        <Select {...register("window_day")}>
+          <option value="">{t("agents.rollout.anyTime")}</option>
+          {days.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <label>
+        {t("agents.rollout.windowStart")}
+        <Input aria-invalid={!!errors.window_start} {...register("window_start")} />
+      </label>
+      <label>
+        {t("agents.rollout.windowMinutes")}
+        <Input type="number" min="15" max="1440" {...register("window_minutes", { valueAsNumber: true })} />
+      </label>
+      {(errors.batch_size || errors.window_start || errors.window_minutes) && <p role="alert">{t("agents.rollout.paceError")}</p>}
       {mode === "dispatch" && (
         <>
           <p>{t("agents.rollout.buildHelp")}</p>

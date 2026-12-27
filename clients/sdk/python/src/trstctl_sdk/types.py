@@ -2134,15 +2134,21 @@ AgentUpgradeCampaign = TypedDict(
     'AgentUpgradeCampaign',
     {
         'active': bool,
+        'batch_size': int,
         'current_ring': str,
         'dispatch_round': int,
         'dispatched_ring': str,
         'functional_checks': dict[str, Any],
         'guidance': str,
         'halted_at_ring': str,
+        'holding': list[dict[str, Any]],
         'id': str,
+        'machines': dict[str, Any],
+        'maintenance_windows': list[dict[str, Any]],
         'observe_only': bool,
+        'previous_version': str,
         'reason': str,
+        'releases': list[str],
         'review_revision': str,
         'rings': dict[str, Any],
         'soak_seconds': int,
@@ -2157,6 +2163,11 @@ AgentUpgradeCampaignInput = TypedDict(
     'AgentUpgradeCampaignInput',
     {
         'artifacts': list[dict[str, Any]],
+        'batch_size': int,
+        'expected_revision': str,
+        'go_back': bool,
+        'maintenance_windows': list[dict[str, Any]],
+        'release': str,
         'soak_seconds': int,
         'target_version': str,
     },
@@ -21399,6 +21410,16 @@ UpgradePreflight = TypedDict(
         'rollback': dict[str, Any],
         'schema_version': int,
         'warnings': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+UpgradeWindow = TypedDict(
+    'UpgradeWindow',
+    {
+        'days': list[str],
+        'minutes': int,
+        'start': str,
     },
     total=False,
 )

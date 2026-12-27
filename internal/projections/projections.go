@@ -188,13 +188,17 @@ const (
 	EventAgentUpgradeCampaignOpened   = "agent.upgrade.campaign.opened"
 	EventAgentUpgradeCampaignAdvanced = "agent.upgrade.campaign.advanced"
 	EventAgentUpgradeRingAssigned     = "agent.upgrade.ring.assigned"
-	EventAgentUpgradeRingDispatched   = "agent.upgrade.ring.dispatched"
-	EventOwnerDeleted                 = "owner.deleted"
-	EventIssuerCreated                = "issuer.created"
-	EventIdentityCreated              = "identity.created"
-	EventIdentityIssued               = "identity.issued"
-	EventIdentityDeployed             = "identity.deployed"
-	EventIdentityUndeployed           = "identity.undeployed"
+	// An agent says whether it can be upgraded, or what its upgrade guard
+	// did. A type of its own, because readers of released versions hold the
+	// heartbeat to a closed shape.
+	EventAgentUpgradeReported       = "agent.upgrade.reported"
+	EventAgentUpgradeRingDispatched = "agent.upgrade.ring.dispatched"
+	EventOwnerDeleted               = "owner.deleted"
+	EventIssuerCreated              = "issuer.created"
+	EventIdentityCreated            = "identity.created"
+	EventIdentityIssued             = "identity.issued"
+	EventIdentityDeployed           = "identity.deployed"
+	EventIdentityUndeployed         = "identity.undeployed"
 	// EventIdentityRenewalPaused / Resumed record an operator's rollback pausing
 	// automatic renewal of one identity on one target, and the operator's
 	// resume (B4-8). The resume event is the audit record of that decision.
@@ -760,6 +764,11 @@ type AgentUpgradeCampaignOpened struct {
 	// SoakSeconds is the per-ring soak window (A70); zero or absent advances a
 	// verified ring at once, which is what every campaign before it did.
 	SoakSeconds int `json:"soak_seconds,omitempty"`
+	// BatchSize and Windows pace the rollout; PreviousVersion is what going
+	// back returns to. All optional: an older reader ignores them.
+	BatchSize       int            `json:"batch_size,omitempty"`
+	Windows         []fleet.Window `json:"maintenance_windows,omitempty"`
+	PreviousVersion string         `json:"previous_version,omitempty"`
 }
 
 // AgentUpgradeCampaignAdvanced records every state change, including the halt.
@@ -772,6 +781,13 @@ type AgentUpgradeCampaignAdvanced struct {
 	CurrentRing  string `json:"current_ring,omitempty"`
 	HaltedAtRing string `json:"halted_at_ring,omitempty"`
 	Reason       string `json:"reason"`
+}
+
+// AgentUpgradeReported is the payload of agent.upgrade.reported. It is the
+// agent's own account over its authenticated channel; it authorizes nothing.
+type AgentUpgradeReported struct {
+	AgentID string       `json:"agent_id"`
+	Report  fleet.Report `json:"report"`
 }
 
 // AgentUpgradeRingAssigned places an agent in a rollout ring. Empty ring means
@@ -6747,6 +6763,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventAgentUpgradeCampaignOpened:               {1: true},
 	EventAgentUpgradeCampaignAdvanced:             {1: true},
 	EventAgentUpgradeRingAssigned:                 {1: true},
+	EventAgentUpgradeReported:                     {1: true},
 	EventIdentityRenewalPaused:                    {1: true},
 	EventIdentityRenewalResumed:                   {1: true},
 	EventIdentityProfileChanged:                   {1: true},
@@ -7574,7 +7591,16 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err != nil {
 			return err
 		}
-		return p.store.ApplyAgentUpgradeCampaignOpenedTx(ctx, tx, e.TenantID, pl.ID, pl.TargetVersion, pl.CreatedBy, artifacts, pl.SoakSeconds, e.Time)
+		var windows []byte
+		if len(pl.Windows) > 0 {
+			if windows, err = json.Marshal(pl.Windows); err != nil {
+				return err
+			}
+		}
+		if err := p.store.ApplyAgentUpgradeCampaignOpenedTx(ctx, tx, e.TenantID, pl.ID, pl.TargetVersion, pl.CreatedBy, artifacts, pl.SoakSeconds, e.Time); err != nil {
+			return err
+		}
+		return p.store.ApplyAgentUpgradeCampaignPacingTx(ctx, tx, e.TenantID, pl.ID, pl.BatchSize, windows, pl.PreviousVersion)
 	case EventAgentUpgradeRingDispatched:
 		var pl AgentUpgradeRingDispatched
 		if err := decode(e, &pl); err != nil {
@@ -7591,6 +7617,16 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyAgentUpgradeCampaignAdvancedTx(ctx, tx, e.TenantID, pl.ID, pl.Status, pl.CurrentRing, pl.HaltedAtRing, pl.Reason)
+	case EventAgentUpgradeReported:
+		var pl AgentUpgradeReported
+		if err := json.Unmarshal(e.Data, &pl); err != nil {
+			return fmt.Errorf("projections: decode %s: %w", e.Type, err)
+		}
+		report, err := json.Marshal(pl.Report)
+		if err != nil {
+			return err
+		}
+		return p.store.ApplyAgentUpgradeReportedTx(ctx, tx, e.TenantID, pl.AgentID, report)
 	case EventAgentUpgradeRingAssigned:
 		var pl AgentUpgradeRingAssigned
 		if err := decode(e, &pl); err != nil {

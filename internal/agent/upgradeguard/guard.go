@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package upgradeguard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
+)
+
+// Phases of the journal. Each is written before the step it names.
+const (
+	phasePreparing   = "preparing"
+	phaseInstalling  = "installing"
+	phaseWatching    = "watching"
+	phaseRollingBack = "rolling_back"
+)
+
+// The default patience of the guard.
+const (
+	// DefaultWindow is how long a new build has to become healthy.
+	DefaultWindow = 3 * time.Minute
+	// DefaultSettle is how long it must keep its heartbeats, in one process.
+	DefaultSettle = time.Minute
+	// DefaultOutageWindow bounds the wait while the control plane does not
+	// answer at all.
+	DefaultOutageWindow = 30 * time.Minute
+	// maxStarts is how often an interrupted watch resumes before the guard
+	// stops trusting the new build: a machine that keeps restarting under it.
+	maxStarts = 3
+)
+
+type journal struct {
+	Request         Request `json:"request"`
+	Phase           string  `json:"phase"`
+	PreviousVersion string  `json:"previous_version"`
+	PreviousSHA256  string  `json:"previous_sha256"`
+	NewSHA256       string  `json:"new_sha256"`
+	Starts          int     `json:"starts"`
+	Reason          string  `json:"reason,omitempty"`
+}
+
+// Guard performs one upgrade, or finishes one that was interrupted.
+type Guard struct {
+	Layout Layout
+	// Binary is the program that the service starts.
+	Binary string
+	// Consent is read from the administrator's file.
+	Consent Consent
+	// Version reports which build a program file is.
+	Version func(ctx context.Context, path string) (string, error)
+	// Restart makes the service start the program at Binary.
+	Restart func(ctx context.Context) error
+	// Reachable says whether the control plane answers at all.
+	Reachable func(ctx context.Context, address string) bool
+
+	Window, Settle, OutageWindow, Poll time.Duration
+	Logf                               func(format string, args ...any)
+	// cut lets a test stop the guard as a power failure would, at each step.
+	cut func(step string)
+}
+
+func (g *Guard) logf(format string, args ...any) {
+	if g.Logf != nil {
+		g.Logf(format, args...)
+	}
+}
+
+func orDefault(d, fallback time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return fallback
+}
+
+// drop removes the request that the journal took over, and its build.
+func (g *Guard) drop(taken Request) {
+	var waiting Request
+	if err := readDocument(g.Layout.RequestFile(), &waiting); err == nil && waiting == taken {
+		_ = os.Remove(g.Layout.RequestFile())
+		_ = os.Remove(g.Layout.Staged())
+	}
+}
+
+// Run takes the waiting request, or resumes the journal, and returns when the
+// machine runs either the new build, healthy, or the previous one.
+func (g *Guard) Run(ctx context.Context) error {
+	if err := os.MkdirAll(g.Layout.State(), 0o700); err != nil {
+		return err
+	}
+	var j journal
+	switch err := readDocument(g.Layout.journalFile(), &j); {
+	case errors.Is(err, fs.ErrNotExist):
+		return g.begin(ctx)
+	case err != nil:
+		return fmt.Errorf("upgrade guard: the journal cannot be read: %w", err)
+	}
+	g.logf("resuming the upgrade to %s at step %s", j.Request.Version, j.Phase)
+	// The journal holds the request now. Left in the inbox, it would start the
+	// same upgrade again as soon as this one is settled.
+	g.drop(j.Request)
+	switch j.Phase {
+	case phasePreparing:
+		return g.install(ctx, &j)
+	case phaseInstalling:
+		return g.install(ctx, &j)
+	case phaseWatching:
+		j.Starts++
+		if j.Starts >= maxStarts {
+			return g.rollBack(ctx, &j, "the machine or the guard restarted repeatedly before the new build was healthy")
+		}
+		if err := g.save(&j); err != nil {
+			return err
+		}
+		if err := g.Restart(ctx); err != nil {
+			return g.rollBack(ctx, &j, "the service could not be started with the new build")
+		}
+		return g.watch(ctx, &j)
+	default:
+		return g.rollBack(ctx, &j, j.Reason)
+	}
+}
+
+// begin checks a waiting request. Nothing it reads from the inbox is believed:
+// the build is copied out of the agent's reach first and checked there.
+func (g *Guard) begin(ctx context.Context) error {
+	var req Request
+	switch err := readDocument(g.Layout.RequestFile(), &req); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		_ = os.Remove(g.Layout.RequestFile())
+		return fmt.Errorf("upgrade guard: unreadable request: %w", err)
+	}
+	defer func() {
+		_ = os.Remove(g.Layout.RequestFile())
+		_ = os.Remove(g.Layout.Staged())
+	}()
+	req.Version = strings.TrimSpace(req.Version)
+	current, err := g.Version(ctx, g.Binary)
+	if err != nil {
+		return g.refuse(req, "", "the installed program does not report its version")
+	}
+	if !g.Consent.Allow {
+		return g.refuse(req, current, "the machine's owner has not allowed upgrades")
+	}
+	if req.Version == current {
+		return g.finish(Result{Status: ResultUpgraded, PreviousVersion: current}, req)
+	}
+	if !g.mayInstall(current, req.Version) {
+		return g.refuse(req, current, "the build is not newer than the installed one and this machine never ran it")
+	}
+	digest, err := copyFile(g.Layout.Staged(), g.Layout.incoming(), 0o700)
+	if err != nil {
+		return g.refuse(req, current, "the staged build cannot be read")
+	}
+	keys, err := g.Consent.Keys()
+	if err != nil {
+		return g.refuse(req, current, "this machine trusts no release publisher")
+	}
+	if err := fleet.VerifyWithAnyKey(fleet.Artifact{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: digest, Signature: req.Signature}, req.Version, keys); err != nil {
+		_ = os.Remove(g.Layout.incoming())
+		return g.refuse(req, current, "the build does not carry the publisher's signature for this version and platform")
+	}
+	// Keep the working build twice: one to put back, one to run the guard
+	// from should the machine stop before this upgrade is settled.
+	previous, err := copyFile(g.Binary, g.Layout.Previous(), 0o755)
+	if err != nil {
+		return g.refuse(req, current, "the installed program cannot be copied aside")
+	}
+	if _, err := copyFile(g.Binary, g.Layout.GuardCopy(), 0o755); err != nil {
+		return g.refuse(req, current, "the installed program cannot be copied aside")
+	}
+	if err := g.remember(current); err != nil {
+		return err
+	}
+	j := journal{Request: req, Phase: phasePreparing, PreviousVersion: current, PreviousSHA256: previous, NewSHA256: digest}
+	if err := g.save(&j); err != nil {
+		return err
+	}
+	return g.install(ctx, &j)
+}
+
+// mayInstall keeps a taken-over control plane or agent account from putting an
+// old, flawed release on the machine: only newer builds, or ones that this
+// machine already ran.
+func (g *Guard) mayInstall(current, target string) bool {
+	if order, ok := fleet.CompareVersions(target, current); ok && order > 0 {
+		return true
+	}
+	var seen []string
+	_ = readDocument(g.Layout.historyFile(), &seen)
+	return slices.Contains(seen, target)
+}
+
+func (g *Guard) remember(version string) error {
+	var seen []string
+	_ = readDocument(g.Layout.historyFile(), &seen)
+	if slices.Contains(seen, version) {
+		return nil
+	}
+	seen = append(seen, version)
+	if len(seen) > 64 {
+		seen = seen[len(seen)-64:]
+	}
+	return writeDocument(g.Layout.historyFile(), 0o600, seen)
+}
+
+func (g *Guard) save(j *journal) error {
+	err := writeDocument(g.Layout.journalFile(), 0o600, j)
+	g.step(j.Phase)
+	return err
+}
+
+func (g *Guard) step(name string) {
+	if g.cut != nil {
+		g.cut(name)
+	}
+}
+
+func (g *Guard) install(ctx context.Context, j *journal) error {
+	j.Phase = phaseInstalling
+	if err := g.save(j); err != nil {
+		return err
+	}
+	if have, err := digestFile(g.Binary); err != nil || have != j.NewSHA256 {
+		// Only the checked copy goes in, checked again after the interruption.
+		if have, err := digestFile(g.Layout.incoming()); err != nil || have != j.NewSHA256 {
+			return g.rollBack(ctx, j, "the checked build was lost before it was installed")
+		}
+		if _, err := copyFile(g.Layout.incoming(), g.Binary, 0o755); err != nil {
+			return g.rollBack(ctx, j, "the new build could not be written")
+		}
+		g.step("swapped")
+	}
+	_ = os.Remove(g.Layout.healthFile())
+	j.Phase = phaseWatching
+	if err := g.save(j); err != nil {
+		return err
+	}
+	if err := g.Restart(ctx); err != nil {
+		return g.rollBack(ctx, j, "the service did not start with the new build")
+	}
+	return g.watch(ctx, j)
+}
+
+// health is the note of the new build, if it wrote one.
+func (g *Guard) health(j *journal) (Health, bool) {
+	var h Health
+	if err := readDocument(g.Layout.healthFile(), &h); err != nil || h.Version != j.Request.Version {
+		return Health{}, false
+	}
+	return h, true
+}
+
+// healthy is the whole definition: the new build started, read its identity,
+// reached the control plane over its mutually authenticated channel and kept
+// getting its heartbeats accepted for the settle time, in one process.
+func (g *Guard) healthy(j *journal) bool {
+	h, ok := g.health(j)
+	return ok && h.LastBeat.Sub(h.FirstBeat) >= orDefault(g.Settle, DefaultSettle)
+}
+
+// watch waits for the new build's heartbeats. A control plane that does not
+// answer at all says nothing about the build, so the wait then goes on, up to
+// the outage window.
+func (g *Guard) watch(ctx context.Context, j *journal) error {
+	window := orDefault(g.Window, DefaultWindow)
+	start := time.Now()
+	deadline := start.Add(window)
+	outage := orDefault(g.OutageWindow, DefaultOutageWindow)
+	ticker := time.NewTicker(orDefault(g.Poll, 2*time.Second))
+	defer ticker.Stop()
+	for {
+		// A control plane that asks for heartbeats far apart needs a longer
+		// look, from the first one on; the outage window still bounds it.
+		if h, ok := g.health(j); ok {
+			enough := h.FirstBeat.Add(orDefault(g.Settle, DefaultSettle) + 2*time.Duration(h.IntervalSeconds)*time.Second)
+			if enough.After(deadline) && enough.Before(start.Add(outage)) {
+				deadline = enough
+			}
+		}
+		if g.healthy(j) {
+			if err := g.remember(j.Request.Version); err != nil {
+				return err
+			}
+			return g.finish(Result{Status: ResultUpgraded, PreviousVersion: j.PreviousVersion}, j.Request)
+		}
+		if now := time.Now(); now.After(deadline) {
+			if g.Reachable != nil && j.Request.ControlPlane != "" && now.Sub(start) < outage &&
+				!g.Reachable(ctx, j.Request.ControlPlane) {
+				deadline = now.Add(window)
+				continue
+			}
+			return g.rollBack(ctx, j, "the new build did not keep a connection to the control plane in time")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (g *Guard) rollBack(ctx context.Context, j *journal, reason string) error {
+	j.Phase, j.Reason = phaseRollingBack, reason
+	if err := g.save(j); err != nil {
+		return err
+	}
+	g.logf("returning to %s: %s", j.PreviousVersion, reason)
+	if have, err := digestFile(g.Binary); err != nil || have != j.PreviousSHA256 {
+		if have, err := digestFile(g.Layout.Previous()); err != nil || have != j.PreviousSHA256 {
+			return errors.New("upgrade guard: the previous build is damaged; install the agent package again")
+		}
+		if _, err := copyFile(g.Layout.Previous(), g.Binary, 0o755); err != nil {
+			return fmt.Errorf("upgrade guard: put the previous build back: %w", err)
+		}
+		g.step("restored")
+	}
+	// Written before the restart, so that the previous build reports it with
+	// its first heartbeat.
+	if err := g.report(Result{Status: ResultRolledBack, PreviousVersion: j.PreviousVersion, Reason: reason}, j.Request); err != nil {
+		return err
+	}
+	if err := g.Restart(ctx); err != nil {
+		return fmt.Errorf("upgrade guard: the previous build is in place but the service did not start: %w", err)
+	}
+	return g.clear()
+}
+
+func (g *Guard) refuse(req Request, current, reason string) error {
+	g.logf("refused %s: %s", req.Version, reason)
+	return g.finish(Result{Status: ResultRefused, PreviousVersion: current, Reason: reason}, req)
+}
+
+func (g *Guard) report(r Result, req Request) error {
+	r.CampaignID, r.Round, r.Version, r.At = req.CampaignID, req.Round, req.Version, time.Now().UTC()
+	if err := os.MkdirAll(g.Layout.Outbox(), 0o755); err != nil { // #nosec G301 -- the agent reads the result (CWE-276)
+		return err
+	}
+	return writeDocument(g.Layout.resultFile(), 0o644, r)
+}
+
+func (g *Guard) finish(r Result, req Request) error {
+	if err := g.report(r, req); err != nil {
+		return err
+	}
+	return g.clear()
+}
+
+func (g *Guard) clear() error {
+	// The journal goes first: without it, nothing resumes.
+	if err := os.Remove(g.Layout.journalFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	_ = os.Remove(g.Layout.incoming())
+	_ = os.Remove(g.Layout.GuardCopy())
+	return syncDir(g.Layout.State())
+}

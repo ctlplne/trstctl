@@ -30,6 +30,8 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/trstctl-agent
+# Where a signed build is handed to the upgrade guard, once the owner allows it.
+ReadWritePaths=-/var/lib/trstctl-agent-upgrade/inbox
 ProtectHome=read-only
 PrivateTmp=yes
 PrivateDevices=yes

@@ -204,6 +204,9 @@ decommissioning the node identity or intentionally forcing future re-enrollment.
 
 ## Linux packages
 
+Removing the agent package also removes the upgrade guard and the builds it kept
+(`/var/lib/trstctl-agent-upgrade`).
+
 Offboard each agent first, on the server, so that it does not wait for a host that
 is gone. Run the command first without `--force`: it names the sites that only that
 agent serves, and changes nothing. It can name them only with a token that may read
@@ -281,6 +284,13 @@ sudo rm -f /usr/local/bin/trstctl-agent
 ```
 
 Certificates the agent placed in the keychain remain until you remove them.
+
+If you allowed upgrades, also remove the upgrade guard:
+
+```bash
+sudo launchctl bootout system/io.trstctl.agent.upgrade 2>/dev/null
+sudo rm -rf /Library/LaunchDaemons/io.trstctl.agent.upgrade.plist /usr/local/libexec/trstctl-agent-upgrade-guard /var/db/trstctl-agent-upgrade /etc/trstctl-agent/upgrade.conf
+```
 
 ## Windows
 

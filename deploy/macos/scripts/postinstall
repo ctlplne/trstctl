@@ -56,6 +56,19 @@ if [ -n "$root" ] || [ "${3:-/}" = / ]; then
 	esac
 fi
 
+# The owner's consent to upgrades, given at installation by putting
+# /etc/trstctl-agent/upgrade.conf there beforehand (allow=yes). Without it
+# nothing changes on this Mac. The guard is loaded again after an update.
+consent="$confdir/upgrade.conf"
+if { [ -n "$root" ] || [ "${3:-/}" = / ]; } && grep -Eq '^allow=yes' "$consent" 2>/dev/null; then
+	key="$(sed -n 's/^publisher_key_file=//p' "$consent" | head -n 1)"
+	"$root/usr/local/bin/trstctl-agent" upgrade-setup --allow --no-service --consent-file "$consent" \
+		--upgrade-dir "$root/var/db/trstctl-agent-upgrade" ${key:+--key "$key"} ||
+		echo "trstctl agent: upgrades are not set up; run: sudo trstctl-agent upgrade-setup --allow" >&2
+	"$launchctl" bootout system/io.trstctl.agent.upgrade >/dev/null 2>&1 || true
+	"$launchctl" bootstrap system "$root/Library/LaunchDaemons/io.trstctl.agent.upgrade.plist" || true
+fi
+
 if [ "$previous" = fresh ] && [ "$ready" = no ]; then
 	echo "trstctl agent installed, not started. Configure $conf, then:"
 	echo "  sudo launchctl bootstrap system /Library/LaunchDaemons/$label.plist"

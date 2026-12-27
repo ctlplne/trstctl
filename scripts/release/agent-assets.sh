@@ -16,6 +16,8 @@ cd "$root"
 commit="$(git rev-parse HEAD)"
 date="$(git log -1 --format=%cI "$commit")"
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
+# The official agent release publisher, which official agents trust.
+ldflags="${ldflags} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64:-}"
 platforms="${TRSTCTL_AGENT_PLATFORMS:-linux_amd64 linux_arm64 darwin_amd64 darwin_arm64}"
 
 mkdir -p "$out"
