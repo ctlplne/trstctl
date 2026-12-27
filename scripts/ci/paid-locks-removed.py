@@ -219,16 +219,18 @@ class Server:
 
 def request(method: str, path: str, token: str | None, body: object) -> tuple[int, str]:
     """Send one request to the local server. Status 0 means no answer. An answer that only
-    says "too many requests" tells nothing about the feature, so the request is sent again."""
-    for _ in range(60):
-        status, text = send(method, path, token, body)
-        if status != 429:
-            break
-        time.sleep(1)
-    return status, text
+    says "too many requests" tells nothing about the feature, so the request is sent again when
+    the server says: asking earlier would only use up the next place."""
+    deadline = time.monotonic() + 600
+    while True:
+        status, text, wait = send(method, path, token, body)
+        if status != 429 or time.monotonic() + wait > deadline:
+            return status, text
+        time.sleep(wait)
 
 
-def send(method: str, path: str, token: str | None, body: object) -> tuple[int, str]:
+def send(method: str, path: str, token: str | None, body: object) -> tuple[int, str, float]:
+    """One try: the status, the start of the answer, and how long to wait before the next."""
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # the throwaway server signs its own certificate
@@ -242,11 +244,12 @@ def send(method: str, path: str, token: str | None, body: object) -> tuple[int, 
             kind = res.headers.get("Content-Type", "")
             text = res.read(20000).decode(errors="replace")
             # The console's own page answers addresses that do not exist.
-            return (404 if kind.startswith("text/html") else res.status), text
+            return (404 if kind.startswith("text/html") else res.status), text, 0
     except urllib.error.HTTPError as err:
-        return err.code, err.read(2000).decode(errors="replace")
+        wait = err.headers.get("Retry-After", "")
+        return err.code, err.read(2000).decode(errors="replace"), float(wait) if wait.isdigit() else 1.0
     except (urllib.error.URLError, OSError):
-        return 0, ""
+        return 0, "", 0
 
 
 def ee_only_routes() -> list[str]:
