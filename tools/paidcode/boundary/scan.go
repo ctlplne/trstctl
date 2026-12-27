@@ -78,7 +78,7 @@ func walkSources(root string) (map[string]source, error) {
 		if !d.Type().IsRegular() || !scannable(rel) || slices.Contains(AttachFiles, rel) {
 			return nil
 		}
-		body, err := os.ReadFile(p) // #nosec G304 -- developer tool reading the repo paths it is pointed at (CWE-22)
+		body, err := os.ReadFile(p) // #nosec G304 G122 -- developer tool reading the repo paths it is pointed at (CWE-22)
 		if err != nil {
 			return err
 		}

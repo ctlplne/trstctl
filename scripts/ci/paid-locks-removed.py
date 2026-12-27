@@ -260,6 +260,15 @@ def says_no(text: str) -> bool:
     return '"items":[]' in flat or '"support_tiers":[]' in flat
 
 
+def tool_says_no(text: str, token: str) -> bool:
+    """A tool that only reads offers what the addresses that it names say. Its own answer
+    leaves free text out, so those are asked."""
+    cited = json.loads(text).get("citations") or []
+    if not cited or not all(source.startswith("GET /api/") for source in cited):
+        return says_no(text)
+    return all(says_no(request("GET", source[len("GET "):], token, None)[1]) for source in cited)
+
+
 def try_routes(report: Report, token: str) -> None:
     routes = ee_only_routes()
     if len(routes) < 20:
@@ -319,8 +328,8 @@ def try_assistant(report: Report, token: str) -> None:
         for word, feature in TOOL_WORDS.items():
             if word in name.lower():
                 status, text = request("POST", f"/api/v1/mcp/tools/{name}", token, {})
-                if 200 <= status < 300 and not says_no(text):
-                    report.works(feature, f"assistant tool {name} answered {status}")
+                if 200 <= status < 300 and not tool_says_no(text, token):
+                    report.works(feature, f"assistant tool {name} answered {status}: {text[:400]}")
                 else:
                     report.refused += 1
 

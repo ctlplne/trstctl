@@ -39,7 +39,7 @@ func TestOnlyTheBookAnswersWhichNamesATenantHas(t *testing.T) {
 			if strings.HasPrefix(rel, "internal/tenantnames/") || allowed[rel] {
 				return nil
 			}
-			source, err := os.ReadFile(path) // #nosec G304 -- a source file of this repository
+			source, err := os.ReadFile(path) // #nosec G304 G122 -- a source file of this repository (CWE-22)
 			if err != nil {
 				return err
 			}
