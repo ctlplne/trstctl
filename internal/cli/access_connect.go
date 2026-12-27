@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -168,7 +169,7 @@ func gatewayClientLine(targetType string, local *net.TCPAddr, hostKey, knownHost
 		if err := os.WriteFile(knownHosts, []byte(entry), 0o600); err != nil {
 			return "", fmt.Errorf("write known_hosts: %w", err)
 		}
-		return fmt.Sprintf("ssh -p %d -o UserKnownHostsFile=%s -o StrictHostKeyChecking=yes %s", local.Port, knownHosts, local.IP), nil
+		return fmt.Sprintf("ssh -p %d -o UserKnownHostsFile=%s -o StrictHostKeyChecking=yes %s", local.Port, fileaccess.ShellWord(knownHosts), local.IP), nil
 	case "postgres":
 		// The gateway signs in as the session's login; the client's user
 		// name is ignored and it sends no password.
@@ -191,7 +192,7 @@ func gatewayClientLine(targetType string, local *net.TCPAddr, hostKey, knownHost
 		if scopes[0].localArtifacts != nil {
 			*scopes[0].localArtifacts = append(*scopes[0].localArtifacts, kubeconfig)
 		}
-		return fmt.Sprintf("kubectl --kubeconfig %s get pods", kubeconfig), nil
+		return fmt.Sprintf("kubectl --kubeconfig %s get pods", fileaccess.ShellWord(kubeconfig)), nil
 	case "aws":
 		if len(scopes) != 1 || (scopes[0].AWSService != "s3" && scopes[0].AWSService != "sts") || !awsGatewayCLIRegion.MatchString(scopes[0].AWSRegion) {
 			return "", errors.New("AWS session signing scope is unavailable; retry reading the reviewed session")

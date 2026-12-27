@@ -37,7 +37,7 @@ func rekeyAuthoritySpec(ca store.CAAuthority, ttlSeconds int64) api.CASpec {
 func (h *caHierarchyService) ceremonyPurposeAndSpec(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (string, api.CASpec, error) {
 	// Settings that the approval does not bind must not travel beside it.
 	switch req.Operation {
-	case "revoke_ca", "cross_sign_ca", "import_offline_cross_sign", "release_managed_ca_leaf":
+	case "revoke_ca", "cross_sign_ca", "import_offline_cross_sign", "release_managed_ca_leaf", operationPublishLastCRL:
 		if !emptyCASpec(req.Spec) {
 			return "", api.CASpec{}, fmt.Errorf("%w: %s takes no spec: what it signs or ends is named by the authority and the certificate", api.ErrCAHierarchyInvalid, req.Operation)
 		}
@@ -57,6 +57,14 @@ func (h *caHierarchyService) ceremonyPurposeAndSpec(ctx context.Context, tenantI
 			return "", api.CASpec{}, err
 		}
 		purpose, err := revokeCAPurpose(authority, strings.TrimSpace(req.Reason))
+		return purpose, api.CASpec{}, err
+	}
+	if req.Operation == operationPublishLastCRL {
+		authority, err := h.store.GetCAAuthority(ctx, tenantID, strings.TrimSpace(req.AuthorityID))
+		if err != nil {
+			return "", api.CASpec{}, err
+		}
+		purpose, err := lastCRLPurpose(authority)
 		return purpose, api.CASpec{}, err
 	}
 	if req.Operation == operationGrantUpstreamStandingApproval {

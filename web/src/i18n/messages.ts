@@ -19364,11 +19364,39 @@ export const messages = {
   "caHierarchy.lastList.heading": { defaultMessage: "Last revocation list", description: "The last revocation list of a CA before its key is destroyed." },
   "caHierarchy.lastList.needed": {
     defaultMessage:
-      "Certificates of this CA are valid until {end}. Once the key is destroyed nothing can sign a list for them. Publish one that lasts until then.",
+      "Certificates of this CA are valid until {end}. Once the key is destroyed nothing can sign a list for them. Publish one that lasts until then, as the last step before you destroy the key.",
     description: "The last revocation list of a CA before its key is destroyed.",
   },
   "caHierarchy.lastList.covered": {
     defaultMessage: "The published list lasts until {end}, when the last certificate of this CA ends.",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.approval": {
+    defaultMessage:
+      "Revoke everything that has to be revoked first: a client that holds the last list asks for no other. A custodian of the CA has to approve the request before you can publish.",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.ask": {
+    defaultMessage: "Ask for approval of the last list",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.ceremony": {
+    defaultMessage: "Approved request ID",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.goneCovered": {
+    defaultMessage:
+      "The key of this CA signs no more. Clients get the stored revocation list at the same address until {until}, past the last certificate. OCSP answers for this CA end: a client is told that the responder cannot answer, at the latest when the responder certificate ends.",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.goneShort": {
+    defaultMessage:
+      "The key of this CA signs no more. Clients get the stored revocation list until {until}; certificates are valid until {end}. After {until} clients get no list. Remove this CA from the places that trust it, or replace its certificates before then.",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.goneWithoutList": {
+    defaultMessage:
+      "The key of this CA signs no more and no revocation list was published. Clients get no list for its certificates, which are valid until {end}. Replace them.",
     description: "The last revocation list of a CA before its key is destroyed.",
   },
   "caHierarchy.lastList.publish": {
@@ -40919,6 +40947,7 @@ export const messages = {
   "caHierarchy.purpose.rotation": { defaultMessage: "Rotate the key of an authority", description: "What a key ceremony is for." },
   "caHierarchy.purpose.prepareExisting": { defaultMessage: "Prepare an existing authority to move in", description: "What a key ceremony is for." },
   "caHierarchy.purpose.importKey": { defaultMessage: "Bring in the key of an existing authority", description: "What a key ceremony is for." },
+  "caHierarchy.purpose.lastList": { defaultMessage: "Publish the last revocation list of a replaced CA", description: "What a key ceremony is for." },
   "caHierarchy.purpose.revoke": { defaultMessage: "Revoke an authority", description: "What a key ceremony is for." },
   "caHierarchy.purpose.upstreamStanding": { defaultMessage: "Allow standing approval for an upstream authority", description: "What a key ceremony is for." },
   "caHierarchy.purpose.label": { defaultMessage: "What it is for", description: "What a key ceremony is for." },

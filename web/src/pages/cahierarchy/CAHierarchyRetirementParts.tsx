@@ -1,5 +1,5 @@
 import { RetirementApprovals } from "./RetirementApprovals";
-import { CALastRevocationList } from "./CALastRevocationList";
+import { CALastRevocationList, type OpenCeremonyReview } from "./CALastRevocationList";
 import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { newIdempotencyKey } from "@/lib/apiTransport";
@@ -114,7 +114,7 @@ function RetryDeliveryForm({ checklist, onRecovered }: { checklist: RetirementCh
 // to load renders NOTHING rather than a reassuring zero: "no outstanding
 // dependents" is permission to destroy, and it must never appear because a
 // request failed.
-function RetirementChecklistPanel({ keyId }: { keyId: string }) {
+function RetirementChecklistPanel({ keyId, status, openCeremonyReview }: { keyId: string; status: string; openCeremonyReview: OpenCeremonyReview }) {
   const { user } = useAuth();
   const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [checklist, setChecklist] = useState<RetirementChecklist | null>(null);
@@ -393,8 +393,15 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
           ))}
         </ul>
       )}
-      {checklist.last_revocation_list && !destroyed && (
-        <CALastRevocationList caId={keyId} list={checklist.last_revocation_list} onPublished={() => void refresh()} />
+      {checklist.last_revocation_list && (
+        <CALastRevocationList
+          caId={keyId}
+          list={checklist.last_revocation_list}
+          status={status}
+          keyDestroyed={destroyed}
+          openCeremonyReview={openCeremonyReview}
+          onPublished={() => void refresh()}
+        />
       )}
       {releasable.length > 0 && !destroyed && <CAReprotectionPanel keyId={keyId} certificateIDs={releasable.map((dep) => dep.ref)} onRefresh={refresh} />}
       {releasable.length > 0 && !destroyed && (
@@ -615,7 +622,7 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
   );
 }
 
-export function RetirementWorkspace({ candidates }: { candidates: CAAuthority[] }) {
+export function RetirementWorkspace({ candidates, openCeremonyReview }: { candidates: CAAuthority[]; openCeremonyReview: OpenCeremonyReview }) {
   const { user } = useAuth();
   const [keyId, setKeyId] = useState(candidates[0]?.id ?? "");
 
@@ -638,7 +645,12 @@ export function RetirementWorkspace({ candidates }: { candidates: CAAuthority[] 
           ))}
         </select>
       </label>
-      <RetirementChecklistPanel key={JSON.stringify([keyId, user?.tenant_id, user?.subject, user?.permissions])} keyId={keyId} />
+      <RetirementChecklistPanel
+        key={JSON.stringify([keyId, user?.tenant_id, user?.subject, user?.permissions])}
+        keyId={keyId}
+        status={candidates.find((candidate) => candidate.id === keyId)?.status ?? ""}
+        openCeremonyReview={openCeremonyReview}
+      />
     </div>
   );
 }

@@ -15,7 +15,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -84,17 +86,25 @@ func writtenAnchors(runs []migration.Run, fingerprints []string) map[anchorPlace
 	return out
 }
 
-// removeByHand is the command for a trust file that trstctl did not write.
+// removeByHand is the command for a trust file that trstctl did not write. The
+// path comes from a host's report and the command runs as root.
 func removeByHand(path string) string {
+	remove := "sudo rm "
+	if strings.HasPrefix(path, "-") {
+		remove += "-- "
+	}
+	remove += fileaccess.ShellWord(path)
 	switch {
+	case strings.ContainsFunc(path, unicode.IsControl):
+		return "The name of this file has control characters. Look at its folder on the host and remove it by hand."
 	case strings.HasPrefix(path, "/usr/local/share/ca-certificates/"):
-		return "sudo rm '" + path + "' && sudo update-ca-certificates --fresh"
+		return remove + " && sudo update-ca-certificates --fresh"
 	case strings.HasPrefix(path, "/etc/pki/ca-trust/source/anchors/"):
-		return "sudo rm '" + path + "' && sudo update-ca-trust extract"
+		return remove + " && sudo update-ca-trust extract"
 	case path == "/etc/ssl/certs/ca-certificates.crt" || strings.HasPrefix(path, "/etc/pki/ca-trust/extracted/"):
 		return "This file is built from others. Remove the source file of this CA, then run sudo update-ca-certificates --fresh or sudo update-ca-trust extract."
 	default:
-		return "sudo rm '" + path + "'"
+		return remove
 	}
 }
 

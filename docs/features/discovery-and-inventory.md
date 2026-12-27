@@ -94,6 +94,26 @@ writes the same files again and reloads the service. Where it does not, the
 identity is renewed with a new key. If other accounts could read a private key,
 treat it as copied: renew it and revoke the old certificate.
 
+A host is heard only about files of destinations that name its agent, with a
+certificate that was delivered there; anything else is logged and not stored.
+Putting back takes the agent and the settings from the destination, and is refused
+if the destination moved to another host since, or if the folder of the files has
+become a link.
+
+An agent may run as root while a service account owns the folder of its
+certificate. So the agent sets owner and permissions, and wipes files, only
+through the open file it looked at:
+
+- On Linux and macOS it opens each folder below an approved root in turn and
+  follows no link. It changes a file only if it has one name. A leftover of an
+  interrupted delivery with a second name loses that name and is not overwritten.
+- On Windows it opens and wipes the same way. It sets no owner or permissions
+  there, because the access list of a file comes from the delivery.
+
+A renewal or delivery still follows a link in a folder of the destination path
+to where it leads, if that is inside an approved root. Give each service a folder
+that only it and the agent can rename.
+
 After you upgrade an agent, a file is watched from the next delivery to it.
 On Windows the agent compares existence and content only.
 

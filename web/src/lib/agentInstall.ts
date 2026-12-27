@@ -149,7 +149,8 @@ function isLoopbackHostname(hostname: string): boolean {
   return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
 }
 
-function shellArg(value: string): string {
+/** A word as a POSIX shell reads it back, for a command that a person is asked to run. */
+export function shellArg(value: string): string {
   if (/^[A-Za-z0-9._:/@-]+$/.test(value)) return value;
   return `'${value.replace(/'/g, "'\\''")}'`;
 }

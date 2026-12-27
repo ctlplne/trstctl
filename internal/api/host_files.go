@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -180,12 +181,12 @@ func (a *API) putBackHostFile(w http.ResponseWriter, r *http.Request) {
 		if a.orch == nil {
 			return 0, nil, errors.New("orchestrator is not configured")
 		}
-		identityID, err := a.store.DeliveredIdentity(ctx, tenantID, change.Fingerprint)
+		target, identityID, err := a.hostFileDestination(ctx, tenantID, change)
 		if err != nil {
 			return 0, nil, err
 		}
 		if change.CanRestore {
-			err = a.restoreHostFiles(ctx, tenantID, change, identityID)
+			err = a.restoreHostFiles(ctx, tenantID, target, change.Fingerprint, identityID)
 		} else {
 			err = a.renewForHostFiles(ctx, tenantID, principal, identityID, key)
 		}
@@ -197,12 +198,26 @@ func (a *API) putBackHostFile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// restoreHostFiles queues the same delivery again for the agent that holds it.
-func (a *API) restoreHostFiles(ctx context.Context, tenantID string, change store.HostFileChange, identityID string) error {
+// hostFileDestination compares a change with its destination and delivery again,
+// at the moment of the act: who does the work and with which settings comes from
+// them, never from what a host reported.
+func (a *API) hostFileDestination(ctx context.Context, tenantID string, change store.HostFileChange) (store.DeploymentTarget, string, error) {
 	target, err := a.store.GetDeploymentTarget(ctx, tenantID, change.TargetID)
 	if err != nil {
-		return err
+		return target, "", err
 	}
+	identityID, delivered, err := a.store.DeliveredThere(ctx, tenantID, target.ID, change.Fingerprint)
+	if err != nil {
+		return target, "", err
+	}
+	if agentID, err := connector.TargetHostAgentID(target.Config); err != nil || agentID != change.AgentID || !delivered {
+		return target, "", errStatus(http.StatusConflict, "this destination is no longer served by this host with this certificate. Open the destination and deploy to it, or hand the file over.")
+	}
+	return target, identityID, nil
+}
+
+// restoreHostFiles queues the same delivery again for the agent that holds it.
+func (a *API) restoreHostFiles(ctx context.Context, tenantID string, target store.DeploymentTarget, fingerprint, identityID string) error {
 	if err := requireDeploymentTargetEnabled(target); err != nil {
 		return err
 	}
@@ -213,9 +228,13 @@ func (a *API) restoreHostFiles(ctx context.Context, tenantID string, change stor
 	if route == "" {
 		route = target.Name
 	}
+	agentID, err := connector.TargetHostAgentID(target.Config)
+	if err != nil {
+		return err
+	}
 	queued, err := a.orch.RequestConnectorRollback(ctx, tenantID, orchestrator.ConnectorRollbackRequest{
 		Connector: target.Type, Target: route, TargetID: target.ID, IdentityID: identityID, TargetConfig: target.Config,
-		PredecessorFingerprint: change.Fingerprint, RequiredAgentID: change.AgentID, Reason: "put changed files back",
+		PredecessorFingerprint: fingerprint, RequiredAgentID: agentID, Reason: "put changed files back",
 	})
 	if errors.Is(err, store.ErrUnsafeRollback) {
 		return errStatus(http.StatusConflict, "this certificate may not be installed again: it is revoked, retired or no longer recorded. Renew the identity to get a new key and certificate.")

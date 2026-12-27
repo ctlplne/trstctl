@@ -462,22 +462,43 @@ changing a later CA selection or recreating an offboarded identity.
 
 Once a CA key is destroyed, nothing can sign a revocation list for it. While certificates of the
 CA are still valid, the retirement checklist says until when, and whether the published list lasts
-that long. Publish the last list first:
+that long. Publish the last list as the last step before you destroy the key.
 
-```sh
-trstctl-cli ca authorities last-crl <authority id>
-```
+A client that reads such a list asks for no other until it ends, so it learns of no later
+revocation. trstctl therefore publishes it only for a CA that a successor replaced (re-key or
+rotate first) and that issues no more, and only after its custodians approve. Revoke everything
+that has to be revoked before you publish.
 
-It names everything revoked so far, its next update is the end of the last certificate of the CA,
-and it is served at the same address as before. A later revocation, while the key still exists,
-is added to it and keeps that date. Then release the revoked certificates on the checklist and
-destroy the key.
+1. Start the approval, in the console on the retirement checklist, or with
+   `trstctl-cli ca ceremonies start -f ceremony.json`:
+
+   ```json
+   { "operation": "publish_last_crl", "authority_id": "<authority id>", "threshold": 1 }
+   ```
+
+2. Another custodian approves it, as for any key ceremony.
+3. Publish, with a role that may manage keys (`keys:write`):
+
+   ```sh
+   echo '{"ceremony_id": "<ceremony id>"}' > last-list.json
+   trstctl-cli ca authorities last-crl <authority id> -f last-list.json
+   ```
+
+The list names everything revoked so far, its next update is the end of the last certificate of
+the CA, and it is served at the same address as before. A revocation made while the key still
+exists publishes an ordinary list again, which lasts a week; clients that already hold the last
+list do not see it. Publish the last list once more before you destroy the key. Then release the
+revoked certificates on the checklist and destroy the key.
 
 A revocation list has no field that says it is the last one. A client that reads it for months
 sees a next update in the future, so it accepts the list and expects no newer one before that
 date; by then every certificate it could name has ended. Clients that cached an earlier list get
-this one at their own next update. OCSP answers for this CA stop when the key is gone, because the
-responder certificate can no longer be renewed.
+this one at their own next update.
+
+After the key is destroyed, the stored list, its manifest and its shards are still served, on
+every replica, after a restart and after a full restore, until the list's next update. Nothing
+can sign another one. OCSP answers for this CA end: a client is told that the responder cannot
+answer, at the latest when the responder certificate ends.
 
 ### Signing a CA certificate for another product
 

@@ -235,7 +235,7 @@ export function CACeremonyReviewDialog({
   const authority = preview.authority ?? preview.parent;
   // A release or a key revocation acts on an existing authority: it has no CA
   // specification to show.
-  const specless = Boolean(preview.release_review) || preview.operation === "revoke_ca";
+  const specless = Boolean(preview.release_review) || preview.operation === "revoke_ca" || preview.operation === "publish_last_crl";
   return (
     <Dialog
       open

@@ -313,6 +313,7 @@ public final class OpenApiSchemas {
       "CAKeyImportOffer",
       "CAKeyImportOfferRequest",
       "CALastCRL",
+      "CALastCRLRequest",
       "CALeafEvaluation",
       "CAOfflineCrossSignImportRequest",
       "CAOfflineRootRekey",

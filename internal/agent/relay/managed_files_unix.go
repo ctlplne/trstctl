@@ -7,6 +7,8 @@ package relay
 import (
 	"os"
 	"syscall"
+
+	"trstctl.com/trstctl/internal/connector"
 )
 
 const compareModes = true
@@ -22,14 +24,17 @@ func openManagedFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- a path this agent installed under its host profile's roots (CWE-22)
 }
 
-func restoreAccess(path string, want managedFile) error {
-	handle, err := openManagedFile(path)
+// restoreAccess changes owner and permissions through the open file, reached
+// below an approved root without following a link: whoever owns the folder can
+// put a link or another service's file where the installed one was.
+func restoreAccess(profile connector.LocalOpsConfig, path string, want managedFile) error {
+	handle, err := connector.OpenSingleFile(profile, path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = handle.Close() }()
 	info, err := handle.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
 		return err
 	}
 	if uid, gid := fileOwner(info); uid != want.UID || gid != want.GID {

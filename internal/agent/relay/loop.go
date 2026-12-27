@@ -891,7 +891,10 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 				material[ref] = value
 			}
 			if hostRollback.Files() != nil {
-				hostRollback.Files().reapplyAccess(intent.TargetID)
+				if path := hostRollback.Files().linkedFolder(intent.TargetID); path != "" {
+					return false, fmt.Errorf("the folder of %s is now a link: nothing was written. Restore the folder, or hand the file over", path)
+				}
+				hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID)
 			}
 			stats, execErr := ExecuteOnHost(ctx, hostProfile, DeployIntent{
 				Connector: intent.Connector, Target: intent.Target, TargetID: intent.TargetID,
@@ -903,7 +906,7 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 			}
 			if hostRollback.Files() != nil {
 				// A file that was gone is new now: give it the owner it had.
-				hostRollback.Files().reapplyAccess(intent.TargetID)
+				hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID)
 			}
 			if stats.Denied > 0 {
 				denied = true

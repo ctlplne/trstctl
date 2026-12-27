@@ -6,15 +6,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/inputtext"
@@ -35,6 +38,9 @@ func (a *agentService) recordManagedFiles(ctx context.Context, info mtls.PeerCer
 	agentID := agentRowID(info.TenantID, info.CommonName)
 	seen := projections.AgentManagedFilesObserved{ID: agentID, Agent: info.CommonName, Files: []projections.ManagedFileSeen{}}
 	for _, f := range report.Changed {
+		if strings.ContainsFunc(f.Path, unicode.IsControl) {
+			return nil, status.Error(codes.InvalidArgument, "a managed-file report names a path with control characters")
+		}
 		seen.Files = append(seen.Files, projections.ManagedFileSeen{
 			Path: f.Path, TargetID: f.TargetID, Connector: f.Connector, Fingerprint: f.Fingerprint, PrivateKey: f.PrivateKey,
 			Differences: f.Differences, Mode: f.Mode, WantMode: f.WantMode, CanRestore: f.CanRestore,
@@ -43,6 +49,10 @@ func (a *agentService) recordManagedFiles(ctx context.Context, info mtls.PeerCer
 	}
 	if err := projections.ValidateAgentManagedFiles(seen); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	var err error
+	if seen.Files, err = a.ownHostFiles(ctx, info, agentID, seen.Files); err != nil {
+		return nil, status.Error(codes.Unavailable, "installed-file state is unavailable; retry later")
 	}
 	rows, err := a.store.AgentHostFileChanges(ctx, info.TenantID, agentID)
 	if err != nil {
@@ -88,6 +98,38 @@ func (a *agentService) recordManagedFiles(ctx context.Context, info mtls.PeerCer
 		return nil, status.Error(codes.Internal, "queue the alert about installed files")
 	}
 	return releases, nil
+}
+
+// ownHostFiles keeps what a host may speak about: a file of a destination that
+// names this agent, holding a certificate that was delivered there. The rest is
+// counted and logged, not stored. The connector is the destination's.
+func (a *agentService) ownHostFiles(ctx context.Context, info mtls.PeerCertInfo, agentID string, files []projections.ManagedFileSeen) ([]projections.ManagedFileSeen, error) {
+	own := []projections.ManagedFileSeen{}
+	for _, f := range files {
+		target, err := a.store.GetDeploymentTarget(ctx, info.TenantID, f.TargetID)
+		if store.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if assigned, err := connector.TargetHostAgentID(target.Config); err != nil || assigned != agentID {
+			continue
+		}
+		if _, delivered, err := a.store.DeliveredThere(ctx, info.TenantID, target.ID, f.Fingerprint); err != nil {
+			return nil, err
+		} else if !delivered {
+			continue
+		}
+		f.Connector = target.Type
+		own = append(own, f)
+	}
+	if ignored := len(files) - len(own); ignored > 0 && a.logger != nil &&
+		a.roleRefusals.first("host-files\x00"+info.TenantID+"\x00"+info.CommonName, time.Now()) {
+		a.logger.Warn("ignored reported files that are not of a delivery to this host",
+			slog.String("tenant_id", info.TenantID), slog.String("agent", info.CommonName), slog.Int("files", ignored))
+	}
+	return own, nil
 }
 
 // tellOfChangedFiles queues one alert for each destination with new differences.

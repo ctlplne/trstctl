@@ -21,9 +21,14 @@ type CALastCRL struct {
 	RevokedCount int       `json:"revoked_count"`
 }
 
+// CALastCRLRequest names the approved publish_last_crl ceremony.
+type CALastCRLRequest struct {
+	CeremonyID string `json:"ceremony_id"`
+}
+
 // CALastCRLPublisher is implemented by a CA hierarchy service that can sign that list.
 type CALastCRLPublisher interface {
-	PublishLastCRL(ctx context.Context, tenantID, caID string) (CALastCRL, error)
+	PublishLastCRL(ctx context.Context, tenantID, caID, ceremonyID string) (CALastCRL, error)
 }
 
 // RetirementLastList says whether a CA key can be let go without leaving clients without a
@@ -46,7 +51,11 @@ func (a *API) publishCALastCRL(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return 0, nil, ErrCAHierarchyUnavailable
 		}
-		out, err := publisher.PublishLastCRL(ctx, tenantID, id)
+		var req CALastCRLRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		out, err := publisher.PublishLastCRL(ctx, tenantID, id, req.CeremonyID)
 		return http.StatusOK, out, err
 	})
 }
@@ -85,6 +94,7 @@ func (a *API) retirementLastList(ctx context.Context, tenantID, keyID string) (*
 
 func caLastCRLSchemas() map[string]*Schema {
 	return map[string]*Schema{
+		"CALastCRLRequest": {Type: "object", Properties: map[string]*Schema{"ceremony_id": uuid()}, Required: []string{"ceremony_id"}},
 		"CALastCRL": {Type: "object", Properties: map[string]*Schema{"ca_id": uuid(), "this_update": timestamp(), "next_update": timestamp(),
 			"revoked_count": {Type: "integer"}}, Required: []string{"ca_id", "this_update", "next_update", "revoked_count"}},
 		"RetirementLastList": {Type: "object", Properties: map[string]*Schema{"certificates_end": timestamp(), "list_until": timestamp(),

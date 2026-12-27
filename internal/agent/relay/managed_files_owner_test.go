@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 )
 
 // A file that was handed to another account is a difference, and putting the access back
@@ -19,7 +20,11 @@ func TestManagedFileGivenToAnotherUserIsReported(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("changing the owner of a file needs the superuser")
 	}
-	path := filepath.Join(t.TempDir(), "listener.key")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "listener.key")
 	if err := os.WriteFile(path, []byte("public test bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +39,7 @@ func TestManagedFileGivenToAnotherUserIsReported(t *testing.T) {
 	if !slices.Contains(differences, transport.ManagedFileOwner) {
 		t.Fatalf("differences = %v, want the owner", differences)
 	}
-	if err := restoreAccess(path, want); err != nil {
+	if err := restoreAccess(connector.LocalOpsConfig{AllowedRoots: []string{root}}, path, want); err != nil {
 		t.Fatal(err)
 	}
 	if differences, _, _ := compareManagedFile(want); len(differences) != 0 {

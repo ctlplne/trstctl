@@ -40,7 +40,7 @@ const submit = () => screen.getByRole("button", { name: "Irreversibly retire key
 const label = (name: string) => screen.getByLabelText(name);
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 async function mount() {
-  const view = render(<RetirementWorkspace candidates={candidates} />);
+  const view = render(<RetirementWorkspace candidates={candidates} openCeremonyReview={async () => {}} />);
   await screen.findByLabelText("Final dependency epoch");
   return view;
 }
@@ -183,13 +183,13 @@ describe("CA retirement approval review", () => {
     await attach();
     fireEvent.click(confirm());
     user.tenant_id = "test-b";
-    view.rerender(<RetirementWorkspace candidates={candidates} />);
+    view.rerender(<RetirementWorkspace candidates={candidates} openCeremonyReview={async () => {}} />);
     expect(await screen.findByLabelText(/I understand this permanently destroys/)).not.toBeChecked();
     expect(screen.queryByRole("button", { name: "Remove approval for Alice" })).toBeNull();
   });
   it("refuses a retirement checklist from another key", async () => {
     api.caRetirementChecklist.mockResolvedValue({ ...ready, key_id: "other-key" });
-    render(<RetirementWorkspace candidates={candidates} />);
+    render(<RetirementWorkspace candidates={candidates} openCeremonyReview={async () => {}} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(/evidence is unavailable/i);
     expect(screen.queryByRole("button", { name: "Irreversibly retire key" })).toBeNull();
     expect(api.retireCAKey).not.toHaveBeenCalled();

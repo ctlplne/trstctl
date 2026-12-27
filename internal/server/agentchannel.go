@@ -1557,6 +1557,12 @@ findingLoop:
 				continue findingLoop
 			}
 		}
+		// A path goes into commands that a person is asked to run; no file that
+		// trstctl has to know about has a line break or an escape in its name.
+		if strings.ContainsFunc(f.Ref, unicode.IsControl) || strings.ContainsFunc(f.Provenance, unicode.IsControl) {
+			refuse(status.Error(codes.InvalidArgument, "inventory finding names must not have control characters"))
+			continue findingLoop
+		}
 		if claimsNetworkRead(f.Provenance) {
 			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q: a host's report cannot say that it read a network address", f.Ref))
 			continue findingLoop

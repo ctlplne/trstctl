@@ -44,7 +44,7 @@ type caCrossSignedEvent struct {
 
 type caHierarchyService struct {
 	// publishLastList is the server's publication of a CA's last revocation list.
-	publishLastList func(context.Context, string, string) (api.CALastCRL, error)
+	publishLastList func(context.Context, string, string, string) (api.CALastCRL, error)
 
 	parseSubjectCSR           LicensedCSRParser
 	inspectHybridSubjectCSR   LicensedCSRInspector
@@ -2297,9 +2297,13 @@ func (h *caHierarchyService) appendVersionedEvent(ctx context.Context, tenantID,
 // follow-up E2/V34).
 
 // PublishLastCRL signs and publishes the last revocation list of a managed CA.
-func (h *caHierarchyService) PublishLastCRL(ctx context.Context, tenantID, caID string) (api.CALastCRL, error) {
+func (h *caHierarchyService) PublishLastCRL(ctx context.Context, tenantID, caID, ceremonyID string) (api.CALastCRL, error) {
+	ceremonyID = strings.TrimSpace(ceremonyID)
+	if ceremonyID == "" {
+		return api.CALastCRL{}, fmt.Errorf("%w: ceremony_id is required: an approved publish_last_crl ceremony for this authority", api.ErrCAHierarchyInvalid)
+	}
 	if h.publishLastList == nil {
 		return api.CALastCRL{}, api.ErrCAHierarchyUnavailable
 	}
-	return h.publishLastList(ctx, tenantID, caID)
+	return h.publishLastList(ctx, tenantID, caID, ceremonyID)
 }

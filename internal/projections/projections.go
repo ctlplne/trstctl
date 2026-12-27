@@ -258,7 +258,10 @@ const (
 	EventCAAuthorityRekeyed              = caevent.EventCAAuthorityRekeyed
 	// EventCAAuthorityRevoked records the administrative revocation of a
 	// signer-backed CA authority's key (A128).
-	EventCAAuthorityRevoked             = "ca.authority.revoked"
+	EventCAAuthorityRevoked = "ca.authority.revoked"
+	// EventCAAuthorityLastCRLPublished records that custodians had the last
+	// revocation list of a replaced CA published.
+	EventCAAuthorityLastCRLPublished    = "ca.authority.last_crl_published"
 	EventCAAuthorityHorizonAlerted      = "ca.authority.horizon_alerted"
 	EventCAIntermediateCreated          = caevent.EventCAIntermediateCreated
 	EventCAIntermediateCSRSignRequested = "ca.intermediate_csr.sign_requested"
@@ -2649,6 +2652,15 @@ type CAAuthorityRotated struct {
 	Reason          string `json:"reason,omitempty"`
 	IssuePath       string `json:"issue_path,omitempty"`
 	ActiveIssuePath string `json:"active_issue_path,omitempty"`
+}
+
+// CAAuthorityLastCRLPublished is the payload of ca.authority.last_crl_published.
+type CAAuthorityLastCRLPublished struct {
+	ID               string    `json:"id"`
+	CeremonyID       string    `json:"ceremony_id"`
+	CRLNumber        int64     `json:"crl_number"`
+	NextUpdate       time.Time `json:"next_update"`
+	ApprovalEventIDs []string  `json:"approval_event_ids,omitempty"`
 }
 
 // CAAuthorityRevoked is the payload of ca.authority.revoked: a revoke_ca
@@ -6810,6 +6822,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCAAuthorityRotated:                       {1: true},
 	EventCAAuthorityRekeyed:                       {1: true},
 	EventCAAuthorityRevoked:                       {1: true},
+	EventCAAuthorityLastCRLPublished:              {1: true},
 	EventCAAuthorityHorizonAlerted:                {1: true, CAAuthorityHorizonAlertEventSchemaVersion: true},
 	EventCACrossSigned:                            {1: true},
 	EventBreakglassIssued:                         {1: true, BreakglassReconcileEventSchemaVersion: true, BreakglassOfflineEvidenceEventSchemaVersion: true},
@@ -8740,6 +8753,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: %s requires predecessor_ca_id and successor_ca_id", e.Type)
 		}
 		return p.store.ApplyCAAuthorityRotatedTx(ctx, tx, e.TenantID, pl.PredecessorCAID, pl.SuccessorCAID)
+	case EventCAAuthorityLastCRLPublished:
+		var pl CAAuthorityLastCRLPublished
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.CeremonyID == "" || pl.NextUpdate.IsZero() {
+			return fmt.Errorf("projections: %s requires the authority, ceremony and next update", e.Type)
+		}
+		return p.store.ApplyKeyCeremonyCompletedTx(ctx, tx, e.TenantID, pl.CeremonyID, e.Time)
 	case EventCAAuthorityRevoked:
 		var pl CAAuthorityRevoked
 		if err := decode(e, &pl); err != nil {

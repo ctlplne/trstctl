@@ -2864,6 +2864,16 @@
    }
   ]
  },
+ "POST /api/v1/ca/authorities/{id}/last-crl": {
+  "schema": "CALastCRLRequest",
+  "fields": [
+   {
+    "name": "ceremony_id",
+    "type": "string (uuid)",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/ca/authorities/{id}/offline-cross-signs": {
   "schema": "CAOfflineCrossSignImportRequest",
   "fields": [
@@ -3242,7 +3252,8 @@
      "release_managed_ca_leaf",
      "revoke_ca",
      "import_ca_key",
-     "grant_upstream_standing_approval"
+     "grant_upstream_standing_approval",
+     "publish_last_crl"
     ]
    },
    {
@@ -3372,7 +3383,8 @@
      "release_managed_ca_leaf",
      "revoke_ca",
      "import_ca_key",
-     "grant_upstream_standing_approval"
+     "grant_upstream_standing_approval",
+     "publish_last_crl"
     ]
    },
    {

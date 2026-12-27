@@ -633,6 +633,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Certificate authorities
 
+- The last revocation list of a CA, and its manifest and shards, are served from the
+  database. They stay available after the CA key is destroyed, after a restart, on every
+  replica and after a full restore. OCSP then answers that it cannot answer for that CA.
+  `trstctl-cli ca authorities last-crl` now works only for a replaced CA, needs an approved
+  `publish_last_crl` ceremony and `keys:write`, and a later publication lasts a week again.
 - Issuance continues after the signer restarts. The control plane restarted a
   signer that stopped, but every CA it had already used kept the old process's
   connection: `/readyz` was green while each private CA refused to issue until the
@@ -792,6 +797,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Hosts and agents
 
+- A host's report of changed files counts only for destinations that name its agent, and
+  **Put back** takes the agent from the destination. A root agent no longer follows a link or
+  a second file name when it sets permissions back or wipes files. Commands that a page shows
+  quote names that came from a host or a person, and file names with control characters are
+  refused.
 - The preview of an endpoint binding says which key the site has now and which it gets
   (`current_key`, `new_key`). A site with an RSA key gets an ECDSA P-256 key, because a host key
   is ECDSA P-256 or ML-DSA, and the preview now says so before you confirm.

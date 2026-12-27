@@ -156,7 +156,7 @@ func (h *caHierarchyService) describeCeremonyPayload(ctx context.Context, tenant
 		record[reviewPrincipal], record[reviewTrustDomain] = req.Principal, req.TrustDomain
 		record[reviewValidFor] = strconv.FormatInt(req.ValidForSeconds, 10)
 		return nil
-	case "revoke_ca":
+	case "revoke_ca", operationPublishLastCRL:
 		der, err := firstCertDER(authority.CertificatePEM)
 		if err != nil {
 			return err

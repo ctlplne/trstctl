@@ -15500,7 +15500,8 @@
               "release_managed_ca_leaf",
               "revoke_ca",
               "import_ca_key",
-              "grant_upstream_standing_approval"
+              "grant_upstream_standing_approval",
+              "publish_last_crl"
             ],
             "type": "string"
           },
@@ -15611,7 +15612,8 @@
               "release_managed_ca_leaf",
               "revoke_ca",
               "import_ca_key",
-              "grant_upstream_standing_approval"
+              "grant_upstream_standing_approval",
+              "publish_last_crl"
             ],
             "type": "string"
           },
@@ -16426,6 +16428,18 @@
           "this_update",
           "next_update",
           "revoked_count"
+        ],
+        "type": "object"
+      },
+      "CALastCRLRequest": {
+        "properties": {
+          "ceremony_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ceremony_id"
         ],
         "type": "object"
       },
@@ -97685,6 +97699,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CALastCRLRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -97725,8 +97749,8 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Publish the last revocation list of a CA whose key is to be destroyed; it lasts until the last certificate of the CA ends",
-        "x-trstctl-permission": "issuers:write"
+        "summary": "Publish the last revocation list of a replaced CA whose key is to be destroyed, after ceremony quorum; it lasts until the last certificate of the CA ends",
+        "x-trstctl-permission": "keys:write"
       }
     },
     "/api/v1/ca/authorities/{id}/offline-cross-signs": {

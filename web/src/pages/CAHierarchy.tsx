@@ -991,7 +991,7 @@ export function CAHierarchy() {
             lifecycle tab beside rotation. Only signer-backed authorities which
             are already superseded or revoked can be selected; the backend
             independently enforces the same terminal precondition. */}
-        <RetirementWorkspace candidates={retirementCandidates} />
+        <RetirementWorkspace candidates={retirementCandidates} openCeremonyReview={openCeremonyReview} />
         <CARotationPanel
           busy={rotationBusy}
           error={rotationError}

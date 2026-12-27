@@ -46,11 +46,25 @@ func holdOpenIssuanceTx(ctx context.Context, tx pgx.Tx) error {
 // expireRestoredCRLsTx ends the validity of every revocation list that a restore
 // brought back. Lists published after the backup carry higher numbers than these,
 // so none of them may be served again: the next one is published at once, above
-// all of them.
+// all of them. A CA whose key is destroyed or revoked gets no next one, so its
+// list stays as it was signed: ending it would leave its clients with nothing.
 func expireRestoredCRLsTx(ctx context.Context, tx pgx.Tx) error {
+	var retirements bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('decommission_retirements') IS NOT NULL`).Scan(&retirements); err != nil {
+		return fmt.Errorf("store: look for destroyed CA keys: %w", err)
+	}
+	query := expireRestoredCRLsSQL
+	if retirements {
+		query += ` AND NOT EXISTS (SELECT 1 FROM decommission_retirements r
+			 WHERE r.tenant_id = l.tenant_id AND r.key_id = l.ca_id::text AND r.status = 'destroyed')`
+	}
 	//trstctl:system-query — cross-tenant by design: the owner's last step of a full restore, with row security off, ends the lists of every organization; each row keeps its tenant_id and only its next_update changes.
-	if _, err := tx.Exec(ctx, `UPDATE ca_crls SET next_update = now() WHERE next_update > now()`); err != nil {
+	if _, err := tx.Exec(ctx, query); err != nil {
 		return fmt.Errorf("store: end the revocation lists of the backup: %w", err)
 	}
 	return nil
 }
+
+const expireRestoredCRLsSQL = `UPDATE ca_crls l SET next_update = now() WHERE l.next_update > now()
+	AND NOT EXISTS (SELECT 1 FROM ca_authorities a
+	     WHERE a.tenant_id = l.tenant_id AND a.id = l.ca_id AND a.status = 'revoked')`

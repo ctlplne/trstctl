@@ -4205,6 +4205,14 @@ CALastCRL = TypedDict(
     total=False,
 )
 
+CALastCRLRequest = TypedDict(
+    'CALastCRLRequest',
+    {
+        'ceremony_id': str,
+    },
+    total=False,
+)
+
 CALeafEvaluation = TypedDict(
     'CALeafEvaluation',
     {

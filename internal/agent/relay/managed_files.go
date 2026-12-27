@@ -292,17 +292,35 @@ func readManagedFile(path string) (managedFile, []byte, error) {
 // agent left them with, before a delivery is written again over them: a
 // replacement keeps what it finds. A file the agent may not change stays as it
 // is, and the next check says so.
-func (m *ManagedFiles) reapplyAccess(targetID string) {
+func (m *ManagedFiles) reapplyAccess(profile connector.LocalOpsConfig, targetID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for path, file := range m.files {
 		if file.TargetID != targetID {
 			continue
 		}
-		if err := restoreAccess(path, file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := restoreAccess(profile, path, file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			log.Printf("trstctl-agent: the permissions of %s could not be set back: %v", path, err)
 		}
 	}
+}
+
+// linkedFolder names an installed file of a destination whose folder is now
+// reached through a link, or is "". A delivery resolves the link and would write
+// over whatever stands behind it.
+func (m *ManagedFiles) linkedFolder(targetID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for path, file := range m.files {
+		if file.TargetID != targetID {
+			continue
+		}
+		folder := filepath.Dir(path)
+		if resolved, err := filepath.EvalSymlinks(folder); err == nil && resolved != folder {
+			return path
+		}
+	}
+	return ""
 }
 
 func (m *ManagedFiles) saveLocked() {

@@ -726,7 +726,7 @@ func componentSchemas() map[string]*Schema {
 	}, "common_name")
 	caCeremonyStartReq := object(map[string]*Schema{
 		"find_existing_root": {Type: "boolean"},
-		"operation":          {Type: "string", Enum: []string{"create_root", "import_offline_root", "import_existing_ca", "prepare_existing_ca", "create_intermediate", "create_offline_intermediate", "issue_intermediate_csr", "rekey_ca", "cross_sign_ca", "import_offline_cross_sign", "rekey_offline_root", "release_managed_ca_leaf", "revoke_ca", "import_ca_key", "grant_upstream_standing_approval"}},
+		"operation":          {Type: "string", Enum: []string{"create_root", "import_offline_root", "import_existing_ca", "prepare_existing_ca", "create_intermediate", "create_offline_intermediate", "issue_intermediate_csr", "rekey_ca", "cross_sign_ca", "import_offline_cross_sign", "rekey_offline_root", "release_managed_ca_leaf", "revoke_ca", "import_ca_key", "grant_upstream_standing_approval", "publish_last_crl"}},
 		"parent_id":          uuid(), "authority_id": uuid(), "csr_pem": str(), "certificate_pem": str(),
 		"dependent_id": uuid(), "expected_certificate_sha256": str(), "risk_accepted": {Type: "boolean"},
 		"target_certificate_pem": str(), "cross_certificate_pem": str(), "reverse_cross_certificate_pem": str(),

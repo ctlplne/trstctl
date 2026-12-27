@@ -120,7 +120,7 @@ func (e ownerError) handOver(self string) (command string, restart bool) {
 		if paths[group] == nil {
 			order = append(order, group)
 		}
-		paths[group] = append(paths[group], shellWord(f.path))
+		paths[group] = append(paths[group], ShellWord(f.path))
 	}
 	var steps []string
 	if len(join) > 0 {
@@ -130,15 +130,4 @@ func (e ownerError) handOver(self string) (command string, restart bool) {
 		steps = append(steps, fmt.Sprintf("sudo chown %s:%s %s", self, group, strings.Join(paths[group], " ")))
 	}
 	return strings.Join(steps, " && "), len(join) > 0
-}
-
-// shellWord is path as a POSIX shell reads it back.
-func shellWord(path string) string {
-	plain := func(r rune) bool {
-		return r == '/' || r == '.' || r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
-	}
-	if strings.IndexFunc(path, func(r rune) bool { return !plain(r) }) < 0 {
-		return path
-	}
-	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }

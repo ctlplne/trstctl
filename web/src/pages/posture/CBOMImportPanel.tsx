@@ -8,6 +8,7 @@ import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CBOMImport, type CBOMInventory } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
+import { shellArg } from "@/lib/agentInstall";
 
 const reasons = {
   classified: "posture.cbom.import.classified",
@@ -37,7 +38,9 @@ function ImportReview({ review, source }: { review: NonNullable<CBOMImport["revi
           </div>
         ))}
       </dl>
-      {review.next_offset ? <p className="mt-3 wrap-anywhere">{t("posture.cbom.import.reviewMore", { source, offset: review.next_offset })}</p> : null}
+      {review.next_offset ? (
+        <p className="mt-3 wrap-anywhere">{t("posture.cbom.import.reviewMore", { source: shellArg(source), offset: review.next_offset })}</p>
+      ) : null}
     </details>
   );
 }

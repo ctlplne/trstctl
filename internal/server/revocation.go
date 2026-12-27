@@ -499,12 +499,8 @@ func (s *revocationService) generateCRLLocked(ctx context.Context, tenantID stri
 	}
 	now := s.now()
 	nextUpdate := now.Add(crlValidity)
-	// The last list of a CA whose key is to go stays last: a later revocation adds to it
-	// without shortening how long it lasts.
 	if until, ok := ctx.Value(crlUntilKey{}).(time.Time); ok && until.After(nextUpdate) {
 		nextUpdate = until
-	} else if previousFound && previous.NextUpdate.After(now.Add(crlValidity)) {
-		nextUpdate = previous.NextUpdate
 	}
 	var fullURLs []string
 	if s.fullCRLURLs != nil {

@@ -115,61 +115,30 @@ func RemoveStagedLeftoversBeside(cfg LocalOpsConfig, paths []string, age time.Du
 }
 
 // wipeLeftover overwrites and removes one leftover. A kept previous file is a
-// second name of the file that was live then: where that file still has another
-// name in the folder, only the second name goes, and the live file keeps its bytes.
+// second name of the file that was live then, and anybody who may write in the
+// folder can give a leftover's name to another file: a file with a second name
+// only loses this one, and keeps its bytes.
 func wipeLeftover(root *os.Root, name string) (bool, error) {
-	info, err := root.Lstat(name)
+	folder, base, err := openFolder(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = folder.Close() }()
+	info, err := folder.Lstat(base)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
 		return false, err
 	}
-	shared, err := hasOtherName(root, name, info)
-	if err != nil {
+	if err := overwriteWithZeros(folder, base); err != nil && !errors.Is(err, errOtherNames) {
 		return false, err
 	}
-	if !shared {
-		if err := zeroFile(root, name, info.Size()); err != nil {
-			return false, err
-		}
-	}
-	if err := root.Remove(name); err != nil {
+	if err := folder.Remove(base); err != nil {
 		return false, err
 	}
 	return true, nil
-}
-
-func hasOtherName(root *os.Root, name string, info os.FileInfo) (bool, error) {
-	folder := filepath.ToSlash(filepath.Dir(name))
-	entries, err := fs.ReadDir(root.FS(), folder)
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range entries {
-		if entry.Name() == filepath.Base(name) || isStagedLeftover(entry.Name()) {
-			continue
-		}
-		other, err := entry.Info()
-		if err == nil && os.SameFile(info, other) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func zeroFile(root *os.Root, name string, size int64) error {
-	// A file that was made read-only for its service is still the agent's to wipe.
-	if err := root.Chmod(name, 0o600); err != nil {
-		return err
-	}
-	file, err := root.OpenFile(name, os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	zeros := make([]byte, 32*1024)
-	for left := size; left > 0 && err == nil; left -= int64(len(zeros)) {
-		_, err = file.Write(zeros[:min(left, int64(len(zeros)))])
-	}
-	return errors.Join(err, file.Sync(), file.Close())
 }

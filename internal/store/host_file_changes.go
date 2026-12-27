@@ -130,15 +130,20 @@ func (s *Store) ReleaseHostFileChangeTx(ctx context.Context, tx pgx.Tx, tenantID
 	return err
 }
 
-// DeliveredIdentity names the identity whose delivery last put a certificate on
-// a destination, or "" when no receipt names one.
-func (s *Store) DeliveredIdentity(ctx context.Context, tenantID, fingerprint string) (string, error) {
-	var id string
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT coalesce((SELECT identity_id::text FROM connector_delivery_receipts
-			 WHERE tenant_id = $1 AND lower(fingerprint) = lower($2) AND identity_id IS NOT NULL
-			 ORDER BY updated_at DESC, id LIMIT 1), '')`, tenantID, fingerprint).Scan(&id)
+// DeliveredThere says whether a delivery put a certificate on a destination, and
+// names the identity of the latest one that says so ("" when none does).
+func (s *Store) DeliveredThere(ctx context.Context, tenantID, targetID, fingerprint string) (identityID string, delivered bool, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT coalesce(r.identity_id::text, '')
+			  FROM connector_delivery_receipts r
+			  LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
+			 WHERE r.tenant_id = $1 AND lower(r.fingerprint) = lower($2) AND `+deliveryReceiptTargetID+` = $3
+			 ORDER BY r.identity_id IS NULL, r.updated_at DESC, r.id LIMIT 1`, tenantID, fingerprint, targetID).Scan(&identityID)
+		if IsNotFound(err) {
+			return nil
+		}
+		delivered = err == nil
 		return err
 	})
-	return id, err
+	return identityID, delivered, err
 }

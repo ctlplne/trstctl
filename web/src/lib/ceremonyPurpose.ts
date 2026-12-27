@@ -14,6 +14,7 @@ const purposeMessages: [prefix: string, key: MessageKey][] = [
   ["prepare-existing-ca:", "caHierarchy.purpose.prepareExisting"],
   ["import-ca-key:", "caHierarchy.purpose.importKey"],
   ["revoke-ca:", "caHierarchy.purpose.revoke"],
+  ["last-crl:", "caHierarchy.purpose.lastList"],
   ["upstream-standing:", "caHierarchy.purpose.upstreamStanding"],
 ];
 

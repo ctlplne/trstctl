@@ -628,7 +628,7 @@ func ScrubLocalFile(cfg LocalOpsConfig, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := ops.zeroConfined(clean); errors.Is(err, os.ErrPermission) {
+	if err := ops.zeroConfined(clean); errors.Is(err, os.ErrPermission) || errors.Is(err, errOtherNames) {
 		log.Printf("trstctl-agent: %q is removed without being overwritten first: %v", clean, err)
 	} else if err != nil {
 		return err
@@ -636,31 +636,21 @@ func ScrubLocalFile(cfg LocalOpsConfig, path string) error {
 	return ops.removeConfined(clean, nil)
 }
 
-func (o *localOps) zeroConfined(clean string) (err error) {
+func (o *localOps) zeroConfined(clean string) error {
 	handle, rel, err := o.openConfined(clean)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = handle.Close() }()
-	f, err := handle.OpenFile(rel, os.O_WRONLY|openNonblock, 0)
+	folder, name, err := openFolder(handle, rel)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, f.Close()) }()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return refusedPath("connector: local remove %q is not a regular non-symlink file", clean)
-	}
-	if _, err := f.Write(make([]byte, info.Size())); err != nil {
-		return err
-	}
-	return f.Sync()
+	defer func() { _ = folder.Close() }()
+	return overwriteWithZeros(folder, name)
 }
 
 // removeConfined removes clean through the root handle after checking, on the

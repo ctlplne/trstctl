@@ -3552,7 +3552,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish the last revocation list of a CA whose key is to be destroyed; it lasts until the last certificate of the CA ends */
+        /** Publish the last revocation list of a replaced CA whose key is to be destroyed, after ceremony quorum; it lasts until the last certificate of the CA ends */
         post: operations["publishCALastCRL"];
         delete?: never;
         options?: never;
@@ -18970,7 +18970,7 @@ export interface components {
             };
             normalized_spec: components["schemas"]["CASpec"];
             /** @enum {string} */
-            operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
+            operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval" | "publish_last_crl";
             parent?: components["schemas"]["CACeremonyPlanAuthority"];
             preview_external_effects: string[];
             preview_writes: string[];
@@ -18994,7 +18994,7 @@ export interface components {
             expected_certificate_sha256?: string;
             find_existing_root?: boolean;
             /** @enum {string} */
-            operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
+            operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval" | "publish_last_crl";
             /** Format: uuid */
             parent_id?: string;
             /** @description grant_upstream_standing_approval (OD-8): the SPIRE server's token subject the approval is for */
@@ -19279,6 +19279,10 @@ export interface components {
             revoked_count: number;
             /** Format: date-time */
             this_update: string;
+        };
+        CALastCRLRequest: {
+            /** Format: uuid */
+            ceremony_id: string;
         };
         CALeafEvaluation: {
             allowed: boolean;
@@ -48529,7 +48533,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CALastCRLRequest"];
+            };
+        };
         responses: {
             /** @description success */
             200: {

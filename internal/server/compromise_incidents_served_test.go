@@ -4,7 +4,6 @@ package server
 
 import (
 	"encoding/json"
-	"encoding/pem"
 	"net/http"
 	"strings"
 	"testing"
@@ -235,10 +234,8 @@ func TestServedIncidentEvidenceAndCustomerReportNameExposureAndDecisions(t *test
 	}
 }
 
-// Before a CA's key goes, its last revocation list is signed to last as long as its last
-// certificate, and a later revocation does not shorten it. Revoking a compromised CA opens an
-// incident and tells the team.
-func TestServedCALastRevocationListAndCompromisedAuthority(t *testing.T) {
+// Revoking a compromised CA opens an incident and tells the team.
+func TestServedCompromisedAuthorityOpensAnIncident(t *testing.T) {
 	ctx := t.Context()
 	h := newOperatingServedHarness(t, config.Protocols{})
 	trackIncidents(t, h)
@@ -249,36 +246,6 @@ func TestServedCALastRevocationListAndCompromisedAuthority(t *testing.T) {
 	ceremony := createCACeremony(t, h, operator, "create_root", "", spec, 1, "last-root-ceremony")
 	approveCACeremony(t, h, approver, ceremony.ID, 1, "last-root-approval")
 	root := createRootCA(t, h, operator, ceremony.ID, spec, "last-root-create")
-	lastList := "/api/v1/ca/authorities/" + root.ID + "/last-crl"
-	if code, body := secretsReq(t, h, http.MethodPost, lastList, operator, nil); code != http.StatusConflict {
-		t.Fatalf("last list of a CA with nothing to cover = %d %s", code, body)
-	}
-	// A certificate that outlasts an ordinary list, so that the last list has to as well.
-	code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/ca/authorities/"+root.ID+"/issue", operator, "last-leaf", map[string]any{
-		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: hierarchyLeafCSR(t, "one.last.example.test")})),
-		"ttl_seconds": int64((60 * 24 * time.Hour).Seconds())})
-	if code != http.StatusCreated {
-		t.Fatalf("issue = %d %s", code, body)
-	}
-	code, body = secretsReq(t, h, http.MethodPost, lastList, operator, nil)
-	var published struct {
-		NextUpdate time.Time `json:"next_update"`
-	}
-	if err := json.Unmarshal(body, &published); err != nil || code != http.StatusOK || time.Until(published.NextUpdate) < 59*24*time.Hour {
-		t.Fatalf("publish last list = %d %s, %v", code, body, err)
-	}
-	// An ordinary publication afterwards keeps the horizon.
-	service, err := h.srv.managedCARevocationService(ctx, h.tenant, root.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.generateCRL(ctx, h.tenant); err != nil {
-		t.Fatal(err)
-	}
-	list, found, err := h.store.LatestCRL(ctx, h.tenant, root.ID)
-	if err != nil || !found || !list.NextUpdate.Equal(published.NextUpdate) {
-		t.Fatalf("the list after another publication lasts until %v, want %v (%v)", list.NextUpdate, published.NextUpdate, err)
-	}
 
 	revoke := startCARevokeCeremony(t, h, operator, root.ID, "ca_compromise", "last-revoke-ceremony")
 	approveCACeremony(t, h, approver, revoke.ID, 1, "last-revoke-approval")

@@ -30,6 +30,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventCAAuthorityRotated:                       "EventCAAuthorityRotated",
 	projections.EventCAAuthorityRekeyed:                       "EventCAAuthorityRekeyed",
 	projections.EventCAAuthorityRevoked:                       "EventCAAuthorityRevoked",
+	projections.EventCAAuthorityLastCRLPublished:              "EventCAAuthorityLastCRLPublished",
 	projections.EventCACrossSigned:                            "EventCACrossSigned",
 	projections.EventCAIntermediateCreated:                    "EventCAIntermediateCreated",
 	projections.EventCAIntermediateCSRIssued:                  "EventCAIntermediateCSRIssued",
