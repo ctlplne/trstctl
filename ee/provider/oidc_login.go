@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -129,17 +128,17 @@ func (l *OIDCLogin) ServeCallback(w http.ResponseWriter, r *http.Request) {
 	if query.Get("error") != "" || state == "" || code == "" || stateErr != nil || nonceErr != nil || verifierErr != nil ||
 		stateCookie.Value == "" || nonceCookie.Value == "" || verifierCookie.Value == "" ||
 		!crypto.ConstantTimeEqual([]byte(stateCookie.Value), []byte(state)) {
-		writeProviderError(w, ErrProviderUnauthenticated)
+		refuseProviderSignIn(w, r, signInExpired)
 		return
 	}
-	idToken, err := l.exchange(r.Context(), code, verifierCookie.Value)
+	idToken, refresh, err := l.exchange(r.Context(), code, verifierCookie.Value)
 	if err != nil {
-		writeProviderError(w, ErrProviderUnauthenticated)
+		refuseProviderSignIn(w, r, signInExpired)
 		return
 	}
 	operator, ok := l.verifyIDToken(r.Context(), idToken, nonceCookie.Value)
 	if !ok {
-		writeProviderError(w, ErrProviderUnauthenticated)
+		refuseProviderSignIn(w, r, signInRefused)
 		return
 	}
 	// The session keeps the IdP role (the ceiling); the directory row is
@@ -148,7 +147,17 @@ func (l *OIDCLogin) ServeCallback(w http.ResponseWriter, r *http.Request) {
 	if operator.MFA {
 		roles = append(roles, "mfa")
 	}
-	token, err := l.sessions.Issue(operator.ID, providerAuthorityTenant, operator.Email, roles)
+	defer secret.Wipe(refresh)
+	if len(refresh) > maxCheckedRefreshToken {
+		refresh = refresh[:0]
+	}
+	signIn := auth.SignIn{Subject: operator.ID, TenantID: providerAuthorityTenant, Email: operator.Email, Roles: roles}
+	if len(refresh) > 0 {
+		signIn.Roles = append(roles, idpCheckedSession)
+	} else {
+		signIn.ExpiresAt = time.Now().Add(accessCheckMaxAge)
+	}
+	token, err := l.sessions.IssueSignIn(r.Context(), signIn)
 	if err != nil {
 		writeProviderError(w, err)
 		return
@@ -157,6 +166,19 @@ func (l *OIDCLogin) ServeCallback(w http.ResponseWriter, r *http.Request) {
 		Name: l.sessionCookieName(), Value: token, Path: "/", HttpOnly: true,
 		Secure: l.cfg.Secure, SameSite: http.SameSiteStrictMode, MaxAge: int(l.cfg.SessionTTL.Seconds()),
 	})
+	if len(refresh) > 0 {
+		issued, err := l.sessions.Verify(token)
+		if err != nil {
+			writeProviderError(w, err)
+			return
+		}
+		check, err := l.sealCheck(issued.ID, idpCheck{At: l.now(), Refresh: refresh})
+		if err != nil {
+			writeProviderError(w, err)
+			return
+		}
+		http.SetCookie(w, l.checkCookie(check))
+	}
 	csrf, err := auth.RandomState()
 	if err != nil {
 		writeProviderError(w, err)
@@ -170,39 +192,28 @@ func (l *OIDCLogin) ServeCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // exchange redeems the code at the token endpoint with the PKCE verifier and
-// client_secret_basic, and returns only the ID token.
-func (l *OIDCLogin) exchange(ctx context.Context, code, verifier string) (string, error) {
+// client_secret_basic, and returns the ID token and the refresh token, if any.
+func (l *OIDCLogin) exchange(ctx context.Context, code, verifier string) (string, []byte, error) {
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {l.cfg.RedirectURL},
 		"client_id": {l.cfg.ClientID}, "code_verifier": {verifier},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.cfg.TokenEndpoint, strings.NewReader(form.Encode()))
+	status, body, err := l.tokenRequest(ctx, form)
 	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.SetBasicAuth(url.QueryEscape(l.cfg.ClientID), url.QueryEscape(string(l.cfg.ClientSecret)))
-	resp, err := l.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderOIDCTokenResponse+1))
-	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer secret.Wipe(body)
-	if resp.StatusCode != http.StatusOK || len(body) > maxProviderOIDCTokenResponse {
-		return "", errors.New("provider: OIDC token exchange refused")
+	if status != http.StatusOK {
+		return "", nil, errors.New("provider: OIDC token exchange refused")
 	}
 	var out struct {
-		IDToken string `json:"id_token"`
+		IDToken      string `json:"id_token"`
+		RefreshToken string `json:"refresh_token"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || strings.TrimSpace(out.IDToken) == "" {
-		return "", errors.New("provider: OIDC token response has no id_token")
+		return "", nil, errors.New("provider: OIDC token response has no id_token")
 	}
-	return out.IDToken, nil
+	return out.IDToken, []byte(out.RefreshToken), nil
 }
 
 // verifyIDToken checks the nonce and then holds the ID token to the bearer
@@ -233,7 +244,7 @@ func (l *OIDCLogin) AuthenticateOperator(r *http.Request) (Operator, bool) {
 		return Operator{}, false
 	}
 	session, ok := l.session(r, false)
-	if !ok {
+	if !ok || !l.accessConfirmed(r, session) {
 		return Operator{}, false
 	}
 	operator := Operator{ID: session.Subject, Email: session.Email, Session: session.ID}
@@ -366,4 +377,22 @@ func (l *OIDCLogin) clearCookie(w http.ResponseWriter, name string) {
 		Name: name, Path: providerOIDCCookiePath, MaxAge: -1, HttpOnly: true,
 		Secure: l.cfg.Secure, SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// The two ways a Provider sign-in is refused, as the console words them.
+const (
+	signInExpired = "expired"
+	signInRefused = "refused"
+)
+
+// refuseProviderSignIn sends a browser to the Provider console, which says why and what to do.
+// Anything else keeps the problem response.
+func refuseProviderSignIn(w http.ResponseWriter, r *http.Request, why string) {
+	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		writeProviderError(w, ErrProviderUnauthenticated)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.Redirect(w, r, "/provider?sign_in="+why, http.StatusSeeOther)
 }

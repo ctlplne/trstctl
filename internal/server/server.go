@@ -335,6 +335,9 @@ type Deps struct {
 	ProviderHandlerFactory func(*orchestrator.Orchestrator, api.ProviderTenantServices) (http.Handler, error)
 	// TenantServiceCheck admits current tenant work across API, agent, protocol and outbox entry points.
 	TenantServiceCheck tenancy.ServiceCheck
+	// ProviderWorkGate is supplied by the Provider seam: whether an operator may still work in a
+	// customer.
+	ProviderWorkGate api.ProviderWorkGate
 	// TelemetryReporter is the opt-in usage reporter (COMP-04). Nil means telemetry
 	// is off; Run only wires it when telemetry.enabled is explicitly true, and the
 	// reporter payload is fixed to anonymized, bucketed, non-PII fields.
@@ -2072,9 +2075,9 @@ func (s *Server) configureAgentEnrollment(ctx context.Context, d Deps) error {
 	var authority *enroll.Authority
 	var err error
 	if s.agentCASigner != nil && len(s.agentCACertDER) > 0 {
-		authority, err = enroll.NewAuthorityWithIssuer(agentCAIssuer{caSigner: s.agentCASigner, caCertDER: s.agentCACertDER}, storeTokenStore{st: d.Store}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
+		authority, err = enroll.NewAuthorityWithIssuer(agentCAIssuer{caSigner: s.agentCASigner, caCertDER: s.agentCACertDER}, storeTokenStore{st: d.Store, workGate: d.ProviderWorkGate}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
 	} else {
-		authority, err = enroll.NewAuthority("trstctl Agent Enrollment CA", storeTokenStore{st: d.Store}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
+		authority, err = enroll.NewAuthority("trstctl Agent Enrollment CA", storeTokenStore{st: d.Store, workGate: d.ProviderWorkGate}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
 	}
 	if err != nil {
 		return fmt.Errorf("server: create enrollment authority: %w", err)
@@ -2328,6 +2331,7 @@ func (s *Server) appendProtocolQualificationOptions(d Deps, options *[]api.Optio
 func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 	return []api.Option{
 		api.WithTenantServiceCheck(d.TenantServiceCheck),
+		api.WithProviderWorkGate(d.ProviderWorkGate),
 		// J2: the DR posture surface reports on this directory. An empty value
 		// is meaningful — the API then serves "not configured" rather than
 		// reporting a path nobody chose as a missing backup.

@@ -325,6 +325,15 @@ func (h *providerSCIMHandler) upsertUser(ctx context.Context, token SCIMToken, p
 			stable = userName
 		}
 		identity.ID = uuid.NewSHA1(providerSCIMNamespace, []byte(token.Name+"\x00"+stable)).String()
+		// Grants stay with the person: somebody who was delegated customers under the identity
+		// provider's subject, before the directory was switched on, keeps that identifier.
+		held, err := h.holdsGrants(ctx, externalID)
+		if err != nil {
+			return OperatorIdentity{}, err
+		}
+		if held {
+			identity.ID = externalID
+		}
 		identity.CreatedAt = now
 	}
 	if strings.TrimSpace(pathID) != "" && identity.ID != strings.TrimSpace(pathID) {
@@ -613,4 +622,19 @@ func writeProviderSCIMError(w http.ResponseWriter, status int, scimType, detail 
 	w.Header().Set("Content-Type", scim.ContentType)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(scim.NewError(status, scimType, detail))
+}
+
+// grantHolders answers whether an operator identifier already holds customer delegations.
+type grantHolders interface {
+	HoldsDelegations(context.Context, string) (bool, error)
+}
+
+// holdsGrants reports whether subject holds delegations and can be a SCIM resource ID, which is
+// a part of a request path.
+func (h *providerSCIMHandler) holdsGrants(ctx context.Context, subject string) (bool, error) {
+	holders, ok := h.access.(grantHolders)
+	if !ok || subject == "" || strings.ContainsAny(subject, "/?#%") {
+		return false, nil
+	}
+	return holders.HoldsDelegations(ctx, subject)
 }

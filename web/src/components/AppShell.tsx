@@ -1,3 +1,4 @@
+import { ProviderWorkBanner } from "@/components/ProviderWorkBanner";
 import { LocalPasskeyAction } from "@/components/LocalPasskeyAction";
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -805,6 +806,7 @@ export function AppShell() {
           />
         )}
 
+        <ProviderWorkBanner />
         <main id="main" ref={mainRef} className="mx-auto min-w-0 w-full max-w-[104rem] flex-1 p-4 md:p-7" tabIndex={-1}>
           {/* S-C3: pages are lazy chunks; the boundary announces while loading. */}
           <Suspense

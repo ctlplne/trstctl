@@ -15510,6 +15510,52 @@
           "release_review": {
             "$ref": "#/components/schemas/CAReleaseCeremonyReview"
           },
+          "review": {
+            "properties": {
+              "authority": {
+                "type": "string"
+              },
+              "common_name": {
+                "type": "string"
+              },
+              "extended_key_usages": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "key_algorithm": {
+                "type": "string"
+              },
+              "max_path_len": {
+                "type": "integer"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "parent": {
+                "type": "string"
+              },
+              "permitted_dns_domains": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "ttl_seconds": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "operation",
+              "permitted_dns_domains",
+              "extended_key_usages"
+            ],
+            "type": "object"
+          },
           "status": {
             "description": "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met).",
             "type": "string"
@@ -34534,6 +34580,10 @@
               "$ref": "#/components/schemas/RenewalWait"
             },
             "type": "array"
+          },
+          "revocation_lists_failed": {
+            "description": "Certificate authorities whose newest revocation list could not be published and will not be tried again.",
+            "type": "integer"
           },
           "revoked_served": {
             "description": "Sites that still serve a revoked certificate that needs replacing.",
@@ -60330,6 +60380,52 @@
           "guidance": {
             "type": "string"
           },
+          "host_actions": {
+            "description": "What the provider did here from its host, and emergency access that ran out, in the last 30 days, newest first.",
+            "items": {
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "by": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "scopes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "subject": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "by",
+                "subject",
+                "reason",
+                "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "max_host_token_hours": {
+            "description": "The longest a token made on the deployment host for this tenant may live once its own people hold it.",
+            "type": "integer"
+          },
           "operations": {
             "additionalProperties": {
               "type": "string"
@@ -60337,12 +60433,52 @@
             "description": "Every class (read, configure, brand, export, enroll, suspend, offboard, release) mapped to its effective mode, allow or refuse.",
             "type": "object"
           },
+          "role_choices": {
+            "description": "Every role the tenant may allow, with what the provider's staff could then do.",
+            "items": {
+              "properties": {
+                "can": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "custom": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "custom",
+                "can"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "set_at": {
             "format": "date-time",
             "type": "string"
           },
           "set_by": {
             "type": "string"
+          },
+          "work": {
+            "description": "The newest work sessions of the provider's staff.",
+            "items": {
+              "$ref": "#/components/schemas/ProviderWorkSession"
+            },
+            "type": "array"
+          },
+          "work_roles": {
+            "description": "Roles the provider's staff may work with under their own names. Empty until the tenant names one.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -60351,22 +60487,104 @@
           "operations",
           "set_by",
           "set_at",
-          "guidance"
+          "guidance",
+          "work_roles",
+          "max_host_token_hours",
+          "work",
+          "role_choices",
+          "host_actions"
         ],
         "type": "object"
       },
       "ProviderPermissionsInput": {
         "properties": {
+          "max_host_token_hours": {
+            "description": "0 keeps the default of 24 hours; up to 8760.",
+            "type": "integer"
+          },
           "operations": {
             "additionalProperties": {
               "type": "string"
             },
             "description": "Class to mode (allow or refuse). May name only some classes; the others keep their value.",
             "type": "object"
+          },
+          "work_roles": {
+            "description": "Replaces the roles the provider's staff may work with; an empty list allows none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ProviderWorkSession": {
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_by": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "made": {
+            "description": "What was changed or made in the session.",
+            "items": {
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "action",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "operator_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
           }
         },
         "required": [
-          "operations"
+          "id",
+          "operator_id",
+          "operator",
+          "role",
+          "reason",
+          "opened_at",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -136399,7 +136617,91 @@
           }
         ],
         "summary": "Allow or refuse classes of managed-service provider action on this tenant (administrator only)",
-        "x-trstctl-permission": "*"
+        "x-trstctl-permission": "provider-permissions:write"
+      }
+    },
+    "/api/v1/tenant/provider-work/{id}/end": {
+      "post": {
+        "operationId": "endProviderWork",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderWorkSession"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End a provider's work session in this tenant at once",
+        "x-trstctl-permission": "provider-permissions:write"
       }
     },
     "/api/v1/tenant/single-operator": {

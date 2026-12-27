@@ -13430,6 +13430,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/provider-work/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a provider's work session in this tenant at once */
+        post: operations["endProviderWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant/single-operator": {
         parameters: {
             query?: never;
@@ -18153,6 +18170,18 @@ export interface components {
             /** @description The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met. */
             quorum_met: boolean;
             release_review?: components["schemas"]["CAReleaseCeremonyReview"];
+            review?: {
+                authority?: string;
+                common_name?: string;
+                extended_key_usages: string[];
+                key_algorithm?: string;
+                max_path_len?: number;
+                operation: string;
+                parent?: string;
+                permitted_dns_domains: string[];
+                reason?: string;
+                ttl_seconds?: number;
+            };
             /** @description pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met). */
             status: string;
             /** Format: uuid */
@@ -23585,6 +23614,8 @@ export interface components {
             renewals_held?: number;
             /** @description Sites whose renewal is queued or running and waits for an agent that does not answer. */
             renewals_waiting?: components["schemas"]["RenewalWait"][];
+            /** @description Certificate authorities whose newest revocation list could not be published and will not be tried again. */
+            revocation_lists_failed?: number;
             /** @description Sites that still serve a revoked certificate that needs replacing. */
             revoked_served?: number;
             /** @description Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules. */
@@ -30887,19 +30918,69 @@ export interface components {
             /** @description True once an administrator of this tenant has set a class; false means every class is at its default. */
             configured: boolean;
             guidance: string;
+            /** @description What the provider did here from its host, and emergency access that ran out, in the last 30 days, newest first. */
+            host_actions: {
+                action: string;
+                /** Format: date-time */
+                at: string;
+                by: string;
+                /** Format: date-time */
+                expires_at?: string;
+                reason: string;
+                scopes?: string[];
+                subject: string;
+            }[];
+            /** @description The longest a token made on the deployment host for this tenant may live once its own people hold it. */
+            max_host_token_hours: number;
             /** @description Every class (read, configure, brand, export, enroll, suspend, offboard, release) mapped to its effective mode, allow or refuse. */
             operations: {
                 [key: string]: string;
             };
+            /** @description Every role the tenant may allow, with what the provider's staff could then do. */
+            role_choices: {
+                can: string[];
+                custom: boolean;
+                name: string;
+            }[];
             /** Format: date-time */
             set_at: string;
             set_by: string;
+            /** @description The newest work sessions of the provider's staff. */
+            work: components["schemas"]["ProviderWorkSession"][];
+            /** @description Roles the provider's staff may work with under their own names. Empty until the tenant names one. */
+            work_roles: string[];
         };
         ProviderPermissionsInput: {
+            /** @description 0 keeps the default of 24 hours; up to 8760. */
+            max_host_token_hours?: number;
             /** @description Class to mode (allow or refuse). May name only some classes; the others keep their value. */
-            operations: {
+            operations?: {
                 [key: string]: string;
             };
+            /** @description Replaces the roles the provider's staff may work with; an empty list allows none. */
+            work_roles?: string[];
+        };
+        ProviderWorkSession: {
+            /** Format: date-time */
+            ended_at?: string;
+            ended_by?: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description What was changed or made in the session. */
+            made?: {
+                action: string;
+                /** Format: date-time */
+                at: string;
+                path: string;
+            }[];
+            /** Format: date-time */
+            opened_at: string;
+            operator: string;
+            operator_id: string;
+            reason: string;
+            role: string;
         };
         RCARequest: {
             question: string;
@@ -75181,6 +75262,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderPermissions"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endProviderWork: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+                /** @description Tenant that reviewed the selection. When supplied, it must match the authenticated tenant. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt. */
+                "X-Trstctl-Expected-Subject"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderWorkSession"];
                 };
             };
             /** @description client error */

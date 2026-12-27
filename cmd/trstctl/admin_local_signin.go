@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/config"
@@ -42,9 +43,14 @@ func runAdmin(ctx context.Context, args []string, getenv func(string) string, st
 		_, err = fmt.Fprintln(stdout, "Local administrator sign-in is enabled.")
 		return err
 	}
+	reason := ""
+	if len(args) == 5 && args[3] == "--reason" {
+		args, reason = args[:3], strings.TrimSpace(args[4])
+	}
 	if len(args) < 2 || args[0] != "local-signin" || args[1] != "reset" || len(args) != 3 {
 		return errors.New(adminUsage)
 	}
+	hostUser, hostName := hostCommandIdentity()
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
@@ -64,11 +70,11 @@ func runAdmin(ctx context.Context, args []string, getenv func(string) string, st
 		_, err := stdout.Write([]byte("\n"))
 		return err
 	}
-	req := hostadmin.Request{Operation: hostadmin.LocalReset, Username: args[2], IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	req := hostadmin.Request{Operation: hostadmin.LocalReset, Username: args[2], Reason: reason, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
 	if live, err := server.CallHostAdmin(ctx, cfg, req, writeReset); live || err != nil {
 		return err
 	}
-	res, err := server.RunLocalSigninReset(ctx, cfg, server.LocalResetOptions{Username: args[2]})
+	res, err := server.RunLocalSigninReset(ctx, cfg, server.LocalResetOptions{Username: args[2], Reason: reason, HostUser: hostUser, HostName: hostName})
 	if err != nil {
 		return err
 	}

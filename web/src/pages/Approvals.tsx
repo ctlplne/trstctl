@@ -3,6 +3,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { RuleChanges } from "@/components/RuleChanges";
+import { ProviderRequestsWaiting } from "@/components/ProviderRequestsWaiting";
+import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
+import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
 import { diffProfileSpecs } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
 import { IssuanceRequestsPanel, issuanceRequestsQueryKey, readIssuanceRequests, signingNeedsAttention } from "@/components/IssuanceRequestsPanel";
@@ -1307,10 +1310,19 @@ function WaitingElsewhere({ canReview, canReadCeremonies }: { canReview: boolean
   const ceremonies = useApiQuery(["ca-ceremonies-pending"], () => api.caCeremonies("pending"), { enabled: canReadCeremonies, retry: false });
   const hidden = administrators.data ?? 0;
   const waiting = ceremonies.data?.length ?? 0;
-  if (hidden === 0 && waiting === 0) return null;
+  if (hidden === 0 && waiting === 0) return <ProviderRequestsWaiting />;
   return (
     <ul className="grid gap-2 rounded-control border border-border bg-muted p-3 text-sm">
+      <li className="empty:hidden">
+        <ProviderRequestsWaiting />
+      </li>
       {hidden > 0 ? <li>{t("approvals.design.forAdministrators", { count: hidden })}</li> : null}
+      {ceremonies.data?.map((ceremony) => (
+        <li key={ceremony.id} className="grid gap-2 rounded-control border border-border bg-card p-3">
+          <p className="font-medium">{ceremonyPurposeText(t, ceremony.purpose)}</p>
+          <CeremonyReviewFacts ceremony={ceremony} />
+        </li>
+      ))}
       {waiting > 0 ? (
         <li>
           <Link className="text-brand-accent underline" to="/ca-hierarchy?tab=lifecycle">

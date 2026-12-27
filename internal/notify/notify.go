@@ -160,7 +160,9 @@ const (
 	KindOwnershipRoleRequest = "ownership.role_requested"
 	// KindKeyCompromised tells the person who answers for a certificate, and the
 	// deputy, that its private key was compromised.
-	KindKeyCompromised        = "certificate.key_compromised"
+	KindKeyCompromised = "certificate.key_compromised"
+	// KindProviderAccess tells a customer's administrators what their provider did or asks.
+	KindProviderAccess        = "provider.access"
 	KindComplianceReportReady = "compliance.report_ready"
 	KindRestoreDrillFailed    = "backup.restore_drill_failed"
 	KindRestoreDrillSkipped   = "backup.restore_drill_skipped"

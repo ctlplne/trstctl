@@ -49,6 +49,10 @@ type handler struct {
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A browser session asks the identity provider again when its last answer is due.
+	if h.oidcLogin != nil && h.oidcLogin.holdsSession(r) {
+		h.oidcLogin.Revalidate(w, r)
+	}
 	if h.svc == nil || h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeOff {
 		http.NotFound(w, r)
 		return
@@ -57,6 +61,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.isMutation(r) {
+		// Entering a work session sets cookies, which a stored receipt cannot replay.
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/enter") && strings.Contains(r.URL.Path, "/work-sessions/") &&
+			h.svc.license.Mode(license.FeatureProviderPlane) != license.ModeReadOnly {
+			h.enterWorkSession(w, r)
+			return
+		}
 		// Authentication runs before idempotency validation so an anonymous
 		// caller receives 401, not details about a missing/reused mutation key.
 		op, ok := h.operatorForMutation(r)
@@ -211,6 +221,10 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.putRole(w, r)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/provider/v1/roles/"):
 		h.deleteRole(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/operators/") && strings.HasSuffix(r.URL.Path, "/leave"):
+		h.operatorLeave(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/directory/readiness":
+		h.getDirectoryReadiness(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/operators":
 		h.listOperatorAccess(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/access/customers":
@@ -235,6 +249,8 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.setOperatorRole(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/auth/logout":
 		h.logout(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/work-sessions"):
+		h.openWorkSession(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/suspend"):
 		h.updateTenant(w, r, TenantSuspended, "/suspend")
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/resume"):

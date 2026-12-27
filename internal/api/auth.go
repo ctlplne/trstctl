@@ -207,6 +207,14 @@ type meResponse struct {
 	// SignedInAt (A277-O1) is when the person last authenticated, as the
 	// sign-in proved it; absent when the sign-in path cannot say.
 	SignedInAt *time.Time `json:"signed_in_at,omitempty"`
+	// ProviderWork is set in a provider's work session: whose workspace this is and until when.
+	ProviderWork *providerWorkBanner `json:"provider_work,omitempty"`
+}
+
+type providerWorkBanner struct {
+	Workspace string    `json:"workspace"`
+	Role      string    `json:"role"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type authMethodsResponse struct {
@@ -1123,6 +1131,15 @@ func (a *API) authMe(w http.ResponseWriter, r *http.Request) {
 		Permissions: permissions,
 		Locale:      preferredWebLocale(r.Header.Get("Accept-Language")),
 	}
+	if sess.Source == providerWorkSource && a.store != nil {
+		tenant, err := a.store.GetTenant(r.Context(), sess.TenantID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		me.ProviderWork = &providerWorkBanner{Workspace: tenant.Name, Role: strings.Join(sess.Roles, ", "),
+			ExpiresAt: time.Unix(sess.ExpiresAt, 0).UTC()}
+	}
 	if sess.Source == "local" {
 		me.LocalReauthentication = true
 		me.CanInviteAdministrator = slices.Contains(roles, "admin")
@@ -1573,6 +1590,12 @@ func (a *API) sessionLookup(r *http.Request) (auth.Session, bool, error) {
 		}
 		allowed, err := a.store.LocalBrowserAuthority(r.Context(), sess.TenantID, sess.Subject, sess.LocalPolicyID, sess.LocalPasskeyID)
 		if err != nil || !allowed {
+			return auth.Session{}, false, datastore(err)
+		}
+	}
+	if sess.Source == providerWorkSource {
+		// Checked on every request, so that the customer's end takes effect at once.
+		if _, open, err := a.providerWork(r.Context(), sess.TenantID, sess.ProviderWorkID); err != nil || !open {
 			return auth.Session{}, false, datastore(err)
 		}
 	}

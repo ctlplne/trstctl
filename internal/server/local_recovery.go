@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 
 	"github.com/google/uuid"
@@ -25,6 +27,8 @@ import (
 // LocalResetOptions names the account whose local sign-in is recovered.
 type LocalResetOptions struct {
 	Username string
+	// Reason, HostUser and HostName are what a provider's customer reads about the command.
+	Reason, HostUser, HostName string
 }
 
 // LocalResetResult is what the host command shows. Link holds the one-time
@@ -60,10 +64,34 @@ func RunLocalSigninReset(ctx context.Context, cfg *config.Config, opts LocalRese
 	var result *LocalResetResult
 	err = withExistingLocalRecovery(ctx, cfg, "reset", func(ctx context.Context, st *store.Store, orch *orchestrator.Orchestrator, tenantID string) error {
 		var err error
-		result, err = issueHostReset(ctx, cfg, st, orch, tenantID, username, ttl)
+		result, err = recordedHostReset(ctx, cfg, st, orch, tenantID, username, ttl, opts)
 		return err
 	})
 	return result, err
+}
+
+// recordedHostReset is issueHostReset for a command: in a provider's customer that its own
+// people hold, it needs a reason and is put into their history.
+func recordedHostReset(ctx context.Context, cfg *config.Config, st *store.Store, orch *orchestrator.Orchestrator, tenantID, username string, ttl time.Duration, opts LocalResetOptions) (*LocalResetResult, error) {
+	held, err := heldProviderCustomer(ctx, st, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: %w", err)
+	}
+	opts.Reason = strings.TrimSpace(opts.Reason)
+	if held && opts.Reason == "" {
+		return nil, errors.New("local-signin reset: this customer's own people hold the workspace and read what is done here. Add --reason <why>")
+	}
+	result, err := issueHostReset(ctx, cfg, st, orch, tenantID, username, ttl)
+	if err != nil || !held {
+		return result, err
+	}
+	ends := result.ExpiresAt.UTC()
+	if err := orch.RecordProviderHostAction(ctx, tenantID, projections.ProviderHostAction{Action: projections.HostActionSigninReset,
+		By: hostActor(opts.HostUser, opts.HostName), Subject: username, ExpiresAt: &ends, Reason: opts.Reason, At: time.Now().UTC()}); err != nil {
+		secret.Wipe(result.Link)
+		return nil, err
+	}
+	return result, nil
 }
 
 // RunLocalSigninEnable restores the claimed tenant's local sign-in policy when

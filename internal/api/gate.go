@@ -72,17 +72,19 @@ type ApprovalChecker interface {
 // TargetVersion is the current event-projected revision, not a caller-controlled
 // counter. EvidenceRefs contain identifiers/digests only, never secret values.
 type ApprovalIntent struct {
-	TenantID          string
-	ResourceKind      string
-	ResourceID        string
-	ResourceName      string
-	Action            string
-	Requester         string
-	FromState         string
-	ToState           string
-	TargetVersion     uint64
-	Reason            string
-	EvidenceRefs      []string
+	TenantID      string
+	ResourceKind  string
+	ResourceID    string
+	ResourceName  string
+	Action        string
+	Requester     string
+	FromState     string
+	ToState       string
+	TargetVersion uint64
+	Reason        string
+	EvidenceRefs  []string
+	// Facts is what a reviewer reads beside the request; no part of its digest.
+	Facts             []string
 	RequiredApprovals int
 	TTL               time.Duration
 }

@@ -5,9 +5,11 @@ package server
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // deferredTenantServices hands the Provider plane the API's tenant baseline and
@@ -66,4 +68,28 @@ func (d *deferredTenantServices) CustomerAssuranceArtifact(ctx context.Context, 
 		return nil, errTenantServicesUnassembled
 	}
 	return a.CustomerAssuranceArtifact(ctx, tenantID, runID)
+}
+
+func (d *deferredTenantServices) OpenProviderWork(ctx context.Context, tenantID string, req api.ProviderWorkRequest) (store.ProviderWork, error) {
+	a := d.api.Load()
+	if a == nil {
+		return store.ProviderWork{}, errTenantServicesUnassembled
+	}
+	return a.OpenProviderWork(ctx, tenantID, req)
+}
+
+func (d *deferredTenantServices) EnterProviderWork(w http.ResponseWriter, r *http.Request, tenantID, operatorID, workID string) error {
+	a := d.api.Load()
+	if a == nil {
+		return errTenantServicesUnassembled
+	}
+	return a.EnterProviderWork(w, r, tenantID, operatorID, workID)
+}
+
+func (d *deferredTenantServices) EndProviderOperator(ctx context.Context, tenantID string, leaver api.ProviderLeaver) (api.ProviderLeft, error) {
+	a := d.api.Load()
+	if a == nil {
+		return api.ProviderLeft{}, errTenantServicesUnassembled
+	}
+	return a.EndProviderOperator(ctx, tenantID, leaver)
 }

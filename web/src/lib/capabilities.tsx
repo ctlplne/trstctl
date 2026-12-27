@@ -57,6 +57,8 @@ interface CapabilityContextValue {
   view: CapabilityView | null;
   loading: boolean;
   error: boolean;
+  /** The workspace is suspended or offboarded: the page says so itself, and nothing more is wrong. */
+  workspaceStopped?: boolean;
   enabled: boolean;
   restricted?: boolean;
   refetch: () => void;
@@ -115,6 +117,11 @@ function isCapabilityRuntimeOperation(value: unknown): value is CapabilityRuntim
 /** Rejects malformed, partial, or stale capability projections before shell
  * chrome consumes them. A future contract must update the generated client and
  * this boundary together; an old browser never guesses from a new schema. */
+/** The server's refusal for a workspace whose service is stopped. */
+function workspaceStopped(error: unknown): boolean {
+  return error !== null && /tenant service is suspended or offboarded/.test(String(error instanceof Error ? error.message : error));
+}
+
 export function isCapabilityView(value: unknown): value is CapabilityView {
   if (!isRecord(value) || value.schema_version !== 2 || value.contract_schema_version !== 3 || !Array.isArray(value.items) || !Array.isArray(value.operations))
     return false;
@@ -275,6 +282,7 @@ function LiveCapabilityProvider({ children, reader }: { children: ReactNode; rea
     view,
     loading: query.loading,
     error: query.error !== null || (query.data !== null && view === null),
+    workspaceStopped: workspaceStopped(query.error),
     enabled: true,
     refetch: query.refetch,
   };

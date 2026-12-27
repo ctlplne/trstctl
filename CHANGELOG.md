@@ -255,6 +255,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   way back.
 - The upgrade preflight blocks on a named backup folder that holds no verifiable backup
   (`backup_unusable`), and every preflight and the server's log now give the same way back.
+- A token that the provider makes on its host for a customer with an administrator of its own ends
+  after 24 hours, unless the customer allows longer. The host commands `trstctl token create`,
+  `trstctl admin local-signin reset` and `trstctl provider-grant` need a `--reason` for such a
+  customer.
 
 ### Certificates and renewals
 
@@ -1225,6 +1229,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   ServiceNow.
 - A notice that is no longer needed, because its approval was answered or its site was closed,
   ends as canceled. It counted as a failed delivery.
+- A revocation list that could not be published shows on Home and in the provider's overview.
 
 ### Approvals and access control
 
@@ -1407,6 +1412,20 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   revocation.
 - In a restricted secrets project only its writers count when trstctl decides whether an
   administrator is the only one who can approve.
+- Whoever approves a key ceremony or a certificate of a managed CA sees what they approve: names,
+  key, lifetime, parent and reason, not only a digest. Requests that promote or sync secrets or
+  use a managed key name what they touch.
+- A provider's staff work in a customer's workspace under their own names, for a limited time and
+  only with a role that the customer allows ([guide](docs/guides/operate-as-a-provider.md)). A bar
+  says whose workspace it is, every change names the person, and the customer sees the session and
+  ends it at once.
+- What a provider does on its host in a customer that has an administrator of its own is shown to
+  that customer: in the history, on Home for thirty days and as a notice to its administrators.
+- One action closes every way in for a provider's operator who left, for all customers. A Provider
+  session ends within fifteen minutes after the identity provider refuses the person.
+- Switching on SCIM keeps the grants of the operators that the identity provider pushes under the
+  same subject, and a preview says who would lose access. A refused Provider sign-in shows a page
+  that says why.
 
 ### Secrets and connectors
 
@@ -1917,6 +1936,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - `trstctl-cli home attention` prints what **Home** names first: ended certificates still in
   service, renewals that failed or are held, revoked certificates still served, and owner records
   whose confirmation has ended.
+- Every example of a request body that the command line prints is accepted as it stands; a test
+  sends each to the server.
 
 ### API and SDKs
 

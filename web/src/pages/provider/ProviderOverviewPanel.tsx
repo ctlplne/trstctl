@@ -21,7 +21,15 @@ const stateLabels: Record<ProviderCustomerOverview["state"], MessageKey> = {
   leaving: "provider.overview.state.leaving",
 };
 
-type NumberColumn = "certificates_ended" | "ending_7_days" | "ending_30_days" | "renewals_failed" | "renewals_waiting" | "agents_off" | "approvals_waiting";
+type NumberColumn =
+  | "certificates_ended"
+  | "ending_7_days"
+  | "ending_30_days"
+  | "renewals_failed"
+  | "renewals_waiting"
+  | "revocation_lists_failed"
+  | "agents_off"
+  | "approvals_waiting";
 
 const numberColumns: Array<{ id: NumberColumn; header: MessageKey }> = [
   { id: "certificates_ended", header: "provider.overview.col.ended" },
@@ -29,6 +37,7 @@ const numberColumns: Array<{ id: NumberColumn; header: MessageKey }> = [
   { id: "ending_30_days", header: "provider.overview.col.ending30" },
   { id: "renewals_failed", header: "provider.overview.col.failed" },
   { id: "renewals_waiting", header: "provider.overview.col.waiting" },
+  { id: "revocation_lists_failed", header: "provider.overview.col.revocationLists" },
   { id: "agents_off", header: "provider.overview.col.agentsOff" },
   { id: "approvals_waiting", header: "provider.overview.col.approvals" },
 ];

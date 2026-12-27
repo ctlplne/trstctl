@@ -362,7 +362,7 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the rollout change. Required with a browser session."},
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay."})
 		case "changeExpiryCoverage", "assignOwnership", "claimDiscoveryFinding", "createOwner", "updateOwner", "attestOwner",
-			"putProviderAccessPolicy", "consentProviderAccess", "putProviderPermissions", "changeLocalPassphrase":
+			"putProviderAccessPolicy", "consentProviderAccess", "putProviderPermissions", "endProviderWork", "changeLocalPassphrase":
 			op.Parameters = append(op.Parameters,
 				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant."},
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt."},
@@ -752,6 +752,11 @@ func componentSchemas() map[string]*Schema {
 		"approvals":  {Type: "integer"}, "opener": str(), "created_at": timestamp(),
 		"closed_at": timestamp(), "closed_by": str(), "close_reason": str(),
 		"release_review": ref("CAReleaseCeremonyReview"),
+		"review": object(map[string]*Schema{
+			"operation": str(), "common_name": str(), "authority": str(), "parent": str(), "key_algorithm": str(),
+			"ttl_seconds": {Type: "integer"}, "permitted_dns_domains": {Type: "array", Items: str()},
+			"max_path_len": {Type: "integer"}, "extended_key_usages": {Type: "array", Items: str()}, "reason": str(),
+		}, "operation", "permitted_dns_domains", "extended_key_usages"),
 	}, "id", "tenant_id", "purpose", "threshold", "status", "approvals", "quorum_met", "created_at")
 	caReleaseReview := object(map[string]*Schema{
 		"key_id": uuid(), "certificate_id": uuid(), "source_event_id": str(),
@@ -4581,6 +4586,7 @@ func componentSchemas() map[string]*Schema {
 		"ended_served":              ref("HomeCount"),
 		"renewals_failed":           {Type: "integer", Description: "Sites whose renewal failed."},
 		"renewals_held":             {Type: "integer", Description: "Sites whose renewal is on hold."},
+		"revocation_lists_failed":   {Type: "integer", Description: "Certificate authorities whose newest revocation list could not be published and will not be tried again."},
 		"refused_certificates":      {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
 		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
@@ -7771,10 +7777,27 @@ func componentSchemas() map[string]*Schema {
 		"claimed":    {Type: "boolean", Description: "True once this tenant has at least one active member. Until then every class is allow so the provider can set the tenant up."},
 		"operations": {Type: "object", AdditionalProperties: str(), Description: "Every class (read, configure, brand, export, enroll, suspend, offboard, release) mapped to its effective mode, allow or refuse."},
 		"set_by":     str(), "set_at": timestamp(), "guidance": str(),
-	}, "configured", "claimed", "operations", "set_by", "set_at", "guidance")
+		"work_roles":           {Type: "array", Items: str(), Description: "Roles the provider's staff may work with under their own names. Empty until the tenant names one."},
+		"max_host_token_hours": {Type: "integer", Description: "The longest a token made on the deployment host for this tenant may live once its own people hold it."},
+		"work":                 {Type: "array", Items: ref("ProviderWorkSession"), Description: "The newest work sessions of the provider's staff."},
+		"host_actions": {Type: "array", Description: "What the provider did here from its host, and emergency access that ran out, in the last 30 days, newest first.", Items: object(map[string]*Schema{
+			"action": str(), "by": str(), "subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(), "reason": str(), "at": timestamp(),
+		}, "action", "by", "subject", "reason", "at")},
+		"role_choices": {Type: "array", Description: "Every role the tenant may allow, with what the provider's staff could then do.", Items: object(map[string]*Schema{
+			"name": str(), "custom": {Type: "boolean"}, "can": {Type: "array", Items: str()},
+		}, "name", "custom", "can")},
+	}, "configured", "claimed", "operations", "set_by", "set_at", "guidance", "work_roles", "max_host_token_hours", "work", "role_choices", "host_actions")
+	providerWorkSession := object(map[string]*Schema{
+		"id": uuid(), "operator_id": str(), "operator": str(), "role": str(), "reason": str(),
+		"opened_at": timestamp(), "expires_at": timestamp(), "ended_at": timestamp(), "ended_by": str(),
+		"made": {Type: "array", Items: object(map[string]*Schema{"at": timestamp(), "action": str(), "path": str()}, "at", "action", "path"),
+			Description: "What was changed or made in the session."},
+	}, "id", "operator_id", "operator", "role", "reason", "opened_at", "expires_at")
 	providerPermissionsInput := object(map[string]*Schema{
-		"operations": {Type: "object", AdditionalProperties: str(), Description: "Class to mode (allow or refuse). May name only some classes; the others keep their value."},
-	}, "operations")
+		"operations":           {Type: "object", AdditionalProperties: str(), Description: "Class to mode (allow or refuse). May name only some classes; the others keep their value."},
+		"work_roles":           {Type: "array", Items: str(), Description: "Replaces the roles the provider's staff may work with; an empty list allows none."},
+		"max_host_token_hours": {Type: "integer", Description: "0 keeps the default of 24 hours; up to 8760."},
+	})
 	uncertainDelivery := object(map[string]*Schema{
 		"ref":                       {Type: "integer", Format: "int64", Description: "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number."},
 		"destination":               str(),
@@ -10840,6 +10863,7 @@ func componentSchemas() map[string]*Schema {
 		"UncertainDeliveryReleaseInput":    uncertainDeliveryReleaseInput,
 		"UncertainDeliveryRelease":         uncertainDeliveryRelease,
 		"ProviderPermissionsInput":         providerPermissionsInput,
+		"ProviderWorkSession":              providerWorkSession,
 		"ProviderAccessPolicy":             providerAccessPolicy,
 		"ProviderAccessPolicyInput":        providerAccessPolicyInput,
 		"ProviderAccessRequestList":        providerAccessRequestList,

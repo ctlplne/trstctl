@@ -91,6 +91,12 @@ func TestServedManagedCALeafConsumesReviewedIssuanceAuthority(t *testing.T) {
 		"/api/v1/approval-requests?status=pending", reviewer, "", nil); code != http.StatusOK ||
 		!strings.Contains(string(body), request.ID) {
 		t.Fatalf("reviewer queue omitted managed CA request = %d body=%s", code, body)
+	} else {
+		for _, fact := range []string{"reviewed managed CA", "leaf.svc.example.test", "1 hour"} {
+			if !strings.Contains(string(body), fact) {
+				t.Errorf("the reviewer is not shown %q: %s", fact, body)
+			}
+		}
 	}
 	if code, body := doBearer(t, h.ts, http.MethodPost,
 		"/api/v1/approval-requests/"+request.ID+"/approvals", reviewer,
@@ -603,6 +609,11 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		"signature_algorithm":   "ecdsa-p256",
 	}
 	rootCeremony := createCACeremony(t, h, openerToken, "create_root", "", rootSpec, 2, "root-ceremony")
+	if review := rootCeremony.Review; review == nil || review.Operation != "create_root" || review.CommonName != "trstctl customer root" ||
+		review.KeyAlgorithm != "ecdsa-p256" || review.TTLSeconds != int64((365*24*time.Hour).Seconds()) ||
+		review.MaxPathLen == nil || *review.MaxPathLen != 1 || !slices.Equal(review.PermittedDNSDomains, []string{"svc.example.test"}) {
+		t.Fatalf("a custodian cannot see what the root ceremony asks for: %+v", review)
+	}
 
 	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/roots", openerToken, "root-before-quorum", map[string]any{
 		"ceremony_id": rootCeremony.ID,
@@ -643,6 +654,9 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		"signature_algorithm":   "ecdsa-p256",
 	}
 	interCeremony := createCACeremony(t, h, openerToken, "create_intermediate", root.ID, interSpec, 2, "intermediate-ceremony")
+	if review := interCeremony.Review; review == nil || review.Parent != "trstctl customer root" || review.CommonName != "trstctl customer issuing intermediate" {
+		t.Fatalf("a custodian cannot see the parent of the intermediate: %+v", review)
+	}
 	approveCACeremony(t, h, approverOne, interCeremony.ID, 1, "intermediate-approval-one")
 	approveCACeremony(t, h, approverTwo, interCeremony.ID, 2, "intermediate-approval-two")
 	inter := createIntermediateCA(t, h, openerToken, interCeremony.ID, root.ID, interSpec, "intermediate-create")
@@ -1963,12 +1977,13 @@ func TestServedCAExistingImportPendingCSRReadDoesNotPublish(t *testing.T) {
 }
 
 type servedCACeremony struct {
-	ID        string `json:"id"`
-	Purpose   string `json:"purpose"`
-	Threshold int    `json:"threshold"`
-	Status    string `json:"status"`
-	Approvals int    `json:"approvals"`
-	QuorumMet bool   `json:"quorum_met"`
+	Review    *api.CACeremonyReview `json:"review"`
+	ID        string                `json:"id"`
+	Purpose   string                `json:"purpose"`
+	Threshold int                   `json:"threshold"`
+	Status    string                `json:"status"`
+	Approvals int                   `json:"approvals"`
+	QuorumMet bool                  `json:"quorum_met"`
 }
 
 type servedCAAuthority struct {

@@ -129,7 +129,11 @@ func (e enrollAuthority) CABundlePEM() []byte { return e.a.CABundlePEM() }
 // survive restarts, redeem on any instance, and are tenant-attributed. The
 // store's "no such row" on redemption (a missing, expired, or already-used token)
 // maps to enroll.ErrBadToken so the transport returns a coarse 401.
-type storeTokenStore struct{ st *store.Store }
+type storeTokenStore struct {
+	st *store.Store
+	// workGate is asked before a token of a provider's work session is redeemed.
+	workGate api.ProviderWorkGate
+}
 
 var _ enroll.TokenRedemptionValidator = storeTokenStore{}
 
@@ -154,6 +158,15 @@ func (s storeTokenStore) Redeem(
 			return enroll.RedeemedToken{}, enroll.ErrBadToken
 		}
 		return enroll.RedeemedToken{}, err
+	}
+	if rec.ProviderWorkID != "" {
+		open, err := api.ProviderWorkStillOpen(ctx, s.st, s.workGate, rec.TenantID, rec.ProviderWorkID)
+		if err != nil {
+			return enroll.RedeemedToken{}, err
+		}
+		if !open {
+			return enroll.RedeemedToken{}, enroll.ErrBadToken
+		}
 	}
 	return enroll.RedeemedToken{
 		ID:              rec.ID,

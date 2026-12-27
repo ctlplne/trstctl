@@ -123,9 +123,9 @@ function CapabilityLimitations({ summary }: { summary: CapabilitySurfaceSummary 
 export function CapabilityRouteNotice() {
   const { pathname } = useLocation();
   const featureIds = featureIdsForPath(pathname);
-  const { view, loading, error, enabled, restricted, refetch } = useCapabilities();
+  const { view, loading, error, enabled, restricted, refetch, workspaceStopped } = useCapabilities();
   const { t } = useTranslation();
-  if (!enabled || featureIds.length === 0) return null;
+  if (!enabled || featureIds.length === 0 || workspaceStopped) return null;
 
   if (restricted) {
     // Home is the first page a limited role sees. The notice would only alarm it.

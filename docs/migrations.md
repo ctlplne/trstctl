@@ -689,6 +689,19 @@ identities are held, and which set of entries a host has taken. It starts empty 
 with the next certificates. Migration 0695 lets the record of use hold jobs that exchange a
 token.
 
+Migration 0696 lets a key ceremony keep up to 16,384 characters of the settings that its
+custodians read. It changes a constraint of `ca_key_ceremonies` and no row.
+
+Migration 0697 adds `work_roles`, `max_host_token_hours` and `work` to
+`tenant_provider_permissions`. No role is allowed until the tenant names one.
+
+Migration 0698 adds `provider_work_id` to `agent_bootstrap_tokens`, so an enrollment token made
+in a provider's work session ends with that session.
+
+Migration 0699 adds `facts` to `operation_approval_requests`: the plain words that a person
+reads beside a request whose evidence holds only digests. They are no part of what is
+approved.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

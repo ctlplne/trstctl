@@ -400,9 +400,25 @@ type CAKeyCeremony struct {
 	ClosedBy      string                   `json:"closed_by,omitempty"`
 	CloseReason   string                   `json:"close_reason,omitempty"`
 	ReleaseReview *CAReleaseCeremonyReview `json:"release_review,omitempty"`
+	// Review is what a custodian decides on, in plain fields.
+	Review *CACeremonyReview `json:"review,omitempty"`
 	// Notice says, while the ceremony waits, that it needs more people than the workspace knows
 	// who can approve it.
 	Notice string `json:"notice,omitempty"`
+}
+
+// CACeremonyReview is what the person who opened a key ceremony asked for.
+type CACeremonyReview struct {
+	Operation           string   `json:"operation"`
+	CommonName          string   `json:"common_name,omitempty"`
+	Authority           string   `json:"authority,omitempty"`
+	Parent              string   `json:"parent,omitempty"`
+	KeyAlgorithm        string   `json:"key_algorithm,omitempty"`
+	TTLSeconds          int64    `json:"ttl_seconds,omitempty"`
+	PermittedDNSDomains []string `json:"permitted_dns_domains"`
+	MaxPathLen          *int     `json:"max_path_len,omitempty"`
+	ExtendedKeyUsages   []string `json:"extended_key_usages"`
+	Reason              string   `json:"reason,omitempty"`
 }
 
 type caCeremonyCancelJSON struct {
@@ -1069,6 +1085,7 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 			gate.Profile, profileRequirement.ProfileID, profileRequirement.ProfileVersion,
 			profileRequirement.ProfileSpecDigest, id, evaluation.CAID),
 	}
+	intent.Facts = append(intent.Facts, a.leafAsked(ctx, tenantID, evaluation.CAID, req.TTLSeconds, gate.Profile, csr.Info)...)
 	authority, err := gate.checkWithApprovalScopeAttrs(ctx, principal, tenantID, evaluation.CAID, orchestrator.StateIssued,
 		map[string]string{"issuer": evaluation.CAID, "profile": gate.Profile, "csr_sha256": csrDigest}, intent,
 		a.leafGateScope(ctx, tenantID, id, evaluation.CAID, gate.Profile),

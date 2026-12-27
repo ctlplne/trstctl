@@ -90,16 +90,18 @@ func evidenceWithoutKey(refs []string) []string {
 // caller must supply the current target state/version; otherwise an approval
 // could silently slide onto a later version of the same resource.
 type OperationApprovalIntent struct {
-	ResourceKind      string
-	ResourceID        string
-	ResourceName      string
-	Action            string
-	Requester         string
-	FromState         string
-	ToState           string
-	TargetVersion     uint64
-	Reason            string
-	EvidenceRefs      []string
+	ResourceKind  string
+	ResourceID    string
+	ResourceName  string
+	Action        string
+	Requester     string
+	FromState     string
+	ToState       string
+	TargetVersion uint64
+	Reason        string
+	EvidenceRefs  []string
+	// Facts is what a reviewer reads beside the request; no part of its digest.
+	Facts             []string
 	RequiredApprovals int
 	TTL               time.Duration
 	// ExpiresAtNotAfter keeps a durable prior policy decision from gaining time on recovery.
@@ -219,6 +221,7 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 				FromState: intent.FromState, ToState: intent.ToState, TargetVersion: intent.TargetVersion,
 				Reason: intent.Reason, EvidenceRefs: append([]string(nil), intent.EvidenceRefs...),
 				RequiredApprovals: intent.RequiredApprovals, CreatedAt: now, ExpiresAt: expiresAt,
+				Facts: intent.Facts,
 			}
 			payload.IntentDigest, err = operationApprovalIntentDigest(tenantID, payload)
 			if err != nil {
@@ -779,7 +782,7 @@ func validateCanonicalOperationApprovalRequestEvent(
 		Reason: intent.Reason, EvidenceRefs: append([]string(nil), intent.EvidenceRefs...),
 		RequiredApprovals: intent.RequiredApprovals,
 		CreatedAt:         canonical.CreatedAt, ExpiresAt: canonical.ExpiresAt,
-		IntakeStanding: canonical.IntakeStanding,
+		IntakeStanding: canonical.IntakeStanding, Facts: canonical.Facts,
 	}
 	digest, err := operationApprovalIntentDigest(tenantID, expected)
 	if err != nil {
@@ -963,7 +966,41 @@ func canonicalApprovalIntent(in OperationApprovalIntent) OperationApprovalIntent
 	}
 	sort.Strings(evidence)
 	in.EvidenceRefs = evidence
+	in.Facts = boundedApprovalFacts(in.Facts)
 	return in
+}
+
+// The most one request carries for its reader.
+const (
+	maxApprovalFactLines = 200
+	maxApprovalFactBytes = 64 << 10
+)
+
+// boundedApprovalFacts keeps the lines that fit and says, in a last line, how many more there
+// are. A request may name a great many members.
+func boundedApprovalFacts(facts []string) []string {
+	size := 0
+	for i, line := range facts {
+		size += len(line)
+		if i < maxApprovalFactLines && size <= maxApprovalFactBytes {
+			continue
+		}
+		// One line and its few bytes make room for the count.
+		kept := min(i, maxApprovalFactLines-1)
+		for kept > 0 && factBytes(facts[:kept]) > maxApprovalFactBytes-128 {
+			kept--
+		}
+		return append(slices.Clone(facts[:kept]), fmt.Sprintf("asks:more: %d more lines are not shown", len(facts)-kept))
+	}
+	return facts
+}
+
+func factBytes(lines []string) int {
+	size := 0
+	for _, line := range lines {
+		size += len(line)
+	}
+	return size
 }
 
 func operationApprovalRequestID(tenantID string, intent OperationApprovalIntent) (string, error) {
@@ -1003,6 +1040,9 @@ func operationApprovalIntentDigest(tenantID string, request projections.Approval
 	bound.IntentDigest = ""
 	// The standing of an only operator is a fact about the moment, not part of what is approved.
 	bound.IntakeStanding = ""
+	// The facts are for the reader. A release that does not know the field must arrive at the
+	// same digest.
+	bound.Facts = nil
 	raw, err := json.Marshal(bound)
 	if err != nil {
 		return "", err

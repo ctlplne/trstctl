@@ -15,18 +15,19 @@ const conditionPage = 500
 // TenantCondition is what is wrong in one tenant now. Every number is read by the
 // function behind the line of the tenant's own Home that shows it.
 type TenantCondition struct {
-	Certificates        int        `json:"certificates"`
-	CertificatesEnded   int        `json:"certificates_ended"`
-	Ending7Days         int        `json:"ending_7_days"`
-	Ending30Days        int        `json:"ending_30_days"`
-	Ending7DaysRenewing int        `json:"ending_7_days_renewing"`
-	Ending30Renewing    int        `json:"ending_30_days_renewing"`
-	SitesServingEnded   int        `json:"sites_serving_ended"`
-	RenewalsFailed      int        `json:"renewals_failed"`
-	RenewalsWaiting     int        `json:"renewals_waiting"`
-	AgentsOff           int        `json:"agents_off"`
-	ApprovalsWaiting    int        `json:"approvals_waiting"`
-	LastContact         *time.Time `json:"last_contact,omitempty"`
+	Certificates          int        `json:"certificates"`
+	CertificatesEnded     int        `json:"certificates_ended"`
+	Ending7Days           int        `json:"ending_7_days"`
+	Ending30Days          int        `json:"ending_30_days"`
+	Ending7DaysRenewing   int        `json:"ending_7_days_renewing"`
+	Ending30Renewing      int        `json:"ending_30_days_renewing"`
+	SitesServingEnded     int        `json:"sites_serving_ended"`
+	RenewalsFailed        int        `json:"renewals_failed"`
+	RenewalsWaiting       int        `json:"renewals_waiting"`
+	RevocationListsFailed int        `json:"revocation_lists_failed"`
+	AgentsOff             int        `json:"agents_off"`
+	ApprovalsWaiting      int        `json:"approvals_waiting"`
+	LastContact           *time.Time `json:"last_contact,omitempty"`
 }
 
 // Severity ranks a condition; 0 means that nothing is wrong. A certificate that
@@ -35,7 +36,7 @@ func (c TenantCondition) Severity() int {
 	switch {
 	case c.CertificatesEnded > 0 || c.SitesServingEnded > 0:
 		return 4
-	case c.RenewalsFailed > 0 || c.Ending7Days > c.Ending7DaysRenewing:
+	case c.RevocationListsFailed > 0 || c.RenewalsFailed > 0 || c.Ending7Days > c.Ending7DaysRenewing:
 		return 3
 	case c.RenewalsWaiting > 0 || c.AgentsOff > 0 || c.Ending30Days > c.Ending30Renewing:
 		return 2
@@ -63,6 +64,7 @@ func ReadTenantCondition(ctx context.Context, st *store.Store, tenantID string, 
 	}
 	out.SitesServingEnded = home.EndedServed.Count
 	out.RenewalsFailed, out.RenewalsWaiting = home.RenewalsFailed, home.RenewalsHeld
+	out.RevocationListsFailed = home.RevocationListsFailed
 	sites, err := st.RenewingSites(ctx, tenantID, nil)
 	if err != nil {
 		return out, err

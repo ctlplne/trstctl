@@ -55,6 +55,8 @@ type Session struct {
 	LocalPolicyID string `json:"local_policy,omitempty"`
 	// LocalPasskeyID binds a session to the exact registration used for sign-in.
 	LocalPasskeyID string `json:"local_passkey,omitempty"`
+	// ProviderWorkID binds a session of a provider's operator to the work session that opened it.
+	ProviderWorkID string `json:"provider_work,omitempty"`
 }
 
 // LoginSource maps a browser login method to the identity source a member
@@ -81,6 +83,9 @@ type SignIn struct {
 	// directory password was verified. Zero when the sign-in path cannot
 	// say; such a session never counts as a fresh sign-in.
 	AuthTime time.Time
+	// ProviderWorkID is set for a provider's work session, which also ends at ExpiresAt.
+	ProviderWorkID string
+	ExpiresAt      time.Time
 	// Source is LoginSource of the method that verified the sign-in (C0065).
 	Source                  string
 	LocalPolicyID           string
@@ -417,10 +422,13 @@ func (s *SessionIssuer) issueContextFull(ctx context.Context, in SignIn) (string
 		return "", err
 	}
 	expiresAt := now.Add(s.ttl)
+	if !in.ExpiresAt.IsZero() && in.ExpiresAt.Before(expiresAt) {
+		expiresAt = in.ExpiresAt
+	}
 	storedID := crypto.SHA256Hex([]byte(id))
 	session := Session{
 		ID: id, Subject: in.Subject, TenantID: in.TenantID, Email: in.Email, Roles: append([]string(nil), in.Roles...),
-		ExpiresAt: expiresAt.Unix(), Source: in.Source, LocalPolicyID: in.LocalPolicyID, LocalPasskeyID: in.LocalPasskeyID,
+		ExpiresAt: expiresAt.Unix(), ProviderWorkID: in.ProviderWorkID, Source: in.Source, LocalPolicyID: in.LocalPolicyID, LocalPasskeyID: in.LocalPasskeyID,
 	}
 	if in.SAML != nil {
 		session.SAMLNameID, session.SAMLSessionIndex = in.SAML.NameID, in.SAML.SessionIndex

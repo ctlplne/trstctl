@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -159,7 +160,11 @@ type Config struct {
 	DocRecords DocRecordReader
 	// Reports reads customers' signed assurance reports from core (A187). Nil
 	// leaves the report routes refusing.
-	Reports          api.TenantReportReader
+	Reports api.TenantReportReader
+	// Notices tells a customer's administrators, by the workspace's channels.
+	Notices ProviderNotices
+	// Work opens and enters work sessions in customers' workspaces.
+	Work             api.ProviderWorkService
 	Clock            func() time.Time
 	MaxBreakGlassTTL time.Duration
 }
@@ -185,6 +190,9 @@ type BreakGlassRequest struct {
 	Reason   string        `json:"reason"`
 	TTL      time.Duration `json:"ttl"`
 }
+
+// customerSlug is what a customer's short name may look like.
+var customerSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 // AuditEvent is the provider audit stream envelope.
 type AuditEvent struct {
@@ -238,6 +246,8 @@ type IsolationDrillReport struct {
 // Service enforces provider privilege-domain, license, tenant-band, and
 // break-glass rules over the storage boundary.
 type Service struct {
+	work                api.ProviderWorkService
+	notices             ProviderNotices
 	license             *license.Manager
 	store               Store
 	audit               AuditSink
@@ -303,7 +313,9 @@ func NewService(cfg Config) *Service {
 	// delegations is deliberately NOT defaulted. A default here would be a
 	// default answer to "which customers may this operator touch", and the only
 	// safe default answer is none.
-	return &Service{license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
+	return &Service{
+		work:    cfg.Work,
+		notices: cfg.Notices, license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
 		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding, receiptKey: cfg.ReceiptKey,
 		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands, reservedHosts: reservedBrandHostSet(cfg.ReservedBrandHosts),
 		drills: cfg.Drills, tenantConsent: cfg.TenantConsent, tenantPermissions: cfg.TenantPermissions, auditStreams: cfg.AuditStreams, templates: cfg.Templates, reports: cfg.Reports, clock: clock, maxBreakGlassTTL: maxTTL,
@@ -392,6 +404,11 @@ func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRe
 	// and the per-customer certificate count all live under this same uuid. It
 	// must be deterministic, not random, precisely because we authorize against
 	// it here BEFORE the row exists: a random id could not be pre-delegated.
+	// Said before the grant is looked up: a name that cannot exist would otherwise read as a
+	// missing grant.
+	if !customerSlug.MatchString(slug) {
+		return Tenant{}, operatorInput(fmt.Errorf("provider: %q cannot be a short name; use 1 to 63 letters, digits, hyphens, dots or underscores, starting with a letter or digit, such as acme-robotics", slug))
+	}
 	id := CustomerID(slug)
 	if err := s.authorize(ctx, actor, id, OpProvision, ClassNone); err != nil {
 		return Tenant{}, err
@@ -708,6 +725,9 @@ func (s *Service) RequestBreakGlass(ctx context.Context, actor Operator, req Bre
 			return BreakGlassGrant{}, errors.New("provider: canonical break-glass request has no grant")
 		}
 		grant = *canonical.Grant
+		if err := s.noticeWaitingRequest(ctx, grant); err != nil {
+			return BreakGlassGrant{}, err
+		}
 	} else {
 		legacy, ok := s.store.(legacyMutableStore)
 		if !ok {

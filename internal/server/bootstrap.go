@@ -54,6 +54,8 @@ type TokenCreateOptions struct {
 	// longer one is refused. Where the operator set that limit to 0 (unlimited)
 	// and names no lifetime, the token does not expire (C0193).
 	ExpiresIn time.Duration
+	// Reason says why a provider makes the token; a customer that its own people hold reads it.
+	Reason string
 	// AuthorityID and ProfileName limit the token to one certificate authority and one
 	// certificate rule. Naming either makes the token's scope exactly certs:issue.
 	AuthorityID, ProfileName string
@@ -138,6 +140,63 @@ func bootstrapTokenExpiry(cfg *config.Config, requested time.Duration, now time.
 	}
 	at := now.Add(requested).UTC()
 	return &at, nil
+}
+
+// limitCustomerHostToken keeps a token of the deployment host short in a provider's customer
+// that its own people hold: at most the hours that the customer allows.
+func limitCustomerHostToken(ctx context.Context, st *store.Store, command *bootstrapTokenCommand, now time.Time) (bool, error) {
+	held, err := heldProviderCustomer(ctx, st, command.TenantID)
+	if err != nil || !held {
+		return false, err
+	}
+	if command.Reason == "" {
+		return false, errors.New("bootstrap: this customer's own people hold the workspace and read what is done here. Add --reason <why>")
+	}
+	own, _, err := st.ProviderPermissionsFor(ctx, command.TenantID)
+	if err != nil {
+		return false, err
+	}
+	hours := store.DefaultHostTokenHours
+	if own.MaxHostTokenHours != nil && *own.MaxHostTokenHours > 0 {
+		hours = *own.MaxHostTokenHours
+	}
+	command.expiresAt, err = hostTokenExpiry(command.ExpiresIn, command.expiresAt, time.Duration(hours)*time.Hour, now)
+	return true, err
+}
+
+// heldProviderCustomer reports whether the tenant is a provider's customer that its own people
+// hold.
+func heldProviderCustomer(ctx context.Context, st *store.Store, tenantID string) (bool, error) {
+	customer, err := st.ProviderCustomer(ctx, tenantID)
+	if err != nil || !customer {
+		return false, err
+	}
+	return st.TenantClaimed(ctx, tenantID)
+}
+
+// hostActor names who ran a host command.
+func hostActor(user, host string) string {
+	if user == "" {
+		user = "an unnamed user"
+	}
+	if host == "" {
+		return user
+	}
+	return user + "@" + host
+}
+
+// hostTokenExpiry ends a token within limit: a request for longer is refused, and a request for
+// no particular lifetime gets the limit.
+func hostTokenExpiry(requested time.Duration, planned *time.Time, limit time.Duration, now time.Time) (*time.Time, error) {
+	if requested > limit {
+		return nil, fmt.Errorf("bootstrap: this customer's own people hold the workspace, so a token made on this host lives at most %s. "+
+			"Use --expires-in %s or less, or ask the customer's administrator to allow longer", limit, limit)
+	}
+	latest := now.Add(limit).UTC()
+	if planned != nil && planned.Before(latest) {
+		return planned, nil
+	}
+	return &latest, nil
 }
 
 // BootstrapAdminScopes is the bounded default scope set for the first bootstrap
@@ -375,6 +434,14 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 		}
 	}
 
+	held := false
+	if !newTenant {
+		var err error
+		if held, err = limitCustomerHostToken(ctx, st, &command, time.Now()); err != nil {
+			return nil, err
+		}
+	}
+
 	// Bootstrap is a local custody-authorized command, not the target subject's
 	// authenticated HTTP session. Name that mechanism honestly in the audit actor.
 	// Reuse the served token command so the immutable event is the source of truth
@@ -396,6 +463,11 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 			_, minted, mintErr := orch.CreateLimitedAPIToken(mintCtx, command.TenantID, command.Subject, command.Scopes, command.expiresAt,
 				orchestrator.APITokenLimit{AuthorityID: command.AuthorityID, ProfileName: command.ProfileName})
 			raw = minted
+			if mintErr == nil && held {
+				mintErr = orch.RecordProviderHostAction(protected, command.TenantID, projections.ProviderHostAction{
+					Action: projections.HostActionToken, By: hostActor(command.HostUser, command.HostName), Subject: command.Subject,
+					Scopes: command.Scopes, ExpiresAt: command.expiresAt, Reason: command.Reason, At: time.Now().UTC()})
+			}
 			return mintErr
 		})
 		if err == nil {

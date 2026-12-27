@@ -2066,6 +2066,8 @@ export interface Me {
   local_reauthentication?: boolean;
   signed_in_at?: string;
   can_invite_administrator?: boolean;
+  /** Set in a provider's work session: whose workspace this is and until when. */
+  provider_work?: { workspace: string; role: string; expires_at: string };
   passkey_enrollment?: "available" | "server_name_required";
   subject: string;
   tenant_id: string;

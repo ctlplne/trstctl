@@ -102,6 +102,7 @@ export interface ProviderCustomerOverview {
     ending_30_days: number;
     renewals_failed: number;
     renewals_waiting: number;
+    revocation_lists_failed?: number;
     agents_off: number;
     approvals_waiting: number;
     last_contact?: string;
@@ -304,7 +305,7 @@ export interface ProviderRoleCatalog {
   roles: ProviderRole[];
   permissions: ProviderPermission[];
 }
-export type ProviderOperation = "read" | "provision" | "suspend" | "resume" | "offboard" | "break-glass";
+export type ProviderOperation = "read" | "provision" | "suspend" | "resume" | "offboard" | "break-glass" | "work";
 
 export interface ProviderConsoleCustomerAuthority {
   read_quota: boolean;
@@ -622,6 +623,18 @@ async function providerCustomerHealth(customerId: string): Promise<ProviderTenan
   return snapshot;
 }
 
+export interface ProviderLeaveResult {
+  operator_id: string;
+  customers: {
+    customer_id: string;
+    customer_name: string;
+    grants_revoked: string[];
+    work_sessions_ended: number;
+    tokens_revoked: { id: string; subject: string; matched_by?: string }[];
+    host_tokens_kept: { id: string; subject: string }[];
+  }[];
+}
+
 export const providerApi = {
   availability: async (): Promise<boolean | null> => {
     try {
@@ -670,6 +683,14 @@ export const providerApi = {
     return out.tenants ?? [];
   },
   customerHealth: providerCustomerHealth,
+  operatorLeave: (operatorId: string, reason: string): Promise<ProviderLeaveResult> =>
+    providerReq<ProviderLeaveResult>(`/provider/v1/operators/${encodeURIComponent(operatorId)}/leave`, { method: "POST", body: JSON.stringify({ reason }) }),
+  directoryReadiness: (): Promise<{ directory_connected: boolean; without_account: { operator_id: string; customers: number }[] | null }> =>
+    providerReq("/provider/v1/directory/readiness"),
+  openWorkSession: (customerId: string, input: { role: string; reason: string; minutes: number }): Promise<{ id: string }> =>
+    providerReq<{ id: string }>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/work-sessions`, { method: "POST", body: JSON.stringify(input) }),
+  enterWorkSession: (customerId: string, workId: string): Promise<void> =>
+    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/work-sessions/${encodeURIComponent(workId)}/enter`, { method: "POST" }),
   customerIsolation: (customerId: string): Promise<ProviderCustomerIsolation> =>
     providerReq<ProviderCustomerIsolation>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/isolation`),
   assuranceReports: (customerId: string): Promise<ProviderAssuranceReports> =>

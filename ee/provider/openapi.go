@@ -24,6 +24,10 @@ var providerOperations = []providerOperation{
 	{"POST", "/provider/v1/auth/logout", "logoutProviderSession", "End the Provider browser session", "204", "", "", false, false, false},
 	{"POST", "/provider/v1/tenants", "provisionProviderTenant", "Provision one delegated customer", "201", "ProviderProvisionRequest", "ProviderTenant", false, false, false},
 	{"GET", "/provider/v1/tenants", "listProviderTenants", "List only delegated customers", "200", "", "ProviderTenantList", false, false, false},
+	{"POST", "/provider/v1/tenants/{id}/work-sessions", "openProviderWorkSession", "Open a limited work session in a customer's workspace, with a role the customer allows", "201", "ProviderWorkRequest", "ProviderWorkSession", false, false, false},
+	{"POST", "/provider/v1/tenants/{id}/work-sessions/{work}/enter", "enterProviderWorkSession", "Sign this browser into the customer's console for an open work session", "204", "", "", false, false, false},
+	{"GET", "/provider/v1/directory/readiness", "getProviderDirectoryReadiness", "List who holds grants without a matching directory account", "200", "", "ProviderDirectoryReadiness", false, false, false},
+	{"POST", "/provider/v1/operators/{id}/leave", "endProviderOperatorAccess", "Close every way in for an operator who left, in all customers", "200", "ProviderLeaveRequest", "ProviderLeaveResult", false, false, false},
 	{"GET", "/provider/v1/overview", "getProviderOverview", "Read what is wrong in every customer that the operator may read, worst first", "200", "", "ProviderOverview", false, false, false},
 	{"GET", "/provider/v1/activity", "listProviderActivity", "Read recent Provider authority and customer activity", "200", "", "ProviderActivityList", false, false, false},
 	{"GET", "/provider/v1/operators", "listProviderOperators", "Read workforce lifecycle and grant episodes", "200", "", "ProviderOperatorList", false, false, false},
@@ -103,6 +107,10 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 		if strings.Contains(route.path, "{id}") {
 			params = append(params, map[string]any{"name": "id", "in": "path", "required": true,
 				"description": "Exact customer, operator, grant, or SCIM resource identifier from this path.", "schema": map[string]any{"type": "string"}})
+		}
+		if strings.Contains(route.path, "{work}") {
+			params = append(params, map[string]any{"name": "work", "in": "path", "required": true,
+				"description": "The ID of the work session.", "schema": map[string]any{"type": "string", "format": "uuid"}})
 		}
 		if strings.Contains(route.path, "{ref}") {
 			params = append(params, map[string]any{"name": "ref", "in": "path", "required": true,
@@ -285,9 +293,20 @@ func providerOpenAPISchemas() map[string]any {
 		"ProviderOperatorAccess":    object(map[string]any{"identity": providerSchemaRef("ProviderOperatorIdentity"), "delegations": array(providerSchemaRef("ProviderDelegation"))}, "identity", "delegations"),
 		"ProviderOperatorIdentity":  object(map[string]any{"id": str, "external_id": str, "user_name": str, "email": str, "display_name": str, "role": map[string]any{"type": "string", "description": "Stored maximum Provider role. The effective role is the lower of this value and the signed IdP role."}, "active": boolean, "source": str, "created_at": time, "updated_at": time, "deprovisioned_at": time}, "id", "role", "active"),
 		"ProviderDelegation":        object(map[string]any{"grant_event_id": str, "operator_id": str, "customer_id": str, "operation": str, "source": map[string]any{"type": "string", "description": "Grant entry point, distinct from the operator identity source. provider_api covers both console and direct HTTP clients; historical console values do not distinguish them."}, "granted_by": str, "granted_at": time, "expires_at": time, "last_used_at": time, "revoked_at": time, "revoked_by": str}, "grant_event_id", "operator_id", "customer_id", "operation", "granted_at"),
+		"ProviderWorkRequest":       object(map[string]any{"role": str, "reason": str, "minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 480}}, "role", "reason"),
+		"ProviderWorkSession": object(map[string]any{"id": str, "operator_id": str, "operator": str, "role": str, "reason": str,
+			"opened_at": str, "expires_at": str}, "id", "operator_id", "operator", "role", "reason", "opened_at", "expires_at"),
+		"ProviderDirectoryReadiness": object(map[string]any{"directory_connected": map[string]any{"type": "boolean"},
+			"without_account": array(object(map[string]any{"operator_id": str, "customers": map[string]any{"type": "integer"}}, "operator_id", "customers"))}, "directory_connected", "without_account"),
+		"ProviderLeaveRequest": object(map[string]any{"reason": str}, "reason"),
+		"ProviderLeaveResult": object(map[string]any{"operator_id": str, "customers": array(object(map[string]any{
+			"customer_id": str, "customer_name": str, "grants_revoked": array(str), "work_sessions_ended": map[string]any{"type": "integer"},
+			"tokens_revoked":   array(object(map[string]any{"id": str, "subject": str, "made_by": str, "matched_by": str}, "id", "subject")),
+			"host_tokens_kept": array(object(map[string]any{"id": str, "subject": str, "made_by": str}, "id", "subject")),
+		}, "customer_id", "customer_name", "grants_revoked", "work_sessions_ended", "tokens_revoked", "host_tokens_kept"))}, "operator_id", "customers"),
 		"ProviderOverview":          object(map[string]any{"customers": array(providerSchemaRef("ProviderCustomerOverview"))}, "customers"),
 		"ProviderCustomerOverview":  object(map[string]any{"tenant_id": str, "slug": str, "name": str, "status": str, "state": str, "condition": providerSchemaRef("ProviderCustomerCondition"), "waiting_step": str}, "tenant_id", "slug", "name", "status", "state"),
-		"ProviderCustomerCondition": object(map[string]any{"certificates": integer, "certificates_ended": integer, "ending_7_days": integer, "ending_30_days": integer, "ending_7_days_renewing": integer, "ending_30_days_renewing": integer, "sites_serving_ended": integer, "renewals_failed": integer, "renewals_waiting": integer, "agents_off": integer, "approvals_waiting": integer, "last_contact": time}),
+		"ProviderCustomerCondition": object(map[string]any{"certificates": integer, "certificates_ended": integer, "ending_7_days": integer, "ending_30_days": integer, "ending_7_days_renewing": integer, "ending_30_days_renewing": integer, "sites_serving_ended": integer, "renewals_failed": integer, "renewals_waiting": integer, "revocation_lists_failed": integer, "agents_off": integer, "approvals_waiting": integer, "last_contact": time}),
 		"ProviderErasureReceipt":    object(map[string]any{"receipt": object(map[string]any{"tenant_id": str, "request_event_id": str, "requested_by": str, "requested_at": time, "erased_at": time, "records_by_kind": map[string]any{"type": "object", "additionalProperties": integer}, "total": integer}, "tenant_id", "erased_at", "records_by_kind", "total"), "signature": object(map[string]any{"alg": str, "key_id": str, "jws": str}, "alg", "key_id", "jws")}, "receipt", "signature"),
 		"ProviderTenantHealth":      object(map[string]any{"tenant_id": str, "health": str, "active_certificates": integer, "workspace_initialized": boolean}, "tenant_id", "health", "active_certificates"),
 		"ProviderCustomerIsolation": object(map[string]any{"tenant_id": str, "model": str, "postgres_schema": str, "jetstream_subject_lane": str, "object_key_prefix": str, "audit_stream": object(map[string]any{"name": str, "exists": boolean, "messages": integer}, "exists", "messages"), "note": str}, "tenant_id", "model", "audit_stream"),

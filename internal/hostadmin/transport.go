@@ -52,6 +52,8 @@ type Request struct {
 	// token made by the command records.
 	HostUser string `json:"host_user,omitempty"`
 	HostName string `json:"host_name,omitempty"`
+	// Reason says why a provider runs the command; a customer of a provider reads it.
+	Reason string `json:"reason,omitempty"`
 }
 
 type Metadata struct {

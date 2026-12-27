@@ -257,6 +257,11 @@ func attachEEProviderAPI(
 	}
 	// Delegations and durable stores fail closed when PostgreSQL is unavailable.
 	delegations := eeprovider.NewPGDelegationSource(deps.Store)
+	var directory eeprovider.OperatorDirectory
+	if cfg.Provider.SCIM.Enabled {
+		directory = access
+	}
+	deps.ProviderWorkGate = eeprovider.WorkGate(delegations, directory)
 	var authorityRuntime *eeprovider.AuthorityRuntime
 	if deps.Store != nil && deps.Log != nil {
 		authorityRuntime = eeprovider.NewAuthorityRuntime(deps.Store, deps.Log)
@@ -370,6 +375,10 @@ func attachEEProviderAPI(
 	// Preserve the authenticated surface during assembly, but keep destructive
 	// commands unavailable until core supplies its fully assembled projector.
 	deps.ProviderHandler = eeprovider.NewHandler(providerConfig)
+	if authorityRuntime != nil {
+		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers,
+			&eeprovider.AccessEndRecorder{Store: providerConfig.Store, Mutations: authorityRuntime.Mutations, Log: log})
+	}
 	deps.ProviderHandlerFactory = func(orch *orchestrator.Orchestrator, services api.ProviderTenantServices) (http.Handler, error) {
 		if authorityRuntime == nil || orch == nil {
 			return nil, errors.New("provider command surface requires the assembled mutation spine")
@@ -391,6 +400,8 @@ func attachEEProviderAPI(
 		configured.Offboarding = eeprovider.NewTenantOffboarder(deps.Store, deps.Log, orch, authorityRuntime.Mutations)
 		configured.Templates.Baselines, configured.Templates.RegisterTenant = services, orch.RegisterTenant
 		configured.Reports = services
+		configured.Work = services
+		configured.Notices = orch
 		// MSP-9: agent actions on customers' RMM devices queue through core.
 		configured.RMMActions = orch
 		// Uncertain deliveries: the provider asks, the customer's approval rule decides.

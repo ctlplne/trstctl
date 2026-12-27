@@ -4050,6 +4050,7 @@ CAKeyCeremony = TypedDict(
         'purpose': str,
         'quorum_met': bool,
         'release_review': dict[str, Any],
+        'review': dict[str, Any],
         'status': str,
         'tenant_id': str,
         'threshold': int,
@@ -9156,6 +9157,7 @@ HomeAttention = TypedDict(
         'renewals_failed': int,
         'renewals_held': int,
         'renewals_waiting': list[dict[str, Any]],
+        'revocation_lists_failed': int,
         'revoked_served': int,
         'rules_ending': list[dict[str, Any]],
     },
@@ -16696,9 +16698,14 @@ ProviderPermissions = TypedDict(
         'claimed': bool,
         'configured': bool,
         'guidance': str,
+        'host_actions': list[dict[str, Any]],
+        'max_host_token_hours': int,
         'operations': dict[str, Any],
+        'role_choices': list[dict[str, Any]],
         'set_at': str,
         'set_by': str,
+        'work': list[dict[str, Any]],
+        'work_roles': list[str],
     },
     total=False,
 )
@@ -16706,7 +16713,26 @@ ProviderPermissions = TypedDict(
 ProviderPermissionsInput = TypedDict(
     'ProviderPermissionsInput',
     {
+        'max_host_token_hours': int,
         'operations': dict[str, Any],
+        'work_roles': list[str],
+    },
+    total=False,
+)
+
+ProviderWorkSession = TypedDict(
+    'ProviderWorkSession',
+    {
+        'ended_at': str,
+        'ended_by': str,
+        'expires_at': str,
+        'id': str,
+        'made': list[dict[str, Any]],
+        'opened_at': str,
+        'operator': str,
+        'operator_id': str,
+        'reason': str,
+        'role': str,
     },
     total=False,
 )

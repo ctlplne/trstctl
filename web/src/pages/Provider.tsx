@@ -6,7 +6,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Link } from "react-router-dom";
-import { translateNow } from "@/i18n/I18nProvider";
+import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { formatDateTime } from "@/i18n/format";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { ProviderBillingPanel } from "@/pages/provider/ProviderBillingPanel";
 import { ProviderSetupPanel } from "@/pages/provider/ProviderSetupPanel";
 import { ProviderActivityPanel, ProviderOffboardingAttention } from "@/pages/provider/ProviderActivityPanel";
 import { ProviderOverviewPanel } from "@/pages/provider/ProviderOverviewPanel";
+import { ProviderWorkPanel } from "./provider/ProviderWorkPanel";
 import { ProviderBreakGlassPanel } from "@/pages/provider/ProviderBreakGlassPanel";
 import { ProviderTemplatesPanel } from "@/pages/provider/ProviderTemplatesPanel";
 import {
@@ -132,6 +133,8 @@ function ProviderLogin({ onAuthed, authRefused }: { onAuthed: () => void; authRe
   const methods = useApiQuery(["provider", "auth-methods"], providerApi.authMethods);
   const session = useApiQuery(["provider", "session"], providerApi.session);
   const oidcLogin = (methods.data ?? []).includes("oidc_login");
+  const { t } = useTranslation();
+  const signInRefusal = new URLSearchParams(window.location.search).get("sign_in");
   useEffect(() => {
     if (session.data) onAuthed();
   }, [session.data, onAuthed]);
@@ -139,6 +142,11 @@ function ProviderLogin({ onAuthed, authRefused }: { onAuthed: () => void; authRe
     <main className="mx-auto max-w-lg p-comfortable">
       <h1 className="text-headline font-semibold">{translateNow("source.provider.console.l3prov0001")}</h1>
       <p className="mt-2 text-caption text-muted-foreground">{translateNow("source.provider.login.intro.l3prov0002")}</p>
+      {signInRefusal ? (
+        <p role="alert" className="mt-3 text-caption text-status-danger">
+          {t(signInRefusal === "expired" ? "provider.login.expired" : "provider.login.notAllowed")}
+        </p>
+      ) : null}
       {authRefused ? (
         <p role="alert" className="mt-3 text-caption text-status-danger">
           {translateNow("source.provider.login.refused.f2280001")}
@@ -384,6 +392,7 @@ function BrandEditor({ tenantId, onSaved, onAuthError }: { tenantId: string; onS
 }
 
 function ProviderConsole({ onSignOut }: { onSignOut: (reason?: "authentication") => void }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const session = useApiQuery(["provider", "session"], providerApi.session, { retry: false, live: { intervalMs: 15_000 } });
   // Never infer grants from the role name or a previous successful operation.
@@ -667,6 +676,15 @@ function ProviderConsole({ onSignOut }: { onSignOut: (reason?: "authentication")
                       {translateNow("source.provider.quota.l3prov0022")}
                     </Button>
                   ) : null}
+                  {tenant.status === "offboarded" ? (
+                    <a
+                      className="text-brand-accent underline"
+                      href={`/provider/v1/tenants/${encodeURIComponent(tenant.id)}/erasure-receipt`}
+                      download={`erasure-receipt-${tenant.id}.json`}
+                    >
+                      {t("providerWork.receipt")}
+                    </a>
+                  ) : null}
                   {tenant.status !== "offboarded" && authority?.customers[tenant.id]?.write_brand ? (
                     <Button type="button" variant="ghost" className="ml-2" onClick={() => setBrandFor((cur) => (cur === tenant.id ? null : tenant.id))}>
                       {translateNow("source.provider.brand.l3prov0030")}
@@ -769,6 +787,7 @@ function ProviderConsole({ onSignOut }: { onSignOut: (reason?: "authentication")
         />
       ) : null}
 
+      <ProviderWorkPanel customers={tenants ?? []} />
       <ProviderBillingPanel
         tenants={tenants ?? []}
         canWriteBilling={(id) => Boolean(authority?.customers[id]?.write_billing)}

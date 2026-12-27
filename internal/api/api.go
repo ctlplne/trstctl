@@ -71,6 +71,7 @@ type API struct {
 	guardedPatterns     map[string]bool
 	subjectCSRInspector func([]byte) (crypto.CSRInfo, error)
 	tenantServiceCheck  tenancy.ServiceCheck
+	providerWorkGate    ProviderWorkGate
 	store               *store.Store
 	// driftRoots are operator-approved local trees for served drift discovery.
 	driftRoots []string
@@ -337,6 +338,7 @@ type config struct {
 	apiTokenMaxLifetime *time.Duration
 	subjectCSRInspector func([]byte) (crypto.CSRInfo, error)
 	tenantServiceCheck  tenancy.ServiceCheck
+	providerWorkGate    ProviderWorkGate
 	// backupDir is the full-backup directory this API reports DR posture on
 	// (J2). Empty means none is configured.
 	backupDir      string
@@ -724,6 +726,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		stopping:                  make(chan struct{}),
 		subjectCSRInspector:       cfg.subjectCSRInspector,
 		tenantServiceCheck:        cfg.tenantServiceCheck,
+		providerWorkGate:          cfg.providerWorkGate,
 		store:                     st,
 		driftRoots:                append([]string(nil), cfg.driftRoots...),
 		log:                       cfg.eventLog,
@@ -985,6 +988,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		}
 		if r.mutation {
 			handler = a.refuseHostTokenRoute(r.opID, r.approval, handler)
+			handler = a.providerWorkRoute(r, handler)
 		}
 		guarded := a.guard(r.perm, r.scope, handler)
 		if holdsKeyDomain {
@@ -2382,7 +2386,11 @@ func (a *API) sessionPrincipal(ctx context.Context, sess auth.Session) (authz.Pr
 			grants = append(grants, authz.Grant{Role: role, Scope: authz.Scope{TenantID: sess.TenantID}})
 		}
 	}
-	principal := authz.Principal{TenantID: sess.TenantID, Subject: sess.Subject, Grants: grants}
+	principal := authz.Principal{TenantID: sess.TenantID, Subject: sess.Subject, Grants: grants,
+		ProviderWork: sess.Source == providerWorkSource}
+	if principal.ProviderWork {
+		principal.ProviderWorkID, principal.ProviderWorkEnds = sess.ProviderWorkID, time.Unix(sess.ExpiresAt, 0).UTC()
+	}
 	if sess.AuthTime > 0 {
 		principal.AuthTime = time.Unix(sess.AuthTime, 0).UTC()
 	}
@@ -2390,7 +2398,8 @@ func (a *API) sessionPrincipal(ctx context.Context, sess auth.Session) (authz.Pr
 }
 
 func (a *API) sessionRoleNames(ctx context.Context, sess auth.Session) ([]string, error) {
-	if a.store == nil || sess.TenantID == "" || sess.Subject == "" {
+	// A provider's person is no member: the work session alone says which role they have.
+	if a.store == nil || sess.TenantID == "" || sess.Subject == "" || sess.Source == providerWorkSource {
 		return append([]string(nil), sess.Roles...), nil
 	}
 	roles, status, bound, found, pending, err := a.store.MemberSessionAuthorityWithSource(ctx, sess.TenantID, sess.Subject)

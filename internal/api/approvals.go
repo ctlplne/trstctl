@@ -40,10 +40,12 @@ type ApprovalRequestRecord struct {
 	Reason            string                    `json:"reason,omitempty"`
 	EvidenceRefs      []string                  `json:"evidence_refs"`
 	Asked             []approvalAsked           `json:"asked,omitempty"`
-	OwnRequest        bool                      `json:"own_request"`
-	ApprovalCount     int                       `json:"approval_count"`
-	RequiredApprovals int                       `json:"required_approvals"`
-	Status            string                    `json:"status"`
+	// Facts are the stored lines that Asked is read from; the answer carries Asked.
+	Facts             []string `json:"-"`
+	OwnRequest        bool     `json:"own_request"`
+	ApprovalCount     int      `json:"approval_count"`
+	RequiredApprovals int      `json:"required_approvals"`
+	Status            string   `json:"status"`
 	// EndedReason is "withdrawn_by_requester" when the requester took the request back.
 	EndedReason string `json:"ended_reason,omitempty"`
 	CreatedAt   string `json:"created_at"`
@@ -152,7 +154,8 @@ type approvalRequestList struct {
 func (a *API) describeForReviewer(ctx context.Context, tenantID, principal string, items []ApprovalRequestRecord) error {
 	own := map[string]bool{}
 	for i := range items {
-		items[i].Asked = askedFromEvidence(items[i].EvidenceRefs)
+		items[i].Asked = append(askedFromEvidence(append(items[i].EvidenceRefs, items[i].Facts...)), a.migrationAsked(ctx, tenantID, items[i])...)
+		items[i].Asked = append(items[i].Asked, a.keyAsked(ctx, tenantID, items[i])...)
 		requester := items[i].Requester
 		if _, known := own[requester]; !known {
 			var err error

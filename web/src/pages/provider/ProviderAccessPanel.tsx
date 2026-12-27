@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ProviderDirectoryReadiness } from "./ProviderDirectoryReadiness";
+import { ProviderLeaver } from "./ProviderLeaver";
 import { useEffect, useState } from "react";
 import { DataGrid } from "@/components/DataGrid";
 import { DetailDrawer } from "@/components/DetailDrawer";
@@ -23,7 +25,7 @@ import {
 } from "@/lib/providerApi";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 
-const operations = ["read", "provision", "suspend", "resume", "offboard", "break-glass"] as const satisfies readonly ProviderOperation[];
+const operations = ["read", "provision", "suspend", "resume", "offboard", "break-glass", "work"] as const satisfies readonly ProviderOperation[];
 
 function grantSourceLabel(source: string): string {
   if (source === "provider_api") return translateNow("provider.access.delegations.source.http");
@@ -196,6 +198,8 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
       <h2 id="provider-access-heading" className="text-title font-semibold">
         {translateNow("source.provider.access.title.aud580001")}
       </h2>
+      <ProviderDirectoryReadiness />
+      {canWrite ? <ProviderLeaver /> : null}
       <p className="mt-1 text-caption text-muted-foreground">{translateNow("source.provider.access.intro.aud580002")}</p>
       <p className="mt-1 text-caption text-muted-foreground">{translateNow("provider.access.role.ceiling")}</p>
 

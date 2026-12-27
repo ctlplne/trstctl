@@ -277,7 +277,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/resource_name", token), privacyRule("/action", opaque),
 		privacyRule("/requester", exact), privacyRule("/from_state", opaque),
 		privacyRule("/to_state", opaque), privacyRule("/target_version", opaque),
-		privacyRule("/reason", clear), privacyRule("/evidence_refs/*", clear),
+		privacyRule("/reason", clear), privacyRule("/evidence_refs/*", clear), privacyRule("/facts/*", clear),
 		privacyRule("/required_approvals", opaque), privacyRule("/created_at", opaque),
 		privacyRule("/expires_at", opaque), privacyRule("/intake_standing", opaque),
 	)
@@ -318,7 +318,17 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	// are fixed vocabulary.
 	providerPermissions := privacyRules(
 		privacyRule("/operations", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque),
-		privacyRule("/by_host", opaque),
+		privacyRule("/by_host", opaque), privacyRule("/work_roles/*", opaque), privacyRule("/max_host_token_hours", opaque),
+	)
+	providerWork := privacyRules(
+		privacyRule("/id", opaque), privacyRule("/operator_id", exact), privacyRule("/operator", exact),
+		privacyRule("/role", opaque), privacyRule("/reason", opaque), privacyRule("/at", opaque),
+		privacyRule("/expires_at", opaque), privacyRule("/ended_by", exact),
+		privacyRule("/action", opaque), privacyRule("/path", opaque),
+	)
+	providerHostAction := privacyRules(
+		privacyRule("/action", opaque), privacyRule("/by", exact), privacyRule("/subject", exact), privacyRule("/scopes/*", opaque),
+		privacyRule("/expires_at", opaque), privacyRule("/reason", opaque), privacyRule("/at", opaque),
 	)
 	// A95: the customer's Provider-access policy names who set it; a consent
 	// names the deciding subject and may carry a free-text reason.
@@ -1109,6 +1119,10 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventACMECAAPolicySet, 1}:                                   acmeCAAPolicy,
 		{EventSingleOperatorSet, 1}:                                  singleOperator,
 		{EventProviderPermissionsSet, 1}:                             providerPermissions,
+		{EventProviderWorkOpened, 1}:                                 providerWork,
+		{EventProviderWorkEnded, 1}:                                  providerWork,
+		{EventProviderWorkAction, 1}:                                 providerWork,
+		{EventProviderHostAction, 1}:                                 providerHostAction,
 		{EventSCIMWritebackRecorded, 1}:                              scimWriteback,
 		{EventLDAPWritebackRecorded, 1}:                              ldapWriteback,
 		{EventTenantMemberUpserted, TenantMemberSCIMSchemaVersion}:   tenantMemberSCIM,
@@ -2025,6 +2039,10 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventACMECAAPolicySet, 1}:                                                           privacyPayloadShape[ACMECAAPolicySet](),
 		{EventSingleOperatorSet, 1}:                                                          privacyPayloadShape[SingleOperatorSet](),
 		{EventProviderPermissionsSet, 1}:                                                     privacyPayloadShape[ProviderPermissionsSet](),
+		{EventProviderWorkOpened, 1}:                                                         privacyPayloadShape[ProviderWorkChanged](),
+		{EventProviderWorkEnded, 1}:                                                          privacyPayloadShape[ProviderWorkChanged](),
+		{EventProviderWorkAction, 1}:                                                         privacyPayloadShape[ProviderWorkChanged](),
+		{EventProviderHostAction, 1}:                                                         privacyPayloadShape[ProviderHostAction](),
 		{EventTenantMemberOffboarded, 1}:                                                     privacyPayloadShape[privacyTenantMemberOffboardedV1](),
 		{EventAPITokenCreated, 1}:                                                            privacyPayloadShape[APITokenCreated](),
 		{EventAPITokenRevoked, 1}:                                                            privacyPayloadShape[APITokenRevoked](),

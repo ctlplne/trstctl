@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { useLayoutEffect, useRef, useState } from "react";
 import { useAuth } from "@/auth/AuthProvider";
+import { ProviderWorkSettings } from "@/components/ProviderWorkSettings";
 import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -21,7 +22,7 @@ import {
 export function TenantProviderPermissionsPanel() {
   const { user, preview } = useAuth();
   const read = useCan("access:read");
-  const admin = useCan("*") && hasPermission(user, "*");
+  const admin = useCan("provider-permissions:write") && hasPermission(user, "provider-permissions:write");
   if (!read || preview || !user?.tenant_id || !user.subject || !hasPermission(user, "access:read")) return null;
   const scope = JSON.stringify([user.subject, user.tenant_id, user.roles, user.permissions, user.signed_in_at, admin]);
   return <PermissionEditor key={scope} actor={user} admin={admin} />;
@@ -150,6 +151,13 @@ function PermissionEditor({ actor, admin }: { actor: Me; admin: boolean }) {
               );
             })}
           </ul>
+          <ProviderWorkSettings
+            key={JSON.stringify([settings.work_roles, settings.max_host_token_hours])}
+            actor={actor}
+            settings={settings}
+            admin={admin}
+            onChanged={query.refetch}
+          />
         </>
       )}
       {error && <p role="alert">{error}</p>}

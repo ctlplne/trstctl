@@ -101,7 +101,7 @@ func writeRequestBodyHelp(w io.Writer, cmd Command) {
 	}
 	_, _ = fmt.Fprintln(w, "\nRequest body (-f file.json or -f - for standard input; JSON or YAML):")
 	writeBodyFields(w, body.Schema, body.Fields, "  ")
-	_, _ = fmt.Fprintf(w, "\nMinimal request body:\n%s\n", minimalBody(body.Fields))
+	_, _ = fmt.Fprintf(w, "\nMinimal request body:\n%s\n", minimalBody(body.Schema, body.Fields))
 }
 
 // approvalIDNote says where an approver finds the two values an approval names.
@@ -146,17 +146,63 @@ func writeBodyFields(w io.Writer, schema string, fields []bodyField, indent stri
 	}
 }
 
+// exampleValues are the fields that an example must carry although the schema does not require
+// them, because the server needs them when nothing else supplies them.
+var exampleValues = map[string]map[string]any{
+	"CAIssueLeafRequest":                      {"ttl_seconds": 86400},
+	"OwnershipAssignmentRequest":              {"inventory_ids": []any{"<inventory_id>"}},
+	"NHIStaleHandoffRequest":                  {"inventory_ids": []any{"<inventory_id>"}},
+	"CACeremonyStartRequest":                  {"threshold": 2, "spec": map[string]any{"common_name": "Example Root CA", "ttl_seconds": 315360000, "max_path_len": 1}},
+	"BulkRevokeRequest":                       {"identity_ids": []any{"<identity_id UUID>"}},
+	"NHIDecommissionRequest":                  {"signals": []any{map[string]any{"type": "owner_left", "owner_id": "<owner_id UUID>"}}},
+	"CTLogSubmissionRequest":                  {"logs": []any{"https://ct.example.test/log"}},
+	"WorkloadAttesterTrustSourceRequest":      {"root_certs_pem": "<root_certs_pem>"},
+	"BrokerAgentRegistrationRequest":          {"method": "k8s_sat", "scopes": []any{"certs:read"}},
+	"BrokerAgentWithdrawRequest":              {"reason": "cessationOfOperation"},
+	"BrokerAgentIdentityRequest":              {"scopes": []any{"certs:read"}},
+	"DiscoveryFindingResolutionRequest":       {"assignee": "<assignee>"},
+	"VerificationAddressConfirmation":         {"address": "site.example.test:443"},
+	"NotificationChannelRequest":              {"id": "webhook", "channel_type": "webhook", "endpoint_url": "https://hooks.example.test/trstctl"},
+	"EndpointBindingPlanRequest":              {"target_id": "11111111-1111-4111-8111-111111111111"},
+	"EndpointBindingRequest":                  {"target_id": "11111111-1111-4111-8111-111111111111"},
+	"IssuerMoveRequest":                       {"preview_digest": "<preview_digest>"},
+	"IssuerMoveActionRequest":                 {"reason": "<reason>"},
+	"ResponseIntegrationDispatchRequest":      {"destinations": []any{map[string]any{"type": "servicenow"}}},
+	"FleetReissuanceRequest":                  {"cohorts": []any{map[string]any{"id": "wave-1", "ordinal": 1, "members": []any{map[string]any{"identity_id": "<identity_id UUID>", "agent_id": "<agent_id UUID>", "trust_anchor_path": "/etc/trstctl/anchor.pem"}}}}},
+	"SwitchingWaveRequest":                    {"assignments": []any{map[string]any{"row_number": 1, "target_id": "<target_id UUID>"}}, "preview_digest": "<preview_digest>"},
+	"NHIReviewCampaignStartRequest":           {"items": []any{map[string]any{"nhi_id": "<nhi_id>", "nhi_kind": "api_token", "resource": "<resource>", "entitlement": "<entitlement>"}}},
+	"ProfileRestoreRequest":                   {"expected_active_version": 1},
+	"ProviderPermissionsInput":                {"operations": map[string]any{"export": "refuse"}},
+	"EdgeReconcileInput":                      {"certificates_pem": []any{"<certificate_pem>"}},
+	"FactoryReconcileRequest":                 {"certificates_pem": []any{"<certificate_pem>"}},
+	"MigrationAssessRequest":                  {"waves": []any{map[string]any{"id": "wave-1", "ordinal": 1, "members": []any{"<identity_id UUID>"}}}},
+	"MigrationRunStartRequest":                {"new_authority_id": "11111111-1111-4111-8111-111111111111", "waves": []any{map[string]any{"id": "wave-1", "ordinal": 1, "members": []any{map[string]any{"identity_id": "<identity_id UUID>", "agent_id": "<agent_id UUID>", "trust_anchor_path": "/etc/trstctl/anchor.pem"}}}}},
+	"AgentCertRevocationRequest":              {"all": true, "reason": "<reason>"},
+	"AgentRoleGrantRequest":                   {"roles": []any{"network"}},
+	"SecretMigrationRequest":                  {"plan_digest": "<plan_digest>", "sources": []any{map[string]any{}}},
+	"SecretPromotionRequest":                  {"plan_digest": "<plan_digest>"},
+	"DatabaseDecoyCreateRequest":              {"ttl_seconds": 86400},
+	"PKISecretRequest":                        {"common_name": "service.example.test"},
+	"PAMServiceReconciliationApprovalRequest": {"intent": map[string]any{"expected_version": 1, "plan": map[string]any{}, "probes": []any{}, "provider_binding": "<provider_binding>"}},
+	"PAMServiceDependentRotationRequest":      {"intent": map[string]any{"expected_version": 1, "plan": map[string]any{}, "probes": []any{}, "provider_binding": "<provider_binding>"}},
+}
+
 // minimalBody is the smallest body the server accepts in shape: every
 // required field with a placeholder, required nested fields included.
-func minimalBody(fields []bodyField) string {
+func minimalBody(schema string, fields []bodyField) string {
 	var out strings.Builder
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(minimalObject(fields)); err != nil {
+	if err := encoder.Encode(withExampleValues(schema, minimalObject(fields))); err != nil {
 		return "{}"
 	}
 	return strings.TrimSuffix(out.String(), "\n")
+}
+
+func withExampleValues(schema string, body map[string]any) map[string]any {
+	maps.Copy(body, exampleValues[schema])
+	return body
 }
 
 func minimalObject(fields []bodyField) map[string]any {
@@ -177,7 +223,7 @@ func placeholder(field bodyField) any {
 		return minimalObject(field.Fields)
 	case field.Type == "boolean":
 		return false
-	case field.Type == "integer" || field.Type == "number":
+	case strings.HasPrefix(field.Type, "integer") || strings.HasPrefix(field.Type, "number"):
 		return 0
 	case strings.HasPrefix(field.Type, "array"):
 		return []any{}
@@ -188,4 +234,22 @@ func placeholder(field bodyField) any {
 	default:
 		return "<" + field.Name + ">"
 	}
+}
+
+// ExampleBody is the minimal request body that the command's help prints, if it prints one.
+func ExampleBody(cmd Command) (string, bool) {
+	body, ok := requestBodyFor(cmd)
+	if !ok || !takesBodyFile(cmd) {
+		return "", false
+	}
+	fields := body.Fields
+	if cmd.Action != "" {
+		fields = slices.Clone(fields)
+		for i, field := range fields {
+			if field.Name == "action" {
+				fields[i].Enum = []string{cmd.Action}
+			}
+		}
+	}
+	return minimalBody(body.Schema, fields), true
 }

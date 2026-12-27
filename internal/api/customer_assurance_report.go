@@ -71,6 +71,7 @@ type TenantReportReader interface {
 type ProviderTenantServices interface {
 	TenantBaselineService
 	TenantReportReader
+	ProviderWorkService
 }
 
 var (

@@ -536,6 +536,8 @@ func consolePath(kind string) (path, page string) {
 	switch kind {
 	case notify.KindOwnershipRoleRequest:
 		return "/notifications", "Notifications"
+	case notify.KindProviderAccess:
+		return "/", "Home"
 	case notify.KindOwnershipReattestation:
 		return "/owners", "Owners"
 	}

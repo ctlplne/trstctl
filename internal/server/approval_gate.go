@@ -159,7 +159,7 @@ func (c storeApprovalChecker) AuthorizeApproval(ctx context.Context, intent api.
 		ResourceKind: intent.ResourceKind, ResourceID: intent.ResourceID,
 		ResourceName: intent.ResourceName, Action: intent.Action, Requester: intent.Requester,
 		FromState: intent.FromState, ToState: intent.ToState, TargetVersion: intent.TargetVersion,
-		Reason: intent.Reason, EvidenceRefs: intent.EvidenceRefs,
+		Reason: intent.Reason, EvidenceRefs: intent.EvidenceRefs, Facts: intent.Facts,
 		RequiredApprovals: required, TTL: intent.TTL,
 	})
 	if err != nil {
@@ -389,6 +389,7 @@ func approvalRequestRecord(row store.OperationApprovalRequest) api.ApprovalReque
 		Action: row.Action, Requester: row.Requester, FromState: row.FromState,
 		ToState: row.ToState, TargetVersion: strconv.FormatUint(row.TargetVersion, 10),
 		Reason: row.Reason, EvidenceRefs: append([]string(nil), row.EvidenceRefs...),
+		Facts:         append([]string(nil), row.Facts...),
 		ApprovalCount: row.ApprovalCount, RequiredApprovals: row.RequiredApprovals,
 		Status: row.Status, EndedReason: row.EndedReason, CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339Nano),
 		ExpiresAt: row.ExpiresAt.UTC().Format(time.RFC3339Nano),

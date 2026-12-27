@@ -1183,6 +1183,7 @@ public final class OpenApiSchemas {
       "ProviderAccessRequestList",
       "ProviderPermissions",
       "ProviderPermissionsInput",
+      "ProviderWorkSession",
       "RCARequest",
       "RegionalFailoverStep",
       "RegionalIssuanceLane",

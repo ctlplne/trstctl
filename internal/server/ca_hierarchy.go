@@ -410,9 +410,9 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 		opener = a.Subject
 	}
 	id := uuid.NewString()
-	reviewed := ""
-	if req.Operation == "create_root" || req.Operation == "create_intermediate" {
-		reviewed = reviewedCASettings(req.Spec)
+	reviewed, err := h.ceremonyReviewRecord(ctx, tenantID, req)
+	if err != nil {
+		return api.CAKeyCeremony{}, err
 	}
 	ev, err := h.appendEvent(ctx, tenantID, projections.EventCACeremonyStarted, projections.CACeremonyStarted{
 		CeremonyID: id,
@@ -2235,6 +2235,7 @@ func ceremonyResponse(c store.KeyCeremony) api.CAKeyCeremony {
 		Status: c.Status, Approvals: c.Approvals, Opener: c.Opener, CreatedAt: c.CreatedAt,
 		QuorumMet: (c.Status == "pending" || c.Status == "completed") && c.Approvals >= c.Threshold,
 		ClosedAt:  c.ClosedAt, ClosedBy: c.ClosedBy, CloseReason: c.CloseReason,
+		Review: ceremonyReview(c.Reviewed),
 	}
 }
 

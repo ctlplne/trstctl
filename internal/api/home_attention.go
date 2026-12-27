@@ -42,6 +42,8 @@ type homeAttentionResponse struct {
 	// OldAgents says when the hosts that still run an old agent lose the control plane.
 	OldAgents     *homeOldAgents `json:"old_agents,omitempty"`
 	RevokedServed *int           `json:"revoked_served,omitempty"`
+	// RevocationListsFailed counts CAs whose revocation list could not be published.
+	RevocationListsFailed *int `json:"revocation_lists_failed,omitempty"`
 	// RefusedCertificates lists the identities whose CA sent a certificate that the rule
 	// refuses, and that wait for a person.
 	RefusedCertificates []homeRefusedCertificate `json:"refused_certificates,omitempty"`
@@ -155,6 +157,7 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 		RenewalsHeld:               &counts.RenewalsHeld,
 		InstallationsUnconfirmed:   &counts.Unconfirmed,
 		RevokedServed:              &counts.RevokedServed,
+		RevocationListsFailed:      &counts.RevocationListsFailed,
 		OwnershipLapseStopsRenewal: a.ownershipLapseStopsRenewal,
 	}
 	if withOwners {

@@ -2878,6 +2878,7 @@ export interface CAKeyCeremony {
   purpose: string;
   quorum_met: boolean;
   release_review?: CAReleaseCeremonyReview;
+  review?: { authority?: string; common_name?: string; extended_key_usages: string[]; key_algorithm?: string; max_path_len?: number; operation: string; parent?: string; permitted_dns_domains: string[]; reason?: string; ttl_seconds?: number };
   status: string;
   tenant_id: string;
   threshold: number;
@@ -6620,6 +6621,7 @@ export interface HomeAttention {
   renewals_failed?: number;
   renewals_held?: number;
   renewals_waiting?: RenewalWait[];
+  revocation_lists_failed?: number;
   revoked_served?: number;
   rules_ending?: { ends_at: string; identities: number; name: string }[];
 }
@@ -12028,13 +12030,33 @@ export interface ProviderPermissions {
   claimed: boolean;
   configured: boolean;
   guidance: string;
+  host_actions: { action: string; at: string; by: string; expires_at?: string; reason: string; scopes?: string[]; subject: string }[];
+  max_host_token_hours: number;
   operations: Record<string, unknown>;
+  role_choices: { can: string[]; custom: boolean; name: string }[];
   set_at: string;
   set_by: string;
+  work: ProviderWorkSession[];
+  work_roles: string[];
 }
 
 export interface ProviderPermissionsInput {
-  operations: Record<string, unknown>;
+  max_host_token_hours?: number;
+  operations?: Record<string, unknown>;
+  work_roles?: string[];
+}
+
+export interface ProviderWorkSession {
+  ended_at?: string;
+  ended_by?: string;
+  expires_at: string;
+  id: string;
+  made?: { action: string; at: string; path: string }[];
+  opened_at: string;
+  operator: string;
+  operator_id: string;
+  reason: string;
+  role: string;
 }
 
 export interface RCARequest {

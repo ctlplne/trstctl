@@ -83,7 +83,9 @@ const (
 	// (A248). Every object in the set also needs its own write permission.
 	ChangesWrite Permission = "changes:write"
 	AccessRead   Permission = "access:read"
-	AccessWrite  Permission = "access:write"
+	// ProviderPermissionsWrite decides what a managed-service provider may do to the tenant.
+	ProviderPermissionsWrite Permission = "provider-permissions:write"
+	AccessWrite              Permission = "access:write"
 	// AccessApprove lets a distinct custodian review PAM access without the
 	// authority to request or activate a privileged session.
 	AccessApprove Permission = "access:approve"
@@ -226,7 +228,7 @@ func allResourcePermissions() []Permission {
 		ConnectorsRead, ConnectorsWrite, LifecycleRead,
 		IncidentsRead, IncidentsWrite, IncidentsGameDay, PrivateEgress, CapabilitiesRead, ChangesWrite,
 		AccessRead, AccessWrite, AccessApprove, AccessTargetsWrite, AccessRoleAssign, AccessBundleRun,
-		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport,
+		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, ProviderPermissionsWrite,
 		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke,
 		SecretsRead, SecretsWrite, DecoyEventsReport, DecoysRead, DecoysWrite,
 		KeysRead, KeysWrite, KeysApprove, KeysSign, OperationsPlatformRead,
@@ -329,10 +331,12 @@ func BuiltinRoles() map[string]Role {
 	// AccessWrite includes it. DecoyEventsReport (Q6-O2) belongs to a cluster's
 	// audit webhook token, not to a person's CLI.
 	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage,
-		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead), AuditRead)
+		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead,
+		ProviderPermissionsWrite), AuditRead)
 	return map[string]Role{
-		"admin":    {Name: "admin", Permissions: []Permission{Wildcard}},
-		"operator": {Name: "operator", Permissions: withPermissions(allResourcePermissions(), ProviderTenantsProvision)},
+		"admin": {Name: "admin", Permissions: []Permission{Wildcard}},
+		// Deciding what a provider may do to the tenant is the administrator's alone.
+		"operator": {Name: "operator", Permissions: withPermissions(withoutPermissions(allResourcePermissions(), ProviderPermissionsWrite), ProviderTenantsProvision)},
 		"viewer":   {Name: "viewer", Permissions: readOnly},
 		"auditor":  {Name: "auditor", Permissions: []Permission{AuditRead, AuditArchiveRead, CapabilitiesRead, RecordingsRead, RecordingsExport}},
 		"agent":    {Name: "agent", Permissions: agent},
@@ -497,6 +501,11 @@ type Principal struct {
 	// host's credential, not the tenant's: once the tenant has a member it
 	// may not change the tenant's own trust switches.
 	HostOrigin bool
+	// ProviderWork marks the browser session of a provider's operator working in the tenant.
+	ProviderWork bool
+	// ProviderWorkID and ProviderWorkEnds name that work session and when it runs out.
+	ProviderWorkID   string
+	ProviderWorkEnds time.Time
 }
 
 // Can reports whether the principal may perform perm on a target scope. It

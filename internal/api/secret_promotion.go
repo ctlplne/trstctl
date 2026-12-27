@@ -305,12 +305,22 @@ func (a *API) authorizeSecretPromotion(ctx context.Context, tenantID, project st
 	if folder != "" {
 		name += " (folder " + folder + ")"
 	}
+	planned, err := a.planSecretPromotion(ctx, tenantID, project, req)
+	if err != nil {
+		return nil, err
+	}
+	defer planned.wipe()
+	var changes [][2]string
+	for _, item := range planned.plan.Items {
+		changes = append(changes, [2]string{item.TargetName, item.Action})
+	}
 	intent := ApprovalIntent{
 		TenantID: tenantID, ResourceKind: secretPromotionApprovalKind, ResourceID: project + "/" + req.To,
 		ResourceName: name, Action: "promote", Requester: principal.Subject,
 		FromState: "plan:" + req.PlanDigest, ToState: req.To, TargetVersion: 1,
 		Reason:       "promote " + name + " by the reviewed plan " + req.PlanDigest,
 		EvidenceRefs: []string{"plan_digest:" + req.PlanDigest},
+		Facts:        secretsAsked(changes),
 	}
 	authority, approved, reason := exact.AuthorizeApproval(ctx, intent)
 	if authority.Failure != nil {

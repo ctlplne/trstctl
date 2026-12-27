@@ -12885,10 +12885,19 @@
   "schema": "ProviderPermissionsInput",
   "fields": [
    {
+    "name": "max_host_token_hours",
+    "type": "integer",
+    "description": "0 keeps the default of 24 hours; up to 8760"
+   },
+   {
     "name": "operations",
     "type": "object",
-    "required": true,
     "description": "Class to mode (allow or refuse)"
+   },
+   {
+    "name": "work_roles",
+    "type": "array of string",
+    "description": "Replaces the roles the provider's staff may work with; an empty list allows none"
    }
   ]
  },

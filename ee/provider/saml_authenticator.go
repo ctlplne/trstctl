@@ -182,16 +182,18 @@ func (a *SAMLAuthenticator) ServeACS(w http.ResponseWriter, r *http.Request) {
 	possibleRequestIDs := []string{requestCookie.Value}
 	assertion, err := a.cfg.Provider.VerifyResponse(r, possibleRequestIDs)
 	if err != nil {
-		writeProviderError(w, ErrProviderUnauthenticated)
+		refuseProviderSignIn(w, r, signInRefused)
 		return
 	}
 	operator, ok := a.operatorFromAssertion(r, assertion)
 	if !ok {
-		writeProviderError(w, ErrProviderUnauthenticated)
+		refuseProviderSignIn(w, r, signInRefused)
 		return
 	}
-	token, err := a.sessions.Issue(operator.ID, providerAuthorityTenant, operator.Email,
-		[]string{string(operator.Role), "mfa"})
+	// SAML offers no way to ask the identity provider again, so the session is short and the
+	// next sign-in asks it.
+	token, err := a.sessions.IssueSignIn(r.Context(), auth.SignIn{Subject: operator.ID, TenantID: providerAuthorityTenant,
+		Email: operator.Email, Roles: []string{string(operator.Role), "mfa"}, ExpiresAt: time.Now().Add(accessCheckMaxAge)})
 	if err != nil {
 		writeProviderError(w, err)
 		return

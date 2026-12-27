@@ -1613,7 +1613,8 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		          ELSE 'retained:' || left(md5($1::text || ':' || requester), 12)
 		        END,
 		        reason = '',
-		        evidence_refs = '[]'::jsonb
+		        evidence_refs = '[]'::jsonb,
+		        facts = '[]'::jsonb
 		  WHERE r.tenant_id = $1
 		    AND (
 		          (status IN ('denied', 'expired', 'superseded', 'consumed') AND updated_at < $2)
@@ -1623,6 +1624,7 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		          (requester NOT LIKE 'retained:%' AND requester NOT LIKE 'erased:%')
 		       OR reason <> ''
 		       OR evidence_refs <> '[]'::jsonb
+		       OR facts <> '[]'::jsonb
 		    )
 		    AND NOT EXISTS (
 		          SELECT 1 FROM approved_target_event_fences f
@@ -2312,13 +2314,23 @@ func discoveryPrivacyJSONHasRetainablePII(column string) string {
 func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadModelQuery {
 	return []privacyReadModelQuery{
 		{
+			table: "tenant_provider_permissions",
+			sql: `SELECT entry->>'id', ''::text, entry::text, (entry->>'opened_at')::timestamptz
+			        FROM tenant_provider_permissions, jsonb_array_elements(work) AS entry
+			       WHERE tenant_id = $1
+			         AND (entry->>'operator' = $2 OR entry->>'operator_id' = $2 OR entry->>'ended_by' IN ($2, $2 || ' (provider)')
+			           OR privacy_subject_text_match(entry->>'reason', $2))
+			       ORDER BY 1`,
+			args: []any{tenantID, subject},
+		},
+		{
 			table: "operation_approval_requests",
 			sql: `SELECT id::text, ''::text,
-			             jsonb_build_object('intent_digest', intent_digest, 'resource_kind', resource_kind, 'resource_id', resource_id, 'resource_name', resource_name, 'action', action, 'requester', requester, 'from_state', from_state, 'to_state', to_state, 'target_version', target_version, 'reason', reason, 'evidence_refs', evidence_refs, 'required_approvals', required_approvals, 'status', status, 'created_at', created_at, 'expires_at', expires_at, 'updated_at', updated_at, 'consumed_at', consumed_at, 'consumed_event_id', consumed_event_id)::text,
+			             jsonb_build_object('intent_digest', intent_digest, 'resource_kind', resource_kind, 'resource_id', resource_id, 'resource_name', resource_name, 'action', action, 'requester', requester, 'from_state', from_state, 'to_state', to_state, 'target_version', target_version, 'reason', reason, 'evidence_refs', evidence_refs, 'facts', facts, 'required_approvals', required_approvals, 'status', status, 'created_at', created_at, 'expires_at', expires_at, 'updated_at', updated_at, 'consumed_at', consumed_at, 'consumed_event_id', consumed_event_id)::text,
 			             created_at
 			        FROM operation_approval_requests
 			       WHERE tenant_id = $1
-			         AND (requester = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2))
+			         AND (requester = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2) OR privacy_subject_json_match(facts, $2))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2576,7 +2588,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 
 func basePrivacyReadModelSelectorQueries(tenantID, subject string) []privacyReadModelQuery {
 	return []privacyReadModelQuery{
-		{table: "operation_approval_requests", sql: `SELECT id::text, ''::text, 0 FROM operation_approval_requests WHERE tenant_id = $1 AND (requester = $2 OR privacy_subject_text_match(resource_id, $2) OR privacy_subject_text_match(resource_name, $2) OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2)) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "operation_approval_requests", sql: `SELECT id::text, ''::text, 0 FROM operation_approval_requests WHERE tenant_id = $1 AND (requester = $2 OR privacy_subject_text_match(resource_id, $2) OR privacy_subject_text_match(resource_name, $2) OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2) OR privacy_subject_json_match(facts, $2)) ORDER BY id`, args: []any{tenantID, subject}},
 		{
 			table: "operation_approval_decisions",
 			sql: `SELECT d.event_id::text, d.request_id::text, 0

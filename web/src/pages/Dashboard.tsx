@@ -1,4 +1,6 @@
 import { deadlineTime } from "@/lib/deadline";
+import { ProviderHostActions } from "@/components/ProviderHostActions";
+import { ProviderRequestsWaiting } from "@/components/ProviderRequestsWaiting";
 import { onboardingStepCount } from "@/lib/onboardingSteps";
 import { OwnerRoleRequests } from "@/components/ownership/OwnerRoleRequests";
 import { useState, type ReactNode } from "react";
@@ -554,6 +556,8 @@ function DashboardOverview() {
           ) : null
         }
       />
+      <ProviderRequestsWaiting />
+      <ProviderHostActions />
       <OwnerRoleRequests />
 
       <AttentionLines lines={["ended", "renewals"]} />

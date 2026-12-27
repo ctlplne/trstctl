@@ -77,7 +77,7 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			req.TenantID = tenantID
 			meta.TenantID = tenantID
 		}
-		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn,
+		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn, Reason: req.Reason,
 			AuthorityID: req.AuthorityID, ProfileName: req.ProfileName, HostUser: req.HostUser, HostName: req.HostName})
 		if err != nil {
 			return zero, nil, err
@@ -135,7 +135,8 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			return zero, nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
 		}
 		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
-			res, err := issueHostReset(ctx, cfg, s.store, s.orch, tenantID, username, ttl)
+			res, err := recordedHostReset(ctx, cfg, s.store, s.orch, tenantID, username, ttl,
+				LocalResetOptions{Reason: req.Reason, HostUser: req.HostUser, HostName: req.HostName})
 			if err != nil {
 				return zero, nil, err
 			}

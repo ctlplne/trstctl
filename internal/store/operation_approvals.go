@@ -126,19 +126,21 @@ func (s *Store) PAMAutoRuleReviewerConflictTx(ctx context.Context, tx pgx.Tx, te
 // decide and the eventual operation consumes. Resource/action alone is never
 // authority because a later operation can have the same words.
 type OperationApprovalRequest struct {
-	ID                string
-	TenantID          string
-	IntentDigest      string
-	ResourceKind      string
-	ResourceID        string
-	ResourceName      string
-	Action            string
-	Requester         string
-	FromState         string
-	ToState           string
-	TargetVersion     uint64
-	Reason            string
-	EvidenceRefs      []string
+	ID            string
+	TenantID      string
+	IntentDigest  string
+	ResourceKind  string
+	ResourceID    string
+	ResourceName  string
+	Action        string
+	Requester     string
+	FromState     string
+	ToState       string
+	TargetVersion uint64
+	Reason        string
+	EvidenceRefs  []string
+	// Facts is what a reviewer reads beside the request; no part of its digest.
+	Facts             []string
 	RequiredApprovals int
 	ApprovalCount     int
 	Status            string
@@ -399,19 +401,20 @@ const operationApprovalColumns = `
 	(SELECT count(*) FROM operation_approval_decisions d
 	  WHERE d.tenant_id = r.tenant_id AND d.request_id = r.id AND d.decision = 'approve'),
 	r.status, r.created_at, r.expires_at, r.updated_at, r.consumed_at,
-	coalesce(r.consumed_event_id::text, ''), r.ended_reason, r.intake_standing`
+	coalesce(r.consumed_event_id::text, ''), r.ended_reason, r.intake_standing, r.facts`
 
 func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 	var (
 		out      OperationApprovalRequest
 		version  int64
 		evidence []byte
+		facts    []byte
 	)
 	err := row.Scan(&out.ID, &out.TenantID, &out.IntentDigest, &out.ResourceKind,
 		&out.ResourceID, &out.ResourceName, &out.Action, &out.Requester,
 		&out.FromState, &out.ToState, &version, &out.Reason, &evidence,
 		&out.RequiredApprovals, &out.ApprovalCount, &out.Status, &out.CreatedAt,
-		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID, &out.EndedReason, &out.IntakeStanding)
+		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID, &out.EndedReason, &out.IntakeStanding, &facts)
 	if err != nil {
 		return OperationApprovalRequest{}, err
 	}
@@ -426,6 +429,11 @@ func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 	}
 	if out.EvidenceRefs == nil {
 		out.EvidenceRefs = []string{}
+	}
+	if len(facts) > 0 {
+		if err := json.Unmarshal(facts, &out.Facts); err != nil {
+			return OperationApprovalRequest{}, fmt.Errorf("store: decode approval facts: %w", err)
+		}
 	}
 	return out, nil
 }
@@ -442,6 +450,10 @@ func (s *Store) ApplyOperationApprovalRequestedTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return err
 	}
+	facts, err := json.Marshal(append([]string{}, r.Facts...))
+	if err != nil {
+		return err
+	}
 	if err := lockUpsertArbiterTx(ctx, tx, "operation_approval_requests", r.TenantID, r.ID); err != nil {
 		return err
 	}
@@ -450,14 +462,14 @@ func (s *Store) ApplyOperationApprovalRequestedTx(ctx context.Context, tx pgx.Tx
 		       (tenant_id, id, intent_digest, resource_kind, resource_id,
 		        resource_name, action, requester, from_state, to_state,
 		        target_version, reason, evidence_refs, required_approvals,
-		        status, created_at, expires_at, updated_at, intake_standing)
+		        status, created_at, expires_at, updated_at, intake_standing, facts)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-		        $11, $12, $13::jsonb, $14, 'pending', $15, $16, $15, $17)
+		        $11, $12, $13::jsonb, $14, 'pending', $15, $16, $15, $17, $18::jsonb)
 		ON CONFLICT (tenant_id, id) DO NOTHING`,
 		r.TenantID, r.ID, r.IntentDigest, r.ResourceKind, r.ResourceID,
 		r.ResourceName, r.Action, r.Requester, r.FromState, r.ToState,
 		targetVersion, r.Reason, evidence, r.RequiredApprovals,
-		r.CreatedAt, r.ExpiresAt, r.IntakeStanding)
+		r.CreatedAt, r.ExpiresAt, r.IntakeStanding, string(facts))
 	if err != nil {
 		return err
 	}

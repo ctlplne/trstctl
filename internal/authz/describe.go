@@ -56,6 +56,7 @@ var descriptions = map[Permission]string{
 	AccessApprove:            "approve privileged access, without asking for any",
 	AccessTargetsWrite:       "change the systems that privileged sessions may reach",
 	AccessRoleAssign:         "give roles to members",
+	ProviderPermissionsWrite: "decide what a managed-service provider may do to this workspace, and end its staff's work sessions",
 	AccessBundleRun:          "start a run with your own access bundles",
 	AccessTerminate:          "end the privileged session of somebody else",
 	AccessSessionsOpen:       "open and end your own privileged sessions",

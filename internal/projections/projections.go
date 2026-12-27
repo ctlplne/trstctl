@@ -173,6 +173,15 @@ const (
 	// EventProviderPermissionsSet records what the tenant allows or refuses a
 	// managed-service provider to do to it, class by class.
 	EventProviderPermissionsSet = "tenant.provider_permissions.set"
+	// EventProviderWorkOpened and EventProviderWorkEnded record the limited time in which a
+	// provider's operator works in the tenant under their own name.
+	EventProviderWorkOpened = "tenant.provider_work.opened"
+	EventProviderWorkEnded  = "tenant.provider_work.ended"
+	// EventProviderWorkAction records one change made in a work session.
+	EventProviderWorkAction = "tenant.provider_work.action"
+	// EventProviderHostAction records what a provider did in the tenant from its host. It is
+	// history only: no read model is built from it.
+	EventProviderHostAction = "tenant.provider_host_action"
 	// A5: a staged agent-upgrade campaign and every state change on it. The
 	// halt is the product, so it is an event: an automatic halt that lived only
 	// in a mutable column could not be audited after the fact.
@@ -876,7 +885,42 @@ type ProviderPermissionsSet struct {
 	SetBy      string            `json:"set_by"`
 	SetAt      time.Time         `json:"set_at"`
 	// ByHost marks a change made with a token of the deployment host.
-	ByHost bool `json:"by_host,omitempty"`
+	ByHost            bool     `json:"by_host,omitempty"`
+	WorkRoles         []string `json:"work_roles"`
+	MaxHostTokenHours *int     `json:"max_host_token_hours,omitempty"`
+}
+
+// The host commands of a provider that are seen in the customer.
+const (
+	HostActionToken       = "token_create"
+	HostActionSigninReset = "local_signin_reset"
+	HostActionGrant       = "provider_grant"
+)
+
+// ProviderHostAction is the payload of tenant.provider_host_action.
+type ProviderHostAction struct {
+	Action    string     `json:"action"`
+	By        string     `json:"by"`
+	Subject   string     `json:"subject"`
+	Scopes    []string   `json:"scopes,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Reason    string     `json:"reason"`
+	At        time.Time  `json:"at"`
+}
+
+// ProviderWorkChanged is the payload of tenant.provider_work.opened and .ended.
+type ProviderWorkChanged struct {
+	ID         string    `json:"id"`
+	OperatorID string    `json:"operator_id"`
+	Operator   string    `json:"operator"`
+	Role       string    `json:"role,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+	At         time.Time `json:"at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	EndedBy    string    `json:"ended_by,omitempty"`
+	// Action and Path say what a tenant.provider_work.action changed.
+	Action string `json:"action,omitempty"`
+	Path   string `json:"path,omitempty"`
 }
 
 // ProviderAccessPolicySet is the payload of tenant.provider_access.policy_set
@@ -6640,6 +6684,10 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventKeyBackupConfirmed:                       {1: true},
 	EventKeyBackupReminder:                        {1: true},
 	EventProviderPermissionsSet:                   {1: true},
+	EventProviderWorkOpened:                       {1: true},
+	EventProviderWorkEnded:                        {1: true},
+	EventProviderWorkAction:                       {1: true},
+	EventProviderHostAction:                       {1: true},
 	EventAgentUpgradeCampaignOpened:               {1: true},
 	EventAgentUpgradeCampaignAdvanced:             {1: true},
 	EventAgentUpgradeRingAssigned:                 {1: true},
@@ -7598,7 +7646,31 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		return p.store.ApplyProviderPermissionsSetTx(ctx, tx, store.ProviderPermissions{
 			TenantID: e.TenantID, Operations: pl.Operations, SetBy: pl.SetBy, SetAt: pl.SetAt, ByHost: pl.ByHost,
+			WorkRoles: pl.WorkRoles, MaxHostTokenHours: pl.MaxHostTokenHours,
 		})
+	case EventProviderWorkOpened:
+		var pl ProviderWorkChanged
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyProviderWorkOpenedTx(ctx, tx, e.TenantID, store.ProviderWork{
+			ID: pl.ID, OperatorID: pl.OperatorID, Operator: pl.Operator, Role: pl.Role, Reason: pl.Reason,
+			OpenedAt: pl.At, ExpiresAt: pl.ExpiresAt,
+		})
+	case EventProviderWorkEnded:
+		var pl ProviderWorkChanged
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyProviderWorkEndedTx(ctx, tx, e.TenantID, pl.ID, pl.EndedBy, pl.At)
+	case EventProviderHostAction:
+		return nil
+	case EventProviderWorkAction:
+		var pl ProviderWorkChanged
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyProviderWorkActionTx(ctx, tx, e.TenantID, pl.ID, store.ProviderWorkAction{At: pl.At, Action: pl.Action, Path: pl.Path})
 	case EventProviderAccessPolicySet:
 		var pl ProviderAccessPolicySet
 		if err := decode(e, &pl); err != nil {

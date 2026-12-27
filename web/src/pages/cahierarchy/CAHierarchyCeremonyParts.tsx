@@ -23,6 +23,7 @@ import {
   type CAKeyCeremony,
 } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
+import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
 import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
 
 const managedIntermediateSpec = z
@@ -555,6 +556,11 @@ function CeremonyPanel({
         {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={ceremony.closed_by} />}
         {ceremony.close_reason && <CeremonyValue label={t("caHierarchy.ceremonyCancel.reason")} value={ceremony.close_reason} />}
       </dl>
+      {!ceremony.release_review && (
+        <div className="mt-4">
+          <CeremonyReviewFacts ceremony={ceremony} />
+        </div>
+      )}
     </section>
   );
 }
@@ -671,6 +677,9 @@ function WaitingCeremonies({
           <li key={ceremony.id} className="flex flex-wrap items-center justify-between gap-2">
             <span className="min-w-0 wrap-anywhere">
               <span className="font-medium">{ceremonyPurposeText(t, ceremony.purpose)}</span>{" "}
+              {ceremony.review?.common_name || ceremony.review?.authority ? (
+                <bdi className="font-medium">{ceremony.review.common_name || ceremony.review.authority} </bdi>
+              ) : null}
               {t("caHierarchy.ceremonyWaiting.row", {
                 opener: ceremony.opener || "-",
                 at: formatDateTime(ceremony.created_at),
@@ -769,6 +778,7 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
             {translateNow("source.value1.of.value2.approvals.cb7e517061", { value1: ceremony.approvals, value2: ceremony.threshold })}
           </span>
         </div>
+        {!ceremony.release_review && <CeremonyReviewFacts ceremony={ceremony} />}
         <dl className="grid gap-3 sm:grid-cols-2">
           <CeremonyValue label={t("caHierarchy.purpose.label")} value={ceremonyPurposeText(t, ceremony.purpose)} />
           <CeremonyValue label={t("caHierarchy.purpose.exact")} value={ceremony.purpose} mono />

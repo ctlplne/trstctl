@@ -41721,6 +41721,175 @@ export const messages = {
     description: "CLI-parity console flow copy.",
   },
   "caHierarchy.horizon.ends": { defaultMessage: "Ends {date}", description: "End date of an authority whose planning horizon is not computed yet." },
+  "ceremonyReview.name": { defaultMessage: "Authority", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.authority": { defaultMessage: "Existing authority", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.parent": { defaultMessage: "Parent authority", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.noParent": { defaultMessage: "None. This is a root authority.", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.algorithm": { defaultMessage: "Key algorithm", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.lifetime": { defaultMessage: "Lifetime", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.names": { defaultMessage: "Names it may certify", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.anyName": { defaultMessage: "Any name", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.pathLength": { defaultMessage: "Levels of authority allowed below it", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.usages": { defaultMessage: "Key usages", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.reason": { defaultMessage: "Reason", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.noReason": { defaultMessage: "No reason given", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.requester": { defaultMessage: "Asked by", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.unknownRequester": { defaultMessage: "Not recorded", description: "What an approver reads about a key ceremony." },
+  "ceremonyReview.missing": {
+    defaultMessage: "This ceremony kept no readable settings. Cancel it and start a new one before you approve.",
+    description: "What an approver reads about a key ceremony.",
+  },
+  "providerWork.heading": { defaultMessage: "Work by your provider's staff", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.what": {
+    defaultMessage:
+      "Your provider's staff work here under their own names, for a limited time, only with a role you name below. They cannot approve requests, change who gets in or change these settings.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.roles": {
+    defaultMessage: "Roles they may use. None is chosen until you choose it.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.tokenHours": {
+    defaultMessage: "Longest life, in hours, of a token made on the provider's host (0 means 24)",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.save": { defaultMessage: "Save", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.openNow": { defaultMessage: "Working here now", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.none": { defaultMessage: "Nobody from your provider is working here.", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.row": {
+    defaultMessage: "{operator} with the role {role} until {until}: {reason}",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.end": { defaultMessage: "End now", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.failed": { defaultMessage: "That did not work. Try again.", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.banner": {
+    defaultMessage: "You are working in {workspace} for your provider, with the role {role}, until {until}.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.consoleHeading": { defaultMessage: "Work in a customer", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.consoleWhat": {
+    defaultMessage: "You sign in to the customer's console under your own name. The customer must allow the role first, and sees everything you do.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.customer": { defaultMessage: "Customer", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.choose": { defaultMessage: "Choose a customer", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.role": { defaultMessage: "Role", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.reason": { defaultMessage: "Reason (the customer reads it)", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.minutes": { defaultMessage: "Minutes", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.start": { defaultMessage: "Choose a customer to work in", description: "Opens the form for a work session." },
+  "providerWork.open": { defaultMessage: "Open the workspace", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.suggested": { defaultMessage: "Suggested", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.canList": { defaultMessage: "With this role the provider can {list}.", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.canNothing": {
+    defaultMessage: "With this role the provider can change nothing.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.stays": {
+    defaultMessage:
+      "What is made in a session stays after it, for example certificates, stored secrets and enrolled hosts. An unused enrollment token ends with the session.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.made": { defaultMessage: "Done in this session:", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.madeNothing": {
+    defaultMessage: "Nothing has been changed in this session.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.can.read_secrets": { defaultMessage: "read secret values", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.change_secrets": {
+    defaultMessage: "create and change stored secrets",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.can.issue_certificates": { defaultMessage: "issue certificates", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.revoke_certificates": { defaultMessage: "revoke certificates", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.request_certificates": { defaultMessage: "request certificates", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.enroll_hosts": { defaultMessage: "enroll hosts", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.change_authorities": {
+    defaultMessage: "change certificate authorities",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.can.use_keys": { defaultMessage: "create and use keys", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.change_deployments": {
+    defaultMessage: "change where certificates are installed",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.can.change_rules": {
+    defaultMessage: "change certificate and policy rules",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.can.open_privileged_sessions": {
+    defaultMessage: "open privileged sessions",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.can.read_recordings": { defaultMessage: "watch session recordings", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.read_inventory": { defaultMessage: "see certificates and identities", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.can.other": { defaultMessage: "do other work", description: "A provider's limited work in a customer's workspace." },
+  "providerDirectory.before": {
+    defaultMessage:
+      "Before you connect your directory: operators who hold grants and have no account there: {count}. Give each an externalId equal to the subject below and a provider role, or they cannot sign in once it is connected.",
+    description: "Operators who hold grants without a directory account.",
+  },
+  "providerDirectory.locked": {
+    defaultMessage:
+      "Operators who hold grants and have no active directory account with a role, so cannot sign in: {count}. Add them in your identity provider with the subject below as externalId.",
+    description: "Operators who hold grants without a directory account.",
+  },
+  "providerHost.heading": { defaultMessage: "Your provider, last 30 days", description: "What a provider did in this workspace." },
+  "providerHost.token": {
+    defaultMessage: "{by} made an access token for {subject} on the provider's host.",
+    description: "What a provider did in this workspace.",
+  },
+  "providerHost.reset": {
+    defaultMessage: "{by} made a passphrase reset link for {subject} on the provider's host.",
+    description: "What a provider did in this workspace.",
+  },
+  "providerHost.grant": {
+    defaultMessage: "{by} changed what {subject} may do here, on the provider's host.",
+    description: "What a provider did in this workspace.",
+  },
+  "providerHost.emergencyEnded": { defaultMessage: "Emergency access of {by} ran out.", description: "What a provider did in this workspace." },
+  "providerHost.other": { defaultMessage: "{by} acted here.", description: "What a provider did in this workspace." },
+  "providerHost.reason": { defaultMessage: "Reason: {reason}.", description: "What a provider did in this workspace." },
+  "providerHost.rights": { defaultMessage: "Rights: {rights}.", description: "What a provider did in this workspace." },
+  "providerHost.ends": { defaultMessage: "Ends {at}.", description: "What a provider did in this workspace." },
+  "providerLeaver.heading": { defaultMessage: "An operator left", description: "Ending the access of an operator who left." },
+  "providerLeaver.what": {
+    defaultMessage:
+      "Stops their sign-in and open sessions, takes away their grants and work sessions, and revokes the tokens of your host that act as them, in every customer.",
+    description: "Ending the access of an operator who left.",
+  },
+  "providerLeaver.operator": {
+    defaultMessage: "Operator (identity provider subject or directory ID)",
+    description: "Ending the access of an operator who left.",
+  },
+  "providerLeaver.reason": { defaultMessage: "Reason", description: "Ending the access of an operator who left." },
+  "providerLeaver.action": { defaultMessage: "End all access", description: "Ending the access of an operator who left." },
+  "providerLeaver.confirm": { defaultMessage: "Confirm: end all access of this person", description: "Ending the access of an operator who left." },
+  "providerLeaver.row": {
+    defaultMessage: "{customer}: grants removed: {grants}; work sessions ended: {sessions}; tokens revoked: {revoked}.",
+    description: "Ending the access of an operator who left.",
+  },
+  "providerLeaver.kept": { defaultMessage: "Still working tokens of your host: {tokens}.", description: "Ending the access of an operator who left." },
+  "home.attention.revocationLists": {
+    defaultMessage:
+      "Certificate authorities whose revocation list could not be published: {count}. Relying systems may keep trusting revoked certificates. Check each authority and its delivery.",
+    description: "A line of Home.",
+  },
+  "provider.overview.col.revocationLists": { defaultMessage: "Revocation lists failed", description: "A column of the provider overview." },
+  "providerWork.requestsWaiting": {
+    defaultMessage: "Emergency access requests from your provider that wait for your consent: {count}.",
+    description: "A provider's emergency request that waits for the workspace.",
+  },
+  "providerWork.requestsOpen": { defaultMessage: "Decide now", description: "A provider's emergency request that waits for the workspace." },
+  "providerWork.receipt": { defaultMessage: "Download erasure receipt", description: "The signed record of an offboarding." },
+  "provider.login.expired": {
+    defaultMessage: "That sign-in took too long or was already used. Sign in again.",
+    description: "Why a Provider sign-in was refused.",
+  },
+  "provider.login.notAllowed": {
+    defaultMessage:
+      "Your identity provider signed you in, but you have no access as a provider operator. Ask a provider administrator to check that you are in a provider group and, if your directory is connected, that your account is active there with a provider role.",
+    description: "Why a Provider sign-in was refused.",
+  },
   "caHierarchy.purpose.exact": {
     defaultMessage: "Exact purpose, with the digest of the plan",
     description: "The purpose of a key ceremony as the record has it.",

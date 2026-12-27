@@ -391,6 +391,11 @@ func PseudonymizeActorForSubject(actor *Actor, tenantID, subject string) (*Actor
 		rewritten.Subject = placeholder
 		changed = true
 	}
+	// A provider's person is named with whose they are.
+	if actor.Subject == subject+" (provider)" {
+		rewritten.Subject = placeholder + " (provider)"
+		changed = true
+	}
 	for i, role := range actor.Roles {
 		if next, roleChanged := replaceSubjectTokens(role, subject, placeholder); roleChanged {
 			rewritten.Roles[i] = next

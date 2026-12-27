@@ -28,6 +28,7 @@ var hostTokenRouteRefusals = map[string]string{
 	"createSlackLinkCode":               "who can approve from chat",
 	"setSlackApprovalChannel":           "where approvals are asked for",
 	"executeADCSDecision":               "a decision on a certificate request",
+	"decideDriftRemediation":            "a decision on a drift repair",
 	"setTenantLocalSignin":              "how people sign in",
 	"createAPIToken":                    "another access key",
 	"issueEphemeralAPIKey":              "another access key",

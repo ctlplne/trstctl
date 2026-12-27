@@ -1134,7 +1134,7 @@ func (a *API) executeSecretScopedSync(ctx context.Context, tenantID string, d st
 		// approval, which the event carries for the projection to consume.
 		var approval *store.OperationApprovalUse
 		if d.Mode == scopedSyncModeApproved {
-			if approval, err = a.authorizeScopedSyncApply(ctx, tenantID, d, planDigest); err != nil {
+			if approval, err = a.authorizeScopedSyncApply(ctx, tenantID, d, plan); err != nil {
 				return receipt, err
 			}
 		}
@@ -1424,7 +1424,12 @@ func requireScopedSyncGateAuthority(ctx context.Context, tenantID, what string) 
 // the requester cannot approve its own request, and the approvers are members
 // who write in the source's environment. Until approved, the answer is 403
 // naming the request.
-func (a *API) authorizeScopedSyncApply(ctx context.Context, tenantID string, d store.SecretScopedSync, planDigest string) (*store.OperationApprovalUse, error) {
+func (a *API) authorizeScopedSyncApply(ctx context.Context, tenantID string, d store.SecretScopedSync, plan secretScopedSyncPlan) (*store.OperationApprovalUse, error) {
+	planDigest := plan.PlanDigest
+	changes := make([][2]string, 0, len(plan.Items))
+	for _, item := range plan.Items {
+		changes = append(changes, [2]string{item.Key, item.Action})
+	}
 	if a.gate.Checker == nil {
 		return nil, errStatus(http.StatusForbidden, "an approval-gated scoped sync needs the approval store, and none is configured")
 	}
@@ -1446,6 +1451,7 @@ func (a *API) authorizeScopedSyncApply(ctx context.Context, tenantID string, d s
 		FromState: "plan:" + planDigest, ToState: destination, TargetVersion: 1,
 		Reason:       "apply scoped sync " + d.Name + " by the plan " + planDigest,
 		EvidenceRefs: []string{"plan_digest:" + planDigest, scopedSyncSourceEvidence + d.SourcePrefix},
+		Facts:        secretsAsked(changes),
 	}
 	authority, approved, reason := exact.AuthorizeApproval(ctx, intent)
 	if authority.Failure != nil {

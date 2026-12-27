@@ -69,7 +69,51 @@ type ProviderPermissions struct {
 	// ByHost marks a change made with a token of the deployment host. It does
 	// not count as the tenant's own people taking the tenant.
 	ByHost bool
+	// WorkRoles are the roles a provider's staff may work with under their own names; none
+	// until the tenant names one. A nil slice in a change keeps the tenant's earlier choice.
+	WorkRoles []string
+	// MaxHostTokenHours is the longest a token made on the deployment host for this tenant may
+	// live once its own people hold it; 0 is the default. A nil change keeps the earlier choice.
+	MaxHostTokenHours *int
+	// Work lists the newest work sessions of the provider's staff.
+	Work []ProviderWork
 }
+
+// DefaultHostTokenHours is the longest a token of the deployment host lives in a tenant its own
+// people hold, unless they allow longer.
+const DefaultHostTokenHours = 24
+
+// maxProviderWorkKept bounds the sessions the read model keeps; the history keeps them all.
+const maxProviderWorkKept = 100
+
+// ProviderWork is one limited time in which a provider's operator works in a tenant.
+type ProviderWork struct {
+	ID         string     `json:"id"`
+	OperatorID string     `json:"operator_id"`
+	Operator   string     `json:"operator"`
+	Role       string     `json:"role"`
+	Reason     string     `json:"reason"`
+	OpenedAt   time.Time  `json:"opened_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	EndedBy    string     `json:"ended_by,omitempty"`
+	// Made is what was changed or made in the session, newest last.
+	Made []ProviderWorkAction `json:"made,omitempty"`
+}
+
+// ProviderWorkAction is one change made in a work session.
+type ProviderWorkAction struct {
+	At     time.Time `json:"at"`
+	Action string    `json:"action"`
+	Path   string    `json:"path"`
+}
+
+// maxProviderWorkActionsKept bounds the changes the read model keeps for one session; the
+// history keeps them all.
+const maxProviderWorkActionsKept = 50
+
+// Open reports whether the session still admits its operator at now.
+func (w ProviderWork) Open(now time.Time) bool { return w.EndedAt == nil && now.Before(w.ExpiresAt) }
 
 // ApplyProviderPermissionsSetTx projects tenant.provider_permissions.set. A
 // set merges into the tenant's earlier choices: a class the event does not
@@ -87,13 +131,49 @@ func (s *Store) ApplyProviderPermissionsSetTx(ctx context.Context, tx pgx.Tx, p 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO tenant_provider_permissions (tenant_id, operations, set_by, set_at, set_by_tenant)
-		VALUES ($1, $2::jsonb, $3, $4, $5)
+	var roles any
+	if p.WorkRoles != nil {
+		encoded, err := json.Marshal(p.WorkRoles)
+		if err != nil {
+			return err
+		}
+		roles = string(encoded)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO tenant_provider_permissions (tenant_id, operations, set_by, set_at, set_by_tenant, work_roles, max_host_token_hours)
+		VALUES ($1, $2::jsonb, $3, $4, $5, COALESCE($6::jsonb, '[]'::jsonb), COALESCE($7::integer, 0))
 		ON CONFLICT (tenant_id) DO UPDATE SET
 		  operations = tenant_provider_permissions.operations || EXCLUDED.operations,
+		  work_roles = COALESCE($6::jsonb, tenant_provider_permissions.work_roles),
+		  max_host_token_hours = COALESCE($7::integer, tenant_provider_permissions.max_host_token_hours),
 		  set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,
 		  set_by_tenant = tenant_provider_permissions.set_by_tenant IS TRUE OR EXCLUDED.set_by_tenant`,
-		p.TenantID, string(raw), p.SetBy, p.SetAt.UTC(), !p.ByHost)
+		p.TenantID, string(raw), p.SetBy, p.SetAt.UTC(), !p.ByHost, roles, p.MaxHostTokenHours)
+	return err
+}
+
+// ApplyProviderWorkOpenedTx projects tenant.provider_work.opened. A session needs a role the
+// tenant allowed, so the tenant's row exists; replaying the event adds it once.
+func (s *Store) ApplyProviderWorkOpenedTx(ctx context.Context, tx pgx.Tx, tenantID string, w ProviderWork) error {
+	raw, err := json.Marshal(w)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE tenant_provider_permissions SET work = (
+			SELECT COALESCE(jsonb_agg(entry ORDER BY n), '[]'::jsonb) FROM (
+				SELECT entry, n FROM jsonb_array_elements(work || jsonb_build_array($3::jsonb)) WITH ORDINALITY AS t(entry, n)
+				WHERE entry->>'id' <> $2 OR n > jsonb_array_length(work)
+				ORDER BY n DESC LIMIT $4) newest)
+		WHERE tenant_id = $1`, tenantID, w.ID, string(raw), maxProviderWorkKept)
+	return err
+}
+
+// ApplyProviderWorkEndedTx projects tenant.provider_work.ended. The first end of a session stands.
+func (s *Store) ApplyProviderWorkEndedTx(ctx context.Context, tx pgx.Tx, tenantID, id, by string, at time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE tenant_provider_permissions SET work = (
+			SELECT COALESCE(jsonb_agg(CASE WHEN entry->>'id' = $2 AND entry->>'ended_at' IS NULL
+				THEN entry || jsonb_build_object('ended_at', $3::timestamptz, 'ended_by', $4::text) ELSE entry END ORDER BY n), '[]'::jsonb)
+			FROM jsonb_array_elements(work) WITH ORDINALITY AS t(entry, n))
+		WHERE tenant_id = $1`, tenantID, id, at.UTC(), by)
 	return err
 }
 
@@ -102,10 +182,11 @@ func (s *Store) ApplyProviderPermissionsSetTx(ctx context.Context, tx pgx.Tx, p 
 func (s *Store) ProviderPermissionsFor(ctx context.Context, tenantID string) (ProviderPermissions, bool, error) {
 	var out ProviderPermissions
 	found := false
-	err := s.tenantQueryRow(ctx, tenantID, `SELECT tenant_id::text, operations, set_by, set_at
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT tenant_id::text, operations, set_by, set_at, work_roles, max_host_token_hours, work
 			FROM tenant_provider_permissions WHERE tenant_id = $1`, []any{tenantID}, func(row pgx.Row) error {
-		var raw []byte
-		err := row.Scan(&out.TenantID, &raw, &out.SetBy, &out.SetAt)
+		var raw, roles, work []byte
+		var hours int
+		err := row.Scan(&out.TenantID, &raw, &out.SetBy, &out.SetAt, &roles, &hours, &work)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -116,6 +197,13 @@ func (s *Store) ProviderPermissionsFor(ctx context.Context, tenantID string) (Pr
 		if err := json.Unmarshal(raw, &out.Operations); err != nil {
 			return err
 		}
+		if err := json.Unmarshal(roles, &out.WorkRoles); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(work, &out.Work); err != nil {
+			return err
+		}
+		out.MaxHostTokenHours = &hours
 		found = true
 		return nil
 	})
@@ -185,4 +273,21 @@ func ResolveProviderPermissions(claimed bool, explicit map[string]string) map[st
 		out[class] = mode
 	}
 	return out
+}
+
+// ApplyProviderWorkActionTx projects tenant.provider_work.action onto its session.
+func (s *Store) ApplyProviderWorkActionTx(ctx context.Context, tx pgx.Tx, tenantID, id string, action ProviderWorkAction) error {
+	raw, err := json.Marshal(action)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE tenant_provider_permissions SET work = (
+			SELECT COALESCE(jsonb_agg(CASE WHEN entry->>'id' = $2
+				AND jsonb_array_length(COALESCE(entry->'made', '[]'::jsonb)) < $4
+				AND NOT COALESCE(entry->'made', '[]'::jsonb) @> jsonb_build_array($3::jsonb)
+				THEN jsonb_set(entry, '{made}', COALESCE(entry->'made', '[]'::jsonb) || jsonb_build_array($3::jsonb))
+				ELSE entry END ORDER BY n), '[]'::jsonb)
+			FROM jsonb_array_elements(work) WITH ORDINALITY AS t(entry, n))
+		WHERE tenant_id = $1`, tenantID, id, string(raw), maxProviderWorkActionsKept)
+	return err
 }

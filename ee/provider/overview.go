@@ -217,7 +217,7 @@ func sortOverview(lines []CustomerOverview, by string) {
 }
 
 var overviewColumns = []string{"customer", "slug", "service", "state", "certificates", "ended", "ending_7_days", "ending_30_days",
-	"sites_serving_ended", "renewals_failed", "renewals_waiting", "agents_off", "approvals_waiting", "last_contact", "waiting_step"}
+	"sites_serving_ended", "revocation_lists_failed", "renewals_failed", "renewals_waiting", "agents_off", "approvals_waiting", "last_contact", "waiting_step"}
 
 // writeOverviewCSV writes the lines for a spreadsheet. A cell that a
 // spreadsheet would read as a formula starts with an apostrophe.
@@ -235,7 +235,7 @@ func writeOverviewCSV(w io.Writer, lines []CustomerOverview) error {
 	for _, line := range lines {
 		row := []string{text(line.Name), text(line.Slug), string(line.Status), line.State}
 		if c := line.Condition; c != nil {
-			for _, n := range []int{c.Certificates, c.CertificatesEnded, c.Ending7Days, c.Ending30Days, c.SitesServingEnded,
+			for _, n := range []int{c.Certificates, c.CertificatesEnded, c.Ending7Days, c.Ending30Days, c.SitesServingEnded, c.RevocationListsFailed,
 				c.RenewalsFailed, c.RenewalsWaiting, c.AgentsOff, c.ApprovalsWaiting} {
 				row = append(row, strconv.Itoa(n))
 			}

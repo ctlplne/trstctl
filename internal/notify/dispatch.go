@@ -999,7 +999,7 @@ func FormatMessage(a Alert) string {
 		// only the internal resource identifier the approval is bound to.
 		return "Approval requested: " + a.Detail
 	}
-	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised) && a.Detail != "" {
+	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindProviderAccess) && a.Detail != "" {
 		// Whole sentences: who asks for what, and what to do.
 		return a.Detail
 	}

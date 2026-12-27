@@ -33,7 +33,17 @@ type HomeAttention struct {
 	// service that they stand for.
 	OwnersLapsed int
 	LapsedSites  int
+	// RevocationListsFailed counts certificate authorities whose newest revocation list could not
+	// be published and will not be tried again.
+	RevocationListsFailed int
 }
+
+// revocationListsFailedSQL counts, by CA, a publication that failed for good after the CA's last
+// successful one. The CA is the third part of the command's key.
+const revocationListsFailedSQL = `SELECT count(*) FROM (
+	SELECT max(id) FILTER (WHERE status = 'failed') AS failed, coalesce(max(id) FILTER (WHERE status = 'delivered'), 0) AS delivered
+	  FROM outbox WHERE tenant_id = $1 AND destination = $2 GROUP BY split_part(idempotency_key, ':', 3)) ca
+	WHERE ca.failed > ca.delivered`
 
 // The kinds of sites that a line of Home counts and the list behind it shows. One clause says
 // each, so the number and the list cannot disagree. $2 is the time and $3 the number of seconds
@@ -130,6 +140,9 @@ func (s *Store) HomeAttention(ctx context.Context, tenantID string, now time.Tim
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, homeAttentionSQL, tenantID, now).Scan(&out.EndedServed.Count, &out.EndedServed.FirstEndsAt,
 			&out.RenewalsFailed, &out.RenewalsHeld, &out.RevokedServed, &out.Unconfirmed); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, revocationListsFailedSQL, tenantID, CertificateCRLPublicationDestination).Scan(&out.RevocationListsFailed); err != nil {
 			return err
 		}
 		if !withOwners {

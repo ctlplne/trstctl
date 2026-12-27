@@ -345,6 +345,8 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		// provider read: an audit block only, naming the operator.
 		entry(provider.AuditProviderActionRefused, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditProviderTenantRead, 1, providerPolicy[providerTenantAuthorityPayload]()),
+		entry(provider.AuditProviderWorkOpened, 1, providerPolicy[providerTenantAuthorityPayload]()),
+		entry(provider.AuditBreakGlassEnded, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditBreakGlassRequested, 1, breakGlassPolicy),
 		entry(provider.AuditBreakGlassConsented, 1, breakGlassPolicy),
 		entry(provider.AuditBreakGlassDenied, 1, breakGlassPolicy),

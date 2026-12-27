@@ -45,6 +45,9 @@ type ApprovalRequested struct {
 	// was made, "lapsed" when not. It is not part of the digest, and absent on older events,
 	// which replay as they were accepted.
 	IntakeStanding string `json:"intake_standing,omitempty"`
+	// Facts is what a reviewer reads beside the request, in plain words. It is not part of the
+	// digest, and a release that does not know it reads the event as before.
+	Facts []string `json:"facts,omitempty"`
 }
 
 type ApprovalDecisionRecorded struct {
@@ -109,7 +112,7 @@ func (p *Projector) applyOperationApprovalTx(ctx context.Context, tx pgx.Tx, eve
 			ResourceKind: payload.ResourceKind, ResourceID: payload.ResourceID,
 			ResourceName: payload.ResourceName, Action: payload.Action, Requester: payload.Requester,
 			FromState: payload.FromState, ToState: payload.ToState, TargetVersion: payload.TargetVersion,
-			Reason: payload.Reason, EvidenceRefs: payload.EvidenceRefs,
+			Reason: payload.Reason, EvidenceRefs: payload.EvidenceRefs, Facts: payload.Facts,
 			RequiredApprovals: payload.RequiredApprovals,
 			CreatedAt:         payload.CreatedAt, ExpiresAt: payload.ExpiresAt,
 			IntakeStanding: payload.IntakeStanding,

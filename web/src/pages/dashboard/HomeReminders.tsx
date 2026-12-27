@@ -152,6 +152,8 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
         : t("home.attention.endedNoDate", { count: data.ended_served.count }),
     });
   }
+  if (lines.includes("renewals") && (data.revocation_lists_failed ?? 0) > 0)
+    rows.push({ key: "crl", to: "/ca-hierarchy", text: t("home.attention.revocationLists", { count: data.revocation_lists_failed ?? 0 }) });
   if (lines.includes("renewals")) {
     if ((data.renewals_failed ?? 0) > 0)
       rows.push({ key: "failed", to: "/identities?attention=failed", text: t("home.attention.failed", { count: data.renewals_failed ?? 0 }) });

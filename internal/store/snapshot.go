@@ -463,7 +463,9 @@ import (
 // of its evidence. An earlier snapshot restores receipts that are "not filled", and lookups
 // read the history until they are filled. And it keeps the Workload API identities and which of
 // them are held; without that a revoked identity would get a new certificate.
-const SnapshotFormatVersion = 175
+// Version 176 keeps the work sessions of a provider's staff, the roles that the customer allows
+// them, and the plain words that a person reads beside an approval request.
+const SnapshotFormatVersion = 176
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

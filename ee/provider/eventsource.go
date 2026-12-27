@@ -395,6 +395,10 @@ func (s *EventMutationSink) appendLocked(ctx context.Context, idempotencyKey, ty
 		}
 	}
 	if canonical.ID == "" {
+		// The customer's history shows who of the provider acted, not an empty actor.
+		if _, named := events.ActorFromContext(ctx); !named && wanted.Actor == nil && payload.Audit.OperatorEmail != "" && namesProviderActor(typ) {
+			wanted.Actor = &events.Actor{Subject: payload.Audit.OperatorEmail + " (provider)"}
+		}
 		canonical, err = s.log.Append(ctx, wanted)
 		if err != nil {
 			return eventspec.Event{}, fmt.Errorf("%w: append %s: %v", ErrMutationPersistence, typ, err)
@@ -808,7 +812,7 @@ var providerAuthorityEventTypes = []string{
 	AuditBreakGlassWithdrawn, AuditBreakGlassAccessed,
 	EventTemplateRecorded, EventTenantTemplateApplied,
 	EventTenantBillingCompanySet, EventTenantBillingCompanyCleared,
-	AuditProviderActionRefused, AuditProviderTenantRead,
+	AuditProviderActionRefused, AuditProviderTenantRead, AuditProviderWorkOpened, AuditBreakGlassEnded,
 }
 
 var providerAuthorityEventSet = func() map[string]struct{} {
@@ -1301,4 +1305,16 @@ func authorityDelegations(payload AuthorityEvent) []DelegationMutation {
 		return []DelegationMutation{*payload.Delegation}
 	}
 	return nil
+}
+
+// namesProviderActor says which events carry the operator as their actor. The lifecycle
+// commands are left out: a recovery rebuilds them without one and compares the two.
+func namesProviderActor(typ string) bool {
+	switch typ {
+	case AuditProviderTenantRead, AuditProviderActionRefused, AuditProviderWorkOpened,
+		EventDelegationGranted, EventDelegationRevoked,
+		AuditBreakGlassRequested, AuditBreakGlassConsented, AuditBreakGlassAccessed, AuditBreakGlassEnded:
+		return true
+	}
+	return false
 }

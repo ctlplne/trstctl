@@ -350,7 +350,10 @@ func erasePersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, pl
 			return err
 		}
 	}
-	return nil
+	if inRebuild(ctx) && refilled["tenant_provider_permissions"] {
+		return nil
+	}
+	return eraseProviderWorkPeople(ctx, tx, tenantID, subjectRef, placeholder)
 }
 
 func (c privacyPersonColumn) distinctSQL() string {

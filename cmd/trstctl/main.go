@@ -616,6 +616,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	claimed := fs.Bool("claimed", false, "use this installation's own workspace: the one its first administrator claimed or, before that, the one its first start registered. Through the running embedded server, or from the deployment's external PostgreSQL (Compose)")
 	tenant := fs.String("tenant", "", "explicit workspace UUID instead of --claimed. An unknown UUID creates a new workspace")
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
+	reason := fs.String("reason", "", "why; required in a provider's customer that its own people hold, who read it")
 	allowUnassigned := fs.Bool("allow-unassigned-names", false, "register a second tenant although no DNS names are assigned under ca.tenant_dns_namespaces and the first tenant's certificates from the built-in issuing CA then no longer renew")
 	subject := fs.String("subject", "bootstrap-admin", "the token's principal subject (who it acts as)")
 	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes (see --list-scopes); default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes, which you can name here explicitly")
@@ -691,8 +692,9 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		AuthorityID: strings.TrimSpace(*authority), ProfileName: strings.TrimSpace(*rule),
 
 		AllowUnassignedNames: *allowUnassigned,
+		Reason:               strings.TrimSpace(*reason),
 	}
-	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AuthorityID: options.AuthorityID, ProfileName: options.ProfileName, AllowUnassignedNames: options.AllowUnassignedNames, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AuthorityID: options.AuthorityID, ProfileName: options.ProfileName, AllowUnassignedNames: options.AllowUnassignedNames, Reason: options.Reason, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
 	if *claimed {
 		req.Operation = hostadmin.ClaimedTokenCreate
 		req.TenantName = ""

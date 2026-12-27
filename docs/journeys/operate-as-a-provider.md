@@ -21,6 +21,62 @@ its metering evidence, and proof that the plane refuses what it must refuse. Thi
 is for the operations lead of an MSP, an internal platform team selling a hosted
 service to business units, or an evaluator checking those claims.
 
+## From an empty machine to the third customer
+
+This is the order. Each step links to the detail further down.
+
+1. **What you need.** A host with PostgreSQL and NATS ([install](../install.md)), an Enterprise
+   Provider license file ([plan and license](../editions.md)), an identity provider for your own
+   staff that signs a role claim and a second-factor claim, and a DNS name and server
+   certificate for the console.
+2. **Configure and start.** Set the provider sign-in (`provider.oidc` and
+   `provider.oidc.login`, or `provider.saml`; see [configuration](../configuration.md)), install
+   the license, start, and claim the installation.
+3. **First grants.** On the host, give your first administrator authority over each customer you
+   are about to create. The customer's ID follows from its short name, so you can grant first:
+
+   ```sh
+   trstctl provider-grant -operator <subject> -customer acme \
+     -operations read,provision,suspend,resume,offboard,break-glass,work \
+     -granted-by <your name> -idempotency-key grant-acme-1
+   ```
+
+4. **Sign in** at `/provider` with your second factor.
+5. **Create the customer** in **Provision a customer**. A short name uses letters, digits,
+   hyphens, dots and underscores.
+6. **Give the customer its names and its people.** Add the customer's DNS names under
+   `ca.tenant_dns_namespaces` and the sign-in mapping of its administrators under
+   `auth.oidc.tenant_mappings`, then restart. These two settings are not yet changed from the
+   console.
+7. **Make the customer's first credential** on the host, while nobody there holds the workspace:
+
+   ```sh
+   trstctl token create --tenant <customer ID> --scopes '*' --expires-in 24h --reason "first setup"
+   ```
+
+   Once the customer's own people hold the workspace, every token of your host needs
+   `--reason`, ends after 24 hours unless they allow longer, and is shown to them.
+8. **Staff.** Grant each operator only the operations they need, per customer, in the Provider
+   console. `work` lets them open a work session once the customer allows a role.
+9. **Repeat** steps 3 and 5 to 8 for the next customer.
+
+After that, day by day:
+
+- **Overview** in the Provider console shows what has ended, failed or waits in every customer:
+  `trstctl-cli provider customers overview`.
+- **Emergency access** needs a second operator, and the customer's consent where it asks for it.
+  The customer is told by its channels, on Home and under Approvals.
+- **A leaver.** Under **An operator left**, or
+  `trstctl-cli provider operators leave <operator> -f leaver.json` with
+  `{"reason": "left the company"}`. It ends their sign-in, grants, work sessions and the tokens
+  of your host that act as them, and lists the other tokens of your host that still work.
+  A session of your identity provider is checked again every ten minutes when it issues a
+  refresh token; otherwise it lasts fifteen minutes.
+- **Offboarding** a customer ends with a signed receipt:
+  `trstctl-cli provider customers erasure-receipt <customer ID>`.
+- **Backup and upgrade** work as for any installation: [disaster recovery](../disaster-recovery.md)
+  and [upgrade and rollback](../runbooks/upgrade-rollback.md). Back up before each upgrade.
+
 ## Before you start
 
 - An Enterprise Provider license from the vendor, installed the way
@@ -786,6 +842,37 @@ record another use. A retry after access is revoked or the grant expires returns
 403. A recorded refusal stays bound to its key; after fixing a refused request,
 use a new idempotency key. These emergency approvals do not grant lifecycle
 operations such as suspend or offboard.
+
+### Work in a customer's workspace
+
+A provider's staff can work inside a customer under their own names, for a limited time.
+
+1. The customer's administrator opens **Operations, System**, and under **Work by your
+   provider's staff** names the roles the staff may use. None is allowed until then. An access
+   key that does the same needs the scope `provider-permissions:write`.
+2. A provider administrator grants the operator the `work` operation on that customer.
+3. The operator opens **Work in a customer** in the Provider console, chooses the role, gives a
+   reason and a time of at most eight hours, and lands in the customer's console. A bar says
+   whose workspace it is and until when.
+
+Events in the customer's history name the person, followed by `(provider)`. A work session
+cannot approve requests, change who is a member or what a role allows, make credentials, or
+change what the provider may do. The customer ends it at once on the same page.
+
+### Before you switch on the directory (SCIM)
+
+With Provider SCIM on, only operators who have an active account with a provider role in the
+directory can sign in. Prepare it first:
+
+- See who would be locked out: the Provider console lists them beside the operators, and so do
+  `trstctl provider-grant -directory-check` and
+  `trstctl-cli provider operators directory-check`.
+- In your identity provider, give each of them an `externalId` equal to the subject it signs
+  (`sub`), and put each in a provider role group.
+- Then switch SCIM on and let the identity provider push the accounts. An account pushed with
+  the subject of somebody who holds grants keeps those grants.
+
+Somebody who is not prepared is refused at sign-in, and the page says why.
 
 ### What the customer lets you do
 
