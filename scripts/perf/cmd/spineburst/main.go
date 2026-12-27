@@ -441,6 +441,10 @@ func captureBurstSample(ctx context.Context, state *captureState, cfg profileCon
 		return perf.SoakSample{}, 0, 0, 0, fmt.Errorf("read burst resident memory: bytes=%d error=%v", rss, err)
 	}
 	state.queueRejects += int64(phase.QueueRejects())
+	// The samples lie seconds apart in the report but milliseconds apart in the process, less
+	// than one collection cycle. Without a collection the first one held 67 MiB of garbage on
+	// one run and 28 on the next, which hid a leak on the first and invented one on the second.
+	runtime.GC()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	p95, p99 := percentile(latencies, 0.95), percentile(latencies, 0.99)
