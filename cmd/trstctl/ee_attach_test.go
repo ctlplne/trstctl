@@ -437,3 +437,22 @@ func TestC0431EEBYOKAttachWiresReadOnlyCheckIntoKMIPAndOutbox(t *testing.T) {
 		t.Fatal("an expired license must report BYOK as read-only")
 	}
 }
+
+// One CBOM across installations attaches only with its license, and stays
+// attached after the license expires so that what exists is read and ended.
+func TestAttachEEEstateNeedsItsLicense(t *testing.T) {
+	workers := func(lic *license.Manager) int {
+		deps := &server.Deps{}
+		attachEEEstate(nil, lic, deps)
+		if (deps.LicensedAPIOptionsFactory != nil) != (len(deps.LicensedBackgroundWorkers) == 1) {
+			t.Fatal("the service and its collector attach together")
+		}
+		return len(deps.LicensedBackgroundWorkers)
+	}
+	if got := workers(license.Community()); got != 0 {
+		t.Fatalf("community: %d estate workers", got)
+	}
+	if got := workers(enterpriseLicense(t)); got != 1 {
+		t.Fatalf("enterprise: %d estate workers", got)
+	}
+}

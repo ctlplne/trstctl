@@ -63,6 +63,11 @@ type LicensedAPIOptionsDeps struct {
 	AGIDIssuingCA       AgentIssuingCAReader
 	KEMCustody          KEMCustody
 	PCASLeafIssuer      PCASLeafIssuer
+	// ArtifactSigner signs a document with the audit evidence key; nil when the
+	// deployment has none. PrivateEgressCeiling is the operator's bound on the
+	// private addresses a tenant may ask the control plane to reach.
+	ArtifactSigner       api.PQCCampaignClosureSigner
+	PrivateEgressCeiling []string
 }
 
 // AgentRootAnchorProvisioner writes and reads only public tenant-bound trust

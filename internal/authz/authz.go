@@ -214,6 +214,15 @@ const (
 	// includes DecoysRead and SecretsWrite includes DecoysWrite.
 	DecoysRead  Permission = "decoys:read"
 	DecoysWrite Permission = "decoys:write"
+	// EstateRead reads the consolidated picture of several installations, for the
+	// business units its holder was given. EstateManage registers installations,
+	// allows and ends the sharing of this one, decides conflicts and gives readers
+	// their business units; it sees every unit.
+	EstateRead   Permission = "estate:read"
+	EstateManage Permission = "estate:manage"
+	// EstateExport fetches what this installation agreed to share with one center,
+	// and nothing else. It is the whole scope of the token a center holds.
+	EstateExport Permission = "estate:export"
 	// OperationsPlatformRead reads exact process-wide counters, such as the
 	// worker-pool bulkheads, that every tenant shares (C0340). A tenant that
 	// lacks it sees only coarse pressure bands. It is separate from AccessRead
@@ -243,6 +252,7 @@ func allResourcePermissions() []Permission {
 		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke, CertsAttest,
 		SecretsRead, SecretsWrite, DecoyEventsReport, DecoysRead, DecoysWrite,
 		KeysRead, KeysWrite, KeysApprove, KeysSign, OperationsPlatformRead,
+		EstateRead, EstateManage, EstateExport,
 	}
 }
 
@@ -354,7 +364,7 @@ func BuiltinRoles() map[string]Role {
 	// audit webhook token, not to a person's CLI.
 	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage,
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead,
-		ProviderPermissionsWrite), AuditRead)
+		ProviderPermissionsWrite, EstateRead, EstateManage, EstateExport), AuditRead)
 	return map[string]Role{
 		"admin": {Name: "admin", Permissions: []Permission{Wildcard}},
 		// Deciding what a provider may do to the tenant is the administrator's alone.
@@ -554,7 +564,7 @@ type Principal struct {
 // session never holds them, whatever its role lists.
 func keptFromProviderWork(perm Permission) bool {
 	switch perm {
-	case Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, ProviderPermissionsWrite:
+	case Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, ProviderPermissionsWrite, EstateManage, EstateExport:
 		return true
 	}
 	return false

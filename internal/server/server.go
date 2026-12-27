@@ -2178,6 +2178,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 			TLSPostureDeployer: d.ConnectorRegistry,
 			OutboxIntegrityKey: d.KEK,
 			TenantCrypto:       d.TenantCrypto,
+			ArtifactSigner:     artifactSigner(d), PrivateEgressCeiling: d.TenantPrivateEgressCIDRs,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -6464,3 +6465,11 @@ func (s *Server) tenantKeyDomainPolicy(d Deps) api.TenantKeyDomainPolicy {
 // signerReadinessTimeout bounds the signer's readiness probe, so /readyz
 // reports a hung signer promptly instead of after the signer RPC limit.
 const signerReadinessTimeout = 2 * time.Second
+
+// artifactSigner is the audit evidence key as a licensed route may use it, or nil.
+func artifactSigner(d Deps) api.PQCCampaignClosureSigner {
+	if d.AuditSigningKey == nil {
+		return nil
+	}
+	return d.AuditSigningKey
+}

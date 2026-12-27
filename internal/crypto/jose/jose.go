@@ -319,6 +319,10 @@ const (
 	ArtifactEvaluationPack = "trstctl.audit-evidence/evaluation-pack/v1"
 	// ArtifactCBOMCycloneDX signs a CycloneDX 1.6 CBOM export's exact bytes.
 	ArtifactCBOMCycloneDX = "trstctl.audit-evidence/cbom-cyclonedx-export/v1"
+	// ArtifactEstateShare signs what one installation sends to a center, and
+	// ArtifactEstateEvidence the evidence package the center makes of them.
+	ArtifactEstateShare    = "trstctl.audit-evidence/estate-share/v1"
+	ArtifactEstateEvidence = "trstctl.audit-evidence/estate-evidence/v1"
 )
 
 // GenerateRSASigningKey generates a 2048-bit RSA signing key tagged with kid.

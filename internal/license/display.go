@@ -30,6 +30,7 @@ var featureDisplay = map[Feature]string{
 	FeatureEnterpriseSSO:      "tenant SAML/LDAP/SCIM (Enterprise SSO)",
 	FeatureAuditCompliance:    "audit anchoring, retention and compliance packaging",
 	FeaturePAMRecordingSearch: "search across session recordings",
+	FeatureEstateCBOM:         "one CBOM across several installations",
 	FeatureProviderPlane:      "Provider plane",
 	FeatureMetering:           "metering",
 	FeatureWhiteLabel:         "white label",

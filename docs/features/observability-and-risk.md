@@ -891,6 +891,10 @@ each identity before and whether the notice was queued. You need permission to c
 owners; without it the button stays off and the page says so. At most 100 identities go in
 one hand-over.
 
+To put the CBOMs of several independent installations together, see
+[One CBOM across several installations](several-installations.md) (Enterprise). The CBOM of one
+installation needs nothing from it.
+
 ## Use it
 
 Find your riskiest credentials:

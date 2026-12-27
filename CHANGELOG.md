@@ -11,6 +11,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   agent builds. `--self-upgrade` now needs the upgrade guard: run
   `trstctl-agent upgrade-setup --allow`.
 - The report retention (`audit.report_retention`) needs an Enterprise license, like the scheduled reports themselves: without one no report is removed, and the server says so at start. Schedules, saved reports and legal holds stay.
+- **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
+  and until when; a center collects over the network or reads carried, signed files, shows doubles
+  and disagreements, and gives a signed evidence package that verifies offline without a license
+  (see [One CBOM across several installations](docs/features/several-installations.md)). The free
+  CycloneDX export now also says when and how each asset was observed, and, for readers of owners,
+  who answers for a certificate.
 - A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
   run is no longer `partial` for that site, and the new algorithm and key exchange group show in
   the list of cryptography and on the readiness page.

@@ -281,6 +281,37 @@ func PrivacyPersonColumns() map[string]string {
 	return out
 }
 
+// extensionColumns are the person and text columns of tables that an extension
+// migrates itself. They are erased like the Core's, where the table exists.
+var extensionColumns []privacyPersonColumn
+
+// RegisterPersonColumns adds an extension's columns, each as "table.column": names
+// hold one account name, texts what somebody wrote. It is called from an init.
+func RegisterPersonColumns(names, texts []string) {
+	for kind, keys := range map[personColumnKind][]string{personColumn: names, textColumn: texts} {
+		for _, key := range keys {
+			t, c, _ := strings.Cut(key, ".")
+			extensionColumns = append(extensionColumns, privacyPersonColumn{table: t, column: c, kind: kind})
+		}
+	}
+}
+
+// privacyRegistryTx is the Core's registry and the extension columns whose table
+// this database has.
+func privacyRegistryTx(ctx context.Context, tx pgx.Tx) ([]privacyPersonColumn, error) {
+	out := privacyRegistry()
+	for _, c := range extensionColumns {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, c.table).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if exists {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 // PrivacyReviewedColumns lists the columns that are not in the registry, with the reason.
 func PrivacyReviewedColumns() map[string]string { return privacyReviewedColumns }
 
@@ -317,8 +348,12 @@ func (c privacyPersonColumn) predicate() string {
 
 // countPersonColumns counts, for each table of the registry, the rows that name the subject.
 func countPersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subject, subjectRef string) ([]PrivacyMention, error) {
+	registry, err := privacyRegistryTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	byTable := map[string][]string{}
-	for _, c := range privacyRegistry() {
+	for _, c := range registry {
 		byTable[c.table] = append(byTable[c.table], c.predicate())
 	}
 	tables := make([]string, 0, len(byTable))
@@ -369,7 +404,11 @@ func rebuiltTables() map[string]bool {
 // tables that it refills.
 func erasePersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, placeholder string) error {
 	refilled := rebuiltTables()
-	for _, c := range privacyRegistry() {
+	registry, err := privacyRegistryTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, c := range registry {
 		if inRebuild(ctx) && refilled[c.table] {
 			continue
 		}
@@ -475,7 +514,11 @@ func admitted(ctx context.Context, tx pgx.Tx, statement func() error) (bool, err
 // CheckPrivacyPersonColumnsTx runs every statement of the registry once, with a value that
 // matches no row, so that a table, a column, a type or a trigger that refuses it shows at once.
 func (s *Store) CheckPrivacyPersonColumnsTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	for _, c := range privacyRegistry() {
+	registry, err := privacyRegistryTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, c := range registry {
 		if _, err := selectStrings(ctx, tx, c.distinctSQL(), tenantID); err != nil {
 			return errors.Join(errors.New("store: privacy registry "+c.table+"."+c.column), err)
 		}
@@ -490,6 +533,6 @@ func (s *Store) CheckPrivacyPersonColumnsTx(ctx context.Context, tx pgx.Tx, tena
 			return errors.Join(errors.New("store: privacy registry "+c.table+"."+c.column), err)
 		}
 	}
-	_, err := countPersonColumns(ctx, tx, tenantID, "no such subject", privacy.SubjectRef(tenantID, "no such subject"))
+	_, err = countPersonColumns(ctx, tx, tenantID, "no such subject", privacy.SubjectRef(tenantID, "no such subject"))
 	return err
 }

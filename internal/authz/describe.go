@@ -73,6 +73,9 @@ var descriptions = map[Permission]string{
 	DecoysRead:               "see decoy credentials",
 	DecoysWrite:              "plant and retire decoy credentials",
 	OperationsPlatformRead:   "see the exact load of the whole installation",
+	EstateRead:               "see the picture of several installations, for the business units given to you",
+	EstateManage:             "register installations, agree what this one shares, decide disagreements and give readers business units",
+	EstateExport:             "fetch what this installation agreed to share with one center, and nothing else",
 	ProviderTenantsProvision: "create and end the tenants of customers; for a provider's operator",
 }
 

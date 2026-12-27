@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildInitialRequestDraft, buildOperations, type OpenAPIDocument } from "@/pages/ApiExplorer";
 import { apiWorkflowCoverage, type ApiWorkflowCoverage } from "@/lib/apiWorkflowCoverage";
-import { appRoutePaths, permissionAnyForPath, contextualRouteItems, navGroups, realGuiSurfaces, taskNavItems } from "@/lib/navigation";
+import { appRoutePaths, consoleRoutePaths, permissionAnyForPath, contextualRouteItems, navGroups, realGuiSurfaces, taskNavItems } from "@/lib/navigation";
 
 interface FeatureMapBacklog {
   items: Array<{
@@ -140,7 +140,7 @@ describe("route-level product surface parity", () => {
   });
 
   it("keeps every navigation command attached to a registered app route", () => {
-    const registered = new Set<string>(appRoutePaths);
+    const registered = new Set<string>(consoleRoutePaths);
     const sidebarItems = navGroups.flatMap((group) => group.items);
     const allItems = [...taskNavItems, ...sidebarItems];
 

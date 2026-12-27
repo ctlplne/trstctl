@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/eventstest"
 
 	enterprise "trstctl.com/trstctl/ee"
+	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/silo"
@@ -143,6 +144,17 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: misuse.EventPolicySet, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentOpened, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentClosed, SchemaVersion: 1},
+		{EventType: estate.EventShareAllowed, SchemaVersion: 1},
+		{EventType: estate.EventShareEnded, SchemaVersion: 1},
+		{EventType: estate.EventInstallationRegistered, SchemaVersion: 1},
+		{EventType: estate.EventInstallationRemoved, SchemaVersion: 1},
+		{EventType: estate.EventCollectRequested, SchemaVersion: 1},
+		{EventType: estate.EventCollectFailed, SchemaVersion: 1},
+		{EventType: estate.EventImportStarted, SchemaVersion: 1},
+		{EventType: estate.EventImportChunk, SchemaVersion: 1},
+		{EventType: estate.EventImportCompleted, SchemaVersion: 1},
+		{EventType: estate.EventConflictDecided, SchemaVersion: 1},
+		{EventType: estate.EventViewerSet, SchemaVersion: 1},
 		// PCAS succession events register their policies in internal/succession/orchestrator.
 	}
 }

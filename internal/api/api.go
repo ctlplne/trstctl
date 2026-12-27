@@ -137,6 +137,7 @@ type API struct {
 	oidcPreLogin *oidcPreLoginStore
 
 	pamRecordingSearch PAMRecordingSearchService
+	estate             EstateService
 	supportCatalog     EnterpriseSupportCatalogSource
 	scim               *SCIMConfig
 
@@ -533,6 +534,7 @@ type config struct {
 	auditAnchoringRuntime       func() AuditAnchoringRuntime
 	auditAnchorReader           AuditAnchorReader
 	pamRecordingSearch          PAMRecordingSearchService
+	estate                      EstateService
 	supportCatalog              EnterpriseSupportCatalogSource
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
@@ -921,6 +923,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		auditAnchoringRuntime:       cfg.auditAnchoringRuntime,
 		auditAnchorReader:           cfg.auditAnchorReader,
 		pamRecordingSearch:          cfg.pamRecordingSearch,
+		estate:                      cfg.estate,
 		supportCatalog:              cfg.supportCatalog,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
@@ -2167,6 +2170,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.pamTemplateRoutes()...)         // see pam_templates.go
 	routes = append(routes, a.pamSignInRoutes()...)           // see pam_signins.go
 	routes = append(routes, a.pamRecordingSearchRoutes()...)  // see pam_recording_search.go
+	routes = append(routes, a.estateRoutes()...)              // see estate.go
 	routes = append(routes, a.pamAccountFlagRoutes()...)      // see pam_account_flags.go
 	routes = append(routes, a.nhiReviewResultRoutes()...)     // see nhi_access_review_generate.go
 	routes = append(routes, a.pamDiscoveryRoutes()...)        // see pam_discovery.go

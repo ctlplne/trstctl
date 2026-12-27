@@ -11668,6 +11668,18 @@ export const messages = {
   "admin.access.scope.keys:sign": { defaultMessage: "Sign with a signing key", description: "What an access key scope lets the holder do." },
   "admin.access.scope.decoys:read": { defaultMessage: "See decoy credentials", description: "What an access key scope lets the holder do." },
   "admin.access.scope.decoys:write": { defaultMessage: "Create decoy credentials", description: "What an access key scope lets the holder do." },
+  "admin.access.scope.estate:read": {
+    defaultMessage: "See the picture of several installations, for your business units",
+    description: "What an access key scope lets the holder do.",
+  },
+  "admin.access.scope.estate:manage": {
+    defaultMessage: "Register installations, share this one and decide disagreements",
+    description: "What an access key scope lets the holder do.",
+  },
+  "admin.access.scope.estate:export": {
+    defaultMessage: "Fetch what this installation agreed to share with one center",
+    description: "What an access key scope lets the holder do.",
+  },
   "admin.access.scope.decoys:events.report": { defaultMessage: "Report decoy alarms", description: "What an access key scope lets the holder do." },
   "admin.access.scope.operations:platform.read": {
     defaultMessage: "See load and limits of the whole server",

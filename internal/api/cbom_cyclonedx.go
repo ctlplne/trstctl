@@ -114,11 +114,44 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	principal, err := a.principal(r)
+	scope := authz.Scope{TenantID: tenantID}
+	content := CBOMContent{Certificates: a.canReadCBOMCertificates(r, tenantID),
+		Owners: err == nil && principal.Can(authz.OwnersRead, scope) && a.checkABAC(r.Context(), r, principal, authz.OwnersRead, scope) == nil}
+	document, err := a.cbomDocument(r.Context(), tenantID, inventory, content, version)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeSignedCBOM(w, document)
+}
+
+// CBOMContent says which parts of the inventory a CycloneDX document may carry:
+// the certificate inventory's keys, and who owns a certificate.
+type CBOMContent struct {
+	Certificates bool
+	Owners       bool
+}
+
+// CBOMDocument builds the free CycloneDX export for a licensed route that sends
+// it on. The caller has decided what the document may carry.
+func (a *API) CBOMDocument(ctx context.Context, tenantID string, content CBOMContent) (cbom.CycloneDXBOM, error) {
+	if a.cbom == nil {
+		return cbom.CycloneDXBOM{}, errStatus(http.StatusServiceUnavailable, "CBOM inventory is not configured")
+	}
+	inventory, err := a.cbom.Inventory(ctx, tenantID)
+	if err != nil {
+		return cbom.CycloneDXBOM{}, err
+	}
+	inventory.TLSCoverage = nil
+	return a.cbomDocument(ctx, tenantID, inventory, content, cbom.CycloneDXSpecVersion)
+}
+
+func (a *API) cbomDocument(ctx context.Context, tenantID string, inventory CBOMInventoryResponse, content CBOMContent, version string) (cbom.CycloneDXBOM, error) {
 	assets := make([]cbom.CycloneDXAsset, 0, len(inventory.Items))
-	readCertificates := a.canReadCBOMCertificates(r, tenantID)
 	for _, item := range inventory.Items {
 		supplier := item.supplier
-		if supplier != nil && supplier.Certificate != nil && !readCertificates {
+		if supplier != nil && supplier.Certificate != nil && !content.Certificates {
 			supplier = nil
 		}
 		assets = append(assets, cbom.CycloneDXAsset{
@@ -127,14 +160,14 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 			Strength: item.Strength, QuantumVulnerable: item.QuantumVulnerable, OutOfPolicy: item.OutOfPolicy,
 			Reasons: item.Reasons, MigrationTarget: item.MigrationTarget,
 			ConfigSource: item.ConfigSource, ProductVersion: item.ProductVersion,
+			Facts: cbomItemFacts(item),
 		})
 	}
 	inventoryTruncated := false
-	if readCertificates {
-		keys, more, err := a.store.CBOMCertificateKeysPage(r.Context(), tenantID, "", store.MaxCBOMExportFindingsPerKind)
+	if content.Certificates {
+		keys, more, err := a.store.CBOMCertificateKeysPage(ctx, tenantID, "", store.MaxCBOMExportFindingsPerKind)
 		if err != nil {
-			a.writeError(w, err)
-			return
+			return cbom.CycloneDXBOM{}, err
 		}
 		inventoryTruncated = more
 		for _, key := range keys {
@@ -147,15 +180,22 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 				Kind: string(cbom.AssetCertKey), Location: "certificate-inventory/" + key.CertificateID,
 				Algorithm: key.Algorithm, KeyBits: key.KeyBits, CertificateFingerprint: key.Fingerprint,
 				FromCertificateInventory: true,
+				Facts:                    cbom.AssetFacts{Evidence: cbom.EvidenceRecorded},
 				Strength:                 string(class.Strength), QuantumVulnerable: class.QuantumVulnerable, OutOfPolicy: class.OutOfPolicy, Reasons: class.Reasons,
 			})
 		}
 	}
 	var extra cbom.CycloneDXSupplement
+	var err error
 	if supplementer, ok := a.cbom.(CBOMExportSupplementer); ok {
-		if extra, err = supplementer.CycloneDXSupplement(r.Context(), tenantID, assets); err != nil {
-			a.writeError(w, err)
-			return
+		if extra, err = supplementer.CycloneDXSupplement(ctx, tenantID, assets); err != nil {
+			return cbom.CycloneDXBOM{}, err
+		}
+	}
+	if !content.Owners {
+		for i := range extra.Certificates {
+			f := &extra.Certificates[i].Facts
+			f.Owner, f.Application, f.BusinessUnit, f.Environment = "", "", "", ""
 		}
 	}
 	if inventory.TLSCoverageTruncated {
@@ -174,10 +214,9 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 		SpecVersion: version, SerialUUID: gouuid.NewString(), GeneratedAt: time.Now().UTC(), ToolVersion: buildinfo.Version(),
 	})
 	if err := document.AddTLSCoverage(inventory.TLSCoverage); err != nil {
-		a.writeError(w, err)
-		return
+		return cbom.CycloneDXBOM{}, err
 	}
-	a.writeSignedCBOM(w, document)
+	return document, nil
 }
 
 func (a *API) writeSignedCBOM(w http.ResponseWriter, document cbom.CycloneDXBOM) {
@@ -234,4 +273,18 @@ func embedCBOMSignature(signer PQCCampaignClosureSigner, jwks []byte, document *
 		return nil, fmt.Errorf("the BOM's embedded signature does not verify: %w", err)
 	}
 	return bom, nil
+}
+
+func cbomItemFacts(item CBOMAsset) cbom.AssetFacts {
+	facts := cbom.AssetFacts{ObservedBy: item.ObservedBy, Evidence: cbom.EvidenceObserved}
+	if item.ObservedAt != nil {
+		facts.LastObserved = *item.ObservedAt
+	}
+	switch {
+	case item.Kind == string(cbom.AssetImportedKey) || item.supplier != nil:
+		facts.Evidence = cbom.EvidenceImported
+	case item.ConfigSource == cbom.ConfigSourceDefault:
+		facts.Evidence = cbom.EvidenceInferred
+	}
+	return facts
 }

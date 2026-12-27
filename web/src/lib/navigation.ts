@@ -466,6 +466,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/codesign": ["keys:write"],
   "/connectors": ["connectors:read"],
   "/discovery": ["discovery:read"],
+  "/estate": ["estate:read"],
   "/graph": ["graph:read"],
   "/identities": ["identities:read"],
   "/identities/all": ["nhi:read"],

@@ -5295,6 +5295,148 @@
    }
   ]
  },
+ "POST /api/v1/estate/conflicts/decide": {
+  "schema": "EstateDecisionRequest",
+  "fields": [
+   {
+    "name": "attribute",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "identity",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "value",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/estate/installations": {
+  "schema": "EstateInstallationRequest",
+  "fields": [
+   {
+    "name": "business_unit",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "ca_pem",
+    "type": "string"
+   },
+   {
+    "name": "card",
+    "type": "EstateCard",
+    "required": true,
+    "fields": [
+     {
+      "name": "center",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "data",
+      "type": "array of string",
+      "required": true
+     },
+     {
+      "name": "expires_at",
+      "type": "string (date-time)",
+      "required": true
+     },
+     {
+      "name": "format",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "public_jwks",
+      "type": "object",
+      "required": true
+     },
+     {
+      "name": "share_id",
+      "type": "string",
+      "required": true
+     }
+    ]
+   },
+   {
+    "name": "interval_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "private_egress_cidrs",
+    "type": "array of string"
+   },
+   {
+    "name": "token",
+    "type": "string (password)"
+   },
+   {
+    "name": "url",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/estate/installations/{id}/import": {
+  "schema": "EstateBundle",
+  "fields": [
+   {
+    "name": "body",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "format",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "signed",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/estate/shares": {
+  "schema": "EstateShareRequest",
+  "fields": [
+   {
+    "name": "center",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "data",
+    "type": "array of string",
+    "required": true
+   },
+   {
+    "name": "expires_at",
+    "type": "string (date-time)",
+    "required": true
+   },
+   {
+    "name": "reader",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/external-cas/{id}/adcs-requests/{request_id}/approval-requests": {
   "schema": "ADCSDecisionRequest",
   "fields": [
@@ -12513,6 +12655,21 @@
    {
     "name": "segment_id",
     "type": "string"
+   }
+  ]
+ },
+ "PUT /api/v1/estate/viewers": {
+  "schema": "EstateViewerRequest",
+  "fields": [
+   {
+    "name": "business_units",
+    "type": "array of string",
+    "required": true
+   },
+   {
+    "name": "subject",
+    "type": "string",
+    "required": true
    }
   ]
  },

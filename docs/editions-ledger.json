@@ -29,7 +29,8 @@
         "governance",
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
         "audit anchoring, retention and compliance packaging",
-        "search across session recordings"
+        "search across session recordings",
+        "one CBOM across several installations"
       ],
       "rights": [
         "self-host"
@@ -47,6 +48,7 @@
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
         "audit anchoring, retention and compliance packaging",
         "search across session recordings",
+        "one CBOM across several installations",
         "Provider plane",
         "metering",
         "white label",
@@ -118,6 +120,15 @@
     {
       "feature": "pam_recording_search",
       "name": "search across session recordings",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "estate_cbom",
+      "name": "one CBOM across several installations",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

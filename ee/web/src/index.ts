@@ -19,8 +19,15 @@ export const paidConsole: PaidConsole = {
           default: page.ProviderRoute,
         })),
     },
+    { path: "/estate", plane: "shell", load: () => import("./pages/Estate").then((page) => ({ default: page.Estate })) },
   ],
-  navigation: [],
+  navigation: [
+    {
+      space: "platform",
+      group: "nav.group.detectRespond",
+      item: { to: "/estate", labelKey: "estateCbom.nav", icon: "graph", mode: "real", featureIds: ["F52"] },
+    },
+  ],
   panels: {
     "platform.providerProvisioning": () =>
       import("./pages/platform/ManagedTenantProvisioning").then((panel) => ({

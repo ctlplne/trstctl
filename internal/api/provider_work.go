@@ -289,6 +289,8 @@ var providerWorkRefusedPermissions = []authz.Permission{
 	authz.Wildcard, authz.AccessWrite, authz.AccessApprove, authz.AccessRoleAssign, authz.ProviderPermissionsWrite, "",
 	// A change set writes members and roles, and so do a secrets project's members.
 	authz.ChangesWrite, authz.SecretsMembersManage,
+	// What an organization shares with a center, and who reads the estate, stays with it.
+	authz.EstateManage,
 }
 
 const providerWorkRefusal = "a provider's work session cannot approve requests, change who gets in, " +

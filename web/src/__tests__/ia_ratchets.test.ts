@@ -77,8 +77,8 @@ describe("IA ratchets (S-R1)", () => {
   });
 
   it("keeps every rail nav item pointing at a registered route (no orphan chrome)", async () => {
-    const { navGroups, primaryNavItems, appRoutePaths } = await import("@/lib/navigation");
-    const registered = new Set<string>(appRoutePaths);
+    const { navGroups, primaryNavItems, consoleRoutePaths } = await import("@/lib/navigation");
+    const registered = new Set<string>(consoleRoutePaths);
     for (const item of [...primaryNavItems, ...navGroups.flatMap((g) => g.items)]) {
       const base = item.to.split("?")[0] || "/";
       expect(registered.has(base), `${item.to} is not a registered route`).toBe(true);

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // DecodeJSON is the licensed-route wrapper for the core request decoder.
@@ -53,6 +55,20 @@ func ErrorDetail(err error) string {
 		return public.detail
 	}
 	return ""
+}
+
+// Permits reports whether the authenticated caller holds perm in the tenant at
+// this moment, by role and by policy, so that a licensed handler never gives
+// anybody more than they have.
+func (a *API) Permits(r *http.Request, tenantID string, perm authz.Permission) bool {
+	principal, err := a.principal(r)
+	scope := authz.Scope{TenantID: tenantID}
+	return err == nil && principal.Can(perm, scope) && a.checkABAC(r.Context(), r, principal, perm, scope) == nil
+}
+
+// MutateWithBodyLimit is Mutate for a licensed route that takes a larger file.
+func (a *API) MutateWithBodyLimit(w http.ResponseWriter, r *http.Request, idempotencyKey string, limit int64, fn func(ctx context.Context, tenantID string) (int, any, error)) {
+	a.mutateWithBodyLimit(w, r, idempotencyKey, limit, fn)
 }
 
 // Mutate runs a licensed mutating handler through the same idempotency path as

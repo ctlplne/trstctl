@@ -170,6 +170,23 @@ Outside `ee/`:
 | `internal/api/pam_recording_search.go` | stays | Route, answer and refusal; the search is ee/pamsearch. |
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 
+## one CBOM across several installations
+
+Feature `estate_cbom`, in Enterprise and Provider / MSP.
+
+Code under `ee/`:
+
+- `ee/estate`
+
+Outside `ee/`:
+
+| Path | State | Why |
+| --- | --- | --- |
+| `internal/api/estate.go` | stays | Routes and the refusal; the work is ee/estate. |
+| `internal/api/openapi_estate.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
+| `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
+| `internal/cli/estate_verify.go` | stays | Checking an evidence package is free, for whoever receives one. |
+
 ## Provider plane
 
 Feature `provider_plane`, in Provider / MSP.

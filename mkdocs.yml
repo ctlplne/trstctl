@@ -194,6 +194,7 @@ nav:
       - Discovery and inventory: features/discovery-and-inventory.md
       - Cloud machine entitlement changes: design/cloud-machine-entitlements.md
       - Observability and risk: features/observability-and-risk.md
+      - Several installations: features/several-installations.md
       - Issuance and certificate authorities: features/issuance-and-cas.md
       - ACME and DNS validation: features/acme-and-dns.md
       - Enrollment protocols: features/enrollment-protocols.md

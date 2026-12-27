@@ -6304,6 +6304,230 @@ export interface EphemeralCredentialRequest {
   ttl_seconds?: number;
 }
 
+export interface EstateBundle {
+  body: string;
+  format: string;
+  signed: string;
+}
+
+export interface EstateCard {
+  center: string;
+  data: string[];
+  expires_at: string;
+  format: string;
+  public_jwks: Record<string, unknown>;
+  share_id: string;
+}
+
+export interface EstateConflict {
+  attribute: string;
+  decision?: EstateDecision;
+  identity: string;
+  name?: string;
+  open: boolean;
+  values: EstateConflictValue[];
+}
+
+export interface EstateConflictList {
+  items: EstateConflict[];
+  next_cursor?: string;
+}
+
+export interface EstateConflictValue {
+  installation: string;
+  installation_id: string;
+  observed_at?: string;
+  value: string;
+}
+
+export interface EstateCounts {
+  at_risk: number;
+  certificates: number;
+  conflicts: number;
+  items: number;
+  keys: number;
+  quantum_vulnerable: number;
+  unknown_algorithm: number;
+}
+
+export interface EstateDecision {
+  at: string;
+  by: string;
+  by_person?: string;
+  reason: string;
+  value: string;
+}
+
+export interface EstateDecisionRequest {
+  attribute: string;
+  identity: string;
+  reason: string;
+  value: string;
+}
+
+export interface EstateEvidencePackage {
+  format: string;
+  signed: string;
+  table: string;
+}
+
+export interface EstateExport {
+  csv?: string;
+  cyclonedx?: Record<string, unknown>;
+  format: string;
+}
+
+export interface EstateGroup {
+  at_risk: number;
+  items: number;
+  quantum_vulnerable: number;
+  value: string;
+}
+
+export interface EstateImport {
+  added: number;
+  changed: number;
+  data_taken_at: string;
+  installation_id: string;
+  removed: number;
+  unchanged: boolean;
+}
+
+export interface EstateInstallation {
+  age_seconds?: number;
+  business_unit: string;
+  data_taken_at?: string;
+  id: string;
+  items: number;
+  last_attempt_at?: string;
+  last_error?: string;
+  method: "network" | "file";
+  missing: string[];
+  name: string;
+  next_collect_at?: string;
+  received_at?: string;
+  registered_at: string;
+  removed_at?: string;
+  share_id: string;
+  stale: boolean;
+  url?: string;
+  why: string;
+}
+
+export interface EstateInstallationList {
+  items: EstateInstallation[];
+  next_cursor?: string;
+}
+
+export interface EstateInstallationRequest {
+  business_unit: string;
+  ca_pem?: string;
+  card: EstateCard;
+  interval_minutes?: number;
+  name: string;
+  private_egress_cidrs?: string[];
+  token?: string;
+  url?: string;
+}
+
+export interface EstateItem {
+  algorithm?: string;
+  application?: string;
+  at_risk: boolean;
+  business_unit?: string;
+  class: string;
+  conflicts: string[];
+  identity: string;
+  issuer?: string;
+  key_bits?: number;
+  migration_target?: string;
+  name: string;
+  not_after?: string;
+  out_of_policy: boolean;
+  owner?: string;
+  places: EstatePlace[];
+  quantum_vulnerable: boolean;
+  strength?: string;
+  subject?: string;
+}
+
+export interface EstateItemList {
+  items: EstateItem[];
+  next_cursor?: string;
+}
+
+export interface EstatePicture {
+  groups: EstateGroup[];
+  installations: EstateInstallation[];
+  not_covered: string[];
+  risk: boolean;
+  total: EstateCounts;
+  truncated: boolean;
+  view: string;
+}
+
+export interface EstatePlace {
+  data_taken_at: string;
+  evidence: string;
+  installation: string;
+  installation_id: string;
+  locations: string[];
+  observed_at?: string;
+}
+
+export interface EstatePoint {
+  at: string;
+  at_risk: number;
+  installations: number;
+  items: number;
+  quantum_vulnerable: number;
+  unknown_algorithm: number;
+}
+
+export interface EstateProgress {
+  points: EstatePoint[];
+}
+
+export interface EstateShare {
+  active: boolean;
+  card?: EstateCard;
+  center: string;
+  created_at: string;
+  data: string[];
+  ended_at?: string;
+  expires_at: string;
+  id: string;
+  reader: string;
+}
+
+export interface EstateShareList {
+  items: EstateShare[];
+  next_cursor?: string;
+}
+
+export interface EstateShareRequest {
+  center: string;
+  data: string[];
+  expires_at: string;
+  reader: string;
+}
+
+export interface EstateViewer {
+  business_units: string[];
+  subject: string;
+  subject_person?: string;
+}
+
+export interface EstateViewerList {
+  items: EstateViewer[];
+  next_cursor?: string;
+}
+
+export interface EstateViewerRequest {
+  business_units: string[];
+  subject: string;
+}
+
 export interface EventProtectionAccepted {
   operation_id: string;
   registration_identity: string;

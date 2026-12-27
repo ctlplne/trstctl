@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -38,7 +39,9 @@ func (s *cbomService) CycloneDXSupplement(ctx context.Context, tenantID string, 
 		out.CutAt["host_keys"] = store.MaxCBOMExportFindingsPerKind
 	}
 	for _, f := range keys {
-		out.Keys = append(out.Keys, exportKeyMaterial(f))
+		key := exportKeyMaterial(f)
+		key.Facts = findingFacts(f)
+		out.Keys = append(out.Keys, key)
 	}
 
 	libraries, more, err := s.store.LatestDiscoveryFindingsOfKind(ctx, tenantID, "crypto_library", store.MaxCBOMExportFindingsPerKind)
@@ -51,7 +54,7 @@ func (s *cbomService) CycloneDXSupplement(ctx context.Context, tenantID string, 
 	for _, f := range libraries {
 		meta := findingMetadata(f.Metadata)
 		out.Libraries = append(out.Libraries, cbom.CycloneDXLibrary{ID: f.ID, Name: meta["library"], Version: meta["library_version"],
-			Location: f.Ref, PQHybrid: meta["pq_hybrid_x25519mlkem768"]})
+			Location: f.Ref, PQHybrid: meta["pq_hybrid_x25519mlkem768"], Facts: findingFacts(f)})
 	}
 
 	for _, kind := range []string{"tls_handshake", "ssh_kex", "tls_session"} {
@@ -63,7 +66,9 @@ func (s *cbomService) CycloneDXSupplement(ctx context.Context, tenantID string, 
 			out.CutAt[kind] = store.MaxCBOMExportFindingsPerKind
 		}
 		for _, f := range observed {
-			out.Observations = append(out.Observations, exportObservation(kind, f))
+			observation := exportObservation(kind, f)
+			observation.Facts = findingFacts(f)
+			out.Observations = append(out.Observations, observation)
 		}
 	}
 	return out, nil
@@ -102,6 +107,10 @@ func (s *cbomService) exportCertificates(ctx context.Context, tenantID string, a
 	if err != nil {
 		return nil, fmt.Errorf("server: certificates for the CBOM export: %w", err)
 	}
+	owners, err := s.ownersOf(ctx, tenantID, held)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]cbom.CycloneDXCertificate, 0, len(held))
 	for _, fp := range fingerprints {
 		row, ok := held[fp]
@@ -116,9 +125,53 @@ func (s *cbomService) exportCertificates(ctx context.Context, tenantID string, a
 		if row.NotAfter != nil {
 			c.NotAfter = *row.NotAfter
 		}
+		c.Facts = certificateFacts(row, owners)
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+func (s *cbomService) ownersOf(ctx context.Context, tenantID string, held map[string]store.Certificate) (map[string]store.Owner, error) {
+	owned := false
+	for _, c := range held {
+		owned = owned || c.OwnerID != nil
+	}
+	out := map[string]store.Owner{}
+	if !owned {
+		return out, nil
+	}
+	owners, err := s.store.ListOwners(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("server: owners for the CBOM export: %w", err)
+	}
+	for _, o := range owners {
+		out[o.ID] = o
+	}
+	return out, nil
+}
+
+// certificateFacts is what the certificate inventory holds beside the certificate
+// itself. A certificate that nothing has observed carries no last-observed time.
+func certificateFacts(row store.Certificate, owners map[string]store.Owner) cbom.AssetFacts {
+	facts := cbom.AssetFacts{FirstSeen: row.CreatedAt, ObservedBy: row.ObservedBy, Status: row.Status, Evidence: cbom.EvidenceRecorded}
+	if row.LastSeenAt != nil {
+		facts.LastObserved, facts.Evidence = *row.LastSeenAt, cbom.EvidenceObserved
+	}
+	if len(row.CertificateDER) > 0 {
+		if info, err := certinfo.InspectDER(row.CertificateDER); err == nil {
+			facts.PublicKeyHash = info.SPKISHA256
+		}
+	}
+	if row.OwnerID != nil {
+		if o, ok := owners[*row.OwnerID]; ok {
+			facts.Owner, facts.Application, facts.BusinessUnit, facts.Environment = o.Name, o.ApplicationID, o.BusinessUnit, o.Environment
+		}
+	}
+	return facts
+}
+
+func findingFacts(f store.DiscoveryFinding) cbom.AssetFacts {
+	return cbom.AssetFacts{LastObserved: f.DiscoveredAt, Evidence: cbom.EvidenceObserved}
 }
 
 var trailingKeyBits = regexp.MustCompile(`(\d{3,5})$`)

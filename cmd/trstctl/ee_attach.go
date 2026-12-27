@@ -21,6 +21,7 @@ import (
 	eeauditcompliance "trstctl.com/trstctl/ee/auditcompliance"
 	eebilling "trstctl.com/trstctl/ee/billing"
 	eeenterpriseauth "trstctl.com/trstctl/ee/enterpriseauth"
+	eeestate "trstctl.com/trstctl/ee/estate"
 	eefederation "trstctl.com/trstctl/ee/federation"
 	eegovernance "trstctl.com/trstctl/ee/governance"
 	eemisuse "trstctl.com/trstctl/ee/governance/misuse"
@@ -93,7 +94,9 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 }
 
 // eeMigrationSources are the paid planes' own tables.
-func eeMigrationSources() []fs.FS { return []fs.FS{eeprovider.MigrationsFS()} }
+func eeMigrationSources() []fs.FS {
+	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS()}
+}
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
 // projection wiring. It is passed only from the tagged composition root; core
@@ -109,6 +112,9 @@ func attachEEProjectionOptions(
 		return nil, err
 	}
 	coreOptions := agentRootRecoveryProjectionOptions(st)
+	if lic != nil && lic.Has(license.FeatureEstateCBOM) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeestate.NewProjection(st)))
+	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
 	}
@@ -136,6 +142,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	if lic != nil && lic.Has(license.FeaturePAMRecordingSearch) {
 		deps.PAMRecordingSearchFactory = eepamsearch.Build
 	}
+	attachEEEstate(log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -854,4 +861,25 @@ func enterpriseSSOWriteGates(lic *license.Manager) []server.CommercialWriteGate 
 		Prefixes: []string{"/scim/v2"},
 		Writable: featureWritable(lic, license.FeatureEnterpriseSSO),
 	}}
+}
+
+// attachEEEstate wires one CBOM across several installations. After the license
+// expires it stays attached, so that what exists is read, exported and ended.
+func attachEEEstate(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureEstateCBOM) {
+		return
+	}
+	collector := &eeestate.Collector{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeestate.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, collector)
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eeestate.Service{Store: d.Store, Log: d.Log, Crypto: d.TenantCrypto, Signer: d.ArtifactSigner,
+				Ceiling: d.PrivateEgressCeiling, Logger: log, Mode: func() license.Mode { return lic.Mode(license.FeatureEstateCBOM) }}
+			collector.Use(service)
+			return []api.Option{api.WithEstate(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise estate CBOM attached", slog.String("feature", string(license.FeatureEstateCBOM)))
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/ee/billing"
+	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/silo"
@@ -387,6 +388,43 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(misuse.EventIncidentClosed, 1,
 			typedLicensedPrivacyPolicy[misuse.IncidentClosed](
 				licensedPrivacyRule("/note", events.PrivacyFieldFreeTextClear),
+			)),
+
+		// One CBOM across installations. A reader is a person; an owner name may
+		// be one, and so may what a certificate names or a person typed.
+		entry(estate.EventShareAllowed, 1,
+			typedLicensedPrivacyPolicy[estate.ShareAllowed](
+				licensedPrivacyRule("/reader", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/center", events.PrivacyFieldSubjectToken),
+			)),
+		entry(estate.EventShareEnded, 1, rejectingTypedLicensedPrivacyPolicy[estate.ShareEnded]()),
+		entry(estate.EventInstallationRegistered, 1,
+			typedLicensedPrivacyPolicy[estate.InstallationRegistered](
+				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/center", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/url", events.PrivacyFieldSubjectToken),
+			)),
+		entry(estate.EventInstallationRemoved, 1, rejectingTypedLicensedPrivacyPolicy[estate.InstallationRef]()),
+		entry(estate.EventCollectRequested, 1, rejectingTypedLicensedPrivacyPolicy[estate.InstallationRef]()),
+		entry(estate.EventCollectFailed, 1, rejectingTypedLicensedPrivacyPolicy[estate.CollectFailed]()),
+		entry(estate.EventImportStarted, 1, rejectingTypedLicensedPrivacyPolicy[estate.ImportStarted]()),
+		entry(estate.EventImportChunk, 1,
+			typedLicensedPrivacyPolicy[estate.ImportChunk](
+				licensedPrivacyRule("/facts/*/owner", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/facts/*/name", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/facts/*/subject", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/facts/*/locations/*", events.PrivacyFieldSubjectToken),
+			)),
+		entry(estate.EventImportCompleted, 1, rejectingTypedLicensedPrivacyPolicy[estate.ImportCompleted]()),
+		entry(estate.EventConflictDecided, 1,
+			typedLicensedPrivacyPolicy[estate.ConflictDecided](
+				licensedPrivacyRule("/value", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/considered/*", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(estate.EventViewerSet, 1,
+			typedLicensedPrivacyPolicy[estate.ViewerSet](
+				licensedPrivacyRule("/subject", events.PrivacyFieldIdentityExact),
 			)),
 
 		// The PCAS succession vocabulary registers its own policies next to its

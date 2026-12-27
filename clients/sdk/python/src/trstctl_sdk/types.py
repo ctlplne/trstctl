@@ -8682,6 +8682,338 @@ EphemeralCredentialRequest = TypedDict(
     total=False,
 )
 
+EstateBundle = TypedDict(
+    'EstateBundle',
+    {
+        'body': str,
+        'format': str,
+        'signed': str,
+    },
+    total=False,
+)
+
+EstateCard = TypedDict(
+    'EstateCard',
+    {
+        'center': str,
+        'data': list[str],
+        'expires_at': str,
+        'format': str,
+        'public_jwks': dict[str, Any],
+        'share_id': str,
+    },
+    total=False,
+)
+
+EstateConflict = TypedDict(
+    'EstateConflict',
+    {
+        'attribute': str,
+        'decision': dict[str, Any],
+        'identity': str,
+        'name': str,
+        'open': bool,
+        'values': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+EstateConflictList = TypedDict(
+    'EstateConflictList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateConflictValue = TypedDict(
+    'EstateConflictValue',
+    {
+        'installation': str,
+        'installation_id': str,
+        'observed_at': str,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateCounts = TypedDict(
+    'EstateCounts',
+    {
+        'at_risk': int,
+        'certificates': int,
+        'conflicts': int,
+        'items': int,
+        'keys': int,
+        'quantum_vulnerable': int,
+        'unknown_algorithm': int,
+    },
+    total=False,
+)
+
+EstateDecision = TypedDict(
+    'EstateDecision',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'reason': str,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateDecisionRequest = TypedDict(
+    'EstateDecisionRequest',
+    {
+        'attribute': str,
+        'identity': str,
+        'reason': str,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateEvidencePackage = TypedDict(
+    'EstateEvidencePackage',
+    {
+        'format': str,
+        'signed': str,
+        'table': str,
+    },
+    total=False,
+)
+
+EstateExport = TypedDict(
+    'EstateExport',
+    {
+        'csv': str,
+        'cyclonedx': dict[str, Any],
+        'format': str,
+    },
+    total=False,
+)
+
+EstateGroup = TypedDict(
+    'EstateGroup',
+    {
+        'at_risk': int,
+        'items': int,
+        'quantum_vulnerable': int,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateImport = TypedDict(
+    'EstateImport',
+    {
+        'added': int,
+        'changed': int,
+        'data_taken_at': str,
+        'installation_id': str,
+        'removed': int,
+        'unchanged': bool,
+    },
+    total=False,
+)
+
+EstateInstallation = TypedDict(
+    'EstateInstallation',
+    {
+        'age_seconds': int,
+        'business_unit': str,
+        'data_taken_at': str,
+        'id': str,
+        'items': int,
+        'last_attempt_at': str,
+        'last_error': str,
+        'method': str,
+        'missing': list[str],
+        'name': str,
+        'next_collect_at': str,
+        'received_at': str,
+        'registered_at': str,
+        'removed_at': str,
+        'share_id': str,
+        'stale': bool,
+        'url': str,
+        'why': str,
+    },
+    total=False,
+)
+
+EstateInstallationList = TypedDict(
+    'EstateInstallationList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateInstallationRequest = TypedDict(
+    'EstateInstallationRequest',
+    {
+        'business_unit': str,
+        'ca_pem': str,
+        'card': dict[str, Any],
+        'interval_minutes': int,
+        'name': str,
+        'private_egress_cidrs': list[str],
+        'token': str,
+        'url': str,
+    },
+    total=False,
+)
+
+EstateItem = TypedDict(
+    'EstateItem',
+    {
+        'algorithm': str,
+        'application': str,
+        'at_risk': bool,
+        'business_unit': str,
+        'class': str,
+        'conflicts': list[str],
+        'identity': str,
+        'issuer': str,
+        'key_bits': int,
+        'migration_target': str,
+        'name': str,
+        'not_after': str,
+        'out_of_policy': bool,
+        'owner': str,
+        'places': list[dict[str, Any]],
+        'quantum_vulnerable': bool,
+        'strength': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+EstateItemList = TypedDict(
+    'EstateItemList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstatePicture = TypedDict(
+    'EstatePicture',
+    {
+        'groups': list[dict[str, Any]],
+        'installations': list[dict[str, Any]],
+        'not_covered': list[str],
+        'risk': bool,
+        'total': dict[str, Any],
+        'truncated': bool,
+        'view': str,
+    },
+    total=False,
+)
+
+EstatePlace = TypedDict(
+    'EstatePlace',
+    {
+        'data_taken_at': str,
+        'evidence': str,
+        'installation': str,
+        'installation_id': str,
+        'locations': list[str],
+        'observed_at': str,
+    },
+    total=False,
+)
+
+EstatePoint = TypedDict(
+    'EstatePoint',
+    {
+        'at': str,
+        'at_risk': int,
+        'installations': int,
+        'items': int,
+        'quantum_vulnerable': int,
+        'unknown_algorithm': int,
+    },
+    total=False,
+)
+
+EstateProgress = TypedDict(
+    'EstateProgress',
+    {
+        'points': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+EstateShare = TypedDict(
+    'EstateShare',
+    {
+        'active': bool,
+        'card': dict[str, Any],
+        'center': str,
+        'created_at': str,
+        'data': list[str],
+        'ended_at': str,
+        'expires_at': str,
+        'id': str,
+        'reader': str,
+    },
+    total=False,
+)
+
+EstateShareList = TypedDict(
+    'EstateShareList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateShareRequest = TypedDict(
+    'EstateShareRequest',
+    {
+        'center': str,
+        'data': list[str],
+        'expires_at': str,
+        'reader': str,
+    },
+    total=False,
+)
+
+EstateViewer = TypedDict(
+    'EstateViewer',
+    {
+        'business_units': list[str],
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
+EstateViewerList = TypedDict(
+    'EstateViewerList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateViewerRequest = TypedDict(
+    'EstateViewerRequest',
+    {
+        'business_units': list[str],
+        'subject': str,
+    },
+    total=False,
+)
+
 EventProtectionAccepted = TypedDict(
     'EventProtectionAccepted',
     {

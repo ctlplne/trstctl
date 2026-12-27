@@ -148,6 +148,10 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		"verifyPAMSessionRecording", "exportPAMSessionRecording", "placePAMSessionRecordingLegalHold", "releasePAMSessionRecordingLegalHold":
 		_, ok := a.pam.(PAMRecordingService)
 		return a.pamRouteAvailability(ok)
+	case "listEstateShares", "createEstateShare", "endEstateShare", "exportEstateShare", "listEstateInstallations", "registerEstateInstallation",
+		"removeEstateInstallation", "importEstateBundle", "collectEstateInstallation", "getEstatePicture", "listEstateItems", "listEstateConflicts",
+		"decideEstateConflict", "getEstateProgress", "exportEstate", "getEstateEvidence", "setEstateViewer", "listEstateViewers":
+		return runtimeDependency(a.estate != nil, EstateUnlicensed)
 	case "searchPAMRecordings":
 		if a.pamRecordingSearch == nil {
 			return false, PAMRecordingSearchUnlicensed

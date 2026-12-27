@@ -33355,6 +33355,814 @@
         ],
         "type": "object"
       },
+      "EstateBundle": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "signed": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "signed",
+          "body"
+        ],
+        "type": "object"
+      },
+      "EstateCard": {
+        "properties": {
+          "center": {
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "public_jwks": {
+            "type": "object"
+          },
+          "share_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "share_id",
+          "center",
+          "data",
+          "expires_at",
+          "public_jwks"
+        ],
+        "type": "object"
+      },
+      "EstateConflict": {
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/EstateDecision"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/EstateConflictValue"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity",
+          "attribute",
+          "values",
+          "open"
+        ],
+        "type": "object"
+      },
+      "EstateConflictList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EstateConflict"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "EstateConflictValue": {
+        "properties": {
+          "installation": {
+            "type": "string"
+          },
+          "installation_id": {
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "installation_id",
+          "installation"
+        ],
+        "type": "object"
+      },
+      "EstateCounts": {
+        "properties": {
+          "at_risk": {
+            "type": "integer"
+          },
+          "certificates": {
+            "type": "integer"
+          },
+          "conflicts": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "integer"
+          },
+          "keys": {
+            "type": "integer"
+          },
+          "quantum_vulnerable": {
+            "type": "integer"
+          },
+          "unknown_algorithm": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "certificates",
+          "keys",
+          "at_risk",
+          "quantum_vulnerable",
+          "unknown_algorithm",
+          "conflicts"
+        ],
+        "type": "object"
+      },
+      "EstateDecision": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "reason",
+          "by",
+          "at"
+        ],
+        "type": "object"
+      },
+      "EstateDecisionRequest": {
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity",
+          "attribute",
+          "value",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "EstateEvidencePackage": {
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "signed": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "signed",
+          "table"
+        ],
+        "type": "object"
+      },
+      "EstateExport": {
+        "properties": {
+          "csv": {
+            "type": "string"
+          },
+          "cyclonedx": {
+            "type": "object"
+          },
+          "format": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format"
+        ],
+        "type": "object"
+      },
+      "EstateGroup": {
+        "properties": {
+          "at_risk": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "integer"
+          },
+          "quantum_vulnerable": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "items",
+          "at_risk",
+          "quantum_vulnerable"
+        ],
+        "type": "object"
+      },
+      "EstateImport": {
+        "properties": {
+          "added": {
+            "type": "integer"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "data_taken_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "installation_id": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "unchanged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "installation_id",
+          "data_taken_at",
+          "added",
+          "changed",
+          "removed",
+          "unchanged"
+        ],
+        "type": "object"
+      },
+      "EstateInstallation": {
+        "properties": {
+          "age_seconds": {
+            "type": "integer"
+          },
+          "business_unit": {
+            "type": "string"
+          },
+          "data_taken_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "integer"
+          },
+          "last_attempt_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "network",
+              "file"
+            ],
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_collect_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "registered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "removed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "share_id": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "business_unit",
+          "method",
+          "share_id",
+          "registered_at",
+          "stale",
+          "items",
+          "missing",
+          "why"
+        ],
+        "type": "object"
+      },
+      "EstateInstallationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EstateInstallation"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "EstateInstallationRequest": {
+        "properties": {
+          "business_unit": {
+            "type": "string"
+          },
+          "ca_pem": {
+            "type": "string"
+          },
+          "card": {
+            "$ref": "#/components/schemas/EstateCard"
+          },
+          "interval_minutes": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private_egress_cidrs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token": {
+            "format": "password",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "business_unit",
+          "card"
+        ],
+        "type": "object"
+      },
+      "EstateItem": {
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "application": {
+            "type": "string"
+          },
+          "at_risk": {
+            "type": "boolean"
+          },
+          "business_unit": {
+            "type": "string"
+          },
+          "class": {
+            "type": "string"
+          },
+          "conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "key_bits": {
+            "type": "integer"
+          },
+          "migration_target": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "out_of_policy": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/EstatePlace"
+            },
+            "type": "array"
+          },
+          "quantum_vulnerable": {
+            "type": "boolean"
+          },
+          "strength": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity",
+          "class",
+          "name",
+          "quantum_vulnerable",
+          "out_of_policy",
+          "at_risk",
+          "places",
+          "conflicts"
+        ],
+        "type": "object"
+      },
+      "EstateItemList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EstateItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "EstatePicture": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/EstateGroup"
+            },
+            "type": "array"
+          },
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/EstateInstallation"
+            },
+            "type": "array"
+          },
+          "not_covered": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "risk": {
+            "type": "boolean"
+          },
+          "total": {
+            "$ref": "#/components/schemas/EstateCounts"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "view": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "risk",
+          "total",
+          "groups",
+          "truncated",
+          "installations",
+          "not_covered"
+        ],
+        "type": "object"
+      },
+      "EstatePlace": {
+        "properties": {
+          "data_taken_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "installation": {
+            "type": "string"
+          },
+          "installation_id": {
+            "type": "string"
+          },
+          "locations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "installation",
+          "locations",
+          "data_taken_at",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "EstatePoint": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "at_risk": {
+            "type": "integer"
+          },
+          "installations": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "integer"
+          },
+          "quantum_vulnerable": {
+            "type": "integer"
+          },
+          "unknown_algorithm": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "items",
+          "at_risk",
+          "quantum_vulnerable",
+          "unknown_algorithm",
+          "installations"
+        ],
+        "type": "object"
+      },
+      "EstateProgress": {
+        "properties": {
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/EstatePoint"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      },
+      "EstateShare": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "card": {
+            "$ref": "#/components/schemas/EstateCard"
+          },
+          "center": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reader": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "center",
+          "reader",
+          "data",
+          "expires_at",
+          "created_at",
+          "active"
+        ],
+        "type": "object"
+      },
+      "EstateShareList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EstateShare"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "EstateShareRequest": {
+        "properties": {
+          "center": {
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reader": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "center",
+          "reader",
+          "data",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "EstateViewer": {
+        "properties": {
+          "business_units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "business_units"
+        ],
+        "type": "object"
+      },
+      "EstateViewerList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EstateViewer"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "EstateViewerRequest": {
+        "properties": {
+          "business_units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "business_units"
+        ],
+        "type": "object"
+      },
       "EventProtectionAccepted": {
         "properties": {
           "operation_id": {
@@ -108981,6 +109789,1120 @@
         ],
         "summary": "Approve a pending ephemeral JIT credential request",
         "x-trstctl-permission": "certs:issue"
+      }
+    },
+    "/api/v1/estate/conflicts": {
+      "get": {
+        "operationId": "listEstateConflicts",
+        "parameters": [
+          {
+            "description": "page size, 1-200 (default 50)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the previous page's next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateConflictList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List facts on which installations disagree, and what was decided",
+        "x-trstctl-permission": "estate:read"
+      }
+    },
+    "/api/v1/estate/conflicts/decide": {
+      "post": {
+        "operationId": "decideEstateConflict",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstateDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateConflict"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Decide a disagreement, with a reason; no installation's own data changes",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/evidence": {
+      "get": {
+        "operationId": "getEstateEvidence",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateEvidencePackage"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get a signed evidence package of what you may see, which verifies offline",
+        "x-trstctl-permission": "estate:read"
+      }
+    },
+    "/api/v1/estate/export": {
+      "get": {
+        "operationId": "exportEstate",
+        "parameters": [
+          {
+            "description": "cyclonedx (default) or csv",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateExport"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Export the estate as CycloneDX or as a table that names each fact's source",
+        "x-trstctl-permission": "estate:read"
+      }
+    },
+    "/api/v1/estate/installations": {
+      "get": {
+        "operationId": "listEstateInstallations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateInstallationList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the installations of the estate: last data, its age, what is missing and why",
+        "x-trstctl-permission": "estate:read"
+      },
+      "post": {
+        "operationId": "registerEstateInstallation",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstateInstallationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateInstallation"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Register an installation from the card it made, to collect over the network or by file",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/installations/{id}": {
+      "delete": {
+        "operationId": "removeEstateInstallation",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateInstallation"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Remove an installation and what it sent",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/installations/{id}/collect": {
+      "post": {
+        "operationId": "collectEstateInstallation",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateInstallation"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Collect from an installation now",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/installations/{id}/import": {
+      "post": {
+        "operationId": "importEstateBundle",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstateBundle"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateImport"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read a carried export of a registered installation",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/items": {
+      "get": {
+        "operationId": "listEstateItems",
+        "parameters": [
+          {
+            "description": "page size, 1-200 (default 50)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the previous page's next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "with value: algorithm, issuer, owner, application, business_unit or readiness",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "only the items of this group",
+            "in": "query",
+            "name": "value",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "only what is at risk: weak, out of policy, or expiring within 30 days",
+            "in": "query",
+            "name": "risk",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateItemList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the certificates, keys and uses of cryptography, with every place each was seen, what must move first at the top",
+        "x-trstctl-permission": "estate:read"
+      }
+    },
+    "/api/v1/estate/picture": {
+      "get": {
+        "operationId": "getEstatePicture",
+        "parameters": [
+          {
+            "description": "algorithm (default), issuer, owner, application, business_unit or readiness",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "only what is at risk: weak, out of policy, or expiring within 30 days",
+            "in": "query",
+            "name": "risk",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstatePicture"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Counts of the estate by algorithm, issuer, owner, application, business unit or migration readiness",
+        "x-trstctl-permission": "estate:read"
+      }
+    },
+    "/api/v1/estate/progress": {
+      "get": {
+        "operationId": "getEstateProgress",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateProgress"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "The counts of the estate over time",
+        "x-trstctl-permission": "estate:read"
+      }
+    },
+    "/api/v1/estate/shares": {
+      "get": {
+        "operationId": "listEstateShares",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateShareList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List what this installation agreed to share, with whom and until when",
+        "x-trstctl-permission": "estate:manage"
+      },
+      "post": {
+        "operationId": "createEstateShare",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstateShareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateShare"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Allow a center to receive named parts of this installation's CBOM until a date",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/shares/{id}": {
+      "delete": {
+        "operationId": "endEstateShare",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateShare"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Stop sharing with a center, at once",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/shares/{id}/export": {
+      "get": {
+        "operationId": "exportEstateShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateBundle"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get the signed export of one agreement, to send to its center or to carry there",
+        "x-trstctl-permission": "estate:export",
+        "x-trstctl-sensitive-response": true
+      }
+    },
+    "/api/v1/estate/viewers": {
+      "get": {
+        "operationId": "listEstateViewers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateViewerList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List who may see which business units",
+        "x-trstctl-permission": "estate:manage"
+      },
+      "put": {
+        "operationId": "setEstateViewer",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstateViewerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateViewer"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Give a reader the business units they may see, or take them all away",
+        "x-trstctl-permission": "estate:manage"
       }
     },
     "/api/v1/external-cas": {

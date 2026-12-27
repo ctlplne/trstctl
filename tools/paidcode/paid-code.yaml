@@ -481,3 +481,22 @@ features:
         state: stays
         reason: The command line catalog holds names only; the server behind each route refuses without a license.
         covers: ["/api/v1/access/recordings/search*"]
+  estate_cbom:
+    ee: [ee/estate]
+    signals:
+      routes: [/api/v1/estate]
+    outside:
+      - path: internal/api/estate.go
+        state: stays
+        reason: Routes and the refusal; the work is ee/estate.
+        covers: ["/api/v1/estate*"]
+      - path: internal/api/openapi_estate.go
+        state: stays
+        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/estate*"]
+      - path: internal/cli/estate_verify.go
+        state: stays
+        reason: Checking an evidence package is free, for whoever receives one.

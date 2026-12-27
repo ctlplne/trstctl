@@ -539,8 +539,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// make 1058. Listing, opening, showing and closing an incident of compromise make 1062,
 	// listing the reconciled offline emergency certificates 1063 and publishing the last
 	// revocation list of a CA 1064. The DNS names of a provider's customer make 1069.
-	if len(out) != 1069 {
-		t.Fatalf("CLI commands = %d, want 1069", len(out))
+	// The estate commands make 1088.
+	if len(out) != 1088 {
+		t.Fatalf("CLI commands = %d, want 1088", len(out))
 	}
 	return out
 }
