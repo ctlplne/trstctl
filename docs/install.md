@@ -1329,15 +1329,24 @@ machine changes.
 
 `upgrade-setup --off` withdraws it. Official packages trust the official release key. For builds
 that you make yourself, add `--key publisher.pub` (or `publisher_key_file=` in `upgrade.conf`,
-or `TRSTCTL_AGENT_UPGRADE_KEY` at a Linux installation).
+or `TRSTCTL_AGENT_UPGRADE_KEY` at a Linux installation). That file chooses what may replace the
+agent, so it has to belong to root (on Windows, to Administrators or Local System) and be
+writable by nobody else. `upgrade-setup` refuses it otherwise and prints the command that
+repairs it, for example `chown root /etc/trstctl-agent/publisher.pub`.
 
 **How a machine replaces its agent.** The agent, which keeps running without root on Linux,
-only checks the signature, downloads the build and hands it over. The *upgrade guard*, a small
+only checks the signature, downloads the build and hands it over. While it downloads, it keeps
+sending heartbeats and keeps its claim on the order, so a machine on a slow line does not look
+switched off. The *upgrade guard*, a small
 unit of its own (`trstctl-agent-upgrade.path` and `.service`; on macOS the daemon
 `io.trstctl.agent.upgrade`; on Windows a separate process and a start-up task), checks the
-signature again with the key in the administrator's file, keeps the running build, puts the new
-one in place and restarts the agent. It installs only a build newer than the installed one, or
-one that this machine ran before. It takes nothing else from the agent.
+signature again with the key in the administrator's file, runs the checked copy once with
+`--version` beside the installed program, keeps the running build, puts the new one in place and
+restarts the agent. A build that calls itself another release, or that does not start on this
+machine, is refused with that reason before anything changes. It installs only a build newer
+than the installed one, or one that this machine ran before. It takes nothing else from the
+agent. On Windows the guard writes what it does to
+`%ProgramData%\trstctl\upgrade\state\guard.log`.
 
 **Healthy** means that the new build started, read its identity, reached the control plane over
 its mutually authenticated channel and had its heartbeats accepted for one minute in one
@@ -1356,7 +1365,19 @@ was switched off when its turn came is counted apart and upgrades when it return
 that took the update and went quiet, and every failure, halts the rollout. The page and
 `upgrade-campaign show` name each machine that is not on the target version and why.
 **Going back** (`{"go_back": true}`, or the button) ends the rollout and returns the fleet to
-the release it came from, ring by ring.
+the release it came from, ring by ring. The new rollout takes machines away from the release of
+the one you ended.
+
+**Downloads** have places of their own, 32 at once
+(`bulkheads.agent_downloads`, see [configuration](configuration.md)), so a rollout never keeps
+anybody from signing in. An agent that finds them all taken, or loses its connection, waits and
+asks again and resumes where it stopped. It reports a failure after one hour.
+
+**Changes made on a machine stay.** A rollout never pulls a machine down that somebody upgraded
+further: a release newer than both the target and the release the rollout takes the fleet away
+from is left alone and shown as *Runs a newer release*. A machine that ran the new release and
+runs an older one again is shown as held back and is not ordered again; a finished rollout does
+not stop for it. To upgrade it again, start another rollout.
 
 An agent of release 0.7.5 or earlier can be upgraded only where it was started with
 `--self-upgrade`; it cannot go back by itself, and the rollout view says so.
@@ -1364,14 +1385,122 @@ An agent of release 0.7.5 or earlier can be upgraded only where it was started w
 **Kubernetes** agents are not upgraded this way: roll them out with the DaemonSet or Helm
 release, as any workload.
 
+#### What an upgrade does not bring
+
+The guard replaces the agent program only. Service files, launchers and helper scripts come
+with the package, so install the new package when a release changes them.
+
+- `rpm -V trstctl-agent` then lists `/usr/bin/trstctl-agent` with a changed size, digest and
+  time (`S.5....T.`), and `dpkg -V trstctl-agent` lists it with a changed digest (`??5??????`).
+  Both are expected after a rollout.
+- A later package upgrade replaces the program with the package's build. If that is newer than
+  the last rollout, the rollout leaves the machine alone. If it is older, the machine is shown
+  as held back and is not ordered again. The same release gives the package's build of it.
+- A package installed while the guard is working wins: the guard sees a program that is neither
+  the old nor the new build and leaves it in place.
+
 #### Official agent builds
 
-A release signs one agent build per platform with the agent release key and puts them into the
-control-plane packages under `/usr/share/trstctl/agent-releases/<version>/`, so that a control
-plane without internet access can serve them. Open a rollout with `{"release": "v0.8.0"}`, or
-choose *Deliver an official release*. To add a release by hand, copy its folder into the folder
-named by `TRSTCTL_AGENT_CHANNEL_RELEASES_DIR`. The control plane holds no signing key: whoever
-takes it over can offer only builds that the publisher signed.
+A release signs one agent build per platform with the agent release key. Open a rollout with
+`{"release": "v0.8.0"}`, or choose *Deliver an official release*. The control plane holds no
+signing key: whoever takes it over can offer only builds that the publisher signed. It serves
+the builds itself, so it needs no internet access.
+
+The builds come two ways. The control-plane packages hold those of their own release under
+`/usr/share/trstctl/agent-releases/<version>/`. Every release also publishes them as
+`trstctl-agent-releases_<version>.tar.gz`, listed in
+`trstctl-packages_<version>_SHA256SUMS`, for the other installations and for older releases.
+Check it before you unpack it:
+
+```sh
+sha256sum -c --ignore-missing trstctl-packages_<version>_SHA256SUMS
+```
+
+The control plane serves the folder named by `TRSTCTL_AGENT_CHANNEL_RELEASES_DIR` and
+`/usr/share/trstctl/agent-releases` side by side. It only reads them, so a read-only mount is
+enough. The builds are not inside the container image.
+
+**Linux packages.** A package upgrade removes the previous release's builds. Keep the ones that
+you may go back to in a folder of your own:
+
+```sh
+sudo install -d -m 0755 /var/lib/trstctl-agent-releases
+sudo tar -xzf trstctl-agent-releases_<version>.tar.gz -C /var/lib/trstctl-agent-releases
+sudo chmod -R a+rX /var/lib/trstctl-agent-releases
+echo 'TRSTCTL_AGENT_CHANNEL_RELEASES_DIR=/var/lib/trstctl-agent-releases' | sudo tee -a /etc/trstctl/trstctl.env
+sudo systemctl restart trstctl
+```
+
+**Archive, single binary or source.** Unpack into the standard folder, or into any folder that
+you name with `TRSTCTL_AGENT_CHANNEL_RELEASES_DIR`, then restart `trstctl`:
+
+```sh
+sudo install -d -m 0755 /usr/share/trstctl/agent-releases
+sudo tar -xzf trstctl-agent-releases_<version>.tar.gz -C /usr/share/trstctl/agent-releases
+sudo chmod -R a+rX /usr/share/trstctl/agent-releases
+```
+
+**Docker Compose.** In the folder that holds `compose.yaml`
+(`$HOME/.local/share/trstctl/compose` for the installer), unpack the archive and add a second
+Compose file that mounts it read-only:
+
+```sh
+mkdir -p agent-releases
+tar -xzf trstctl-agent-releases_<version>.tar.gz -C agent-releases
+chmod -R a+rX agent-releases
+cat > agent-releases.yaml <<'YAML'
+services:
+  trstctl:
+    volumes:
+      - ./agent-releases:/usr/share/trstctl/agent-releases:ro
+YAML
+docker compose -f compose.yaml -f agent-releases.yaml up --detach --wait
+```
+
+Name both files (and `compose.override.yaml`, if you have one) in every later
+`docker compose up`; without the second file the builds are not mounted.
+
+**Helm.** Put the unpacked folders on a volume and name it in
+`agentChannel.releasesVolume`; the chart mounts it read-only. With more than one replica the
+volume has to allow several readers. To fill a new claim:
+
+```sh
+mkdir -p agent-releases
+tar -xzf trstctl-agent-releases_<version>.tar.gz -C agent-releases
+chmod -R a+rX agent-releases
+kubectl -n trstctl apply -f - <<'YAML'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: trstctl-agent-releases}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: trstctl-agent-releases-loader}
+spec:
+  containers:
+    - name: loader
+      image: busybox:1.37
+      command: [sleep, "3600"]
+      volumeMounts: [{name: releases, mountPath: /releases}]
+  volumes:
+    - name: releases
+      persistentVolumeClaim: {claimName: trstctl-agent-releases}
+YAML
+kubectl -n trstctl wait --for=condition=Ready pod/trstctl-agent-releases-loader
+kubectl -n trstctl cp agent-releases/. trstctl-agent-releases-loader:/releases/
+kubectl -n trstctl delete pod trstctl-agent-releases-loader
+helm upgrade trstctl <chart> -n trstctl --reuse-values \
+  --set agentChannel.releasesVolume.persistentVolumeClaim.claimName=trstctl-agent-releases
+```
+
+**Going back after the control plane was upgraded** needs the older release's archive in one of
+these folders. The control plane says which one is missing and where to put it.
+
+A build that you make yourself trusts no publisher until the machine's owner names one with
+`--key`. Official packages, container images and archives trust the official key.
 
 The release owner creates the key once, on a machine that is not part of any deployment:
 

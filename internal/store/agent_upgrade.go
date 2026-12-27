@@ -315,6 +315,10 @@ type UpgradeMachine struct {
 	JobKey         string
 	Claimed        bool
 	ReceiptOutcome string
+	// Working: the machine holds the order's claim now. HandedOverAt is when
+	// it answered the order.
+	Working      bool
+	HandedOverAt *time.Time
 	// CheckQueuedAt and CheckOutcome are the machine's self-check.
 	CheckQueuedAt *time.Time
 	CheckOutcome  string
@@ -333,7 +337,9 @@ func (s *Store) AgentUpgradeMachines(ctx context.Context, tenantID, campaignID s
 			     ORDER BY agent_id, round DESC
 			 ), orders AS (
 			    SELECT l.agent_id, l.round, l.dispatched_at, l.job_key,
-			           coalesce(o.claim_attempts, 0) > 0 AS claimed, o.id AS job_id
+			           coalesce(o.claim_attempts, 0) > 0 AS claimed, o.id AS job_id,
+			           o.claim_completed_at IS NULL AND coalesce(o.claim_expires_at > $4, false) AS working,
+			           o.claim_completed_at AS handed_over_at
 			      FROM latest l
 			      LEFT JOIN outbox o
 			        ON o.tenant_id = $1 AND o.idempotency_key = l.job_key AND o.destination = 'agent.upgrade'
@@ -356,7 +362,8 @@ func (s *Store) AgentUpgradeMachines(ctx context.Context, tenantID, campaignID s
 			 )
 			 SELECT a.id::text, a.name, a.upgrade_ring, coalesce(a.version, ''), a.last_seen_at, a.upgrade_report,
 			        coalesce(d.round, 0), coalesce(d.dispatched_at, 'epoch'), coalesce(d.job_key, ''),
-			        coalesce(d.claimed, false), coalesce(r.outcome, ''), c.created_at, coalesce(cr.outcome, '')
+			        coalesce(d.claimed, false), coalesce(r.outcome, ''), c.created_at, coalesce(cr.outcome, ''),
+			        coalesce(d.working, false), d.handed_over_at
 			   FROM agents a
 			   LEFT JOIN orders d ON d.agent_id = a.id
 			   LEFT JOIN receipts r ON r.job_id = d.job_id
@@ -366,7 +373,7 @@ func (s *Store) AgentUpgradeMachines(ctx context.Context, tenantID, campaignID s
 			  WHERE a.tenant_id = $1 AND coalesce(a.upgrade_ring, '') <> ''
 			    AND a.offboarded_at IS NULL AND lower(a.status) <> 'offboarded'
 			  ORDER BY a.upgrade_ring, a.id`,
-			tenantID, campaignID, AgentSelfCheckDestination)
+			tenantID, campaignID, AgentSelfCheckDestination, time.Now().UTC())
 		if err != nil {
 			return err
 		}
@@ -375,7 +382,7 @@ func (s *Store) AgentUpgradeMachines(ctx context.Context, tenantID, campaignID s
 			var m UpgradeMachine
 			if err := rows.Scan(&m.ID, &m.Name, &m.Ring, &m.Version, &m.LastSeen, &m.Report, &m.Round,
 				&m.DispatchedAt, &m.JobKey, &m.Claimed, &m.ReceiptOutcome,
-				&m.CheckQueuedAt, &m.CheckOutcome); err != nil {
+				&m.CheckQueuedAt, &m.CheckOutcome, &m.Working, &m.HandedOverAt); err != nil {
 				return err
 			}
 			out = append(out, m)

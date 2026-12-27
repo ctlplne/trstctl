@@ -100,7 +100,13 @@ const (
 	// went quiet. Both halt a rollout.
 	MachineFailed MachineState = "failed"
 	MachineSilent MachineState = "silent"
+	// MachineNewer runs a release ahead of the rollout and is left alone.
+	MachineNewer MachineState = "newer"
 )
+
+// MachineStates lists every state, what needs a look first.
+var MachineStates = []MachineState{MachineFailed, MachineSilent, MachineHeld, MachineOff,
+	MachineNewer, MachineUpgrading, MachineQueued, MachineUpgraded}
 
 // Report is an agent's own account of its upgrades, on its heartbeat.
 type Report struct {
@@ -148,6 +154,16 @@ type Machine struct {
 	DispatchedAt time.Time
 	// Claimed: the machine fetched the order.
 	Claimed bool
+	// Working: the machine holds the order's job claim and keeps it alive,
+	// which it does while it fetches the build.
+	Working bool
+	// HandedOverAt is when the machine answered the order: from then on its
+	// upgrade guard installs the build.
+	HandedOverAt time.Time
+	// RanTarget: the new release has run healthily on this machine.
+	RanTarget bool
+	// Previous is the release that the rollout takes the fleet away from.
+	Previous string
 	// ReportedFailed: the machine's signed receipt says the order failed.
 	ReportedFailed bool
 	// Guard is what the machine's upgrade guard did for this campaign and
@@ -182,7 +198,7 @@ func Classify(m Machine, target string, quietSince time.Time) Standing {
 		m.Check, s.Check = CheckPending, CheckPending
 	}
 	quiet := m.LastSeen != nil && m.LastSeen.Before(quietSince)
-	old := m.Dispatched && m.DispatchedAt.Before(quietSince)
+	old := m.Dispatched && m.orderedSince().Before(quietSince)
 	switch {
 	case m.Reorder:
 		s.State = MachineQueued
@@ -203,6 +219,11 @@ func Classify(m Machine, target string, quietSince time.Time) Standing {
 		default:
 			s.State = MachineUpgrading
 		}
+	case NewerThanRollout(m.Version, target, m.Previous):
+		s.State, s.Reason = MachineNewer, "runs a newer release"
+	case m.RanTarget:
+		s.State, s.Reason = MachineHeld, "ran "+target+" and runs "+m.Version+
+			" again: it was changed on the machine and is not ordered again"
 	case m.Guard == "rolled_back":
 		s.State, s.Reason = MachineFailed, "went back to its previous release by itself: "+m.GuardReason
 	case m.Guard == "refused":
@@ -210,7 +231,7 @@ func Classify(m Machine, target string, quietSince time.Time) Standing {
 	case m.ReportedFailed:
 		s.State, s.Reason = MachineFailed, "reported that the upgrade failed"
 	case m.Dispatched && m.Claimed:
-		if old {
+		if old && !m.Working {
 			s.State, s.Reason = MachineSilent, "took the update and has not come back on the new release"
 		} else {
 			s.State = MachineUpgrading
@@ -232,6 +253,15 @@ func Classify(m Machine, target string, quietSince time.Time) Standing {
 		s.State = MachineQueued
 	}
 	return s
+}
+
+// orderedSince is when the wait for the new release began: at the order, or
+// later when the machine answered it after a long download.
+func (m Machine) orderedSince() time.Time {
+	if m.HandedOverAt.After(m.DispatchedAt) {
+		return m.HandedOverAt
+	}
+	return m.DispatchedAt
 }
 
 // Plan is what one sweep step does with a rollout.
@@ -261,7 +291,7 @@ func Decide(ring Ring, standings []Standing, batch int, windowOpen bool) Plan {
 	current := slices.Index(Rings, ring)
 	p := Plan{Outcome: RingOutcome{Ring: ring}}
 	var queued []string
-	var upgrading, ringOpen, ringOff, ringUpgraded, ringSize int
+	var upgrading, ringOpen, ringOff, ringUpgraded, ringNewer, ringSize int
 	for _, s := range standings {
 		at := slices.Index(Rings, s.Ring)
 		if at < 0 || at > current {
@@ -306,6 +336,11 @@ func Decide(ring Ring, standings []Standing, batch int, windowOpen bool) Plan {
 			}
 		case MachineHeld:
 			p.Apart++
+		case MachineNewer:
+			p.Apart++
+			if mine {
+				ringNewer++
+			}
 		}
 	}
 	if p.Outcome.Failed > 0 || p.Outcome.CheckFailed > 0 || p.Outcome.Silent() > 0 {
@@ -326,6 +361,8 @@ func Decide(ring Ring, standings []Standing, batch int, windowOpen bool) Plan {
 		p.Wait = fmt.Sprintf("%d machines of the %s ring are still to finish.", ringOpen, ring)
 	case ringUpgraded == 0 && ringOff > 0:
 		p.Wait = fmt.Sprintf("Every machine left in the %s ring is switched off; waiting for one to return.", ring)
+	case ringUpgraded == 0 && current > 0 && ringNewer == ringSize:
+		// The canaries proved the build, and these need nothing from it.
 	case ringUpgraded == 0:
 		p.Blocked = fmt.Sprintf("Halted: no machine in the %s ring can upgrade. See what holds each one back.", ring)
 	}

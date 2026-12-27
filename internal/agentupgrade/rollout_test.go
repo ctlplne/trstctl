@@ -63,6 +63,57 @@ func TestMachinesAreCountedByWhatHappenedToThem(t *testing.T) {
 	}
 }
 
+// A rollout never pulls a machine down that somebody upgraded further, and
+// does not fight a change made on the machine.
+func TestMachinesChangedByOtherMeansAreLeftAlone(t *testing.T) {
+	now := time.Now()
+	cutoff := now.Add(-10 * time.Minute)
+	seen := now.Add(-time.Second)
+	long := now.Add(-time.Hour)
+	ordered := func(m Machine) Machine {
+		m.LastSeen, m.Dispatched, m.DispatchedAt, m.Claimed = &seen, true, long, true
+		return m
+	}
+	for name, c := range map[string]struct {
+		m      Machine
+		target string
+		want   MachineState
+	}{
+		"upgraded further by package":       {Machine{Version: "3.0.0", Previous: "1.0.0", LastSeen: &seen}, "2.0.0", MachineNewer},
+		"further, after its order":          {ordered(Machine{Version: "3.0.0", Previous: "1.0.0", RanTarget: true}), "2.0.0", MachineNewer},
+		"further while switched off":        {Machine{Version: "3.0.0", Previous: "1.0.0", LastSeen: &long}, "2.0.0", MachineNewer},
+		"going back, on the release left":   {Machine{Version: "2.0.0", Previous: "2.0.0", LastSeen: &seen}, "1.0.0", MachineQueued},
+		"going back, further than that":     {Machine{Version: "3.0.0", Previous: "2.0.0", LastSeen: &seen}, "1.0.0", MachineNewer},
+		"ran it, runs the old one again":    {ordered(Machine{Version: "1.0.0", Previous: "1.0.0", RanTarget: true}), "2.0.0", MachineHeld},
+		"ran it, old again, not ordered":    {Machine{Version: "1.0.0", Previous: "1.0.0", RanTarget: true, LastSeen: &seen}, "2.0.0", MachineHeld},
+		"went back, upgraded again by hand": {Machine{Version: "2.0.0", Previous: "2.0.0", RanTarget: true, LastSeen: &seen}, "1.0.0", MachineHeld},
+		"still fetching after the grace":    {ordered(Machine{Version: "1.0.0", Working: true}), "2.0.0", MachineUpgrading},
+		"answered after a long download":    {ordered(Machine{Version: "1.0.0", HandedOverAt: seen}), "2.0.0", MachineUpgrading},
+		"answered long ago, not back":       {ordered(Machine{Version: "1.0.0", HandedOverAt: long}), "2.0.0", MachineSilent},
+	} {
+		if got := Classify(c.m, c.target, cutoff); got.State != c.want {
+			t.Errorf("%s: %s (%s), want %s", name, got.State, got.Reason, c.want)
+		}
+	}
+	// Such machines neither halt the rollout nor are ordered.
+	p := Decide(RingCanary, []Standing{
+		{Machine: Machine{ID: "a", Ring: RingCanary}, State: MachineUpgraded},
+		{Machine: Machine{ID: "b", Ring: RingCanary}, State: MachineNewer},
+	}, 4, true)
+	if p.Wait != "" || p.Blocked != "" || len(p.Dispatch) != 0 || p.Apart != 1 || Advance(StateRunning, p.Outcome).NextRing != RingEarly {
+		t.Fatalf("plan %+v", p)
+	}
+	// A later ring that is wholly ahead has nothing to do; canaries that are
+	// ahead prove nothing.
+	ahead := []Standing{{Machine: Machine{ID: "b", Ring: RingBroad}, State: MachineNewer}}
+	if p := Decide(RingBroad, ahead, 4, true); p.Blocked != "" || Advance(StateRunning, p.Outcome).NextState != StateComplete {
+		t.Fatalf("a ring that is ahead: %+v", p)
+	}
+	if p := Decide(RingCanary, []Standing{{Machine: Machine{ID: "c", Ring: RingCanary}, State: MachineNewer}}, 4, true); p.Blocked == "" {
+		t.Fatal("canaries that are all ahead proved the build")
+	}
+}
+
 func TestBatchesKeepTheLimitAndSwitchedOffMachinesDoNotHalt(t *testing.T) {
 	var all []Standing
 	add := func(id string, ring Ring, state MachineState) {

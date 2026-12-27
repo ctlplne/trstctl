@@ -163,6 +163,11 @@ bulkheads:
   revocation_http:
     workers: 4
     queue: 64
+  # Agent builds sent out at once during an upgrade rollout. Keep the queue
+  # short: an agent that is told to wait asks again.
+  agent_downloads:
+    workers: 32
+    queue: 1
   agent:
     workers: 16
     queue: 1024
@@ -208,6 +213,12 @@ agentChannel:
   inClusterNamespace: trstctl-agents
   # The next-beat hint returned to agents (a Go duration). Empty uses the server default.
   heartbeatInterval: ""
+  # A volume with signed agent builds, for upgrade rollouts: any Kubernetes volume
+  # source, such as persistentVolumeClaim: {claimName: trstctl-agent-releases}.
+  # It holds one folder per release, unpacked from
+  # trstctl-agent-releases_<version>.tar.gz, and is mounted read-only. Empty serves
+  # none. See "Upgrade agents from the control plane" in the installation guide.
+  releasesVolume: {}
   # How far an agent's clock may be from the control plane's before it is
   # flagged (Go duration). Empty uses the default, 2m.
   clockSkewWarning: ""

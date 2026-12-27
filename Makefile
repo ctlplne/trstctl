@@ -1054,6 +1054,7 @@ docker-context-check: ## Prove ignored caches/secrets cannot enter any Docker bu
 image: docker-context-check ## Build the control-plane container image (deploy/docker/Dockerfile)
 	docker build -f deploy/docker/Dockerfile \
 		--target release \
+		--build-arg AGENT_RELEASE_PUBLIC_KEY_B64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t trstctl:$(VERSION) .
 
@@ -1066,6 +1067,7 @@ fips-image: docker-context-check ## Build a FIPS-capable control-plane/signer im
 	docker build -f deploy/docker/Dockerfile \
 		--target release \
 		--build-arg GOFIPS140=$(GOFIPS140) --build-arg LICENSE_KEYS_B64=$(LICENSE_KEYS_B64) \
+		--build-arg AGENT_RELEASE_PUBLIC_KEY_B64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t trstctl:$(VERSION)-fips .
 
@@ -1078,6 +1080,7 @@ AGENT_PKCS11_BASE_IMAGE ?= debian:bookworm-slim
 agent-pkcs11-image: ## Build the cgo agent image that inventories PKCS#11 tokens (deploy/docker/Dockerfile.agent-pkcs11; set BUILD_IMAGE/BASE_IMAGE to pinned refs)
 	docker build -f deploy/docker/Dockerfile.agent-pkcs11 \
 		--build-arg BUILD_IMAGE=$(AGENT_PKCS11_BUILD_IMAGE) --build-arg BASE_IMAGE=$(AGENT_PKCS11_BASE_IMAGE) \
+		--build-arg AGENT_RELEASE_PUBLIC_KEY_B64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t trstctl-agent-pkcs11:$(VERSION) .
 

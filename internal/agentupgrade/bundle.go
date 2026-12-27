@@ -19,6 +19,10 @@ import (
 // ReleasePath is where the control plane serves official builds.
 const ReleasePath = "/agent-releases/"
 
+// PackagedReleasesDir is where the control-plane package puts agent releases,
+// and where a container or an archive installation may mount them.
+const PackagedReleasesDir = "/usr/share/trstctl/agent-releases"
+
 // ManifestName is the signed list of one release's builds.
 const ManifestName = "manifest.json"
 
@@ -45,23 +49,23 @@ var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
 // element.
 func PlainName(name string) bool { return plainName.MatchString(name) && !strings.Contains(name, "..") }
 
-// Releases is a folder of releases, one folder per version, that the control
-// plane serves. It holds no signing key.
-type Releases string
+// Releases are folders of releases, one folder per version, that the control
+// plane serves: the operator's own and the one of the package, side by side.
+// The first folder that has a release wins. They hold no signing key.
+type Releases []string
 
 // Versions lists the releases that have a readable manifest, oldest first.
 func (r Releases) Versions() []string {
-	if r == "" {
-		return nil
-	}
-	entries, err := os.ReadDir(string(r))
-	if err != nil {
-		return nil
-	}
 	var out []string
-	for _, e := range entries {
-		if _, err := r.Manifest(e.Name()); e.IsDir() && err == nil {
-			out = append(out, e.Name())
+	for _, folder := range r {
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if _, err := readManifest(folder, e.Name()); e.IsDir() && err == nil && !slices.Contains(out, e.Name()) {
+				out = append(out, e.Name())
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b string) int {
@@ -75,11 +79,32 @@ func (r Releases) Versions() []string {
 
 // Manifest reads one release.
 func (r Releases) Manifest(version string) (Manifest, error) {
+	_, m, err := r.find(version)
+	return m, err
+}
+
+// find returns the first folder that holds the release. A damaged copy is
+// reported only when no other folder has a good one.
+func (r Releases) find(version string) (string, Manifest, error) {
+	failed := fs.ErrNotExist
+	for _, folder := range r {
+		m, err := readManifest(folder, version)
+		if err == nil {
+			return folder, m, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			failed = err
+		}
+	}
+	return "", Manifest{}, failed
+}
+
+func readManifest(folder, version string) (Manifest, error) {
 	var m Manifest
-	if r == "" || !PlainName(version) {
+	if !PlainName(version) {
 		return m, fs.ErrNotExist
 	}
-	raw, err := os.ReadFile(filepath.Join(string(r), version, ManifestName)) // #nosec G304 -- version is one plain path element under the operator's folder (CWE-22)
+	raw, err := os.ReadFile(filepath.Join(folder, version, ManifestName)) // #nosec G304 -- version is one plain path element under the operator's folder (CWE-22)
 	if err != nil {
 		return m, err
 	}
@@ -99,16 +124,22 @@ func (r Releases) Manifest(version string) (Manifest, error) {
 
 // File returns the path of a build that the release lists, and nothing else.
 func (r Releases) File(version, name string) (string, error) {
-	m, err := r.Manifest(version)
+	folder, m, err := r.find(version)
 	if err != nil {
 		return "", err
 	}
 	for _, a := range m.Artifacts {
 		if a.File == name {
-			return filepath.Join(string(r), version, name), nil
+			return filepath.Join(folder, version, name), nil
 		}
 	}
 	return "", fs.ErrNotExist
+}
+
+// ArchiveName is the download of an official release that holds its signed
+// agent builds.
+func ArchiveName(version string) string {
+	return "trstctl-agent-releases_" + strings.TrimPrefix(version, "v") + ".tar.gz"
 }
 
 // CampaignArtifacts are the release's builds as a campaign publishes them,
@@ -125,7 +156,7 @@ func (m Manifest) CampaignArtifacts(origin string) []Artifact {
 // Check reads every build of a release and verifies its digest and signature
 // against the trusted keys. The release tooling runs it before it publishes.
 func (r Releases) Check(version string, keys [][]byte) error {
-	m, err := r.Manifest(version)
+	folder, m, err := r.find(version)
 	if err != nil {
 		return err
 	}
@@ -133,7 +164,7 @@ func (r Releases) Check(version string, keys [][]byte) error {
 		return ErrNoPublisherKey
 	}
 	for _, a := range m.Artifacts {
-		f, err := os.Open(filepath.Join(string(r), version, a.File)) // #nosec G304 -- a plain name listed in the manifest (CWE-22)
+		f, err := os.Open(filepath.Join(folder, version, a.File)) // #nosec G304 -- a plain name listed in the manifest (CWE-22)
 		if err != nil {
 			return err
 		}

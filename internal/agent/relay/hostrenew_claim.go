@@ -40,7 +40,12 @@ type hostRenewClaim struct {
 }
 
 func maintainHostRenewClaim(ctx context.Context, ch JobLeaseMaintainer, job Job) (*hostRenewClaim, error) {
-	ctx, cancel := context.WithTimeout(ctx, hostRenewMaxDuration)
+	return maintainClaim(ctx, ch, job, hostRenewMaxDuration)
+}
+
+// maintainClaim keeps one job's claim for at most limit.
+func maintainClaim(ctx context.Context, ch JobLeaseMaintainer, job Job, limit time.Duration) (*hostRenewClaim, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	g := &hostRenewClaim{ctx: ctx, cancel: cancel, done: make(chan struct{}), ch: ch, job: job}
 	if err := g.confirm(); err != nil {
 		// The claim came with a lease of its own. A control plane that is slow to answer

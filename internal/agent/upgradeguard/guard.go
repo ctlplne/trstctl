@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -93,6 +94,7 @@ func (g *Guard) drop(taken Request) {
 // Run takes the waiting request, or resumes the journal, and returns when the
 // machine runs either the new build, healthy, or the previous one.
 func (g *Guard) Run(ctx context.Context) error {
+	_ = os.Remove(g.trial()) // left by a power cut during the check of a build
 	if err := os.MkdirAll(g.Layout.State(), 0o700); err != nil {
 		return err
 	}
@@ -107,25 +109,33 @@ func (g *Guard) Run(ctx context.Context) error {
 	// The journal holds the request now. Left in the inbox, it would start the
 	// same upgrade again as soon as this one is settled.
 	g.drop(j.Request)
+	if err := g.resume(ctx, &j); err != nil {
+		return err
+	}
+	// An order that arrived meanwhile: not every service manager starts the
+	// guard again for it.
+	return g.begin(ctx)
+}
+
+// resume finishes the upgrade that the journal describes.
+func (g *Guard) resume(ctx context.Context, j *journal) error {
 	switch j.Phase {
-	case phasePreparing:
-		return g.install(ctx, &j)
-	case phaseInstalling:
-		return g.install(ctx, &j)
+	case phasePreparing, phaseInstalling:
+		return g.install(ctx, j)
 	case phaseWatching:
 		j.Starts++
 		if j.Starts >= maxStarts {
-			return g.rollBack(ctx, &j, "the machine or the guard restarted repeatedly before the new build was healthy")
+			return g.rollBack(ctx, j, "the machine or the guard restarted repeatedly before the new build was healthy")
 		}
-		if err := g.save(&j); err != nil {
+		if err := g.save(j); err != nil {
 			return err
 		}
 		if err := g.Restart(ctx); err != nil {
-			return g.rollBack(ctx, &j, "the service could not be started with the new build")
+			return g.rollBack(ctx, j, "the service could not be started with the new build")
 		}
-		return g.watch(ctx, &j)
+		return g.watch(ctx, j)
 	default:
-		return g.rollBack(ctx, &j, j.Reason)
+		return g.rollBack(ctx, j, j.Reason)
 	}
 }
 
@@ -155,6 +165,12 @@ func (g *Guard) begin(ctx context.Context) error {
 	if req.Version == current {
 		return g.finish(Result{Status: ResultUpgraded, PreviousVersion: current}, req)
 	}
+	// A package or a person has put a release on this machine that is ahead of
+	// the whole rollout since the order left: leave it.
+	if req.Previous != "" && fleet.NewerThanRollout(current, req.Version, req.Previous) {
+		return g.finish(Result{Status: ResultSuperseded, PreviousVersion: current,
+			Reason: "this machine runs the newer release " + current}, req)
+	}
 	if !g.mayInstall(current, req.Version) {
 		return g.refuse(req, current, "the build is not newer than the installed one and this machine never ran it")
 	}
@@ -169,6 +185,10 @@ func (g *Guard) begin(ctx context.Context) error {
 	if err := fleet.VerifyWithAnyKey(fleet.Artifact{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: digest, Signature: req.Signature}, req.Version, keys); err != nil {
 		_ = os.Remove(g.Layout.incoming())
 		return g.refuse(req, current, "the build does not carry the publisher's signature for this version and platform")
+	}
+	if reason := g.tryBuild(ctx, req.Version); reason != "" {
+		_ = os.Remove(g.Layout.incoming())
+		return g.refuse(req, current, reason)
 	}
 	// Keep the working build twice: one to put back, one to run the guard
 	// from should the machine stop before this upgrade is settled.
@@ -187,6 +207,50 @@ func (g *Guard) begin(ctx context.Context) error {
 		return err
 	}
 	return g.install(ctx, &j)
+}
+
+// trial is where a checked build is run once before it replaces anything:
+// beside the installed program, a folder that programs can run from, which the
+// guard's own folder need not be.
+func (g *Guard) trial() string {
+	return filepath.Join(filepath.Dir(g.Binary), ".trstctl-agent-check"+filepath.Ext(g.Binary))
+}
+
+// tryBuild asks the signed build which release it is. It returns why the build
+// is not installed, or nothing.
+func (g *Guard) tryBuild(ctx context.Context, want string) string {
+	defer func() { _ = os.Remove(g.trial()) }()
+	if _, err := copyFile(g.Layout.incoming(), g.trial(), 0o755); err != nil {
+		return "the build cannot be copied beside the installed program"
+	}
+	said, err := g.Version(ctx, g.trial())
+	if err != nil {
+		return "the new build does not start on this machine: " + err.Error()
+	}
+	if said != want {
+		return "the build calls itself " + said + ", not " + want
+	}
+	return ""
+}
+
+// replaced says that the installed program is neither the build from before nor
+// the new one: a package or a person put another there during the upgrade.
+func (g *Guard) replaced(j *journal) bool {
+	have, err := digestFile(g.Binary)
+	return err == nil && have != j.NewSHA256 && have != j.PreviousSHA256
+}
+
+// stepAside ends an upgrade that somebody else overtook, leaving their program.
+func (g *Guard) stepAside(ctx context.Context, j *journal) error {
+	g.logf("the installed program was replaced during the upgrade to %s: leaving it", j.Request.Version)
+	if err := g.report(Result{Status: ResultSuperseded, PreviousVersion: j.PreviousVersion,
+		Reason: "the installed program was replaced during the upgrade"}, j.Request); err != nil {
+		return err
+	}
+	if err := g.Restart(ctx); err != nil {
+		return fmt.Errorf("upgrade guard: the service did not start: %w", err)
+	}
+	return g.clear()
 }
 
 // mayInstall keeps a taken-over control plane or agent account from putting an
@@ -227,6 +291,9 @@ func (g *Guard) step(name string) {
 }
 
 func (g *Guard) install(ctx context.Context, j *journal) error {
+	if g.replaced(j) {
+		return g.stepAside(ctx, j)
+	}
 	j.Phase = phaseInstalling
 	if err := g.save(j); err != nil {
 		return err
@@ -252,47 +319,74 @@ func (g *Guard) install(ctx context.Context, j *journal) error {
 	return g.watch(ctx, j)
 }
 
-// health is the note of the new build, if it wrote one.
-func (g *Guard) health(j *journal) (Health, bool) {
+// beats is what the guard has seen of one process of the new build, timed by
+// the guard itself: the times in a note come from a wall clock that may step.
+type beats struct {
+	first, latest time.Time
+	written       time.Time
+	interval      time.Duration
+}
+
+// watcher follows the health note. It keeps each process apart, because a
+// second agent that shares the folder overwrites the note in turn.
+type watcher struct {
+	version string
+	seen    map[int]*beats
+}
+
+// look reads the note and returns what is known of the process that wrote it.
+func (w *watcher) look(l Layout, now time.Time) (beats, bool) {
 	var h Health
-	if err := readDocument(g.Layout.healthFile(), &h); err != nil || h.Version != j.Request.Version {
-		return Health{}, false
+	if err := readDocument(l.healthFile(), &h); err != nil || h.Version != w.version {
+		return beats{}, false
 	}
-	return h, true
+	b := w.seen[h.PID]
+	if b == nil {
+		if len(w.seen) >= maxProcesses {
+			clear(w.seen)
+		}
+		b = &beats{first: now}
+		w.seen[h.PID] = b
+	}
+	if !h.LastBeat.Equal(b.written) {
+		b.latest, b.written = now, h.LastBeat
+	}
+	b.interval = time.Duration(h.IntervalSeconds) * time.Second
+	return *b, true
 }
 
-// healthy is the whole definition: the new build started, read its identity,
-// reached the control plane over its mutually authenticated channel and kept
-// getting its heartbeats accepted for the settle time, in one process.
-func (g *Guard) healthy(j *journal) bool {
-	h, ok := g.health(j)
-	return ok && h.LastBeat.Sub(h.FirstBeat) >= orDefault(g.Settle, DefaultSettle)
-}
+// maxProcesses bounds what is remembered of a build that keeps restarting.
+const maxProcesses = 64
 
-// watch waits for the new build's heartbeats. A control plane that does not
-// answer at all says nothing about the build, so the wait then goes on, up to
-// the outage window.
+// watch waits for the new build's heartbeats. Healthy is the whole definition:
+// the new build started, read its identity, reached the control plane over its
+// mutually authenticated channel and kept getting its heartbeats accepted for
+// the settle time, in one process. A control plane that does not answer at all
+// says nothing about the build, so the wait then goes on, up to the outage
+// window.
 func (g *Guard) watch(ctx context.Context, j *journal) error {
 	window := orDefault(g.Window, DefaultWindow)
+	settle := orDefault(g.Settle, DefaultSettle)
 	start := time.Now()
 	deadline := start.Add(window)
 	outage := orDefault(g.OutageWindow, DefaultOutageWindow)
 	ticker := time.NewTicker(orDefault(g.Poll, 2*time.Second))
 	defer ticker.Stop()
+	w := &watcher{version: j.Request.Version, seen: map[int]*beats{}}
 	for {
-		// A control plane that asks for heartbeats far apart needs a longer
-		// look, from the first one on; the outage window still bounds it.
-		if h, ok := g.health(j); ok {
-			enough := h.FirstBeat.Add(orDefault(g.Settle, DefaultSettle) + 2*time.Duration(h.IntervalSeconds)*time.Second)
+		if b, ok := w.look(g.Layout, time.Now()); ok {
+			if b.latest.Sub(b.first) >= settle {
+				if err := g.remember(j.Request.Version); err != nil {
+					return err
+				}
+				return g.finish(Result{Status: ResultUpgraded, PreviousVersion: j.PreviousVersion}, j.Request)
+			}
+			// A control plane that asks for heartbeats far apart needs a longer
+			// look, from the first one on; the outage window still bounds it.
+			enough := b.first.Add(settle + 2*b.interval)
 			if enough.After(deadline) && enough.Before(start.Add(outage)) {
 				deadline = enough
 			}
-		}
-		if g.healthy(j) {
-			if err := g.remember(j.Request.Version); err != nil {
-				return err
-			}
-			return g.finish(Result{Status: ResultUpgraded, PreviousVersion: j.PreviousVersion}, j.Request)
 		}
 		if now := time.Now(); now.After(deadline) {
 			if g.Reachable != nil && j.Request.ControlPlane != "" && now.Sub(start) < outage &&
@@ -311,6 +405,9 @@ func (g *Guard) watch(ctx context.Context, j *journal) error {
 }
 
 func (g *Guard) rollBack(ctx context.Context, j *journal, reason string) error {
+	if g.replaced(j) {
+		return g.stepAside(ctx, j)
+	}
 	j.Phase, j.Reason = phaseRollingBack, reason
 	if err := g.save(j); err != nil {
 		return err

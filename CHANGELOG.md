@@ -23,6 +23,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   halts the rollout, switched-off machines upgrade when they return, and releases carry signed
   agent builds. `--self-upgrade` now needs the upgrade guard: run
   `trstctl-agent upgrade-setup --allow`.
+- Upgrade rollouts hold up for large and mixed fleets. Agent builds have download places of their own
+  (`bulkheads.agent_downloads`), and agents wait, retry and resume. A machine that somebody upgraded
+  further, or changed back, is left alone and shown so. The upgrade guard checks that the signed build
+  starts and names its release. Container images and archives trust the official key, releases publish
+  `trstctl-agent-releases_<version>.tar.gz`, and Helm can mount it (`agentChannel.releasesVolume`). The
+  owner's publisher key file must be writable by an administrator only.
 - The report retention (`audit.report_retention`) needs an Enterprise license, like the scheduled reports themselves: without one no report is removed, and the server says so at start. Schedules, saved reports and legal holds stay.
 - **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
   and until when; a center collects over the network or reads carried, signed files, shows doubles

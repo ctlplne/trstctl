@@ -40,7 +40,9 @@ def main():
     ldflags = (f"-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version={args.tag} "
                f"-X trstctl.com/trstctl/internal/buildinfo.commit={commit} "
                f"-X trstctl.com/trstctl/internal/buildinfo.date={date} "
-               f"-X trstctl.com/trstctl/internal/license.builtinPubKeysB64={os.getenv('LICENSE_KEYS_B64', '')}")
+               f"-X trstctl.com/trstctl/internal/license.builtinPubKeysB64={os.getenv('LICENSE_KEYS_B64', '')} "
+               f"-X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64="
+               f"{os.getenv('AGENT_RELEASE_PUBLIC_KEY_B64', '')}")
     args.output.mkdir(parents=True, exist_ok=True)
     archive = args.output / f"trstctl_{args.tag[1:]}_{args.platform}.tar.gz"
     with tempfile.TemporaryDirectory() as tmp:
@@ -83,6 +85,9 @@ def main():
             if not version.startswith(f"{name} {args.tag} (commit {commit}, built {date}, {goos}/{goarch}, "):
                 raise ValueError(f"{name} did not report the requested release identity: {version}")
             print(version)
+        if os.getenv("AGENT_RELEASE_PUBLIC_KEY_B64") and not subprocess.check_output(
+                [extracted / "trstctl-agent", "upgrade-keys"], text=True).strip():
+            raise ValueError("trstctl-agent does not trust the official agent release key")
 
 
 if __name__ == "__main__":

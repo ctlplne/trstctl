@@ -41,14 +41,14 @@ func TestReleaseSigningAndTrustChecks(t *testing.T) {
 	if err := run([]string{"check", "-releases", dir, "-version", "v1.2.3", "-pub", pub}); err != nil {
 		t.Fatal(err)
 	}
-	m, err := fleet.Releases(dir).Manifest("v1.2.3")
+	m, err := (fleet.Releases{dir}).Manifest("v1.2.3")
 	if err != nil || len(m.Artifacts) != 2 {
 		t.Fatalf("manifest %+v, %v", m, err)
 	}
 	if got := m.CampaignArtifacts("https://cp:8443/")[0].URL; got != "https://cp:8443/agent-releases/v1.2.3/trstctl-agent_linux_amd64" {
 		t.Fatalf("url %s", got)
 	}
-	if _, err := fleet.Releases(dir).File("v1.2.3", "../release.key"); err == nil {
+	if _, err := (fleet.Releases{dir}).File("v1.2.3", "../release.key"); err == nil {
 		t.Fatal("served a file outside the release")
 	}
 	if err := run([]string{"check", "-releases", dir, "-version", "v1.2.3", "-pub", testPub}); err == nil {

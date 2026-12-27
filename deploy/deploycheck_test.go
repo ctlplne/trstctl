@@ -1590,6 +1590,7 @@ func haValues() map[string]any {
 			"protocol_http":   map[string]any{"workers": 8, "queue": 64},
 			"public_http":     map[string]any{"workers": 8, "queue": 64},
 			"revocation_http": map[string]any{"workers": 4, "queue": 64},
+			"agent_downloads": map[string]any{"workers": 32, "queue": 1},
 			"agent":           map[string]any{"workers": 16, "queue": 1024},
 		},
 		"postgres": map[string]any{"mode": "external", "dsn": "", "existingSecret": "trstctl-db", "existingSecretKey": "dsn"}, // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)

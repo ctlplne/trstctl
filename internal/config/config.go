@@ -3327,6 +3327,7 @@ type Bulkheads struct {
 	ProtocolHTTP              BulkheadLimit  `json:"protocol_http"`
 	PublicHTTP                BulkheadLimit  `json:"public_http"`
 	RevocationHTTP            BulkheadLimit  `json:"revocation_http"`
+	AgentDownloads            BulkheadLimit  `json:"agent_downloads"`
 	// KMIP is connection-scoped: a worker is held for a whole client
 	// connection, TLS handshake included, so it must never share the
 	// request-scoped protocols lane (AN-7). This field was missing after the
@@ -3377,6 +3378,8 @@ func defaultBulkheads() Bulkheads {
 			out.PublicHTTP = limit
 		case bulkhead.SubsystemRevocationHTTP:
 			out.RevocationHTTP = limit
+		case bulkhead.SubsystemAgentDownloads:
+			out.AgentDownloads = limit
 		case bulkhead.SubsystemKMIP:
 			out.KMIP = limit
 		case bulkhead.SubsystemAgent:
@@ -3426,6 +3429,7 @@ func (b Bulkheads) items() []bulkheadLimitItem {
 		{name: bulkhead.SubsystemProtocolHTTP, limit: b.ProtocolHTTP},
 		{name: bulkhead.SubsystemPublicHTTP, limit: b.PublicHTTP},
 		{name: bulkhead.SubsystemRevocationHTTP, limit: b.RevocationHTTP},
+		{name: bulkhead.SubsystemAgentDownloads, limit: b.AgentDownloads},
 		{name: bulkhead.SubsystemKMIP, limit: b.KMIP},
 		{name: bulkhead.SubsystemAgent, limit: b.Agent},
 		{name: bulkhead.SubsystemGatewayCommands, limit: b.GatewayCommands},
@@ -5285,6 +5289,8 @@ func applyBulkheadEnv(getenv func(string) string, b *Bulkheads) {
 	setInt(getenv, "TRSTCTL_BULKHEAD_PROTOCOL_HTTP_QUEUE", &b.ProtocolHTTP.Queue)
 	setInt(getenv, "TRSTCTL_BULKHEAD_PUBLIC_HTTP_WORKERS", &b.PublicHTTP.Workers)
 	setInt(getenv, "TRSTCTL_BULKHEAD_PUBLIC_HTTP_QUEUE", &b.PublicHTTP.Queue)
+	setInt(getenv, "TRSTCTL_BULKHEAD_AGENT_DOWNLOADS_WORKERS", &b.AgentDownloads.Workers)
+	setInt(getenv, "TRSTCTL_BULKHEAD_AGENT_DOWNLOADS_QUEUE", &b.AgentDownloads.Queue)
 	setInt(getenv, "TRSTCTL_BULKHEAD_REVOCATION_HTTP_WORKERS", &b.RevocationHTTP.Workers)
 	setInt(getenv, "TRSTCTL_BULKHEAD_REVOCATION_HTTP_QUEUE", &b.RevocationHTTP.Queue)
 	setInt(getenv, "TRSTCTL_BULKHEAD_KMIP_WORKERS", &b.KMIP.Workers)

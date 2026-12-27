@@ -114,6 +114,19 @@ func prepareFoldersAtStart(layout upgradeguard.Layout) error {
 	return prepareUpgradeFolders(layout, "")
 }
 
+// guardOutput is where the guard writes what it does. Its process has no
+// console, so it keeps a file beside its journal.
+func guardOutput(layout upgradeguard.Layout, fallback io.Writer) io.Writer {
+	if err := os.MkdirAll(layout.State(), 0o700); err != nil {
+		return fallback
+	}
+	f, err := os.OpenFile(filepath.Join(layout.State(), "guard.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- fixed name under the guard's folder (CWE-22)
+	if err != nil {
+		return fallback
+	}
+	return f // closed when the guard's process ends
+}
+
 func guardFinished(ctx context.Context) {
 	_ = runCommand(ctx, "schtasks.exe", "/Delete", "/TN", guardTask, "/F")
 }

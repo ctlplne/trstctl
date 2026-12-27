@@ -8456,11 +8456,13 @@
                 },
                 "state": {
                   "enum": [
+                    "queued",
                     "upgrading",
                     "off",
                     "held",
                     "failed",
-                    "silent"
+                    "silent",
+                    "newer"
                   ],
                   "type": "string"
                 },
@@ -8479,6 +8481,10 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "holding_total": {
+            "description": "How many machines the holding filter matches; holding carries one page of them.",
+            "type": "integer"
           },
           "id": {
             "format": "uuid",
@@ -93206,6 +93212,32 @@
     "/api/v1/agents/upgrade-campaign": {
       "get": {
         "operationId": "getAgentUpgradeCampaign",
+        "parameters": [
+          {
+            "description": "list only machines in this state: queued, upgrading, off, held, newer, failed or silent",
+            "in": "query",
+            "name": "holding_state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "how many machines of the list to skip",
+            "in": "query",
+            "name": "holding_offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "how many machines to list, up to 200 (the default)",
+            "in": "query",
+            "name": "holding_limit",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

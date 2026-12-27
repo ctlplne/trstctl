@@ -79,6 +79,8 @@ type Request struct {
 	// whether it answers, to tell a broken build from a control plane that is
 	// down.
 	ControlPlane string `json:"control_plane,omitempty"`
+	// Previous is the release that the rollout takes the fleet away from.
+	Previous string `json:"previous_version,omitempty"`
 }
 
 // Usable reports whether the folders that setup makes are there.
@@ -96,6 +98,9 @@ const (
 	ResultUpgraded   = "upgraded"
 	ResultRolledBack = "rolled_back"
 	ResultRefused    = "refused"
+	// ResultSuperseded: a release was put on the machine by other means, which
+	// the guard does not undo.
+	ResultSuperseded = "superseded"
 )
 
 // Result is what became of the latest request.

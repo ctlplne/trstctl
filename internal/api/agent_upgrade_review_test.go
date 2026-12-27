@@ -76,7 +76,7 @@ func TestUpgradeReviewRejectsPartialReads(t *testing.T) {
 	a := New(nil, nil, nil)
 	for _, failure := range []string{"ring counts", "version counts", "machine states", "functional checks"} {
 		w := httptest.NewRecorder()
-		a.serveUpgradeReview(w, t.Context(), "fixture", unavailableUpgradeMetric(failure))
+		a.serveUpgradeReview(w, t.Context(), "fixture", unavailableUpgradeMetric(failure), holdingPage{limit: maxHeldMachines})
 		body := w.Body.String()
 		if w.Code != http.StatusServiceUnavailable || !strings.Contains(body, failure) || strings.Contains(body, "review_revision") || strings.Contains(body, "internal fixture failure") {
 			t.Fatalf("partial %s returned HTTP %d %s", failure, w.Code, body)

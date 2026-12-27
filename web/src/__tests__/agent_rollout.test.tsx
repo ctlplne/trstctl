@@ -80,6 +80,40 @@ describe("operator rollout controls", () => {
     hidden(resume);
     hidden(open);
   });
+  it("lists the machines that are behind in words, by state and a page at a time, with a link to each", async () => {
+    const user = userEvent.setup();
+    const machine = (i: number, state: "held" | "off") => ({
+      agent_id: `agent-${state}-${i}`,
+      name: `${state}-${i}`,
+      ring: "broad",
+      version: "v1",
+      state,
+      reason: "switched off or unreachable",
+      self_healing: true,
+    });
+    const snapshot: RolloutSnapshot = {
+      ...running,
+      machines: { held: 1, off: 70, upgraded: 900 },
+      holding: Array.from({ length: 71 }, (_, i) => machine(i, i === 0 ? "held" : "off")),
+      holding_total: 71,
+    };
+    apiMock.agentUpgradeCampaign.mockResolvedValue({ ...snapshot, holding: [machine(50, "off")], holding_total: 71 });
+    render(
+      <MemoryRouter>
+        <AgentRollout campaign={snapshot} agents={[member]} reload={reload} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("On the target release: 900")).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(51);
+    expect(screen.getByRole("link", { name: "off-1" })).toHaveAttribute("href", "/agents?agent=agent-off-1");
+    expect(screen.getAllByRole("cell", { name: "Broad group" })).toHaveLength(50);
+    expect(screen.getByText("Showing 1 to 50 of 71")).toBeInTheDocument();
+    await user.click(buttons("Next machines"));
+    expect(apiMock.agentUpgradeCampaign).toHaveBeenLastCalledWith({ holding_state: "", holding_offset: 50, holding_limit: 50 });
+    expect(await screen.findByText("Showing 51 to 51 of 71")).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Show machines" }), "off");
+    expect(apiMock.agentUpgradeCampaign).toHaveBeenLastCalledWith({ holding_state: "off", holding_offset: 0, holding_limit: 50 });
+  });
   it("does not surface a control without a review revision", () => {
     render(view({ ...running, review_revision: undefined }));
     hidden(pause);

@@ -1555,7 +1555,8 @@ export interface AgentUpgradeCampaign {
   functional_checks?: { failed: number; passed: number; pending: number };
   guidance: string;
   halted_at_ring?: string;
-  holding?: ({ agent_id: string; name: string; reason?: string; ring: string; self_healing: boolean; state: "upgrading" | "off" | "held" | "failed" | "silent"; version: string })[];
+  holding?: ({ agent_id: string; name: string; reason?: string; ring: string; self_healing: boolean; state: "queued" | "upgrading" | "off" | "held" | "failed" | "silent" | "newer"; version: string })[];
+  holding_total?: number;
   id?: string;
   machines?: Record<string, unknown>;
   maintenance_windows?: UpgradeWindow[];

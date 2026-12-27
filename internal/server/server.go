@@ -2107,7 +2107,7 @@ func (s *Server) configureAgentEnrollment(ctx context.Context, d Deps) error {
 			return errors.New("server: agent channel enabled but the agent CA could not be provisioned")
 		}
 	}
-	s.agentReleases = releasesFolder(d.AgentReleasesDir)
+	s.agentReleases = releaseFolders(d.AgentReleasesDir, fleet.PackagedReleasesDir)
 	if d.AgentUpgradePublisherKeyFile != "" {
 		raw, err := os.ReadFile(d.AgentUpgradePublisherKeyFile) // #nosec G304 -- operator-configured key file path (CWE-22)
 		if err != nil {
@@ -3679,7 +3679,10 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	mux.Handle("POST /api/v1/switching/imports", switchingImports)
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/v1/", apiHandler)
-	mux.Handle("GET "+fleet.ReleasePath+"{version}/{file}", publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, releaseDownloads(s.agentReleases))))
+	// Agent builds are large and slow to fetch, so they have places of their
+	// own and never keep a sign-in or a token exchange waiting.
+	mux.Handle("GET "+fleet.ReleasePath+"{version}/{file}", bulkheadHandlerRetryAfter(s.bulk, bulkhead.SubsystemAgentDownloads,
+		downloadRetryAfter, releaseDownloads(s.agentReleases, downloadMinBytesPerSecond, downloadGrace)))
 	mux.Handle("/auth/", publicHandler)
 	// Only the status route: /setup itself is the console page that claims the install.
 	mux.Handle("GET /setup/status", publicHandler)

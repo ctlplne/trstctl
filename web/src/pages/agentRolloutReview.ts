@@ -98,6 +98,11 @@ const artifact = z.object({
     .regex(/^[A-Za-z0-9+/]{86}==$/),
 });
 export const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+const maintenanceWindow = z.object({
+  days: z.array(z.enum(days)).min(1),
+  start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  minutes: z.number().int().min(15).max(1440),
+});
 export const rolloutInput = z
   .object({
     mode: z.enum(["observe", "dispatch", "release"]),
@@ -105,14 +110,11 @@ export const rolloutInput = z
     release: z.string(),
     soak_seconds: z.number().int().min(0).max(604800),
     batch_size: z.number().int().min(0).max(1000),
-    window_day: z.enum([...days, ""]),
-    window_start: z.string(),
-    window_minutes: z.number().int().min(15).max(1440),
+    windows: z.array(maintenanceWindow).max(14),
     artifacts: z.array(artifact),
   })
   .refine(({ mode, release }) => mode !== "release" || release !== "", { path: ["release"] })
   .refine(({ mode, target_version }) => mode === "release" || target_version !== "", { path: ["target_version"] })
-  .refine(({ window_day, window_start }) => window_day === "" || /^([01]\d|2[0-3]):[0-5]\d$/.test(window_start), { path: ["window_start"] })
   .refine(
     ({ mode, artifacts }) =>
       mode !== "dispatch"
@@ -123,12 +125,12 @@ export const rolloutInput = z
 
 // startRequest is the exact request a reviewed start sends.
 export function startRequest(input: z.infer<typeof rolloutInput>): AgentUpgradeCampaignInput {
-  const { mode, artifacts, release, target_version, soak_seconds, batch_size, window_day, window_start, window_minutes } = input;
+  const { mode, artifacts, release, target_version, soak_seconds, batch_size, windows } = input;
   return {
     soak_seconds,
     ...(mode === "release" ? { release } : { target_version }),
     ...(mode === "dispatch" ? { artifacts } : {}),
     ...(batch_size > 0 ? { batch_size } : {}),
-    ...(window_day ? { maintenance_windows: [{ days: [window_day], start: window_start, minutes: window_minutes }] } : {}),
+    ...(windows.length > 0 ? { maintenance_windows: windows } : {}),
   };
 }

@@ -16,7 +16,7 @@ const active = {
   guidance: "",
 } as const;
 // What the form holds when nobody touched the pace of the rollout.
-const unpaced = { release: "", batch_size: 0, window_day: "", window_start: "", window_minutes: 240 } as const;
+const unpaced = { release: "", batch_size: 0, windows: [] as [] };
 
 describe("campaign operator evidence", () => {
   it("distinguishes a pause from a historical halt and uses canary before first dispatch", () => {
@@ -93,16 +93,16 @@ describe("campaign operator evidence", () => {
       soak_seconds: 0,
       artifacts: [],
       batch_size: 25,
-      window_day: "sun",
-      window_start: "02:30",
-    } as const;
-    expect(startRequest(rolloutInput.parse(input))).toEqual({
+      windows: [{ days: ["sun"], start: "02:30", minutes: 240 }],
+    };
+    const second = { days: ["mon", "thu"], start: "23:00", minutes: 120 };
+    expect(startRequest(rolloutInput.parse({ ...input, windows: [...input.windows, second] }))).toEqual({
       target_version: "v2",
       soak_seconds: 0,
       batch_size: 25,
-      maintenance_windows: [{ days: ["sun"], start: "02:30", minutes: 240 }],
+      maintenance_windows: [{ days: ["sun"], start: "02:30", minutes: 240 }, second],
     });
-    for (const wrong of [{ window_start: "" }, { window_start: "24:00" }, { window_minutes: 5 }, { batch_size: 1001 }, { batch_size: -1 }])
-      expect(rolloutInput.safeParse({ ...input, ...wrong }).success).toBe(false);
+    const broken = [{ start: "" }, { start: "24:00" }, { minutes: 5 }, { days: [] }].map((change) => ({ windows: [{ ...second, ...change }] }));
+    for (const wrong of [...broken, { batch_size: 1001 }, { batch_size: -1 }]) expect(rolloutInput.safeParse({ ...input, ...wrong }).success).toBe(false);
   });
 });

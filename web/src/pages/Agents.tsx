@@ -6,6 +6,7 @@ import { hasPermission } from "@/lib/access";
 import { useCan } from "@/components/rbac";
 import { useAuth } from "@/auth/AuthProvider";
 import { AgentRollout } from "./AgentRollout";
+import { rolloutWords } from "./agentRolloutWords";
 import { CredentialChip } from "@/components/CredentialChip";
 import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
 import { HostDeployChoice } from "@/components/HostDeployChoice";
@@ -195,6 +196,10 @@ function ScopedAgents() {
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [enrollmentOpen, setEnrollmentOpen] = useState(false);
   const [open, setOpen] = useState<Record<AgentDisclosure, boolean>>(() => ({ fleet: searchParams.has("agent"), trust: false, operations: false }));
+  // A link to one agent, as from the rollout's list, opens the fleet.
+  useEffect(() => {
+    if (linkedAgent) setOpen((current) => ({ ...current, fleet: true }));
+  }, [linkedAgent]);
   const [campaign, setCampaign] = useState<AgentUpgradeCampaign | null>(null);
   const [jobPosture, setJobPosture] = useState<AgentJobPosture | null>(null);
   const [operationsLoading, setOperationsLoading] = useState(false);
@@ -622,7 +627,11 @@ function ScopedAgents() {
                   }
                 />
               </div>
-              {selected && <AgentDetail agent={selected} onChanged={() => void load()} />}
+              {selected && (
+                <div ref={selected.id === linkedAgent ? bringIntoView : undefined}>
+                  <AgentDetail agent={selected} onChanged={() => void load()} />
+                </div>
+              )}
             </section>
           )}
         </div>
@@ -1112,6 +1121,11 @@ function ScopedAgents() {
   );
 }
 
+// bringIntoView shows the agent that a link named: the link may sit far below it.
+function bringIntoView(element: HTMLElement | null) {
+  element?.scrollIntoView?.({ block: "start" });
+}
+
 function AgentDetails({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: (open: boolean) => void; children: ReactNode }) {
   return (
     <details className="rounded-panel border border-border bg-card shadow-elevation1" open={open} onToggle={(event) => onToggle(event.currentTarget.open)}>
@@ -1133,6 +1147,7 @@ function AgentOperationsEvidence({
   error: string | null;
 }) {
   const { t, formatDateTime: formatAgentTime } = useTranslation();
+  const words = rolloutWords(t);
   if (loading) return <LoadingState>{t("agents.design.operationsLoading")}</LoadingState>;
   if (error) return <ErrorState title={t("agents.design.operationsError")}>{error}</ErrorState>;
   if (!campaign) return <p className="text-sm text-muted-foreground">{t("agents.design.operationsWaiting")}</p>;
@@ -1151,7 +1166,7 @@ function AgentOperationsEvidence({
         <dl className="grid gap-2 text-sm">
           <div>
             <dt className="font-medium text-muted-foreground">{t("agents.design.campaignState")}</dt>
-            <dd>{campaign.active ? (campaign.status ?? t("agents.design.campaignActive")) : t("agents.design.noCampaign")}</dd>
+            <dd>{campaign.active ? (campaign.status ? words.status(campaign.status) : t("agents.design.campaignActive")) : t("agents.design.noCampaign")}</dd>
           </div>
           {campaign.target_version && (
             <div>
@@ -1174,7 +1189,13 @@ function AgentOperationsEvidence({
         )}
         {rings.length > 0 && (
           <p className="text-sm text-muted-foreground">
-            {t("agents.design.rings", { rings: rings.map(([ring, count]) => `${ring} ${String(count)}`).join(", ") })}
+            {t("agents.design.rings", {
+              rings: rings
+                .map(([ring, count]) =>
+                  t("agents.rollout.stateCount", { state: ring === "unassigned" ? t("agents.rollout.unassigned") : words.ring(ring), count: String(count) }),
+                )
+                .join(", "),
+            })}
           </p>
         )}
         {campaign.guidance && <p className="text-sm text-muted-foreground">{campaign.guidance}</p>}

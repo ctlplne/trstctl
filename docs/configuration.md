@@ -7630,6 +7630,13 @@ must have positive worker and queue limits; `TRSTCTL_BULKHEAD_PROTOCOL_HTTP_WORK
 and `TRSTCTL_BULKHEAD_PROTOCOL_HTTP_QUEUE` override the HTTP lane.
 `bulkheads.public_http` isolates sign-in, enrollment, SCIM, OAuth exchange,
 and published key routes; `bulkheads.revocation_http` isolates OCSP and CRL.
+`bulkheads.agent_downloads` bounds the agent builds sent out at once during an
+upgrade rollout (32 by default; `TRSTCTL_BULKHEAD_AGENT_DOWNLOADS_WORKERS` and
+`TRSTCTL_BULKHEAD_AGENT_DOWNLOADS_QUEUE`). One download holds its place for as
+long as its line takes, so these places are separate from sign-in. Beyond the
+bound the answer is 503 with `Retry-After`, and the agent waits and asks again.
+A download slower than 32 KiB per second is ended; the agent resumes it where it
+stopped.
 The main listener allows one minute to receive a complete request and caps
 each client's simultaneous body-bearing requests at half that route pool's
 workers. A full per-client slot returns 429 with `Retry-After`.

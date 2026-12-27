@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useAuth } from "@/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -24,6 +25,8 @@ import {
   type RolloutAgent,
   type RolloutSnapshot,
 } from "./agentRolloutReview";
+import { RolloutMachines } from "./AgentRolloutMachines";
+import { rolloutWords } from "./agentRolloutWords";
 
 const placement = z.object({ agent_id: z.string().min(1), ring: z.enum([...rings, ""]) });
 const automatic = z.object({ canary_count: z.number().int().min(1), early_percent: z.number().int().min(1).max(90) });
@@ -53,6 +56,7 @@ export function AgentRollout(props: Props) {
 
 function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me }) {
   const { t } = useTranslation();
+  const words = rolloutWords(t);
   const [form, setForm] = useState<Editor | null>(null);
   const [review, setReview] = useState<Decision | null>(null);
   const [busy, setBusy] = useState(false);
@@ -103,7 +107,7 @@ function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me 
       {c.active && (
         <>
           <p className="break-words">
-            {t("agents.rollout.active", { id: c.id ?? "—", state: c.status ?? "—", target: c.target_version ?? "—", ring: ring ?? "—" })}
+            {t("agents.rollout.active", { id: c.id ?? "—", state: words.status(c.status), target: c.target_version ?? "—", ring: words.ring(ring) })}
           </p>
           <p>
             {typeof c.observe_only !== "boolean"
@@ -112,7 +116,7 @@ function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me 
                 ? t("agents.rollout.observeHelp")
                 : t("agents.rollout.dispatchHelp")}
           </p>
-          <p>{t("agents.rollout.round", { round: String(c.dispatch_round ?? 0), ring: c.dispatched_ring || "—", soak: String(c.soak_seconds ?? "—") })}</p>
+          <p>{t("agents.rollout.round", { round: String(c.dispatch_round ?? 0), ring: words.ring(c.dispatched_ring), soak: String(c.soak_seconds ?? "—") })}</p>
           {c.reason && <p className="whitespace-pre-wrap break-words">{c.reason}</p>}
           {c.functional_checks ? (
             <p>
@@ -128,7 +132,7 @@ function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me 
           {!control && (canManage || canPause) && <p>{t("agents.rollout.unknown")}</p>}
         </>
       )}
-      <Machines campaign={c} />
+      <RolloutMachines campaign={c} />
       {feedback && <p role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}
       {feedback && !feedback.ok && (
         <Button type="button" variant="outline" onClick={() => reload()}>
@@ -277,6 +281,7 @@ async function applyRollout(c: RolloutSnapshot, { command: cmd, key }: Decision,
 
 function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campaign: RolloutSnapshot }) {
   const { t } = useTranslation();
+  const words = rolloutWords(t);
   switch (cmd.kind) {
     case "assign":
       return (
@@ -284,8 +289,8 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
           {t("agents.rollout.agentPlan", {
             name: cmd.name,
             id: cmd.input.agent_id,
-            from: cmd.before || t("agents.rollout.unassigned"),
-            to: cmd.input.ring || t("agents.rollout.unassigned"),
+            from: cmd.before ? words.ring(cmd.before) : t("agents.rollout.unassigned"),
+            to: cmd.input.ring ? words.ring(cmd.input.ring) : t("agents.rollout.unassigned"),
           })}
         </p>
       );
@@ -298,9 +303,9 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
     case "back":
       return <p>{t("agents.rollout.backPlan", { version: c.previous_version ?? "—", target: c.target_version ?? "—" })}</p>;
     case "pause":
-      return <p>{t("agents.rollout.pausePlan", { ring: resumeRing(c) ?? "—" })}</p>;
+      return <p>{t("agents.rollout.pausePlan", { ring: words.ring(resumeRing(c)) })}</p>;
     case "resume":
-      return <p>{t("agents.rollout.resumePlan", { ring: resumeRing(c) ?? "—" })}</p>;
+      return <p>{t("agents.rollout.resumePlan", { ring: words.ring(resumeRing(c)) })}</p>;
     case "start":
       return (
         <>
@@ -312,15 +317,16 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
           </p>
           <p>{t(cmd.input.mode === "observe" ? "agents.rollout.observeHelp" : "agents.rollout.dispatchHelp")}</p>
           <p>{t("agents.rollout.pacePlan", { batch: String(cmd.input.batch_size || 50) })}</p>
-          {cmd.input.window_day && (
-            <p>
+          {cmd.input.windows.length > 0 && <p>{t("agents.rollout.windowsPlan")}</p>}
+          {cmd.input.windows.map((window, i) => (
+            <p key={i}>
               {t("agents.rollout.windowPlan", {
-                day: cmd.input.window_day,
-                start: cmd.input.window_start,
-                minutes: String(cmd.input.window_minutes),
+                days: window.days.map((day) => words.day(day)).join(", "),
+                start: window.start,
+                minutes: String(window.minutes),
               })}
             </p>
-          )}
+          ))}
           {cmd.input.artifacts.map((build) => (
             <p key={build.os + "/" + build.arch} className="break-all font-mono text-xs">
               {build.os}/{build.arch} · {build.url} · {build.sha256} · {build.signature}
@@ -331,40 +337,10 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
   }
 }
 
-// Machines counts where the fleet stands and names what holds the rest back.
-function Machines({ campaign: c }: { campaign: RolloutSnapshot }) {
-  const { t } = useTranslation();
-  if (!c.machines) return null;
-  const count = (state: string) => String(Number(c.machines?.[state] ?? 0));
-  return (
-    <>
-      <p>
-        {t("agents.rollout.machines", {
-          upgraded: count("upgraded"),
-          upgrading: count("upgrading"),
-          queued: count("queued"),
-          off: count("off"),
-          held: count("held"),
-          failed: count("failed"),
-          silent: count("silent"),
-        })}
-      </p>
-      {c.holding && c.holding.length > 0 && (
-        <ul className="grid gap-1" aria-label={t("agents.rollout.holding")}>
-          {c.holding.map((m) => (
-            <li key={m.agent_id} className="break-words">
-              {[m.name, m.version || "—", m.state, m.reason].filter(Boolean).join(" · ")}
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
 type Prepare = { prepare: (command: Command) => void };
 function PlaceAgent({ members, prepare }: Prepare & { members: RolloutAgent[] }) {
   const { t } = useTranslation();
+  const words = rolloutWords(t);
   const {
     register,
     handleSubmit,
@@ -390,7 +366,7 @@ function PlaceAgent({ members, prepare }: Prepare & { members: RolloutAgent[] })
           <option value="">{t("agents.rollout.choose")}</option>
           {members.map((a) => (
             <option key={a.id} value={a.id}>
-              {a.name} · {a.id} · {a.upgrade_ring || t("agents.rollout.unassigned")}
+              {a.name} · {a.id} · {a.upgrade_ring ? words.ring(a.upgrade_ring) : t("agents.rollout.unassigned")}
             </option>
           ))}
         </Select>
@@ -400,7 +376,7 @@ function PlaceAgent({ members, prepare }: Prepare & { members: RolloutAgent[] })
         <Select {...register("ring")}>
           {rings.map((value) => (
             <option key={value} value={value}>
-              {value}
+              {words.ring(value)}
             </option>
           ))}
           <option value="">{t("agents.rollout.unassigned")}</option>
@@ -462,13 +438,13 @@ function StartRollout({ prepare, releases }: Prepare & { releases: string[] }) {
       target_version: "",
       release: "",
       batch_size: 0,
-      window_day: "",
-      window_start: "",
-      window_minutes: 240,
+      windows: [],
     },
   });
   const { fields, append, remove, replace } = useFieldArray({ control, name: "artifacts" });
   const mode = useWatch({ control, name: "mode" });
+  const windows = useFieldArray({ control, name: "windows" });
+  const words = rolloutWords(t);
   return (
     <form noValidate className="grid gap-3" onSubmit={handleSubmit((input) => prepare({ kind: "start", input }))}>
       {mode === "release" ? (
@@ -508,26 +484,44 @@ function StartRollout({ prepare, releases }: Prepare & { releases: string[] }) {
         {t("agents.rollout.batch")}
         <Input type="number" min="0" max="1000" aria-invalid={!!errors.batch_size} {...register("batch_size", { valueAsNumber: true })} />
       </label>
-      <label>
-        {t("agents.rollout.windowDay")}
-        <Select {...register("window_day")}>
-          <option value="">{t("agents.rollout.anyTime")}</option>
-          {days.map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        </Select>
-      </label>
-      <label>
-        {t("agents.rollout.windowStart")}
-        <Input aria-invalid={!!errors.window_start} {...register("window_start")} />
-      </label>
-      <label>
-        {t("agents.rollout.windowMinutes")}
-        <Input type="number" min="15" max="1440" {...register("window_minutes", { valueAsNumber: true })} />
-      </label>
-      {(errors.batch_size || errors.window_start || errors.window_minutes) && <p role="alert">{t("agents.rollout.paceError")}</p>}
+      {windows.fields.length === 0 && <p>{t("agents.rollout.windowNone")}</p>}
+      {windows.fields.map((field, i) => (
+        <fieldset className="grid gap-2 border border-border p-3" key={field.id}>
+          <legend>{t("agents.rollout.windowLegend", { number: String(i + 1) })}</legend>
+          <fieldset className="flex flex-wrap gap-3" aria-invalid={!!errors.windows?.[i]?.days}>
+            <legend>{t("agents.rollout.windowDays")}</legend>
+            {days.map((day) => (
+              <label key={day} className="flex items-center gap-1">
+                <Checkbox value={day} {...register(`windows.${i}.days`)} />
+                {words.day(day)}
+              </label>
+            ))}
+          </fieldset>
+          <label>
+            {t("agents.rollout.windowStart")}
+            <Input aria-invalid={!!errors.windows?.[i]?.start} {...register(`windows.${i}.start`)} />
+          </label>
+          <label>
+            {t("agents.rollout.windowMinutes")}
+            <Input
+              type="number"
+              min="15"
+              max="1440"
+              aria-invalid={!!errors.windows?.[i]?.minutes}
+              {...register(`windows.${i}.minutes`, { valueAsNumber: true })}
+            />
+          </label>
+          <Button variant="outline" type="button" onClick={() => windows.remove(i)}>
+            {t("agents.rollout.windowRemove")}
+          </Button>
+        </fieldset>
+      ))}
+      {windows.fields.length < 14 && (
+        <Button variant="outline" type="button" onClick={() => windows.append({ days: [], start: "", minutes: 240 })}>
+          {t("agents.rollout.windowAdd")}
+        </Button>
+      )}
+      {(errors.batch_size || errors.windows) && <p role="alert">{t("agents.rollout.paceError")}</p>}
       {mode === "dispatch" && (
         <>
           <p>{t("agents.rollout.buildHelp")}</p>

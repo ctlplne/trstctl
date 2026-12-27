@@ -1044,14 +1044,14 @@ jobs:
   # proofs, in a job of their own so a red A240 lab cannot skip them (CR-150).
   # Once the runner is set up, every proof step runs whether or not an earlier
   # proof step passed, and each fails on its own missing marker.
-  # The proof steps' own go test deadlines add up to 20 minutes; with runner
-  # setup, four test-binary builds and cmd/go's grace after each deadline, 45
+  # The proof steps' own go test deadlines add up to 50 minutes; with runner
+  # setup, the test-binary builds and cmd/go's grace after each deadline, 80
   # minutes keeps a hung step from cutting off the steps after it.
   a268-windows-native:
     name: a268 lab (Windows native agent proofs)
     if: ${{ !inputs.release_gates_only }}
     runs-on: windows-latest
-    timeout-minutes: 45 # TEST-004
+    timeout-minutes: 80 # TEST-004
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -1119,6 +1119,18 @@ jobs:
           $a238ServiceOutput | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Rendered-file service reload proof failed' }
           if (($a238ServiceOutput -join "`n") -notmatch 'A238L3_WINDOWS_SERVICE_RELOAD_OK') { throw 'Required service reload proof marker missing' }
+      # The agent as an installed service replaces itself: a good build, one
+      # that crashes, one that never connects, and the guard cut off once in the
+      # middle. A stand-in plays the control plane.
+      - name: Agent upgrade and way back as a Windows service
+        if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $env:TRSTCTL_WINDOWS_UPGRADE_PROOF = '1'
+          $upgradeOutput = & go test ./cmd/trstctl-agent -run '^TestWindowsServiceUpgradeProof$' -count=1 -v -timeout=30m 2>&1
+          $upgradeOutput | ForEach-Object { Write-Output $_ }
+          if ($LASTEXITCODE -ne 0) { throw 'Agent upgrade proof on Windows failed; the log above has the guard log, its journal and the service state' }
+          if (($upgradeOutput -join "`n") -notmatch 'WINDOWS_AGENT_UPGRADE_OK') { throw 'Required agent upgrade proof marker missing' }
 
   # A267: native SCM service APIs and functional work on an owned local account.
   # Samba proves the directory separately; this does not qualify an AD forest.

@@ -1735,6 +1735,7 @@ func defaultishValues() map[string]any {
 			"protocol_http":   map[string]any{"workers": 8, "queue": 256},
 			"public_http":     map[string]any{"workers": 8, "queue": 256},
 			"revocation_http": map[string]any{"workers": 8, "queue": 256},
+			"agent_downloads": map[string]any{"workers": 32, "queue": 1},
 			"agent":           map[string]any{"workers": 16, "queue": 1024},
 		},
 		"postgres": map[string]any{"mode": "external", "dsn": "", "existingSecret": "", "existingSecretKey": "dsn"},

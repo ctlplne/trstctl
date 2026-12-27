@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/user"
@@ -76,6 +77,10 @@ func prepareUpgradeFolders(layout upgradeguard.Layout, account string) error {
 
 // prepareFoldersAtStart does nothing: setup, run as root, makes the folders.
 func prepareFoldersAtStart(upgradeguard.Layout) error { return nil }
+
+// guardOutput is the service manager's log: the journal, or the file that the
+// launchd job names.
+func guardOutput(_ upgradeguard.Layout, fallback io.Writer) io.Writer { return fallback }
 
 func guardFinished(context.Context) {}
 

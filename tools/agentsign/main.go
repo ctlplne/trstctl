@@ -58,7 +58,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return fleet.Releases(*releases).Check(*version, [][]byte{key})
+		return fleet.Releases{*releases}.Check(*version, [][]byte{key})
 	case "trust":
 		return trust(*pubFile, strings.Split(*testPubs, ","))
 	}

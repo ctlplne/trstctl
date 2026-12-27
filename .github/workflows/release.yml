@@ -1091,6 +1091,7 @@ jobs:
             BASE_IMAGE=${{ steps.agent_basedigest.outputs.runtime_ref }}
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
+            AGENT_RELEASE_PUBLIC_KEY_B64=${{ env.AGENT_RELEASE_PUBLIC_KEY_B64 }}
 
       - name: Generate PKCS#11 agent CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
@@ -1313,6 +1314,7 @@ jobs:
             BUILD_IMAGE=${{ steps.basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.basedigest.outputs.runtime_ref }}
             LICENSE_KEYS_B64=${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+            AGENT_RELEASE_PUBLIC_KEY_B64=${{ env.AGENT_RELEASE_PUBLIC_KEY_B64 }}
           tags: trstctl:sizecheck
 
       - name: Enforce the image size budget
@@ -1362,6 +1364,7 @@ jobs:
             BUILD_IMAGE=${{ steps.basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.basedigest.outputs.runtime_ref }}
             LICENSE_KEYS_B64=${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+            AGENT_RELEASE_PUBLIC_KEY_B64=${{ env.AGENT_RELEASE_PUBLIC_KEY_B64 }}
           # Rewrite layer timestamps to SOURCE_DATE_EPOCH for reproducibility.
           outputs: type=image,rewrite-timestamp=true
           tags: ${{ steps.tags.outputs.tags }}
@@ -2401,7 +2404,8 @@ jobs:
             trstctl-sdk-packages.intoto.jsonl \
             "trstctl-${GITHUB_REF_NAME#v}.tgz" \
             "trstctl-${GITHUB_REF_NAME#v}.tgz.sha256" \
-            trstctl-helm-chart.intoto.jsonl; do
+            trstctl-helm-chart.intoto.jsonl \
+            "trstctl-agent-releases_${GITHUB_REF_NAME#v}.tar.gz"; do
             if ! grep -Fqx -- "$name" <<<"$assets"; then
               echo "::error::draft release ${GITHUB_REF_NAME} is missing ${name}; not publishing"
               missing=1

@@ -103,9 +103,13 @@ ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=$
 # (the default for local builds) bakes no key, so no license file can verify and
 # the deployment stays Community. Public keys only: never pass signing material.
 ARG LICENSE_KEYS_B64=""
-RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl          ./cmd/trstctl
+# The public key of the official agent release publisher, base64 PEM, linked into
+# the control plane, which checks the builds of a rollout, and into the agent. An
+# empty value trusts no publisher until the owner names one.
+ARG AGENT_RELEASE_PUBLIC_KEY_B64=""
+RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl          ./cmd/trstctl
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl-signer   ./cmd/trstctl-signer
-RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-agent    ./cmd/trstctl-agent
+RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl-agent    ./cmd/trstctl-agent
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-operator ./cmd/trstctl-operator
 # License texts, third-party notices and the source address of what the image
 # holds, read from the programs' own build records and from the console's build.
@@ -171,7 +175,7 @@ RUN set -eu; \
       --issued-at 2026-01-01T00:00:00Z \
       --expires-at "${DEMO_LICENSE_EXPIRES_AT}"; \
     license_keys_b64="$(base64 -w 0 /tmp/demo-license-public.pem)"; \
-    demo_ldflags="${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:+${LICENSE_KEYS_B64},}${license_keys_b64} -X trstctl.com/trstctl/internal/license.builtinInstallID=${demo_install_id}"; \
+    demo_ldflags="${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:+${LICENSE_KEYS_B64},}${license_keys_b64} -X trstctl.com/trstctl/internal/license.builtinInstallID=${demo_install_id} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}"; \
     go build -trimpath -buildvcs=false -ldflags "${demo_ldflags}" -o /out/trstctl ./cmd/trstctl; \
     go build -trimpath -buildvcs=false -ldflags "${demo_ldflags}" -o /out/trstctl-signer ./cmd/trstctl-signer; \
     rm -f /tmp/trstctl-license /tmp/demo-license-private.pem /tmp/demo-license-public.pem

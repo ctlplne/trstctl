@@ -2712,7 +2712,7 @@ export interface Api {
   /** I5: evidence-backed requested/issued/installed/renewing trace for one device. */
   mdmDeviceTrace(mdm: string, id: string): Promise<MDMDeviceTrace>;
   /** A5: staged rollout state, ring assignment, and the fleet version histogram. */
-  agentUpgradeCampaign(): Promise<AgentUpgradeCampaign>;
+  agentUpgradeCampaign(page?: { holding_state?: string; holding_offset?: number; holding_limit?: number }): Promise<AgentUpgradeCampaign>;
   openAgentUpgradeCampaign(input: AgentUpgradeCampaignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
   pauseAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
   resumeAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
@@ -3868,7 +3868,18 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   mdmPollSchedules: () => req<MDMPollScheduleList>("/api/v1/mdm/poll-schedule"),
   putMDMPollSchedule: (input) => mutate<MDMPollSchedule>("PUT", "/api/v1/mdm/poll-schedule", input),
   mdmDeviceTrace: (mdm, id) => req<MDMDeviceTrace>(`/api/v1/mdm/${encodeURIComponent(mdm)}/devices/${encodeURIComponent(id)}/trace`),
-  agentUpgradeCampaign: () => req<AgentUpgradeCampaign>("/api/v1/agents/upgrade-campaign"),
+  agentUpgradeCampaign: (page) =>
+    req<AgentUpgradeCampaign>(
+      "/api/v1/agents/upgrade-campaign" +
+        (page
+          ? "?" +
+            new URLSearchParams(
+              Object.entries(page)
+                .filter(([, value]) => value !== undefined && value !== "")
+                .map(([name, value]) => [name, String(value)]),
+            ).toString()
+          : ""),
+    ),
   openAgentUpgradeCampaign: (input, key, account, signal) =>
     mutate<AgentUpgradeCampaign>("POST", "/api/v1/agents/upgrade-campaign", input, key, account, signal),
   pauseAgentUpgradeCampaign: (revision, key, account, signal) =>

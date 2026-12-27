@@ -7481,9 +7481,10 @@ func componentSchemas() map[string]*Schema {
 		"machines":            {Type: "object"},
 		"holding": {Type: "array", Items: object(map[string]*Schema{
 			"agent_id": uuid(), "name": str(), "ring": str(), "version": str(),
-			"state":  {Type: "string", Enum: []string{"upgrading", "off", "held", "failed", "silent"}},
+			"state":  {Type: "string", Enum: []string{"queued", "upgrading", "off", "held", "failed", "silent", "newer"}},
 			"reason": str(), "self_healing": {Type: "boolean"},
 		}, "agent_id", "name", "ring", "version", "state", "self_healing")},
+		"holding_total": {Type: "integer", Description: "How many machines the holding filter matches; holding carries one page of them."},
 		// functional_checks (A71): the live round's post-upgrade self-checks.
 		"functional_checks": object(map[string]*Schema{
 			"pending": {Type: "integer"}, "passed": {Type: "integer"}, "failed": {Type: "integer"},

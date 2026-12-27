@@ -4,6 +4,7 @@ package upgradeguard
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -171,8 +172,7 @@ func TestOutageOfTheControlPlaneDoesNotCondemnABuild(t *testing.T) {
 	g.Reachable = func(context.Context, string) bool {
 		asked++
 		if asked == 3 { // the control plane returns, and the build connects
-			_ = os.WriteFile(m.binary, []byte("v1.1.0 good"), 0o755) // #nosec G306 -- the test installs a program, which has to be executable (CWE-276)
-			_ = m.restart(t.Context())
+			m.beat("v1.1.0", 1, 0)
 		}
 		return false
 	}
@@ -334,4 +334,186 @@ func TestConsentFile(t *testing.T) {
 			t.Fatal("a consent file that anybody can write was used")
 		}
 	}
+}
+
+// stageAs signs a build for one version that calls itself another.
+func (m *machine) stageAs(version, says, behavior string) {
+	m.t.Helper()
+	body := []byte(says + " " + behavior)
+	if err := os.WriteFile(m.layout.Staged(), body, 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+	sig, err := fleet.SignArtifact(fleet.Artifact{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: crypto.SHA256Hex(body)}, version, m.keyPEM)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if err := m.layout.Submit(Request{CampaignID: "c1", Round: 2, Version: version, Previous: "v1.0.0", Signature: sig}); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *machine) install(content string) {
+	m.t.Helper()
+	if err := os.WriteFile(m.binary, []byte(content), 0o755); err != nil { // #nosec G306 -- the test installs a program, which has to be executable (CWE-276)
+		m.t.Fatal(err)
+	}
+}
+
+// The signed build is run once before it replaces anything, from beside the
+// installed program.
+func TestGuardRefusesABuildThatIsNotWhatItIsSignedAs(t *testing.T) {
+	for name, c := range map[string]struct{ says, behavior, reason string }{
+		"another release": {"v1.0.9", "good", "calls itself v1.0.9, not v1.1.0"},
+		"does not start":  {"v1.1.0", "unstartable", "does not start on this machine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.stageAs("v1.1.0", c.says, c.behavior)
+			g := m.guard()
+			g.Version = func(_ context.Context, path string) (string, error) {
+				if filepath.Dir(path) != filepath.Dir(m.binary) {
+					t.Errorf("asked %s, which is not beside the installed program", path)
+				}
+				words := m.read(path)
+				if words[1] == "unstartable" {
+					return "", errors.New("exec format error")
+				}
+				return words[0], nil
+			}
+			m.run(g)
+			m.expect("v1.0.0", ResultRefused)
+			r, _ := m.layout.LatestResult()
+			if !strings.Contains(r.Reason, c.reason) || m.restarts != 0 {
+				t.Fatalf("reason %q after %d restarts", r.Reason, m.restarts)
+			}
+			if left, err := os.ReadDir(filepath.Dir(m.binary)); err != nil || len(left) != 3 {
+				t.Fatalf("the program's folder holds %v (%v)", left, err)
+			}
+		})
+	}
+}
+
+func TestGuardLeavesAReleaseThatSomebodyElseInstalled(t *testing.T) {
+	// Newer than the whole rollout before the guard started.
+	m := newMachine(t)
+	m.stageAs("v1.1.0", "v1.1.0", "good")
+	m.install("v1.3.0 good")
+	m.run(m.guard())
+	m.expect("v1.3.0", ResultSuperseded)
+
+	// A package upgrade while the guard watches the new build, and one while
+	// the machine was off in the middle of an upgrade.
+	for _, behavior := range []string{"mute", "good"} {
+		m = newMachine(t)
+		m.stage("v1.1.0", behavior)
+		g := m.guard()
+		g.Settle = 200 * time.Millisecond
+		g.cut = func(at string) {
+			if at == phaseWatching {
+				m.install("v1.2.0 good")
+			}
+		}
+		m.run(g)
+		m.expect("v1.2.0", ResultSuperseded)
+	}
+}
+
+func TestPublisherKeyFileMustBeTheAdministratorsAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the access list is checked on Windows")
+	}
+	m := newMachine(t)
+	path := m.consent.PublisherKeyFile
+	if _, err := m.consent.Keys(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o664); err != nil { // #nosec G302 -- the test loosens the file on purpose, to see it refused (CWE-276)
+		t.Fatal(err)
+	}
+	if _, err := m.consent.Keys(); err == nil || !strings.Contains(err.Error(), "chmod 0644 "+path) {
+		t.Fatalf("a key that a group may write was taken: %v", err)
+	}
+	link := path + ".link"
+	if err := os.Symlink(path, link); err != nil {
+		t.Skip("no symbolic links here")
+	}
+	if _, err := (Consent{Allow: true, PublisherKeyFile: link}).Keys(); err == nil {
+		t.Fatal("a link stood in for the key file")
+	}
+}
+
+// beat keeps writing heartbeats of one process until the test ends. Once a
+// health note is there, its wall clock has stepped by step.
+func (m *machine) beat(version string, pid int, step time.Duration) {
+	m.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m.t.Cleanup(func() { cancel(); <-done })
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			at := time.Now()
+			if _, err := os.Stat(m.layout.healthFile()); err == nil {
+				at = at.Add(step)
+			}
+			_ = m.layout.RecordHeartbeat(version, pid, time.Second/100, at)
+			time.Sleep(7 * time.Millisecond)
+		}
+	}()
+}
+
+// What a machine may hold from before must not condemn a good build.
+func TestGoodBuildStaysWhateverTheMachineHolds(t *testing.T) {
+	// A build whose clock steps back while it is watched: only its own beats.
+	clock := newMachine(t)
+	clock.stage("v1.1.0", "mute")
+	clock.beat("v1.1.0", 77, -time.Hour)
+	clock.run(clock.guard())
+	clock.expect("v1.1.0", ResultUpgraded)
+
+	for name, leftover := range map[string]func(m *machine){
+		"a second agent of the old release writes into the same folder": func(m *machine) { m.beat("v1.0.0", 4242, 0) },
+		"a second agent of the new release does":                        func(m *machine) { m.beat("v1.1.0", 4343, 0) },
+		"an old health note": func(m *machine) {
+			_ = m.layout.RecordHeartbeat("v1.1.0", 9, 0, time.Now().Add(-time.Hour))
+		},
+		"an old result": func(m *machine) {
+			g := m.guard()
+			if err := g.report(Result{Status: ResultRolledBack}, Request{CampaignID: "old", Version: "v1.1.0"}); err != nil {
+				m.t.Fatal(err)
+			}
+		},
+		"an old history": func(m *machine) {
+			if err := os.MkdirAll(m.layout.State(), 0o700); err != nil {
+				m.t.Fatal(err)
+			}
+			if err := os.WriteFile(m.layout.historyFile(), []byte("not json"), 0o600); err != nil {
+				m.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.stage("v1.1.0", "good")
+			leftover(m)
+			m.run(m.guard())
+			m.expect("v1.1.0", ResultUpgraded)
+		})
+	}
+}
+
+// A journal that a failed or switched-off setup left behind must not put its
+// old build over a program installed since, and the waiting order is taken
+// next.
+func TestAnOldJournalLeavesALaterInstallationAlone(t *testing.T) {
+	m := newMachine(t)
+	m.stage("v1.1.0", "mute")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_ = m.guard().Run(ctx) // left watching
+	m.stop()
+	m.install("v1.2.0 good") // a fresh package
+	m.stage("v1.3.0", "good")
+	m.run(m.guard())
+	m.expect("v1.3.0", ResultUpgraded)
 }

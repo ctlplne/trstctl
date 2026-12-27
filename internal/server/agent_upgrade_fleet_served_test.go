@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -296,19 +297,10 @@ func (f *simFleet) drive(what string, deadline time.Duration, done func() bool) 
 	}
 }
 
-func TestServedFleetUpgrade(t *testing.T) {
-	size, floor := 30, 8*time.Second
-	if raw := os.Getenv("TRSTCTL_FLEET_SIM_AGENTS"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 20 {
-			t.Fatalf("TRSTCTL_FLEET_SIM_AGENTS=%q: want a number of at least 20", raw)
-		}
-		size = n
-		if n > 200 {
-			floor = 2 * time.Minute
-		}
-	}
-	batch := max(size/8, 4)
+// newSimFleet starts a control plane and enrolls size machines on 1.0.0. It
+// returns the fleet, the signed builds of a release and an operator's token.
+func newSimFleet(t *testing.T, size int, floor time.Duration, builds map[string]string) (*simFleet, func(string) []fleet.Artifact, string) {
+	t.Helper()
 	private, public, err := crypto.GenerateEd25519KeyPEM()
 	if err != nil {
 		t.Fatal(err)
@@ -325,9 +317,7 @@ func TestServedFleetUpgrade(t *testing.T) {
 		}
 		return []fleet.Artifact{a}
 	}
-	f := &simFleet{t: t, floor: floor, grace: floor, address: "127.0.0.1:0", orders: map[string]int{}, builds: map[string]string{
-		"1.0.0": "good", "2.0.0": "good", "3.0.0": "crashes", "4.0.0": "cannot connect", "5.0.0": "silent",
-	}}
+	f := &simFleet{t: t, floor: floor, grace: floor, address: "127.0.0.1:0", orders: map[string]int{}, builds: builds}
 	var deps *Deps
 	f.h = newServedHarness(t, config.Protocols{}, withAgentChannel, func(d *Deps) {
 		d.AgentClaimableJobKinds = []string{agentJobKindUpgrade, "agent.self_check"}
@@ -341,8 +331,6 @@ func TestServedFleetUpgrade(t *testing.T) {
 	tok := seedScopedToken(t, f.h.store, f.h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	f.serve()
 	t.Cleanup(func() { f.stop() })
-
-	began := time.Now()
 	for i := range size {
 		name := fmt.Sprintf("fleet-%04d", i)
 		m := &simMachine{name: name, rowID: agentRowID(f.h.tenant, name), version: "1.0.0",
@@ -360,6 +348,26 @@ func TestServedFleetUpgrade(t *testing.T) {
 				_ = m.conn.Close()
 			}
 		}
+	})
+	return f, artifacts, tok
+}
+
+func TestServedFleetUpgrade(t *testing.T) {
+	size, floor := 30, 8*time.Second
+	if raw := os.Getenv("TRSTCTL_FLEET_SIM_AGENTS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 20 {
+			t.Fatalf("TRSTCTL_FLEET_SIM_AGENTS=%q: want a number of at least 20", raw)
+		}
+		size = n
+		if n > 200 {
+			floor = 2 * time.Minute
+		}
+	}
+	batch := max(size/8, 4)
+	began := time.Now()
+	f, artifacts, tok := newSimFleet(t, size, floor, map[string]string{
+		"1.0.0": "good", "2.0.0": "good", "3.0.0": "crashes", "4.0.0": "cannot connect", "5.0.0": "silent",
 	})
 	f.tick()
 	// Rings: 1% canary, 10% early, the rest broad.
@@ -506,5 +514,96 @@ func TestServedFleetUpgrade(t *testing.T) {
 	t.Logf("renewals: %d due, %d done; %d machines lost to the silent build; %d ticks, %d refused or failed calls", owed, renewed, lost, f.ticks, f.errors)
 	if renewed == 0 {
 		t.Error("no renewal ran")
+	}
+}
+
+// Machines that somebody upgrades further, or back, after a rollout are left as
+// they are: not ordered again, not halted for, and left alone by going back.
+func TestServedRolloutLeavesMachinesChangedByPackage(t *testing.T) {
+	f, artifacts, tok := newSimFleet(t, 5, 6*time.Second, map[string]string{"1.0.0": "good", "2.0.0": "good"})
+	f.tick()
+	for i, ring := range []string{"canary", "early", "broad", "broad", "broad"} {
+		if err := f.h.srv.orch.AssignAgentUpgradeRing(t.Context(), f.h.tenant, f.machines[i].rowID, ring); err != nil {
+			t.Fatal(err)
+		}
+	}
+	downgraded, upgraded, away := f.machines[0], f.machines[2], f.machines[3]
+	away.off = true
+	f.tick()
+	time.Sleep(f.grace + time.Second)
+	open := func(key string, body map[string]any) {
+		t.Helper()
+		if status, raw := secretsReqKey(t, f.h, http.MethodPost, "/api/v1/agents/upgrade-campaign", tok, key, body); status != http.StatusCreated {
+			t.Fatalf("open %s: %d %s", key, status, raw)
+		}
+	}
+	complete := func() bool {
+		c := f.campaign()
+		if c.Status == fleet.StateHalted {
+			t.Fatalf("halted: %s", c.Reason)
+		}
+		return c.Status == fleet.StateComplete
+	}
+	long := 10 * time.Minute
+	open("forward", map[string]any{"target_version": "2.0.0", "artifacts": artifacts("2.0.0")})
+	f.drive("rollout", long, func() bool { on, _ := f.running("2.0.0"); return complete() && on == 4 })
+	ordered := f.orders["2.0.0"]
+
+	downgraded.version, upgraded.version = "1.0.0", "2.1.0"
+	away.off, away.version = false, "3.0.0"
+	// Long enough for a silence to be called one.
+	until := time.Now().Add(2 * f.grace)
+	f.drive("after the changes", long, func() bool { complete(); return time.Now().After(until) })
+	if f.orders["2.0.0"] != ordered {
+		t.Fatalf("%d more orders after the changes", f.orders["2.0.0"]-ordered)
+	}
+
+	show := func(query string) (out struct {
+		Machines     map[string]int `json:"machines"`
+		HoldingTotal int            `json:"holding_total"`
+		Previous     string         `json:"previous_version"`
+		Holding      []struct {
+			Name   string `json:"name"`
+			State  string `json:"state"`
+			Reason string `json:"reason"`
+		} `json:"holding"`
+	}) {
+		t.Helper()
+		status, raw := secretsReq(t, f.h, http.MethodGet, "/api/v1/agents/upgrade-campaign"+query, tok, nil)
+		if status != http.StatusOK {
+			t.Fatalf("show: %d %s", status, raw)
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	view := show("")
+	if view.Machines["newer"] != 2 || view.Machines["held"] != 1 || view.HoldingTotal != 3 {
+		t.Fatalf("view %+v", view)
+	}
+	held := show("?holding_state=held")
+	if len(held.Holding) != 1 || held.Holding[0].Name != downgraded.name || !strings.Contains(held.Holding[0].Reason, "changed on the machine") {
+		t.Fatalf("held %+v", held)
+	}
+	second := show("?holding_state=newer&holding_offset=1&holding_limit=1")
+	if second.HoldingTotal != 2 || len(second.Holding) != 1 || second.Holding[0].Name != away.name || second.Holding[0].Reason != "runs a newer release" {
+		t.Fatalf("second page %+v", second)
+	}
+	for _, bad := range []string{"?holding_state=lost", "?holding_limit=0", "?holding_limit=201", "?holding_offset=-1"} {
+		if status, _ := secretsReq(t, f.h, http.MethodGet, "/api/v1/agents/upgrade-campaign"+bad, tok, nil); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, status)
+		}
+	}
+
+	open("back", map[string]any{"go_back": true, "artifacts": artifacts("1.0.0")})
+	if got := show("").Previous; got != "2.0.0" {
+		t.Fatalf("going back leaves %q, want the release of the ended rollout", got)
+	}
+	f.drive("going back", long, func() bool {
+		return complete() && f.machines[1].version == "1.0.0" && f.machines[4].version == "1.0.0"
+	})
+	if upgraded.version != "2.1.0" || away.version != "3.0.0" {
+		t.Fatalf("going back pulled machines down: %s %s", upgraded.version, away.version)
 	}
 }

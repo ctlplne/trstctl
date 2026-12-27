@@ -6,18 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/agent/upgradeguard"
 	fleet "trstctl.com/trstctl/internal/agentupgrade"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/netsec"
 )
 
@@ -60,6 +57,9 @@ type SelfUpgrade struct {
 	// Start wakes the guard after the request is written, where no service
 	// manager watches for it.
 	Start func() error
+	// DownloadWait, DownloadStall and DownloadLimit bound a download; zero
+	// takes the defaults. Tests shorten them.
+	DownloadWait, DownloadStall, DownloadLimit time.Duration
 }
 
 // source picks the address and client for one artifact. A build served by the
@@ -122,9 +122,15 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 	// A redelivery of an order that the guard has already settled here. The
 	// same round would only fail the same way.
 	if last, ok := su.Guard.LatestResult(); ok && last.CampaignID == intent.CampaignID && last.Round == intent.Round &&
-		last.Status != upgradeguard.ResultUpgraded {
+		(last.Status == upgradeguard.ResultRolledBack || last.Status == upgradeguard.ResultRefused) {
 		report(ctx, ch, job, OutcomeFailed, "the upgrade was already tried and taken back on this machine")
 		return false
+	}
+	// Somebody upgraded this machine past the whole rollout: installing the
+	// target would take that back.
+	if fleet.NewerThanRollout(su.CurrentVersion, intent.TargetVersion, intent.PreviousVersion) && intent.PreviousVersion != "" {
+		report(ctx, ch, job, OutcomeExecuted, "left alone: this machine runs the newer release "+su.CurrentVersion)
+		return true
 	}
 	artifact, ok := fleet.ArtifactFor(intent.Artifacts, runtime.GOOS, runtime.GOARCH)
 	if !ok {
@@ -143,7 +149,7 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 
 	address, client := su.source(artifact.URL)
 	artifact.URL = address
-	staged, err := downloadUpgradeArtifact(ctx, client, artifact, su.Guard.Staged())
+	staged, err := su.fetchWhileClaimed(ctx, ch, job, client, artifact)
 	if err != nil {
 		// The error detail stays local (stderr); the report carries a closed
 		// phrase. A download error can echo URLs with embedded tokens, and
@@ -161,7 +167,8 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 
 	report(ctx, ch, job, OutcomeExecuted, "checked "+intent.TargetVersion+"; the upgrade guard installs it")
 	err = su.Guard.Submit(upgradeguard.Request{CampaignID: intent.CampaignID, Round: intent.Round,
-		Version: intent.TargetVersion, Signature: artifact.Signature, ControlPlane: su.ControlPlane})
+		Version: intent.TargetVersion, Signature: artifact.Signature, ControlPlane: su.ControlPlane,
+		Previous: intent.PreviousVersion})
 	if err == nil && su.Start != nil {
 		err = su.Start()
 	}
@@ -171,6 +178,23 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 		fmt.Fprintln(os.Stderr, "trstctl-agent: self-upgrade: the upgrade guard was not started:", err)
 	}
 	return true
+}
+
+// fetchWhileClaimed downloads the build and keeps the job's claim alive all the
+// while, so that the control plane sees a machine at work and not a silent one.
+func (su *SelfUpgrade) fetchWhileClaimed(ctx context.Context, ch Channel, job Job, client *http.Client, artifact fleet.Artifact) (string, error) {
+	limit := orElse(su.DownloadLimit, fleet.DownloadLimit)
+	work, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if maintainer, ok := ch.(JobLeaseMaintainer); ok {
+		claim, err := maintainClaim(work, maintainer, job, limit)
+		if err != nil {
+			return "", err
+		}
+		defer claim.stop()
+		work = claim.ctx
+	}
+	return su.downloadUpgradeArtifact(work, client, artifact, su.Guard.Staged())
 }
 
 // upgradePublisherRefusal is the closed phrase for an artifact that is the
@@ -187,67 +211,4 @@ func upgradeFailurePhrase(err error) string {
 		return "artifact digest did not match the campaign's pinned sha256"
 	}
 	return "artifact download failed"
-}
-
-// downloadUpgradeArtifact fetches the artifact next to its destination and
-// verifies its digest. It returns the staged temp path.
-func downloadUpgradeArtifact(ctx context.Context, client *http.Client, artifact fleet.Artifact, destination string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, artifact.URL, nil)
-	if err != nil {
-		return "", fmt.Errorf("build artifact request: %w", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("fetch artifact: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("fetch artifact: unexpected status %d", resp.StatusCode)
-	}
-
-	dir := filepath.Dir(destination)
-	tmp, err := os.CreateTemp(dir, ".trstctl-agent-upgrade-*")
-	if err != nil {
-		return "", fmt.Errorf("stage artifact: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	// +1 so a body exactly at the cap is distinguishable from one that was cut.
-	n, err := io.Copy(tmp, io.LimitReader(resp.Body, maxUpgradeArtifactBytes+1))
-	if err != nil {
-		cleanup()
-		return "", fmt.Errorf("download artifact: %w", err)
-	}
-	if n > maxUpgradeArtifactBytes {
-		cleanup()
-		return "", fmt.Errorf("artifact exceeds the %d-byte bound", int64(maxUpgradeArtifactBytes))
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		cleanup()
-		return "", err
-	}
-	// AN-3: hashing goes through internal/crypto like everything else. The
-	// digest decides whether these bytes become this machine's agent — a
-	// mismatch is a refusal, whatever the transport said about success.
-	digest, _, err := crypto.SHA256ReaderHex(tmp)
-	if err != nil {
-		cleanup()
-		return "", fmt.Errorf("hash artifact: %w", err)
-	}
-	if !strings.EqualFold(digest, artifact.SHA256) {
-		cleanup()
-		return "", fmt.Errorf("%w: got %s", errUpgradeDigestMismatch, digest)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := os.Chmod(tmpPath, 0o700); err != nil { // #nosec G302 -- the guard copies it before it installs it; 0700 keeps it private until then (CWE-276)
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	return tmpPath, nil
 }

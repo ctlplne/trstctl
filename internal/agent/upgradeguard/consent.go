@@ -54,7 +54,7 @@ func ReadConsent(path string) (Consent, error) {
 	if !info.Mode().IsRegular() {
 		return Consent{}, fmt.Errorf("%s is not a regular file", path)
 	}
-	if err := ownedByAdministrator(info); err != nil {
+	if err := ownedByAdministrator(path, info); err != nil {
 		return Consent{}, fmt.Errorf("%s is not used: %w", path, err)
 	}
 	f, err := openRegular(path)
@@ -109,6 +109,10 @@ func (c Consent) Keys() ([][]byte, error) {
 			return keys, nil
 		}
 		return nil, fleet.ErrNoPublisherKey
+	}
+	// Whoever can write this file chooses what may replace the agent.
+	if err := checkKeyFile(c.PublisherKeyFile); err != nil {
+		return nil, fmt.Errorf("publisher key: %w", err)
 	}
 	raw, err := os.ReadFile(c.PublisherKeyFile) // #nosec G304 -- named in the administrator's consent file (CWE-22)
 	if err != nil {

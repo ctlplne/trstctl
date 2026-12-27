@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -161,6 +162,7 @@ func upgradeGuardCommand(ctx context.Context, args []string, out io.Writer) erro
 	if *root != "" {
 		layout = upgradeguard.Layout{Root: *root}
 	}
+	out = guardOutput(layout, out)
 	consent, err := upgradeguard.ReadConsent(orString(*consentFile, upgradeguard.DefaultConsentFile()))
 	if err != nil {
 		return err
@@ -203,12 +205,12 @@ func runCommand(ctx context.Context, argv ...string) error {
 	return nil
 }
 
-// programVersion asks a program which release it is. Only the installed build
-// is ever asked, never a staged one.
+// programVersion asks a program which release it is: the installed one, or a
+// build whose publisher signature the guard has checked, never a staged one.
 func programVersion(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, path, "--version").Output() // #nosec G204 -- the installed agent program (CWE-78)
+	output, err := exec.CommandContext(ctx, path, "--version").Output() // #nosec G204 -- the installed or signature-checked agent program (CWE-78)
 	if err != nil {
 		return "", err
 	}
@@ -240,6 +242,14 @@ func upgradeSetupCommand(args []string, out io.Writer) error {
 	layout := upgradeguard.DefaultLayout()
 	if *root != "" {
 		layout = upgradeguard.Layout{Root: *root}
+	}
+	if *key != "" {
+		// The guard runs in another folder than this command.
+		absolute, err := filepath.Abs(*key)
+		if err != nil {
+			return fmt.Errorf("upgrade-setup: %w", err)
+		}
+		*key = absolute
 	}
 	consent := upgradeguard.Consent{Allow: *allow, PublisherKeyFile: *key}
 	if *allow {

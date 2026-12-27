@@ -17051,9 +17051,11 @@ export interface components {
                 ring: string;
                 self_healing: boolean;
                 /** @enum {string} */
-                state: "upgrading" | "off" | "held" | "failed" | "silent";
+                state: "queued" | "upgrading" | "off" | "held" | "failed" | "silent" | "newer";
                 version: string;
             }[];
+            /** @description How many machines the holding filter matches; holding carries one page of them. */
+            holding_total?: number;
             /** Format: uuid */
             id?: string;
             machines?: Record<string, never>;
@@ -45596,7 +45598,14 @@ export interface operations {
     };
     getAgentUpgradeCampaign: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description list only machines in this state: queued, upgrading, off, held, newer, failed or silent */
+                holding_state?: string;
+                /** @description how many machines of the list to skip */
+                holding_offset?: number;
+                /** @description how many machines to list, up to 200 (the default) */
+                holding_limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;

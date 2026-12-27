@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+
+	"trstctl.com/trstctl/internal/crypto/secretfile"
 )
 
 const windowsHost = true
@@ -49,4 +51,19 @@ func syncDir(string) error { return nil }
 
 // ownedByAdministrator relies on the folder's access list, which the installer
 // restricts to Administrators and Local System.
-func ownedByAdministrator(os.FileInfo) error { return nil }
+func ownedByAdministrator(string, os.FileInfo) error { return nil }
+
+// checkKeyFile refuses a publisher key that another account than
+// Administrators, Local System or the one running this may change. It may lie
+// anywhere, so its own access list is read.
+func checkKeyFile(path string) error {
+	safe, err := secretfile.PublicFileTamperSafe(path)
+	if err != nil {
+		return err
+	}
+	if !safe {
+		return fmt.Errorf("%s is not used: others may write it; run: icacls \"%s\" /setowner *S-1-5-32-544 and then "+
+			"icacls \"%s\" /inheritance:r /grant:r *S-1-5-32-544:F *S-1-5-18:F", path, path, path)
+	}
+	return nil
+}

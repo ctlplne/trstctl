@@ -3,12 +3,16 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,11 +95,42 @@ type upgradeCampaignResponse struct {
 	// are not on the target release, with the reason, bounded.
 	Machines map[string]int       `json:"machines,omitempty"`
 	Holding  []upgradeHeldMachine `json:"holding,omitempty"`
-	Guidance string               `json:"guidance"`
+	// HoldingTotal counts every machine that the holding filter matches, of
+	// which holding is one page.
+	HoldingTotal int    `json:"holding_total,omitempty"`
+	Guidance     string `json:"guidance"`
 }
 
 // maxHeldMachines bounds the list in one answer; the counts cover everybody.
 const maxHeldMachines = 200
+
+// holdingPage is the part of the list of machines that one answer carries.
+type holdingPage struct {
+	state         string
+	offset, limit int
+}
+
+func requestedHoldingPage(q url.Values) (holdingPage, error) {
+	page := holdingPage{state: q.Get("holding_state"), limit: maxHeldMachines}
+	if page.state != "" && !slices.Contains(fleet.MachineStates, fleet.MachineState(page.state)) {
+		return page, errStatus(http.StatusBadRequest, "holding_state is not a machine state.")
+	}
+	for _, field := range []struct {
+		name       string
+		into       *int
+		least, top int
+	}{{"holding_offset", &page.offset, 0, math.MaxInt32}, {"holding_limit", &page.limit, 1, maxHeldMachines}} {
+		if !q.Has(field.name) {
+			continue
+		}
+		n, err := strconv.Atoi(q.Get(field.name))
+		if err != nil || n < field.least || n > field.top {
+			return page, errStatus(http.StatusBadRequest, fmt.Sprintf("%s must be a number from %d to %d.", field.name, field.least, field.top))
+		}
+		*field.into = n
+	}
+	return page, nil
+}
 
 type upgradeHeldMachine struct {
 	AgentID string `json:"agent_id"`
@@ -125,7 +160,12 @@ func (a *API) getUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	a.serveUpgradeReview(w, r.Context(), tenantID, a.store)
+	page, err := requestedHoldingPage(r.URL.Query())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.serveUpgradeReview(w, r.Context(), tenantID, a.store, page)
 }
 
 type upgradeReviewReader interface {
@@ -136,7 +176,7 @@ type upgradeReviewReader interface {
 	AgentUpgradeMachines(context.Context, string, string) ([]store.UpgradeMachine, error)
 }
 
-func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, tenantID string, reader upgradeReviewReader) {
+func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, tenantID string, reader upgradeReviewReader, page holdingPage) {
 	// Missing statistics are not an empty fleet. Do not issue a review
 	// revision over a partial read that could hide a failed ring.
 	rings, err := reader.AgentRingCounts(ctx, tenantID)
@@ -161,7 +201,7 @@ func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, ten
 	// A finished campaign stays visible while machines still have to return to it.
 	active := found && c.Status != fleet.StateComplete && c.Status != fleet.StateCancelled
 	if found && c.Status != fleet.StateCancelled {
-		if err := describeMachines(ctx, reader, tenantID, c, &out); err != nil {
+		if err := describeMachines(ctx, reader, tenantID, c, page, &out); err != nil {
 			a.writeError(w, errStatus(http.StatusServiceUnavailable, "Agent rollout machine states are unavailable. Refresh before acting."))
 			return
 		}
@@ -194,26 +234,37 @@ func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, ten
 	a.writeJSON(w, http.StatusOK, out)
 }
 
-// describeMachines counts the campaign's machines and names what holds the
-// rest back, the same way the sweep judges them.
-func describeMachines(ctx context.Context, reader upgradeReviewReader, tenantID string, c store.AgentUpgradeCampaign, out *upgradeCampaignResponse) error {
+// describeMachines counts the campaign's machines, judged the same way the
+// sweep judges them, and lists the ones that are not on the target release:
+// what needs a look first, then by name.
+func describeMachines(ctx context.Context, reader upgradeReviewReader, tenantID string, c store.AgentUpgradeCampaign, page holdingPage, out *upgradeCampaignResponse) error {
 	rows, err := reader.AgentUpgradeMachines(ctx, tenantID, c.ID)
 	if err != nil {
 		return err
 	}
 	quiet := time.Now().UTC().Add(-fleet.VerifyGrace)
 	out.Machines = map[string]int{}
+	var holding []fleet.Standing
 	for _, m := range orchestrator.UpgradeMachines(c, rows, quiet) {
 		s := fleet.Classify(m, c.TargetVersion, quiet)
 		out.Machines[string(s.State)]++
-		if s.State != fleet.MachineUpgraded && s.State != fleet.MachineQueued && len(out.Holding) < maxHeldMachines {
-			held := upgradeHeldMachine{AgentID: s.ID, Name: s.Name, Ring: string(s.Ring), Version: s.Version,
-				State: string(s.State), Reason: s.Reason, SelfHealing: s.Ready != nil}
-			if s.Ready == nil && held.Reason == "" {
-				held.Reason = "an older agent: it cannot return to its previous release by itself"
-			}
-			out.Holding = append(out.Holding, held)
+		if s.State != fleet.MachineUpgraded && (page.state == "" || page.state == string(s.State)) {
+			holding = append(holding, s)
 		}
+	}
+	slices.SortFunc(holding, func(x, y fleet.Standing) int {
+		return cmp.Or(cmp.Compare(slices.Index(fleet.MachineStates, x.State), slices.Index(fleet.MachineStates, y.State)),
+			strings.Compare(x.Name, y.Name), strings.Compare(x.ID, y.ID))
+	})
+	out.HoldingTotal = len(holding)
+	holding = holding[min(page.offset, len(holding)):]
+	for _, s := range holding[:min(page.limit, len(holding))] {
+		held := upgradeHeldMachine{AgentID: s.ID, Name: s.Name, Ring: string(s.Ring), Version: s.Version,
+			State: string(s.State), Reason: s.Reason, SelfHealing: s.Ready != nil}
+		if s.Ready == nil && held.Reason == "" {
+			held.Reason = "an older agent: it cannot return to its previous release by itself"
+		}
+		out.Holding = append(out.Holding, held)
 	}
 	return nil
 }
@@ -231,7 +282,7 @@ func (a *API) upgradePublisherKeys() [][]byte {
 func (a *API) releaseArtifacts(r *http.Request, release string) ([]fleet.Artifact, error) {
 	if err := a.agentReleases.Check(release, a.upgradePublisherKeys()); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errStatus(http.StatusNotFound, "This control plane does not hold release "+release+". Add it to the agent releases folder.")
+			return nil, a.missingRelease(http.StatusNotFound, release)
 		}
 		return nil, errWithStatus(http.StatusUnprocessableEntity, err)
 	}
@@ -246,50 +297,86 @@ func (a *API) releaseArtifacts(r *http.Request, release string) ([]fleet.Artifac
 	return m.CampaignArtifacts(scheme + "://" + r.Host), nil
 }
 
-// goBack ends the current campaign and prepares one that returns to the release
-// the fleet came from, with the builds of that release.
-func (a *API) goBack(r *http.Request, ctx context.Context, tenantID string, body *upgradeCampaignBody) error {
+// missingRelease says which download holds a release that is not here, and
+// where to unpack it. A package upgrade takes the older builds away.
+func (a *API) missingRelease(status int, release string) error {
+	folder := fleet.PackagedReleasesDir
+	if len(a.agentReleases) > 0 {
+		folder = a.agentReleases[0]
+	}
+	return errStatus(status, "This control plane does not hold release "+release+". Download "+fleet.ArchiveName(release)+
+		" from that release, unpack it into "+folder+" on the control plane, and try again.")
+}
+
+// goBack turns the request into a rollout that returns to the release the fleet
+// came from, with the builds of that release. It returns the step that ends the
+// current rollout, which runs once the new one is found to be in order.
+func (a *API) goBack(r *http.Request, ctx context.Context, tenantID string, body *upgradeCampaignBody) (string, func() error, error) {
 	c, found, err := a.store.LatestAgentUpgradeCampaign(ctx, tenantID)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	if !found || c.Status == fleet.StateCancelled {
-		return errStatus(http.StatusNotFound, "There is no rollout to go back from.")
+		return "", nil, errStatus(http.StatusNotFound, "There is no rollout to go back from.")
 	}
 	if body.ExpectedRevision != "" && body.ExpectedRevision != orchestrator.AgentUpgradeReview(c) {
-		return errStatusFrom(http.StatusConflict, orchestrator.ErrAgentUpgradeCampaignChanged)
+		return "", nil, errStatusFrom(http.StatusConflict, orchestrator.ErrAgentUpgradeCampaignChanged)
 	}
 	if body.TargetVersion == "" {
-		body.TargetVersion = c.PreviousVersion
+		body.TargetVersion = cmp.Or(body.Release, c.PreviousVersion)
 	}
 	if body.TargetVersion == "" {
-		return errStatus(http.StatusConflict, "The rollout recorded no earlier release. Name one in target_version.")
+		return "", nil, errStatus(http.StatusConflict, "The rollout recorded no earlier release. Name one in target_version.")
 	}
-	if len(body.Artifacts) == 0 && len(c.ArtifactsJSON) > 0 && body.Release == "" {
-		if _, err := a.agentReleases.Manifest(body.TargetVersion); err == nil {
-			body.Release = body.TargetVersion
-		} else if body.Artifacts, err = a.store.AgentUpgradeArtifactsFor(ctx, tenantID, body.TargetVersion); err != nil {
-			return err
-		}
-		if body.Release == "" && len(body.Artifacts) == 0 {
-			return errStatus(http.StatusConflict, "No build of "+body.TargetVersion+" is known. Supply its signed artifacts.")
-		}
+	if err := a.goBackBuilds(ctx, tenantID, c, body); err != nil {
+		return "", nil, err
 	}
 	if body.BatchSize == 0 {
 		body.BatchSize = c.BatchSize
 	}
 	if len(body.Windows) == 0 && len(c.WindowsJSON) > 0 {
 		if err := json.Unmarshal(c.WindowsJSON, &body.Windows); err != nil {
-			return err
+			return "", nil, err
 		}
 	}
-	if c.Status != fleet.StateComplete {
+	end := func() error {
+		if c.Status == fleet.StateComplete {
+			return nil
+		}
 		d := fleet.Decision{NextState: fleet.StateCancelled, NextRing: fleet.Ring(c.CurrentRing),
 			Reason: "Ended by " + principalSubject(ctx) + " to go back to " + body.TargetVersion + "."}
 		if err := a.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c, d, ""); err != nil {
 			return errStatusFrom(http.StatusConflict, err)
 		}
+		return nil
 	}
+	return c.TargetVersion, end, nil
+}
+
+// goBackBuilds names the builds of the release to return to, for a rollout that
+// delivered builds and a request that brings none. A release that this control
+// plane served and no longer holds is asked for by name: its recorded addresses
+// would answer 404.
+func (a *API) goBackBuilds(ctx context.Context, tenantID string, c store.AgentUpgradeCampaign, body *upgradeCampaignBody) error {
+	if len(body.Artifacts) > 0 || len(c.ArtifactsJSON) == 0 || body.Release != "" {
+		return nil
+	}
+	if _, err := a.agentReleases.Manifest(body.TargetVersion); err == nil {
+		body.Release = body.TargetVersion
+		return nil
+	}
+	recorded, err := a.store.AgentUpgradeArtifactsFor(ctx, tenantID, body.TargetVersion)
+	if err != nil {
+		return err
+	}
+	elsewhere := slices.ContainsFunc(recorded, func(artifact fleet.Artifact) bool {
+		u, err := url.Parse(artifact.URL)
+		return err == nil && !strings.HasPrefix(u.Path, fleet.ReleasePath)
+	})
+	if !elsewhere {
+		return a.missingRelease(http.StatusConflict, body.TargetVersion)
+	}
+	body.Artifacts = recorded
 	return nil
 }
 
@@ -304,10 +391,14 @@ func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
+		pace := orchestrator.UpgradePacing{}
+		endCurrent := func() error { return nil }
 		if body.GoBack {
-			if err := a.goBack(r, ctx, tenantID, &body); err != nil {
+			leaving, end, err := a.goBack(r, ctx, tenantID, &body)
+			if err != nil {
 				return 0, nil, err
 			}
+			pace.Leaving, endCurrent = leaving, end
 		}
 		if body.Release != "" {
 			if len(body.Artifacts) > 0 || (body.TargetVersion != "" && body.TargetVersion != body.Release) {
@@ -332,8 +423,11 @@ func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 		if err := fleet.ValidateSoak(body.SoakSeconds); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		c, err := a.orch.OpenAgentUpgradeCampaign(ctx, tenantID, body.TargetVersion, principalSubject(ctx), body.Artifacts, body.SoakSeconds,
-			orchestrator.UpgradePacing{BatchSize: body.BatchSize, Windows: body.Windows})
+		if err := endCurrent(); err != nil {
+			return 0, nil, err
+		}
+		pace.BatchSize, pace.Windows = body.BatchSize, body.Windows
+		c, err := a.orch.OpenAgentUpgradeCampaign(ctx, tenantID, body.TargetVersion, principalSubject(ctx), body.Artifacts, body.SoakSeconds, pace)
 		if err != nil {
 			var active *orchestrator.AgentUpgradeCampaignActiveError
 			if errors.As(err, &active) {

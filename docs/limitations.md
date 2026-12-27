@@ -4777,9 +4777,18 @@ than sending an operator looking for a credential that was never there.
   switched off is counted apart and ordered when it returns, also after the
   rollout finished; a running machine that does not take its order is shown as
   held back, and a ring in which no machine can upgrade halts.
-  Not proven: the Windows guard runs only in builds and unit tests of its shared
-  logic, not on a Windows machine. The macOS guard was not run as a system
-  LaunchDaemon. An observe-only campaign still scores a quiet machine as silence.
+  A machine that runs a release newer than both the target and the release the
+  rollout leaves is never taken down, and one that ran the target and runs an
+  older release again is held back, not ordered again.
+  The guard replaces the program only, not service files, launchers or helper
+  scripts. The guard's rule for a machine that is switched off in the middle
+  relies on its own folder being on a file system that programs can run from;
+  where it is not, the installed build finishes the upgrade.
+  CI checks the guard on Windows with the agent as a service: a good build, one
+  that crashes, one that never connects and the guard cut off once, against a
+  stand-in control plane. Not proven: the Windows guard behind an MSI
+  installation and across a real restart of the machine, and the macOS guard as
+  a system LaunchDaemon. An observe-only campaign still scores a quiet machine as silence.
   Resume re-dispatches the halted ring as a NEW round, so the failed round's
   receipts stop counting against the retry.
   Scope, stated exactly: a campaign with NO artifacts is OBSERVE-ONLY — the

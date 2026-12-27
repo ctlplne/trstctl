@@ -24,6 +24,12 @@ const requestHistoryOperationWaitLimit = 15 * time.Second
 // exhaust the capacity another (liveness, readiness, metrics, the signer) depends
 // on. The pools are isolated, so saturating the API never starves them.
 func bulkheadHandler(set *bulkhead.Set, subsystem string, next http.Handler) http.Handler {
+	return bulkheadHandlerRetryAfter(set, subsystem, "1", next)
+}
+
+// bulkheadHandlerRetryAfter is bulkheadHandler for a pool whose places free up
+// slowly, which asks the caller to wait longer.
+func bulkheadHandlerRetryAfter(set *bulkhead.Set, subsystem, retryAfter string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		done := make(chan struct{})
 		returned := false
@@ -38,7 +44,7 @@ func bulkheadHandler(set *bulkhead.Set, subsystem string, next http.Handler) htt
 		if err != nil {
 			var rej *bulkhead.Rejected
 			if errors.As(err, &rej) && rej.Retryable() {
-				w.Header().Set("Retry-After", "1")
+				w.Header().Set("Retry-After", retryAfter)
 			}
 			_ = problem.New(http.StatusServiceUnavailable, "server overloaded: the "+subsystem+" subsystem is saturated").Write(w)
 			return

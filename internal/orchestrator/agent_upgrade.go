@@ -50,7 +50,10 @@ func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, t
 	if err != nil {
 		return store.AgentUpgradeCampaign{}, err
 	}
-	previous := commonestRelease(versions, strings.TrimSpace(targetVersion))
+	previous := pace.Leaving
+	if previous == "" {
+		previous = commonestRelease(versions, strings.TrimSpace(targetVersion))
+	}
 	if strings.TrimSpace(targetVersion) == "" {
 		return store.AgentUpgradeCampaign{}, fmt.Errorf("orchestrator: an upgrade campaign needs a target version")
 	}
@@ -113,15 +116,25 @@ func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, t
 type UpgradePacing struct {
 	BatchSize int
 	Windows   []fleet.Window
+	// Leaving is the release that the rollout takes the fleet away from. It is
+	// named when going back; otherwise the fleet's versions say it.
+	Leaving string
 }
 
-// commonestRelease is what going back from target returns to: the release that
-// most machines run now, the newest name winning a tie.
+// commonestRelease is what going back from target returns to: the release older
+// than target that most machines run now, the newest name winning a tie. Where
+// no machine runs an older one, the rollout goes down and any other release
+// counts.
 func commonestRelease(versions map[string]int, target string) string {
-	best, count := "", 0
+	best, count, bestOlder := "", 0, false
 	for v, n := range versions {
-		if v != target && v != "unknown" && (n > count || (n == count && v > best)) {
-			best, count = v, n
+		if v == target || v == "unknown" {
+			continue
+		}
+		order, ok := fleet.CompareVersions(v, target)
+		older := ok && order < 0
+		if (older && !bestOlder) || (older == bestOlder && (n > count || (n == count && v > best))) {
+			best, count, bestOlder = v, n, older
 		}
 	}
 	return best
@@ -191,7 +204,7 @@ func (o *Orchestrator) DispatchAgentUpgradeRing(
 	}
 	intent, err := json.Marshal(fleet.UpgradeIntent{
 		CampaignID: c.ID, Ring: string(ring), Round: round,
-		TargetVersion: c.TargetVersion, Artifacts: artifacts,
+		TargetVersion: c.TargetVersion, Artifacts: artifacts, PreviousVersion: c.PreviousVersion,
 	})
 	if err != nil {
 		return err
@@ -337,10 +350,15 @@ func UpgradeMachines(c store.AgentUpgradeCampaign, rows []store.UpgradeMachine, 
 	generation := max(c.Generation, 1)
 	out := make([]fleet.Machine, 0, len(rows))
 	for _, row := range rows {
-		m := fleet.Machine{ID: row.ID, Name: row.Name, Ring: fleet.Ring(row.Ring), Version: row.Version, LastSeen: row.LastSeen}
+		m := fleet.Machine{ID: row.ID, Name: row.Name, Ring: fleet.Ring(row.Ring), Version: row.Version, LastSeen: row.LastSeen,
+			Previous: c.PreviousVersion}
 		if row.Round >= generation {
 			m.Dispatched, m.DispatchedAt, m.Claimed = true, row.DispatchedAt, row.Claimed
 			m.ReportedFailed = row.ReceiptOutcome == "failed"
+			m.Working = row.Working
+			if row.HandedOverAt != nil {
+				m.HandedOverAt = *row.HandedOverAt
+			}
 		} else if row.Round > 0 && row.Version == c.TargetVersion && row.CheckOutcome != "executed" {
 			m.Reorder = true
 		}
@@ -355,11 +373,14 @@ func UpgradeMachines(c store.AgentUpgradeCampaign, rows []store.UpgradeMachine, 
 			// wait is bounded: after the grace, its heartbeats and self-check
 			// decide, so that a result that never comes stalls nothing.
 			settled := report.Last != nil && report.Last.CampaignID == c.ID && report.Last.Status == "upgraded"
-			m.Unproven = report.Ready && m.Claimed && !settled && m.DispatchedAt.After(quietSince)
+			m.Unproven = report.Ready && m.Claimed && !settled &&
+				(m.DispatchedAt.After(quietSince) || m.Working || m.HandedOverAt.After(quietSince))
+			m.RanTarget = settled && report.Last.Version == c.TargetVersion
 		}
 		switch {
 		case row.CheckOutcome == "executed":
-			m.Check = fleet.CheckPassed
+			// The self-check of a machine that runs the new release passed.
+			m.Check, m.RanTarget = fleet.CheckPassed, true
 		case row.CheckOutcome == "failed":
 			m.Check = fleet.CheckFailed
 		case row.CheckQueuedAt != nil && row.CheckQueuedAt.Before(quietSince):

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 )
@@ -40,7 +41,28 @@ type UpgradeIntent struct {
 	Round         int        `json:"round"`
 	TargetVersion string     `json:"target_version"`
 	Artifacts     []Artifact `json:"artifacts"`
+	// PreviousVersion is the release that the rollout takes the fleet away
+	// from. A machine that runs one newer than it and than the target is left
+	// alone. An older agent ignores it.
+	PreviousVersion string `json:"previous_version,omitempty"`
 }
+
+// NewerThanRollout says whether a machine on release current is ahead of the
+// whole rollout: newer than the target and newer than the release that the
+// rollout takes the fleet away from. Somebody upgraded it further, and a
+// rollout never takes that back.
+func NewerThanRollout(current, target, previous string) bool {
+	newer := func(than string) bool {
+		order, ok := CompareVersions(current, than)
+		return ok && order > 0
+	}
+	return newer(target) && (previous == "" || newer(previous))
+}
+
+// DownloadLimit is how long an agent keeps trying to fetch a build before it
+// reports that the order failed. A control plane hands out a bounded number of
+// downloads at once, so a large batch waits its turn.
+const DownloadLimit = time.Hour
 
 // ValidateArtifacts refuses an artifact list a campaign could not act on.
 //

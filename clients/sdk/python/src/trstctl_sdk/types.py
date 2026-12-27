@@ -2160,6 +2160,7 @@ AgentUpgradeCampaign = TypedDict(
         'guidance': str,
         'halted_at_ring': str,
         'holding': list[dict[str, Any]],
+        'holding_total': int,
         'id': str,
         'machines': dict[str, Any],
         'maintenance_windows': list[dict[str, Any]],

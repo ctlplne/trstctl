@@ -72,6 +72,36 @@ if [ "$prior" != 1 ] && { [ "${TRSTCTL_REQUIRE_AGENT_KEY:-0}" = 1 ] || [ -n "${A
 	scripts/release/agent-upgrade-bundle.sh "$version_input" "$releases"
 fi
 
+# The same builds as a download of their own, for a control plane that is not
+# installed from these packages. It unpacks to <version>/ in a releases folder.
+releases_archive="trstctl-agent-releases_${version}.tar.gz"
+if [ -n "$releases" ]; then
+	# With the license texts and notices of the programs inside, as every
+	# download has them.
+	scripts/release/legal-files.sh "$version_input" "${work}/releases-licenses" "$releases/$version_input"/trstctl-agent_*
+	python3 -I - "$releases" "${work}/releases-licenses" "${out}/${releases_archive}" <<'PYEOF'
+import gzip, sys, tarfile
+from pathlib import Path
+
+root, licenses, archive = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+
+
+def plain(entry):
+    entry.uid = entry.gid = entry.mtime = 0
+    entry.uname = entry.gname = ""
+    entry.mode = 0o755 if entry.isdir() else 0o644
+    return entry
+
+
+with open(archive, "wb") as raw, gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as packed:
+    with tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for path in sorted(root.rglob("*")):
+            tar.add(path, path.relative_to(root).as_posix(), recursive=False, filter=plain)
+        for path in sorted(licenses.rglob("*")):
+            tar.add(path, ("licenses" / path.relative_to(licenses)).as_posix(), recursive=False, filter=plain)
+PYEOF
+fi
+
 # Fill the maintainer-script templates for one product.
 render_scripts() {
 	local stage="$1" kind="$2" user="$3" unit="$4" conf="$5" confdir="$6"
@@ -99,6 +129,7 @@ stage_conf() {
 }
 
 artifacts=()
+if [ -n "$releases" ]; then artifacts+=("$releases_archive"); fi
 for arch in $arches; do
 	case "$arch" in
 		amd64) rpm_arch=x86_64 ;;
