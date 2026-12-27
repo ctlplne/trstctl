@@ -5,7 +5,8 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { ToastProvider } from "@/components/ToastProvider";
 import { AppRoutes } from "@/App";
-import { messages, type MessageKey } from "@/i18n/messages";
+import { type MessageKey } from "@/i18n/messages";
+import { everyMessage } from "@/test/everyMessage";
 import { navGroups, primaryNavItems } from "@/lib/navigation";
 import type { NHIShadowPosture } from "@/lib/api";
 
@@ -227,7 +228,7 @@ describe("naming parity (S-A2)", () => {
   });
 
   for (const target of [...railTargets(), ...standaloneTargets]) {
-    const expected = messages[target.labelKey].defaultMessage;
+    const expected = everyMessage[target.labelKey].defaultMessage;
     it(`nav label, H1, and title agree for ${target.to} ("${expected}")`, async () => {
       const view = renderAt(target.to);
       const heading = await screen.findByRole("heading", { level: 1 });
@@ -264,7 +265,7 @@ describe("naming parity (S-A2)", () => {
     const consoleError = vi.spyOn(console, "error");
     const view = renderAt("/discovery");
     try {
-      await screen.findByRole("heading", { name: messages["discovery.shadow.heading"].defaultMessage });
+      await screen.findByRole("heading", { name: everyMessage["discovery.shadow.heading"].defaultMessage });
       const errors = consoleError.mock.calls.flat().map(String).join("\n");
       expect(errors).not.toContain("Received NaN");
     } finally {

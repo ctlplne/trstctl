@@ -2188,6 +2188,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An address that no page has shows a page that says so.
 - Text from outside marks characters that cannot be seen, such as those that turn the direction of
   a name around.
+- The console's paid screens, the Provider console and customer provisioning, are in `ee/web`. The
+  same `make web` builds a complete console without them where the folder `ee/` is absent. The
+  official console works as before.
 
 ### Command line
 

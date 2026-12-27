@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractedMessages } from "@/i18n/extractedMessages.gen";
-import { messages } from "@/i18n/messages";
+import { everyMessage } from "@/test/everyMessage";
 
 const internalVocabulary = [
   { label: "served/not-served implementation status", pattern: /\bserved\b/i },
@@ -21,7 +21,7 @@ const catalogEntries = [
     message: entry.defaultMessage,
     sources: [...entry.sources],
   })),
-  ...Object.entries(messages).map(([key, entry]) => ({
+  ...Object.entries(everyMessage).map(([key, entry]) => ({
     key,
     message: entry.defaultMessage,
     sources: [`messages.${key}`],

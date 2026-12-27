@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { formatCurrency, formatDate, formatDateTime, formatNumber, formatPlural, formatShortDate } from "@/i18n/format";
+import { sourceFolders } from "@/test/consoleSources";
 
 // This test file lives at web/src/__tests__/, so web/src is its parent dir.
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,7 +66,7 @@ describe("central locale/timezone/plural policy (PRODUCT-004)", () => {
     const pattern = /new Intl\.(DateTimeFormat|NumberFormat)|toLocale(DateString|String)\(/;
     const offenders: string[] = [];
     for (const sourceDir of ["pages", "components", "lib"]) {
-      for (const file of walkSources(path.join(SRC, sourceDir))) {
+      for (const file of sourceFolders(sourceDir).flatMap(walkSources)) {
         if (/\.test\.(ts|tsx)$/.test(file)) continue; // tests may reference the API name
         const source = readFileSync(file, "utf8");
         if (pattern.test(source)) offenders.push(path.relative(SRC, file));

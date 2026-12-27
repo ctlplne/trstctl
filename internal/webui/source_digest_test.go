@@ -19,7 +19,8 @@ import (
 // in (OPP-C02). `make web` stamps a digest of every console build input into
 // SOURCE_DIGEST next to the embedded dist; this test recomputes it exactly as
 // scripts/ci/web-source-digest.sh does — byte-wise sorted repo-relative paths,
-// "<path>\n<sha256 hex>\n" per file, sha256 over the stream, dotfiles excluded —
+// the console's edition, then "<path>\n<sha256 hex>\n" per file, sha256 over the
+// stream, dotfiles excluded —
 // so a web/src change that was not followed by `make web` fails here (and in
 // `make lint`) instead of shipping a stale embed behind a green gate.
 func TestEmbeddedConsoleIsBuiltFromCheckedInSource(t *testing.T) {
@@ -28,7 +29,15 @@ func TestEmbeddedConsoleIsBuiltFromCheckedInSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	var files []string
-	for _, dir := range []string{"web/src", "web/public"} {
+	// The same rule as web/edition.mjs: the paid screens are built unless their
+	// folder is gone or TRSTCTL_CONSOLE_EDITION asks for the Core console.
+	dirs := []string{"web/src", "web/public"}
+	edition := "core"
+	if _, statErr := os.Stat(filepath.Join(repo, "ee", "web", "src")); statErr == nil && os.Getenv("TRSTCTL_CONSOLE_EDITION") != "core" {
+		edition = "official"
+		dirs = append(dirs, "ee/web/src")
+	}
+	for _, dir := range dirs {
 		root := filepath.Join(repo, dir)
 		if _, statErr := os.Stat(root); statErr != nil {
 			continue
@@ -51,7 +60,9 @@ func TestEmbeddedConsoleIsBuiltFromCheckedInSource(t *testing.T) {
 			t.Fatalf("walk %s: %v", dir, walkErr)
 		}
 	}
-	for _, f := range []string{"web/index.html", "web/package.json", "web/package-lock.json", "web/vite.config.ts", "web/tsconfig.json", "web/tsconfig.build.json"} {
+	for _, f := range []string{"web/index.html", "web/package.json", "web/package-lock.json", "web/vite.config.ts", "web/tsconfig.json", "web/tsconfig.build.json",
+		"web/tsconfig.core.json", "web/tsconfig.build.core.json", "web/edition.mjs", "web/scripts/build-report.mjs",
+		"web/scripts/catalog-keys.mjs", "web/scripts/typecheck.mjs", "web/postcss.config.js"} {
 		if _, statErr := os.Stat(filepath.Join(repo, f)); statErr == nil {
 			files = append(files, f)
 		}
@@ -59,6 +70,7 @@ func TestEmbeddedConsoleIsBuiltFromCheckedInSource(t *testing.T) {
 	sort.Strings(files)
 	// Hashing goes through the sanctioned internal/crypto boundary (AN-3).
 	var stream bytes.Buffer
+	fmt.Fprintf(&stream, "edition\n%s\n", edition)
 	for _, f := range files {
 		raw, readErr := os.ReadFile(filepath.Join(repo, f)) // #nosec G304 -- console build inputs inside the repository (CWE-22)
 		if readErr != nil {

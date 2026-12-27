@@ -2,10 +2,16 @@
 import { defineConfig, normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
-import { internMessageKeys } from "./src/i18n/internMessageKeys.ts";
+import { createKeyInterner } from "./src/i18n/internMessageKeys.ts";
+import { consoleAliases, consoleEdition, isPaidSource, messagesFile, paidSourceRoot, resolvePaidDependencies, scanPaidStyles } from "./edition.mjs";
+import { buildReport } from "./scripts/build-report.mjs";
+import { catalogKeysOf } from "./scripts/catalog-keys.mjs";
 
 const webRoot = import.meta.dirname;
 const repoRoot = path.resolve(webRoot, "..");
+const edition = consoleEdition();
+const internMessageKeys = createKeyInterner(edition === "official" ? catalogKeysOf(messagesFile(paidSourceRoot)) : []);
+const measuredRoots = edition === "official" ? ["web/src", "ee/web/src"] : ["web/src"];
 const sourcePrefix = normalizePath(path.resolve(webRoot, "src")) + "/";
 const webModules = path.resolve(webRoot, "node_modules");
 const webDependencyAliases = {
@@ -30,22 +36,28 @@ const webDependencyAliases = {
 // embed it (//go:embed). During dev, /api and /auth are proxied to the control
 // plane on :8080.
 export default defineConfig({
+  // Caches of the two consoles never mix.
+  cacheDir: path.resolve(webRoot, ".vite", edition),
   plugins: [
+    resolvePaidDependencies(),
+    scanPaidStyles(edition),
+    buildReport({ edition, reportFile: process.env.TRSTCTL_CONSOLE_REPORT, styleSources: edition === "official" ? [paidSourceRoot] : [] }),
     {
       name: "share-translation-keys",
       apply: "build",
       enforce: "pre",
       transform(code, id) {
-        if (!id.startsWith(sourcePrefix) || !/\.tsx?$/.test(id) || id.endsWith(".gen.ts")) return null;
+        const source = id.startsWith(sourcePrefix) || isPaidSource(id);
+        if (!source || !/\.tsx?$/.test(id) || id.endsWith(".gen.ts") || id.endsWith("/i18n/messages.ts")) return null;
         const result = internMessageKeys(code, id);
         return result === null ? null : { code: result, map: null };
       },
     },
     react(),
   ],
-  resolve: { alias: { "@": path.resolve(webRoot, "src") } },
+  resolve: { alias: consoleAliases(edition) },
   build: {
-    outDir: path.resolve(webRoot, "../internal/webui/dist"),
+    outDir: process.env.TRSTCTL_CONSOLE_OUT ?? path.resolve(webRoot, "../internal/webui/dist"),
     emptyOutDir: true,
     // Repeated safe compression passes remove route scaffolding while
     // preserving the existing shipped-byte budgets.
@@ -165,6 +177,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1300,
   },
   server: {
+    fs: { allow: [webRoot, ...(edition === "official" ? [paidSourceRoot] : [])] },
     proxy: {
       "/api": "http://localhost:8080",
       "/auth": "http://localhost:8080",
@@ -172,7 +185,7 @@ export default defineConfig({
   },
   test: {
     root: repoRoot,
-    include: ["web/src/**/*.{test,spec}.{ts,tsx,js,jsx,mts,mtsx,mjs}"],
+    include: measuredRoots.map((root) => `${root}/**/*.{test,spec}.{ts,tsx,js,jsx,mts,mtsx,mjs}`),
     environment: "jsdom",
     globals: true,
     // This suite is DOM-heavy: every worker owns a complete jsdom + React
@@ -190,7 +203,7 @@ export default defineConfig({
     // The audit harness invokes npm --prefix web with web/src/... file filters.
     // Run Vitest from repo root for those filters, while resolving packages from
     // the web workspace where package.json and node_modules live.
-    alias: webDependencyAliases,
+    alias: { ...consoleAliases(edition), ...webDependencyAliases },
     deps: {
       moduleDirectories: [path.resolve(webRoot, "node_modules"), "node_modules"],
     },
@@ -198,16 +211,18 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "json-summary"],
       reportsDirectory: path.resolve(webRoot, "coverage"),
-      include: ["web/src/**/*.{ts,tsx}", "web/scripts/gen-api-types.mjs"],
+      include: [...measuredRoots.map((root) => `${root}/**/*.{ts,tsx}`), "web/scripts/gen-api-types.mjs"],
       exclude: [
-        "web/src/**/*.gen.ts",
-        // Vitest 4 passes `exclude` directly to picomatch's ignore list.
-        // A negated ignore pattern excludes every non-matching file, so the
-        // former `!security_sinks` re-include silently produced 0/0 coverage.
-        // Express the exception positively: exclude all ordinary test/spec
-        // files while retaining security_sinks.test.ts as measured code.
-        "web/src/**/!(*security_sinks).{test,spec}.{ts,tsx}",
-        "web/src/**/*.stories.tsx",
+        ...measuredRoots.flatMap((root) => [
+          `${root}/**/*.gen.ts`,
+          // Vitest 4 passes `exclude` directly to picomatch's ignore list.
+          // A negated ignore pattern excludes every non-matching file, so the
+          // former `!security_sinks` re-include silently produced 0/0 coverage.
+          // Express the exception positively: exclude all ordinary test/spec
+          // files while retaining security_sinks.test.ts as measured code.
+          `${root}/**/!(*security_sinks).{test,spec}.{ts,tsx}`,
+          `${root}/**/*.stories.tsx`,
+        ]),
         "web/src/main.tsx",
         "web/src/vite-env.d.ts",
         "web/src/test/**",

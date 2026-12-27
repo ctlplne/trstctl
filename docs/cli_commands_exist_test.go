@@ -139,7 +139,7 @@ func TestNamedCLICommandsExist(t *testing.T) {
 		}
 	}
 	repository := os.DirFS("..")
-	for _, tree := range []string{"docs", "deploy", "web/src", "internal", "cmd", "README.md"} {
+	for _, tree := range append([]string{"docs", "deploy", "web/src", "internal", "cmd", "README.md"}, paidConsoleSources(t)...) {
 		err := fs.WalkDir(repository, tree, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err

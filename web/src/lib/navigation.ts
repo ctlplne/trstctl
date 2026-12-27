@@ -1,3 +1,5 @@
+import { paidConsole } from "@paid-console";
+import { withPaidNavigation } from "@/edition/navigation";
 import { reviewPermissions } from "@/lib/approvalQueue";
 import type { MessageKey } from "@/i18n/messages";
 import type { CanonicalCapabilityID, CanonicalTool } from "@/lib/feature-contracts.gen";
@@ -110,7 +112,7 @@ export interface NavModule {
  *     tabs stay.
  * Splitting a lens into a route (or vice versa) is an IA change: update this
  * comment, the guards, and the docs in the same PR. */
-export const navSpaces: NavSpace[] = [
+const coreSpaces: NavSpace[] = [
   {
     id: "discovery",
     labelKey: "nav.space.discovery",
@@ -297,6 +299,8 @@ export const navSpaces: NavSpace[] = [
   },
 ];
 
+export const navSpaces: NavSpace[] = withPaidNavigation(coreSpaces, paidConsole.navigation);
+
 /** navModules: derived module view of the spaces (routes + feature union), kept
  * so the S-B1 helpers (moduleForRoute, surfaceModule, audit lenses) and their
  * guards keep one source of truth. */
@@ -443,6 +447,12 @@ export const appRoutePaths = [
   "/styleguide",
   "/journeys",
 ] as const;
+
+/** The Core's addresses and those of the pages that the paid console adds in the console frame. */
+export const consoleRoutePaths: readonly string[] = [
+  ...appRoutePaths,
+  ...paidConsole.routes.filter((route) => route.plane === "shell").map((route) => route.path),
+];
 
 const routePermissionAny: Record<string, string[]> = {
   "/": ["certs:read", "identities:read", "risk:read"],

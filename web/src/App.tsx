@@ -10,6 +10,7 @@ import { ToastProvider } from "@/components/ToastProvider";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { RehearsalCopyBanner } from "@/components/RehearsalCopyBanner";
 import { isSupportedLocale } from "@/i18n/messages";
+import { paidConsole } from "@paid-console";
 // Login stays an eager import: it is the pre-auth fast path and must render
 // without waiting on a second chunk.
 import { Login } from "@/pages/Login";
@@ -60,10 +61,6 @@ const Posture = lazyPage(() => import("@/pages/Posture"), "Posture");
 const CAHierarchy = lazyPage(() => import("@/pages/CAHierarchy"), "CAHierarchy");
 const CACompromise = lazyPage(() => import("@/pages/CACompromise"), "CACompromise");
 const MoveCertificates = lazyPage(() => import("@/pages/MoveCertificates"), "MoveCertificates");
-// L3: the provider console is a SEPARATE plane — its operator is authenticated
-// by the provider IdP (L1), not a tenant session — so it mounts outside the
-// tenant AppShell and RequireAuth, holding its own operator bearer.
-const Provider = lazyPage(() => import("@/pages/Provider"), "ProviderRoute");
 const Workloads = lazyPage(() => import("@/pages/Workloads"), "Workloads");
 const SSHTrust = lazyPage(() => import("@/pages/SSHTrust"), "SSHTrust");
 const Connectors = lazyPage(() => import("@/pages/Connectors"), "Connectors");
@@ -78,6 +75,8 @@ const RequestCredential = lazyPage(() => import("@/pages/RequestCredential"), "R
 // every signed image while Vitest and the Vite dev server still exercise it.
 const Styleguide = import.meta.env.DEV ? lazyPage(() => import("@/pages/Styleguide"), "Styleguide") : null;
 const Journeys = lazyPage(() => import("@/pages/Journeys"), "Journeys");
+// The pages that the paid console adds; a console built without it has none.
+const paidRoutes = paidConsole.routes.map(({ path, plane, load }) => ({ path, plane, Page: lazy(load) }));
 
 /** RequireAuth gates the app behind a resolved session, redirecting to login
  * when there is none. */
@@ -131,15 +130,20 @@ export function AppRoutes() {
         />
         {/* A277: where a fresh sign-in window lands before it reports back. */}
         <Route path="/reauthenticated" element={<Reauthenticated />} />
-        {/* L3: provider plane — its own auth, outside the tenant shell. */}
-        <Route
-          path="/provider"
-          element={
-            <Suspense fallback={null}>
-              <Provider />
-            </Suspense>
-          }
-        />
+        {/* A standalone page brings its own sign-in, outside the tenant shell. */}
+        {paidRoutes
+          .filter((route) => route.plane === "standalone")
+          .map(({ path, Page }) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <Suspense fallback={null}>
+                  <Page />
+                </Suspense>
+              }
+            />
+          ))}
         <Route
           element={
             <RequireAuth>
@@ -203,6 +207,11 @@ export function AppRoutes() {
           <Route path="platform" element={<PlatformRedirect />} />
           {Styleguide ? <Route path="styleguide" element={<Styleguide />} /> : null}
           <Route path="journeys" element={<Journeys />} />
+          {paidRoutes
+            .filter((route) => route.plane === "shell")
+            .map(({ path, Page }) => (
+              <Route key={path} path={path} element={<Page />} />
+            ))}
           <Route path="*" element={<NotFound />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

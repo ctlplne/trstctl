@@ -35,6 +35,13 @@ threat model and ceremony. `ee/docs/claim-traceability.md` and its human-maintai
 `claim-verification.json` sidecar remain here as patent-support material; their
 location does not place the implemented features behind a commercial license.
 
+## The paid screens of the console
+
+`ee/web/src` holds the paid screens. The one console build includes them when this
+folder is there, through `ee/web/src/index.ts`, and builds a complete Core console
+without them when it is not. `web/README.md` says how to add a page or a panel.
+What a customer needs to see, approve and end its provider's access stays in `web/src`.
+
 ## Packages (`ls ee/`)
 
 - `ee/auditcompliance`: timestamp anchoring and retention execution, attached under
@@ -72,6 +79,8 @@ location does not place the implemented features behind a commercial license.
 - `ee/billing`: Provider metering, quota checks, and CSV/JSONL export. Core keeps
   only the inert `internal/usage` seam; the tagged attach seam installs the
   recorder and quota checker only when `FeatureMetering` is licensed.
+- `ee/web`: the paid screens of the console (see above). The one console build
+  includes them; a checkout without `ee/` builds the Core console.
 - `ee/whitelabel`: Provider white-label branding. Core keeps only the
   `internal/branding` resolver seam; the tagged attach seam installs per-tenant
   design tokens, product name, custom-domain login mapping, and email branding

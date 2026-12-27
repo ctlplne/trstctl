@@ -3085,7 +3085,8 @@ func TestSecurityPostureStrengthGuardsStayRequired(t *testing.T) {
 
 	securitySinks := read(t, "../web/src/__tests__/security_sinks.test.ts")
 	for _, want := range []string{
-		"sourceFiles(SRC)",
+		// The scan covers every console source folder, the paid screens included.
+		"sourceFolders().flatMap(sourceFiles)",
 		"files.length",
 		"dangerouslySetInnerHTML",
 		"innerHTMLAssign",
@@ -4307,7 +4308,7 @@ func TestSurfaceStrengthGuardsStayRequired(t *testing.T) {
 	packageJSON := read(t, "../web/package.json")
 	check("web/package.json", packageJSON,
 		`"gen:api": "node scripts/gen-api-types.mjs"`,
-		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && tsc -p tsconfig.build.json && vite build"`,
+		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build"`,
 		`"test:coverage": "vitest run --coverage"`,
 	)
 	genScript := read(t, "../web/scripts/gen-api-types.mjs")
@@ -5158,10 +5159,11 @@ func TestReleaseGuardrailCommandsStayFirstClass(t *testing.T) {
 
 	webPackage := read(t, "../web/package.json")
 	for _, want := range []string{
-		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && tsc -p tsconfig.build.json && vite build"`,
-		`"lint": "eslint . --max-warnings=0"`,
-		`"format:check": "prettier --check ."`,
-		`"typecheck": "tsc -p tsconfig.json --noEmit"`,
+		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build"`,
+		`"lint": "eslint . --max-warnings=0 && node scripts/lint-paid.mjs"`,
+		`"format:check": "prettier --config .prettierrc.json --check . ../ee/web --no-error-on-unmatched-pattern"`,
+		`"typecheck": "node scripts/typecheck.mjs"`,
+		`"check:core": "node scripts/check-core-console.mjs"`,
 		`"test": "vitest run"`,
 		`"test:coverage": "vitest run --coverage"`,
 	} {

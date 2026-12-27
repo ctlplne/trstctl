@@ -558,7 +558,12 @@ func TestJavaSDKDocsStayWired(t *testing.T) {
 func webClaimFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	for _, root := range []string{"../web/src/pages", "../web/src/__tests__"} {
+	roots := []string{"../web/src/pages", "../web/src/__tests__"}
+	// The paid screens, when this checkout has them.
+	if _, err := os.Stat("../ee/web/src"); err == nil {
+		roots = append(roots, "../ee/web/src/pages", "../ee/web/src/__tests__")
+	}
+	for _, root := range roots {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

@@ -1,4 +1,5 @@
 {
+  "// paths": "The paid screens in ../ee/web/src have no node_modules above them, so each package they import is named here (a catch-all would mislead Playwright). Without that folder the seam falls back to its empty twin.",
   "compilerOptions": {
     "target": "ES2021",
     "useDefineForClassFields": true,
@@ -15,8 +16,21 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "paths": { "@/*": ["./src/*"] },
+    "paths": {
+      "@/*": ["./src/*"],
+      "@paid-console": ["../ee/web/src/index.ts", "./src/edition/core.ts"],
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-router-dom": ["./node_modules/react-router-dom"],
+      "react-hook-form": ["./node_modules/react-hook-form"],
+      "@tanstack/react-query": ["./node_modules/@tanstack/react-query"],
+      "@hookform/resolvers/zod": ["./node_modules/@hookform/resolvers/zod"],
+      "zod": ["./node_modules/zod"],
+      "vitest": ["./node_modules/vitest"],
+      "@testing-library/react": ["./node_modules/@testing-library/react"],
+      "@testing-library/user-event": ["./node_modules/@testing-library/user-event"]
+    },
     "types": ["vitest/globals", "@testing-library/jest-dom", "node"]
   },
-  "include": ["src", "scripts"]
+  "include": ["src", "scripts", "../ee/web/src"]
 }

@@ -1353,6 +1353,15 @@ sudo install -m 0755 bin/trstctl-signer /usr/local/bin/trstctl-signer
 sudo install -m 0755 bin/trstctl-agent /usr/local/bin/trstctl-agent
 ```
 
+The web console is committed as built files, so `make build` needs no Node.js. To
+build the console yourself as well, install Node.js 22.13 or later (or 24.x or
+26.x) with npm 10 or later, then run `make web` before `make build`. The paid
+screens are in `ee/web/src`. In a copy of the sources without the folder `ee/`,
+`make web` builds a complete console without them, and
+`go build -tags trstctl_core -o bin/ ./cmd/...` builds the Core programs.
+`make web-core` shows that console from a checkout that still has `ee/`: it
+builds it in a throwaway copy.
+
 `make build` produces all eight repository commands in `./bin`: `trstctl`,
 `trstctl-signer`, `trstctl-agent`, `trstctl-cli`, `trstctl-operator`,
 `trstctl-license`, `terraform-provider-trstctl`, and

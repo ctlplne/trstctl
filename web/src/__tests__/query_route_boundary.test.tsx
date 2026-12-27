@@ -30,12 +30,6 @@ vi.mock("@/components/AppShell", () => ({
   },
 }));
 
-vi.mock("@/lib/providerApi", async (original) => ({
-  ...(await original<typeof import("@/lib/providerApi")>()),
-  providerApi: { availability: async () => false },
-  providerToken: () => null,
-}));
-
 describe("route-scoped query clients", () => {
   it("keeps the public sign-in screen outside the signed-in cache", () => {
     render(
@@ -56,14 +50,5 @@ describe("route-scoped query clients", () => {
     await user.click(await screen.findByRole("link", { name: "fresh cache" }));
     await user.click(await screen.findByRole("link"));
     expect(await screen.findByRole("link", { name: "fresh cache" })).toBeVisible();
-  });
-
-  it("lets the provider route check availability outside the tenant shell", async () => {
-    render(
-      <MemoryRouter initialEntries={["/provider"]}>
-        <AppRoutes />
-      </MemoryRouter>,
-    );
-    expect(await screen.findByText(/This deployment does not include the Provider plane/)).toBeVisible();
   });
 });

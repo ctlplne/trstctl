@@ -30,7 +30,7 @@ import {
 } from "@/lib/api";
 import type { MessageKey } from "@/i18n/messages";
 import { optionalApiCall } from "@/lib/optionalApi";
-import { ManagedTenantProvisioning } from "@/pages/platform/ManagedTenantProvisioning";
+import { PaidPanel } from "@/edition/PaidPanel";
 import { TenantProviderPermissionsPanel } from "@/components/TenantProviderPermissionsPanel";
 import { ProviderAccessConsentPanel } from "@/components/ProviderAccessConsentPanel";
 import { LocalSigninPolicyPanel } from "@/components/LocalSigninPolicyPanel";
@@ -907,7 +907,10 @@ export function AdminSystem() {
                     <dd>{managedOffering?.idempotency_required ? translateNow("source.required.d0a3630555") : "-"}</dd>
                   </div>
                 </dl>
-                <ManagedTenantProvisioning enabled={managedOffering?.provisioning_available === true && hasPermission(user, "provider:tenants.provision")} />
+                <PaidPanel
+                  place="platform.providerProvisioning"
+                  props={{ enabled: managedOffering?.provisioning_available === true && hasPermission(user, "provider:tenants.provision") }}
+                />
               </div>
             </section>
           </div>

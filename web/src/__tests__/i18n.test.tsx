@@ -9,7 +9,8 @@ import { IntlProvider, directionForLocale, formatMessage, negotiateLocale, useTr
 import { formatDate, formatNumber, formatPlural } from "@/i18n/format";
 import extractedDebtBudget from "@/i18n/extractedMessages.budget.json";
 import { extractedMessages } from "@/i18n/extractedMessages.gen";
-import { defaultLocale, defaultTimeZone, eagerCatalogs, messages, productionLocales, pseudoLocalize, type MessageKey } from "@/i18n/messages";
+import { defaultLocale, defaultTimeZone, eagerCatalogs, productionLocales, pseudoLocalize, type MessageKey } from "@/i18n/messages";
+import { everyMessage } from "@/test/everyMessage";
 import { contextualRouteItems, navGroups, taskNavItems } from "@/lib/navigation";
 
 // These tests render shell chrome without an AuthProvider, so useAuth falls back
@@ -70,9 +71,9 @@ function LocaleProbe() {
 describe("i18n boundary", () => {
   it("ships only English in production and keeps the generated English values exact", () => {
     expect(productionLocales).toEqual(["en-US"]);
-    expect(Object.keys(eagerCatalogs[defaultLocale]).sort()).toEqual(Object.keys(messages).sort());
-    for (const key of Object.keys(messages) as MessageKey[]) {
-      expect(eagerCatalogs[defaultLocale][key], key).toBe(messages[key].defaultMessage);
+    expect(Object.keys(eagerCatalogs[defaultLocale]).sort()).toEqual(Object.keys(everyMessage).sort());
+    for (const key of Object.keys(everyMessage) as MessageKey[]) {
+      expect(eagerCatalogs[defaultLocale][key], key).toBe(everyMessage[key].defaultMessage);
     }
   });
 
@@ -229,7 +230,7 @@ describe("i18n boundary", () => {
     }
 
     for (const key of keys) {
-      expect(messages[key]?.defaultMessage, key).toBeTruthy();
+      expect(everyMessage[key]?.defaultMessage, key).toBeTruthy();
     }
   });
 
@@ -241,12 +242,11 @@ describe("i18n boundary", () => {
     expect(formatMessage("protocols.acmeAdmin.certificates", { count: 1200 })).toBe("1,200 certificates");
     expect(formatMessage("providerAccess.requests.approvals", { count: 0 })).toBe("No approvals recorded yet");
     expect(formatMessage("providerAccess.requests.approvals", { count: 1 })).toBe("1 approval recorded");
-    expect(formatMessage("provider.assurance.auditStream", { name: "soc", count: 3 })).toBe("Audit stream soc: 3 events sourced from this customer's lane.");
     expect(formatMessage("keygen.renewals", { count: 1 })).toMatch(
       /^1 active certificate has a key the control plane generated; its renewal needs it on, or a CSR/,
     );
     expect(formatMessage("keygen.renewals", { count: 3 })).toMatch(/^3 active certificates have keys the control plane generated; their renewals need it on/);
-    for (const key of Object.keys(messages) as MessageKey[]) {
+    for (const key of Object.keys(everyMessage) as MessageKey[]) {
       expect(formatMessage(key, { count: 2 }), key).not.toMatch(/\{\s*count\s*,\s*plural/);
     }
   });

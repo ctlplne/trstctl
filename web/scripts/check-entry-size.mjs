@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
 import { JSDOM } from "jsdom";
 import ts from "typescript";
+import { sourceRoots } from "../edition.mjs";
 
 // Count what the browser must load for the shell, including shared chunks.
 // A route's dynamic import remains lazy; a modulepreload in index.html is eager.
@@ -100,8 +101,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const pageBudget = pkg["page-budget"];
   if (!pageBudget || !/^\d+(?:\.\d+)? kB$/.test(pageBudget.limit)) throw new Error("unsupported page budget configuration");
   const pageLimit = Number.parseFloat(pageBudget.limit) * 1000;
-  const pageNames = fs
-    .readdirSync(path.join(webRoot, "src/pages"))
+  const pageNames = sourceRoots()
+    .map((root) => path.join(root, "pages"))
+    .filter((folder) => fs.existsSync(folder))
+    .flatMap((folder) => fs.readdirSync(folder))
     .filter((name) => name.endsWith(".tsx") && !name.endsWith(".stories.tsx") && !name.endsWith(".test.tsx"))
     .map((name) => name.slice(0, -".tsx".length));
   const pages = measurePages(dist, pageNames);

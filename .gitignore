@@ -125,3 +125,5 @@ CLAUDE.md
 /deploy/supply-chain/evidence/
 /docs/evidence/
 /qa-runs/
+/web/.build-report/
+/web/.vite/

@@ -12,6 +12,7 @@ import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { StatusBadge } from "@/components/StatusBadge";
 import { describeStatus, expiryBandForDate, expiryBands, riskBand, validityBandForDates } from "@/lib/statusVocab";
+import { sourceFolders } from "@/test/consoleSources";
 
 const webRoot = process.cwd();
 const css = readFileSync(path.join(webRoot, "src/index.css"), "utf8");
@@ -213,7 +214,7 @@ describe("Clarity/Console design-system foundation", () => {
         }
       }
     };
-    walk(path.join(webRoot, "src"));
+    sourceFolders().forEach(walk);
     // A rule is a class selector or, since Tailwind CSS 4, an @utility definition.
     const defined = new Set([...css.matchAll(/(?:\.|@utility\s+)(ui-[a-z][a-z0-9-]*)/g)].map((m) => m[1]));
     const missing = [...referenced].filter((name) => !defined.has(name)).sort();
@@ -237,7 +238,7 @@ describe("Clarity/Console design-system foundation", () => {
         if (phantomColor.test(source)) phantoms.push(path.join(dir, entry.name).slice(webRoot.length + 1));
       }
     };
-    walkPhantom(path.join(webRoot, "src"));
+    sourceFolders().forEach(walkPhantom);
     expect(phantoms).toEqual([]);
 
     // A missing Tailwind color silently inherits ordinary body text. Check
@@ -274,7 +275,7 @@ describe("Clarity/Console design-system foundation", () => {
         counts.textarea += (source.match(/<textarea\b/g) ?? []).length;
       }
     };
-    walkPages(path.join(webRoot, "src/pages"));
+    sourceFolders("pages").forEach(walkPages);
     for (const kind of ["input", "select", "textarea"] as const) {
       expect(counts[kind], `raw <${kind}> count in src/pages`).toBeLessThanOrEqual(budget[kind]);
     }
@@ -304,7 +305,7 @@ describe("Clarity/Console design-system foundation", () => {
         }
       }
     };
-    walkAll(path.join(webRoot, "src"));
+    sourceFolders().forEach(walkAll);
     expect(offenders).toEqual([]);
   });
 

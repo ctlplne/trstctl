@@ -1,0 +1,8 @@
+{
+  "// purpose": "tsconfig.build.json for the Core console.",
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "paths": { "@/*": ["./src/*"], "@paid-console": ["./src/edition/core.ts"] }
+  },
+  "include": ["src"]
+}

@@ -5,7 +5,7 @@ import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
 import { hasAnyPermission } from "@/lib/access";
 import { api, type Me } from "@/lib/api";
-import { appRoutePaths, contextualRouteItems, navGroups, navSpaces, permissionAnyForPath, primaryNavItems, spaceForRoute } from "@/lib/navigation";
+import { consoleRoutePaths, contextualRouteItems, navGroups, navSpaces, permissionAnyForPath, primaryNavItems, spaceForRoute } from "@/lib/navigation";
 import { useGlobalSearch, type GlobalSearchResult, type SearchSource } from "@/lib/search";
 import { Eyebrow } from "@/components/typography";
 import { cn } from "@/lib/utils";
@@ -80,7 +80,7 @@ function routeCommands(t: (key: MessageKey, values?: Record<string, string | num
   const homeMeta = { label: t("nav.space.home"), order: 0 };
   const fallbackMeta = { label: t("command.routes"), order: navSpaces.length + 1 };
 
-  return appRoutePaths
+  return consoleRoutePaths
     .filter((path) => hasAnyPermission(user, permissionAnyForPath(path)))
     .map((path) => {
       const nav = labels.get(path);

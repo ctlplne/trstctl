@@ -5,6 +5,14 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/__tests__", "src/test"]
+  "include": ["src", "../ee/web/src"],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/__tests__",
+    "src/test",
+    "../ee/web/src/**/*.test.ts",
+    "../ee/web/src/**/*.test.tsx",
+    "../ee/web/src/__tests__"
+  ]
 }

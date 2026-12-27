@@ -1,0 +1,8 @@
+{
+  "// purpose": "The Core console: the seam is the empty twin, even while ee/ is there.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": { "@/*": ["./src/*"], "@paid-console": ["./src/edition/core.ts"] }
+  },
+  "include": ["src", "scripts"]
+}

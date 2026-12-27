@@ -8,7 +8,7 @@ describe("production translation calls", () => {
     const source = `const view = <b>{t("${orderedMessageKeys[0]}", { value: translateNow("${orderedMessageKeys[last]}") })}</b>`;
     const result = internMessageKeys(source, "demo.tsx")!;
     expect(result).toContain(`<b>{t(__trstctlCatalogKeys[0], { value: translateNow(__trstctlCatalogKeys[${last}]) })}</b>`);
-    expect(result.match(/import \{ orderedMessageKeys as/g)).toHaveLength(1);
+    expect(result.match(/import \{ catalogKeys as/g)).toHaveLength(1);
   });
 
   it("preserves every generated key in catalog order", () => {

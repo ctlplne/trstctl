@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { BrandMark } from "@/components/BrandMark";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
+import { sourceFolders } from "@/test/consoleSources";
 
 const webRoot = process.cwd();
 const css = readFileSync(path.join(webRoot, "src/index.css"), "utf8");
@@ -96,7 +97,7 @@ describe("quiet confidence v2", () => {
   });
 
   it("does not force interface labels or technical identifiers into all caps", () => {
-    const offenders = [path.join(webRoot, "src/components"), path.join(webRoot, "src/pages")]
+    const offenders = [...sourceFolders("components"), ...sourceFolders("pages")]
       .flatMap(productTsxFiles)
       .filter((file) => /className\s*=\s*["'][^"']*\buppercase\b/.test(readFileSync(file, "utf8")))
       .map((file) => path.relative(webRoot, file));
@@ -105,7 +106,7 @@ describe("quiet confidence v2", () => {
   });
 
   it("keeps text-bearing pill shapes out of product pages", () => {
-    const offenders = [path.join(webRoot, "src/components"), path.join(webRoot, "src/pages")]
+    const offenders = [...sourceFolders("components"), ...sourceFolders("pages")]
       .flatMap(productTsxFiles)
       .filter((file) => /className\s*=\s*["'][^"']*\brounded-full\b[^"']*\bpx-/.test(readFileSync(file, "utf8")))
       .map((file) => path.relative(webRoot, file));

@@ -945,6 +945,10 @@ tidy: ## Tidy and verify the module graph
 clean: ## Remove build artifacts
 	rm -rf $(BIN_DIR)
 
+.PHONY: web-core
+web-core: ## Build the Core console, without ee/, in a throwaway copy of this checkout
+	scripts/ci/build-core-console.sh
+
 .PHONY: web
 web: ## Install deps, build the web console into internal/webui/dist (embedded by the binary), and verify the embed is a REAL Vite build
 	@# Local repeats reuse only a tree stamped for the exact lock digest. CI and

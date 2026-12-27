@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { sourceFolders } from "@/test/consoleSources";
 
 // PROTECT track (sprint R11): the SURFACE-I01 lock for the SPA's clean XSS posture.
 // The audit verified by grep that web/src contains no XSS sink (no
@@ -38,7 +39,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("SPA security sinks (SURFACE-I01)", () => {
-  const files = sourceFiles(SRC);
+  const files = sourceFolders().flatMap(sourceFiles);
 
   it("scans a non-trivial number of source files (guard is meaningful)", () => {
     // If this drops to ~0 the glob broke and the checks below would be vacuous.
@@ -78,7 +79,7 @@ describe("SPA security sinks (SURFACE-I01)", () => {
     // source file under src/pages and src/components with the same recursive fs
     // walk used above (test files are already excluded by sourceFiles).
     const ticketId = /BACKEND-[A-Z-]+|FE-PTR-[A-Z-]+/;
-    const surfaceFiles = [...sourceFiles(path.join(SRC, "pages")), ...sourceFiles(path.join(SRC, "components"))];
+    const surfaceFiles = [...sourceFolders("pages"), ...sourceFolders("components")].flatMap(sourceFiles);
     expect(surfaceFiles.length, "expected to scan pages and components source files").toBeGreaterThan(5);
     const offenders: string[] = [];
     for (const f of surfaceFiles) {

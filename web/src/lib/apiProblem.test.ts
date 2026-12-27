@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { ApiError } from "@/lib/api";
 import { apiProblemContext, apiProblemMessage } from "@/lib/apiProblem";
+import { sourceFolders } from "@/test/consoleSources";
 
 // WEB-APIPROBLEM-001 (AH-bc10425e). The console used to carry eight page-local
 // copies of apiProblemMessage. Approvals and Identities had lost the 429 branch,
@@ -72,7 +73,8 @@ describe("apiProblemContext", () => {
 
 describe("WEB-APIPROBLEM-001: one error renderer", () => {
   it("declares apiProblemMessage/apiProblemContext nowhere but src/lib/apiProblem.ts", () => {
-    const offenders = sourceFiles(SRC)
+    const offenders = sourceFolders()
+      .flatMap(sourceFiles)
       .filter((file) => path.resolve(file) !== SHARED)
       .filter((file) => /(function|const)\s+apiProblem(Message|Context)\b/.test(readFileSync(file, "utf8")));
     expect(offenders.map((file) => path.relative(SRC, file))).toEqual([]);

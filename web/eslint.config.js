@@ -4,7 +4,13 @@ import jsxA11y from "eslint-plugin-jsx-a11y";
 import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import tseslint from "typescript-eslint";
+import { tsconfigFile, webRoot } from "./edition.mjs";
+
+// Named, not detected: the paid screens are linted from a folder without node_modules.
+const reactVersion = JSON.parse(readFileSync(path.join(webRoot, "node_modules", "react", "package.json"), "utf8")).version;
 
 export default tseslint.config(
   {
@@ -15,6 +21,7 @@ export default tseslint.config(
       "node_modules/**",
       ".vite/**",
       "vite.config.ts.timestamp-*.mjs",
+      ".build-report/**",
       "src/i18n/extractedMessages.gen.ts",
       "src/lib/api-types.gen.ts",
     ],
@@ -25,9 +32,9 @@ export default tseslint.config(
   importPlugin.flatConfigs.typescript,
   {
     settings: {
-      react: { version: "detect" },
+      react: { version: reactVersion },
       "import/resolver": {
-        typescript: { project: "./tsconfig.json" },
+        typescript: { project: tsconfigFile() },
         node: { extensions: [".js", ".jsx", ".ts", ".tsx"] },
       },
     },
@@ -81,6 +88,14 @@ export default tseslint.config(
             "Import apiProblemMessage/apiProblemContext from @/lib/apiProblem (WEB-APIPROBLEM-001): a page-local copy is how the 429 retry hint got lost.",
         },
       ],
+    },
+  },
+  // There is one seam. A Core file that imports a paid file directly would keep
+  // the console from building once the folder ee/ is gone.
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [{ regex: "(^|/)ee/", message: "Core imports the paid screens only through @paid-console." }] }],
     },
   },
 );

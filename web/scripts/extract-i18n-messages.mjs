@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
+import { sourceRoots } from "../edition.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(__dirname, "..");
@@ -190,7 +191,7 @@ function keyFor(value) {
 
 function extract() {
   const byValue = new Map();
-  for (const file of walk(SRC)) {
+  for (const file of sourceRoots().flatMap(walk)) {
     const source = readFileSync(file, "utf8");
     const rel = path.relative(WEB, file);
     for (const candidate of astCandidates(file, source)) {

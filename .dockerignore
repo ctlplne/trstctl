@@ -354,3 +354,5 @@ kubeconfig
 !tools/dodcensus/external_ca_manifest_test.go
 !tools/dodcensus/kubernetes_posture_manifest_test.go
 !tools/dodcensus/notification_codesign_manifest_test.go
+web/.build-report/
+web/.vite/

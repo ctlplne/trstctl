@@ -9,7 +9,7 @@ import { appRoutePaths } from "@/lib/navigation";
 import { journeyDocUrl, journeys } from "@/lib/journeys";
 import { journeyCensus, journeyCensusProof } from "@/lib/journeyCensus.gen";
 import { AppQueryProvider } from "@/lib/query";
-import { messages } from "@/i18n/messages";
+import { everyMessage } from "@/test/everyMessage";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -117,8 +117,8 @@ describe("journey definitions stay wired end to end", () => {
     for (const journey of journeys) {
       expect(journey.id).toMatch(/^[a-z0-9-]+$/);
       expect(journeyDocUrl(journey)).toBe(`https://docs.trstctl.com/journeys/${journey.id}/`);
-      expect(messages[journey.titleKey], `missing ${journey.titleKey}`).toBeDefined();
-      expect(messages[journey.descriptionKey], `missing ${journey.descriptionKey}`).toBeDefined();
+      expect(everyMessage[journey.titleKey], `missing ${journey.titleKey}`).toBeDefined();
+      expect(everyMessage[journey.descriptionKey], `missing ${journey.descriptionKey}`).toBeDefined();
       const census = journeyCensusProof.journeys[journey.id];
       expect(census.status).toBe("served");
       for (const row of census.census_rows) {
@@ -126,8 +126,8 @@ describe("journey definitions stay wired end to end", () => {
         expect(row.enforcement, `${journey.id}/${row.id} is not required`).toBe("required");
       }
       for (const step of journey.steps) {
-        expect(messages[step.titleKey], `missing ${step.titleKey}`).toBeDefined();
-        expect(messages[step.bodyMessage], `missing ${step.bodyMessage}`).toBeDefined();
+        expect(everyMessage[step.titleKey], `missing ${step.titleKey}`).toBeDefined();
+        expect(everyMessage[step.bodyMessage], `missing ${step.bodyMessage}`).toBeDefined();
         // Every step guides somewhere: a console page, a command, or both.
         expect(Boolean(step.to || step.command), `${journey.id}/${step.id} has neither a link nor a command`).toBe(true);
       }

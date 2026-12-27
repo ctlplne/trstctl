@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 // allows only example.com, or a destination checked at a made-up address. No form starts with
 // one. This reads every source file of the console for a quoted example host or address
 // that is not a placeholder.
-const sources = import.meta.glob("../{pages,components,lib}/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+// The second pattern finds the paid screens, and nothing in a checkout without ee/.
+const sources = import.meta.glob(["../{pages,components,lib}/**/*.{ts,tsx}", "../../../ee/web/src/{pages,components,lib}/**/*.{ts,tsx}"], {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
 
 const exampleValue = /["'`][^"'`\n]*(\bexample\.(com|org|net|test|internal)\b|\.internal["':/]|\b10\.0\.0\.\d+|\b192\.0\.2\.\d+)[^"'`\n]*["'`]/;
 

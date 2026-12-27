@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appRoutePaths, contextualRouteItems, navGroups, taskNavItems } from "@/lib/navigation";
-import { messages } from "@/i18n/messages";
+import { everyMessage } from "@/test/everyMessage";
 
 function basePath(to: string): string {
   return to.split("?")[0] || "/";
@@ -33,7 +33,7 @@ describe("UX-03 task-based navigation", () => {
     // One more row lists every identity that is no person, whatever kind it is,
     // beside the certificates' own page. Ceiling: 45.
     expect(allSidebarItems.length).toBeLessThanOrEqual(45);
-    expect(navGroups.map((group) => messages[group.labelKey].defaultMessage)).toEqual([
+    expect(navGroups.map((group) => everyMessage[group.labelKey].defaultMessage)).toEqual([
       "Overview",
       "Inventory",
       "Issue & automate",
@@ -57,7 +57,7 @@ describe("UX-03 task-based navigation", () => {
     for (const item of groupedItems) {
       const route = basePath(item.to);
       if (!registered.has(route)) continue;
-      groupedRouteCounts.set(route, [...(groupedRouteCounts.get(route) ?? []), messages[item.labelKey].defaultMessage]);
+      groupedRouteCounts.set(route, [...(groupedRouteCounts.get(route) ?? []), everyMessage[item.labelKey].defaultMessage]);
     }
 
     for (const [route, labels] of groupedRouteCounts) {

@@ -1,0 +1,1186 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+//
+// Every sentence of the paid screens. After a change run `npm run gen:i18n-runtime`
+// and `npm run i18n:check` in web/.
+
+export const messages = {
+  "provider.overview.title": { defaultMessage: "All customers", description: "Provider overview of every customer." },
+  "provider.overview.filter": { defaultMessage: "Name contains", description: "Provider overview of every customer." },
+  "provider.overview.show": { defaultMessage: "Show", description: "Provider overview of every customer." },
+  "provider.overview.all": { defaultMessage: "Every state", description: "Provider overview of every customer." },
+  "provider.overview.sort": { defaultMessage: "Order", description: "Provider overview of every customer." },
+  "provider.overview.sort.worst": { defaultMessage: "Worst first", description: "Provider overview of every customer." },
+  "provider.overview.sort.name": { defaultMessage: "Name", description: "Provider overview of every customer." },
+  "provider.overview.sort.contact": { defaultMessage: "Longest without contact", description: "Provider overview of every customer." },
+  "provider.overview.export": { defaultMessage: "Export as CSV", description: "Provider overview of every customer." },
+  "provider.overview.none": { defaultMessage: "No customer matches.", description: "Provider overview of every customer." },
+  "provider.overview.unknown": { defaultMessage: "Not known", description: "Provider overview of every customer." },
+  "provider.overview.state.attention": { defaultMessage: "Needs attention", description: "Provider overview of every customer." },
+  "provider.overview.state.healthy": { defaultMessage: "Healthy", description: "Provider overview of every customer." },
+  "provider.overview.state.noCertificates": { defaultMessage: "No certificates yet", description: "Provider overview of every customer." },
+  "provider.overview.state.notShared": { defaultMessage: "Not shared", description: "Provider overview of every customer." },
+  "provider.overview.state.unavailable": { defaultMessage: "Could not be read", description: "Provider overview of every customer." },
+  "provider.overview.state.leaving": { defaultMessage: "Being offboarded", description: "Provider overview of every customer." },
+  "provider.overview.waitingStep": {
+    defaultMessage: "Offboarding waits on {step}. It is tried again by itself.",
+    description: "Provider overview of every customer.",
+  },
+  "provider.overview.col.ended": { defaultMessage: "Ended", description: "Provider overview of every customer." },
+  "provider.overview.col.ending7": { defaultMessage: "Ending in 7 days", description: "Provider overview of every customer." },
+  "provider.overview.col.ending30": { defaultMessage: "Ending in 30 days", description: "Provider overview of every customer." },
+  "provider.overview.col.failed": { defaultMessage: "Renewals failed", description: "Provider overview of every customer." },
+  "provider.overview.col.waiting": { defaultMessage: "Renewals waiting", description: "Provider overview of every customer." },
+  "provider.overview.col.agentsOff": { defaultMessage: "Agents off", description: "Provider overview of every customer." },
+  "provider.overview.col.approvals": { defaultMessage: "Approvals waiting", description: "Provider overview of every customer." },
+  "provider.overview.col.lastContact": { defaultMessage: "Last contact", description: "Provider overview of every customer." },
+  "provider.emergency.open": { defaultMessage: "Emergency access", description: "Open one customer's Provider emergency workflow." },
+  "provider.emergency.title": { defaultMessage: "Emergency customer access", description: "Provider emergency workflow title." },
+  "provider.emergency.help": {
+    defaultMessage:
+      "One operator requests access. Two other operators with this customer's emergency delegation must approve before the requester can see the narrow health result.",
+    description: "Explain Provider two-person control.",
+  },
+  "provider.emergency.close": { defaultMessage: "Close emergency access", description: "Close Provider emergency panel." },
+  "provider.emergency.reason": { defaultMessage: "Incident reason", description: "Reason for Provider emergency request." },
+  "provider.emergency.reasonRequired": {
+    defaultMessage: "Give an incident reason of at least 10 characters.",
+    description: "Provider emergency form validation.",
+  },
+  "provider.emergency.duration": { defaultMessage: "Access duration", description: "Provider emergency request TTL." },
+  "provider.emergency.minutes": { defaultMessage: "minutes", description: "Provider emergency TTL unit." },
+  "provider.emergency.hour": { defaultMessage: "hour", description: "Provider emergency TTL unit." },
+  "provider.emergency.hours": { defaultMessage: "hours", description: "Provider emergency TTL unit." },
+  "provider.emergency.request": { defaultMessage: "Request emergency access", description: "Submit Provider emergency request." },
+  "provider.emergency.queue": { defaultMessage: "Requests for this customer", description: "Exact-customer Provider emergency queue." },
+  "provider.emergency.refresh": { defaultMessage: "Refresh requests", description: "Refresh Provider emergency queue." },
+  "provider.emergency.empty": { defaultMessage: "No emergency requests for this customer.", description: "Empty Provider emergency queue." },
+  "provider.emergency.requestedBy": { defaultMessage: "Requested by {operator}", description: "Identity on Provider emergency request." },
+  "provider.emergency.expires": { defaultMessage: "Expires {at}", description: "Expiry on Provider emergency request." },
+  "provider.emergency.grantId": { defaultMessage: "Request ID: {id}", description: "Provider emergency request identifier." },
+  "provider.emergency.approvals": { defaultMessage: "{count} of 2 approvals", description: "Provider emergency approval progress." },
+  "provider.emergency.state.pending": { defaultMessage: "Awaiting two approvals", description: "Provider emergency state." },
+  "provider.emergency.state.awaiting": { defaultMessage: "Awaiting second approval", description: "Provider emergency state." },
+  "provider.emergency.state.active": { defaultMessage: "Approved for requester", description: "Provider emergency state." },
+  "provider.emergency.state.denied": { defaultMessage: "Denied", description: "Provider emergency state." },
+  "provider.emergency.state.withdrawn": {
+    defaultMessage: "Withdrawn by requester",
+    description: "Requester closed their own pending Provider emergency request.",
+  },
+  "provider.emergency.state.revoked": { defaultMessage: "Revoked", description: "Provider emergency state." },
+  "provider.emergency.state.expired": { defaultMessage: "Expired", description: "Provider emergency state." },
+  "provider.emergency.approve": { defaultMessage: "Approve", description: "Approve one Provider emergency request as a distinct operator." },
+  "provider.emergency.deny": { defaultMessage: "Deny", description: "Deny one Provider emergency request." },
+  "provider.emergency.withdraw": { defaultMessage: "Withdraw request", description: "Requester closes their pending emergency request." },
+  "provider.emergency.viewResult": { defaultMessage: "View authorized result", description: "Requester reads the approved narrow customer result." },
+  "provider.emergency.newer": { defaultMessage: "Newer requests", description: "Previous Provider emergency queue page." },
+  "provider.emergency.older": { defaultMessage: "Older requests", description: "Next Provider emergency queue page." },
+  "provider.emergency.result": { defaultMessage: "Customer health result", description: "Authorized Provider emergency response." },
+  "provider.emergency.health": { defaultMessage: "Health: {health}", description: "Provider emergency customer health." },
+  "provider.emergency.certificates": { defaultMessage: "Active certificates: {count}", description: "Provider emergency customer count." },
+  "provider.emergency.workspace": { defaultMessage: "Workspace: {status}", description: "Provider emergency customer setup state." },
+  "provider.emergency.mismatchedCustomer": {
+    defaultMessage: "Emergency response does not match this customer.",
+    description: "Provider emergency response safety check.",
+  },
+  "provider.setup.fieldRequired": { defaultMessage: "This field is required.", description: "Required Provider provisioning field." },
+  "provider.setup.open": { defaultMessage: "View setup", description: "Inspect the selected customer's access setup." },
+  "provider.setup.title": { defaultMessage: "Customer setup: {customer}", description: "Setup panel bound to one delegated customer." },
+  "provider.setup.serviceHelp": {
+    defaultMessage: "Active means the customer's service is permitted to run. Access setup and agent enrollment are separate steps.",
+    description: "Distinguish service state from onboarding completion.",
+  },
+  "provider.setup.required": { defaultMessage: "Initialize customer workspace", description: "The customer workspace has not been initialized." },
+  "provider.billingSync.title": {
+    defaultMessage: "Billing systems",
+    description: "MSP-2: heading of the customer billing company mappings.",
+  },
+  "provider.billingSync.description": {
+    defaultMessage:
+      "Map each customer to its company in the billing systems this deployment pushes usage to. Its closed, signed usage periods go only to the company mapped here, and one company belongs to one customer.",
+    description: "MSP-2: billing systems panel help.",
+  },
+  "provider.billingSync.targetsLabel": {
+    defaultMessage: "Configured billing systems",
+    description: "MSP-2: accessible label of the target list.",
+  },
+  "provider.billingSync.noTargets": {
+    defaultMessage: "No billing system is configured on this deployment (provider.billing_sync.targets).",
+    description: "MSP-2: no targets configured.",
+  },
+  "provider.billingSync.type.json": {
+    defaultMessage: "Signed JSON push",
+    description: "MSP-3: a generic json billing target.",
+  },
+  "provider.billingSync.type.connectwise": {
+    defaultMessage: "ConnectWise PSA, agreement additions",
+    description: "MSP-3: a ConnectWise PSA billing target.",
+  },
+  "provider.billingSync.type.autotask": {
+    defaultMessage: "Autotask PSA, contract services",
+    description: "MSP-4: an Autotask PSA billing target.",
+  },
+  "provider.billingSync.autotaskCompanyHint": {
+    defaultMessage: "The Autotask company ID, a number. Usage sets the units of that company's Recurring Service contract services.",
+    description: "MSP-4: what to enter as the company in an Autotask target.",
+  },
+  "provider.billingSync.type.syncro": {
+    defaultMessage: "Syncro, recurring invoice lines",
+    description: "MSP-6: a Syncro billing target.",
+  },
+  "provider.billingSync.syncroCompanyHint": {
+    defaultMessage: "The Syncro customer ID, a number. Usage sets the line quantities of that customer's one active recurring invoice schedule.",
+    description: "MSP-6: what to enter as the company in a Syncro target.",
+  },
+  "provider.billingSync.type.halopsa": {
+    defaultMessage: "HaloPSA, recurring invoice lines",
+    description: "MSP-5: a HaloPSA billing target.",
+  },
+  "provider.billingSync.halopsaCompanyHint": {
+    defaultMessage: "The HaloPSA client ID, a number. Usage sets the line quantities of that client's recurring invoice.",
+    description: "MSP-5: what to enter as the company in a HaloPSA target.",
+  },
+  "provider.billingSync.type.gradient": {
+    defaultMessage: "Gradient Synthesize, service counts",
+    description: "MSP-7: a Gradient Synthesize billing target.",
+  },
+  "provider.billingSync.gradientCompanyHint": {
+    defaultMessage: "The Gradient account ID trstctl reports this customer under. Map it to the customer's PSA company in Gradient.",
+    description: "MSP-7: what to enter as the company in a Gradient target.",
+  },
+  "provider.billingSync.type.pax8": {
+    defaultMessage: "Pax8, usage lines",
+    description: "MSP-8: a Pax8 billing target.",
+  },
+  "provider.billingSync.pax8CompanyHint": {
+    defaultMessage: "The customer's Pax8 subscription ID (a UUID). Usage is uploaded as lines of that subscription.",
+    description: "MSP-8: what to enter as the company in a Pax8 target.",
+  },
+  "provider.billingSync.type.ninjaone": {
+    defaultMessage: "NinjaOne RMM, devices and agents",
+    description: "MSP-9: a NinjaOne RMM target.",
+  },
+  "provider.billingSync.ninjaoneCompanyHint": {
+    defaultMessage: "The NinjaOne organization ID, a number. Its devices are listed and matched to this customer's agents.",
+    description: "MSP-9: what to enter as the company in a NinjaOne target.",
+  },
+  "provider.billingSync.type.datto": {
+    defaultMessage: "Datto RMM, devices and agents",
+    description: "MSP-10: a Datto RMM target.",
+  },
+  "provider.billingSync.dattoCompanyHint": {
+    defaultMessage: "The Datto RMM site UID. The site's devices are listed and matched to this customer's agents.",
+    description: "MSP-10: what to enter as the company in a Datto RMM target.",
+  },
+  "provider.billingSync.type.ncentral": {
+    defaultMessage: "N-able N-central, devices and agents",
+    description: "MSP-12: an N-central RMM target.",
+  },
+  "provider.billingSync.ncentralCompanyHint": {
+    defaultMessage: "The N-central customer ID, a number. The customer's devices are listed and matched to this customer's agents.",
+    description: "MSP-12: what to enter as the company in an N-central target.",
+  },
+  "provider.billingSync.type.kaseya": {
+    defaultMessage: "Kaseya VSA, devices and agents",
+    description: "MSP-13: a Kaseya VSA target.",
+  },
+  "provider.billingSync.kaseyaCompanyHint": {
+    defaultMessage: "The VSA organization ID, a number. The organization's agents are listed and matched to this customer's trstctl agents.",
+    description: "MSP-13: what to enter as the company in a Kaseya VSA target.",
+  },
+  "provider.billingSync.type.itglue": {
+    defaultMessage: "IT Glue, certificate records",
+    description: "MSP-14: an IT Glue documentation target.",
+  },
+  "provider.billingSync.itglueCompanyHint": {
+    defaultMessage: "The IT Glue organization ID, a number. The customer's certificate inventory is kept in one record under it.",
+    description: "MSP-14: what to enter as the company in an IT Glue target.",
+  },
+  "provider.billingSync.type.hudu": {
+    defaultMessage: "Hudu, certificate records",
+    description: "MSP-15: a Hudu documentation target.",
+  },
+  "provider.billingSync.huduCompanyHint": {
+    defaultMessage: "The Hudu company ID, a number. The customer's certificate inventory is kept in one asset under it.",
+    description: "MSP-15: what to enter as the company in a Hudu target.",
+  },
+  "provider.docRecords.caption": {
+    defaultMessage: "Certificate records in documentation systems",
+    description: "MSP-14: documentation records table caption.",
+  },
+  "provider.docRecords.system": { defaultMessage: "System", description: "MSP-14: documentation records table column." },
+  "provider.docRecords.status": { defaultMessage: "Record", description: "MSP-14: documentation records table column." },
+  "provider.docRecords.certificates": { defaultMessage: "Certificates", description: "MSP-14: documentation records table column." },
+  "provider.docRecords.nextExpiry": { defaultMessage: "Next expiry", description: "MSP-14: documentation records table column." },
+  "provider.docRecords.synced": { defaultMessage: "Last written", description: "MSP-14: documentation records table column." },
+  "provider.docRecords.empty": {
+    defaultMessage: "No record written yet: the customer's record is written within ten minutes of mapping its organization.",
+    description: "MSP-14: no documentation records yet.",
+  },
+  "provider.docRecords.ok": {
+    defaultMessage: "Record {record} in organization {org}",
+    description: "MSP-14: a record that was written.",
+  },
+  "provider.docRecords.failed": {
+    defaultMessage: "Not written: {reason}",
+    description: "MSP-14: why the last write failed.",
+  },
+  "provider.billingSync.type.automate": {
+    defaultMessage: "ConnectWise Automate, devices and agents",
+    description: "MSP-11: a ConnectWise Automate target.",
+  },
+  "provider.billingSync.automateCompanyHint": {
+    defaultMessage: "The Automate client ID, a number. The client's computers are listed and matched to this customer's agents.",
+    description: "MSP-11: what to enter as the company in a ConnectWise Automate target.",
+  },
+  "provider.rmmDevices.caption": {
+    defaultMessage: "Devices in the RMM and the customer's agents on them",
+    description: "MSP-9: RMM device table caption.",
+  },
+  "provider.rmmDevices.device": { defaultMessage: "Device", description: "MSP-9: RMM device table column." },
+  "provider.rmmDevices.agent": { defaultMessage: "Agent", description: "MSP-9: RMM device table column." },
+  "provider.rmmDevices.health": { defaultMessage: "Health reported to the RMM", description: "MSP-9: RMM device table column." },
+  "provider.rmmDevices.lastAction": { defaultMessage: "Last agent action", description: "MSP-9: RMM device table column." },
+  "provider.rmmDevices.empty": {
+    defaultMessage: "No device listed yet: devices appear after the next inventory of the customer's organization.",
+    description: "MSP-9: no RMM devices yet.",
+  },
+  "provider.rmmDevices.gone": { defaultMessage: "no longer in the RMM", description: "MSP-9: a device the RMM no longer lists." },
+  "provider.rmmDevices.match.installed": { defaultMessage: "Installed through the RMM", description: "MSP-9: agent installed through the RMM." },
+  "provider.rmmDevices.match.hostname": { defaultMessage: "Matched by host name", description: "MSP-9: agent matched by host name." },
+  "provider.rmmDevices.match.none": { defaultMessage: "No agent", description: "MSP-9: no agent on the device." },
+  "provider.rmmDevices.action": { defaultMessage: "{action}: {status}", description: "MSP-9: the last agent action and its status." },
+  "provider.rmmDevices.actions": { defaultMessage: "Agent actions", description: "MSP-9: RMM device table column with the agent action buttons." },
+  "provider.rmmDevices.install": { defaultMessage: "Install agent", description: "MSP-9: run the agent install through the RMM." },
+  "provider.rmmDevices.upgrade": { defaultMessage: "Upgrade agent", description: "MSP-9: run the agent upgrade through the RMM." },
+  "provider.rmmDevices.remove": { defaultMessage: "Remove agent", description: "MSP-9: run the agent removal through the RMM." },
+  "provider.rmmDevices.cancel": { defaultMessage: "Cancel", description: "MSP-9: keep the agent on the device." },
+  "provider.rmmDevices.confirmRemove": {
+    defaultMessage: "Remove the trstctl agent from {device}?",
+    description: "MSP-9: confirm removing the agent from a device through the RMM.",
+  },
+  "provider.rmmDevices.requested.install": {
+    defaultMessage: "Install requested on {device}. The RMM runs it with a one-time enrollment token for this customer; the device shows the outcome.",
+    description: "MSP-9: an install was queued.",
+  },
+  "provider.rmmDevices.requested.upgrade": {
+    defaultMessage: "Upgrade requested on {device}; the device shows the outcome.",
+    description: "MSP-9: an upgrade was queued.",
+  },
+  "provider.rmmDevices.requested.remove": {
+    defaultMessage: "Removal requested on {device}; the device shows the outcome.",
+    description: "MSP-9: a removal was queued.",
+  },
+  "provider.rmmDevices.inFlight": {
+    defaultMessage: "An agent action is still running on {device}; wait for its outcome before asking again.",
+    description: "MSP-9: another action is in flight on the device.",
+  },
+  "provider.billingSync.connectwiseCompanyHint": {
+    defaultMessage: "The ConnectWise company record ID or its identifier. Usage lands on that company's one active agreement of the configured type.",
+    description: "MSP-3: what to enter as the company in a ConnectWise target.",
+  },
+  "provider.psaTickets.caption": {
+    defaultMessage: "Tickets opened in the PSA for this customer's alerts",
+    description: "MSP-3: PSA ticket table caption.",
+  },
+  "provider.psaTickets.alert": { defaultMessage: "Alert", description: "MSP-3: ticket table column." },
+  "provider.psaTickets.subject": { defaultMessage: "Subject", description: "MSP-3: ticket table column." },
+  "provider.psaTickets.status": { defaultMessage: "Status", description: "MSP-3: ticket table column." },
+  "provider.psaTickets.ticket": { defaultMessage: "PSA ticket", description: "MSP-3: ticket table column." },
+  "provider.psaTickets.detail": { defaultMessage: "Detail", description: "MSP-3: ticket table column." },
+  "provider.psaTickets.empty": {
+    defaultMessage: "No ticket yet: an expiry, failed renewal, revocation endpoint or drift alert opens one.",
+    description: "MSP-3: no tickets for the customer.",
+  },
+  "provider.psaTickets.ticketRef": {
+    defaultMessage: "#{ticket} (company {company})",
+    description: "MSP-3: the PSA's ticket number and the company it is under.",
+  },
+  "provider.psaTickets.notes": {
+    defaultMessage: "Notes from later alerts: {count}",
+    description: "MSP-3: how many later alerts added a note.",
+  },
+  "provider.psaTickets.status.opening": { defaultMessage: "Opening", description: "MSP-3: ticket status." },
+  "provider.psaTickets.status.open": { defaultMessage: "Open", description: "MSP-3: ticket status." },
+  "provider.psaTickets.status.closing": { defaultMessage: "Closing", description: "MSP-3: ticket status." },
+  "provider.psaTickets.status.closed": { defaultMessage: "Closed", description: "MSP-3: ticket status." },
+  "provider.psaTickets.status.failed": { defaultMessage: "Failed", description: "MSP-3: ticket status." },
+  "provider.psaTickets.kind.expiry": { defaultMessage: "Certificate expiry", description: "MSP-3: ticketed alert kind." },
+  "provider.psaTickets.kind.renewal": { defaultMessage: "Renewal failed", description: "MSP-3: ticketed alert kind." },
+  "provider.psaTickets.kind.revocation": { defaultMessage: "Revocation endpoint", description: "MSP-3: ticketed alert kind." },
+  "provider.psaTickets.kind.drift": { defaultMessage: "Credential drift", description: "MSP-3: ticketed alert kind." },
+  "provider.billingSync.cadence": {
+    defaultMessage: "Pushes {cadence} periods",
+    description: "MSP-2: a target's push cadence.",
+  },
+  "provider.billingSync.mapped": {
+    defaultMessage: "Mapped to company {company}",
+    description: "MSP-2: the customer's mapped company.",
+  },
+  "provider.billingSync.notMapped": {
+    defaultMessage: "Not mapped: nothing is pushed to this system for this customer.",
+    description: "MSP-2: no mapping in a target.",
+  },
+  "provider.billingSync.companyLabel": {
+    defaultMessage: "Company ID in {target}",
+    description: "MSP-2: company ID input label.",
+  },
+  "provider.billingSync.save": {
+    defaultMessage: "Save company",
+    description: "MSP-2: save mapping button.",
+  },
+  "provider.billingSync.remove": {
+    defaultMessage: "Remove mapping",
+    description: "MSP-2: remove mapping button.",
+  },
+  "provider.billingSync.saved": {
+    defaultMessage: "Saved the company for {target}.",
+    description: "MSP-2: mapping saved notice.",
+  },
+  "provider.billingSync.removed": {
+    defaultMessage: "Removed the mapping for {target}.",
+    description: "MSP-2: mapping removed notice.",
+  },
+  "provider.billingSync.historyCaption": {
+    defaultMessage: "Usage pushes",
+    description: "MSP-2: caption of the customer's usage push history.",
+  },
+  "provider.billingSync.historyTarget": {
+    defaultMessage: "System",
+    description: "MSP-2: push history target column.",
+  },
+  "provider.billingSync.historyPeriod": {
+    defaultMessage: "Period (UTC)",
+    description: "MSP-2: push history period column.",
+  },
+  "provider.billingSync.historyStatus": {
+    defaultMessage: "Status",
+    description: "MSP-2: push history status column.",
+  },
+  "provider.billingSync.historyDetail": {
+    defaultMessage: "Detail",
+    description: "MSP-2: push history detail column.",
+  },
+  "provider.billingSync.historyEmpty": {
+    defaultMessage: "No period has been pushed for this customer yet.",
+    description: "MSP-2: empty push history.",
+  },
+  "provider.billingSync.historyCompany": {
+    defaultMessage: "To company {company}",
+    description: "MSP-2: the company a period went to.",
+  },
+  "provider.billingSync.status.queued": {
+    defaultMessage: "Queued",
+    description: "MSP-2: push status queued.",
+  },
+  "provider.billingSync.status.held": {
+    defaultMessage: "Held: not signable",
+    description: "MSP-2: push status held.",
+  },
+  "provider.billingSync.status.delivered": {
+    defaultMessage: "Delivered",
+    description: "MSP-2: push status delivered.",
+  },
+  "provider.billingSync.status.failed": {
+    defaultMessage: "Failed",
+    description: "MSP-2: push status failed.",
+  },
+  "provider.billingSync.conflict": {
+    defaultMessage: "That company is already mapped to another customer in this billing system. Remove it there first.",
+    description: "MSP-2: company already mapped to another customer.",
+  },
+  "provider.setup.configured": { defaultMessage: "Customer workspace is initialized", description: "The server verified a customer registration." },
+  "provider.setup.unknown": { defaultMessage: "Workspace setup could not be verified", description: "Missing or unavailable setup evidence." },
+  "provider.setup.unknownHelp": {
+    defaultMessage: "Check again before creating credentials. If this continues, ask the deployment administrator to check customer access.",
+    description: "Safe recovery from unavailable customer setup evidence.",
+  },
+  "provider.setup.inactive": {
+    defaultMessage: "This customer's service is not active. Resolve its service state before continuing setup; this view does not resume service.",
+    description: "Do not instruct credential creation for a suspended or retiring customer.",
+  },
+  "provider.setup.adminHelp": {
+    defaultMessage:
+      "Ask the deployment administrator to run this command on the control-plane host with the same configuration as the running service. It creates the first customer-scoped API token; a Provider sign-in cannot perform this host-admin step.",
+    description: "Explain the existing custody-authorized customer bootstrap.",
+  },
+  "provider.setup.command": { defaultMessage: "Administrator command", description: "Disclosure containing an exact customer-bound command." },
+  "provider.setup.commandLabel": { defaultMessage: "setup command", description: "Copy label for the administrator bootstrap command." },
+  "provider.setup.fileHelp": {
+    defaultMessage:
+      "The command writes the token to a private file in the current directory and refuses to overwrite an existing file. Transfer it securely to the customer's administrator. Do not paste the token into this Provider page.",
+    description: "Protect the newly created customer credential.",
+  },
+  "provider.assurance.isolation": {
+    defaultMessage: "Isolation in force for this customer",
+    description: "A96: heading of the per-customer isolation readout in the Provider assurance view.",
+  },
+  "provider.assurance.separator": {
+    defaultMessage: " · ",
+    description: "A96: separator between the isolation facts (model, schema, lane, prefix) on one line.",
+  },
+  "provider.assurance.model": {
+    defaultMessage: "Model: {model}",
+    description: "A96: the customer's isolation model (pooled, siloed, hybrid).",
+  },
+  "provider.assurance.schema": {
+    defaultMessage: "schema {schema}",
+    description: "A96: the customer's PostgreSQL schema.",
+  },
+  "provider.assurance.lane": {
+    defaultMessage: "event lane {lane}",
+    description: "A96: the customer's JetStream subject lane.",
+  },
+  "provider.assurance.prefix": {
+    defaultMessage: "object prefix {prefix}",
+    description: "A96: the customer's object-key prefix.",
+  },
+  "provider.assurance.auditStream": {
+    defaultMessage: "Audit stream {name}: {count, plural, one {# event} other {# events}} sourced from this customer's lane.",
+    description: "A96: the customer's per-tenant audit stream and its size.",
+  },
+  "provider.assurance.noAuditStream": {
+    defaultMessage: "No per-tenant audit stream yet for this customer.",
+    description: "A96: the customer has no audit stream.",
+  },
+  "provider.setup.metering": {
+    defaultMessage:
+      "Metering starts after the customer workspace is initialized. Provisioning alone does not prove observed usage. Check setup again after the administrator finishes.",
+    description: "Explain when automatic collection can begin.",
+  },
+  "provider.setup.next": {
+    defaultMessage:
+      "Use a session authenticated for this customer to configure customer access, choose the issuer and enroll that customer's agent. The Provider sign-in is not a customer credential. This workspace check does not verify a usable sign-in, agent enrollment or certificate deployment. If token creation failed, ask the deployment administrator to finish that step.",
+    description: "Customer-bound next steps after registration.",
+  },
+  "provider.setup.coverage": {
+    defaultMessage:
+      "Automatic resource collection runs each minute. Signed usage evidence still requires a complete observed period and successful reconciliation; workspace initialization is not proof of billable coverage.",
+    description: "Separate access readiness from verified metering.",
+  },
+  "provider.setup.refresh": { defaultMessage: "Check setup again", description: "Refresh setup from the server." },
+  "provider.setup.close": { defaultMessage: "Close setup", description: "Close the customer setup panel." },
+  "provider.access.delegations.open": {
+    defaultMessage: "View delegations ({count})",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.access.delegations.title": {
+    defaultMessage: "Delegations for {operator}",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.access.delegations.description": {
+    defaultMessage: "Review active, expired and revoked customer grants. Retained records remain available after access ends.",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.access.delegations.source": {
+    defaultMessage: "Grant source",
+    description: "Delegation entry point, separate from the operator's SCIM or IdP identity source.",
+  },
+  "provider.login.oidc": {
+    defaultMessage: "Sign in with your identity provider",
+    description: "A222: starts the Provider console's OIDC sign-in; the session is an HttpOnly cookie.",
+  },
+  "provider.access.role.unassigned": {
+    defaultMessage: "No role",
+    description:
+      "A221: an operator holding no Provider role (created without one, or removed from its IdP group by a SCIM push), who cannot sign in until one is assigned.",
+  },
+  "provider.access.roles.heading": {
+    defaultMessage: "Custom Provider roles",
+    description: "A90: heading of the custom role editor in the Provider access console.",
+  },
+  "provider.access.roles.intro": {
+    defaultMessage:
+      "admin and operator are built in. A custom role is a named subset of the Provider permissions below; an operator's effective rights are the role's permissions within the ceiling the signed IdP role allows. A role still assigned cannot be deleted.",
+    description: "A90: explains custom Provider roles.",
+  },
+  "provider.access.roles.name": {
+    defaultMessage: "Role name",
+    description: "A90: custom role name input label.",
+  },
+  "provider.access.roles.description": {
+    defaultMessage: "Description",
+    description: "A90: custom role description input label.",
+  },
+  "provider.access.roles.save": {
+    defaultMessage: "Save role",
+    description: "A90: saves a custom role definition.",
+  },
+  "provider.access.roles.delete": {
+    defaultMessage: "Delete",
+    description: "A90: deletes an unused custom role.",
+  },
+  "provider.access.roles.edit": {
+    defaultMessage: "Edit",
+    description: "A90: loads a custom role into the editor.",
+  },
+  "provider.access.roles.saved": {
+    defaultMessage: "Role {name} saved.",
+    description: "A90: a custom role was defined or replaced.",
+  },
+  "provider.access.roles.deleted": {
+    defaultMessage: "Role {name} deleted.",
+    description: "A90: a custom role was deleted.",
+  },
+  "provider.access.roles.none": {
+    defaultMessage: "No custom roles are defined.",
+    description: "A90: empty custom role list.",
+  },
+  "provider.access.roles.permissions": {
+    defaultMessage: "Permissions",
+    description: "A90: permission checklist label.",
+  },
+  "provider.access.delegations.source.http": {
+    defaultMessage: "Provider API / console",
+    description: "Both stock HTTP clients and the Provider console use the Provider API.",
+  },
+  "provider.access.delegations.source.legacy": {
+    defaultMessage: "Legacy HTTP (console or API)",
+    description: "Historical console source values cannot distinguish browser and direct API callers.",
+  },
+  "provider.access.role.ceiling": {
+    defaultMessage: "Maximum role is a ceiling. The signed IdP role may further restrict access; a later IdP role change can activate a stored admin ceiling.",
+    description: "The Provider workforce row stores a maximum role, not the operator's current effective signed role.",
+  },
+  "provider.access.delegations.evidence": {
+    defaultMessage: "Grant history",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.access.delegations.granted": {
+    defaultMessage: "Granted",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.offboard.attention": {
+    defaultMessage: "Offboarding needs attention",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.activity.event": { defaultMessage: "Event", description: "Provider customer operations and retained delegation or activity evidence." },
+  "provider.activity.result": { defaultMessage: "Result", description: "Provider customer operations and retained delegation or activity evidence." },
+  "provider.activity.time": { defaultMessage: "Time", description: "Provider customer operations and retained delegation or activity evidence." },
+  "provider.activity.sequence": { defaultMessage: "Sequence", description: "Provider customer operations and retained delegation or activity evidence." },
+  "provider.activity.newer": { defaultMessage: "Newer activity", description: "Provider customer operations and retained delegation or activity evidence." },
+  "provider.activity.older": { defaultMessage: "Older activity", description: "Provider customer operations and retained delegation or activity evidence." },
+  "provider.activity.loadOlder": {
+    defaultMessage: "Load older activity",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.activity.loadOlderFailed": {
+    defaultMessage: "Older activity could not be loaded. Try again.",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.activity.range": {
+    defaultMessage: "{start}–{end} of {total} recent events",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.access.delegations.previous": {
+    defaultMessage: "Previous delegations",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.access.delegations.next": {
+    defaultMessage: "Next delegations",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.access.delegations.range": {
+    defaultMessage: "{start}–{end} of {total} delegations",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "managedRecovery.reviewShort": {
+    defaultMessage: "Review",
+    description: "Compact saved-provisioning-request action; the accessible label names its customer.",
+  },
+  "managedRecovery.signIn": { defaultMessage: "Sign in to provision a customer tenant.", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.changed": {
+    defaultMessage: "A saved request already exists for this tenant. Review that request and retry it unchanged before changing its details.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.limit": {
+    defaultMessage: "This account has 128 unresolved requests saved in this browser. Finish an existing request before starting another.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.invalidRecord": {
+    defaultMessage: "The saved recovery record could not be read safely. Keep it for support; no provisioning request was sent.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.invalidRequest": {
+    defaultMessage: "Check the customer ID, name and service details before continuing.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.storageUnavailable": {
+    defaultMessage: "This browser could not retain the request for recovery. Allow site storage, then retry. No new provisioning request was sent.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.retryNeeded": {
+    defaultMessage: "The result could not be confirmed. Use the original account to review the saved request and retry it unchanged.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.unverifiedResponse": {
+    defaultMessage: "The response did not match the saved customer request. The recovery record is retained; review it before retrying.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.cleanupFailed": {
+    defaultMessage:
+      "The tenant was created, but this browser could not clear its recovery record. Retrying the saved request will retrieve the original result.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.customer": { defaultMessage: "Customer", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.placement": { defaultMessage: "Placement", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.service": { defaultMessage: "Service details", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.review": { defaultMessage: "Review and provision", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.customerHelp": {
+    defaultMessage: "Choose the customer name and its unique tenant ID.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.placementHelp": {
+    defaultMessage: "Record the customer region and residency. These labels do not deploy or relocate infrastructure.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.serviceHelp": {
+    defaultMessage: "Record the agreed plan, support tier and service target.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.reviewHelp": {
+    defaultMessage: "Check the customer details. Provisioning creates the tenant and retains an event receipt.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.created": { defaultMessage: "Created customer tenant {name}.", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.event": { defaultMessage: "Registration event:", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.pending": { defaultMessage: "Saved provisioning requests", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.pendingHelp": {
+    defaultMessage: "Saved in this browser for your current account. Review and retry the original request to recover its result.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.resume": { defaultMessage: "Review request for {name}", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.progress": { defaultMessage: "Customer tenant provisioning", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.uuidRequired": { defaultMessage: "Enter a tenant ID in UUID format.", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.nameRequired": {
+    defaultMessage: "Enter a customer name using at most 120 UTF-8 bytes.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.metadataLimit": { defaultMessage: "Use at most 80 UTF-8 bytes for this field.", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.savedRequest": {
+    defaultMessage: "This is the saved request. Retrying preserves its original details and retrieves or completes the same operation.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.retry": { defaultMessage: "Retry unchanged request", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.requestKey": { defaultMessage: "Recovery request key", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.another": { defaultMessage: "Provision another customer", description: "Managed customer provisioning and recovery." },
+  "managedRecovery.refreshFailed": {
+    defaultMessage: "The tenant was created, but the saved-request list could not be refreshed. Reload this page to check the list.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.sessionExpired": {
+    defaultMessage: "Your session ended. Sign in with the same account, then review and retry the saved request.",
+    description: "Managed customer provisioning and recovery.",
+  },
+  "managedRecovery.recovery": { defaultMessage: "Recovery", description: "Managed customer provisioning and recovery." },
+  "provider.assuranceReports.title": {
+    defaultMessage: "Signed assurance reports",
+    description: "Provider console customer assurance reports heading (A187-L1).",
+  },
+  "provider.assuranceReports.signingKey": {
+    defaultMessage: "Signed by the governance report key, SHA-256 {sha256}. Share this fingerprint with the customer over a channel of its own.",
+    description: "The public key that signs a customer's assurance reports (A187-L1).",
+  },
+  "provider.assuranceReports.none": {
+    defaultMessage: "No assurance report has run for this customer yet. Schedule one through a template's report schedules.",
+    description: "A customer with no completed assurance report run (A187-L1).",
+  },
+  "provider.assuranceReports.run": {
+    defaultMessage: "Due {due}, completed {completed}, file {digest}",
+    description: "One signed assurance report run (A187-L1).",
+  },
+  "provider.assuranceReports.download": { defaultMessage: "Download the report due {due}", description: "Saves one signed assurance report run (A187-L1)." },
+  "provider.assuranceReports.verify": {
+    defaultMessage: "The customer verifies a downloaded report offline with trstctl-cli compliance report-runs verify.",
+    description: "How a customer verifies an assurance report (A187-L1).",
+  },
+  "provider.templates.heading": { defaultMessage: "Tenant templates", description: "Provider console tenant templates panel heading (A186-L1)." },
+  "provider.templates.intro": {
+    defaultMessage:
+      "The baselines this provider records for its customers: every version, and the delegated customers bound to each. Record, apply and roll out templates through the provider API or CLI.",
+    description: "Provider console tenant templates panel introduction (A186-L1).",
+  },
+  "provider.templates.empty": { defaultMessage: "No tenant templates recorded yet.", description: "Provider console tenant templates empty state (A186-L1)." },
+  "provider.templates.columnName": { defaultMessage: "Template", description: "Provider tenant templates table column (A186-L1)." },
+  "provider.templates.columnVersion": { defaultMessage: "Latest version", description: "Provider tenant templates table column (A186-L1)." },
+  "provider.templates.columnDigest": { defaultMessage: "Digest", description: "Provider tenant templates table column (A186-L1)." },
+  "provider.templates.columnRecorded": { defaultMessage: "Recorded", description: "Provider tenant templates table column (A186-L1)." },
+  "provider.templates.columnActions": { defaultMessage: "Actions", description: "Provider tenant templates table column (A186-L1)." },
+  "provider.templates.recordedBy": { defaultMessage: "{who}, {at}", description: "Who recorded a template version and when (A186-L1)." },
+  "provider.templates.view": { defaultMessage: "View {name}", description: "Shows a tenant template's versions and customers (A186-L1)." },
+  "provider.templates.detailHeading": { defaultMessage: "{name}, version {version}", description: "Tenant template detail heading (A186-L1)." },
+  "provider.templates.section.profiles": { defaultMessage: "Profiles: {count}", description: "Objects of one kind in a template baseline (A186-L1)." },
+  "provider.templates.section.policy": { defaultMessage: "Lifecycle policy: {count}", description: "Objects of one kind in a template baseline (A186-L1)." },
+  "provider.templates.section.issuers": { defaultMessage: "CA bindings: {count}", description: "Objects of one kind in a template baseline (A186-L1)." },
+  "provider.templates.section.deployment_targets": {
+    defaultMessage: "Connector targets: {count}",
+    description: "Objects of one kind in a template baseline (A186-L1).",
+  },
+  "provider.templates.section.notification_channels": {
+    defaultMessage: "Notification channels: {count}",
+    description: "Objects of one kind in a template baseline (A186-L1).",
+  },
+  "provider.templates.section.members": { defaultMessage: "Member roles: {count}", description: "Objects of one kind in a template baseline (A186-L1)." },
+  "provider.templates.section.report_schedules": {
+    defaultMessage: "Report schedules: {count}",
+    description: "Objects of one kind in a template baseline (A186-L1).",
+  },
+  "provider.templates.versions": { defaultMessage: "Versions", description: "Tenant template versions list heading (A186-L1)." },
+  "provider.templates.versionLine": {
+    defaultMessage: "Version {version}: {digest}, recorded by {who}, {at}",
+    description: "One tenant template version (A186-L1).",
+  },
+  "provider.templates.customers": { defaultMessage: "Customers bound to this template", description: "Tenant template customers heading (A186-L1)." },
+  "provider.templates.noCustomers": {
+    defaultMessage: "No delegated customer is bound to this template.",
+    description: "Tenant template with no bound customers (A186-L1).",
+  },
+  "provider.templates.customerApplied": {
+    defaultMessage: "{customer}: version {version}, applied {at}",
+    description: "A customer bound to a template version, fully applied (A186-L1).",
+  },
+  "provider.templates.customerIncomplete": {
+    defaultMessage: "{customer}: version {version} not fully applied ({at})",
+    description: "A customer whose template application did not complete (A186-L1).",
+  },
+  "source.provider.console.l3prov0001": {
+    defaultMessage: "Provider console",
+    description: "L3: provider console heading.",
+  },
+  "source.provider.login.intro.l3prov0002": {
+    defaultMessage:
+      "Sign in with SAML when offered, or paste a short-lived OIDC operator token. This plane manages customer tenants, so its identity and session are separate from the tenant console.",
+    description: "L3: provider login intro.",
+  },
+  "source.provider.token.l3prov0003": {
+    defaultMessage: "Operator bearer token",
+    description: "L3: provider token field label.",
+  },
+  "source.provider.login.refused.f2280001": {
+    defaultMessage:
+      "Your Provider sign-in could not be verified. Sign in again with a fresh operator token, or use SAML if offered. If the problem continues, ask your Provider administrator to check your access.",
+    description: "Generic recovery after rejected Provider sign-in or session expiry; never reveals directory or credential details.",
+  },
+  "source.provider.signin.l3prov0004": {
+    defaultMessage: "Sign in",
+    description: "L3: provider sign-in button.",
+  },
+  "source.provider.availability.checking.g26prov0001": {
+    defaultMessage: "Checking whether this deployment includes the separately secured Provider plane.",
+    description: "Provider preflight loading state; no Provider API has been called yet.",
+  },
+  "source.provider.availability.unknown.g26prov0002": {
+    defaultMessage: "trstctl could not verify whether the Provider plane is attached, so Provider sign-in stays closed. The tenant console is not affected.",
+    description: "Fail-closed Provider preflight error state.",
+  },
+  "source.provider.availability.unattached.g26prov0003": {
+    defaultMessage:
+      "This deployment does not include the Provider plane. Provider-only APIs stay closed; use the tenant console to manage this trstctl installation.",
+    description: "Honest unattached Provider plane state.",
+  },
+  "source.provider.availability.tenantConsole.g26prov0004": {
+    defaultMessage: "Open the tenant console",
+    description: "Safe next step from an unavailable Provider console.",
+  },
+  "source.provider.customers.intro.l3prov0005": {
+    defaultMessage: "Your customer tenants and their lifecycle state.",
+    description: "L3: provider console subtitle.",
+  },
+  "source.provider.signout.l3prov0006": {
+    defaultMessage: "Sign out",
+    description: "L3: provider sign-out button.",
+  },
+  "source.provider.provision.l3prov0007": {
+    defaultMessage: "Provision a customer",
+    description: "L3: provision section heading.",
+  },
+  "source.provider.slug.l3prov0008": {
+    defaultMessage: "Slug",
+    description: "L3: tenant slug field.",
+  },
+  "source.provider.name.l3prov0009": {
+    defaultMessage: "Name",
+    description: "L3: tenant name field.",
+  },
+  "source.provider.provision.action.l3prov0010": {
+    defaultMessage: "Provision",
+    description: "L3: provision button.",
+  },
+  "provider.provision.exactGrantHelp": {
+    defaultMessage:
+      "A new customer slug needs its own host-admin grant before provisioning. Ask a Provider host administrator to run trstctl provider-grant for your operator ID and the exact slug with provision and read. A grant for another customer does not apply.",
+    description: "Explain exact-slug bootstrap authority without offering a self-grant.",
+  },
+  "provider.provision.operatorId": {
+    defaultMessage: "Your Provider operator ID: {operatorId}",
+    description: "Identity the host administrator must grant for a new customer slug.",
+  },
+  "provider.provision.awaitExactGrant": {
+    defaultMessage: "The provision form appears after a customer-specific provision grant becomes active.",
+    description: "Bootstrap state for a Provider administrator with no provisioning delegation.",
+  },
+  "provider.provision.exactGrantRefused": {
+    defaultMessage:
+      "Provisioning {slug} was refused (HTTP 403). Ask a Provider host administrator to check the exact-slug provision grant using trstctl provider-grant, then retry. No customer was created.",
+    description: "Recovery from a Provider forbidden problem during new-customer provisioning.",
+  },
+  "source.provider.customers.l3prov0011": {
+    defaultMessage: "Customers",
+    description: "L3: customer list heading.",
+  },
+  "source.provider.none.l3prov0012": {
+    defaultMessage: "No customer tenants yet. Provision one above.",
+    description: "L3: empty customer list.",
+  },
+  "source.provider.col.slug.l3prov0014": {
+    defaultMessage: "Slug",
+    description: "L3: table column.",
+  },
+  "source.provider.col.status.l3prov0015": {
+    defaultMessage: "Service state",
+    description: "L3: table column.",
+  },
+  "source.provider.col.created.l3prov0016": {
+    defaultMessage: "Provisioned",
+    description: "L3: table column.",
+  },
+  "source.provider.col.actions.l3prov0017": {
+    defaultMessage: "Actions",
+    description: "L3: table column.",
+  },
+  "source.provider.suspend.confirm.l3prov0018": {
+    defaultMessage: "Suspend this customer? Their tenancy stops serving until you reactivate it.",
+    description: "L3: suspend confirmation.",
+  },
+  "source.provider.suspend.l3prov0019": {
+    defaultMessage: "Suspend",
+    description: "L3: suspend action.",
+  },
+  "source.provider.resume.confirm.qa1850001": {
+    defaultMessage: "Resume this suspended customer? Their provider status will return to active.",
+    description: "Provider customer resume confirmation.",
+  },
+  "source.provider.resume.action.qa1850002": {
+    defaultMessage: "Resume",
+    description: "Provider customer resume action.",
+  },
+  "source.provider.offboard.confirm.l3prov0020": {
+    defaultMessage: "Offboard this customer? This begins deleting their tenancy and cannot be undone.",
+    description: "L3: offboard confirmation.",
+  },
+  "provider.offboard.pending": { defaultMessage: "Offboarding pending", description: "Customer deletion has not completed." },
+  "provider.suspend.pending": {
+    defaultMessage: "Suspension pending",
+    description: "Customer service is denied while the suspension event is being recovered.",
+  },
+  "provider.suspend.pendingHelp": {
+    defaultMessage: "Customer access is blocked. Retry the suspension with its original request key, then refresh before resuming or offboarding.",
+    description: "Retained suspension command needs exact recovery.",
+  },
+  "provider.offboard.completed": {
+    defaultMessage: "Deletion verified",
+    description: "The durable completion record confirms the deletion operation finished.",
+  },
+  "provider.offboard.continue": {
+    defaultMessage: "Continue offboarding",
+    description: "Resume the original authorized deletion using its durable request reference.",
+  },
+  "provider.offboard.continueConfirm": {
+    defaultMessage: "Continue this previously authorized deletion? It cannot be undone.",
+    description: "Confirmation for continuing the original deletion, never authorizing a new customer lifecycle.",
+  },
+  "provider.offboard.failed": { defaultMessage: "Offboarding needs review", description: "Customer deletion refused after its authorized state changed." },
+  "provider.offboard.pendingHelp": {
+    defaultMessage: "Customer access remains blocked. Deletion is not yet confirmed. Check recent activity before taking further action.",
+    description: "Pending deletion must not be represented as success.",
+  },
+  "provider.offboard.failedHelp": {
+    defaultMessage: "Customer access remains blocked. Review the customer before submitting a new deletion request.",
+    description: "Refused deletion requires a new authorized decision.",
+  },
+  "provider.offboard.review": { defaultMessage: "Review offboarding", description: "Action for a refused deletion." },
+  "provider.offboard.reviewConfirm": {
+    defaultMessage: "Review this customer before continuing. Submit a new deletion request for its current state? This cannot be undone.",
+    description: "Fresh confirmation after a refused deletion.",
+  },
+  "source.provider.offboard.l3prov0021": {
+    defaultMessage: "Offboard",
+    description: "L3: offboard action.",
+  },
+  "source.provider.quota.l3prov0022": {
+    defaultMessage: "Quota",
+    description: "L3: per-customer quota action.",
+  },
+  "source.provider.quota.none.l3prov0023": {
+    defaultMessage: "No quota is set for this customer \u2014 they are uncapped.",
+    description: "L3: quota fetch empty/failed.",
+  },
+  "source.provider.quota.agents.l3prov0024": {
+    defaultMessage: "Max agents",
+    description: "L3: quota limit.",
+  },
+  "source.provider.quota.certs.l3prov0025": {
+    defaultMessage: "Max current certificates",
+    description: "L3: quota limit.",
+  },
+  "source.provider.quota.secrets.l3prov0026": {
+    defaultMessage: "Max secrets",
+    description: "L3: quota limit.",
+  },
+  "source.provider.quota.unlimited.l3prov0027": {
+    defaultMessage: "unlimited",
+    description: "L3: an unset quota limit is the absence of a cap, not a cap of zero.",
+  },
+  "source.provider.quota.edit.hint.l3prov0028": {
+    defaultMessage: "Leave a field blank for no limit. A limit of zero means the customer may create nothing \u2014 different from no cap.",
+    description: "L3: quota editor hint \u2014 blank is unlimited, not zero.",
+  },
+  "source.provider.quota.save.l3prov0029": {
+    defaultMessage: "Save quota",
+    description: "L3: quota save button.",
+  },
+  "source.provider.brand.l3prov0030": {
+    defaultMessage: "Brand",
+    description: "L3: per-customer brand action.",
+  },
+  "source.provider.brand.hint.l3prov0031": {
+    defaultMessage:
+      "Set this customer's white-label brand. A custom domain must be unique \u2014 two customers cannot claim one host, and the plane refuses a duplicate.",
+    description: "L3: brand editor hint \u2014 custom domain uniqueness.",
+  },
+  "source.provider.brand.product.l3prov0032": {
+    defaultMessage: "Product name",
+    description: "L3: brand product name.",
+  },
+  "source.provider.brand.domain.l3prov0033": {
+    defaultMessage: "Custom domain",
+    description: "L3: brand custom domain.",
+  },
+  "source.provider.brand.message.l3prov0034": {
+    defaultMessage: "Login message",
+    description: "L3: brand login message.",
+  },
+  "source.provider.brand.save.l3prov0035": {
+    defaultMessage: "Save brand",
+    description: "L3: brand save button.",
+  },
+  "provider.brand.loadFailed": {
+    defaultMessage: "The current brand could not be read. Reload it before editing this customer.",
+    description: "Provider brand read failure; do not permit a blind write.",
+  },
+  "provider.brand.default": {
+    defaultMessage: "Default brand: no customer-specific brand has been saved.",
+    description: "Provider brand editor readback before its first save.",
+  },
+  "provider.brand.saved": {
+    defaultMessage: "Saved customer brand loaded.",
+    description: "Provider brand editor shows a persisted customer-specific brand.",
+  },
+  "provider.brand.reload": {
+    defaultMessage: "Reload current brand",
+    description: "Refresh the authorized brand and its edit revision.",
+  },
+  "provider.brand.stale": {
+    defaultMessage: "This brand changed after you opened it. Reload the current brand, review it, then save again.",
+    description: "Provider brand optimistic concurrency refusal.",
+  },
+  "source.provider.drill.title.l3prov0036": {
+    defaultMessage: "Tenant isolation",
+    description: "L3: isolation-drill section heading.",
+  },
+  "source.provider.drill.intro.l3prov0037": {
+    defaultMessage: "Run an on-demand drill that proves one customer cannot read or overwrite another customer's data. Admin only.",
+    description: "L3: isolation-drill section description.",
+  },
+  "source.provider.drill.run.l3prov0038": {
+    defaultMessage: "Run isolation drill",
+    description: "L3: isolation-drill run button.",
+  },
+  "source.provider.drill.pass.l3prov0039": {
+    defaultMessage: "Isolation holds — every check passed.",
+    description: "L3: isolation-drill passed result.",
+  },
+  "source.provider.drill.fail.l3prov0040": {
+    defaultMessage: "Isolation drill FAILED — investigate immediately.",
+    description: "L3: isolation-drill failed result.",
+  },
+  "source.provider.access.title.aud580001": {
+    defaultMessage: "Operator access",
+    description: "AUD-58: Provider workforce access-management heading.",
+  },
+  "source.provider.access.intro.aud580002": {
+    defaultMessage:
+      "SCIM owns joiner/leaver state. Grant only the customer and operation this operator needs; expired and revoked rows remain visible as evidence.",
+    description: "AUD-58: Exact authority and retained lifecycle explanation.",
+  },
+  "source.provider.access.operator.aud580003": { defaultMessage: "Operator", description: "AUD-58: Operator selector." },
+  "source.provider.access.customer.aud580004": { defaultMessage: "Customer", description: "AUD-58: Customer scope selector." },
+  "source.provider.access.operation.aud580005": { defaultMessage: "Operation", description: "AUD-58: Delegated operation selector." },
+  "source.provider.access.expiry.aud580006": { defaultMessage: "Expires (optional)", description: "AUD-58: Delegation expiry field." },
+  "source.provider.access.grant.aud580007": { defaultMessage: "Grant access", description: "AUD-58: Exact authority grant action." },
+  "source.provider.access.empty.aud580008": {
+    defaultMessage: "No Provider operators have been provisioned by SCIM yet.",
+    description: "AUD-58: Empty workforce directory.",
+  },
+  "source.provider.access.identity.aud580009": { defaultMessage: "Identity", description: "AUD-58: Operator identity column." },
+  "source.provider.access.role.aud580010": { defaultMessage: "Maximum Provider role", description: "AUD-58: Stored Provider role ceiling column/control." },
+  "source.provider.access.source.aud580011": { defaultMessage: "Identity source", description: "AUD-58: IdP/SCIM source column." },
+  "source.provider.access.scope.aud580012": { defaultMessage: "Customer authority", description: "AUD-58: Exact grants column." },
+  "source.provider.access.active.aud580013": { defaultMessage: "active", description: "AUD-58: Active operator lifecycle." },
+  "source.provider.access.inactive.aud580014": { defaultMessage: "deprovisioned", description: "AUD-58: SCIM leaver lifecycle." },
+  "source.provider.access.none.aud580015": { defaultMessage: "No customer authority", description: "AUD-58: Empty delegation set." },
+  "source.provider.access.expires.aud580016": { defaultMessage: "Expires", description: "AUD-58: Delegation expiry evidence." },
+  "source.provider.access.lastused.aud580017": { defaultMessage: "Last used", description: "AUD-58: Delegation last-use evidence." },
+  "source.provider.access.revoked.aud580018": { defaultMessage: "Revoked", description: "AUD-58: Revocation evidence." },
+  "source.provider.access.revoke.aud580019": { defaultMessage: "Revoke", description: "AUD-58: Exact grant revocation action." },
+  "source.provider.saml.signin.aud580020": { defaultMessage: "Sign in with SAML", description: "AUD-58: Provider SAML login action." },
+  "source.provider.access.role.admin.aud580021": { defaultMessage: "admin", description: "AUD-58: Provider administrator role option." },
+  "source.provider.access.role.operator.aud580022": { defaultMessage: "operator", description: "AUD-58: Delegated Provider operator role option." },
+  "source.provider.billing.title.aud590001": { defaultMessage: "Invoice evidence", description: "AUD-59: Provider customer billing-evidence heading." },
+  "source.provider.billing.intro.aud590002": {
+    defaultMessage:
+      "Pull one delegated customer's signed, reconciled period without impersonating that tenant. Verify the signature before finance uses the numbers.",
+    description: "AUD-59: Provider billing boundary and verification guidance.",
+  },
+  "source.provider.billing.customer.aud590003": { defaultMessage: "Billing customer", description: "AUD-59: Billing customer selector." },
+  "source.provider.billing.start.aud590004": { defaultMessage: "Billing period start (UTC)", description: "AUD-59: Exact UTC evidence period start." },
+  "source.provider.billing.end.aud590005": { defaultMessage: "Billing period end (UTC)", description: "AUD-59: Exact UTC evidence period end." },
+  "source.provider.billing.utcHint.qa000001": {
+    defaultMessage: "Enter UTC date and time to the minute. The end must be later than the start; only a fully covered, reconciled period can be billed.",
+    description: "Provider billing exact-period and signability guidance.",
+  },
+  "source.provider.billing.pull.aud590006": { defaultMessage: "Pull invoice evidence", description: "AUD-59: Evidence request action." },
+  "source.provider.billing.loading.aud590007": { defaultMessage: "Pulling evidence…", description: "AUD-59: Evidence request loading state." },
+  "source.provider.billing.billable.aud590008": { defaultMessage: "Billable", description: "AUD-59: Complete and reconciled evidence verdict." },
+  "source.provider.billing.notbillable.aud590009": { defaultMessage: "Not billable", description: "AUD-59: Incomplete or divergent evidence verdict." },
+  "source.provider.billing.digest.aud590011": { defaultMessage: "Digest", description: "AUD-59: Canonical evidence digest label." },
+  "source.provider.billing.signature.verified.aud590012": { defaultMessage: "Signature verified", description: "AUD-59: Browser verification passed." },
+  "source.provider.billing.signature.failed.aud590013": {
+    defaultMessage: "Signature verification failed",
+    description: "AUD-59: Browser verification failed.",
+  },
+  "source.provider.billing.signature.unsigned.aud590014": { defaultMessage: "Unsigned", description: "AUD-59: Evidence has no signature." },
+  "source.provider.billing.meter.aud590015": { defaultMessage: "Meter", description: "AUD-59: Finance evidence meter column." },
+  "source.provider.billing.kind.aud590016": { defaultMessage: "Kind", description: "AUD-59: Finance evidence kind column." },
+  "source.provider.billing.value.aud590017": { defaultMessage: "Value", description: "AUD-59: Finance evidence value column." },
+  "source.provider.billing.empty.aud590018": { defaultMessage: "No usage lines for this period.", description: "AUD-59: Zero-usage evidence state." },
+  "source.provider.billing.reconciled.aud590019": {
+    defaultMessage: "{meter}: reconciled to {events} event-history records.",
+    description: "AUD-59: Matching reconciliation evidence.",
+  },
+  "source.provider.billing.notCrossChecked.qa000002": {
+    defaultMessage: "{meter}: no independent event-history comparison exists; this metered value stands alone. Use the billability verdict above.",
+    description: "Provider billing: an unchecked snapshot meter is not a failed reconciliation.",
+  },
+  "source.provider.billing.unreconciled.aud590020": {
+    defaultMessage: "{meter}: not reconciled; do not invoice until the reason above is resolved.",
+    description: "AUD-59: Missing or divergent reconciliation warning.",
+  },
+  "source.provider.billing.download.csv.aud590021": { defaultMessage: "Download finance CSV", description: "AUD-59: Finance CSV download." },
+  "source.provider.health.title.aud600001": { defaultMessage: "Customer health", description: "AUD-60: Delegated customer health heading." },
+  "source.provider.health.loading.aud600002": { defaultMessage: "Loading customer health…", description: "AUD-60: Customer health loading state." },
+  "source.provider.health.unknown.aud600003": { defaultMessage: "Health unknown", description: "AUD-60: Health has not been loaded or cannot be classified." },
+  "source.provider.health.healthy.aud600004": { defaultMessage: "Healthy", description: "AUD-60: Customer has active certificates and active lifecycle." },
+  "source.provider.health.suspended.aud600005": { defaultMessage: "Suspended", description: "AUD-60: Customer lifecycle is suspended." },
+  "source.provider.health.offboarded.aud600006": { defaultMessage: "Offboarded", description: "AUD-60: Customer lifecycle is offboarded." },
+  "source.provider.health.noCertificates.aud600007": {
+    defaultMessage: "No active certificates",
+    description: "AUD-60: Active customer has zero active certificates.",
+  },
+  "source.provider.health.status.aud600008": { defaultMessage: "Status", description: "AUD-60: Customer health status label." },
+  "source.provider.health.activeCertificates.aud600009": {
+    defaultMessage: "Active certificates",
+    description: "AUD-60: Tenant-confined active-certificate count label.",
+  },
+  "source.provider.health.unavailable.aud600010": {
+    defaultMessage: "Health unavailable",
+    description: "AUD-60: Explicit customer health read failure.",
+  },
+  "providerWork.consoleHeading": { defaultMessage: "Work in a customer", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.consoleWhat": {
+    defaultMessage: "You sign in to the customer's console under your own name. The customer must allow the role first, and sees everything you do.",
+    description: "A provider's limited work in a customer's workspace.",
+  },
+  "providerWork.customer": { defaultMessage: "Customer", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.choose": { defaultMessage: "Choose a customer", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.role": { defaultMessage: "Role", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.reason": { defaultMessage: "Reason (the customer reads it)", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.minutes": { defaultMessage: "Minutes", description: "A provider's limited work in a customer's workspace." },
+  "providerWork.start": { defaultMessage: "Choose a customer to work in", description: "Opens the form for a work session." },
+  "providerWork.open": { defaultMessage: "Open the workspace", description: "A provider's limited work in a customer's workspace." },
+  "providerDirectory.before": {
+    defaultMessage:
+      "Before you connect your directory: operators who hold grants and have no account there: {count}. Give each an externalId equal to the subject below and a provider role, or they cannot sign in once it is connected.",
+    description: "Operators who hold grants without a directory account.",
+  },
+  "providerDirectory.locked": {
+    defaultMessage:
+      "Operators who hold grants and have no active directory account with a role, so cannot sign in: {count}. Add them in your identity provider with the subject below as externalId.",
+    description: "Operators who hold grants without a directory account.",
+  },
+  "providerLeaver.heading": { defaultMessage: "An operator left", description: "Ending the access of an operator who left." },
+  "providerLeaver.what": {
+    defaultMessage:
+      "Stops their sign-in and open sessions, takes away their grants and work sessions, and revokes the tokens of your host that act as them, in every customer.",
+    description: "Ending the access of an operator who left.",
+  },
+  "providerLeaver.operator": {
+    defaultMessage: "Operator (identity provider subject or directory ID)",
+    description: "Ending the access of an operator who left.",
+  },
+  "providerLeaver.reason": { defaultMessage: "Reason", description: "Ending the access of an operator who left." },
+  "providerLeaver.action": { defaultMessage: "End all access", description: "Ending the access of an operator who left." },
+  "providerLeaver.confirm": { defaultMessage: "Confirm: end all access of this person", description: "Ending the access of an operator who left." },
+  "providerLeaver.row": {
+    defaultMessage: "{customer}: grants removed: {grants}; work sessions ended: {sessions}; tokens revoked: {revoked}.",
+    description: "Ending the access of an operator who left.",
+  },
+  "providerLeaver.kept": { defaultMessage: "Still working tokens of your host: {tokens}.", description: "Ending the access of an operator who left." },
+  "provider.overview.col.revocationLists": { defaultMessage: "Revocation lists failed", description: "A column of the provider overview." },
+  "providerWork.receipt": { defaultMessage: "Download erasure receipt", description: "The signed record of an offboarding." },
+  "provider.login.expired": {
+    defaultMessage: "That sign-in took too long or was already used. Sign in again.",
+    description: "Why a Provider sign-in was refused.",
+  },
+  "provider.login.notAllowed": {
+    defaultMessage:
+      "Your identity provider signed you in, but you have no access as a provider operator. Ask a provider administrator to check that you are in a provider group and, if your directory is connected, that your account is active there with a provider role.",
+    description: "Why a Provider sign-in was refused.",
+  },
+  "source.data.residency.4ab08acdfa": {
+    defaultMessage: "Data residency",
+    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
+  },
+  "source.hosted.id.16f3dc88ea": {
+    defaultMessage: "Hosted ID",
+    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
+  },
+  "source.hosted.name.af1e0d31be": {
+    defaultMessage: "Hosted name",
+    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
+  },
+  "provider.emergency.tenantApprovals": {
+    defaultMessage:
+      "{count, plural, =0 {Customer consent required: none recorded yet} one {Customer consent: # approval recorded} other {Customer consent: # approvals recorded}}",
+    description: "A95: the customer's consent standing in the Provider queue.",
+  },
+  "provider.emergency.tenantDenied": {
+    defaultMessage: "Denied by the customer",
+    description: "A95: the customer denied the grant.",
+  },
+  "source.provision.tenant.e6e411f04c": {
+    defaultMessage: "Provision tenant",
+    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
+  },
+  "source.region.d3a008ef13": {
+    defaultMessage: "Region",
+    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
+  },
+  "source.slo.tier.9d31a12006": {
+    defaultMessage: "SLO tier",
+    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
+  },
+  "source.support.tier.2dfba0f890": {
+    defaultMessage: "Support tier",
+    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
+  },
+} as const;

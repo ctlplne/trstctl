@@ -141,6 +141,8 @@ export function validateCatalog(value) {
           const absolute = path.resolve(REPO, evidence);
           if (absolute !== REPO && !absolute.startsWith(`${REPO}${path.sep}`))
             fail(`${prefix}.contract.stages.${stageName} evidence path escapes the repository`);
+          // A checkout without the folder ee/ cannot check the evidence that lives there; every other checkout does.
+          if (evidence.startsWith("ee/") && !existsSync(path.join(REPO, "ee"))) continue;
           if (!existsSync(absolute)) fail(`${prefix}.contract.stages.${stageName} evidence path does not exist: ${evidence}`);
         }
       } else {

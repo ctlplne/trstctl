@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import { sourceFolders } from "@/test/consoleSources";
 
 /** S-R1: permanent ratchets that keep the defect classes this IA train fixed
  * from silently returning. These are source-level guards (they read the shipped
@@ -20,7 +21,7 @@ function walk(dir: string): string[] {
 
 describe("IA ratchets (S-R1)", () => {
   it("keeps preview data out of every route component (DA-01)", () => {
-    const pages = walk(path.join(SRC, "pages"));
+    const pages = sourceFolders("pages").flatMap(walk);
     const offenders: string[] = [];
     for (const file of pages) {
       const src = readFileSync(file, "utf8");
