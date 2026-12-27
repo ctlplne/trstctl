@@ -50,12 +50,12 @@ func TestCoreSignerDependencyClosureExcludesEnterpriseManagedKeyProviders(t *tes
 	for _, forbidden := range []string{
 		"trstctl.com/trstctl/" + "ee/managedkeys/signerwiring",
 		"trstctl.com/trstctl/" + "ee/tenantkek",
-		"trstctl.com/trstctl/ee/kms/awskms",
-		"trstctl.com/trstctl/ee/kms/azurekv",
-		"trstctl.com/trstctl/ee/kms/gcpkms",
-		"trstctl.com/trstctl/ee/kms/pkcs11",
+		"trstctl.com/trstctl/" + "ee/kms/awskms",
+		"trstctl.com/trstctl/" + "ee/kms/azurekv",
+		"trstctl.com/trstctl/" + "ee/kms/gcpkms",
+		"trstctl.com/trstctl/" + "ee/kms/pkcs11",
 		"trstctl.com/trstctl/internal/kms/tpm",
-		"trstctl.com/trstctl/ee/kms/yubihsm",
+		"trstctl.com/trstctl/" + "ee/kms/yubihsm",
 	} {
 		if dependencies[forbidden] {
 			t.Errorf("core signer links Enterprise managed-key provider %s", forbidden)

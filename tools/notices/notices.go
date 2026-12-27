@@ -182,46 +182,35 @@ func readTexts(name, version, dir string) (component, error) {
 	return c, nil
 }
 
-// consolePackages are the packages that the console bundle is built from: the
-// runtime dependencies of web/package-lock.json, the OFL fonts among them.
+// consoleNotices is what the console build writes about itself (web/scripts/console-notices.mjs).
+const consoleNotices = "internal/webui/dist/third-party-notices.json"
+
+// consolePackages are the packages that the built console holds, its fonts among them.
 func consolePackages(root string) ([]component, error) {
-	raw, err := os.ReadFile(filepath.Join(root, "web/package-lock.json")) // #nosec G304 -- developer tool reading the repository (CWE-22)
+	raw, err := os.ReadFile(filepath.Join(root, consoleNotices)) // #nosec G304 -- developer tool reading the repository (CWE-22)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the console is not built; run make web: %w", err)
+	}
 	if err != nil {
 		return nil, err
 	}
-	var lock struct {
-		Packages map[string]struct {
-			Version  string `json:"version"`
-			License  string `json:"license"`
-			Dev      bool   `json:"dev"`
-			Optional bool   `json:"optional"`
-			Peer     bool   `json:"peer"`
-		} `json:"packages"`
+	var packages []struct {
+		Name    string            `json:"name"`
+		Version string            `json:"version"`
+		Texts   map[string]string `json:"texts"`
 	}
-	if err := json.Unmarshal(raw, &lock); err != nil {
-		return nil, err
+	if err := json.Unmarshal(raw, &packages); err != nil {
+		return nil, fmt.Errorf("%s: %w", consoleNotices, err)
 	}
 	var out []component
-	for path, p := range lock.Packages {
-		if path == "" || p.Dev || p.Optional || p.Peer {
-			continue
+	for _, p := range packages {
+		if p.Name == "" || p.Version == "" || len(p.Texts) == 0 {
+			return nil, fmt.Errorf("%s names a package without a version or a license text: %q", consoleNotices, p.Name)
 		}
-		name := path[strings.LastIndex(path, "node_modules/")+len("node_modules/"):]
-		c, err := readTexts(name, p.Version, filepath.Join(root, "web", filepath.FromSlash(path)))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("console package %s is not installed; run npm ci in web/: %w", name, err)
-		}
-		if err != nil {
-			// Some packages state their license only in package.json.
-			if p.License == "" {
-				return nil, err
-			}
-			c.texts = map[string]string{"package.json": "License stated by the package: " + p.License + "\n"}
-		}
-		out = append(out, c)
+		out = append(out, component{name: p.Name, version: p.Version, texts: p.Texts})
 	}
 	if len(out) == 0 {
-		return nil, errors.New("web/package-lock.json lists no runtime package")
+		return nil, fmt.Errorf("%s names no package", consoleNotices)
 	}
 	return out, nil
 }

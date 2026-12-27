@@ -108,9 +108,7 @@ RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstc
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-agent    ./cmd/trstctl-agent
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-operator ./cmd/trstctl-operator
 # License texts, third-party notices and the source address of what the image
-# holds, read from the programs' own build records. The console's packages come
-# from the stage that built the console.
-COPY --from=web-build /src/web/node_modules ./web/node_modules
+# holds, read from the programs' own build records and from the console's build.
 RUN GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" GOFIPS140=off go run ./tools/notices \
       -version "${VERSION}" -commit "${COMMIT}" -console -binary /out/trstctl -binary /out/trstctl-signer -binary /out/trstctl-agent -binary /out/trstctl-operator -out /out/licenses
 RUN if [ "${GOFIPS140}" != "off" ]; then \

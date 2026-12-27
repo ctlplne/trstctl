@@ -6,6 +6,7 @@ import { createKeyInterner } from "./src/i18n/internMessageKeys.ts";
 import { consoleAliases, consoleEdition, isPaidSource, messagesFile, paidSourceRoot, resolvePaidDependencies, scanPaidStyles } from "./edition.mjs";
 import { buildReport } from "./scripts/build-report.mjs";
 import { catalogKeysOf } from "./scripts/catalog-keys.mjs";
+import { consoleNotices } from "./scripts/console-notices.mjs";
 
 const webRoot = import.meta.dirname;
 const repoRoot = path.resolve(webRoot, "..");
@@ -54,6 +55,7 @@ export default defineConfig({
       },
     },
     react(),
+    consoleNotices(webRoot),
   ],
   resolve: { alias: consoleAliases(edition) },
   build: {
