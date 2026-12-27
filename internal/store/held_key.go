@@ -98,6 +98,33 @@ func (s *Store) VouchedIssuerCertificates(ctx context.Context, tenantID, issuer 
 	return out, err
 }
 
+// CertificatesSeenAtDestination returns the certificates that somebody other than
+// the host's own file scan has seen at a destination: what a scan of the network
+// read at its address, and what was delivered before to the same files of the
+// same agent. Newest first.
+func (s *Store) CertificatesSeenAtDestination(ctx context.Context, tenantID, agentID string, paths []string, address string) ([]string, error) {
+	var out []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT fingerprint FROM (
+			SELECT f.fingerprint, f.last_seen_at AS seen FROM discovery_findings f
+			 WHERE f.tenant_id = $1 AND f.kind = 'x509_certificate' AND f.ref = $4
+			   AND f.source_id IN (SELECT id FROM discovery_sources WHERE tenant_id = $1 AND kind = 'network')
+			UNION ALL
+			SELECT r.fingerprint, r.created_at FROM connector_delivery_receipts r
+			  JOIN deployment_targets t ON t.tenant_id = r.tenant_id AND t.id = r.bound_target_id
+			 WHERE r.tenant_id = $1 AND r.status = ANY($5::text[]) AND t.config->>'required_agent_id' = $2
+			   AND t.config->>'cert_path' = ANY($3::text[])
+		) seen_there WHERE fingerprint <> '' ORDER BY seen DESC LIMIT $6`,
+			tenantID, agentID, paths, address, []string{servedstatus.ConnectorDelivered, servedstatus.ConnectorVerified}, maxAgentFileCertificates)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return out, err
+}
+
 // AgentFileCertificate is one certificate that an agent's own file scan reported.
 type AgentFileCertificate struct {
 	Fingerprint string

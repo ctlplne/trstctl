@@ -111,7 +111,7 @@ write_profile() {
 		[ -f "$file" ] || continue
 		case "$file" in *.sudo | */profile.sha256) continue ;; esac
 		name="${file##*/}"
-		dir="$(sed -n 's/^folder //p' "$file")"
+		dir="$(sed -n 's/^folder //p' "$file" | head -n 1)"
 		roots="$roots${roots:+, }\"$dir\""
 		run="\"command\": \"/usr/lib/trstctl-agent/service-action\", \"args\": [\"$name\"], \"pass_args\": true"
 		case "$name" in
@@ -164,12 +164,24 @@ if [ "$mode" = --off ]; then
 		"/etc/systemd/system/trstctl-check-$service.service" "/etc/systemd/system/trstctl-reload-$service.service" \
 		"/etc/trstctl-agent/services/$service.sudo"
 	remove_sudo_dropin
-	# Give the files back to whoever had them.
+	# Give the files back to whoever had them. Only the folder itself and what lies
+	# directly in it was ever recorded, so anything else in the record is left alone.
 	while read -r kind uid gid path; do
-		if [ "$kind" = owner ] && [ -e "$path" ] && [ ! -L "$path" ]; then
+		[ "$kind" = owner ] || continue
+		case "$path" in
+			"$folder") ;;
+			"$folder"/. | "$folder"/.. | "$folder"/*/*) continue ;;
+			"$folder"/*) ;;
+			*) continue ;;
+		esac
+		if [ -e "$path" ] && [ ! -L "$path" ]; then
 			chown -h "$uid:$gid" "$path"
 		fi
 	done <"$record"
+	before="$(sed -n 's/^mode \([0-7]\{3,4\}\)$/\1/p' "$record" | head -n 1)"
+	if [ -n "$before" ] && [ -d "$folder" ] && [ ! -L "$folder" ]; then
+		chmod "$before" "$folder"
+	fi
 	# Files that the agent added stay with root, which reads them as before.
 	if [ -d "$folder" ]; then
 		find "$folder" -maxdepth 1 -type f -user "$account" -exec chown -h root {} +
@@ -206,12 +218,19 @@ if [ "$how" = polkit ]; then
 fi
 [ ! -L "$folder" ] || fail "$folder is a symbolic link; the agent needs a real folder"
 
+# A file name with a line break would write a line of its own into the record that
+# root reads at --off.
+if [ -d "$folder" ] && [ -n "$(find "$folder" -maxdepth 1 -name '*[[:cntrl:]]*' -print)" ]; then
+	fail "a file name in $folder holds a line break or another control character; find it with: ls -lb $folder, then rename or remove it and run this again"
+fi
+
 install -d -m 0755 "$records" "$dropins"
 if [ ! -f "$record" ]; then
 	{
 		echo "folder $folder"
 		if [ -d "$folder" ]; then
 			find "$folder" -maxdepth 1 \( -type d -o -type f \) -exec stat -c 'owner %u %g %n' {} +
+			stat -c 'mode %a' "$folder"
 		else
 			echo made
 		fi

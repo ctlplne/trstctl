@@ -26,7 +26,10 @@ import (
 const (
 	authoritativeQueryTimeout = 2 * time.Second
 	maxNameServers            = 8
-	maxDelegationHops         = 8
+	// maxServerAddresses bounds the questions to one server: a zone says how many
+	// addresses its servers have.
+	maxServerAddresses = 4
+	maxDelegationHops  = 8
 )
 
 // AuthoritativeDNS finds the name servers of a record and asks them.
@@ -37,6 +40,9 @@ type AuthoritativeDNS struct {
 	Address func(netip.Addr) string
 	// Timeout bounds one question; zero uses two seconds.
 	Timeout time.Duration
+	// AllowPrivate are the private networks in which a name server may be asked.
+	// The zone names the addresses, so none is asked without this right.
+	AllowPrivate []netip.Prefix
 }
 
 // nameServer is one server of a zone with every address it has.
@@ -204,7 +210,7 @@ func (a *AuthoritativeDNS) addresses(ctx context.Context, names []string) []name
 				default:
 					continue
 				}
-				if ip, ok := netip.AddrFromSlice(raw); ok && maySend(ip.Unmap()) {
+				if ip, ok := netip.AddrFromSlice(raw); ok && len(server.addresses) < maxServerAddresses && a.maySend(ip.Unmap()) {
 					server.addresses = append(server.addresses, address(ip.Unmap()))
 				}
 			}
@@ -217,11 +223,21 @@ func (a *AuthoritativeDNS) addresses(ctx context.Context, names []string) []name
 // maySend keeps questions away from addresses that no name server of a zone
 // can have. The addresses come from whoever runs the zone, so this machine,
 // link-local networks with the cloud metadata service, multicast, broadcast and
-// unspecified addresses are never asked. Private addresses are: internal zones
-// are served from them.
-func maySend(ip netip.Addr) bool {
-	return !ip.IsLoopback() && !netsec.HardBlockedIP(ip.AsSlice())
+// unspecified addresses are never asked, and private ones only in a network
+// that somebody allowed.
+func (a *AuthoritativeDNS) maySend(ip netip.Addr) bool {
+	if ip.IsLoopback() || netsec.HardBlockedIP(ip.AsSlice()) {
+		return false
+	}
+	if !ip.IsPrivate() && !sharedAddressSpace.Contains(ip) {
+		return true
+	}
+	return slices.ContainsFunc(a.AllowPrivate, func(network netip.Prefix) bool { return network.Contains(ip) })
 }
+
+// sharedAddressSpace is carrier-grade NAT (RFC 6598), which is as internal as a
+// private network.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
 
 // ask puts the TXT question to one name server.
 func (a *AuthoritativeDNS) ask(ctx context.Context, zone recordZone, server nameServer) serverAnswer {

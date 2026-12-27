@@ -11,7 +11,8 @@ export type MessageValues = Record<string, number | string>;
 
 export const messages = {
   "rehearsalCopy.text": {
-    defaultMessage: "This is a rehearsal copy. It shows the data of a backup. It reaches no host, sends nothing, and refuses changes.",
+    defaultMessage:
+      "This is a rehearsal copy. It shows the data of a backup. It sends nothing and refuses changes. Pages that would ask an outside system say that they cannot.",
     description: "Banner on every page of a restored copy that is only looked at.",
   },
   "profiles.ends.field": { defaultMessage: "End date of this rule", description: "The end date of a certificate rule." },
@@ -46136,7 +46137,8 @@ export const messages = {
     description: "Counts after taking certificates back.",
   },
   "takeBack.next": {
-    defaultMessage: "OCSP answers for the certificates again. Revoke the ones that must stop working in the inventory below.",
+    defaultMessage:
+      "OCSP answers for the certificates again. One whose revocation was recorded stays revoked. Revoke the others that must stop working in the inventory below.",
     description: "What to do after certificates are back.",
   },
   "takeBack.serial.heading": { defaultMessage: "I only have a serial number", description: "Revocation by serial number." },
@@ -46154,6 +46156,10 @@ export const messages = {
   "takeBack.serial.failed": { defaultMessage: "The serial number could not be revoked.", description: "Error." },
   "takeBack.outcome.takenBack": { defaultMessage: "Taken back:", description: "Outcome of one certificate." },
   "takeBack.outcome.already": { defaultMessage: "Already in the inventory:", description: "Outcome of one certificate." },
+  "takeBack.revoked": {
+    defaultMessage: "Revoked on {date}, reason {reason}. It stays revoked.",
+    description: "A certificate that was revoked before the loss comes back revoked.",
+  },
   "takeBack.outcome.refused": { defaultMessage: "Refused:", description: "Outcome of one certificate." },
   "restoreNotice.takeBack": {
     defaultMessage: "Take back lost certificates",

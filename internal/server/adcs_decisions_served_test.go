@@ -139,6 +139,11 @@ func TestServedADCSDecisionsThroughTheRelayBehindApprovalN1(t *testing.T) {
 	// Approve request 77: nothing reaches the CA before another reviewer
 	// approves; the requester cannot approve their own decision.
 	a77 := ask("77", "approve")
+	// The reviewer reads that the request's other names are not among the facts.
+	if facts := call(reviewer, http.MethodGet, "/api/v1/approval-requests", "", nil, http.StatusOK); !strings.Contains(string(facts),
+		`"argument":"other names in the request","text":"not read`) {
+		t.Fatalf("the decision's facts say nothing about the other names: %s", facts)
+	}
 	execute("77", a77, "n1-exec-77-early", http.StatusConflict)
 	if status, _ := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/approval-requests/"+a77.ID+"/approvals", requester,
 		"n1-self-approve", map[string]any{"intent_digest": a77.Digest, "reason": "my own"}); status < 400 {

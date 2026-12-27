@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	acme "trstctl.com/trstctl/internal/protocols/acme"
 	"trstctl.com/trstctl/internal/store"
@@ -111,9 +113,24 @@ func (a *servedACMEDNS01Automation) lookForRecord(ctx context.Context, p publica
 		budget = min(budget, left-min(left/4, dns01AfterWait))
 	}
 	started := time.Now()
-	seen, err := acme.RecordWait{DNS: a.zones, Views: a.txtResolvers, Name: p.recordName, Value: p.value,
+	seen, err := acme.RecordWait{DNS: a.zonesFor(p.cfg), Views: a.txtResolvers, Name: p.recordName, Value: p.value,
 		Budget: budget, Interval: a.propagationInterval, Republish: republish}.Wait(ctx)
 	return seen, time.Since(started), err
+}
+
+// zonesFor looks up zones for one DNS provider entry: private name servers are
+// asked only in the private networks that the entry is allowed to reach.
+func (a *servedACMEDNS01Automation) zonesFor(cfg store.ACMEDNS01ProviderConfig) *acme.AuthoritativeDNS {
+	if a.zones == nil || !cfg.AllowPrivateEndpoint {
+		return a.zones
+	}
+	allowed, err := netsec.PrivateEgressWithinCeiling(cfg.PrivateEgressCIDRs, a.privateEgressCeiling)
+	if err != nil {
+		return a.zones // the operator narrowed the ceiling since
+	}
+	zones := *a.zones
+	zones.AllowPrivate = append(slices.Clone(zones.AllowPrivate), allowed...)
+	return &zones
 }
 
 // awaitRecord holds the order until the record can be seen, within the DNS
@@ -196,7 +213,7 @@ func (a *servedACMEDNS01Automation) presentAndAwait(ctx context.Context, p publi
 		}
 		return err
 	}
-	err := orchestrator.WhileWaiting(ctx, func(ctx context.Context) error {
+	err := orchestrator.WhileNothingIsAsked(ctx, func(ctx context.Context) error {
 		if err := present(ctx); err != nil {
 			return err
 		}

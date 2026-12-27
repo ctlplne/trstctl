@@ -214,3 +214,17 @@ func TestAllowServiceIsShippedAndUndoneByRemoval(t *testing.T) {
 	requireAll(t, "scripts/preremove.sh", read(t, "scripts/preremove.sh"), "allow-service \"$name\" --off",
 		"rm -f /etc/systemd/system/trstctl-agent.service.d/root.conf")
 }
+
+// The state folder of the control plane belongs to its account, which can put a
+// link in the place of any file there. Root reads and writes there with that
+// account's rights only.
+func TestServerServiceReadsTheAccountsFilesAsTheAccount(t *testing.T) {
+	script := read(t, "scripts/server-service.sh")
+	requireAll(t, "server-service.sh", script, `as_account cat "$state/data/packaged-settings.env" >"$restored"`,
+		`as_account sh -c 'umask 077; cat >"$1"' sh "$state/data/packaged-settings.env" <"$settings"`)
+	for _, line := range strings.Split(script, "\n") {
+		if strings.Contains(line, "install -o") && strings.Contains(line, `"$state/`) {
+			t.Errorf("server-service.sh follows a link in the state folder as root: %s", strings.TrimSpace(line))
+		}
+	}
+}

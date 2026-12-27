@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
 
 // revocation compare reads the last CRL that something outside trstctl still
@@ -38,7 +39,8 @@ func revocationCompareUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  --ca-cert FILE      the issuing CA certificate as PEM; by default taken from a certificate of that CA in trstctl")
 	_, _ = fmt.Fprintln(w, "  --apply             revoke each listed certificate again, with the reason in the CRL, through the normal revocation")
 	_, _ = fmt.Fprintln(w, "                      command and your permissions; run twice, it revokes each certificate once. An identity")
-	_, _ = fmt.Fprintln(w, "                      that has no certificate left in use is revoked with it, unless the reason is superseded")
+	_, _ = fmt.Fprintln(w, "                      that has no certificate left in use is revoked with it, unless the reason is superseded.")
+	_, _ = fmt.Fprintln(w, "                      For a certificate authority it opens the key ceremony that revokes it")
 	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli revocation compare --crl /backups/crl/last.crl --apply")
 }
 
@@ -48,19 +50,23 @@ type crlRevocation struct {
 	Reason        string `json:"reason"`
 	RevokedAt     string `json:"revoked_at"`
 	CertificateID string `json:"certificate_id,omitempty"`
+	AuthorityID   string `json:"authority_id,omitempty"`
+	CeremonyID    string `json:"ceremony_id,omitempty"`
 	Subject       string `json:"subject,omitempty"`
 	Status        string `json:"status"`
 }
 
 // crlComparison is the printed and the JSON result.
 type crlComparison struct {
-	CRLNumber    string          `json:"crl_number"`
-	ThisUpdate   string          `json:"this_update"`
-	NextUpdate   string          `json:"next_update,omitempty"`
-	Expired      bool            `json:"expired"`
-	Revoked      int             `json:"revoked_in_crl"`
-	Missing      []crlRevocation `json:"missing"`
-	Unknown      []crlRevocation `json:"unknown_serials"`
+	CRLNumber  string          `json:"crl_number"`
+	ThisUpdate string          `json:"this_update"`
+	NextUpdate string          `json:"next_update,omitempty"`
+	Expired    bool            `json:"expired"`
+	Revoked    int             `json:"revoked_in_crl"`
+	Missing    []crlRevocation `json:"missing"`
+	Unknown    []crlRevocation `json:"unknown_serials"`
+	// Authorities are revoked certificate authorities that are not revoked here.
+	Authorities  []crlRevocation `json:"authorities"`
 	AppliedCount int             `json:"applied,omitempty"`
 	Identities   []string        `json:"identities_revoked,omitempty"`
 }
@@ -117,6 +123,9 @@ func runRevocationsCompare(ctx context.Context, args []string, env Env, stdout, 
 		return 1
 	}
 	result := compareCRL(evidence, inventory)
+	if err := nameAuthorities(ctx, client, server, token, tenant, issuer, &result); err != nil {
+		_, _ = fmt.Fprintf(stderr, "warning: the certificate authorities could not be read (%v), so a serial number that is unknown below may be one of them\n", err)
+	}
 	if evidence.Expired {
 		_, _ = fmt.Fprintf(stderr, "warning: this CRL expired at %s. It still shows what was revoked up to %s, and nothing after it\n",
 			evidence.NextUpdate.UTC().Format(time.RFC3339), evidence.ThisUpdate.UTC().Format(time.RFC3339))
@@ -126,7 +135,7 @@ func runRevocationsCompare(ctx context.Context, args []string, env Env, stdout, 
 		result.AppliedCount = applied
 		var followErr error
 		result.Identities, followErr = revokeIdentitiesOfRevoked(ctx, client, server, token, tenant, evidence, issuer)
-		err = errors.Join(err, followErr)
+		err = errors.Join(err, followErr, openAuthorityCeremonies(ctx, client, server, token, tenant, evidence, result.Authorities))
 		if err != nil {
 			printCRLComparison(stdout, result)
 			_, _ = fmt.Fprintf(stderr, "error: revoke again: %v\n", err)
@@ -319,6 +328,93 @@ func compareCRL(evidence crypto.CRLEvidence, inventory []inventoryCertificate) c
 	return result
 }
 
+// authorityReasons are the reasons of a CRL as the revocation of an authority
+// names them. A reason it cannot name becomes cessation_of_operation.
+var authorityReasons = map[string]string{
+	"keyCompromise": "key_compromise", "cACompromise": "ca_compromise", "affiliationChanged": "affiliation_changed",
+	"superseded": "superseded", "privilegeWithdrawn": "privilege_withdrawn",
+}
+
+func authorityReason(crlReason string) string {
+	return cmp.Or(authorityReasons[crlReason], "cessation_of_operation")
+}
+
+// nameAuthorities moves each unknown serial number that is the certificate of an
+// authority of this CA to its own list. An authority that is revoked here already
+// is left out: nothing is missing for it.
+func nameAuthorities(ctx context.Context, client *http.Client, server, token, tenant, issuer string, result *crlComparison) error {
+	result.Authorities = []crlRevocation{}
+	if len(result.Unknown) == 0 {
+		return nil
+	}
+	status, body, err := do(ctx, client, server, http.MethodGet, "/api/v1/ca/authorities", nil, nil, token, tenant, "", "")
+	if err != nil || status != http.StatusOK {
+		return cmp.Or(err, fmt.Errorf("status %d: %s", status, problemDetail(body)))
+	}
+	var page struct {
+		Items []struct {
+			ID             string `json:"id"`
+			CommonName     string `json:"common_name"`
+			Status         string `json:"status"`
+			Serial         string `json:"serial"`
+			CertificatePEM string `json:"certificate_pem"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return err
+	}
+	unknown := result.Unknown[:0]
+	for _, row := range result.Unknown {
+		found := false
+		for _, authority := range page.Items {
+			der, err := certinfo.LeafDER([]byte(authority.CertificatePEM))
+			if err != nil {
+				continue
+			}
+			info, err := certinfo.Inspect(der)
+			if err != nil || info.Issuer != issuer || normalSerial(authority.Serial) != normalSerial(row.Serial) {
+				continue
+			}
+			found = true
+			if authority.Status != "revoked" {
+				row.AuthorityID, row.Subject, row.Status = authority.ID, authority.CommonName, authority.Status
+				result.Authorities = append(result.Authorities, row)
+			}
+		}
+		if !found {
+			unknown = append(unknown, row)
+		}
+	}
+	result.Unknown = unknown
+	return nil
+}
+
+// openAuthorityCeremonies starts the key ceremony for each authority that the CRL
+// revokes. The same CRL asks for the same ceremony, so a second run opens none.
+func openAuthorityCeremonies(ctx context.Context, client *http.Client, server, token, tenant string, evidence crypto.CRLEvidence, authorities []crlRevocation) error {
+	var refused []error
+	for i, row := range authorities {
+		request, err := json.Marshal(map[string]any{"operation": "revoke_ca", "authority_id": row.AuthorityID, "reason": authorityReason(row.Reason)})
+		if err != nil {
+			return err
+		}
+		key := fmt.Sprintf("revocation-compare-%s-authority-%s", evidence.ThisUpdate.UTC().Format("20060102T150405Z"), row.AuthorityID)
+		status, body, err := do(ctx, client, server, http.MethodPost, "/api/v1/ca/ceremonies", nil, request, token, tenant, key, "")
+		var ceremony struct {
+			ID string `json:"id"`
+		}
+		if err == nil && (status != http.StatusCreated || json.Unmarshal(body, &ceremony) != nil) {
+			err = fmt.Errorf("status %d: %s", status, problemDetail(body))
+		}
+		if err != nil {
+			refused = append(refused, fmt.Errorf("no key ceremony was opened for authority %s: %w", row.AuthorityID, err))
+			continue
+		}
+		authorities[i].CeremonyID = ceremony.ID
+	}
+	return errors.Join(refused...)
+}
+
 func crlReasonName(code int) string {
 	if reason, ok := crypto.RevocationReasonFromCRLCode(code); ok {
 		return string(reason)
@@ -434,7 +530,18 @@ func printCRLComparison(w io.Writer, result crlComparison) {
 	for _, id := range result.Identities {
 		_, _ = fmt.Fprintf(w, "identity revoked too, since it has no certificate left in use: %s\n", id)
 	}
-	if len(result.Missing) == 0 && len(result.Unknown) == 0 {
+	for _, row := range result.Authorities {
+		_, _ = fmt.Fprintf(w, "certificate authority not revoked in trstctl: serial %s  authority %s  %s  reason %s  revoked %s\n",
+			row.Serial, row.AuthorityID, row.Subject, row.Reason, row.RevokedAt)
+		if row.CeremonyID == "" {
+			_, _ = fmt.Fprintln(w, "  An authority is revoked through a key ceremony. Run the same command with --apply to open it.")
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "  Key ceremony %s is open. Have it approved (trstctl-cli ca ceremonies approve %s), then run\n"+
+			"  trstctl-cli ca authorities revoke %s with ceremony_id %s and reason %s.\n",
+			row.CeremonyID, row.CeremonyID, row.AuthorityID, row.CeremonyID, authorityReason(row.Reason))
+	}
+	if len(result.Missing) == 0 && len(result.Unknown) == 0 && len(result.Authorities) == 0 {
 		_, _ = fmt.Fprintln(w, "Everything that this CRL revokes is revoked in trstctl too.")
 		return
 	}

@@ -4,6 +4,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -235,5 +236,68 @@ func TestRevocationCompareApplyRevokesTheIdentityWithItsCertificate(t *testing.T
 	want := `/api/v1/identities/gone/transitions {"reason":"keyCompromise","to":"revoked"}`
 	if code != 0 || len(moved) != 1 || moved[0] != want || !strings.Contains(stdout, "identity revoked too") {
 		t.Fatalf("exit %d moved %v\nstdout: %s\nstderr: %s", code, moved, stdout, stderr)
+	}
+}
+
+// A restore can bring back an authority whose revocation was made after the
+// backup. The CRL of its parent still names it: the comparison says which
+// authority it is, and with --apply opens the key ceremony that revokes it.
+func TestRevocationCompareNamesALostAuthorityRevocationAndOpensItsCeremony(t *testing.T) {
+	root, err := cryptoca.NewRoot(cryptoca.CASpec{CommonName: "Root", MaxPathLen: 1, TTL: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(root.Destroy)
+	lost, err := root.CreateIntermediate(cryptoca.CASpec{CommonName: "Lost Issuing", TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lost.Destroy)
+	now := time.Now()
+	der, err := root.CreateCRL([]cryptoca.RevokedSerial{{Serial: lost.Serial(), RevokedAt: now.Add(-time.Hour), Reason: 1}}, 3,
+		now.Add(-2*time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	crlPath, caPath := filepath.Join(dir, "last.crl"), filepath.Join(dir, "root.pem")
+	if err := errors.Join(os.WriteFile(crlPath, der, 0o600), os.WriteFile(caPath, root.CertificatePEM(), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var ceremonies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/certificates":
+			_, _ = io.WriteString(w, `{"items":[],"next_cursor":""}`)
+		case "GET /api/v1/ca/authorities":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"id": "a-lost", "common_name": "Lost Issuing",
+				"status": "active", "serial": lost.Serial(), "certificate_pem": string(lost.ChainPEM())}}})
+		case "POST /api/v1/ca/ceremonies":
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			ceremonies = append(ceremonies, req)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"k-1","status":"pending"}`)
+		default:
+			t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	env := cli.Env{Server: srv.URL, Token: "tok", HTTPClient: srv.Client()}
+	args := []string{"revocation", "compare", "--crl", crlPath, "--ca-cert", caPath}
+	code, stdout, stderr := run(t, args, env, "")
+	if code != 0 || !strings.Contains(stdout, "authority a-lost") || !strings.Contains(stdout, "key ceremony") ||
+		strings.Contains(stdout, "unknown to trstctl") || len(ceremonies) != 0 {
+		t.Fatalf("listing: exit %d, ceremonies %v: %s%s", code, ceremonies, stdout, stderr)
+	}
+	code, stdout, stderr = run(t, append(args, "--apply"), env, "")
+	if code != 0 || len(ceremonies) != 1 || ceremonies[0]["operation"] != "revoke_ca" || ceremonies[0]["authority_id"] != "a-lost" ||
+		ceremonies[0]["reason"] != "key_compromise" || !strings.Contains(stdout, "ceremonies approve k-1") {
+		t.Fatalf("apply: exit %d, ceremonies %v: %s%s", code, ceremonies, stdout, stderr)
 	}
 }

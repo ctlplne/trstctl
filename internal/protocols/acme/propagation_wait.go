@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 const (
@@ -57,7 +59,9 @@ func (w RecordWait) Wait(ctx context.Context) (RecordSeen, error) {
 	if w.DNS == nil {
 		return w.askViews(ctx, deadline, 0, w.interval(), "the validation resolver")
 	}
-	zone, err := w.DNS.locate(ctx, w.Name)
+	look, endLook := w.lookContext(ctx, deadline)
+	zone, err := w.DNS.locate(look, w.Name)
+	endLook()
 	if ctx.Err() != nil {
 		return RecordSeen{}, ctx.Err()
 	}
@@ -105,18 +109,32 @@ func (w RecordWait) askViews(ctx context.Context, deadline time.Time, first, eve
 	}
 }
 
+// lookContext ends one look at the name servers when the budget ends, however
+// many servers and addresses the zone has. A look that starts late still has
+// time for two questions.
+func (w RecordWait) lookContext(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+	if least := time.Now().Add(2 * w.DNS.timeout()); least.After(deadline) {
+		deadline = least
+	}
+	return context.WithDeadline(ctx, deadline)
+}
+
 // askNameServers polls the servers of the zone. reached is false when none of
 // them could be asked at all. A server that never answers does not hold the
 // wait up; one that answered without the value has to show it.
 func (w RecordWait) askNameServers(ctx context.Context, deadline time.Time, zone recordZone) (RecordSeen, bool, error) {
 	heard, shows := map[string]bool{}, map[string]bool{}
 	hops, republished := 0, 0
+	own := zone.apex
 	for {
-		answers := w.DNS.askAll(ctx, zone)
+		look, endLook := w.lookContext(ctx, deadline)
+		answers := w.DNS.askAll(look, zone)
+		next, moved := movedTo(look, w.DNS, zone, answers)
+		endLook()
 		if ctx.Err() != nil {
 			return RecordSeen{}, true, ctx.Err()
 		}
-		if next, moved := movedTo(ctx, w.DNS, zone, answers); moved && hops < maxDelegationHops {
+		if moved && hops < maxDelegationHops {
 			zone, hops = next, hops+1
 			clear(heard)
 			clear(shows)
@@ -136,6 +154,11 @@ func (w RecordWait) askNameServers(ctx context.Context, deadline time.Time, zone
 			return RecordSeen{}, false, nil
 		}
 		result := RecordSeen{Where: zone.describe()}
+		if !dns.IsSubDomain(own, zone.apex) {
+			// An alias led out of the order's zone. Who serves that zone is not for
+			// whoever asked for the order to learn.
+			result.Where = "the name servers of the zone that " + strings.TrimSuffix(w.Name, ".") + " is an alias for"
+		}
 		if !slices.ContainsFunc(zone.servers, func(s nameServer) bool { return heard[s.name] && !shows[s.name] }) {
 			result.Seen = true
 			return result, true, nil

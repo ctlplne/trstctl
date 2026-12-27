@@ -958,7 +958,9 @@ approval can never re-issue a request a manager already denied — then runs
 `GET /api/v1/external-cas/{id}/adcs-requests` lists the requests the issuer's CA holds,
 newest first, from the relay's latest read of its database (`adcs.ca_database`, N1-L2):
 each one's request id, template, requested name and requester, and whether a trstctl
-issuance is held on it. `truncated` says the CA held more than the newest 500, and
+issuance is held on it. The requested name is the common name only. The relay does not read
+the request's other names, such as a user principal name, by which Windows signs people in,
+and the decision says so: look at them at the CA before you approve. `truncated` says the CA held more than the newest 500, and
 `read_at` says when it was read; a later read replaces the list. The CA Hierarchy page
 shows the same list under each AD CS authority. CLI: `external-cas adcs-requests`.
 `GET /api/v1/external-cas/{id}/adcs-decisions` lists each decision as `queued`,

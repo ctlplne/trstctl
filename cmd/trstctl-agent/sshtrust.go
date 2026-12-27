@@ -128,20 +128,37 @@ func (osFS) WriteFileAtomic(p string, data []byte, mode os.FileMode) error {
 
 // keepAccess gives a file that replaces p the owner, group and permissions of p,
 // and a new file the mode that the caller asks for. sshd's files hold no private
-// key, so nothing is narrowed.
+// key, so nothing is narrowed. A link is refused: replacing it would leave the
+// file that it points at as it was, and a link's own mode allows everybody to
+// write.
 func keepAccess(tmp *os.File, p string, mode os.FileMode) error {
-	info, err := os.Lstat(p)
+	named, err := os.Lstat(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return tmp.Chmod(mode)
 	}
 	if err != nil {
 		return err
 	}
+	if named.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			target = "the file that it points at"
+		}
+		return fmt.Errorf("%s is a symbolic link, and the agent does not write through links: nothing was changed in it. "+
+			"Name %s instead, or change it with the tool that manages the link", p, target)
+	}
 	prior, err := os.Open(p) // #nosec G304 -- the sshd file the operator configured, opened to copy its access list
 	if err != nil {
 		return err
 	}
 	defer func() { _ = prior.Close() }()
+	info, err := prior.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(named, info) {
+		return fmt.Errorf("%s is not the regular file that it was a moment ago: nothing was changed in it", p)
+	}
 	access, err := fileaccess.For(p, prior, info, false)
 	if err != nil {
 		return err

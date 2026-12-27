@@ -264,7 +264,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   customer.
 - A login method for an issuer that many customers share (GitHub Actions, GitLab.com, Google and
   others) counts as bound only by a claim that names you, such as `repository_owner`; `trstctl
-  --check-config` says which ones are not. Where two trust sources have the same issuer, a
+  --check-config` says which ones are not. `azp`, `job_workflow_ref` and an `email` at a domain
+  that everybody shares do not count alone. Where two trust sources have the same issuer, a
   registration of an agent ID names its `trust_source`. Import an authority certificate again if a
   scan had seen it before you imported it.
 - A setting that cannot be read stops `trstctl` and `trstctl-agent` with status 78, and the
@@ -289,6 +290,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **Provider edition: a token of the provider's host in a customer that its own people hold can no
   longer erase a person or set up a way to sign in**, such as a trust source, a KMIP client or an
   enrollment credential. The customer's administrators do that.
+- **The agent refuses to write through a symbolic link** in place of one of sshd's files, and
+  names the file behind it. Where a tool such as Stow or NixOS puts links there, name the real
+  file in the agent's settings.
 
 ### Certificates and renewals
 
@@ -524,7 +528,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   after the last backup is unknown after a restore, and stays valid until it ends. `trstctl-cli
   certificates take-back`, and a section on the certificates page, take what you still have: PEM
   certificates or a signed audit export from before the loss ([after a
-  restore](docs/disaster-recovery.md)). For a CA of your own, a serial number is enough.
+  restore](docs/disaster-recovery.md)). It comes back revoked, with date and reason, when such an
+  export records the revocation; otherwise the answer says that nothing is known. For a CA of your
+  own a serial number is enough, except for an authority, a cross-certificate or a status
+  responder: `revocation compare --apply` opens the key ceremony that revokes an authority.
 - One `Idempotency-Key` runs one command, also when a client asks again while the first request is
   still at work, on this replica or another one. The second request waits and gets the same
   answer; it read `409` although the command had succeeded.
@@ -679,7 +686,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   passed. Orders failed because the CA looked before a hosted DNS service had the record
   everywhere. The order says what trstctl did not see, and a validation that the CA refused is
   tried again after ten minutes and then less often. A company whose own DNS shows an internal
-  view still gets its certificates.
+  view still gets its certificates. A name server with a private address is asked only in a network
+  that the DNS provider's `private_egress_cidrs` lists. One organization's waiting orders take at
+  most half of the places.
 - Orders that wait for DNS run side by side, 8 for one CA and 16 for one organization, and hold no
   database session. A CA's "come back later" is obeyed and shown and costs no attempt, and a stop
   of the server does not wait for DNS. New setting:
@@ -882,8 +891,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A purge looks at every file of a destination, and says for each of them what it did.
 - An agent renews Apache, Dovecot, HAProxy, NGINX, Postfix or PostgreSQL without running as root:
   `sudo /usr/lib/trstctl-agent/allow-service <service>` gives it one folder and two units, one
-  that checks the configuration and one that reloads the service, and `--off` takes both away. An
-  agent that runs as root has full control of its host, and the guides say so.
+  that checks the configuration and one that reloads the service, and `--off` takes both away and
+  gives the folder its permissions back. An agent that runs as root has full control of its host, and the guides say so.
 - Offboarding an agent names the sites that only it serves, in the console and on the command
   line. Removing the package undoes what gave the agent rights, and says what stays.
 - Files with private keys that an interrupted delivery left behind are wiped and removed at the
@@ -2399,7 +2408,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A full restore also takes a backup of an older release: tables and columns that it does not have
   keep their defaults.
 - A restored copy can be looked at without reaching anybody: `TRSTCTL_REHEARSAL_COPY=true` serves
-  it on this computer only, starts no worker and refuses every change ([rehearse on a
+  it on this computer only, starts no worker, asks no outside system and refuses every change. It
+  sends nothing when it stops either ([rehearse on a
   copy](docs/disaster-recovery.md#rehearse-on-a-copy)).
 - Another `trstctl` in the directory of a running server no longer stops its bundled database: a
   second start is refused at once, and `trstctl license install-id` asks the running database.

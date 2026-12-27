@@ -901,6 +901,8 @@ type Deps struct {
 
 // Server is the assembled control plane.
 type Server struct {
+	// rehearsalCopy delivers nothing, also at its stop.
+	rehearsalCopy bool
 	// firstRun is the leader-only first-run step; nil when first run is off.
 	firstRun *firstRunner
 	// ticketStatusCursors holds each ServiceNow schedule's place in its waiting
@@ -1365,6 +1367,10 @@ func resolveSignTokenProvider(d Deps) signing.SignTokenProvider {
 func Build(ctx context.Context, d Deps) (_ *Server, err error) {
 	notificationOwner := ensureNotificationChannelOwnership(&d)
 	defer notificationOwner.closeOnError(&err)
+	if d.RehearsalCopy {
+		// No agent may lease or claim work of the original installation.
+		d.EnableAgentChannel = false
+	}
 	if d.CBOMTLSProbeOpenSSL != "" {
 		if err := tlsprobe.ValidateOpenSSLExecutable(d.CBOMTLSProbeOpenSSL); err != nil {
 			return nil, fmt.Errorf("server: CBOM native TLS probe: %w", err)
@@ -1511,6 +1517,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	}
 	s = &Server{
 		logger:                    logger,
+		rehearsalCopy:             d.RehearsalCopy,
 		metricsTokenDigest:        append([]byte(nil), d.MetricsTokenDigest...),
 		tenantServiceCheck:        d.TenantServiceCheck,
 		machineCredentialUseLimit: d.MachineCredentialUseLimit,
@@ -1980,6 +1987,9 @@ func (s *Server) configureMutationSpine(
 		// The delivery waits for DNS before it asks the CA.
 		outboxOptions = append(outboxOptions, orchestrator.WithDestinationDeliveryTimeout(ca.DestinationExternalCAIssue, externalCAValidationDeliveryTimeout),
 			orchestrator.WithWaitingDestination(ca.DestinationExternalCAIssue, externalCAOrdersPerAuthority, externalCAOrdersPerTenant, externalCAWorkingDeliveries))
+	}
+	if d.RehearsalCopy {
+		outboxOptions = append(outboxOptions, orchestrator.WithDeliveryRefused())
 	}
 	s.outbox = orchestrator.NewOutbox(d.Store, outboxOptions...)
 	orchOptions := historyRewriteOrchestratorOptions(d.Store, d.AuditSigningKey)
@@ -6260,8 +6270,10 @@ func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	// comment here always claimed.
 	// An order that waits for DNS goes on after the start instead.
 	s.outbox.StopWaiting()
-	if err := s.Drain(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("drain outbox: %w", err))
+	if !s.rehearsalCopy {
+		if err := s.Drain(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("drain outbox: %w", err))
+		}
 	}
 	// After the drain, which records what it delivered.
 	s.completeReadModel(ctx)

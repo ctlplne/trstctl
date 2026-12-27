@@ -247,6 +247,7 @@ func ForTarget(ctx context.Context, st *store.Store, tenantID string, target sto
 		PostfixCertPath string                   `json:"postfix_cert_path"`
 		DovecotCertPath string                   `json:"dovecot_cert_path"`
 		BundlePath      string                   `json:"bundle_path"`
+		VerifyAddress   string                   `json:"verify_address"`
 	}
 	if len(target.Config) > 0 && json.Unmarshal(target.Config, &config) != nil {
 		return nil, ErrUnreadableSettings
@@ -272,6 +273,11 @@ func ForTarget(ctx context.Context, st *store.Store, tenantID string, target sto
 		var err error
 		if demand, err = scanned(ctx, st, tenantID, agentID, paths, names); err != nil {
 			return nil, err
+		}
+		if demand != nil {
+			if err := seenThere(ctx, st, tenantID, agentID, paths, config.VerifyAddress, demand); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if demand != nil {
@@ -304,6 +310,8 @@ func Unprovable(ctx context.Context, st *store.Store, tenantID string, target st
 // scan reported a certificate. The report of the file decides only that a proof is asked
 // for and of which certificate: a host that reports other names, or none, is asked all the
 // same. Among several the one for a name being issued is meant, then any end certificate.
+// The report is the host's own word, so the certificate has to be one that an authority
+// somebody vouches for has signed: a host cannot answer with one that it made itself.
 func scanned(ctx context.Context, st *store.Store, tenantID, agentID string, paths, names []string) (*transport.HeldKeyDemand, error) {
 	if len(paths) == 0 || agentID == "" {
 		return nil, nil
@@ -343,8 +351,21 @@ func scanned(ctx context.Context, st *store.Store, tenantID, agentID string, pat
 		}
 		if rank > best {
 			best = rank
-			demand = &transport.HeldKeyDemand{CertificateSHA256: report.Fingerprint, SPKISHA256: meta.SPKI, Issuer: meta.Issuer}
+			demand = &transport.HeldKeyDemand{CertificateSHA256: report.Fingerprint, SPKISHA256: meta.SPKI, Issuer: meta.Issuer,
+				IssuerSignatureRequired: true}
 		}
 	}
 	return demand, nil
+}
+
+// seenThere asks for a certificate that was seen at the destination by somebody
+// else than the host, where there is one, instead of the one the host names.
+func seenThere(ctx context.Context, st *store.Store, tenantID, agentID string, paths []string, address string,
+	demand *transport.HeldKeyDemand) error {
+	seen, err := st.CertificatesSeenAtDestination(ctx, tenantID, agentID, paths, address)
+	if err != nil || len(seen) == 0 || slices.Contains(seen, demand.CertificateSHA256) {
+		return err
+	}
+	*demand = transport.HeldKeyDemand{CertificateSHA256: seen[0], IssuerSignatureRequired: true}
+	return nil
 }

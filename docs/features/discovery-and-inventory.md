@@ -878,7 +878,12 @@ Treat that as a security incident until you know why the host reported a certifi
 its own.
 
 The same applies when you point a destination at a file in which its host's scan reported a
-certificate, whatever names the report gives. What the host says about itself later does not
+certificate, whatever names the report gives. A host never chooses which certificate it has to
+prove. You can say it, with `"possession_proof": {"certificate_sha256": "<fingerprint>"}` in the
+destination's settings. Otherwise it is the one that a scan of the network saw at the
+destination's `verify_address`, or that an earlier delivery put into the same file. Without
+either, it is the one in the host's report, and only if an authority that you trust signed it
+(your own, one that you imported, or the one that a connected external CA returned). What the host says about itself later does not
 switch it off: if its agent cannot prove the key, or the service is one for which no host can,
 the binding is refused and says why. If the old key is lost and the host should serve the name
 anyway, add `"old_key_lost": true` to the destination's settings. That makes it a new site, with

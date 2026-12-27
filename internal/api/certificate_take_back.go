@@ -52,7 +52,11 @@ type CertificateTakeBackItem struct {
 	// Proof is why the certificate is this organization's: ca_of_organization,
 	// audit_export, ca_record, dns_names or only_organization.
 	Proof string `json:"proof,omitempty"`
-	// Detail says why a certificate was refused, and what to do then.
+	// RevokedAt and RevocationReason are set when the certificate is revoked.
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+	RevocationReason string     `json:"revocation_reason,omitempty"`
+	// Detail says why a certificate was refused, or that its revocation is not
+	// known, and what to do then.
 	Detail string `json:"detail,omitempty"`
 }
 

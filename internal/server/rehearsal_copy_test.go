@@ -16,6 +16,10 @@ func TestRehearsalCopyRefusesChanges(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/v1/certificates", http.StatusNoContent},
 		{http.MethodPost, "/auth/local/login", http.StatusNoContent},
+		{http.MethodPost, "/auth/logout", http.StatusNoContent},
+		{http.MethodPost, "/auth/ldap/password", http.StatusForbidden},
+		{http.MethodPost, "/auth/local/reset", http.StatusForbidden},
+		{http.MethodPost, "/auth/local/invitations/accept", http.StatusForbidden},
 		{http.MethodPost, "/ocsp/issuer", http.StatusNoContent},
 		{http.MethodPost, "/api/v1/identities", http.StatusForbidden},
 		{http.MethodDelete, "/api/v1/secrets/store/a", http.StatusForbidden},

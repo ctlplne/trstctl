@@ -32,17 +32,32 @@ type waitingDestination struct {
 	slots              chan struct{}
 	stop               chan struct{}
 	once               sync.Once
+
+	// Each tenant works in at most half of the places, so that a slow receiver
+	// of one does not stop the orders of the others.
+	mu          sync.Mutex
+	tenantSlots map[string]chan struct{}
+}
+
+func (w *waitingDestination) places(tenantID string) chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.tenantSlots[tenantID] == nil {
+		w.tenantSlots[tenantID] = make(chan struct{}, max(1, cap(w.slots)/2))
+	}
+	return w.tenantSlots[tenantID]
 }
 
 // WithWaitingDestination lets destination hold perLane rows of one receiver and
 // perTenant rows of one tenant in flight, of which at most active work at any
-// moment; the others wait in WhileWaiting. A Vault readback keeps the ordinary
-// limits.
+// moment, at most half of them for one tenant; the others wait in WhileWaiting
+// or for a place. A Vault readback keeps the ordinary limits.
 func WithWaitingDestination(destination string, perLane, perTenant, active int) Option {
 	return func(o *Outbox) {
 		if destination != "" && perLane > 0 && perTenant > 0 && active > 0 {
 			o.waiting = &waitingDestination{destination: destination, perLane: perLane, perTenant: perTenant,
-				slots: make(chan struct{}, active), stop: make(chan struct{})}
+				slots: make(chan struct{}, active), stop: make(chan struct{}),
+				tenantSlots: map[string]chan struct{}{}}
 		}
 	}
 }
@@ -77,8 +92,12 @@ func (o *Outbox) waitingClaimLimits() (destination string, perLane, perTenant in
 type waiterKey struct{}
 
 type waiter struct {
-	outbox  *Outbox
-	stopped <-chan struct{} // the dispatcher's own cancellation
+	outbox *Outbox
+	places chan struct{} // the tenant's own share of the places
+	// claim and attemptID name the receiver token that this delivery holds.
+	claim     claimedOutboxEntry
+	attemptID string
+	stopped   <-chan struct{} // the dispatcher's own cancellation
 }
 
 func (w *waiter) stopping() bool {
@@ -101,7 +120,7 @@ func (o *Outbox) admitWaiting(ctx context.Context, claim claimedOutboxEntry) (co
 	if w == nil || claim.msg.Destination != w.destination || claim.msg.VaultRecoverySHA256 != "" {
 		return ctx, func() {}, nil
 	}
-	held := &waiter{outbox: o, stopped: ctx.Done()}
+	held := &waiter{outbox: o, places: w.places(claim.msg.TenantID), stopped: ctx.Done()}
 	// A refusal is recorded even when the dispatcher's context has ended.
 	refuse := func() (context.Context, func(), error) {
 		return context.WithoutCancel(ctx), func() {}, DeferDeliveryUntil(ErrDeliveryStopped, o.clockNow().Add(stoppedRetryDelay))
@@ -109,11 +128,22 @@ func (o *Outbox) admitWaiting(ctx context.Context, claim claimedOutboxEntry) (co
 	if held.stopping() {
 		return refuse()
 	}
+	// The tenant's own share first: a tenant that waits for its share holds none
+	// of the places that the others need.
 	select {
-	case w.slots <- struct{}{}:
+	case held.places <- struct{}{}:
 	case <-ctx.Done():
 		return refuse()
 	case <-w.stop:
+		return refuse()
+	}
+	select {
+	case w.slots <- struct{}{}:
+	case <-ctx.Done():
+		<-held.places
+		return refuse()
+	case <-w.stop:
+		<-held.places
 		return refuse()
 	}
 	detached, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -122,7 +152,28 @@ func (o *Outbox) admitWaiting(ctx context.Context, claim claimedOutboxEntry) (co
 		stopAfter()
 		cancel()
 		<-w.slots
+		<-held.places
 	}, nil
+}
+
+// WhileNothingIsAsked is WhileWaiting for a wait during which the receiver has
+// been asked for nothing that it could still act on, such as the wait for a DNS
+// record before a CA is asked. The row's receiver token is given back for the
+// wait, so the tenant can be suspended or erased meanwhile; the delivery then
+// ends here and goes on later, if there is still somebody to deliver for.
+func WhileNothingIsAsked(ctx context.Context, fn func(context.Context) error) error {
+	held, _ := ctx.Value(waiterKey{}).(*waiter)
+	if held == nil || held.attemptID == "" {
+		return WhileWaiting(ctx, fn)
+	}
+	if err := held.outbox.completeRemoteDelivery(ctx, held.claim, held.attemptID); err != nil {
+		return errors.Join(ErrDeliveryStopped, err)
+	}
+	err := WhileWaiting(ctx, fn)
+	if rearmed := held.outbox.beginRemoteDelivery(ctx, held.claim, held.attemptID); rearmed != nil {
+		return errors.Join(ErrDeliveryStopped, err, rearmed)
+	}
+	return err
 }
 
 // WhileWaiting runs fn, a wait for something outside this installation, without
@@ -145,6 +196,7 @@ func WhileWaiting(ctx context.Context, fn func(context.Context) error) error {
 		return err
 	}
 	<-o.waiting.slots
+	<-held.places
 	waitCtx, cancel := context.WithCancel(outside)
 	done := make(chan struct{})
 	go func() {
@@ -159,9 +211,11 @@ func WhileWaiting(ctx context.Context, fn func(context.Context) error) error {
 	err = fn(waitCtx)
 	cancel()
 	<-done
+	held.places <- struct{}{}
 	o.waiting.slots <- struct{}{}
 	if resumeErr := resume(ctx); resumeErr != nil {
-		return errors.Join(err, resumeErr)
+		// The tenant was suspended or erased during the wait.
+		return errors.Join(ErrDeliveryStopped, err, resumeErr)
 	}
 	if err != nil && held.stopping() {
 		return errors.Join(ErrDeliveryStopped, err)

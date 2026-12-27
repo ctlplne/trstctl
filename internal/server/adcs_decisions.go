@@ -81,6 +81,9 @@ func (s *Server) RequestADCSDecisionApproval(ctx context.Context, tenantID, requ
 			asked.Add("asked at the CA by", waiting.Requester)
 		}
 	}
+	// Windows signs people in by the other names of a request, which the relay does
+	// not read: the line beside the decision must not look complete without them.
+	asked.Add("other names in the request", "not read; look at them at the CA before you approve")
 	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{
 		ResourceKind: "adcs_request", ResourceID: adcsRequestResourceID(issuerID, route.CAConfig, requestID),
 		ResourceName: fmt.Sprintf("%s request %d", route.CAConfig, requestID), Action: input.Decision, Requester: requester,

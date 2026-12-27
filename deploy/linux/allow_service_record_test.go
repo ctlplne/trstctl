@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package linux_test
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// The agent's account owns the files of a service's folder and so chooses their
+// names. Nothing that it writes there may become a line that root obeys. The test
+// runs the script of the package, with /etc and /run inside a temporary folder and
+// stand-ins for the commands that need root, systemd or GNU tools.
+func TestAllowServiceRecordsNoLineThatAFileNameWrote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script for Linux")
+	}
+	root := t.TempDir()
+	chownLog := filepath.Join(root, "chown.log")
+	for _, dir := range []string{"bin", "etc/polkit-1/rules.d", "etc/nginx", "etc/trstctl-agent", "etc/systemd/system", "run/systemd/system", "usr/sbin"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, path), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil { // #nosec G306 -- a stand-in command of this test (CWE-276)
+			t.Fatal(err)
+		}
+	}
+	stub("usr/sbin/nginx", "")
+	stub("bin/id", "echo 0")
+	stub("bin/systemctl", "exit 0")
+	stub("bin/pkaction", `echo "pkaction version 124"`)
+	stub("bin/chown", `printf '%s|' "$@" >>'`+chownLog+`'; echo >>'`+chownLog+`'`)
+	stub("bin/stat", `format="$2"; shift 2
+case "$format" in *%a*) echo "mode 755" ;; *) for f in "$@"; do printf 'owner 0 0 %s\n' "$f"; done ;; esac`)
+	stub("bin/sha256sum", `if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum; fi; exec shasum -a 256`)
+	stub("bin/find", `for a in "$@"; do shift; [ "$a" = trstctl-agent ] && a="$(/usr/bin/id -un)"; set -- "$@" "$a"; done; exec /usr/bin/find "$@"`)
+
+	script := strings.NewReplacer("/etc/", root+"/etc/", "root=/etc", "root="+root+"/etc", "/run/systemd", root+"/run/systemd",
+		"/usr/sbin/nginx", root+"/usr/sbin/nginx").Replace(read(t, "scripts/agent-allow-service.sh"))
+	path := filepath.Join(root, "allow-service")
+	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command("sh", append([]string{path}, args...)...) // #nosec G204 -- runs this repository's own script
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	must := func(args ...string) {
+		t.Helper()
+		if out, err := run(args...); err != nil {
+			t.Fatalf("allow-service %v: %v\n%s", args, err, out)
+		}
+	}
+	record := filepath.Join(root, "etc/trstctl-agent/services/nginx")
+
+	must("nginx")
+	must("nginx", "--off")
+	hostile := filepath.Join(root, "etc/nginx/tls", "x\nowner 998 998 etc")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(hostile), 0o750), os.WriteFile(hostile, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run("nginx")
+	if err == nil || !strings.Contains(out, "line break") {
+		t.Fatalf("a folder with a line break in a file name was allowed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		t.Fatalf("a record was written all the same: %v", err)
+	}
+	if err := os.Remove(hostile); err != nil {
+		t.Fatal(err)
+	}
+
+	// A record with lines that name something else than the folder and its files.
+	must("nginx")
+	folder := filepath.Join(root, "etc/nginx/tls")
+	kept, err := os.ReadFile(record) // #nosec G304 -- the record the script wrote in this test's folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"etc", folder + "/..", folder + "/sub/x", "/etc"} {
+		kept = append(kept, []byte("owner 998 998 "+line+"\n")...)
+	}
+	if err := errors.Join(os.WriteFile(record, kept, 0o600), // #nosec G703 -- paths inside this test's folder (CWE-22)
+		os.MkdirAll(folder+"/sub", 0o700),
+		os.WriteFile(folder+"/sub/x", nil, 0o600), os.WriteFile(chownLog, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	must("nginx", "--off")
+	changed, err := os.ReadFile(chownLog) // #nosec G304 -- the log that this test's own stand-in wrote (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(changed), "998:998") {
+		t.Fatalf("root changed the owner of a path outside the folder:\n%s", changed)
+	}
+}

@@ -186,6 +186,11 @@ independent recovery session and backup until both existing and certificate-base
 access have been verified. Durable crash rollback and automatic audit delivery
 are not provided by this one-shot command.
 
+The agent does not write through a symbolic link: it refuses and names the file that
+the link points at. Name that file with `--ssh-trust-sshd-config` or
+`--ssh-trust-keys-file`, or make the change with the tool that manages the link. A file
+that it replaces keeps its owner and mode.
+
 The one-shot requires `--ssh-trust-ca-key` and `--ssh-trust-tenant`; enrollment
 flags do not enroll this operation. Set `--ssh-trust-keys-file` to the first
 global `TrustedUserCAKeys` path, including directives loaded through `Include`. The

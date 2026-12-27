@@ -145,6 +145,9 @@ function TakeBackResultList({ result }: { result: CertificateTakeBackResult }) {
         {result.items.map((item: Item) => (
           <li key={item.fingerprint}>
             <strong>{t(outcomeText[item.outcome])}</strong> {item.subject} <code className="text-xs">{item.serial}</code>
+            {item.revoked_at && (
+              <span className="block font-medium">{t("takeBack.revoked", { date: item.revoked_at.slice(0, 10), reason: item.revocation_reason ?? "" })}</span>
+            )}
             {item.detail && <span className="block text-muted-foreground">{item.detail}</span>}
           </li>
         ))}

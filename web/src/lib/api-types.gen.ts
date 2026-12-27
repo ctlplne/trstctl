@@ -3758,7 +3758,7 @@ export interface CertificateTakeBackRequest {
 
 export interface CertificateTakeBackResult {
   already_in_inventory: number;
-  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; proof?: string; sans: string[]; serial: string; subject: string })[];
+  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; proof?: string; revocation_reason?: string; revoked_at?: string; sans: string[]; serial: string; subject: string })[];
   refused: number;
   taken_back: number;
 }

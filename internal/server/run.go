@@ -146,6 +146,8 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 		return err
 	}
 	if cfg.RehearsalCopy.Enabled {
+		netsec.SetProcessEgressPolicy(rehearsalEgress{})
+		defer netsec.SetProcessEgressPolicy(nil)
 		logger.Warn("this is a rehearsal copy: it serves the console only where it says below, takes no agents or protocol clients, "+
 			"starts no schedules, sends nothing and refuses changes", slog.String("addr", cfg.Server.Addr))
 	}

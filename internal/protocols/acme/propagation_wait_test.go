@@ -4,6 +4,7 @@ package acme
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -110,7 +111,7 @@ func (f *fakeDNS) questions() string {
 // lab maps the addresses that the fake resolver hands out to fake servers. An
 // address with no server is a name server that stays silent.
 func lab(resolver *fakeDNS, servers map[string]*fakeDNS) *AuthoritativeDNS {
-	return &AuthoritativeDNS{Resolver: resolver.address, Timeout: 100 * time.Millisecond,
+	return &AuthoritativeDNS{Resolver: resolver.address, Timeout: 100 * time.Millisecond, AllowPrivate: labNetworks,
 		Address: func(ip netip.Addr) string {
 			if server, ok := servers[ip.String()]; ok {
 				return server.address
@@ -183,7 +184,9 @@ func TestRecordWaitFollowsAliasesDelegationsAndCutAnswers(t *testing.T) {
 	zones := lab(resolver, map[string]*fakeDNS{"10.0.0.1": parent, "10.0.0.2": validation, "10.0.0.3": child})
 
 	seen := wait(t, RecordWait{DNS: zones, Name: "_acme-challenge.example.test", Value: "value", Budget: 5 * time.Second})
-	if !seen.Seen || !strings.Contains(seen.Where, "ns.child.val.test") {
+	// The record was found at the delegated child's servers. The alias led there
+	// from the order's zone, so the sentence does not name them.
+	if !seen.Seen || !strings.Contains(seen.Where, "the zone that _acme-challenge.example.test is an alias for") {
 		t.Fatalf("delegated and aliased record = %+v", seen)
 	}
 }
@@ -249,7 +252,7 @@ func TestRecordWaitNeverAsksAddressesNoNameServerHas(t *testing.T) {
 		"ns.example.test. 1 IN A 10.0.0.1", "ns.example.test. 1 IN A 192.0.2.7")
 	var mu sync.Mutex
 	var asked []string
-	zones := &AuthoritativeDNS{Resolver: resolver.address, Timeout: 50 * time.Millisecond, Address: func(ip netip.Addr) string {
+	zones := &AuthoritativeDNS{Resolver: resolver.address, Timeout: 50 * time.Millisecond, AllowPrivate: labNetworks, Address: func(ip netip.Addr) string {
 		mu.Lock()
 		defer mu.Unlock()
 		asked = append(asked, ip.String())
@@ -261,5 +264,68 @@ func TestRecordWaitNeverAsksAddressesNoNameServerHas(t *testing.T) {
 	slices.Sort(asked)
 	if !slices.Equal(asked, []string{"10.0.0.1", "192.0.2.7"}) {
 		t.Fatalf("addresses that were prepared to be asked: %v", asked)
+	}
+}
+
+// labNetworks is where the name servers of these tests are.
+var labNetworks = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+
+// Whoever runs a zone says how many addresses a name server has and where they
+// are. One look ends with the budget, asks few of them, and asks a private one
+// only in a network that was allowed.
+func TestRecordWaitBoundsWhatAZoneCanMakeItDo(t *testing.T) {
+	const record, addresses = "_acme-challenge.example.test", 30
+	records := []string{"example.test. 1 IN NS a.example.test.", "example.test. 1 IN NS b.example.test.", "a.example.test. 1 IN A 10.0.0.1",
+		"a.example.test. 1 IN A 172.16.0.1", "a.example.test. 1 IN A 100.64.0.1"}
+	for i := range addresses {
+		records = append(records, fmt.Sprintf("b.example.test. 1 IN A 10.1.0.%d", i+1))
+	}
+	resolver := startFakeDNS(t, true, records...)
+	first := startFakeDNS(t, false) // answers, without the value
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	zones := &AuthoritativeDNS{Resolver: resolver.address, Timeout: 100 * time.Millisecond, AllowPrivate: labNetworks,
+		Address: func(ip netip.Addr) string {
+			mu.Lock()
+			defer mu.Unlock()
+			asked[ip.String()] = true
+			if ip.String() == "10.0.0.1" {
+				return first.address
+			}
+			return silent.LocalAddr().String()
+		}}
+	const budget = 500 * time.Millisecond
+	started := time.Now()
+	wait(t, RecordWait{DNS: zones, Name: record, Value: "value", Budget: budget})
+	if took := time.Since(started); took > 4*budget {
+		t.Errorf("a wait with a budget of %s took %s because one name server has %d addresses", budget, took, addresses)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1+maxServerAddresses {
+		t.Errorf("%d addresses would be asked, want %d of the second server and the allowed one of the first: %v", len(asked), maxServerAddresses, asked)
+	}
+	if asked["172.16.0.1"] || asked["100.64.0.1"] {
+		t.Errorf("a private address outside the allowed network would be asked: %v", asked)
+	}
+}
+
+// An alias can point into a zone that is not the order's. The sentence with the
+// order does not name that zone's servers.
+func TestRecordWaitDoesNotNameTheServersAnAliasPointsTo(t *testing.T) {
+	resolver := startFakeDNS(t, true, "example.test. 1 IN NS ns.example.test.", "ns.example.test. 1 IN A 10.0.0.1",
+		"corp.internal. 1 IN NS dc01.corp.internal.", "dc01.corp.internal. 1 IN A 10.0.0.2")
+	public := startFakeDNS(t, false, "_acme-challenge.example.test. 1 IN CNAME x.corp.internal.")
+	internal := startFakeDNS(t, false)
+	zones := lab(resolver, map[string]*fakeDNS{"10.0.0.1": public, "10.0.0.2": internal})
+	seen := wait(t, RecordWait{DNS: zones, Name: "_acme-challenge.example.test", Value: "value", Budget: 100 * time.Millisecond})
+	if seen.Seen || strings.Contains(seen.Where, "dc01") || strings.Contains(seen.Where, "corp.internal") ||
+		!strings.Contains(seen.Where, "alias") {
+		t.Fatalf("aliased into an internal zone = %+v", seen)
 	}
 }

@@ -3296,6 +3296,14 @@ For these issuers only a claim that names you counts as a bound, such as `reposi
 `terraform_organization_name` or `organization_slug`, with the same rule for `*`. A claim such
 as `ref` or `event_name` limits further, and every other customer carries it too.
 
+Some claims look like your own and are not. `job_workflow_ref` names a workflow, and a public
+reusable workflow runs for every repository that calls it. `azp` names an OAuth client, and
+every Google account that signs in to it carries it. Neither counts alone; keep it beside a
+claim that names the caller. An `email` of `gmail.com`, `googlemail.com`,
+`developer.gserviceaccount.com`, `appspot.gserviceaccount.com` or
+`cloudservices.gserviceaccount.com` counts only written out in full, because those domains
+are everybody's or every project's.
+
 An issuer that many customers share (GitHub Actions, GitLab.com, Google, Microsoft's
 common endpoints, HCP Terraform, Buildkite, CircleCI) without a bound is refused by
 `--check-config` and at the start. Another issuer without one starts with a warning, and

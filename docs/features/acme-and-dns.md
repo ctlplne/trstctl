@@ -321,7 +321,16 @@ no attempt is spent, and the order continues after the start. The exception is D
 which has the order before it names the record: an order stopped while it waits there shows
 as an uncertain delivery. trstctl never sends a question to a name server address on this
 machine, a link-local network (the cloud metadata service included), multicast or
-broadcast; private addresses are asked.
+broadcast. It asks a name server at a private address only where the DNS provider entry has
+`allow_private_endpoint` and lists that network in `private_egress_cidrs`, so add the
+networks of an internal zone's name servers there. Without that, it asks the resolver. It
+asks at most four addresses of a server, and a look ends when the time is up. Where an alias
+leads into another zone, the sentence with the order does not name that zone's servers.
+
+**Suspending or erasing an organization** does not wait for DNS: an order that waits for
+a record gives way, and it goes on only if the organization is active again. From the
+request that can create a certificate on, a running delivery or an uncertain one blocks
+both until it has finished or an administrator has released it.
 
 **When the control plane dies.** A crash, a power loss or an out-of-memory stop during the
 wait needs nobody. Until trstctl sends the request that can create a certificate (the ACME

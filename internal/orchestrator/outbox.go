@@ -485,6 +485,7 @@ func (o *Outbox) Expedite(ctx context.Context, tenantID, idempotencyKey string) 
 // outside this repository package because it is a deliberate cross-tenant system
 // operation, like the idempotency-key GC.
 type Outbox struct {
+	refused                   bool
 	activeDeliveries          atomic.Int64
 	finishedDeliveries        atomic.Uint64
 	excludedDestinations      []string
@@ -623,6 +624,13 @@ func WithLeaseTTL(n time.Duration) Option {
 			o.leaseTTL = n
 		}
 	}
+}
+
+// WithDeliveryRefused makes an Outbox that claims and delivers nothing, whoever
+// asks. A rehearsal copy holds the work of another installation: what waits in it
+// stays as it is.
+func WithDeliveryRefused() Option {
+	return func(o *Outbox) { o.refused = true }
 }
 
 // WithDeliveryTimeout sets the per-message deadline for the external call made
@@ -1093,11 +1101,21 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		o.finishedDeliveries.Add(1)
 		o.activeDeliveries.Add(-1)
 	}()
+	// The lease follows this worker while it waits for a place among the working
+	// deliveries, so that the wait spends no attempt.
+	releaseWaiting := func() {}
+	if o.Waits(claim.msg.Destination) {
+		releaseWaiting = o.holdClaim(ctx, claim)
+	}
 	ctx, leave, refused := o.admitWaiting(ctx, claim)
 	defer leave()
+	releaseWaiting()
 	// The lease follows this worker while it delivers (A98-L1), so load that
 	// slows the delivery past one lease does not hand the row to a second
-	// delivery.
+	// delivery. After a wait for a place its deadline counts from now.
+	if o.Waits(claim.msg.Destination) && !claim.claimedAt.IsZero() {
+		claim.claimedAt = o.clockNow()
+	}
 	releaseHold := o.holdClaim(ctx, claim)
 	defer releaseHold()
 	// A probe belongs to this delivery attempt, not its SQL finalization.
@@ -1226,6 +1244,9 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 		deliverCtx, cancel = context.WithTimeout(ctx, timeout)
 	}
 	claim.msg.ReceiverAttemptID = attemptID
+	if held, _ := ctx.Value(waiterKey{}).(*waiter); held != nil {
+		held.claim, held.attemptID = claim, attemptID
+	}
 	// Trace every net/http request this attempt makes. A failure that returns
 	// before any request byte was written is proof the receiver did nothing,
 	// whichever client the handler used (connect, DNS, TLS and egress-policy
@@ -1278,6 +1299,9 @@ var errOutboxClaimLost = errors.New("orchestrator: outbox delivery claim is no l
 // connections while the network is blocked. An explicit recovery grant consumed
 // before a worker crash is failed, not refunded through lease reclamation.
 func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, seenTenantLanes map[string]bool, scope DestinationScope) (claimedOutboxEntry, bool, error) {
+	if o.refused {
+		return claimedOutboxEntry{}, false, nil
+	}
 	now := o.clockNow()
 	blockedCircuitKeys, reservedHalfOpen := o.reserveHalfOpenProbes(now, scope)
 	batch := &pgx.Batch{}

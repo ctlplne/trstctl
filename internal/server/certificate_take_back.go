@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -63,7 +64,7 @@ func (s *Server) TakeBackCertificates(ctx context.Context, tenantID string, req 
 	if s.log == nil || s.store == nil {
 		return api.CertificateTakeBackResult{}, errors.New("server: taking certificates back requires the event log and store")
 	}
-	candidates, err := s.takeBackCandidates(tenantID, req)
+	candidates, revocations, err := s.takeBackCandidates(tenantID, req)
 	if err != nil {
 		return api.CertificateTakeBackResult{}, err
 	}
@@ -78,6 +79,9 @@ func (s *Server) TakeBackCertificates(ctx context.Context, tenantID string, req 
 	out := api.CertificateTakeBackResult{Items: make([]api.CertificateTakeBackItem, 0, len(candidates))}
 	for _, candidate := range candidates {
 		item, err := s.takeBackOne(ctx, tenantID, candidate, issuers, organizations > 1)
+		if err == nil && item.Outcome != api.TakeBackRefused {
+			err = s.keepRevocation(ctx, tenantID, revocations, &item)
+		}
 		if err != nil {
 			return api.CertificateTakeBackResult{}, err
 		}
@@ -94,9 +98,11 @@ func (s *Server) TakeBackCertificates(ctx context.Context, tenantID string, req 
 	return out, nil
 }
 
-// takeBackCandidates reads the certificates of the request, each once.
-func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBackRequest) ([]takeBackCandidate, error) {
+// takeBackCandidates reads the certificates of the request, each once, and the
+// revocations that its audit exports record.
+func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBackRequest) ([]takeBackCandidate, recordedRevocations, error) {
 	var out []takeBackCandidate
+	revocations := recordedRevocations{}
 	seen := map[string]int{}
 	add := func(der []byte, issued bool) {
 		// A chain file and an export also hold CA certificates, which are no lost leaves.
@@ -114,7 +120,7 @@ func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBack
 	for rest := []byte(req.CertificatesPEM); len(bytes.TrimSpace(rest)) != 0; {
 		block, next := pem.Decode(rest)
 		if block == nil || block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("%w: certificates_pem holds something that is not a PEM certificate; give certificates only, never a key", api.ErrTakeBackInput)
+			return nil, nil, fmt.Errorf("%w: certificates_pem holds something that is not a PEM certificate; give certificates only, never a key", api.ErrTakeBackInput)
 		}
 		add(block.Bytes, false)
 		rest = next
@@ -122,15 +128,16 @@ func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBack
 	for n, export := range req.AuditExports {
 		bundle, err := s.verifiedAuditExport(export)
 		if err != nil {
-			return nil, fmt.Errorf("%w: audit export %d: %v", api.ErrTakeBackInput, n+1, err)
+			return nil, nil, fmt.Errorf("%w: audit export %d: %v", api.ErrTakeBackInput, n+1, err)
 		}
 		if bundle.TenantID != tenantID {
-			return nil, fmt.Errorf("%w: audit export %d belongs to another organization", api.ErrTakeBackInput, n+1)
+			return nil, nil, fmt.Errorf("%w: audit export %d belongs to another organization", api.ErrTakeBackInput, n+1)
 		}
 		for _, record := range bundle.Records {
 			if record.TenantID != tenantID {
-				return nil, fmt.Errorf("%w: audit export %d holds a record of another organization", api.ErrTakeBackInput, n+1)
+				return nil, nil, fmt.Errorf("%w: audit export %d holds a record of another organization", api.ErrTakeBackInput, n+1)
 			}
+			revocations.read(record)
 			issued := recordsAnIssuance(record)
 			for _, der := range certificatesInRecord(record.Data) {
 				add(der, issued)
@@ -138,13 +145,13 @@ func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBack
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%w: the request holds no certificate that a CA issued to someone; send PEM certificates, or a signed audit export that records them (CA certificates are left out)", api.ErrTakeBackInput)
+		return nil, nil, fmt.Errorf("%w: the request holds no certificate that a CA issued to someone; send PEM certificates, or a signed audit export that records them (CA certificates are left out)", api.ErrTakeBackInput)
 	}
 	if len(out) > api.MaxTakeBackCertificates {
-		return nil, fmt.Errorf("%w: %d certificates in one request; send at most %d, for example one export part at a time",
+		return nil, nil, fmt.Errorf("%w: %d certificates in one request; send at most %d, for example one export part at a time",
 			api.ErrTakeBackInput, len(out), api.MaxTakeBackCertificates)
 	}
-	return out, nil
+	return out, revocations, nil
 }
 
 // verifiedAuditExport reads a saved export, the whole file or the signed bundle alone, and
@@ -372,6 +379,87 @@ func (s *Server) takenBackRevocationAuthority(ctx context.Context, certificate s
 	return fact.CAID, nil
 }
 
+// recordedRevocation is a revocation that an audit export records.
+type recordedRevocation struct {
+	reasonCode int
+	revokedAt  time.Time
+}
+
+// recordedRevocations holds them by what the records name: a CA with a serial
+// number, or a certificate's fingerprint.
+type recordedRevocations map[string]recordedRevocation
+
+func (r recordedRevocations) read(record audit.Record) {
+	// The first revocation counts, as it does in the CA's records.
+	add := func(caID, serial, fingerprint string, code int, at time.Time) {
+		if at.IsZero() {
+			at = record.Time
+		}
+		for _, key := range []string{caID + "\x00" + serial, fingerprint} {
+			if old, found := r[key]; key != "\x00" && key != "" && (!found || at.Before(old.revokedAt)) {
+				r[key] = recordedRevocation{reasonCode: code, revokedAt: at.UTC()}
+			}
+		}
+	}
+	switch record.Type {
+	case projections.EventCACertificateRevoked:
+		var fact projections.CACertificateRevoked
+		if json.Unmarshal(record.Data, &fact) == nil {
+			add(fact.CAID, fact.Serial, "", cmp.Or(fact.ReasonCode, fact.Reason), fact.RevokedAt)
+		}
+	case projections.EventCertificateRevoked:
+		var fact projections.CertificateRevoked
+		if json.Unmarshal(record.Data, &fact) == nil {
+			add(fact.CAID, fact.Serial, fact.Fingerprint, cmp.Or(fact.ReasonCode, crypto.CRLReasonCode(crypto.RevocationReason(fact.Reason))), fact.RevokedAt)
+		}
+	case projections.EventCertificateRevocationBatchApplied:
+		var batch projections.CertificateRevocationBatchApplied
+		if json.Unmarshal(record.Data, &batch) != nil {
+			return
+		}
+		for _, item := range batch.Items {
+			if item.Status == "revoked" {
+				add(item.CAID, item.Serial, item.Fingerprint, crypto.CRLReasonCode(crypto.RevocationReason(batch.Reason)), time.Time{})
+			}
+		}
+	}
+}
+
+// keepRevocation brings a certificate back revoked when an export records that it
+// was: taking it back must not make a revoked key good again.
+func (s *Server) keepRevocation(ctx context.Context, tenantID string, revocations recordedRevocations, item *api.CertificateTakeBackItem) error {
+	certificate, err := s.store.GetCertificate(ctx, tenantID, item.CertificateID)
+	if err != nil {
+		return err
+	}
+	if certificate.Status == "revoked" && certificate.RevokedAt != nil {
+		item.RevokedAt, item.RevocationReason = certificate.RevokedAt, certificate.RevocationReason
+		return nil
+	}
+	fact, found := revocations[item.CAID+"\x00"+item.Serial]
+	if !found {
+		fact, found = revocations[item.Fingerprint]
+	}
+	if !found {
+		item.Detail = "what you sent records no revocation of it, so trstctl does not know whether it was revoked; " +
+			"compare with the last revocation list of its CA"
+		return nil
+	}
+	reason, valid := crypto.RevocationReasonFromCRLCode(fact.reasonCode)
+	if !valid {
+		reason = crypto.RevocationReasonUnspecified
+	}
+	if err := s.orch.RevokeCertificateForCA(ctx, tenantID, item.Fingerprint, item.Serial, item.CAID, string(reason),
+		crypto.CRLReasonCode(reason), fact.revokedAt); err != nil {
+		return fmt.Errorf("server: record the earlier revocation of a certificate that was taken back: %w", err)
+	}
+	item.RevokedAt, item.RevocationReason = &fact.revokedAt, string(reason)
+	if item.CAID != IssuingCAID() {
+		return s.publishManagedAuthorityCRL(ctx, tenantID, item.CAID)
+	}
+	return s.revoc.publishDueCRL(ctx, tenantID)
+}
+
 // RevokeManagedCASerial revokes a serial number of one of the organization's own CAs. The
 // CA is the organization's alone, so no one else is touched by a number that it never gave
 // out. A certificate that the inventory holds is revoked there, with its approval rules.
@@ -381,6 +469,9 @@ func (s *Server) RevokeManagedCASerial(ctx context.Context, tenantID, caID, seri
 		return fmt.Errorf("%w: it is not a CA of your organization that signs here; for the shared built-in CA, take the certificate back", api.ErrSerialNotHere)
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.refuseAuthoritySerial(ctx, tenantID, serial); err != nil {
 		return err
 	}
 	held, err := s.store.CertificateIDBySerial(ctx, tenantID, serial)
@@ -405,4 +496,39 @@ func (s *Server) RevokeManagedCASerial(ctx context.Context, tenantID, caID, seri
 		return err
 	}
 	return s.publishManagedAuthorityCRL(ctx, tenantID, caID)
+}
+
+// refuseAuthoritySerial keeps the certificate of an authority, a cross-signature and
+// an OCSP responder off the lists. One person with certs:revoke may revoke what an
+// authority issued, never an authority.
+func (s *Server) refuseAuthoritySerial(ctx context.Context, tenantID, serial string) error {
+	holds := func(der []byte) bool {
+		info, err := certinfo.Inspect(der)
+		return err == nil && info.SerialNumber == serial
+	}
+	authorities, err := s.store.ListCAAuthorities(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	for _, authority := range authorities {
+		der, err := certinfo.LeafDER([]byte(authority.CertificatePEM))
+		if err == nil && holds(der) {
+			return fmt.Errorf("%w: it is the certificate of your certificate authority %q (%s); an authority is revoked through a key "+
+				"ceremony: start a revoke_ca ceremony for it, have it approved, then revoke the authority",
+				api.ErrSerialNotHere, authority.CommonName, authority.ID)
+		}
+	}
+	cross, responders, err := s.store.CACrossAndResponderCertificates(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(cross, holds) {
+		return fmt.Errorf("%w: it is a cross-certificate of one of your authorities, which a serial number alone does not revoke; "+
+			"if the other authority is no longer trusted, remove the cross-certificate where it is installed", api.ErrSerialNotHere)
+	}
+	if slices.ContainsFunc(responders, holds) {
+		return fmt.Errorf("%w: it is an OCSP responder certificate of one of your authorities, which trstctl replaces by itself; "+
+			"if its key is exposed, revoke the authority through a key ceremony", api.ErrSerialNotHere)
+	}
+	return nil
 }

@@ -56,38 +56,47 @@ func (m MachineAuthMethod) boundByClaim() bool {
 var (
 	wholeName   = regexp.MustCompile(`^[^*]+$`)
 	firstOfPath = regexp.MustCompile(`^[^/*]+/`)
-	afterTheAt  = regexp.MustCompile(`@[^*@]+$`)
+	// An address of a domain that is one customer's own, or one whole address of a
+	// domain that Google gives to everybody or to every project.
+	ownEmail     = regexp.MustCompile(`@[^*@]+$`)
+	sharedDomain = regexp.MustCompile(`(?i)@(gmail\.com|googlemail\.com|(developer|appspot|cloudservices)\.gserviceaccount\.com)$`)
 )
 
+// customerEmail reports whether an email pattern names one customer.
+func customerEmail(pattern string) bool {
+	return ownEmail.MatchString(pattern) && (!sharedDomain.MatchString(pattern) || !strings.Contains(pattern, "*"))
+}
+
 // customerClaims are the claims of each shared issuer that name the customer, or one of
-// the customer's own objects, as the platforms document them.
-var customerClaims = map[string]map[string]*regexp.Regexp{
-	"GitHub Actions": {"repository_owner": wholeName, "repository_owner_id": wholeName, "repository": firstOfPath,
-		"repository_id": wholeName, "workflow_ref": firstOfPath, "job_workflow_ref": firstOfPath,
-		"enterprise": wholeName, "enterprise_id": wholeName},
-	"GitLab.com": {"namespace_path": regexp.MustCompile(`^[^*]+(/.*)?$`), "namespace_id": wholeName,
-		"project_path": firstOfPath, "project_id": wholeName},
-	"Google":                      {"email": afterTheAt, "hd": wholeName, "azp": wholeName},
-	"a common Microsoft endpoint": {"tid": wholeName, "oid": wholeName, "appid": wholeName, "azp": wholeName},
-	"HCP Terraform": {"terraform_organization_name": wholeName, "terraform_organization_id": wholeName,
-		"terraform_workspace_id": wholeName, "terraform_project_id": wholeName},
-	"Buildkite": {"organization_slug": wholeName, "organization_id": wholeName, "pipeline_id": wholeName},
-	"CircleCI":  {"oidc.circleci.com/project-id": wholeName},
+// the customer's own objects, as the platforms document them. A claim that names a public
+// thing which anybody may use, such as a reusable workflow (job_workflow_ref) or an OAuth
+// client (azp), is not among them: it limits only beside one of these.
+var customerClaims = map[string]map[string]func(string) bool{
+	"GitHub Actions": {"repository_owner": wholeName.MatchString, "repository_owner_id": wholeName.MatchString,
+		"repository": firstOfPath.MatchString, "repository_id": wholeName.MatchString, "workflow_ref": firstOfPath.MatchString,
+		"enterprise": wholeName.MatchString, "enterprise_id": wholeName.MatchString},
+	"GitLab.com": {"namespace_path": regexp.MustCompile(`^[^*]+(/.*)?$`).MatchString, "namespace_id": wholeName.MatchString,
+		"project_path": firstOfPath.MatchString, "project_id": wholeName.MatchString},
+	"Google":                      {"email": customerEmail, "hd": wholeName.MatchString},
+	"a common Microsoft endpoint": {"tid": wholeName.MatchString, "oid": wholeName.MatchString, "appid": wholeName.MatchString},
+	"HCP Terraform": {"terraform_organization_name": wholeName.MatchString, "terraform_organization_id": wholeName.MatchString,
+		"terraform_workspace_id": wholeName.MatchString, "terraform_project_id": wholeName.MatchString},
+	"Buildkite": {"organization_slug": wholeName.MatchString, "organization_id": wholeName.MatchString, "pipeline_id": wholeName.MatchString},
+	"CircleCI":  {"oidc.circleci.com/project-id": wholeName.MatchString},
 }
 
 // namesCustomer reports whether every pattern of the claim names the customer. A bound on
 // the subject itself follows the rule for subjects.
 func namesCustomer(platform, claim string, patterns []string) bool {
-	form := customerClaims[platform][claim]
+	names := customerClaims[platform][claim]
 	if claim == "sub" {
 		if subject, known := customerParts[platform]; known {
-			form = subject.form
+			names = func(p string) bool { return !strings.Contains(p, "*") || subject.form.MatchString(p) }
 		} else {
-			form = wholeName
+			names = func(p string) bool { return !strings.Contains(p, "*") }
 		}
-		return !slices.ContainsFunc(patterns, func(p string) bool { return strings.Contains(p, "*") && !form.MatchString(p) })
 	}
-	return form != nil && !slices.ContainsFunc(patterns, func(p string) bool { return !form.MatchString(p) })
+	return names != nil && !slices.ContainsFunc(patterns, func(p string) bool { return !names(p) })
 }
 
 // customerParts is how the subjects of a shared issuer begin when they name the
@@ -98,7 +107,7 @@ var customerParts = map[string]struct {
 	form    *regexp.Regexp
 	example string
 }{
-	"GitHub Actions": {regexp.MustCompile(`^(repo:[^/*]+/|repository_owner:[^:*]+:|repository_owner_id:[0-9]+:|repository:[^/*]+/|job_workflow_ref:[^/*]+/)`), "repo:<owner>/"},
+	"GitHub Actions": {regexp.MustCompile(`^(repo:[^/*]+/|repository_owner:[^:*]+:|repository_owner_id:[0-9]+:|repository:[^/*]+/)`), "repo:<owner>/"},
 	"GitLab.com":     {regexp.MustCompile(`^(project_path:[^/*]+/|project_id:[0-9]+:)`), "project_path:<group>/"},
 	"HCP Terraform":  {regexp.MustCompile(`^organization:[^:*]+:`), "organization:<name>:"},
 	"Buildkite":      {regexp.MustCompile(`^organization:[^:*]+:`), "organization:<name>:"},

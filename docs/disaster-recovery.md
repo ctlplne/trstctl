@@ -107,9 +107,14 @@ jobs from your live agents, send real mail and order real certificates. Set
 
 - it serves the console on this computer alone, on a free port that it prints;
 - it has no agent channel and no ACME, EST, SCEP, CMP, KMIP or SPIFFE endpoint;
-- it starts no schedules and no delivery worker, so no mail, webhook or order to a
-  certificate authority leaves it;
-- every page says that it is a rehearsal copy, and it refuses every change.
+- it starts no schedules and delivers nothing, also when you stop it: the mail,
+  webhooks, installations and orders to a certificate authority that waited in the
+  backup stay where they are;
+- it asks no outside system. A page that would ask one says that it cannot reach it.
+  Signing in through your identity provider or directory still works. SAML sign-in
+  by artifact binding does not;
+- every page says that it is a rehearsal copy, and it refuses every change. It
+  changes no password, also not in your directory.
 
 The first start of a copy still upgrades its database, which is what you rehearse.
 Never set this on the original, and never point a copy at the original's database,
@@ -1302,7 +1307,10 @@ Check in this order. The order is the urgency.
    for each CA. `--apply` revokes them again through the normal
    revocation command, with your permissions and the original reason, once each: run twice, it changes nothing the second time.
    A CRL of a CA that trstctl holds no certificate of, or with a bad signature, is refused and named. An expired CRL is reported as expired and still counts: it shows what was revoked up to its date.
-   A serial number that trstctl has no certificate for was issued after the backup. See 3.
+   A serial number that trstctl has no certificate for was issued after the backup: see 3, and run the comparison
+   again after you take those certificates back. A serial number of one of your certificate authorities is named as
+   such: its revocation was lost too. `--apply` opens the key ceremony for it; have it approved, then revoke the
+   authority with the command that the comparison prints.
 2. **People and tokens.** A person whom you offboarded, and a token that you revoked, work again.
    Compare with what still knows the truth: the identity provider's user list, the audit export or the SIEM feed that you stream, and
    the lists of people and tokens (`trstctl-cli access members list`, `trstctl-cli access tokens list`). Offboard again (`trstctl-cli access members offboard`) whoever should be gone, and revoke the tokens again (`trstctl-cli access tokens revoke`).
@@ -1333,9 +1341,11 @@ trstctl-cli certificates take-back --audit-export audit-before.json --cert lost.
 
 In the console, open **Certificates**, or follow **Take back lost certificates** in the restore notice. Each
 certificate that the built-in CA or one of the organization's CAs signed gets its inventory row and its serial
-number in that CA's records again. OCSP then answers `good`. Revoke it as any certificate, and OCSP answers
-`revoked` and the CRL names it. The command says what happened to each certificate, and a second run changes
-nothing.
+number in that CA's records again. A certificate whose revocation the signed export records comes back revoked,
+with its date and reason. For every other one the answer says that it is not known whether it was revoked: OCSP
+answers `good` until you revoke it, so run `trstctl-cli revocation compare` with the last CRL again now. Revoke a
+certificate as any other, and OCSP answers `revoked` and the CRL names it. The command says what happened to each
+certificate, and a second run changes nothing.
 
 Organizations that share the built-in CA can take back only their own certificates. A signed audit export of
 the organization proves it. A certificate file alone proves it when all its names are DNS names that
@@ -1344,7 +1354,8 @@ the organization proves it. A certificate file alone proves it when all its name
 If you have only a serial number, for example from the SIEM feed, first look for the certificate where it is used:
 the agents' and endpoints' inventory, or a network scan. If none is left, what you can do depends on the CA:
 
-- **One of your organization's own CAs.** Revoke the number itself, in the console under **Certificates** or with
+- **One of your organization's own CAs.** An authority, a cross-certificate and an OCSP responder are not revoked
+  this way. For a certificate that the CA issued to someone, revoke the number itself, in the console under **Certificates** or with
   `trstctl-cli ca authorities revoke-serial <ca id> -f serial.json --force`, where the file holds
   `{"serial":"0a1b...","confirm_serial":"0a1b...","reason":"keyCompromise"}`. The CA's CRL and OCSP then say revoked. It
   cannot be undone. Where revocations need a second person, this is refused: take the certificate back instead.

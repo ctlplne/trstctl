@@ -158,7 +158,7 @@ func (s *upstreamACMEDNS01Solver) solvePersist(ctx context.Context, req acmekey.
 	present := func(ctx context.Context) error {
 		return s.automation.presentStanding(ctx, tenantID, cfg, identifier, recordName, value)
 	}
-	return nil, orchestrator.WhileWaiting(ctx, func(ctx context.Context) error {
+	return nil, orchestrator.WhileNothingIsAsked(ctx, func(ctx context.Context) error {
 		if err := present(ctx); err != nil {
 			return err
 		}

@@ -19643,6 +19643,9 @@ export interface components {
                 /** @enum {string} */
                 outcome: "taken_back" | "already_in_inventory" | "refused";
                 proof?: string;
+                revocation_reason?: string;
+                /** Format: date-time */
+                revoked_at?: string;
                 sans: string[];
                 serial: string;
                 subject: string;

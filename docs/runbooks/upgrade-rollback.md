@@ -134,6 +134,10 @@ pipelines on a test installation first.
 - **`helm upgrade` checks the chart's values** and the new settings before it replaces the pod.
 - **Sites whose first installation check failed are picked up** and may be renewed at once. Pause
   or close a site first if it must not be.
+- **The agent writes sshd's files only where they are.** A symbolic link in place of one of them is
+  refused with the name of the file behind it; name that file in the agent's settings.
+- **A cross-signing or revocation ceremony takes no settings of its own**, and settings of another
+  ceremony that are too long to show to the custodians are refused.
 - **A move takes over a certificate file only when the host proves that it holds the old key.**
   Hosts with an agent of 0.7.5 or earlier wait for your confirmation.
 - **A first certificate that names no certificate rule falls under one.** With one rule in the

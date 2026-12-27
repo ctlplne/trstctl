@@ -19594,6 +19594,13 @@
                 "proof": {
                   "type": "string"
                 },
+                "revocation_reason": {
+                  "type": "string"
+                },
+                "revoked_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
                 "sans": {
                   "items": {
                     "type": "string"

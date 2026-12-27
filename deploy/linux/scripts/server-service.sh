@@ -37,9 +37,26 @@ as_service() {
 restart=no
 finish() {
 	rm -f /run/trstctl-service/key /run/trstctl-service/backup /var/lib/trstctl/data/packaged-settings.env
+	rm -f /run/trstctl-settings.??????
 	rmdir /run/trstctl-service 2>/dev/null || true
 	if [ "$restart" = yes ]; then
 		systemctl start trstctl.service || echo "trstctl-service: the service did not start again: journalctl -u trstctl" >&2
+	fi
+}
+
+# as_account runs a command with the rights of the service's account alone.
+as_account() {
+	setpriv --reuid=trstctl --regid=trstctl --clear-groups "$@"
+}
+
+# read_file prints a file. Where an account other than root can put a link in the
+# file's place, it is read with the rights of the service's account, so that the
+# link reaches nothing that the account could not read by itself.
+read_file() {
+	if [ -n "$(find "$(dirname "$1")" -maxdepth 0 -user root ! -perm -020 ! -perm -002)" ] && [ ! -L "$1" ]; then
+		cat "$1"
+	else
+		as_account cat "$1"
 	fi
 }
 
@@ -49,7 +66,13 @@ prepare() {
 	trap finish EXIT
 	trap 'exit 1' INT TERM HUP
 	chown trstctl:trstctl "$work"
-	install -o trstctl -g trstctl -m 0600 "$keyfile" "$work/key"
+	hand_over "$keyfile" "$work/key"
+}
+
+# hand_over gives the service's account a private copy of a file.
+hand_over() {
+	install -o trstctl -g trstctl -m 0600 /dev/null "$2"
+	read_file "$1" >"$2" || fail "$1 cannot be read; keep it in a folder that only root can write"
 }
 
 bundled_only() {
@@ -105,7 +128,8 @@ case "$command" in
 		systemctl stop trstctl.service
 		# The settings travel inside the encrypted backup.
 		if [ -f "$settings" ]; then
-			install -o trstctl -g trstctl -m 0600 "$settings" "$state/data/packaged-settings.env"
+			# The service's account writes into its own folder, never root.
+			as_account sh -c 'umask 077; cat >"$1"' sh "$state/data/packaged-settings.env" <"$settings"
 		fi
 		as_service standalone backup --home "$state" --archive "$archive" --key-file "$work/key"
 		as_service standalone verify --archive "$archive" --key-file "$work/key"
@@ -124,19 +148,24 @@ case "$command" in
 			fi
 		fi
 		prepare
-		install -o trstctl -g trstctl -m 0600 "$archive" "$work/backup"
+		hand_over "$archive" "$work/backup"
 		if [ "$command" = preflight ]; then
 			as_service standalone preflight --archive "$work/backup" --key-file "$work/key"
 			exit
 		fi
 		as_service standalone restore --home "$state" --archive "$work/backup" --key-file "$work/key"
-		if [ -f "$state/data/packaged-settings.env" ]; then
-			if [ -f "$settings" ] && ! cmp -s "$settings" "$state/data/packaged-settings.env"; then
+		# The restored state belongs to the service's account, so its settings file
+		# is read with that account's rights into a file that root made.
+		restored="$(mktemp /run/trstctl-settings.XXXXXX)"
+		if as_account test -f "$state/data/packaged-settings.env"; then
+			as_account cat "$state/data/packaged-settings.env" >"$restored"
+			if [ -f "$settings" ] && ! cmp -s "$settings" "$restored"; then
 				cp -p "$settings" "$settings.before-restore"
 				echo "The settings that were here are in $settings.before-restore."
 			fi
-			install -o root -g trstctl -m 0640 "$state/data/packaged-settings.env" "$settings"
+			install -o root -g trstctl -m 0640 "$restored" "$settings"
 		fi
+		rm -f "$restored"
 		echo "Restored. Start the service: sudo systemctl start trstctl"
 		;;
 esac

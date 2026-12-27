@@ -10562,6 +10562,7 @@ func componentSchemas() map[string]*Schema {
 				"outcome": {Type: "string", Enum: []string{TakenBack, TakeBackAlreadyKnown, TakeBackRefused}},
 				"subject": str(), "sans": {Type: "array", Items: str()}, "serial": str(), "fingerprint": str(),
 				"not_after": timestamp(), "ca_id": str(), "certificate_id": str(), "proof": str(), "detail": str(),
+				"revoked_at": timestamp(), "revocation_reason": str(),
 			}, "outcome", "subject", "sans", "serial", "fingerprint")},
 			"taken_back": {Type: "integer"}, "already_in_inventory": {Type: "integer"}, "refused": {Type: "integer"},
 		}, "items", "taken_back", "already_in_inventory", "refused"),
