@@ -34,8 +34,8 @@ func checkSavedCertificateDownload(t *testing.T, h *servedHarness, id, serial st
 		PEM                     string `json:"certificate_pem"`
 		State                   string `json:"public_chain_state"`
 	}
-	if code != http.StatusOK || json.Unmarshal(body, &detail) != nil || detail.ID != id || detail.Serial != serial || detail.PEM == "" {
-		t.Fatalf("later download by ID returned HTTP %d, identity match=%t, serial match=%t, PEM present=%t", code, detail.ID == id, detail.Serial == serial, detail.PEM != "")
+	if code != http.StatusOK || json.Unmarshal(body, &detail) != nil || detail.ID != id || detail.Serial != store.DisplaySerial(serial) || detail.PEM == "" {
+		t.Fatalf("later download by ID returned HTTP %d, identity match=%t, serial match=%t, PEM present=%t", code, detail.ID == id, detail.Serial == store.DisplaySerial(serial), detail.PEM != "")
 	}
 	stored, err := h.store.GetCertificate(t.Context(), h.tenant, id)
 	if err != nil {

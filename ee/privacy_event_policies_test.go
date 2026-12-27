@@ -132,6 +132,8 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: provider.AuditBreakGlassDenied, SchemaVersion: 1},
 		{EventType: provider.AuditBreakGlassWithdrawn, SchemaVersion: 1},
 		{EventType: provider.AuditBreakGlassAccessed, SchemaVersion: 1},
+		{EventType: provider.AuditBreakGlassEnded, SchemaVersion: 1},
+		{EventType: provider.AuditProviderWorkOpened, SchemaVersion: 1},
 		{EventType: "provider.isolation.drill", SchemaVersion: 1},
 		{EventType: silo.LaneProbeEventType, SchemaVersion: 1},
 		{EventType: misuse.EventFindingDetected, SchemaVersion: 1},

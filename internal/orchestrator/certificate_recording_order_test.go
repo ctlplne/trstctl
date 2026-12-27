@@ -350,7 +350,8 @@ func TestCertificateRecordingMetadataTriggerCoversNativeSchema(t *testing.T) {
 	s, _, _ := recordingSpine(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	excluded := map[string]bool{"metadata_sequence": true, "recording_sequence": true, "recording_event_id": true, "issuance_event_id": true, "alerted_at": true}
+	excluded := map[string]bool{"metadata_sequence": true, "recording_sequence": true, "recording_event_id": true, "issuance_event_id": true, "alerted_at": true,
+		"imported": true} // who brought the row here, set once and never a newer reading
 	//trstctl:system-query — bounded catalog-only census of this owned fixture's certificate trigger and columns; no tenant data (AN-1 exemption).
 	rows, err := s.SystemPool().Query(ctx, `SELECT a.attname,a.attnum=ANY(t.tgattr::smallint[]) FROM pg_attribute a JOIN pg_trigger t ON t.tgrelid=a.attrelid WHERE a.attrelid='certificates'::regclass AND a.attnum>0 AND NOT a.attisdropped AND t.tgname='certificate_metadata_order' ORDER BY a.attnum`)
 	if err != nil {

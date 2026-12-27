@@ -136,7 +136,15 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 			return err
 		}
 		if covered > head {
-			return ErrGenerationChanged
+			// Another reader can have indexed what was appended since this head was
+			// read. Only an index past the end of the source is one of another history.
+			now, err := l.schedulerSafetySnapshot(readCtx)
+			if err != nil {
+				return err
+			}
+			if covered > now.LastSequence || !appendOnlySince(state, now) {
+				return ErrGenerationChanged
+			}
 		}
 		if covered < through {
 			return ErrTenantIndexBehind

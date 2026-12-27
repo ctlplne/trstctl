@@ -1247,6 +1247,10 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	677: true, // TestMigration0677KeepsCertificatesAndProposesNoOwner
 	678: true, // TestMigration0678KeepsTargetsAtTheirFirstRevision
 	681: true, // TestMigration0681KeepsRotationsWithoutAnotherTry
+	697: true, // TestMigration0697KeepsWhatTheProviderMayDo
+	698: true, // TestMigration0698KeepsEnrollmentTokens
+	699: true, // TestMigrations0699And0704KeepApprovalRequests
+	701: true, // TestMigration0701KeepsAgentIDs
 	454: true, // TestMigration0454KeepsPilotsAndRequiresNoObservedTraffic
 	456: true, // TestMigration0456KeepsCryptoAssetsAndNamesNoImportSource
 	453: true, // TestMigration0453KeepsFeedsAndStartsWithNoClientCertificate

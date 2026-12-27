@@ -165,24 +165,28 @@ func tpmChallengeChecker(st *store.Store, tenantID string, now func() time.Time)
 
 // withTPMRequest gives each TPM attestor the request's challenge check and
 // the public key the credential is requested for, so its quote must be made
-// for this request. Other methods pass through unchanged.
+// for this request, also where several trust sources of the tenant share the
+// method. Other methods pass through unchanged.
 func withTPMRequest(attestors []attest.Attestor, st *store.Store, tenantID string, publicKey []byte) []attest.Attestor {
 	out := make([]attest.Attestor, 0, len(attestors))
 	for _, a := range attestors {
-		source, sourced := a.(trustSourceAttestor)
-		if sourced {
-			a = source.Attestor
-		}
-		if tpm, ok := a.(*tpmquote.Attestor); ok && tpm != nil {
-			bound := *tpm
+		switch of := a.(type) {
+		case trustSourceAttestor:
+			of.Attestor = withTPMRequest([]attest.Attestor{of.Attestor}, st, tenantID, publicKey)[0]
+			a = of
+		case multiAttestor:
+			of.attestors = withTPMRequest(of.attestors, st, tenantID, publicKey)
+			a = of
+		case *tpmquote.Attestor:
+			if of == nil {
+				break
+			}
+			bound := *of
 			bound.PublicKey = append([]byte(nil), publicKey...)
 			if bound.Challenge == nil {
 				bound.Challenge = tpmChallengeChecker(st, tenantID, bound.Now)
 			}
 			a = &bound
-		}
-		if sourced {
-			source.Attestor, a = a, source
 		}
 		out = append(out, a)
 	}

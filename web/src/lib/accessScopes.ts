@@ -63,6 +63,7 @@ export const scopeMeaningKeys: Record<string, MessageKey> = {
   "secrets:session.self": "admin.access.scope.secrets:session.self",
   "profiles:read": "admin.access.scope.profiles:read",
   "profiles:write": "admin.access.scope.profiles:write",
+  "provider-permissions:write": "admin.access.scope.provider-permissions:write",
   "keys:read": "admin.access.scope.keys:read",
   "keys:write": "admin.access.scope.keys:write",
   "keys:approve": "admin.access.scope.keys:approve",

@@ -180,3 +180,38 @@ func TestMigration0681KeepsRotationsWithoutAnotherTry(t *testing.T) {
 		  'retire_pending', 2, 3, '\x0102'::bytea, 'connected', repeat('a', 64), repeat('b', 64),
 		  '2026-12-01T08:00:00Z', '2026-12-01T08:05:00Z', '2026-12-01T08:05:00Z')`)
 }
+
+// 0697 lets a tenant say what a provider's staff may do. One from before it allows no role, sets no
+// longer life for a token of the host, and has seen no work session.
+func TestMigration0697KeepsWhatTheProviderMayDo(t *testing.T) {
+	addedColumnsKeepRows(t, 697, "tenant_provider_permissions", map[string]string{"work_roles": "[]", "max_host_token_hours": "0", "work": "[]"},
+		`INSERT INTO tenant_provider_permissions (tenant_id, operations, set_by, set_at)
+		 VALUES ($1, '{"export": "refuse"}', 'ana@example.test', '2026-12-01T08:00:00Z')`)
+}
+
+// 0698 ends an enrollment token with the work session that made it. One from before it was made in
+// none.
+func TestMigration0698KeepsEnrollmentTokens(t *testing.T) {
+	addedColumnKeepsRows(t, 698, "agent_bootstrap_tokens", "provider_work_id", "",
+		`INSERT INTO agent_bootstrap_tokens (id, tenant_id, token_hash, expires_at)
+		 VALUES ('66690000-0000-4000-8000-0000000000f1', $1, repeat('c', 64), '2026-12-31T08:00:00Z')`)
+}
+
+// 0699 and 0704 keep what a person reads beside an approval request. One from before them has no
+// plain words and no signing request.
+func TestMigrations0699And0704KeepApprovalRequests(t *testing.T) {
+	const request = `INSERT INTO operation_approval_requests (tenant_id, id, intent_digest, resource_kind, resource_id, resource_name, action,
+		 requester, from_state, to_state, target_version, reason, required_approvals, status, created_at, updated_at, expires_at)
+		 VALUES ($1, '66690000-0000-4000-8000-0000000000f2', 'sha256:one', 'managed_key', 'key-1', 'key-1', 'rotate', 'ana@example.test',
+		 'active', 'rotated', 1, 'yearly', 1, 'pending', '2026-12-01T08:00:00Z', '2026-12-01T08:00:00Z', '2026-12-02T08:00:00Z')`
+	addedColumnKeepsRows(t, 699, "operation_approval_requests", "facts", "[]", request)
+	addedColumnKeepsRows(t, 704, "operation_approval_requests", "subject_csr_pem", "null", request)
+}
+
+// 0701 binds an agent ID to the trust source that verified it. One from before it names none, and
+// takes the source of its workload's next proof.
+func TestMigration0701KeepsAgentIDs(t *testing.T) {
+	addedColumnKeepsRows(t, 701, "broker_agents", "trust_source", "",
+		`INSERT INTO broker_agents (tenant_id, agent_key, agent_id, state, method, subject, issuer, updated_at, revision, event_sequence)
+		 VALUES ($1, 'build', 'build', 'active', 'k8s_sat', 'system:serviceaccount:ci:build', 'https://kubernetes.default.svc', '2026-12-01T08:00:00Z', 1, 7)`)
+}

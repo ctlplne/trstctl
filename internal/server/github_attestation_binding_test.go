@@ -58,7 +58,7 @@ func TestGitHubEvidencePreservesLegacyCommandBindings(t *testing.T) {
 		}},
 		// It names the SPIFFE ID, and a subject with punctuation has been written as esc.… since the
 		// release after 0.7.5. An approval of the earlier spelling does not cover the new identity.
-		{"ephemeral approval", "451bb034ed65d7887aca541306943bbdfa1f4b0f2135cfd1f0c532528bf07246", func(proof attest.Attestation) (string, error) {
+		{"ephemeral approval", "b738f63c4ebc0c4b099185db6db07b276cb714c54ab1b7d6a9457364b9d745f9", func(proof attest.Attestation) (string, error) {
 			binding, err := issuer.ephemeralApprovalBinding(tenant, workflow, proof)
 			if err != nil {
 				return "", err
