@@ -49,6 +49,7 @@ var replayFromStart = func() map[string]string {
 			ee/provider/erasure_receipt.go:readErasureReceipt
 			internal/agentid/revoke/interval.go:exceedanceRecorded
 			internal/agentid/revoke/terminal.go:loadTerminalArtifactFromLog
+			internal/api/provider_host_actions.go:recentProviderActions
 			internal/eventprivacy/current_custody.go:VerifyCurrentCustody
 			internal/events/replay_lookup.go:ReplayThroughAndLookup
 			internal/orchestrator/certificate_recording.go:certificateRecordingLifetimeFloor

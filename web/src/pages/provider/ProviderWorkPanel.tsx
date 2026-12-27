@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { providerApi } from "@/lib/providerApi";
 
@@ -42,14 +43,14 @@ export function ProviderWorkPanel({ customers }: { customers: { id: string; name
         <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void open(event)}>
           <label className="grid gap-1">
             <span className="text-caption font-medium">{t("providerWork.customer")}</span>
-            <select className="h-9 rounded-control border border-border bg-card px-2" value={customer} onChange={(event) => setCustomer(event.target.value)}>
+            <Select value={customer} onChange={(event) => setCustomer(event.target.value)}>
               <option value="">{t("providerWork.choose")}</option>
               {customers.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="grid gap-1">
             <span className="text-caption font-medium">{t("providerWork.role")}</span>
