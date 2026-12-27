@@ -48,6 +48,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   one that reloads.
 - A certificate whose delivery to Certificate Manager, Key Vault or an appliance fails is
   delivered again until it arrives, and the receipt says why it waits.
+- A full backup can be restored when a secret has an owner. Until now it could not, also in 0.7.5.
 
 ### Before you upgrade
 
@@ -2327,6 +2328,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   backup, so that a receiver can tell the numbers that are used again from the old ones.
   `revocation compare` ends the identity of a certificate that it revokes. A backup no longer
   holds up all writers behind one long request.
+- **A full backup can be restored again once a secret has an owner**, or while a rotation of a
+  privileged account waits for its retry. The restore put these rows back before it had rebuilt
+  the owners and sessions that they name, and stopped with `secret_store owner does not exist`.
+  Backups that 0.7.5 made have the same problem when 0.7.5 restores them; this release restores
+  them.
 
 ### Fixes that fit nowhere else
 

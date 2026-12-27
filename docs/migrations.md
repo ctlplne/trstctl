@@ -719,6 +719,11 @@ back after a restore.
 Migration 0704 adds the certificate request to `operation_approval_requests`, so that a person
 can read what an approval is about.
 
+Migration 0705 lets a full restore put back rows that name something the restore rebuilds later.
+A secret with an owner, and the waiting retry of an account rotation, refused the whole backup.
+The owner check of secrets now passes inside the restore transaction, and the retry no longer
+refers to its session. No row changes.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,
