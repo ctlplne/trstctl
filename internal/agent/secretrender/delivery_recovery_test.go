@@ -238,9 +238,11 @@ func TestDeliveryFailedConfirmationNeedsFreshProof(t *testing.T) {
 	d.pass(t)
 	d.expect(t, report{"injected", 1}, report{"verified", 1})
 	d.unhealthy.Store(false)
+	// Not an exact count: a clock that ticks coarsely lets a failing probe repeat.
+	before := d.probes.Load()
 	d.pass(t)
 	d.expect(t, report{"injected", 1}, report{"verified", 1}, report{"verified", 1})
-	if d.probes.Load() != 3 {
+	if d.probes.Load() == before {
 		t.Fatal("the retry did not ask the application for fresh proof")
 	}
 }
