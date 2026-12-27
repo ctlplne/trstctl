@@ -74,6 +74,10 @@ What a customer needs to see, approve and end its provider's access stays in `we
   TPM stays in `internal/kms/tpm`.
 - `ee/agenthsm`: an offline site's CA key in an HSM, linked only by the
   `trstctl-agent-pkcs11` image (build tag `trstctl_agent_hsm`).
+- `ee/pamsearch`: search across session recordings. Core keeps the route, its
+  refusal, and listing, opening, verifying, exporting and holding a recording.
+- `ee/support`: the catalog of support tiers, response targets and services. Core
+  keeps the status that the console and the command line read.
 - `ee/managedkeys`: BYOK/HSM managed-key lifecycle. Core keeps only the API and
   server interfaces; the tagged attach seam supplies the implementation only
   when `FeatureBYOK` is licensed.
